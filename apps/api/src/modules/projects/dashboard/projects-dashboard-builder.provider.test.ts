@@ -51,6 +51,9 @@ function makePrismaSpy(options?: { rawRows?: unknown[]; txRows?: unknown[] }) {
     }),
   };
   const prisma = {
+    project: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     fieldDefinition: {
       findMany: vi.fn().mockResolvedValue([{ id: CF_ID, name: 'Договор', type: 'text' }]),
     },

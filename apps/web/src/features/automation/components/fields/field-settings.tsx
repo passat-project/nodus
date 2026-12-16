@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { CustomFieldSettings } from '@nodus/contracts';
 import { SystemDictionary, ui } from '@nodus/contracts';
+import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
   Select,
   SelectContent,
@@ -10,11 +11,15 @@ import {
 } from '@nodus/ui/components/select';
 import { Switch } from '@nodus/ui/components/switch';
 
+import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { familyModifier, type FieldFamily } from '../../lib/field-type-families.js';
 
-type Settings = Pick<CustomFieldSettings, 'precision' | 'currencyId' | 'registryId'>;
+type Settings = Pick<
+  CustomFieldSettings,
+  'precision' | 'currencyId' | 'registryId' | 'projectTypeIds'
+>;
 
 /** Строка настройки окна: подпись (+ пояснение) слева, контрол справа.
  *  Контрол центрируется по ПЕРВОЙ строке подписи (min-h — line-height
@@ -68,7 +73,15 @@ export function FieldSettings({
   onModifierChange: (on: boolean) => void;
 }) {
   const kind = familyModifier(family);
-  if (!kind && family !== 'number' && family !== 'money' && family !== 'registry_row') return null;
+  if (
+    !kind &&
+    family !== 'number' &&
+    family !== 'money' &&
+    family !== 'registry_row' &&
+    family !== 'project'
+  ) {
+    return null;
+  }
   const label =
     kind === 'multiline' ? ui.customFields.dialog.multiline : ui.customFields.dialog.multiple;
   const hint = modifierLocked
@@ -120,6 +133,9 @@ export function FieldSettings({
           disabled={disabled || registryLocked}
           onChange={onSettingsChange}
         />
+      ) : null}
+      {family === 'project' ? (
+        <ProjectTypesSelect settings={settings} disabled={disabled} onChange={onSettingsChange} />
       ) : null}
     </div>
   );
@@ -197,5 +213,62 @@ function CurrencySelect({
         </SelectContent>
       </Select>
     </SettingRow>
+  );
+}
+
+/** Выбор разрешённых типов проектов для атрибута «Проект» (#1616). Пусто = все типы. */
+function ProjectTypesSelect({
+  settings,
+  disabled,
+  onChange,
+}: {
+  settings: Settings;
+  disabled: boolean;
+  onChange: (next: Settings) => void;
+}) {
+  // Загружаем с архивом, чтобы ранее выбранный и затем архивированный тип можно было снять (#1616).
+  const { data: allProjectTypes = [] } = useProjectTypes(true);
+  const selected = settings.projectTypeIds ?? [];
+  const selectedSet = new Set(selected);
+  const projectTypes = allProjectTypes.filter((t) => !t.archivedAt || selectedSet.has(t.id));
+
+  /** Переключает тип проекта в списке разрешённых для выбора. */
+  function toggle(typeId: string) {
+    const next = selectedSet.has(typeId)
+      ? selected.filter((id) => id !== typeId)
+      : [...selected, typeId];
+    onChange({ ...settings, projectTypeIds: next });
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm">{ui.customFields.dialog.projectTypes}</span>
+        <span className="text-xs text-muted-foreground">
+          {ui.customFields.dialog.projectTypesHint}
+        </span>
+      </div>
+      {projectTypes.length === 0 ? (
+        <span className="text-xs text-muted-foreground">
+          {ui.customFields.dialog.projectTypesAll}
+        </span>
+      ) : (
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          {projectTypes.map((projectType) => (
+            <label
+              key={projectType.id}
+              className="inline-flex cursor-pointer items-center gap-2 text-sm"
+            >
+              <Checkbox
+                checked={selectedSet.has(projectType.id)}
+                disabled={disabled}
+                onCheckedChange={() => toggle(projectType.id)}
+              />
+              <span>{projectType.name}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

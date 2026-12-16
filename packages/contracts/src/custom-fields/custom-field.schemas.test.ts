@@ -110,4 +110,27 @@ describe('форма определения поля', () => {
       }).success,
     ).toBe(true);
   });
+
+  it('разрешает settings.projectTypeIds только для атрибутов типа project (#1616)', () => {
+    const ptId = '11111111-1111-4111-8111-111111111111';
+    expect(
+      createCustomFieldBodySchema.safeParse({
+        type: 'project',
+        name: 'Проект переработки',
+        settings: { projectTypeIds: [ptId] },
+      }).success,
+    ).toBe(true);
+    expect(
+      createCustomFieldBodySchema.safeParse({
+        type: 'text',
+        name: 'Обычный текст',
+        settings: { projectTypeIds: [ptId] },
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomFieldBodySchema.safeParse({
+        settings: { projectTypeIds: [ptId] },
+      }).success,
+    ).toBe(true);
+  });
 });

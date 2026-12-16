@@ -1,7 +1,5 @@
 import {
   ErrorCode,
-  type BiBuilderEntitySchemaMeta,
-  type BiBuilderFieldMeta,
   type BiDateBucket,
   type BiMeasure,
   type ConditionPredicate,
@@ -14,7 +12,6 @@ import type { TransactionClient } from '../database/transaction-runner.js';
 import { DomainException } from '../errors/domain-exception.js';
 import { companyTimeZone } from '../time/company-time.js';
 import {
-  BI_EXCLUDED_CF_TYPES,
   BI_QUERY_TIMEOUT_MS,
   resolveBiField,
   type BiEntitySqlSpec,
@@ -37,7 +34,7 @@ export function buildDateBucketSql(
           : bucket === 'quarter'
             ? 'quarter'
             : 'year';
-  const truncated = Prisma.sql`date_trunc(${unit}, (${expr})::timestamptz AT TIME ZONE ${tz})`;
+  const truncated = Prisma.sql`date_trunc(${unit}, CASE WHEN (${expr})::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN left((${expr})::text, 10)::timestamp WHEN (${expr})::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN ((${expr})::text)::timestamptz AT TIME ZONE ${tz} ELSE NULL END)`;
   const fmt =
     bucket === 'day'
       ? 'DD.MM.YYYY'
@@ -115,6 +112,8 @@ export function buildMeasureSql(
   }
 }
 
+const UUID_STR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Переводит массив пользовательских фильтров `ConditionPredicate[]` в параметризованный `Prisma.Sql[]`. */
 export function buildBiFilterClausesSql(
   clauses: readonly ConditionPredicate[],
@@ -126,11 +125,18 @@ export function buildBiFilterClausesSql(
       const typeCol = spec.columns.typeId ?? spec.columns.processTypeId ?? spec.columns.kindId;
       if (!typeCol) continue;
       if (clause.kind === 'type_is') {
-        parts.push(Prisma.sql`(${typeCol.expr})::text = ${clause.typeId}`);
-      } else if (clause.typeIds.length === 0) {
-        parts.push(Prisma.sql`false`);
+        parts.push(
+          UUID_STR_RE.test(clause.typeId)
+            ? Prisma.sql`(${typeCol.expr}) = ${clause.typeId}::uuid`
+            : Prisma.sql`false`,
+        );
       } else {
-        parts.push(Prisma.sql`(${typeCol.expr})::text = ANY(${clause.typeIds}::text[])`);
+        const validIds = clause.typeIds.filter((id) => UUID_STR_RE.test(id));
+        parts.push(
+          validIds.length === 0
+            ? Prisma.sql`false`
+            : Prisma.sql`(${typeCol.expr}) = ANY(${validIds}::uuid[])`,
+        );
       }
       continue;
     }
@@ -138,7 +144,27 @@ export function buildBiFilterClausesSql(
     if (clause.kind === 'stage_is') {
       const stageCol = spec.columns.stageId;
       if (stageCol) {
-        parts.push(Prisma.sql`(${stageCol.expr})::text = ${clause.stageId}`);
+        parts.push(
+          UUID_STR_RE.test(clause.stageId)
+            ? Prisma.sql`(${stageCol.expr}) = ${clause.stageId}::uuid`
+            : Prisma.sql`false`,
+        );
+      }
+      continue;
+    }
+
+    if (clause.kind === 'system_state') {
+      const statusCol = spec.columns.status;
+      if (statusCol) {
+        parts.push(Prisma.sql`(${statusCol.expr})::text = ${clause.state}`);
+      }
+      continue;
+    }
+
+    if (clause.kind === 'outcome') {
+      const outcomeCol = spec.columns.stageOutcome;
+      if (outcomeCol) {
+        parts.push(Prisma.sql`(${outcomeCol.expr})::text = ${clause.outcome}`);
       }
       continue;
     }
@@ -157,18 +183,30 @@ export function buildBiFilterClausesSql(
         parts.push(Prisma.sql`(${field.expr} IS NOT NULL AND btrim(${asText}) <> '')`);
         break;
       case 'eq':
-        parts.push(
-          field.numericExpr && typeof clause.value === 'number'
-            ? Prisma.sql`${field.numericExpr} = ${clause.value}`
-            : Prisma.sql`${asText} = ${String(clause.value ?? '')}`,
-        );
+        if (
+          field.numericExpr &&
+          typeof clause.value === 'number' &&
+          Number.isFinite(clause.value)
+        ) {
+          parts.push(Prisma.sql`${field.numericExpr} = ${clause.value}`);
+        } else if (!field.numericExpr || (clause.value !== undefined && clause.value !== '')) {
+          parts.push(Prisma.sql`${asText} = ${String(clause.value ?? '')}`);
+        }
         break;
       case 'ne':
-        parts.push(
-          field.numericExpr && typeof clause.value === 'number'
-            ? Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${clause.value})`
-            : Prisma.sql`(${field.expr} IS NULL OR ${asText} <> ${String(clause.value ?? '')})`,
-        );
+        if (
+          field.numericExpr &&
+          typeof clause.value === 'number' &&
+          Number.isFinite(clause.value)
+        ) {
+          parts.push(
+            Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${clause.value})`,
+          );
+        } else if (!field.numericExpr || (clause.value !== undefined && clause.value !== '')) {
+          parts.push(
+            Prisma.sql`(${field.expr} IS NULL OR ${asText} <> ${String(clause.value ?? '')})`,
+          );
+        }
         break;
       case 'in_any': {
         const values = Array.isArray(clause.value) ? clause.value.map(String) : [];
@@ -200,9 +238,13 @@ export function buildBiFilterClausesSql(
               : clause.op === 'lt'
                 ? Prisma.raw('<')
                 : Prisma.raw('<=');
-        if (field.numericExpr && typeof clause.value === 'number') {
+        if (
+          field.numericExpr &&
+          typeof clause.value === 'number' &&
+          Number.isFinite(clause.value)
+        ) {
           parts.push(Prisma.sql`${field.numericExpr} ${opSql} ${clause.value}`);
-        } else {
+        } else if (!field.numericExpr) {
           parts.push(Prisma.sql`${asText} ${opSql} ${String(clause.value ?? '')}`);
         }
         break;
@@ -252,65 +294,4 @@ export function isPgTimeoutError(error: unknown): boolean {
   return msg.includes('57014') || msg.toLowerCase().includes('statement timeout');
 }
 
-const CF_TYPE_VALUE_KIND: Record<string, BiBuilderFieldMeta['valueKind']> = {
-  money: 'money',
-  number: 'number',
-  duration: 'number',
-  date: 'date',
-  datetime: 'date',
-  bool: 'boolean',
-  enum: 'enum',
-  multienum: 'enum',
-  user: 'user',
-};
-
-/** Строит `BiBuilderEntitySchemaMeta` (метаданные доступных полей) из декларативной спецификации сущности. */
-export function buildBiEntitySchema(spec: BiEntitySqlSpec): BiBuilderEntitySchemaMeta {
-  const fields: BiBuilderFieldMeta[] = Object.values(spec.columns).map((col) => ({
-    key: col.key,
-    label: col.label,
-    valueKind: col.type,
-    groupable: col.groupable,
-    aggregatable: col.aggregatable,
-    filterable: col.filterable ?? true,
-    group: 'system',
-  }));
-
-  for (const def of spec.cfDefs?.values() ?? []) {
-    if (BI_EXCLUDED_CF_TYPES.has(def.type)) continue;
-    const isNum = def.type === 'number' || def.type === 'duration' || def.type === 'money';
-    fields.push({
-      key: `cf.${def.id}`,
-      label: def.name,
-      valueKind: CF_TYPE_VALUE_KIND[def.type] ?? 'text',
-      groupable: !isNum,
-      aggregatable: isNum,
-      filterable: true,
-      group: 'custom_field',
-    });
-  }
-  for (const ind of spec.indicatorDefs?.values() ?? []) {
-    fields.push({
-      key: `ind.${ind.id}`,
-      label: ind.name,
-      valueKind: ind.kind,
-      groupable: ind.kind !== 'number',
-      aggregatable: ind.kind === 'number',
-      filterable: true,
-      group: 'indicator',
-    });
-  }
-  for (const anc of spec.ancestorDefs?.values() ?? []) {
-    fields.push({
-      key: `ancestor.${anc.kindId}`,
-      label: anc.name,
-      valueKind: 'text',
-      groupable: true,
-      aggregatable: false,
-      filterable: true,
-      group: 'ancestor',
-    });
-  }
-
-  return { entity: spec.entity, label: spec.label, available: true, fields };
-}
+export { buildBiEntitySchema } from './bi-query-context-filters.js';

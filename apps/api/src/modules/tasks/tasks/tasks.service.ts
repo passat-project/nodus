@@ -61,6 +61,7 @@ import { emitDeleteSideEffectEvents } from './task-tree-audience.helper.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
+import { TaskDeciders } from '../access/task-deciders.service.js';
 
 /**
  * Создание и удаление задач (правка и перенос — TaskEditService). Задача без
@@ -93,6 +94,7 @@ export class TasksService {
     @Optional()
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
+    @Optional() private readonly deciders?: TaskDeciders,
   ) {}
 
   /** Подзадача/перепривязка: родителя правят только те, кто может править
@@ -216,6 +218,7 @@ export class TasksService {
       policy: this.policy,
       engine: this.engine,
       ...(this.holders ? { holders: this.holders } : {}),
+      ...(this.deciders ? { deciders: this.deciders } : {}),
       ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
       formulas: this.formulas,
       events: this.eventBus,
@@ -350,18 +353,10 @@ export class TasksService {
     return found ? this.listItem(user, found) : null;
   }
 
-  /** Место счётчика новой/меняемой задачи (#630): папки снаружи, проект,
-   *  родитель, значения источников. Реализация — общая с шагом «Создать
-   *  задачи по шаблону» (#436), `task-create.tx.ts`. */
+  /** Место счётчика новой/меняемой задачи (#630, общая реализация в `task-number-target.ts`). */
   numberTargetFor(
     tx: TransactionClient,
-    input: {
-      typeId: string;
-      nodeId: string | null;
-      projectId: string | null;
-      parentId: string | null;
-      customFields: Record<string, unknown>;
-    },
+    input: Parameters<typeof taskNumberTarget>[2],
   ): Promise<NumberTarget> {
     return taskNumberTarget({ projects: this.projects, repo: this.repo }, tx, input);
   }

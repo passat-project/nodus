@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
 import { ChevronDown, Filter, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import {
   ABSENCE_TYPES,
   ui,
   type DashboardCrossFilters,
   type DashboardGlobalFilterConfig,
+  type ProcessType,
 } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -15,6 +17,8 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { api } from '../../api-client.js';
+import { automationKeys } from '../../api/automation-keys.js';
 import { useDepartmentsList } from '../../api/departments-list.js';
 import { useProjectGroups, useProjectsList } from '../../api/projects-list.js';
 import { useActiveUsersList } from '../../api/users-list.js';
@@ -90,9 +94,16 @@ export function GlobalFilterViewChips({
   const projectsQuery = useProjectsList({ enabled: dims.has('projectId') });
   const portfoliosQuery = useProjectGroups({ enabled: dims.has('portfolioId') });
   const usersQuery = useActiveUsersList({ enabled: dims.has('userId') });
+  const taskTypesQuery = useQuery({
+    queryKey: automationKeys.types('exclude', 'task'),
+    queryFn: () => api<ProcessType[]>('/workflows/types?category=task'),
+    staleTime: 60_000,
+    enabled: dims.has('taskTypeId'),
+  });
   const projects = projectsQuery.data?.items ?? [];
   const portfolios = Array.isArray(portfoliosQuery.data) ? portfoliosQuery.data : [];
   const users = usersQuery.data?.items ?? [];
+  const taskTypes = taskTypesQuery.data ?? [];
 
   if (visibleFilters.length === 0) return null;
 
@@ -108,6 +119,9 @@ export function GlobalFilterViewChips({
     }
     if (dim === 'userId') {
       return users.map((u) => ({ value: u.id, label: u.displayName }));
+    }
+    if (dim === 'taskTypeId') {
+      return taskTypes.map((t) => ({ value: t.id, label: t.name }));
     }
     return STATIC_OPTIONS[dim] ?? [];
   };

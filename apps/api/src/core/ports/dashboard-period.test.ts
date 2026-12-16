@@ -53,6 +53,18 @@ describe('dashboard-period (#1201, #1466)', () => {
     expect(prevMonth.prevFrom?.toISOString()).toBe('2026-10-01T00:00:00.000Z');
     expect(prevMonth.prevTo?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
     expect(prevMonth.days).toBe(30);
+
+    const thisYear = resolvePeriodBounds('this_year', now);
+    expect(thisYear.from?.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+    expect(thisYear.to.toISOString()).toBe('2026-12-31T23:59:59.999Z');
+    expect(thisYear.prevFrom?.toISOString()).toBe('2025-01-01T00:00:00.000Z');
+    expect(thisYear.days).toBe(365);
+
+    const prevYear = resolvePeriodBounds('prev_year', now);
+    expect(prevYear.from?.toISOString()).toBe('2025-01-01T00:00:00.000Z');
+    expect(prevYear.to.toISOString()).toBe('2025-12-31T23:59:59.999Z');
+    expect(prevYear.prevFrom?.toISOString()).toBe('2024-01-01T00:00:00.000Z');
+    expect(prevYear.days).toBe(365);
   });
 
   it('resolvePeriodBounds обрабатывает custom с валидным диапазоном и фолбэк при некорректном', () => {

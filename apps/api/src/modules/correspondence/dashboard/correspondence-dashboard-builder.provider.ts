@@ -2,7 +2,6 @@ import {
   Permission,
   type AuthUser,
   type BiBuilderEntitySchemaMeta,
-  type ChartPoint,
   type DashboardScopeContext,
   type DrilldownQueryBody,
   type DrilldownResponse,
@@ -21,7 +20,7 @@ import {
   type BiCfDef,
   type BiEntitySqlSpec,
 } from '../../../core/lists/bi-query-sql.js';
-import { resolvePeriodBounds, weekBucketStart } from '../../../core/ports/dashboard-period.js';
+import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 /** Загружает кастомные поля писем для `cf.*` в конструкторе. */
@@ -36,7 +35,10 @@ async function loadLetterCfDefs(prisma: PrismaService): Promise<Map<string, BiCf
 }
 
 /** SQL-спецификация сущности `letters` для No-Code BI-конструктора и Drill-down. */
-export function buildLettersSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEntitySqlSpec {
+export function buildLettersSqlSpec(
+  cfDefs: ReadonlyMap<string, BiCfDef>,
+  hiddenProjectIds?: readonly string[],
+): BiEntitySqlSpec {
   return {
     entity: 'letters',
     label: 'Корреспонденция',
@@ -113,6 +115,7 @@ export function buildLettersSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEnt
     },
     cfColumn: Prisma.sql`l."custom_fields"`,
     cfDefs,
+    ...(hiddenProjectIds !== undefined ? { hiddenProjectIds } : {}),
   };
 }
 
@@ -221,6 +224,28 @@ export async function executeLetterExtendedMetric(
   };
 }
 
+/** Собирает `BiEntitySqlSpec` и RBAC-контекст писем с per-actor `hiddenProjectIds` (#1616). */
+async function prepareLettersContext(
+  prisma: PrismaService,
+  query: WidgetQueryBody,
+  actor: AuthUser,
+  projectReader?: ProjectReader,
+) {
+  const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
+  const [cfDefs, viewScope, scopeProjectIds] = await Promise.all([
+    loadLetterCfDefs(prisma),
+    projectReader ? projectReader.viewScopeFor(actor) : Promise.resolve(null),
+    resolveLetterScopeProjectIds(scopeContext, actor, projectReader),
+  ]);
+  const period = 'period' in query ? query.period : '30d';
+  const customRange = 'customRange' in query ? query.customRange : undefined;
+  return {
+    spec: buildLettersSqlSpec(cfDefs, viewScope?.hiddenProjectIds),
+    rbacSql: buildLettersRbacSql(actor, scopeProjectIds),
+    bounds: resolvePeriodBounds(period, new Date(), customRange),
+  };
+}
+
 /** Выполняет No-Code BI-конструктор по письмам под RLS актёра. */
 export async function executeLettersBuilder(
   prisma: PrismaService,
@@ -228,14 +253,12 @@ export async function executeLettersBuilder(
   actor: AuthUser,
   projectReader?: ProjectReader,
 ): Promise<WidgetQueryResult> {
-  const cfDefs = await loadLetterCfDefs(prisma);
-  const spec = buildLettersSqlSpec(cfDefs);
-  const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
-  const scopeProjectIds = await resolveLetterScopeProjectIds(scopeContext, actor, projectReader);
-  const rbacSql = buildLettersRbacSql(actor, scopeProjectIds);
-  const period = 'period' in query ? query.period : '30d';
-  const customRange = 'customRange' in query ? query.customRange : undefined;
-  const bounds = resolvePeriodBounds(period, new Date(), customRange);
+  const { spec, rbacSql, bounds } = await prepareLettersContext(
+    prisma,
+    query,
+    actor,
+    projectReader,
+  );
   return executeBiBuilderQuery(prisma, query, spec, rbacSql, bounds);
 }
 
@@ -246,14 +269,12 @@ export async function executeLettersDrilldown(
   actor: AuthUser,
   projectReader?: ProjectReader,
 ): Promise<DrilldownResponse> {
-  const cfDefs = await loadLetterCfDefs(prisma);
-  const spec = buildLettersSqlSpec(cfDefs);
-  const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
-  const scopeProjectIds = await resolveLetterScopeProjectIds(scopeContext, actor, projectReader);
-  const rbacSql = buildLettersRbacSql(actor, scopeProjectIds);
-  const period = 'period' in body.query ? body.query.period : '30d';
-  const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
-  const bounds = resolvePeriodBounds(period, new Date(), customRange);
+  const { spec, rbacSql, bounds } = await prepareLettersContext(
+    prisma,
+    body.query,
+    actor,
+    projectReader,
+  );
   const extra: Prisma.Sql[] = [];
   if (body.dimension === 'letterDirection' && body.bucketKey) {
     extra.push(Prisma.sql`l."direction" = ${body.bucketKey}`);
@@ -266,60 +287,10 @@ export async function describeLettersSchemas(
   prisma: PrismaService,
 ): Promise<BiBuilderEntitySchemaMeta[]> {
   const cfDefs = await loadLetterCfDefs(prisma);
-  return [buildBiEntitySchema(buildLettersSqlSpec(cfDefs))];
+  return [buildBiEntitySchema(buildLettersSqlSpec(cfDefs, []))];
 }
 
-/** Вычисляет понедельный тренд регистрации писем (`letters_trend`, лимит 10k строк). */
-export async function computeLettersTrend(
-  prisma: PrismaService,
-  base: Prisma.LetterWhereInput,
-  from: Date | null,
-  to: Date,
-  generatedAt: string,
-): Promise<WidgetQueryResult> {
-  const rows = await prisma.letter.findMany({
-    where: { AND: [base, ...(from ? [{ registeredAt: { gte: from, lte: to } }] : [])] },
-    select: { registeredAt: true },
-    orderBy: { registeredAt: 'desc' },
-    take: 10_000,
-  });
-  if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
-  const buckets = new Map<string, { label: string; value: number }>();
-  for (const row of rows) {
-    if (!row.registeredAt) continue;
-    const b = weekBucketStart(row.registeredAt);
-    const existing = buckets.get(b.key);
-    if (existing) existing.value += 1;
-    else buckets.set(b.key, { label: b.label, value: 1 });
-  }
-  const points: ChartPoint[] = [...buckets.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, item]) => ({ key, label: item.label, value: item.value }));
-  return { status: 'ok', generatedAt, data: { kind: 'chart', points, total: rows.length } };
-}
-
-/** График распределения писем по направлению (`letters_by_direction`). */
-export async function computeLettersByDirection(
-  prisma: PrismaService,
-  base: Prisma.LetterWhereInput,
-  from: Date | null,
-  to: Date,
-  generatedAt: string,
-): Promise<WidgetQueryResult> {
-  const grouped = await prisma.letter.groupBy({
-    by: ['direction'],
-    where: { AND: [base, ...(from ? [{ registeredAt: { gte: from, lte: to } }] : [])] },
-    _count: { _all: true },
-  });
-  if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
-  const points: ChartPoint[] = grouped.map((r) => ({
-    key: r.direction,
-    label: r.direction === 'incoming' ? 'Входящие' : 'Исходящие',
-    value: r._count._all,
-  }));
-  return {
-    status: 'ok',
-    generatedAt,
-    data: { kind: 'chart', points, total: points.reduce((a, b) => a + b.value, 0) },
-  };
-}
+export {
+  computeLettersByDirection,
+  computeLettersTrend,
+} from './correspondence-dashboard-charts.provider.js';

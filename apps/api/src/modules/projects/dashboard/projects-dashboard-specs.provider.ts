@@ -104,7 +104,10 @@ export async function loadProjectAndFolderMeta(
 }
 
 /** SQL-спецификация сущности `projects`. */
-export function buildProjectsSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEntitySqlSpec {
+export function buildProjectsSqlSpec(
+  cfDefs: ReadonlyMap<string, BiCfDef>,
+  hiddenProjectIds?: readonly string[],
+): BiEntitySqlSpec {
   return {
     entity: 'projects',
     label: 'Проекты',
@@ -174,6 +177,7 @@ export function buildProjectsSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEn
     },
     cfColumn: Prisma.sql`p."custom_fields"`,
     cfDefs,
+    ...(hiddenProjectIds !== undefined ? { hiddenProjectIds } : {}),
   };
 }
 
@@ -186,7 +190,11 @@ export function buildFoldersSqlSpec(
   cfDefs: ReadonlyMap<string, BiCfDef>,
   indicatorDefs?: ReadonlyMap<string, BiIndicatorSpec>,
   ancestorDefs?: ReadonlyMap<string, BiAncestorSpec>,
-  opts?: { includeAncestors?: boolean; scopeProjectId?: string },
+  opts?: {
+    includeAncestors?: boolean;
+    scopeProjectId?: string;
+    hiddenProjectIds?: readonly string[];
+  },
 ): BiEntitySqlSpec {
   const anchorScope = opts?.scopeProjectId
     ? Prisma.sql`AND pn."project_id" = ${opts.scopeProjectId}::uuid`
@@ -273,5 +281,6 @@ export function buildFoldersSqlSpec(
       ? Prisma.sql`anc."ancestor_map"`
       : Prisma.sql`'{}'::jsonb`,
     ancestorDefs,
+    ...(opts?.hiddenProjectIds !== undefined ? { hiddenProjectIds: opts.hiddenProjectIds } : {}),
   };
 }

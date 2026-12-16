@@ -134,9 +134,13 @@ export class TaskDeciderRecipients {
         return this.profiles.filterActiveUserIds(source.userIds, tx);
       case 'field': {
         const fieldId = customFieldIdOfKey(source.field);
-        // Не user-поле источником решающего не является (паритет с matchesDecider).
+        // Не user-поле источником решающего не является; автор и ответственный
+        // исключаются (паритет с matchesDecider в @nodus/contracts, #1616).
         if (!fieldId || !userFieldIds.has(fieldId)) return [];
-        return this.profiles.filterActiveUserIds(userIdsOf(task.customFields[fieldId]), tx);
+        const candidates = userIdsOf(task.customFields[fieldId]).filter(
+          (id) => id !== task.creatorId && id !== task.assigneeId,
+        );
+        return this.profiles.filterActiveUserIds(candidates, tx);
       }
       case 'project_role': {
         if (!task.projectId) return [];
@@ -168,7 +172,10 @@ export class TaskDeciderRecipients {
       return (await this.repository.participantIds(task.id, tx)).includes(userId);
     }
     if (!task.projectId) return true;
-    if ((await this.projects.visibilityOf(task.projectId)) !== 'secret') return true;
+    // Передаём `tx`, чтобы видеть незакоммиченный секретный проект (схема работ); fail-closed при null (#1616).
+    const visibility = await this.projects.visibilityOf(task.projectId, tx);
+    if (visibility === 'open') return true;
+    if (visibility !== 'secret') return false;
     const roles = await this.projects.rolesIn(userId, [task.projectId], tx);
     return Object.keys(roles).length > 0;
   }
@@ -189,7 +196,10 @@ export class TaskDeciderRecipients {
       return ids.filter((id) => allowed.has(id));
     }
     if (!task.projectId) return [...ids];
-    if ((await this.projects.visibilityOf(task.projectId)) !== 'secret') return [...ids];
+    // Передаём `tx` + fail-closed: незакоммиченный или недоступный проект не пропускает внешних решающих (#1616).
+    const visibility = await this.projects.visibilityOf(task.projectId, tx);
+    if (visibility === 'open') return [...ids];
+    if (visibility !== 'secret') return [];
     const allowed = new Set(await this.projects.usersWithRoles(task.projectId, PROJECT_ROLES, tx));
     return ids.filter((id) => allowed.has(id));
   }

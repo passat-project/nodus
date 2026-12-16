@@ -87,6 +87,7 @@ NotificationPriority>` не даст собрать код без строки.
   kind по контексту события; priority из декларативной таблицы `KIND_PRIORITY`;
   mute понижает до `low` (срочное пробивает). Snooze/DND/«открытый чат» —
   подавления клиента (контекст вкладки), журнал честен.
+- **Уведомления задач (`task-notifications.ts`, #1616)**: при `task.created` помимо `action.assignment` (ответственному) и `task.assigned` (соисполнителям) внешним решающим начального статуса (`payload.deciderIds`) уходит `action.decision` (с более высоким приоритетом при дедупе), а держателям ролевых кнопок (`payload.roleActionUserIds`) — `task.stage_action`.
 - **Прочитано на любом устройстве (#771)**: `ChatMembershipReader.conversationState`
   отдаёт `lastReadSeq`/`lastReadAt`; получатель с `lastReadSeq >= seq` строку
   журнала не получает (read-before-journal: квитанция могла обогнать разбор

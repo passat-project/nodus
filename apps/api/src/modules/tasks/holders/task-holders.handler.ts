@@ -19,6 +19,7 @@ import {
 } from '../../workflows/ports/workflow-rules-reader.port.js';
 import { TaskHoldersRepository } from './task-holders.repository.js';
 import { TaskHoldersService } from './task-holders.service.js';
+import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
 
 /** Размер пачки фонового пересчёта держателей в одной транзакции (#438). */
 const BATCH_SIZE = 100;
@@ -89,6 +90,7 @@ export class TaskHoldersPublishedHandler implements DomainEventHandler<WorkflowP
   async handle(event: DomainEvent<WorkflowPublishedPayload>): Promise<void> {
     const parsed = workflowPublishedPayloadSchema.safeParse(event.payload);
     if (!parsed.success || parsed.data.category !== 'task') return;
+    invalidateAllTaskDecidersCaches();
     let afterId: string | null = null;
     for (;;) {
       const batch = await this.repo.liveByWorkflowPage(parsed.data.workflowId, afterId, BATCH_SIZE);
@@ -228,6 +230,7 @@ export class TaskHoldersProjectHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectEventSchema.safeParse(event.payload);
     if (!parsed.success) return;
+    invalidateAllTaskDecidersCaches();
     let afterId: string | null = null;
     for (;;) {
       const batch = await this.repo.liveByProjectPage(parsed.data.projectId, afterId, BATCH_SIZE);

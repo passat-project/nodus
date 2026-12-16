@@ -137,15 +137,19 @@ export class ProjectCatalogsController {
   async typesList(
     @GetUser() user: AuthUser,
     @Query({ schema: listQuerySchema, pipes: [new ZodValidationPipe(listQuerySchema)] })
-    query: {
-      includeArchived: string;
-    },
+    query: { includeArchived: string },
   ): Promise<ProjectType[]> {
-    const items = await this.types.list(query.includeArchived === 'true');
-    // Состав закреплённых вкладок типа виден в справочнике только администраторам типов;
-    // рабочие карточки проектов получают уже отфильтрованные вкладки в `GET /projects/:id` (#637).
-    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return items;
-    return items.map((item) => ({ ...item, defaultTabs: [] }));
+    const [items, counts] = await Promise.all([
+      this.types.list(query.includeArchived === 'true'),
+      this.types.countVisibleByType(user),
+    ]);
+    const canManage = user.permissions.includes(Permission.PROJECT_SETUP_MANAGE);
+    // Вкладки типа видны только администраторам типов; счётчик проектов учитывает права доступа (#637, #1616).
+    return items.map((item) => ({
+      ...item,
+      projectsCount: counts.get(item.id) ?? 0,
+      ...(canManage ? {} : { defaultTabs: [] }),
+    }));
   }
 
   @Post('projects/types')
@@ -173,9 +177,7 @@ export class ProjectCatalogsController {
   @RequirePermissions(Permission.PROJECT_SETUP_MANAGE)
   @Audit({ action: 'project.type_update', entity: 'project_type' })
   @ApiParam({ name: 'id', description: 'UUID типа', schema: { type: 'string', format: 'uuid' } })
-  @ApiOperation({
-    summary: 'Правка типа проекта: имя, значок, цвет, форма атрибутов, виды папок',
-  })
+  @ApiOperation({ summary: 'Правка типа проекта: имя, значок, цвет, форма атрибутов, виды папок' })
   @ApiOkResponse({ standardSchema: projectTypeSchema })
   @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()

@@ -195,6 +195,15 @@ describe('inferType: операторы и функции', () => {
     expect(inferType({ kind: 'call', fn: 'text', args: [lit(5), lit('0')] }, registry).type).toBe(
       'string',
     );
+    // ТЕКСТ поддерживает дату и дату-время в первом аргументе (#1616).
+    const dateText = inferType(
+      { kind: 'call', fn: 'text', args: [self(5), lit('ДД.ММ.ГГГГ')] },
+      registry,
+    );
+    expect(dateText.type).toBe('string');
+    expect(dateText.issues).toEqual([]);
+    const badText = inferType({ kind: 'call', fn: 'text', args: [lit(true), lit('0')] }, registry);
+    expect(badText.issues[0]?.code).toBe('type_mismatch');
   });
 });
 

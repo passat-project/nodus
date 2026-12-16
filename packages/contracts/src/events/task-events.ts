@@ -92,6 +92,11 @@ export const taskCreatedPayloadSchema = taskEventBaseSchema.extend({
   nodeId: z.uuid().nullable().optional(),
   source: z.enum(['manual', 'chat_message', 'letter']),
   sourceId: z.uuid().nullable(),
+  /** Решающие начального статуса (#1616): внешние согласующие, от которых
+   *  сразу после создания задачи ждут решения (`action.decision`). */
+  deciderIds: z.array(z.uuid()).optional(),
+  /** Держатели ролевых кнопок начального статуса (#1616): уведомление `task.stage_action`. */
+  roleActionUserIds: z.array(z.uuid()).optional(),
 });
 export type TaskCreatedPayload = z.infer<typeof taskCreatedPayloadSchema>;
 

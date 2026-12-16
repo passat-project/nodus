@@ -57,6 +57,7 @@ export function WidgetInspectorBuilder({
 
   const groupableFields = fields.filter((f) => f.groupable);
   const aggregatableFields = fields.filter((f) => f.aggregatable);
+  const dateFields = fields.filter((f) => f.valueKind === 'date');
   const groupFieldMeta = fields.find((f) => f.key === query.groupBy?.field);
   const seriesFieldMeta = fields.find((f) => f.key === query.seriesBy?.field);
 
@@ -74,6 +75,7 @@ export function WidgetInspectorBuilder({
       groupBy: undefined,
       seriesBy: undefined,
       columns: undefined,
+      dateField: undefined,
       where: [],
     });
   };
@@ -113,6 +115,7 @@ export function WidgetInspectorBuilder({
                 groupBy: undefined,
                 seriesBy: undefined,
                 columns: undefined,
+                dateField: undefined,
                 where: [],
               })
             }
@@ -201,7 +204,36 @@ export function WidgetInspectorBuilder({
         />
       ) : null}
 
+      {dateFields.length > 0 ? (
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-muted-foreground">
+            {ui.reports.builder.dateFieldLabel}
+          </label>
+          <Select
+            value={query.dateField ?? BUILDER_NONE_VALUE}
+            onValueChange={(v) =>
+              onChange({ ...query, dateField: v === BUILDER_NONE_VALUE ? undefined : v })
+            }
+          >
+            <SelectTrigger className="h-8 w-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value={BUILDER_NONE_VALUE}>
+                {ui.reports.builder.dateFieldDefault}
+              </SelectItem>
+              {dateFields.map((f) => (
+                <SelectItem key={f.key} value={f.key}>
+                  {f.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+
       <BuilderWhereSection
+        entity={query.entity}
         fields={fields}
         where={query.where}
         onChangeWhere={(where) => onChange({ ...query, where })}

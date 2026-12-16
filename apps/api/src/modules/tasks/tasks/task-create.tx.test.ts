@@ -148,4 +148,32 @@ describe('createTaskInTx: автогенерация названия при hid
     });
     expect(task.title).toBe('Переработка — Иванов А.С.');
   });
+
+  it('при targetIsInitial вычисляет deciderIds с актуальными withNumbers и roleActionUserIds из holders (#1616)', async () => {
+    const { deps, plan, emit } = makeHarness({ fields: [], chips: [], hideTitle: false }, null);
+    const idsForStage = vi.fn().mockResolvedValue(['u-cfo']);
+    const recompute = vi.fn().mockResolvedValue({ added: ['u-cfo', 'u-assignee'], removed: [] });
+    deps.deciders = { idsForStage } as never;
+    deps.holders = { recompute } as never;
+
+    await createTaskInTx(deps, {} as never, plan);
+
+    // В idsForStage должны попасть обновлённые customFields (включая выданный счётчик cfCounter).
+    expect(idsForStage).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        customFields: { f1: 'v1', cfCounter: 'ПЕР-2026-014' },
+      }),
+      expect.objectContaining({ id: STAGE_ID }),
+    );
+    expect(emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'task.created',
+      expect.objectContaining({
+        deciderIds: ['u-cfo'],
+        roleActionUserIds: ['u-assignee'],
+      }),
+      expect.anything(),
+    );
+  });
 });

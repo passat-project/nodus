@@ -6,6 +6,7 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
 import {
   WORKFLOW_ENGINE,
   type WorkflowEnginePort,
@@ -62,6 +63,11 @@ export class TaskHoldersService implements OnApplicationBootstrap {
     }
   }
 
+  /** Возвращает актуальных держателей действий задачи из движка маршрутов (без записи в проекцию, #1616). */
+  async awaitingIds(tx: TransactionClient, taskId: string): Promise<string[]> {
+    return this.engine.awaiting(tx, taskId, 'task');
+  }
+
   /** Пересчитать держателей задачи в транзакции вызывающего. Удалённая задача
    *  очищает свой набор; при `emit !== false` и реальном диффе шлёт `task.holders_changed`. */
   async recompute(
@@ -76,6 +82,10 @@ export class TaskHoldersService implements OnApplicationBootstrap {
     }
     const awaiting = task.deletedAt !== null ? [] : await this.engine.awaiting(tx, taskId, 'task');
     const diff = await this.holders.replaceHolders(tx, taskId, awaiting);
+    if (diff.added.length > 0 || diff.removed.length > 0) {
+      // Сбрасываем кэш решающих сразу, чтобы новый решающий не получал 404/старый счётчик (#1616).
+      invalidateAllTaskDecidersCaches([...diff.added, ...diff.removed]);
+    }
     if (
       options.emit !== false &&
       this.eventBus &&

@@ -55,16 +55,18 @@ const KIND = (form: unknown) =>
   }) as unknown as NodeKind;
 
 describe('мета и подсказки единой колонки (#857)', () => {
-  it('projectTypeMeta: живые + привязанные архивные типы, «7 типов»', () => {
-    const kinds = [
-      KIND(undefined),
-      { ...KIND(undefined), id: 'k2', archivedAt: '2026-11-01T00:00:00.000Z' },
-    ] as unknown as NodeKind[];
-    // непривязанный архивный тип невидим — только живой
-    expect(projectTypeMeta(PROJECT(P1, 'Договор', null), kinds)).toBe('1 тип');
-    // архивный тип остаётся видимым, пока привязан
-    expect(projectTypeMeta(PROJECT(P1, 'Договор', ['k1', 'k2']), kinds)).toBe('2 типа');
-    expect(projectTypeMeta(PROJECT(P1, 'Договор', ['k1']), kinds)).toBe('1 тип');
+  it('projectTypeMeta: количество созданных проектов типа (#1616)', () => {
+    expect(projectTypeMeta({ ...PROJECT(P1, 'Договор', null), projectsCount: 0 })).toBe(
+      'Нет проектов',
+    );
+    expect(projectTypeMeta({ ...PROJECT(P1, 'Договор', null), projectsCount: 1 })).toBe('1 проект');
+    expect(projectTypeMeta({ ...PROJECT(P1, 'Договор', null), projectsCount: 3 })).toBe(
+      '3 проекта',
+    );
+    expect(projectTypeMeta({ ...PROJECT(P1, 'Договор', null), projectsCount: 7 })).toBe(
+      '7 проектов',
+    );
+    expect(projectTypeMeta(PROJECT(P1, 'Договор', null))).toBe('Нет проектов');
   });
 
   it('allowedProjectTypes — модель исключений #665', () => {

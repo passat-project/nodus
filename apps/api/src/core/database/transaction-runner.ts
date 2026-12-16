@@ -1,7 +1,25 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable, Logger } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
+
+/** Хранилище post-commit колбэков текущей интерактивной транзакции (#1616). */
+const postCommitHooks = new AsyncLocalStorage<Array<() => void>>();
+
+/**
+ * Регистрирует синхронный побочный эффект (например, сброс in-memory кэша), который
+ * выполнится строго ПОСЛЕ успешного `COMMIT` текущей транзакции `TransactionRunner.run`.
+ * При откате/ретрае колбэки не вызываются; вне транзакции выполняется немедленно.
+ */
+export function runAfterCommit(fn: () => void): void {
+  const hooks = postCommitHooks.getStore();
+  if (hooks) {
+    hooks.push(fn);
+  } else {
+    fn();
+  }
+}
 
 /** Коды PostgreSQL (сериализация и deadlock), на которых транзакцию безопасно повторить. */
 const RETRYABLE_PG_CODES = new Set(['40001', '40P01']);
@@ -26,9 +44,24 @@ export class TransactionRunner {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Выполняет fn в интерактивной транзакции с таймаутом (защита от зависших tx). */
-  run<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T> {
-    return this.prisma.$transaction(fn, { timeout: 10_000 });
+  /** Выполняет fn в интерактивной транзакции с таймаутом (защита от зависших tx) и прогоняет post-commit хуки. */
+  async run<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T> {
+    const hooks: Array<() => void> = [];
+    const result = await postCommitHooks.run(hooks, () =>
+      this.prisma.$transaction(fn, { timeout: 10_000 }),
+    );
+    for (const hook of hooks) {
+      try {
+        hook();
+      } catch (error) {
+        // Транзакция уже закоммичена — изолируем падение post-commit хука, не ломая ответ и остальные хуки (#1616).
+        this.logger.error(
+          'Post-commit hook failed',
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
+    return result;
   }
 
   /**

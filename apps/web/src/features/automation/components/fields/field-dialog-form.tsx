@@ -21,7 +21,7 @@ import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor
 import { CounterPanel } from './counter-panel.js';
 import { FieldDefaultValue } from './field-default-value.js';
 import { FieldKindOptions } from './field-kind-picker.js';
-import { FieldOptionsEditor } from './field-options-editor.js';
+import { FieldOptionsSection } from './field-dialog-options-section.js';
 import { FieldSettings, SettingRow } from './field-settings.js';
 import { FieldUsagePicker } from './field-usage-picker.js';
 
@@ -93,7 +93,8 @@ export function FieldDialogForm({
     (familyModifier(family) !== null ||
       family === 'number' ||
       family === 'money' ||
-      family === 'registry_row');
+      family === 'registry_row' ||
+      family === 'project');
   // «Карточка сотрудника» (#814) — место использования, а не вид: умолчание,
   // отчёты и формулы относятся к местам-записям и видны всегда. Карточка их
   // не исполняет (значение вводится вручную), но скрывать секции по галочке
@@ -166,9 +167,23 @@ export function FieldDialogForm({
                 {/* Редактор form-варианта — сам контрол с рамкой: обёртка
                     давала двойной бордюр (рамка в рамке). У существующего
                     атрибута берём настоящее определение (справочник и имена
-                    ссылок), у нового — черновик. */}
+                    ссылок), но подмешиваем актуальные настройки из черновика
+                    (например, `projectTypeIds` для типа «Проект», #1616). */}
                 <CustomFieldEditor
-                  definition={definition ?? preview}
+                  definition={
+                    definition
+                      ? {
+                          ...definition,
+                          settings: {
+                            ...definition.settings,
+                            ...preview.settings,
+                            ...(draft.family === 'project'
+                              ? { projectTypeIds: draft.settings.projectTypeIds }
+                              : {}),
+                          },
+                        }
+                      : preview
+                  }
                   value={draft.companyValue ?? undefined}
                   refs={draft.companyRefs}
                   disabled={disabled}
@@ -266,42 +281,17 @@ export function FieldDialogForm({
       )}
 
       {list ? (
-        <section className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <NodeLabel label={ui.customFields.dialog.options} />
-            <span className="text-label-sm text-muted-foreground">
-              {ui.customFields.dialog.optionDefault}
-            </span>
-          </div>
-          {shared ? (
-            <p className="text-xs text-muted-foreground">{ui.customFields.dialog.optionsShared}</p>
-          ) : null}
-          {optionsReadOnly ? (
-            <p className="text-xs text-muted-foreground">
-              {ui.customFields.dialog.dictionaryReadOnly}
-            </p>
-          ) : null}
-          <FieldOptionsEditor
-            options={draft.options}
-            defaultIds={draft.defaultOptionIds}
-            multiple={type === 'multienum'}
-            disabled={disabled}
-            optionsReadOnly={optionsReadOnly}
-            onChange={(options) => onChange({ options })}
-            onDefaultChange={(defaultOptionIds) => onChange({ defaultOptionIds })}
-          />
-          {errors.options ? <p className="text-xs text-danger">{errors.options}</p> : null}
-          {removedOptions > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {ui.customFields.dialog.optionsDeleteHint}
-            </p>
-          ) : null}
-          {issues.includes('optionsDuplicate') ? (
-            <p className="text-xs text-danger">{ui.customFields.dialog.optionsDuplicate}</p>
-          ) : draft.options.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{ui.customFields.dialog.optionsEmpty}</p>
-          ) : null}
-        </section>
+        <FieldOptionsSection
+          draft={draft}
+          multiple={type === 'multienum'}
+          shared={shared}
+          disabled={disabled}
+          optionsReadOnly={optionsReadOnly}
+          errors={errors}
+          issues={issues}
+          removedOptions={removedOptions}
+          onChange={onChange}
+        />
       ) : null}
 
       {family && !list && family !== 'counter' && !draft.isCompany && preview ? (

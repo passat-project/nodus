@@ -13,7 +13,8 @@ import type { EventBus } from '../../../core/events/event-bus.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import type { FormulaTitleEvaluator } from '../../custom-fields/ports/formula-title.port.js';
-import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
+import { taskNumberTarget } from './task-number-target.js';
+export { taskNumberTarget } from './task-number-target.js';
 import {
   numberingFailureException,
   type NumberIssue,
@@ -23,6 +24,10 @@ import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
 import type { TaskHoldersService } from '../holders/task-holders.service.js';
+import {
+  invalidateAllTaskDecidersCaches,
+  type TaskDeciders,
+} from '../access/task-deciders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
@@ -87,6 +92,8 @@ export interface TaskCreateDeps {
   engine?: WorkflowEnginePort;
   /** Синхронный пересчёт проекции «Мои действия» в той же транзакции (#438). */
   holders?: TaskHoldersService;
+  /** Решающие начального статуса (#1616): вычисление адресатов `action.decision` при создании. */
+  deciders?: Pick<TaskDeciders, 'idsForStage'>;
   /** Серверное вычисление формулы названия при скрытом поле заголовка (#437). */
   titleEvaluator?: FormulaTitleEvaluator;
   /** Материализация формул привязки типа при создании задачи (BIZ-08). */
@@ -272,7 +279,11 @@ export async function createTaskInTx(
       ...(needsAutoTitle ? { title: resolvedTitle } : {}),
     });
   }
-  const task: CreatedTaskRow = needsAutoTitle ? { ...created, title: resolvedTitle } : created;
+  const task: CreatedTaskRow = {
+    ...created,
+    ...(fieldsUpdated ? { customFields: withNumbers as never } : {}),
+    ...(needsAutoTitle ? { title: resolvedTitle } : {}),
+  };
   let finalStage: { id: string; systemState: string; outcome: string | null } = plan.initial;
   if (!plan.targetIsInitial && plan.requested) {
     if (!deps.engine) {
@@ -296,7 +307,37 @@ export async function createTaskInTx(
   });
   // Синхронное наполнение проекции «Мои действия» (#438): следующий GET
   // счётчика и доски сразу видит созданную задачу без гонки с outbox.
-  if (deps.holders) await deps.holders.recompute(tx, task.id);
+  const holdersDiff = deps.holders ? await deps.holders.recompute(tx, task.id) : null;
+  // Решающие начального статуса (#1616): если задача осталась в начальной стадии
+  // (не уехала переходом `engine.execute`, который сам шлёт `task.stage_changed`),
+  // вычисляем внешних решающих (`action.decision`) и ролевых держателей кнопок (`task.stage_action`).
+  const deciderIds =
+    plan.targetIsInitial && deps.deciders
+      ? (
+          await deps.deciders.idsForStage(
+            tx,
+            {
+              id: task.id,
+              workflowId: task.workflowId,
+              stageId: plan.initial.id,
+              systemState: plan.initial.systemState,
+              creatorId: plan.authorId,
+              assigneeId: plan.assigneeId,
+              projectId: task.projectId,
+              confidential: task.confidential,
+              customFields: (task.customFields ?? {}) as Record<string, unknown>,
+            },
+            { id: plan.initial.id, systemState: plan.initial.systemState },
+          )
+        ).slice(0, 200)
+      : [];
+  const deciderSet = new Set(deciderIds);
+  const roleActionUserIds =
+    plan.targetIsInitial && holdersDiff
+      ? holdersDiff.added.filter((uid) => !deciderSet.has(uid)).slice(0, 200)
+      : [];
+  // Новая задача может сразу появиться у решающих — post-commit сброс TTL-кэша (#1616).
+  if (deciderIds.length > 0) invalidateAllTaskDecidersCaches(deciderIds);
   const parentAudience =
     task.parentId && typeof deps.repo.parentAudienceIds === 'function'
       ? await deps.repo.parentAudienceIds(tx, task.parentId)
@@ -310,58 +351,11 @@ export async function createTaskInTx(
         assigneeId: plan.assigneeId,
         participants: plan.participants,
       }),
+      ...(deciderIds.length > 0 ? { deciderIds } : {}),
+      ...(roleActionUserIds.length > 0 ? { roleActionUserIds } : {}),
       ...(parentAudience.length > 0 ? { parentAudience } : {}),
     },
     { actorId: plan.authorId, aggregateType: 'task', aggregateId: task.id },
   );
   return task;
-}
-
-/**
- * Место счётчика новой/меняемой задачи (#630): папки снаружи, проект,
- * родитель, значения источников. Одна реализация на создание, смену типа
- * и шаг «Создать задачи по шаблону».
- */
-export async function taskNumberTarget(
-  deps: Pick<TaskCreateDeps, 'projects' | 'repo'>,
-  tx: TransactionClient,
-  input: {
-    typeId: string;
-    nodeId: string | null;
-    projectId: string | null;
-    parentId: string | null;
-    customFields: Record<string, unknown>;
-  },
-): Promise<NumberTarget> {
-  const [contexts, parent] = await Promise.all([
-    deps.projects.numberContext(
-      input.projectId ? [input.projectId] : [],
-      input.nodeId ? [input.nodeId] : [],
-      tx,
-    ),
-    input.parentId ? deps.repo.findWithParticipants(input.parentId, tx) : Promise.resolve(null),
-  ]);
-  const project = contexts.projects[0];
-  const byId = new Map(contexts.nodes.map((node) => [node.id, node]));
-  const chain: typeof contexts.nodes = [];
-  let current = input.nodeId ? byId.get(input.nodeId) : undefined;
-  while (current) {
-    chain.push(current);
-    current = current.parentId ? byId.get(current.parentId) : undefined;
-  }
-  return {
-    host: 'task',
-    typeId: input.typeId,
-    folders: chain.map((node) => ({ id: node.id, kindId: node.kindId })),
-    projectId: project?.id ?? null,
-    portfolioId: project?.portfolioId ?? null,
-    projectTypeId: project?.typeId ?? null,
-    parentTaskId: input.parentId,
-    sources: {
-      self: input.customFields,
-      project: project?.values ?? null,
-      parentTask: (parent?.customFields ?? null) as Record<string, unknown> | null,
-      folders: chain.map((node) => ({ kindId: node.kindId, values: node.values })),
-    },
-  };
 }

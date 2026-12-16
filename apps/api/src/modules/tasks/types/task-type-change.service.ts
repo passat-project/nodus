@@ -17,6 +17,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { invalidateAllTaskDecidersCaches, TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -61,6 +62,7 @@ export class TaskTypeChangeService {
     @Optional()
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
+    @Optional() private readonly deciders?: TaskDeciders,
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
@@ -138,11 +140,42 @@ export class TaskTypeChangeService {
             resultIssued: s.resultIssued ?? false,
           })),
         ).issuedStageIds.has(freshTarget.id);
-        await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, {
+        const deciderIds = this.deciders
+          ? (
+              await this.deciders.idsForStage(
+                tx,
+                {
+                  id: task.id,
+                  workflowId,
+                  stageId: freshTarget.id,
+                  systemState: freshTarget.systemState,
+                  creatorId: task.creatorId,
+                  assigneeId: task.assigneeId,
+                  projectId: task.projectId,
+                  confidential: task.confidential,
+                  customFields: (task.customFields ?? {}) as Record<string, unknown>,
+                },
+                { id: freshTarget.id, systemState: freshTarget.systemState },
+              )
+            ).slice(0, 200)
+          : [];
+        const deciderSet = new Set(deciderIds);
+        const stageMeta = {
           transitionId: null,
-          cause: 'type_change',
-        });
+          cause: 'type_change' as const,
+          ...(deciderIds.length > 0 ? { deciderIds } : {}),
+        };
+        if (this.holders && typeof this.holders.awaitingIds === 'function') {
+          await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, stageMeta, {
+            resolveRoleActionUserIds: async () =>
+              (await this.holders!.awaitingIds(tx, taskId)).filter((uid) => !deciderSet.has(uid)),
+          });
+        } else {
+          await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, stageMeta);
+        }
       }
+      // Смена типа могла сменить маршрут и решающих — post-commit сброс кэша (#1616).
+      invalidateAllTaskDecidersCaches();
       // Смена типа могла сменить маршрут/стадию: старый раунд закрывается,
       // новый стартует по кнопке новой стадии (или не стартует — обычная).
       await this.press.ensureForStage(tx, 'task', taskId, {

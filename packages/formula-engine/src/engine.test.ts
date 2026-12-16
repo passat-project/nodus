@@ -116,13 +116,35 @@ describe('evaluate: функции', () => {
     expect(call('len', [self(1)])).toBe(0);
   });
 
-  it('ТЕКСТ дополняет нулями', () => {
+  it('ТЕКСТ дополняет нулями и форматирует ISO-даты (#1616)', () => {
     expect(
       evaluate({ kind: 'call', fn: 'text', args: [lit(7), lit('000')] }, resolver({})).value,
     ).toBe('007');
     expect(
       evaluate({ kind: 'call', fn: 'text', args: [lit(7.5), lit('00.00')] }, resolver({})).value,
     ).toBe('07.50');
+    expect(
+      evaluate(
+        { kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit('ДД.ММ.ГГГГ')] },
+        resolver({}),
+      ).value,
+    ).toBe('16.12.2026');
+    expect(
+      evaluate(
+        { kind: 'call', fn: 'text', args: [lit('2026-01-05'), lit('DD.MM.YY')] },
+        resolver({}),
+      ).value,
+    ).toBe('05.01.26');
+    expect(
+      evaluate(
+        { kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit('ГГГГ-ММ')] },
+        resolver({}),
+      ).value,
+    ).toBe('2026-12');
+    expect(
+      evaluate({ kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit('плохой')] }, resolver({}))
+        .error?.code,
+    ).toBe('type_mismatch');
   });
 
   it('ГОД/МЕСЯЦ/ДЕНЬ и РАЗНДАТ по ISO-датам', () => {
@@ -257,5 +279,15 @@ describe('округление без двоичного шума (#632)', () =>
     expect(call('rounddown', 1, 0)).toBe(1);
     expect(call('roundup', 1.0000005, 0)).toBe(2);
     expect(call('rounddown', 1.999999999, 0)).toBe(1);
+  });
+
+  it('ТЕКСТ с длинным невалидным шаблоном даты не подвержен ReDoS (#1616)', () => {
+    const start = performance.now();
+    const res = evaluate(
+      { kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit(`${'Y'.repeat(100)}!`)] },
+      resolver({}),
+    );
+    expect(res.error?.code).toBe('type_mismatch');
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });

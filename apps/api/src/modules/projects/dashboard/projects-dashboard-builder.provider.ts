@@ -137,6 +137,24 @@ export async function executeFoldersIssuedRatio(
   };
 }
 
+/** Загружает ID скрытых секретных проектов актёра для маскировки `cf.*(project)` в BI (I8, #1616). */
+async function resolveHiddenProjectIds(
+  prisma: PrismaService,
+  actor: AuthUser,
+  participantProjectIds: readonly string[],
+): Promise<string[]> {
+  if (actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)) return [];
+  const rows = await prisma.project.findMany({
+    select: { id: true },
+    where: {
+      visibility: 'secret',
+      ...(participantProjectIds.length > 0 ? { id: { notIn: [...participantProjectIds] } } : {}),
+    },
+    take: 5000,
+  });
+  return rows.map((r) => r.id);
+}
+
 /** Выполняет No-Code BI-конструктор для `projects` и `folders` строго с разрешёнными показателями `actor`. */
 export async function executeProjectsBuilder(
   prisma: PrismaService,
@@ -145,11 +163,10 @@ export async function executeProjectsBuilder(
   participantProjectIds: readonly string[],
   hydrator?: FolderIndicatorHydratorService,
 ): Promise<WidgetQueryResult> {
-  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(
-    prisma,
-    actor,
-    hydrator,
-  );
+  const [{ cfDefs, indicatorDefs, ancestorDefs }, hiddenProjectIds] = await Promise.all([
+    loadProjectAndFolderMeta(prisma, actor, hydrator),
+    resolveHiddenProjectIds(prisma, actor, participantProjectIds),
+  ]);
   const bq =
     query.kind === 'pivot' || query.kind === 'table'
       ? query.builderQuery
@@ -166,8 +183,9 @@ export async function executeProjectsBuilder(
       ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs, {
           includeAncestors: queryUsesAncestor(bq),
           scopeProjectId: scopeContext?.kind === 'project' ? scopeContext.projectId : undefined,
+          hiddenProjectIds,
         })
-      : buildProjectsSqlSpec(cfDefs);
+      : buildProjectsSqlSpec(cfDefs, hiddenProjectIds);
   return executeBiBuilderQuery(prisma, query, spec, rbacSql, bounds);
 }
 
@@ -179,11 +197,10 @@ export async function executeProjectsDrilldown(
   participantProjectIds: readonly string[],
   hydrator?: FolderIndicatorHydratorService,
 ): Promise<DrilldownResponse> {
-  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(
-    prisma,
-    actor,
-    hydrator,
-  );
+  const [{ cfDefs, indicatorDefs, ancestorDefs }, hiddenProjectIds] = await Promise.all([
+    loadProjectAndFolderMeta(prisma, actor, hydrator),
+    resolveHiddenProjectIds(prisma, actor, participantProjectIds),
+  ]);
   const bq =
     body.query.kind === 'pivot' || body.query.kind === 'table'
       ? body.query.builderQuery
@@ -196,8 +213,9 @@ export async function executeProjectsDrilldown(
       ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs, {
           includeAncestors: queryUsesAncestor(bq),
           scopeProjectId: scopeContext?.kind === 'project' ? scopeContext.projectId : undefined,
+          hiddenProjectIds,
         })
-      : buildProjectsSqlSpec(cfDefs);
+      : buildProjectsSqlSpec(cfDefs, hiddenProjectIds);
   const rbacSql = buildProjectsRbacSql(actor, participantProjectIds, scopeContext);
   const extra: Prisma.Sql[] = [];
   if (body.dimension === 'projectStatus' && body.bucketKey) {
@@ -222,7 +240,9 @@ export async function describeProjectsSchemas(
     hydrator,
   );
   return [
-    buildBiEntitySchema(buildProjectsSqlSpec(cfDefs)),
-    buildBiEntitySchema(buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs)),
+    buildBiEntitySchema(buildProjectsSqlSpec(cfDefs, [])),
+    buildBiEntitySchema(
+      buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs, { hiddenProjectIds: [] }),
+    ),
   ];
 }

@@ -13,6 +13,7 @@
 - `reports-file-access.provider.ts` / `reports-file-access.module.ts` — `@Global()`-контрибьютор `ReportsFileAccessContributor` (`fileAccessContext = 'report_media'`).
 - `reports-ports.module.ts` — реализация порта `REPORT_READER` для модуля `projects`.
 - `reports-catalog.seeder.ts` — идемпотентный посев системных шаблонов и стартовых общих отчётов («засев один раз», ADR-0021).
+- BI-конструктор (`core/lists/bi-query-*.ts`, `tasks-dashboard-specs.provider.ts`, #1616) — поддерживает системные колонки задач (`typeId`, `stageId`, `stageOutcome`, `creator`, `creatorDepartment`, `projectId` с подписью), кастомные поля `duration` в часах (`/ 60`) и `project` с per-actor SQL-маскировкой `hiddenProjectIds` (I8), выбор поля даты периода (`bq.dateField`), глобальные и кросс-фильтры (`query.filters`), а также календарные периоды (`this_year`, `prev_year` и пикер месяцев/годов).
 
 ## События (`REPORT_EVENTS`)
 

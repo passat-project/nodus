@@ -9,6 +9,7 @@ import type {
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export interface MovableTask {
@@ -52,6 +53,7 @@ export class StageMover {
     target: WorkflowEntityStage,
     actorId: string | null,
     meta: WorkflowStageChangeMeta,
+    hooks?: { resolveRoleActionUserIds?: () => Promise<string[]> },
   ): Promise<void> {
     const stateChanged = target.systemState !== task.systemState;
     const now = new Date();
@@ -67,6 +69,15 @@ export class StageMover {
       ...this.stateFields(task, target.systemState, now),
       ...(resultIssuedAt !== undefined ? { resultIssuedAt } : {}),
     });
+    // Точечный post-commit сброс кэша новых решающих (без thrashing всех 170 сотрудников и workflow_migration, #1616).
+    if (meta.cause !== 'workflow_migration' && meta.deciderIds?.length) {
+      invalidateAllTaskDecidersCaches(meta.deciderIds);
+    }
+    const resolvedRoleActionUserIds = meta.roleActionUserIds?.length
+      ? [...meta.roleActionUserIds]
+      : hooks?.resolveRoleActionUserIds
+        ? (await hooks.resolveRoleActionUserIds()).slice(0, 200)
+        : [];
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
     const parentAudience =
       task.parentId && typeof this.tasks.parentAudienceIds === 'function'
@@ -111,8 +122,8 @@ export class StageMover {
         ...(meta.commentLabel ? { commentLabel: meta.commentLabel.slice(0, 60) } : {}),
         ...(meta.result ? { result: meta.result } : {}),
         ...(meta.deciderIds?.length ? { deciderIds: [...meta.deciderIds] } : {}),
-        ...(meta.roleActionUserIds?.length
-          ? { roleActionUserIds: [...meta.roleActionUserIds] }
+        ...(resolvedRoleActionUserIds.length > 0
+          ? { roleActionUserIds: resolvedRoleActionUserIds }
           : {}),
       },
       meta2,

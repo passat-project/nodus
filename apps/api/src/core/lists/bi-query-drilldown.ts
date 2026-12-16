@@ -12,6 +12,11 @@ import type { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import type { PeriodBounds } from '../ports/dashboard-period.js';
 import {
+  buildBiCrossFilterClausesSql,
+  buildBiPeriodClauseSql,
+  resolvePeriodDateField,
+} from './bi-query-context-filters.js';
+import {
   buildBiFilterClausesSql,
   buildDateBucketSql,
   resolveBiField,
@@ -95,7 +100,7 @@ export async function executeBiTable(
   const selectCols = resolvedCols.map(
     (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
   );
-  const orderExpr = spec.dateExpr ?? spec.idExpr;
+  const orderExpr = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
 
   const [countRows, dataRows] = await Promise.all([
     tx.$queryRaw<{ cnt: number }[]>`
@@ -138,6 +143,47 @@ export async function executeBiTable(
   };
 }
 
+const DRILLDOWN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Строит WHERE-предикат для оси drill-down (`bucketKey` или `seriesKey`) без коррелированного
+ * скалярного `SubPlan` на каждую строку (#1616): для UUID/сентинелов сравнивает `keyExpr`,
+ * а для текстовых подписей ссылочных `cf.*` использует один `InitPlan`.
+ */
+function buildDrilldownAxisClauseSql(
+  field: ResolvedBiField,
+  dim: { keyExpr: Prisma.Sql; labelExpr: Prisma.Sql },
+  value: string,
+): Prisma.Sql {
+  if (value === '__empty__' || value === '__hidden_project__' || DRILLDOWN_UUID_RE.test(value)) {
+    return Prisma.sql`COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${value}`;
+  }
+  if (field.labelForKeyExpr) {
+    if (value === BI_EMPTY_LABEL) {
+      return Prisma.sql`(${dim.keyExpr} IS NULL OR btrim((${dim.keyExpr})::text) = '')`;
+    }
+    if (field.type === 'project') {
+      if (value === 'Скрытый проект') {
+        return Prisma.sql`(${dim.keyExpr})::text = '__hidden_project__'`;
+      }
+      if (value === 'Удалённый проект') {
+        return Prisma.sql`((${dim.keyExpr})::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND NOT ((${dim.keyExpr})::text = ANY(ARRAY(SELECT p."id"::text FROM "projects" p))))`;
+      }
+      return Prisma.sql`(${dim.keyExpr})::text IN (SELECT p."id"::text FROM "projects" p WHERE p."name" = ${value})`;
+    }
+    if (field.type === 'user') {
+      return Prisma.sql`((${dim.keyExpr})::text = ${value} OR (${dim.keyExpr})::text IN (SELECT u."id"::text FROM "users" u WHERE u."display_name" = ${value}))`;
+    }
+    if (field.type === 'department') {
+      return Prisma.sql`((${dim.keyExpr})::text = ${value} OR (${dim.keyExpr})::text IN (SELECT d."id"::text FROM "departments" d WHERE d."name" = ${value}))`;
+    }
+    if (field.type === 'enum') {
+      return Prisma.sql`((${dim.keyExpr})::text = ${value} OR (${dim.keyExpr})::text IN (SELECT di."id"::text FROM "dictionary_items" di WHERE di."name" = ${value}))`;
+    }
+  }
+  return Prisma.sql`(COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${value} OR COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${value})`;
+}
+
 /**
  * Универсальный исполнитель Drill-down («Показать записи») поверх `BiEntitySqlSpec`
  * и обязательного `rbacWhere` (I8 — чужие секретные записи не попадают).
@@ -158,38 +204,38 @@ export async function executeBiDrilldown(
         ? body.query.builderQuery
         : undefined;
 
-  const clauses: Prisma.Sql[] = [...rbacWhere, ...extraBucketClauses];
+  const filters = 'filters' in body.query ? body.query.filters : undefined;
+  const clauses: Prisma.Sql[] = [
+    ...rbacWhere,
+    ...extraBucketClauses,
+    ...buildBiCrossFilterClausesSql(filters, spec, bq),
+  ];
   const unnestFields: ResolvedBiField[] = [];
   if (bq) {
     clauses.push(...buildBiFilterClausesSql(bq.where, spec));
     if (body.bucketKey && bq.groupBy) {
       const f = resolveBiField(bq.groupBy.field, spec);
       unnestFields.push(f);
-      const dim = buildDimSql(f, bq.groupBy.dateBucket);
       clauses.push(
-        Prisma.sql`(COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${body.bucketKey} OR COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.bucketKey})`,
+        buildDrilldownAxisClauseSql(f, buildDimSql(f, bq.groupBy.dateBucket), body.bucketKey),
       );
     }
     if (body.seriesKey && bq.seriesBy) {
       const f = resolveBiField(bq.seriesBy.field, spec);
       unnestFields.push(f);
-      const dim = buildDimSql(f, bq.seriesBy.dateBucket);
       clauses.push(
-        Prisma.sql`COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.seriesKey}`,
+        buildDrilldownAxisClauseSql(f, buildDimSql(f, bq.seriesBy.dateBucket), body.seriesKey),
       );
     }
   }
   const lateralSql = buildUnnestSql(unnestFields);
-  if (periodBounds?.from && spec.dateExpr) {
-    clauses.push(
-      Prisma.sql`${spec.dateExpr} >= ${periodBounds.from} AND ${spec.dateExpr} <= ${periodBounds.to}`,
-    );
-  }
+  const periodClause = buildBiPeriodClauseSql(periodBounds, bq, spec);
+  if (periodClause) clauses.push(periodClause);
   const whereSql = joinWhereSql(clauses);
   const subSql = spec.subtitleExpr
     ? Prisma.sql`(${spec.subtitleExpr})::text`
     : Prisma.sql`NULL::text`;
-  const orderSql = spec.dateExpr ?? spec.idExpr;
+  const orderSql = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
   const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
   return runWithBiTimeout(prisma, async (tx) => {

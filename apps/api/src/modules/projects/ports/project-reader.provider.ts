@@ -225,6 +225,16 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     };
   }
 
+  /** Узкий батч `projectId → typeId` без чтения `custom_fields` и `project_nodes` (#1616). */
+  async projectTypesByIds(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string>> {
+    if (ids.length === 0 || !(await this.enabled())) return new Map();
+    const rows = await this.projects.findTypeIdsByIds(ids, tx);
+    return new Map(rows.map((row) => [row.id, row.typeId]));
+  }
+
   async numberHostsOfTypes(
     projectTypeIds: readonly string[],
     nodeKindIds: readonly string[],

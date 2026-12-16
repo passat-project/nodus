@@ -56,7 +56,7 @@ export interface FieldDraft {
   modifier: boolean;
   name: string;
   hint: string;
-  settings: Pick<CustomFieldSettings, 'precision' | 'currencyId' | 'registryId'>;
+  settings: Pick<CustomFieldSettings, 'precision' | 'currencyId' | 'registryId' | 'projectTypeIds'>;
   /** Режим умолчания не-списка: «Значение» без выбранного значения — ещё
    *  не умолчание (сохранится как «нет»). */
   defaultMode: DefaultMode;
@@ -149,6 +149,9 @@ export function draftOf(
       ...(definition.settings.registryId !== undefined
         ? { registryId: definition.settings.registryId }
         : {}),
+      ...(definition.settings.projectTypeIds !== undefined
+        ? { projectTypeIds: definition.settings.projectTypeIds }
+        : {}),
     },
     defaultMode: list ? 'none' : (definition.defaultValue?.kind ?? 'none'),
     defaultValue: list ? null : definition.defaultValue,
@@ -223,7 +226,9 @@ export function draftDefinition(
           ? { precision: draft.settings.precision ?? 0 }
           : type === 'registry_row' && draft.settings.registryId
             ? { registryId: draft.settings.registryId }
-            : {},
+            : type === 'project' && draft.settings.projectTypeIds?.length
+              ? { projectTypeIds: draft.settings.projectTypeIds }
+              : {},
     dictionary: null,
     defaultValue: null,
     defaultRefs: [],

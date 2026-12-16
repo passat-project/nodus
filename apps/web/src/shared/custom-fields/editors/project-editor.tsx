@@ -18,7 +18,31 @@ export function ProjectEditor(props: EditorProps) {
   const { data } = useProjectsList({ enabled: available });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const projects = data?.items ?? [];
+  const allowedTypeIds = props.definition.settings?.projectTypeIds;
+  const allProjects = data?.items ?? [];
+  // Ограничение доступных типов проектов из настроек атрибута (#1616); пустой список = все типы.
+  const projects =
+    allowedTypeIds && allowedTypeIds.length > 0
+      ? allProjects.filter(
+          (project) => project.type != null && allowedTypeIds.includes(project.type.id),
+        )
+      : allProjects;
+  // Фолбэк ссылки из уже загруженного справочника проектов (#1616): если родительская форма
+  // (окно создания, конструктор условий, пресеты) передала `refs={[]}`, выбранный проект всё равно
+  // отображается своим названием, а не заглушкой «Запись недоступна».
+  const refsMap = new Map(refsById(props.refs));
+  if (typeof props.value === 'string' && !refsMap.has(props.value)) {
+    const selected = allProjects.find((project) => project.id === props.value);
+    if (selected) {
+      refsMap.set(selected.id, {
+        kind: 'project',
+        id: selected.id,
+        name: selected.name,
+        avatarUrl: null,
+        archived: false,
+      });
+    }
+  }
   const q = query.trim().toLowerCase();
   const visible = q
     ? projects.filter(
@@ -58,7 +82,8 @@ export function ProjectEditor(props: EditorProps) {
           <CustomFieldValueView
             definition={props.definition}
             value={props.value}
-            refs={refsById(props.refs)}
+            refs={refsMap}
+            interactive={false}
           />
         </EditorTrigger>
       }

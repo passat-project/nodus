@@ -65,7 +65,7 @@ export const customFieldTypeSchema = z.enum([
 ]);
 export type CustomFieldType = z.infer<typeof customFieldTypeSchema>;
 
-/** Настройки типа: точность числа, валюта денег, справочник списка, целевой реестр. */
+/** Настройки типа: точность числа, валюта денег, справочник списка, целевой реестр, типы проектов. */
 export const customFieldSettingsSchema = z
   .object({
     precision: z.number().int().min(0).max(6).optional(),
@@ -73,6 +73,8 @@ export const customFieldSettingsSchema = z
     dictionaryId: z.uuid().optional(),
     /** Идентификатор целевого реестра для типа `registry_row` (#636, неизменен после создания). */
     registryId: z.uuid().optional(),
+    /** Ограничение доступных типов проектов для типа `project` (#1616); пусто = все типы. */
+    projectTypeIds: z.array(z.uuid()).max(100).optional(),
   })
   .strict();
 export type CustomFieldSettings = z.infer<typeof customFieldSettingsSchema>;
@@ -82,6 +84,8 @@ export const customFieldSettingsPatchSchema = z
   .object({
     precision: z.number().int().min(0).max(6).optional(),
     currencyId: z.uuid().nullable().optional(),
+    /** Обновление разрешённых типов проектов для атрибута типа `project` (#1616). */
+    projectTypeIds: z.array(z.uuid()).max(100).optional(),
   })
   .strict();
 export type CustomFieldSettingsPatch = z.infer<typeof customFieldSettingsPatchSchema>;

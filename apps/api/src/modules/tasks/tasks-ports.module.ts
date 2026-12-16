@@ -18,6 +18,8 @@ import { ChecklistRepository } from './checklist/checklist.repository.js';
 import { TaskAttachmentsRepository } from './attachments/task-attachments.repository.js';
 import { TaskCreatePolicy } from './tasks/task-create.policy.js';
 import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
+import { TaskHoldersRepository } from './holders/task-holders.repository.js';
+import { TaskHoldersService } from './holders/task-holders.service.js';
 import { TaskStepCreator } from './workflow/task-step-creator.js';
 import { RecordOriginsRepository } from './workflow/record-origins.repository.js';
 import { CUSTOM_FIELD_VALUES_READER } from './ports/custom-field-values.port.js';
@@ -133,6 +135,8 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     ResultsRepository,
     TaskCreatePolicy,
     TaskCreationScope,
+    TaskHoldersRepository,
+    TaskHoldersService,
     TaskStepCreator,
     { provide: WORKFLOW_TASK_CREATOR, useExisting: TaskStepCreator },
   ],

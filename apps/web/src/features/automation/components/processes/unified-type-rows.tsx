@@ -93,12 +93,11 @@ export function ProcessTypeRow({
   );
 }
 
-/** Строка типа проекта: мета «7 типов», меню настроек/копия/архив. */
+/** Строка типа проекта: мета — количество созданных проектов, меню настроек/копия/архив. */
 export function ProjectTypeRow({
   type,
   selected,
   canSetup,
-  kinds,
   onSelect,
   onOpenSettings,
   onCopy,
@@ -108,7 +107,6 @@ export function ProjectTypeRow({
   type: ProjectType;
   selected: boolean;
   canSetup: boolean;
-  kinds: readonly NodeKind[];
   onSelect: () => void;
   onOpenSettings: () => void;
   onCopy: () => void;
@@ -123,7 +121,7 @@ export function ProjectTypeRow({
         </UnifiedTypeTile>
       }
       name={type.name}
-      meta={projectTypeMeta(type, kinds)}
+      meta={projectTypeMeta(type)}
       selected={selected}
       archived={type.archivedAt !== null}
       menu={

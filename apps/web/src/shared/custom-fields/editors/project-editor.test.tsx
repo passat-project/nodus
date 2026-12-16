@@ -7,8 +7,9 @@ import { ui } from '@nodus/contracts';
 const projects = vi.hoisted(() => ({
   available: true,
   list: [
-    { id: 'p-1', name: 'Тендер УП', code: '2026-1', color: 'blue' },
-    { id: 'p-2', name: 'Офис', code: '2026-2', color: 'green' },
+    { id: 'p-1', name: 'Тендер УП', code: '2026-1', color: 'blue', type: { id: 'pt-contract' } },
+    { id: 'p-2', name: 'Офис', code: '2026-2', color: 'green', type: { id: 'pt-topic' } },
+    { id: 'p-3', name: 'Переработки', code: null, color: 'blue', type: { id: 'pt-overtime' } },
   ],
 }));
 
@@ -75,5 +76,41 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
     const panel = document.querySelector('[data-slot="popover-content"]');
     expect(panel?.className).toContain('w-(--radix-popover-trigger-width)');
     expect(panel?.className).not.toContain('w-[22rem]');
+  });
+
+  it('фильтрует проекты по settings.projectTypeIds и скрывает служебные типы (#1616)', () => {
+    const filteredDefinition = {
+      ...definition,
+      settings: { projectTypeIds: ['pt-contract', 'pt-topic'] },
+    } as CustomFieldDefinition;
+    render(
+      <ProjectEditor
+        definition={filteredDefinition}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
+    expect(screen.getByText('Тендер УП')).toBeTruthy();
+    expect(screen.getByText('Офис')).toBeTruthy();
+    expect(screen.queryByText('Переработки')).toBeNull();
+  });
+
+  it('показывает название выбранного проекта из справочника, даже если родитель передал пустой refs=[] (#1616)', () => {
+    render(
+      <ProjectEditor
+        definition={definition}
+        value="p-1"
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Тендер УП')).toBeTruthy();
+    expect(screen.queryByText(ui.customFields.block.unavailable)).toBeNull();
   });
 });

@@ -259,6 +259,18 @@ export class ProjectsRepository {
     });
   }
 
+  /** Узкий батч `id → typeId` без JSONB `custom_fields` и `project_nodes` (#1616). */
+  async findTypeIdsByIds(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Array<{ id: string; typeId: string }>> {
+    if (ids.length === 0) return [];
+    return (tx ?? this.prisma).project.findMany({
+      select: { id: true, typeId: true },
+      where: { id: { in: [...new Set(ids)] } },
+    });
+  }
+
   /** Записи-носители номера (#630): проекты отмеченных типов. */
   async listByTypes(typeIds: readonly string[], tx?: TransactionClient) {
     if (typeIds.length === 0) return [];

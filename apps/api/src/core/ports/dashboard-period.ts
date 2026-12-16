@@ -68,6 +68,24 @@ export function resolvePeriodBounds(
     const days = Math.max(1, Math.round((to.getTime() - from.getTime() + 1) / DAY_MS));
     return { from, to, prevFrom, prevTo: from, days };
   }
+  if (period === 'this_year') {
+    const todayIso = companyDate(now);
+    const [y] = todayIso.split('-').map(Number);
+    const from = new Date(Date.UTC(y!, 0, 1, 0, 0, 0, 0));
+    const to = new Date(Date.UTC(y! + 1, 0, 1, 0, 0, 0, 0) - 1);
+    const prevFrom = new Date(Date.UTC(y! - 1, 0, 1, 0, 0, 0, 0));
+    const days = Math.max(1, Math.round((to.getTime() - from.getTime() + 1) / DAY_MS));
+    return { from, to, prevFrom, prevTo: from, days };
+  }
+  if (period === 'prev_year') {
+    const todayIso = companyDate(now);
+    const [y] = todayIso.split('-').map(Number);
+    const from = new Date(Date.UTC(y! - 1, 0, 1, 0, 0, 0, 0));
+    const to = new Date(Date.UTC(y!, 0, 1, 0, 0, 0, 0) - 1);
+    const prevFrom = new Date(Date.UTC(y! - 2, 0, 1, 0, 0, 0, 0));
+    const days = Math.max(1, Math.round((to.getTime() - from.getTime() + 1) / DAY_MS));
+    return { from, to, prevFrom, prevTo: from, days };
+  }
   const days = FIXED_PERIOD_DAYS[period] ?? 30;
   const from = new Date(now.getTime() - days * DAY_MS);
   const prevFrom = new Date(from.getTime() - days * DAY_MS);

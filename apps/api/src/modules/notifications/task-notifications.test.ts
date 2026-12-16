@@ -16,6 +16,26 @@ describe('taskNotices', () => {
     expect(n[0]!.preview).toBe('ПП-7 · Справка');
   });
 
+  it('создание в начальном статусе с решающими: внешние решающие получают action.decision (#1616)', () => {
+    const n = taskNotices(
+      'task.created',
+      {
+        number: 42,
+        title: 'Переработка · Иванов И.И. · 16.12.2026',
+        assigneeId: 'me',
+        coexecutorIds: ['cfo', 'co'],
+        deciderIds: ['cfo', 'me'],
+        roleActionUserIds: ['watcher', 'cfo'],
+      },
+      'me',
+    );
+    expect(n.map((x) => [x.userId, x.kind])).toEqual([
+      ['cfo', 'action.decision'],
+      ['co', 'action.assignment'],
+      ['watcher', 'task.stage_action'],
+    ]);
+  });
+
   it('завершение — постановщику, возврат — ответственному', () => {
     const base = { number: 1, toStageName: 'Завершена', creatorId: 'cr', assigneeId: 'as' };
     expect(
@@ -231,71 +251,53 @@ describe('taskNotices', () => {
   });
 
   it('старт сбора — участникам «нужно сдать», автор исключён (#434)', () => {
-    expect(
-      taskNotices(
-        'task.press_requested',
-        {
-          number: 8,
-          title: 'Сдать отчёт',
-          transitionName: 'Завершить',
-          broadcast: false,
-          participantIds: ['u1', 'u2', 'me'],
-        },
-        'me',
-      ),
-    ).toEqual([
+    const payload = {
+      number: 8,
+      title: 'Сдать отчёт',
+      transitionName: 'Завершить',
+      broadcast: false,
+      participantIds: ['u1', 'u2', 'me'],
+    };
+    expect(taskNotices('task.press_requested', payload, 'me')).toEqual([
       { userId: 'u1', kind: 'action.press', preview: 'ПП-8 · Сдать отчёт' },
       { userId: 'u2', kind: 'action.press', preview: 'ПП-8 · Сдать отчёт' },
     ]);
   });
 
   it('старт «Все сотрудники» — без персональных уведомлений (анти-спам)', () => {
-    expect(
-      taskNotices(
-        'task.press_requested',
-        {
-          number: 8,
-          title: 'Ознакомление',
-          transitionName: 'Ознакомлен',
-          broadcast: true,
-          participantIds: ['u1', 'u2'],
-        },
-        'me',
-      ),
-    ).toEqual([]);
+    const payload = {
+      number: 8,
+      title: 'Ознакомление',
+      transitionName: 'Ознакомлен',
+      broadcast: true,
+      participantIds: ['u1', 'u2'],
+    };
+    expect(taskNotices('task.press_requested', payload, 'me')).toEqual([]);
   });
 
   it('возврат отметки — адресно возвращённым (#434)', () => {
-    expect(
-      taskNotices(
-        'task.press_returned',
-        {
-          number: 8,
-          title: 'Сдать отчёт',
-          transitionName: 'Завершить',
-          broadcast: true,
-          userIds: ['u1', 'me'],
-          reason: 'Доработать',
-        },
-        'me',
-      ),
-    ).toEqual([{ userId: 'u1', kind: 'task.press_returned', preview: 'ПП-8 · Сдать отчёт' }]);
+    const payload = {
+      number: 8,
+      title: 'Сдать отчёт',
+      transitionName: 'Завершить',
+      broadcast: true,
+      userIds: ['u1', 'me'],
+      reason: 'Доработать',
+    };
+    expect(taskNotices('task.press_returned', payload, 'me')).toEqual([
+      { userId: 'u1', kind: 'task.press_returned', preview: 'ПП-8 · Сдать отчёт' },
+    ]);
   });
 
   it('все сдали, проверки не прошли — причины и сам ответственный (#434, В1)', () => {
-    expect(
-      taskNotices(
-        'task.press_blocked',
-        {
-          number: 8,
-          title: 'Сдать отчёт',
-          audience: ['me'],
-          transitionName: 'Завершить',
-          reasons: ['Не внесено затраченное время'],
-        },
-        'me',
-      ),
-    ).toEqual([
+    const payload = {
+      number: 8,
+      title: 'Сдать отчёт',
+      audience: ['me'],
+      transitionName: 'Завершить',
+      reasons: ['Не внесено затраченное время'],
+    };
+    expect(taskNotices('task.press_blocked', payload, 'me')).toEqual([
       {
         userId: 'me',
         kind: 'task.press_blocked',

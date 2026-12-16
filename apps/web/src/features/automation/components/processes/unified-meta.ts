@@ -1,6 +1,5 @@
 import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
 import {
-  allowedNodeKinds,
   formSlots,
   kindAllowedByType,
   nodeKindFormOf,
@@ -17,13 +16,11 @@ import { pluralRu } from '../../lib/plural-ru.js';
  * помощниках контрактов (кросс-фичевых импортов нет, I6).
  */
 
-/** «7 типов» — сколько типов папок разрешено типу проекта. */
-export function projectTypeMeta(type: ProjectType, kinds: readonly NodeKind[]): string {
-  const visible = kinds.filter(
-    (kind) => kind.archivedAt === null || type.kindIds?.includes(kind.id),
-  );
-  const count = allowedNodeKinds(type.kindIds, visible).length;
-  return `${count} ${pluralRu(count, ui.projects.schemasKindsCount)}`;
+/** Количество созданных проектов этого типа в колонке «Процессов» (#1616). */
+export function projectTypeMeta(type: ProjectType): string {
+  const count = type.projectsCount ?? 0;
+  if (count === 0) return ui.projects.typeProjectsEmpty;
+  return `${count} ${pluralRu(count, ui.projects.typeProjectsCount)}`;
 }
 
 /** Живые типы проектов, где тип разрешён (#665: модель исключений). */

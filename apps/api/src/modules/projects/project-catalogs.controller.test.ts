@@ -83,3 +83,32 @@ describe('GET /projects/groups/counts: режим журнала (#559)', () => 
     expect(queries.portfolioCounts).toHaveBeenLastCalledWith(user, 'all');
   });
 });
+
+describe('GET /projects/types: счётчик видимых проектов projectsCount (#1616)', () => {
+  it('считает projectsCount через countVisibleByType(user) с учётом прав и скрывает defaultTabs без setup_manage', async () => {
+    const types = {
+      list: vi.fn().mockResolvedValue([
+        { id: 'pt-1', name: 'Договор', defaultTabs: [{ id: 'tab-1' }] },
+        { id: 'pt-2', name: 'Переработки', defaultTabs: [] },
+      ]),
+      countVisibleByType: vi.fn().mockResolvedValue(new Map([['pt-1', 4]])),
+    };
+    const controller = new ProjectCatalogsController(
+      types as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const user = { id: 'u-emp', permissions: [] };
+    const result = await controller.typesList(user as never, { includeArchived: 'false' });
+    expect(types.countVisibleByType).toHaveBeenCalledWith(user);
+    expect(result).toEqual([
+      { id: 'pt-1', name: 'Договор', defaultTabs: [], projectsCount: 4 },
+      { id: 'pt-2', name: 'Переработки', defaultTabs: [], projectsCount: 0 },
+    ]);
+  });
+});

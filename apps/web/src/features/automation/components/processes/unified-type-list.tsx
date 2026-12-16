@@ -168,7 +168,6 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
       type={type}
       selected={props.selectedProjectTypeId === type.id}
       canSetup={canSetup}
-      kinds={kinds}
       onSelect={() => props.onSelectProjectType(type.id)}
       onOpenSettings={() => props.onOpenProjectSettings(type.id)}
       onCopy={() => setProjectCreate({ baseId: type.id })}

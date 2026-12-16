@@ -60,4 +60,20 @@ describe('pushProjectKeys — адресные события проекта (#6
     );
     expect(foreign.keys).toHaveLength(0);
   });
+
+  it('инвалидирует счётчики типов проектов при смене visibility, состава участников и ростера (#1616)', () => {
+    const typesKey = JSON.stringify(['projects', 'types']);
+
+    const vis = batcherOf();
+    pushProjectKeys(vis.batcher, 'project.updated', { projectId: 'p1', fields: ['visibility'] });
+    expect(vis.keys).toContain(typesKey);
+
+    const part = batcherOf();
+    pushProjectKeys(part.batcher, 'project.participants_changed', { projectId: 'p1' });
+    expect(part.keys).toContain(typesKey);
+
+    const roster = batcherOf();
+    pushProjectKeys(roster.batcher, 'project.roster_synced', { projectId: 'p1' });
+    expect(roster.keys).toContain(typesKey);
+  });
 });

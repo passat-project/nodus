@@ -1,4 +1,4 @@
-import { PROJECT_AUDIENCE_EVENTS } from '@nodus/contracts';
+import { PROJECT_AUDIENCE_EVENTS, PROJECT_EVENTS as PROJECT_EVENT_NAMES } from '@nodus/contracts';
 
 import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
@@ -25,6 +25,20 @@ export function pushProjectKeys(
   batcher.push(projectsKeys.journals(), 'list');
   batcher.push(projectsKeys.groupsPrefix(), 'list');
   batcher.push(projectsKeys.options(), 'list');
+  // Счётчик видимых проектов типа (`projectsCount` в «Процессах», #1616) обновляется без F5
+  // при создании, смене архива/статуса/типа/видимости и изменении состава секретного проекта.
+  if (
+    type === PROJECT_EVENT_NAMES.CREATED ||
+    type === PROJECT_EVENT_NAMES.PARTICIPANTS_CHANGED ||
+    type === PROJECT_EVENT_NAMES.ROSTER_SYNCED ||
+    (type === PROJECT_EVENT_NAMES.UPDATED &&
+      Array.isArray(payload.fields) &&
+      payload.fields.some(
+        (f) => f === 'archivedAt' || f === 'status' || f === 'typeId' || f === 'visibility',
+      ))
+  ) {
+    batcher.push([...projectsKeys.all, 'types'], 'list');
+  }
   const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
   if (projectId) {
     batcher.push(projectsKeys.detail(projectId), 'list');
