@@ -279,6 +279,8 @@ describe('BI SQL-движок: KPI, Chart 1D/2D, Pivot и Table (#1466)', () => 
       pChart,
       {
         kind: 'chart',
+        source: 'tasks',
+        metric: 'tasks_by_status',
         period: 'all',
         builderQuery: {
           entity: 'tasks',

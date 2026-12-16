@@ -163,8 +163,6 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
       {
         query: {
           kind: 'pivot',
-          source: 'tasks',
-          metric: 'tasks_by_status',
           period: 'all',
           builderQuery: {
             entity: 'tasks',
