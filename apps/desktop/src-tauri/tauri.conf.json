@@ -38,7 +38,8 @@
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Russian"],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "installer-hooks.nsh"
       },
       "wix": {
         "language": ["ru-RU"],
