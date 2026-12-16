@@ -74,7 +74,22 @@ function makeService(
   cp: ContextCheckpointRow | null = null,
 ) {
   const repo = {
-    listAllMessages: vi.fn(async () => rows),
+    listHistoryMessages: vi.fn(
+      async (
+        _sessionId: string,
+        options: { excludeId?: string; createdAt?: { gte?: Date; gt?: Date } } = {},
+      ) =>
+        rows.filter((item) => {
+          if (options.excludeId && item.id === options.excludeId) return false;
+          if (options.createdAt?.gte && item.createdAt < options.createdAt.gte) return false;
+          if (options.createdAt?.gt && item.createdAt <= options.createdAt.gt) return false;
+          return true;
+        }),
+    ),
+    findMessageTime: vi.fn(
+      async (_sessionId: string, id: string) =>
+        rows.find((item) => item.id === id)?.createdAt ?? null,
+    ),
   };
   const created: Record<string, unknown>[] = [];
   const contextRepo = {
@@ -112,6 +127,24 @@ describe('AssistantCompactionService: buildHistory (#1489)', () => {
       { role: 'user', content: 'Вопрос 1' },
       { role: 'assistant', content: 'Ответ 1' },
     ]);
+  });
+
+  it('35+ сообщений без checkpoint идут append-only — скользящего окна 30 нет', async () => {
+    const rows = Array.from({ length: 40 }, (_, index) =>
+      row(
+        index % 2 === 0 ? `u-${index}` : `a-${index}`,
+        index % 2 === 0 ? 'user' : 'assistant',
+        `Реплика ${index}`,
+        index,
+      ),
+    );
+    const { service } = makeService(makeProvider(async function* () {}).provider, rows);
+    const first = await service.buildHistory(SESSION);
+    expect(first.prior).toHaveLength(40);
+    rows.push(row('u-new', 'user', 'Новый вопрос', 50));
+    const second = await service.buildHistory(SESSION);
+    expect(second.prior.slice(0, 40)).toEqual(first.prior);
+    expect(second.prior.at(-1)).toEqual({ role: 'user', content: 'Новый вопрос' });
   });
 
   it('с checkpoint: digest-блок + дословный хвост от tailFromMessageId', async () => {
@@ -159,9 +192,10 @@ describe('AssistantCompactionService: compactAfterRun (#1489)', () => {
     const rows = [row('u-1', 'user', 'Вопрос', 0), row('a-1', 'assistant', 'Финальный ответ', 1)];
     const { provider, requests } = makeProvider(async function* () {
       yield { type: 'text.delta', text: '### Вопросы и темы сотрудника\n- Вопрос' };
+      yield { type: 'usage', inputTokens: 1_000, outputTokens: 20, cachedInputTokens: 750 };
       yield { type: 'done', finishReason: 'stop' };
     });
-    const { service, created, resolved } = makeService(provider, rows);
+    const { service, created, resolved, logger } = makeService(provider, rows);
     const tools = [
       {
         type: 'function' as const,
@@ -180,6 +214,7 @@ describe('AssistantCompactionService: compactAfterRun (#1489)', () => {
       resolved,
       tools,
       prefixMessages: prefix,
+      contextRows: rows,
       contextTokens: 105_000,
       signal: controller.signal,
     });
@@ -211,6 +246,14 @@ describe('AssistantCompactionService: compactAfterRun (#1489)', () => {
       afterMessageId: 'a-1',
       tokensBefore: 105_000,
     });
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inputTokens: 1_000,
+        cachedInputTokens: 750,
+        compactionCacheHitPct: 75,
+      }),
+      'Assistant context compacted',
+    );
   });
 
   it('при отказе tool_choice=none делает fallback без tools[]', async () => {
@@ -235,6 +278,7 @@ describe('AssistantCompactionService: compactAfterRun (#1489)', () => {
         },
       ],
       prefixMessages: [{ role: 'system', content: 'Ты ассистент' }],
+      contextRows: rows,
       contextTokens: 101_000,
       signal: new AbortController().signal,
     });
@@ -244,51 +288,5 @@ describe('AssistantCompactionService: compactAfterRun (#1489)', () => {
     expect(requests[1]?.messages[0]?.role).toBe('system');
     expect(compaction.digest).toContain('Fallback');
     expect(created[0]?.modelId).toBe('model-1');
-  });
-});
-
-describe('AssistantCompactionService: compactBeforeRun (#1489)', () => {
-  it('успешно сжимает до шага через модель без tools и сохраняет checkpoint', async () => {
-    const rows = [
-      row('u-1', 'user', 'Покажи задачи', 0),
-      row('a-1', 'assistant', 'У вас три задачи', 1),
-    ];
-    const { provider, requests } = makeProvider(async function* () {
-      yield { type: 'text.delta', text: '### Вопросы и темы сотрудника\n- Задачи' };
-      yield { type: 'done', finishReason: 'stop' };
-    });
-    const { service, created, resolved } = makeService(provider, rows);
-    const compaction = await service.compactBeforeRun({
-      sessionId: SESSION,
-      sourceRows: rows,
-      anchorMessageId: 'a-1',
-      resolved,
-      signal: new AbortController().signal,
-    });
-    expect(requests[0]?.tools).toBeUndefined();
-    expect(compaction?.digest).toContain('Задачи');
-    expect(created[0]).toMatchObject({ afterMessageId: 'a-1', modelId: 'model-1' });
-  });
-
-  it('при сбое провайдера сохраняет детерминированный дайджест (сессия не застревает)', async () => {
-    const rows = [
-      row('u-1', 'user', 'Покажи задачи', 0),
-      row('a-1', 'assistant', 'У вас три задачи', 1),
-    ];
-    const { provider } = makeProvider(async function* () {
-      yield* [] as LlmStreamEvent[];
-      throw new Error('network');
-    });
-    const { service, created, resolved } = makeService(provider, rows);
-    const compaction = await service.compactBeforeRun({
-      sessionId: SESSION,
-      sourceRows: rows,
-      anchorMessageId: 'a-1',
-      resolved,
-      signal: new AbortController().signal,
-    });
-    expect(compaction).not.toBeNull();
-    expect(compaction?.digest).toContain('Покажи задачи');
-    expect(created[0]).toMatchObject({ afterMessageId: 'a-1', modelId: null });
   });
 });

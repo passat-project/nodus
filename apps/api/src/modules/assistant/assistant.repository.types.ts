@@ -127,6 +127,24 @@ export interface RunRow {
   createdAt: Date;
 }
 
+/** Минимальная проекция карточки действия для сводки контекста/промпта. */
+export type ActionSummaryRow = Pick<
+  ActionRow,
+  'summary' | 'title' | 'state' | 'resultPreview' | 'errorCode'
+>;
+
+/** Узкая строка истории для промпта и сжатия (#1489): без тяжёлых JSON. */
+export interface HistoryMessageRow {
+  id: string;
+  sessionId: string;
+  runId: string | null;
+  role: string;
+  text: string;
+  errorCode: string | null;
+  createdAt: Date;
+  actions: ActionSummaryRow[];
+}
+
 /** Чекпоинт сжатия контекста (#1489): эпоха после `afterMessageId`. */
 export interface ContextCheckpointRow {
   id: string;

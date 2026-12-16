@@ -6,6 +6,7 @@ import { ui, type AssistantCompaction, type AssistantMessage } from '@nodus/cont
 import { useAuthStore } from '../../../shared/auth-store.js';
 import type { AssistantLiveRun } from '../model/assistant-store.js';
 import { AssistantFeed } from './assistant-feed.js';
+import { buildSegments } from '../model/assistant-segments.js';
 
 vi.mock('../../../shared/ui/use-person-avatar-url.js', () => ({
   usePersonAvatarUrl: () => null,
@@ -141,5 +142,66 @@ describe('AssistantFeed: чип сжатия контекста (#1489)', () => 
       />,
     );
     expect(screen.getByText(ui.assistant.compactionFailed)).toBeTruthy();
+  });
+
+  it('чекпоинт вне загруженного окна 200 сообщений показывается в начале ленты', () => {
+    const missingAnchor = {
+      ...compaction,
+      id: '40000000-0000-4000-8000-000000000099',
+      afterMessageId: '40000000-0000-4000-8000-000000000098',
+      seq: 1,
+    };
+    render(
+      <AssistantFeed
+        messages={[message('assistant', 'Свежий ответ')]}
+        compactions={[missingAnchor]}
+        live={null}
+        activeSessionId="s-1"
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(
+      document.querySelector(`[data-assistant-compaction="${missingAnchor.id}"]`),
+    ).toBeTruthy();
+  });
+
+  it('живой compaction добавляется в ленту и дедуплицируется с серверным', () => {
+    const assistant = message('assistant', 'Ответ');
+    const { rerender } = render(
+      <AssistantFeed
+        messages={[assistant]}
+        live={live({ status: 'done', compaction: compaction, workMs: 100 })}
+        activeSessionId="s-1"
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(
+      document.querySelectorAll(`[data-assistant-compaction="${compaction.id}"]`),
+    ).toHaveLength(1);
+    rerender(
+      <AssistantFeed
+        messages={[assistant]}
+        compactions={[compaction]}
+        live={live({ status: 'done', compaction: compaction, workMs: 100 })}
+        activeSessionId="s-1"
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(
+      document.querySelectorAll(`[data-assistant-compaction="${compaction.id}"]`),
+    ).toHaveLength(1);
+  });
+
+  it('сжатие после сообщения разрывает серию одного автора для чипа', () => {
+    const first = message('assistant', 'Первый ответ');
+    const second = {
+      ...message('assistant', 'Второй ответ'),
+      id: '30000000-0000-4000-8000-000000000009',
+    };
+    const without = buildSegments([first, second], 'me', new Set());
+    const withCompaction = buildSegments([first, second], 'me', new Set([first.id]));
+    expect(without).toHaveLength(1);
+    expect(withCompaction).toHaveLength(2);
+    expect(withCompaction[0]?.lastMessageId).toBe(first.id);
   });
 });

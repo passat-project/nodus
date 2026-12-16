@@ -64,6 +64,40 @@ describe('AgentRunnerService: cache-safe сжатие (#1489)', () => {
     expect(fake.messages.find((row) => row.role === 'assistant')?.text).toBe('Готово.');
   });
 
+  it('overflow на шаге 1: один аварийный pre-run проход и повтор шага', async () => {
+    const { runner, bus, compaction, fake } = build([
+      { error: new Error('context_length_exceeded: maximum context length') },
+      [
+        { type: 'text.delta', text: 'Ответ после сжатия.' },
+        { type: 'usage', inputTokens: 500, outputTokens: 10 },
+        { type: 'done', finishReason: 'stop' },
+      ],
+    ]);
+    const oldRow = {
+      id: 'u-old',
+      sessionId: 'session-1',
+      runId: 'old-run',
+      role: 'user',
+      text: 'старый вопрос',
+      errorCode: null,
+      createdAt: new Date('2026-12-12T09:00:00.000Z'),
+      actions: [],
+    };
+    vi.mocked(compaction.buildHistory)
+      .mockResolvedValueOnce({ prior: [], rows: [oldRow], checkpoint: null })
+      .mockResolvedValueOnce({ prior: [], rows: [], checkpoint: null });
+    vi.mocked(compaction.compactBeforeRun).mockResolvedValueOnce({
+      ...COMPACTION,
+      tokensBefore: 110_000,
+    });
+    const eventsDone = drain(bus);
+    runner.start(params);
+    const events = await eventsDone;
+    expect(compaction.compactBeforeRun).toHaveBeenCalledTimes(1);
+    expect(events.map((event) => event.type)).toContain('compaction.completed');
+    expect(fake.messages.find((row) => row.role === 'assistant')?.text).toBe('Ответ после сжатия.');
+  });
+
   it('pre-run safeguard: при переполненном префиксе сжимает до шага и пересобирает историю', async () => {
     const { runner, bus, compaction } = build([
       [

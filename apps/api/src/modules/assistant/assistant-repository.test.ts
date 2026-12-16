@@ -96,7 +96,6 @@ function makeRepo() {
     },
     assistantMessage: {
       findMany: vi.fn(async () => [messageRow()]),
-      findFirst: vi.fn(async (): Promise<Record<string, unknown> | null> => messageRow()),
       create: vi.fn(async () => messageRow()),
       update: vi.fn(async () => messageRow()),
     },
@@ -244,32 +243,6 @@ describe('AssistantRepository: сообщения (#893)', () => {
     );
     expect(messages[0]?.notes).toEqual([{ step: 2, text: 'Теперь письма.' }]);
     expect(messages[1]?.notes).toEqual([]);
-  });
-
-  it('listAllMessages: вся история сессии по возрастанию (#1489)', async () => {
-    const { repo, prisma } = makeRepo();
-    prisma.assistantMessage.findMany.mockResolvedValueOnce([
-      messageRow({ id: 'older', text: 'первый' }),
-      messageRow({ id: 'newer', text: 'второй' }),
-    ]);
-    const messages = await repo.listAllMessages(SESSION_ID);
-    expect(prisma.assistantMessage.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { sessionId: SESSION_ID },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      }),
-    );
-    expect(messages.map((message) => message.id)).toEqual(['older', 'newer']);
-  });
-
-  it('findMessage ищет сообщение только внутри своей сессии', async () => {
-    const { repo, prisma } = makeRepo();
-    prisma.assistantMessage.findFirst.mockResolvedValueOnce(messageRow({ id: 'm-1' }));
-    const message = await repo.findMessage(SESSION_ID, 'm-1');
-    expect(prisma.assistantMessage.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'm-1', sessionId: SESSION_ID } }),
-    );
-    expect(message?.id).toBe('m-1');
   });
 
   it('createMessage: пустой текст — строка, а не undefined; статус прогона null', async () => {

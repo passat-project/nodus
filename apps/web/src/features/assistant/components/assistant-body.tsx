@@ -116,15 +116,23 @@ export function AssistantBody() {
     if (!open || !activeId || messagesQuery.isPending) return;
     // Смотрим СЕРВЕРНУЮ историю: `streaming` ставит сервер, а живой буфер —
     // следствие подхвата. Решает не буфер, а живой поток: окно закрывали —
-    // поток оборван, буфер остался, и подписка нужна заново (#896).
+    // поток оборван, буфер остался, и подписка нужна заново (#896, #1489).
     const last = messagesQuery.data?.items.at(-1);
-    if (!last || last.role !== 'assistant' || !last.streaming || !last.runId) return;
-    // Живой буфер уже ведёт ЭТОТ прогон (в т.ч. завершившийся, пока история
-    // ещё не обновилась): перезапуск сбросил бы текст и id пузыря — именно это
-    // давало «мерцание» на финальном ответе (наблюдение владельца 18.11.2026).
-    // Подхват нужен только когда буфера нет (перезагрузка/закрытое окно).
-    if (live?.runId === last.runId) return;
+    // Активный поток сам ведёт буфер — повторная подписка сбросила бы текст.
     if (isRunStreamActive()) return;
+    // Прогон завершился, пока панель была закрыта: старый live-буфер (в т.ч.
+    // зависший в compacting) обязан уступить сохранённому серверному ответу.
+    if (
+      last &&
+      live &&
+      live.sessionId === activeId &&
+      live.runId === last.runId &&
+      !last.streaming
+    ) {
+      useAssistantStore.getState().clearLive();
+      return;
+    }
+    if (!last || last.role !== 'assistant' || !last.streaming || !last.runId) return;
     if (recoveredRef.current === last.runId) return;
     recoveredRef.current = last.runId;
     recoverAssistantRun(last.runId, activeId, last.id);

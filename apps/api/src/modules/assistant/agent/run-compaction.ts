@@ -1,7 +1,7 @@
 import { ui, type AssistantCompaction } from '@nodus/contracts';
 import type { PinoLogger } from 'nestjs-pino';
 
-import type { MessageRow } from '../assistant.repository.js';
+import type { HistoryMessageRow } from '../assistant.repository.js';
 import type { ResolvedProvider } from '../providers/ai-settings.service.js';
 import type { LlmMessage, LlmToolDefinition } from '../providers/llm-provider.port.js';
 import type { RunBusService } from '../run-bus.service.js';
@@ -17,8 +17,7 @@ export async function compactBeforeStep(input: {
   runId: string;
   sessionId: string;
   excludeMessageId: string;
-  sourceRows: readonly MessageRow[];
-  checkpointAfterId: string | null;
+  sourceRows: readonly HistoryMessageRow[];
   prompt: string;
   continuationTail: readonly LlmMessage[];
   messages: LlmMessage[];
@@ -32,9 +31,7 @@ export async function compactBeforeStep(input: {
   remainingMainMs: () => number;
 }): Promise<boolean> {
   const anchor = input.sourceRows.at(-1)?.id;
-  if (!anchor || input.checkpointAfterId === anchor || input.active.phase === 'compacting') {
-    return false;
-  }
+  if (!anchor || input.active.phase === 'compacting') return false;
   input.active.phase = 'compacting';
   input.armTimer(input.timeoutMs);
   await input.bus.publish(input.runId, 'compaction.started', { afterMessageId: anchor });
@@ -46,7 +43,12 @@ export async function compactBeforeStep(input: {
       resolved: input.resolved,
       signal: input.active.controller.signal,
     });
-    if (!compaction) return false;
+    if (!compaction) {
+      await input.bus.publish(input.runId, 'compaction.failed', {
+        message: ui.assistant.compactionFailed,
+      });
+      return false;
+    }
     await input.bus.publish(input.runId, 'compaction.completed', { compaction });
     const fresh = await input.compaction.buildHistory(input.sessionId, input.excludeMessageId);
     input.messages.splice(
@@ -79,6 +81,7 @@ export async function compactAfterAnswer(input: {
   resolved: ResolvedProvider;
   tools: readonly LlmToolDefinition[];
   prefixMessages: readonly LlmMessage[];
+  contextRows: readonly HistoryMessageRow[];
   contextTokens: number;
   active: ActiveRun;
   bus: RunBusService;
@@ -100,6 +103,7 @@ export async function compactAfterAnswer(input: {
       resolved: input.resolved,
       tools: input.tools,
       prefixMessages: input.prefixMessages,
+      contextRows: input.contextRows,
       contextTokens: input.contextTokens,
       signal: input.active.controller.signal,
     });

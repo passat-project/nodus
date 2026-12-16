@@ -164,10 +164,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const reader = response.body?.getReader();
     if (!reader) throw new LlmProviderError('provider_error', 'Провайдер не вернул поток');
     const decoder = new TextDecoder();
+    let completed = false;
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          completed = true;
+          break;
+        }
         for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
           for (const event of handle(frame.data)) yield event;
         }
@@ -176,6 +180,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         for (const event of handle(frame.data)) yield event;
       }
     } finally {
+      // Потребитель мог прервать чтение (tool_choice/compaction/лимит) до конца
+      // потока: отменяем тело ответа, иначе соединение висит до таймаута.
+      if (!completed) await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
 

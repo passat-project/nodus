@@ -124,6 +124,18 @@ describe('AssistantBody: дневная граница и блокировка �
     expect(useAssistantStore.getState().activeId).toBeNull();
   });
 
+  it('в новый день открытая вчерашняя сессия сбрасывается на «Новый диалог»', () => {
+    const yesterday = {
+      ...SESSION,
+      createdAt: '2026-11-17T08:00:00.000Z',
+      lastMessageAt: '2026-11-17T09:00:00.000Z',
+    };
+    h.sessions.mockReturnValue({ data: { items: [yesterday] }, isPending: false });
+    useAssistantStore.setState({ open: true, activeId: 's-1', live: null });
+    render(<AssistantBody />);
+    expect(useAssistantStore.getState().activeId).toBeNull();
+  });
+
   it('во время сжатия поле заблокировано, «Стоп» скрыт, черновик не теряется', () => {
     render(<AssistantBody />);
     expect(h.composerProps.current?.disabledPlaceholder).toBe(

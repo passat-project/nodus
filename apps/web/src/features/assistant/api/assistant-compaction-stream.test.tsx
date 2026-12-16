@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitFor } from '@testing-library/react';
 
 import { useAssistantStore } from '../model/assistant-store.js';
-import { clearPendingAttach, startRunStream, stopRunStream } from './assistant-api.js';
+import {
+  clearPendingAttach,
+  recoverAssistantRun,
+  startRunStream,
+  stopRunStream,
+} from './assistant-api.js';
 
 /** SSE-события cache-safe сжатия обновляют живой буфер (#1489). */
 
@@ -82,6 +87,33 @@ describe('startRunStream: события сжатия (#1489)', () => {
     expect(live.text).toBe('Готовый ответ');
     expect(live.compacting).toBe(false);
     expect(live.compaction).toMatchObject({ id: COMPACTION.id, afterMessageId: MESSAGE_ID });
+  });
+
+  it('F5 во время сжатия: recoverAssistantRun восстанавливает буфер и чип из журнала', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sse([
+          frame(1, 'run.started', { messageId: MESSAGE_ID, model: 'm' }),
+          frame(2, 'message.delta', { text: 'Ответ' }),
+          frame(3, 'message.completed', {
+            messageId: MESSAGE_ID,
+            text: 'Ответ',
+            reasoning: null,
+            workMs: 500,
+          }),
+          frame(4, 'compaction.started', { afterMessageId: MESSAGE_ID }),
+          frame(5, 'compaction.completed', { compaction: COMPACTION }),
+          frame(6, 'run.completed', { inputTokens: 10, outputTokens: 5 }),
+        ]),
+      ),
+    );
+    recoverAssistantRun(RUN_ID, SESSION_ID, MESSAGE_ID);
+    await waitFor(() => expect(useAssistantStore.getState().live?.status).toBe('done'));
+    const live = useAssistantStore.getState().live!;
+    expect(live.text).toBe('Ответ');
+    expect(live.compaction).toMatchObject({ id: COMPACTION.id });
+    expect(live.compacting).toBe(false);
   });
 
   it('compaction.failed сохраняет ошибку и не роняет прогон', async () => {

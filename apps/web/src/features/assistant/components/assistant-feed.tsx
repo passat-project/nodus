@@ -113,6 +113,12 @@ export function AssistantFeed({
     compactionsByMessage.set(compaction.afterMessageId, list);
   }
   const segments = buildSegments(messages, me?.id, new Set(compactionsByMessage.keys()));
+  // Чекпоинт старше загруженного окна последних 200 сообщений не теряется:
+  // показываем его чипы в начале ленты (историческая память диалога, #1489).
+  const loadedIds = new Set(messages.map((message) => message.id));
+  const orphanCompactions = allCompactions
+    .filter((item) => !loadedIds.has(item.afterMessageId))
+    .sort((a, b) => a.seq - b.seq);
   // Догон смотрит только на «последняя строка — не моя»: полная форма
   // ChatMessage здесь не нужна (id + автор).
   const followItems = messages.map((message) => ({
@@ -136,6 +142,11 @@ export function AssistantFeed({
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport ref={viewportRef}>
           <MessageScrollerContent className="gap-3 px-3 py-3">
+            {orphanCompactions.map((compaction) => (
+              <div key={compaction.id} className="pl-9">
+                <AssistantCompactionChip compaction={compaction} />
+              </div>
+            ))}
             {segments.map((segment) => (
               <div key={segment.run.first.id} className="flex flex-col gap-1.5">
                 {segment.showDay ? (
