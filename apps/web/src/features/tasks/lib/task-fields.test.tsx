@@ -12,6 +12,12 @@ import { taskListFields } from './task-fields.js';
  * значок живёт в ячейке названия и появляется во всех списках задач.
  */
 
+/**
+ * Колонки списка задач (кастомизация представлений): значок типа в ячейке
+ * названия (#670) плюс отдельная колонка «Тип» — скрыта по умолчанию,
+ * включается в настройках вида (#1532).
+ */
+
 const USER = { id: 'u1', displayName: 'Тест Тест', avatarUrl: null };
 
 const TYPE = {
@@ -70,9 +76,16 @@ function renderTitle(ctx: CellContext = {}) {
 
 afterEach(cleanup);
 
-describe('taskListFields: значок типа в названии (#670)', () => {
-  it('тип не отдельной колонкой — реестр прежний', () => {
-    expect(taskListFields.some((field) => field.id === 'type')).toBe(false);
+describe('taskListFields: значок типа в названии (#670) и колонка типа (#1532)', () => {
+  it('колонка «Тип» есть в реестре и скрыта по умолчанию (#1532)', () => {
+    const typeColumn = taskListFields.find((field) => field.id === 'type');
+    expect(typeColumn).toBeTruthy();
+    expect(typeColumn?.defaultVisible).toBe(false);
+    // Значение колонки — название типа (как на канбане), сортировка по нему.
+    const task = taskOf();
+    expect(typeColumn?.sortValue?.(task)).toBe('Переработка');
+    render(<span>{typeColumn?.render(task, {})}</span>);
+    expect(screen.getByText('Переработка')).toBeTruthy();
   });
 
   it('ячейка названия показывает значок типа с доступным именем', () => {
