@@ -24,6 +24,7 @@ export function accumulateBiCellMap<T>(
   cntOf: (row: T) => number,
   fn: BiBuilderQuery['measures'][number]['fn'],
 ): Map<string, number> {
+  const isWeightedAvg = fn === 'avg' || fn === 'share_pct';
   const acc = new Map<string, CellAccumulator>();
   for (const row of rows) {
     const k = keyOf(row);
@@ -31,14 +32,14 @@ export function accumulateBiCellMap<T>(
     const w = Math.max(1, Number(cntOf(row) || 1));
     const prev = acc.get(k);
     if (!prev) {
-      acc.set(k, { val: fn === 'avg' ? v * w : v, weight: w });
+      acc.set(k, { val: isWeightedAvg ? v * w : v, weight: w });
       continue;
     }
     if (fn === 'min') {
       prev.val = Math.min(prev.val, v);
     } else if (fn === 'max') {
       prev.val = Math.max(prev.val, v);
-    } else if (fn === 'avg') {
+    } else if (isWeightedAvg) {
       prev.val += v * w;
       prev.weight += w;
     } else {
@@ -47,7 +48,7 @@ export function accumulateBiCellMap<T>(
   }
   const result = new Map<string, number>();
   for (const [k, item] of acc) {
-    result.set(k, roundBi2(fn === 'avg' ? item.val / item.weight : item.val));
+    result.set(k, roundBi2(isWeightedAvg ? item.val / item.weight : item.val));
   }
   return result;
 }

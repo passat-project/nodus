@@ -158,7 +158,7 @@ function BuilderWhereBody({
                     updateAt(idx, {
                       ...pred,
                       field: v as typeof pred.field,
-                      ...(nextVal !== undefined ? { value: nextVal } : {}),
+                      value: nextVal,
                     });
                     return;
                   }

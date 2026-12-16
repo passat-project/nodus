@@ -110,7 +110,7 @@ export const projectTypeSchema = z.object({
   /** Схема работ типа проекта (#38, ADR-0065 п.4-8). */
   scheme: projectSchemeDocumentSchema.optional(),
   defaultTabs: pinnedCardTabsSchema.optional(),
-  /** Количество созданных проектов этого типа (#1616). */
+  /** Количество видимых актёру неархивных проектов этого типа (#1616). */
   projectsCount: z.number().int().min(0).optional(),
   archivedAt: z.iso.datetime().nullable(),
 });

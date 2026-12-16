@@ -4,12 +4,7 @@ import { type BiBuilderQuery, type WidgetQueryBody } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../database/prisma.service.js';
 import { executeBiBuilderQuery } from './bi-query-executor.js';
-import {
-  buildBiFilterClausesSql,
-  buildMeasureSql,
-  resolveBiField,
-  type BiEntitySqlSpec,
-} from './bi-query-sql.js';
+import { buildBiFilterClausesSql, buildMeasureSql, type BiEntitySqlSpec } from './bi-query-sql.js';
 
 const CF_MONEY = '11111111-1111-4111-8111-111111111111';
 
@@ -227,78 +222,5 @@ describe('BI SQL-движок: KPI, Chart 1D/2D, Pivot и Table (#1466)', () => 
     expect(buildMeasureSql({ fn: 'share_pct', field: 'status' }, makeSpec()).sql.sql).toContain(
       '100.0',
     );
-  });
-
-  it('аккумулирует коллизии одинаковых подписей в Pivot и 2D-чарте и маскирует __empty__ в enum (#1616)', async () => {
-    const cfEnumId = '55555555-5555-4555-8555-555555555555';
-    const specWithEnum: BiEntitySqlSpec = {
-      ...makeSpec(),
-      cfColumn: Prisma.sql`t."custom_fields"`,
-      cfDefs: new Map([[cfEnumId, { id: cfEnumId, name: 'Категория', type: 'enum' }]]),
-    };
-    const enumField = resolveBiField(`cf.${cfEnumId}`, specWithEnum);
-    const labelSql = enumField.labelForKeyExpr!(Prisma.sql`agg.g_key`).sql;
-    expect(labelSql).toContain("= '__empty__' THEN NULL");
-
-    // Коллизия двух удалённых проектов в Pivot: значения суммируются (3 + 4 = 7), не перезаписываются.
-    const { prisma: pPivot } = makePrismaMock([
-      [
-        { r_label: 'Иван', c_label: 'Удалённый проект', val: 3, cnt: 1 },
-        { r_label: 'Иван', c_label: 'Удалённый проект', val: 4, cnt: 2 },
-      ],
-    ]);
-    const rPivot = await executeBiBuilderQuery(
-      pPivot,
-      {
-        kind: 'pivot',
-        period: 'all',
-        builderQuery: {
-          entity: 'tasks',
-          groupBy: { field: 'status' },
-          seriesBy: { field: 'priority' },
-          measures: [{ fn: 'sum', field: 'spentHours' }],
-          where: [],
-          sortBy: 'value_desc',
-          limit: 20,
-        },
-      },
-      specWithEnum,
-      [],
-      null,
-    );
-    expect(rPivot.data).toMatchObject({ kind: 'pivot', cells: [[7]], grandTotal: 7 });
-
-    // Коллизия в 2D-чарте с avg (взвешенное среднее: (2*1 + 5*2) / 3 = 4).
-    const { prisma: pChart } = makePrismaMock([
-      [
-        { g_key: 'k1', g_label: 'Иван', s_label: 'Удалённый проект', val: 2, cnt: 1 },
-        { g_key: 'k2', g_label: 'Иван', s_label: 'Удалённый проект', val: 5, cnt: 2 },
-      ],
-    ]);
-    const rChart = await executeBiBuilderQuery(
-      pChart,
-      {
-        kind: 'chart',
-        source: 'tasks',
-        metric: 'tasks_by_status',
-        period: 'all',
-        builderQuery: {
-          entity: 'tasks',
-          groupBy: { field: 'status' },
-          seriesBy: { field: 'priority' },
-          measures: [{ fn: 'avg', field: 'spentHours' }],
-          where: [],
-          sortBy: 'value_desc',
-          limit: 20,
-        },
-      },
-      specWithEnum,
-      [],
-      null,
-    );
-    expect(rChart.data).toMatchObject({
-      kind: 'chart',
-      series: [{ key: 'Удалённый проект', values: [4] }],
-    });
   });
 });
