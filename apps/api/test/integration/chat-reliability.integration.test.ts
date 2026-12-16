@@ -252,7 +252,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(await lastReadSeq()).toBe(2);
     });
 
-    it('правка → повторный unread у читателя → просмотр восстанавливает readAt', async () => {
+    it('тихая правка сохраняет readAt; громкая (notifyReaders) → unread у читателя → просмотр восстанавливает readAt (#1624)', async () => {
       const { alice, bob } = fx.users;
       const conv = (await conversations.findOrCreateDirect(alice.id, bob.id)).item.id;
       const message = await messages.send(
@@ -271,9 +271,17 @@ describe.skipIf(!process.env.DATABASE_URL)(
       await messages.readConversation(bob.id, conv, seq); // B просмотрел
       expect(await readAtOf()).not.toBeNull();
 
-      await messages.edit(alice.id, conv, message.message.id, { text: 'финальное решение' });
+      // Тихая правка по умолчанию не сбрасывает readAt и не зажигает unread.
+      await messages.edit(alice.id, conv, message.message.id, { text: 'тихая опечатка' });
+      const listAfterSilent = await conversations.list(bob.id, { limit: 100 });
+      expect(listAfterSilent.items.find((i) => i.id === conv)?.unreadCount).toBe(0);
+      expect(await readAtOf()).not.toBeNull();
 
-      // У читателя сообщение снова непрочитано; галочка у автора снята.
+      // Громкая правка (notifyReaders: true) поднимает unread и снимает галочку у автора.
+      await messages.edit(alice.id, conv, message.message.id, {
+        text: 'финальное решение',
+        notifyReaders: true,
+      });
       const listForBob = await conversations.list(bob.id, { limit: 100 });
       expect(listForBob.items.find((i) => i.id === conv)?.unreadCount).toBe(1);
       expect(await readAtOf()).toBeNull();
