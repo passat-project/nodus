@@ -127,12 +127,16 @@ export function AssistantBody() {
       live &&
       live.sessionId === activeId &&
       live.runId === last.runId &&
+      live.status === 'running' &&
       !last.streaming
     ) {
       useAssistantStore.getState().clearLive();
       return;
     }
     if (!last || last.role !== 'assistant' || !last.streaming || !last.runId) return;
+    // Терминальный буфер открытой панели (done/error/cancelled) уже содержит
+    // финальное состояние; повторный recover сбросил бы текст и подпись отмены.
+    if (live?.runId === last.runId && live.status !== 'running') return;
     if (recoveredRef.current === last.runId) return;
     recoveredRef.current = last.runId;
     recoverAssistantRun(last.runId, activeId, last.id);

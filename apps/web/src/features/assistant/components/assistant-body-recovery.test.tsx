@@ -280,6 +280,43 @@ describe('AssistantBody: лента, повтор и подхват прогон
     expect(h.recover).not.toHaveBeenCalled();
   });
 
+  it('открытая панель после штатного финала: live done + устаревший streaming в кэше — recover не нужен', () => {
+    h.isStreamActive.mockReturnValue(false);
+    const last = message('assistant', { streaming: true, runId: 'run-live' });
+    setMessages([message('user', { text: 'вопрос' }), last]);
+    useAssistantStore.getState().startLive({
+      runId: 'run-live',
+      sessionId: 's-1',
+      userText: '',
+      userMessageId: null,
+    });
+    useAssistantStore.getState().patchLive({ status: 'done', text: 'Готовый ответ' });
+    renderBody();
+    expect(h.recover).not.toHaveBeenCalled();
+    expect(useAssistantStore.getState().live?.text).toBe('Готовый ответ');
+  });
+
+  it('отмена и ошибка сжатия не стираются после refetch истории', () => {
+    h.isStreamActive.mockReturnValue(false);
+    setMessages([
+      message('user', { text: 'вопрос' }),
+      message('assistant', { text: 'ответ', runId: 'run-live' }),
+    ]);
+    useAssistantStore.getState().startLive({
+      runId: 'run-live',
+      sessionId: 's-1',
+      userText: '',
+      userMessageId: null,
+    });
+    useAssistantStore.getState().patchLive({
+      status: 'cancelled',
+      compactionError: 'Не удалось сжать контекст',
+    });
+    renderBody();
+    expect(useAssistantStore.getState().live?.status).toBe('cancelled');
+    expect(useAssistantStore.getState().live?.compactionError).toBe('Не удалось сжать контекст');
+  });
+
   it('последнее сообщение не стримится — подхвата нет', () => {
     setMessages([message('user', { text: 'вопрос' }), message('assistant', { text: 'ответ' })]);
     renderBody();

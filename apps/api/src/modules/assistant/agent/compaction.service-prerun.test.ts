@@ -116,26 +116,37 @@ function makeService(
 }
 
 describe('AssistantCompactionService: compactBeforeRun (#1489)', () => {
-  it('разрешает вынужденную пересборку эпохи при совпадении anchor с прошлым checkpoint', async () => {
+  it('пустой sourceRows при checkpoint: сохраняет прежний digest и сжимает с anchor текущего вопроса', async () => {
     const rows = [
       row('u-1', 'user', 'Покажи задачи', 0),
       row('a-1', 'assistant', 'У вас три задачи', 1),
     ];
-    const { provider } = makeProvider(async function* () {
+    const { provider, requests } = makeProvider(async function* () {
       yield { type: 'text.delta', text: '### Вопросы и темы сотрудника\n- Задачи' };
       yield { type: 'done', finishReason: 'stop' };
     });
-    const cp = checkpoint({ seq: 1, afterMessageId: 'a-1', tailFromMessageId: null });
+    const cp = checkpoint({
+      seq: 1,
+      afterMessageId: 'a-1',
+      tailFromMessageId: null,
+      digest: '### Ключевые факты и сущности портала\n- Прежний факт: 3 задачи',
+    });
     const { service, created, resolved } = makeService(provider, rows, cp);
     const compaction = await service.compactBeforeRun({
       sessionId: SESSION,
-      sourceRows: rows,
-      anchorMessageId: 'a-1',
+      sourceRows: [],
+      currentQuestion: row('u-new', 'user', 'Новый вопрос', 5),
+      anchorMessageId: 'u-new',
       resolved,
       signal: new AbortController().signal,
     });
     expect(compaction?.seq).toBe(2);
-    expect(created[0]).toMatchObject({ seq: 2, afterMessageId: 'a-1', tailFromMessageId: null });
+    expect(created[0]).toMatchObject({
+      seq: 2,
+      afterMessageId: 'u-new',
+      tailFromMessageId: null,
+    });
+    expect(JSON.stringify(requests[0]?.messages)).toContain('Прежний факт: 3 задачи');
   });
 
   it('успешно сжимает до шага через модель без tools и сохраняет checkpoint', async () => {

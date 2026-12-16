@@ -18,6 +18,7 @@ export async function compactBeforeStep(input: {
   sessionId: string;
   excludeMessageId: string;
   sourceRows: readonly HistoryMessageRow[];
+  currentQuestion: HistoryMessageRow | null;
   prompt: string;
   continuationTail: readonly LlmMessage[];
   messages: LlmMessage[];
@@ -30,7 +31,7 @@ export async function compactBeforeStep(input: {
   armTimer: (ms: number) => void;
   remainingMainMs: () => number;
 }): Promise<boolean> {
-  const anchor = input.sourceRows.at(-1)?.id;
+  const anchor = input.sourceRows.at(-1)?.id ?? input.currentQuestion?.id;
   if (!anchor || input.active.phase === 'compacting') return false;
   input.active.phase = 'compacting';
   input.armTimer(input.timeoutMs);
@@ -39,6 +40,7 @@ export async function compactBeforeStep(input: {
     const compaction = await input.compaction.compactBeforeRun({
       sessionId: input.sessionId,
       sourceRows: input.sourceRows,
+      currentQuestion: input.currentQuestion,
       anchorMessageId: anchor,
       resolved: input.resolved,
       signal: input.active.controller.signal,

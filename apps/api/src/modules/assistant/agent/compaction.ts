@@ -38,7 +38,7 @@ export function buildDeterministicDigest(
   const lines: string[] = ['### Вопросы и темы сотрудника'];
   let hasFacts = false;
   for (const message of messages) {
-    if (message.role === 'user' && !message.content.startsWith('<data ')) {
+    if (message.role === 'user') {
       lines.push(`- ${message.content.trim().slice(0, 500)}`);
     } else if (message.role === 'assistant' && message.content) {
       hasFacts = true;

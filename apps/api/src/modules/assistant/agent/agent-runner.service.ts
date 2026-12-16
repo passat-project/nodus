@@ -274,10 +274,9 @@ export class AgentRunnerService {
       const windowTokens = resolveContextWindow(resolved.model.contextWindow);
       const thresholdTokens = compactionThresholdTokens(windowTokens);
       const history = await this.compaction.buildHistory(params.sessionId, message.id);
-      const currentQuestionId =
-        [...history.rows].reverse().find((row) => row.role === 'user' && row.runId === params.runId)
-          ?.id ?? null;
-      const sourceRows = history.rows.filter((row) => row.id !== currentQuestionId);
+      const currentQuestion =
+        history.rows.findLast((row) => row.role === 'user' && row.runId === params.runId) ?? null;
+      const sourceRows = history.rows.filter((row) => row.id !== currentQuestion?.id);
       const continuationTail: LlmMessage[] = params.continuation
         ? [{ role: 'user', content: continuationPrompt(params.continuation) }]
         : [];
@@ -294,6 +293,7 @@ export class AgentRunnerService {
           sessionId: params.sessionId,
           excludeMessageId: message.id,
           sourceRows,
+          currentQuestion,
           prompt,
           continuationTail,
           messages,
