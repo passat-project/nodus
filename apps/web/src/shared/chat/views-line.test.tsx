@@ -211,11 +211,20 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
     expect(screen.getByText('Просмотрено:')).toBeTruthy();
     expect(screen.getByText('Вы')).toBeTruthy();
     expect(screen.getByText('ещё 1')).toBeTruthy();
+
+    // Клик по «Вы» и по «ещё 1» открывает попап со всеми просмотревшими.
+    fireEvent.click(screen.getByText('Вы'));
+    const popupFromYou = document.querySelector('[data-slot="views-popup"]');
+    expect(popupFromYou?.textContent).toContain('Борис Второй');
+    expect(popupFromYou?.textContent).toContain('Александр Климович');
+    expect(popupFromYou?.textContent).not.toContain('Вы');
+    fireEvent.keyDown(document, { key: 'Escape' });
+
     fireEvent.click(screen.getByText('ещё 1'));
-    const popup = document.querySelector('[data-slot="views-popup"]');
-    expect(popup?.textContent).toContain('Борис Второй');
-    expect(popup?.textContent).toContain('Александр Климович');
-    expect(popup?.textContent).not.toContain('Вы');
+    const popupFromMore = document.querySelector('[data-slot="views-popup"]');
+    expect(popupFromMore?.textContent).toContain('Борис Второй');
+    expect(popupFromMore?.textContent).toContain('Александр Климович');
+    expect(popupFromMore?.textContent).not.toContain('Вы');
   });
 
   it('группа: единственный просмотр только текущим пользователем скрывает плашку «Просмотрено: Вы», держит резерв и закрывает открытый попап (#1604)', () => {
