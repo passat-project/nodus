@@ -11,9 +11,7 @@ import {
 } from '@nodus/contracts';
 
 import { subscribeShellHide } from '../../../../shared/attention/attention-store.js';
-import { ChannelView } from '../../../../shared/chat/channel-view.js';
 import { useProjectConversation } from '../../../../shared/chat/chat-queries.js';
-import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
 import { requestMessageJump } from '../../../../shared/chat/jump-store.js';
 import {
   useConversationById,
@@ -26,12 +24,8 @@ import {
   CardTabStripAppearContext,
 } from '../../../../shared/ui/entity-card/card-tab-strip.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
+import { DesktopProjectSpaceBody } from './desktop-project-space-body.js';
 import { MobileProjectSpaceBody } from './mobile-project-space-body.js';
-import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
-import { ProjectEntityConversationsTab } from './project-entity-conversations-tab.js';
-import { ProjectFeed } from './project-feed.js';
-import { ProjectSpaceEmpty } from './project-feed-empty.js';
-import { ProjectFoldersTab } from './project-folders-tab.js';
 import { ProjectSidePanel, type ProjectSidePanelView } from './project-side-panel.js';
 import { ProjectSpaceHeader, buildProjectSpaceTabs } from './project-space-header.js';
 import { useProjectSpaceMobileHistory } from './use-project-space-mobile-history.js';
@@ -265,75 +259,23 @@ export function ProjectSpace({
               onCloseFeedDiscussion={() => setActiveFeedCard(null)}
               onChannelThreadChange={setChannelThreadId}
             />
-          ) : effectiveTab === 'feed' ? (
-            <ProjectDiscussionSplit
-              projectId={project.id}
-              activeCard={activeFeedCard}
-              onClose={() => setActiveFeedCard(null)}
-              header={tabsBar}
-            >
-              <ProjectFeed
-                projectId={project.id}
-                channelConversationId={channelConv?.id ?? null}
-                activeCardId={activeFeedCard?.id ?? null}
-                showWallpaper={false}
-                onToggleDiscussion={(card) =>
-                  setActiveFeedCard((prev) => (prev?.id === card.id ? null : card))
-                }
-                onOpenDiscussion={setActiveFeedCard}
-                onSwitchTab={(target) => setActiveTab(target)}
-              />
-            </ProjectDiscussionSplit>
-          ) : effectiveTab === 'channel' ? (
-            channelConv ? (
-              <ChannelView
-                conversationId={channelConv.id}
-                threadRootId={channelThreadId}
-                onOpenThread={setChannelThreadId}
-                onCloseThread={() => setChannelThreadId(null)}
-                header={tabsBar}
-                threadBarClass="h-10"
-                showWallpaper={false}
-              />
-            ) : (
-              <div className="flex h-full min-w-0 flex-1 flex-col">
-                {tabsBar}
-                <ProjectSpaceEmpty title={ui.projects.noChannel} />
-              </div>
-            )
-          ) : effectiveTab === 'general' ? (
-            <div className="flex h-full min-w-0 flex-1 flex-col">
-              {tabsBar}
-              {generalConv ? (
-                <div className="flex min-h-0 flex-1">
-                  <ConversationPane
-                    conversationId={generalConv.id}
-                    conversation={generalConv}
-                    showAuthor
-                    composerPlaceholder={ui.chat.newMessage}
-                    showWallpaper={false}
-                  />
-                </div>
-              ) : (
-                <ProjectSpaceEmpty title={ui.projects.noChat} />
-              )}
-            </div>
-          ) : effectiveTab === 'folders' ? (
-            <ProjectFoldersTab
-              key={project.id}
-              projectId={project.id}
-              header={tabsBar}
-              targetNodeId={subTarget?.tab === 'folders' ? subTarget.id : null}
-              targetNonce={subTarget?.tab === 'folders' ? subTarget.nonce : 0}
-            />
           ) : (
-            <ProjectEntityConversationsTab
-              key={`${project.id}:${effectiveTab}`}
-              projectId={project.id}
-              kind={effectiveTab === 'letters' ? 'letter' : 'task'}
-              header={tabsBar}
-              targetConversationId={subTarget?.tab === effectiveTab ? subTarget.id : null}
-              targetNonce={subTarget?.tab === effectiveTab ? subTarget.nonce : 0}
+            <DesktopProjectSpaceBody
+              project={project}
+              activeTab={effectiveTab}
+              tabsBar={tabsBar}
+              activeFeedCard={activeFeedCard}
+              channelConv={channelConv}
+              generalConv={generalConv}
+              channelThreadId={channelThreadId}
+              subTarget={subTarget}
+              onToggleFeedCard={(card) =>
+                setActiveFeedCard((prev) => (prev?.id === card.id ? null : card))
+              }
+              onOpenFeedCard={setActiveFeedCard}
+              onCloseFeedDiscussion={() => setActiveFeedCard(null)}
+              onSwitchTab={setActiveTab}
+              onChannelThreadChange={setChannelThreadId}
             />
           )}
         </div>

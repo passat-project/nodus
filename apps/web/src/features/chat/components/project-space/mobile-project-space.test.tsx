@@ -197,9 +197,9 @@ describe('Мобильная вкладка «Проекты» и простра
     const onOpenFeedCard = vi.fn();
     const onCloseFeedDiscussion = vi.fn();
     const tabs = [
-      { id: 'feed', label: 'Лента' },
-      { id: 'channel', label: 'Канал' },
-      { id: 'general', label: 'Общий чат' },
+      { id: 'feed', label: 'Лента', icon: null },
+      { id: 'channel', label: 'Канал', icon: null },
+      { id: 'general', label: 'Общий чат', icon: null },
     ];
 
     const { rerender } = render(
