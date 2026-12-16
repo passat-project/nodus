@@ -245,4 +245,32 @@ describe('useMobileMessageGestures (#1619)', () => {
 
     expect(onSwipeReply).not.toHaveBeenCalled();
   });
+
+  it('возвращает пузырь при touchcancel и подавляет синтетический click после свайпа', () => {
+    const onSwipeReply = vi.fn();
+    render(<GestureHost message={makeMessage()} onSwipeReply={onSwipeReply} />);
+    const text = screen.getByTestId('text');
+    const content = screen.getByTestId('content');
+
+    // Отмена жеста возвращает transform в 0 без вызова ответа.
+    act(() => {
+      fireEvent.touchStart(text, { touches: [{ clientX: 260, clientY: 150 }] });
+      dispatchWindowTouch('touchmove', 190, 150);
+      dispatchWindowTouch('touchcancel', 190, 150);
+    });
+    expect(onSwipeReply).not.toHaveBeenCalled();
+    expect(content.style.transform).toBe('translate3d(0, 0, 0)');
+
+    // Завершённый свайп подавляет следующий синтетический click в capture-фазе.
+    const onBubbleClick = vi.fn();
+    text.addEventListener('click', onBubbleClick);
+    act(() => {
+      fireEvent.touchStart(text, { touches: [{ clientX: 260, clientY: 150 }] });
+      dispatchWindowTouch('touchmove', 190, 150);
+      dispatchWindowTouch('touchend', 190, 150);
+    });
+    fireEvent.click(text);
+    expect(onBubbleClick).not.toHaveBeenCalled();
+    expect(onSwipeReply).toHaveBeenCalledTimes(1);
+  });
 });

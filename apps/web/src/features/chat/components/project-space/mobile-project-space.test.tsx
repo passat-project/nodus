@@ -201,22 +201,24 @@ describe('Мобильная вкладка «Проекты» и простра
       { id: 'channel', label: 'Канал', icon: null },
       { id: 'general', label: 'Общий чат', icon: null },
     ];
+    const makeProps = (
+      overrides?: Partial<Parameters<typeof MobileProjectSpaceBody>[0]>,
+    ): Parameters<typeof MobileProjectSpaceBody>[0] => ({
+      project: projectItem,
+      tabs,
+      activeTab: 'feed',
+      activeFeedCard: null,
+      channelThreadId: null,
+      subTarget: null,
+      onTabChange,
+      onToggleFeedCard: vi.fn(),
+      onOpenFeedCard,
+      onCloseFeedDiscussion,
+      onChannelThreadChange: vi.fn(),
+      ...overrides,
+    });
 
-    const { rerender } = render(
-      <MobileProjectSpaceBody
-        project={projectItem}
-        tabs={tabs}
-        activeTab="feed"
-        activeFeedCard={null}
-        channelThreadId={null}
-        subTarget={null}
-        onTabChange={onTabChange}
-        onToggleFeedCard={vi.fn()}
-        onOpenFeedCard={onOpenFeedCard}
-        onCloseFeedDiscussion={onCloseFeedDiscussion}
-        onChannelThreadChange={vi.fn()}
-      />,
-    );
+    const { rerender } = render(<MobileProjectSpaceBody {...makeProps()} />);
 
     expect(screen.getByTestId('mobile-tab-pager').getAttribute('data-keep-mounted')).toBe('false');
     expect(screen.getByTestId('project-feed')).toBeTruthy();
@@ -227,27 +229,48 @@ describe('Мобильная вкладка «Проекты» и простра
     // При открытой карточке ленты полоса подвкладок скрывается и виден чат обсуждения.
     rerender(
       <MobileProjectSpaceBody
-        project={projectItem}
-        tabs={tabs}
-        activeTab="feed"
-        activeFeedCard={onOpenFeedCard.mock.calls[0]![0] as ProjectFeedCard}
-        channelThreadId={null}
-        subTarget={null}
-        onTabChange={onTabChange}
-        onToggleFeedCard={vi.fn()}
-        onOpenFeedCard={onOpenFeedCard}
-        onCloseFeedDiscussion={onCloseFeedDiscussion}
-        onChannelThreadChange={vi.fn()}
+        {...makeProps({ activeFeedCard: onOpenFeedCard.mock.calls[0]![0] as ProjectFeedCard })}
       />,
     );
-
     expect(screen.queryByTestId('mobile-tab-pager')).toBeNull();
     expect(screen.getByTestId('feed-discussion').textContent).toContain(
       'Срочный вопрос по фундаменту',
     );
+
+    // Все остальные подвкладки проекта монтируются лениво при переходе на них.
+    const chConv = { id: 'conv-ch' } as ConversationListItem;
+    const genConv = { id: 'conv-gen' } as ConversationListItem;
+    for (const [activeTab, testId] of [
+      ['channel', 'channel-view'],
+      ['general', 'conv-pane'],
+      ['folders', 'folders-tab'],
+      ['tasks', 'entity-tab-task'],
+      ['letters', 'entity-tab-letter'],
+    ] as const) {
+      rerender(
+        <MobileProjectSpaceBody
+          {...makeProps({ activeTab, channelConv: chConv, generalConv: genConv })}
+        />,
+      );
+      expect(screen.getByTestId(testId)).toBeTruthy();
+    }
+
+    // Пустые состояния канала и общего чата.
+    rerender(
+      <MobileProjectSpaceBody
+        {...makeProps({ activeTab: 'channel', channelConv: null, generalConv: null })}
+      />,
+    );
+    expect(screen.queryByTestId('channel-view')).toBeNull();
+    rerender(
+      <MobileProjectSpaceBody
+        {...makeProps({ activeTab: 'general', channelConv: null, generalConv: null })}
+      />,
+    );
+    expect(screen.queryByTestId('conv-pane')).toBeNull();
   });
 
-  it('useProjectSpaceMobileHistory закрывает открытое обсуждение по системной кнопке «Назад»', () => {
+  it('useProjectSpaceMobileHistory закрывает открытое обсуждение по системной кнопке «Назад» и откатывает при закрытии кнопкой', () => {
     const fakeHistory = createFakeHistory();
     const detach = attachMobileHistory(fakeHistory);
     const onBackCloseLayer = vi.fn();
@@ -267,6 +290,13 @@ describe('Мобильная вкладка «Проекты» и простра
       fakeHistory.back();
     });
     expect(onBackCloseLayer).toHaveBeenCalledTimes(1);
+    expect(fakeHistory.depth).toBe(1);
+
+    // Повторное открытие и программное закрытие кнопкой ← откатывает запись через history.back().
+    rerender({ hasOpenLayer: false });
+    rerender({ hasOpenLayer: true });
+    expect(fakeHistory.depth).toBe(2);
+    rerender({ hasOpenLayer: false });
     expect(fakeHistory.depth).toBe(1);
 
     unmount();
