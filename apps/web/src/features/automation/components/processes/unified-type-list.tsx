@@ -3,6 +3,7 @@ import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Archive } from 'lucide-react';
 
+import { ResizableLeftPane } from '../../../../shared/ui/resizable-left-pane.js';
 import { useArchiveProcessType } from '../../api/automation-api.js';
 import { ProcessTypeCreateDialog } from '../types/type-create-dialog.js';
 import { KindRow, NoProjectRow, ProcessTypeRow, ProjectTypeRow } from './unified-type-rows.js';
@@ -27,6 +28,12 @@ import {
  * всем вошедшим — как и схемы задач/писем (право `project.setup.manage`
  * ограничивает только создание и редактирование); строки — `unified-type-rows.tsx`.
  */
+/** Параметры изменяемой левой колонки раздела «Автоматизация → Процессы» (#1603). */
+const PROCESSES_SIDEBAR_STORAGE_KEY = 'nodus-automation-processes-sidebar-width-v1';
+const PROCESSES_SIDEBAR_DEFAULT_WIDTH = 400;
+const PROCESSES_SIDEBAR_MIN_WIDTH = 280;
+const PROCESSES_SIDEBAR_MAX_WIDTH = 520;
+
 /** Поиск по названию одного типа: пустой запрос пропускает всё. */
 function nameMatches(name: string, query: string): boolean {
   return query === '' || name.toLowerCase().includes(query);
@@ -242,7 +249,14 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
   ];
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-card">
+    <ResizableLeftPane
+      as="aside"
+      storageKey={PROCESSES_SIDEBAR_STORAGE_KEY}
+      defaultWidth={PROCESSES_SIDEBAR_DEFAULT_WIDTH}
+      minWidth={PROCESSES_SIDEBAR_MIN_WIDTH}
+      maxWidth={PROCESSES_SIDEBAR_MAX_WIDTH}
+      minOtherWidth={420}
+    >
       <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-2">
         <UnifiedTypeSearchInput value={query} onChange={setQuery} />
         <UnifiedCreateMenu
@@ -316,6 +330,6 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
             onCreated: (id) => props.onSelectKind(id),
           })
         : null}
-    </aside>
+    </ResizableLeftPane>
   );
 }
