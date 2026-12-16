@@ -147,4 +147,65 @@ describe('AgentRunnerService: cache-safe сжатие (#1489)', () => {
     expect(compaction.compactBeforeRun).toHaveBeenCalledTimes(1);
     expect(types.at(-1)).toBe('run.completed');
   });
+
+  it('pre-run safeguard с checkpoint: пустой sourceRows берёт anchor из текущего вопроса', async () => {
+    const { runner, bus, compaction } = build([
+      [
+        { type: 'text.delta', text: 'Ответ.' },
+        { type: 'usage', inputTokens: 1_000, outputTokens: 10 },
+        { type: 'done', finishReason: 'stop' },
+      ],
+    ]);
+    const currentQuestion = {
+      id: 'u-current',
+      sessionId: 'session-1',
+      runId: 'run-1',
+      role: 'user',
+      text: 'новый вопрос',
+      errorCode: null,
+      createdAt: new Date('2026-12-13T10:00:00.000Z'),
+      actions: [],
+    };
+    const cp = {
+      id: 'cp-1',
+      sessionId: 'session-1',
+      seq: 1,
+      afterMessageId: 'a-old',
+      tailFromMessageId: null,
+      digest: '### Вопросы и темы сотрудника\n- старая тема',
+      tokensBefore: 110_000,
+      tokensAfter: 10_000,
+      modelId: 'fake-model',
+      createdAt: new Date('2026-12-13T09:00:00.000Z'),
+    };
+    vi.mocked(compaction.buildHistory)
+      .mockResolvedValueOnce({
+        prior: [
+          { role: 'user', content: 'а'.repeat(320_000) },
+          { role: 'user', content: 'новый вопрос' },
+        ],
+        rows: [currentQuestion],
+        checkpoint: cp,
+      })
+      .mockResolvedValueOnce({ prior: [], rows: [], checkpoint: cp });
+    vi.mocked(compaction.compactBeforeRun).mockResolvedValueOnce({
+      ...COMPACTION,
+      afterMessageId: 'u-current',
+      tokensBefore: 110_000,
+    });
+    const eventsDone = drain(bus);
+    runner.start(params);
+    const events = await eventsDone;
+    expect(events.find((event) => event.type === 'compaction.started')?.data).toMatchObject({
+      afterMessageId: 'u-current',
+    });
+    expect(events.map((event) => event.type)).toContain('compaction.completed');
+    expect(compaction.compactBeforeRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceRows: [],
+        currentQuestion,
+        anchorMessageId: 'u-current',
+      }),
+    );
+  });
 });
