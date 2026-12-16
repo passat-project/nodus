@@ -68,8 +68,9 @@
 - `components/notification-kind-icon.tsx` — карта смысловых иконок и тональных
   палитр темы «Инструмент» для всех типов событий (`NotificationKindIcon` и
   `NotificationKindGlyph`, #1110, #1238, #1626).
-- `model/format-notification.ts` — чистый форматер `presentNotification` для
-  единообразного отображения карточек в Центре, веб-тостах и встроенном ридере.
+- `model/format-notification.ts` (реэкспорт из `shared/notifications/format-notification.ts`) —
+  чистый форматер `presentNotification` для единообразного отображения карточек в
+  Центре, веб-тостах, встроенном ридере и десктоп-попапах.
 - `components/notification-toasts.tsx` — веб-тосты под топбаром; клик по
   сводной «Требуют внимания» открывает `NotificationsCenterDialog` поверх
   текущего экрана.

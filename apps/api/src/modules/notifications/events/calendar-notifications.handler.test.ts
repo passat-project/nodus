@@ -151,6 +151,7 @@ describe('CalendarNotificationsHandler и WebPushPrivacyService (#471)', () => {
     expect(deps.createdRows[3]).toMatchObject({ subject_title: 'Планёрка' });
     expect(deps.createdRows[4]).toMatchObject({ preview: expect.stringContaining('перенос') });
     expect(deps.createdRows[5]).toMatchObject({ preview: expect.stringContaining('возможно') });
+    expect(deps.notifications.actorRef).toHaveBeenCalledWith(guestId, expect.anything());
   });
 
   it('ResourceBookingNotificationsHandler обрабатывает resource.booking_return_due', async () => {

@@ -155,6 +155,8 @@ export const taskUpdatedPayloadSchema = taskEventBaseSchema.extend({
 export type TaskUpdatedPayload = z.infer<typeof taskUpdatedPayloadSchema>;
 
 export const taskStageChangedPayloadSchema = taskEventBaseSchema.extend({
+  /** Название задачи на момент смены стадии (#1626): уведомления показывают его вместо имени стадии. */
+  title: z.string().min(1).max(300).optional(),
   fromStageId: z.uuid(),
   toStageId: z.uuid(),
   toStageName: z.string(),

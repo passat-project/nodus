@@ -37,6 +37,7 @@ function setup() {
 const task = (systemState: string, completedAt: Date | null = null): MovableTask => ({
   id: 't1',
   number: 7,
+  title: 'Согласовать фундамент',
   stageId: 's-from',
   systemState,
   creatorId: 'alice',
@@ -130,6 +131,7 @@ describe('StageMover — payload stage_changed (#380)', () => {
     });
     const payload = (eventBus.emit.mock.calls[0] as unknown[])[2] as Record<string, unknown>;
     expect(payload).toMatchObject({
+      title: 'Согласовать фундамент',
       overriddenGates: ['no_open_subtasks'],
       reason: 'срочно',
       recordId,

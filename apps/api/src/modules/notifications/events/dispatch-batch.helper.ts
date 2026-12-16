@@ -82,7 +82,7 @@ export async function dispatchCreatedNotifications(opts: {
   let resolvedActorName = actorName;
   let actorAvatarUrl: string | null = null;
   if (actorId && typeof service.actorRef === 'function') {
-    const ref = await service.actorRef(actorId);
+    const ref = await service.actorRef(actorId, tx);
     if (ref) {
       resolvedActorName = actorName ?? ref.displayName;
       actorAvatarUrl = ref.avatarUrl ?? null;

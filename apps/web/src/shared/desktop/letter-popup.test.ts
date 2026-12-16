@@ -68,11 +68,25 @@ describe('notifyDesktopLetter (#618)', () => {
     const payload = (bridge.showPopup.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
     expect(payload.letterId).toBe(LETTER_ID);
     expect(payload.conversationId).toBeUndefined();
-    expect(payload.title).toBe('Поступило письмо');
-    expect(payload.preview).toBe('Договор подряда №15');
+    expect(payload.title).toBe('Договор подряда №15');
+    expect(payload.preview).toBe('Поступило входящее письмо с общей почты');
     expect(payload.canReply).toBe(false);
     expect(payload.urgent).toBe(false);
     expect(bridge.flashTaskbar).toHaveBeenCalledWith(false);
+  });
+
+  it('с явным subjectTitle показывает тему письма сверху и причину снизу (#1626)', async () => {
+    const bridge = installBridge();
+    notifyDesktopLetter(
+      snapshot({
+        subjectTitle: 'Договор подряда №15 от 12.12',
+        preview: 'Поступило от ООО «СтройИнвест»',
+      }),
+    );
+    await Promise.resolve();
+    const payload = (bridge.showPopup.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
+    expect(payload.title).toBe('Договор подряда №15 от 12.12');
+    expect(payload.preview).toBe('Поступило от ООО «СтройИнвест»');
   });
 
   it('вне оболочки и чужие будила — тишина', () => {

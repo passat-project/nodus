@@ -135,6 +135,8 @@ export const notificationsHandlers = [
     if (q.length > 0) {
       items = items.filter(
         (n) =>
+          (n.subjectTitle ?? '').toLowerCase().includes(q) ||
+          (n.conversationTitle ?? '').toLowerCase().includes(q) ||
           (n.preview ?? '').toLowerCase().includes(q) ||
           (n.actor?.displayName ?? '').toLowerCase().includes(q),
       );

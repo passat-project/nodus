@@ -317,10 +317,11 @@ export class NotificationsService {
     return ref?.displayName ?? null;
   }
 
-  /** Актор с подписанным аватаром (#1325): Web Push показывает фото
-   *  отправителя; null — системное событие/сотрудник не найден. */
-  async actorRef(userId: string): Promise<UserRef | null> {
-    const [ref] = await this.userProfiles.findRefs([userId], undefined, {
+  /** Актор с подписанным аватаром (#1325): Web Push и тосты показывают фото
+   *  отправителя; tx передаётся при вызове внутри открытой транзакции (#1626),
+   *  чтобы не открывать второе соединение пула поверх текущей. */
+  async actorRef(userId: string, tx?: TransactionClient): Promise<UserRef | null> {
+    const [ref] = await this.userProfiles.findRefs([userId], tx, {
       avatarTtlSeconds: PUSH_AVATAR_URL_TTL_SECONDS,
     });
     return ref ?? null;

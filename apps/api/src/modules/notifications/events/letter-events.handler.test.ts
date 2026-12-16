@@ -107,7 +107,11 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
     expect(writer.writeToUsers).toHaveBeenLastCalledWith(
       expect.anything(),
       [u1, u2],
-      expect.objectContaining({ kind: 'action.press', letterId: letterUuid }),
+      expect.objectContaining({
+        kind: 'action.press',
+        letterId: letterUuid,
+        subjectTitle: 'Исходящее',
+      }),
     );
 
     // Broadcast-раунд («Все сотрудники») не шлёт персональных уведомлений (анти-спам).
@@ -140,7 +144,11 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
     expect(writer.writeToUsers).toHaveBeenLastCalledWith(
       expect.anything(),
       [uAuthor],
-      expect.objectContaining({ kind: 'task.press_returned', letterId: letterUuid }),
+      expect.objectContaining({
+        kind: 'task.press_returned',
+        letterId: letterUuid,
+        subjectTitle: 'Исходящее',
+      }),
     );
   });
 
@@ -210,6 +218,7 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
       expect.objectContaining({
         kind: 'step_notice',
         letterId: letterUuid,
+        subjectTitle: 'Смета',
       }),
     );
   });

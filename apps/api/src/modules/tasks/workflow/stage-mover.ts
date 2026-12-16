@@ -15,6 +15,8 @@ import { TasksRepository } from '../tasks/tasks.repository.js';
 export interface MovableTask {
   id: string;
   number: number;
+  /** Название задачи на момент перехода (#1626): пробрасывается в stage_changed для уведомлений. */
+  title?: string | null;
   stageId: string;
   systemState: string;
   creatorId: string;
@@ -96,6 +98,7 @@ export class StageMover {
       TASK_EVENTS.STAGE_CHANGED,
       {
         ...base,
+        ...(task.title ? { title: task.title } : {}),
         fromStageId: task.stageId,
         toStageId: target.id,
         toStageName: target.name,
