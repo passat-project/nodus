@@ -294,7 +294,10 @@ describe('создание типа проекта копией (#857)', () => {
       archivedAt: null,
     };
     const ctrl = new ProjectCatalogsController(
-      { list: vi.fn(async () => [typeWithTabs]) } as never,
+      {
+        list: vi.fn(async () => [typeWithTabs]),
+        countVisibleByType: vi.fn(async () => new Map([[typeWithTabs.id, 3]])),
+      } as never,
       {} as never,
       {} as never,
       {} as never,
