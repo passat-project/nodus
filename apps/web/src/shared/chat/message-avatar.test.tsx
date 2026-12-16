@@ -7,7 +7,7 @@ import type { ChatMessage } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { ChatMessageItem } from './chat-message.js';
-import { takeEmployeeCardTab } from './employee-card-nav.js';
+import { EmployeeCardNavProvider, takeEmployeeCardTab } from './employee-card-nav.js';
 import { buildMessageRuns } from './message-groups.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { MessageRunView } from './message-run.js';
@@ -101,7 +101,21 @@ describe('MessageAuthorAvatar — чужое сообщение открывае
     expect(ref).toEqual({ kind: 'employee', id: AUTHOR.id });
     // Карточка «растёт» из аватара: rect вьюпорта, а не undefined.
     expect(rect).toMatchObject({ x: expect.any(Number), width: expect.any(Number) });
-    // Из мессенджера профиль открывается вкладкой «Задачи» (#972).
+    // Вне личного чата (группа/канал по умолчанию) — сразу вкладка «Чат» (#1618).
+    expect(takeEmployeeCardTab(AUTHOR.id)).toBe('chat');
+    close();
+  });
+
+  it('в личном чате клик по аватару открывает вкладку «Задачи» (#1618)', () => {
+    const opener = vi.fn();
+    const close = registerCardBridge(opener);
+    const { container } = renderMessage(
+      <EmployeeCardNavProvider conversationType="direct">
+        <ChatMessageItem message={message()} mine={false} showName />
+      </EmployeeCardNavProvider>,
+    );
+    fireEvent.click(container.querySelector('button[data-slot="message-author-avatar"]')!);
+    expect(opener).toHaveBeenCalledTimes(1);
     expect(takeEmployeeCardTab(AUTHOR.id)).toBe('tasks');
     close();
   });
@@ -152,7 +166,7 @@ describe('Аватар серии (лента мессенджера) — тот
     );
     fireEvent.click(button!);
     expect(opener.mock.calls[0]![0]).toEqual({ kind: 'employee', id: AUTHOR.id });
-    expect(takeEmployeeCardTab(AUTHOR.id)).toBe('tasks');
+    expect(takeEmployeeCardTab(AUTHOR.id)).toBe('chat');
     close();
   });
 

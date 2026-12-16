@@ -51,9 +51,10 @@ import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
  * кнопка «N участников» (панель участников), слева от тоггла — добавление
  * участников (право addMembers).
  *
- * #972: в личном чате (кроме «Избранного») шапка «аватар + имя + статус» —
+ * #972, #1618: в личном чате (кроме «Избранного») шапка «аватар + имя + статус» —
  * единый переход в карточку собеседника; стартовая вкладка карточки — «Задачи»
- * (профиль не дублирует диалог, из которого пришли).
+ * (профиль не дублирует диалог, из которого пришли; из групповых чатов и каналов
+ * переход по аватару открывает сразу «Чат»).
  *
  * Подпись живая (realtime #104): «печатает…» перекрывает типовой подзаголовок;
  * в direct статус собеседника — из WS presence (до этого — статичная строка).
@@ -129,10 +130,13 @@ export function ConversationBar({
   const typingName = typingVisible ? memberName(conversation, typing.userId) : null;
   const isFavorites = isNotesConversation(conversation, meId);
   // Личный чат (кроме «Избранного»): шапка «аватар + имя + статус» — один
-  // переход в карточку собеседника (#972), стартовая вкладка — «Задачи».
+  // переход в карточку собеседника (#972, #1618), стартовая вкладка — «Задачи».
   // Группы/каналы не входят: там аватар и название редактируются, а профиля
   // одного человека нет; «Заметки» — чат с собой, собеседника тоже нет.
   const peerLink = conversation.type === 'direct' && !isFavorites ? peer : null;
+  const openPeerCard = (e: React.MouseEvent<HTMLButtonElement>) =>
+    peerLink &&
+    openEmployeeCardFromChat(peerLink.id, e.currentTarget.getBoundingClientRect(), 'tasks');
   // Кнопка сущности беседы — ВЗАИМОИСКЛЮЧАЮЩЕ: чат задачи → «Открыть задачу»,
   // канал проекта → «Открыть проект» (#753), чат письма → «Открыть письмо»
   // (#754). Беседа без привязки (старые данные/моки) — без кнопки: мёртвых
@@ -251,9 +255,7 @@ export function ConversationBar({
         <button
           type="button"
           aria-label={`${peerLink.displayName}, ${ui.chat.openEmployeeCard}`}
-          onClick={(e) =>
-            openEmployeeCardFromChat(peerLink.id, e.currentTarget.getBoundingClientRect())
-          }
+          onClick={openPeerCard}
           className="grid size-11 shrink-0 place-items-center"
         >
           {avatarNode}
@@ -304,9 +306,7 @@ export function ConversationBar({
         <button
           type="button"
           data-slot="direct-header"
-          onClick={(event) =>
-            openEmployeeCardFromChat(peerLink.id, event.currentTarget.getBoundingClientRect())
-          }
+          onClick={openPeerCard}
           // Скринридер: имя человека + действие (действие — из i18n).
           aria-label={`${peerLink.displayName}, ${ui.chat.openEmployeeCard}`}
           // Подсказка при наведении — человек, не название действия (#728).

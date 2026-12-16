@@ -11,6 +11,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 
 import { ChatPanelToggle, ChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
+import type { EmployeeCardStartTab } from '../../../shared/chat/employee-card-nav.js';
 import {
   MobileTabPager,
   type MobileTabItem,
@@ -48,6 +49,8 @@ export interface MobileEmployeeCardProps {
   projects: ProjectListItem[];
   /** ID личного диалога (если загружен). */
   directConversationId?: string;
+  /** Пристойка стартовой вкладки при переходе из мессенджера (#1618). */
+  externalNav?: { tab: EmployeeCardStartTab; seq: number } | null;
   /** Рендер ленты личного диалога. */
   chat: ReactNode;
   /** Уведомить хост об открытии вкладки «Чат» для ленивой загрузки диалога. */
@@ -76,22 +79,29 @@ export function MobileEmployeeCard({
   tasks,
   projects,
   directConversationId,
+  externalNav = null,
   chat,
   onEnsureChatLoaded,
   onCreateTask,
   onCloseCard,
 }: MobileEmployeeCardProps) {
-  const [tab, setTab] = useState<MobileEmployeeTab>('profile');
+  const [tab, setTab] = useState<MobileEmployeeTab>(() => externalNav?.tab ?? 'profile');
   const [editOpen, setEditOpen] = useState(false);
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
   const [prevCardId, setPrevCardId] = useState(card.id);
+  const [prevExternalSeq, setPrevExternalSeq] = useState(externalNav?.seq);
 
-  // Сброс активной вкладки и локальных окон при подмене сотрудника в той же карточке стека.
+  // Сброс активной вкладки и локальных окон при подмене сотрудника в той же карточке стека,
+  // а также переключение при повторном внешнем переходе из мессенджера (#1618).
   if (prevCardId !== card.id) {
     setPrevCardId(card.id);
-    setTab('profile');
+    setPrevExternalSeq(externalNav?.seq);
+    setTab(externalNav?.tab ?? 'profile');
     setEditOpen(false);
     setChatInfoOpen(false);
+  } else if (prevExternalSeq !== externalNav?.seq) {
+    setPrevExternalSeq(externalNav?.seq);
+    if (externalNav) setTab(externalNav.tab);
   }
 
   const isInvited = card.status === 'invited';

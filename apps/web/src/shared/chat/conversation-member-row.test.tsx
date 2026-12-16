@@ -71,8 +71,8 @@ describe('MemberRow — переход в карточку сотрудника 
     expect(opener.mock.calls[0]![0]).toEqual({ kind: 'employee', id: 'u-1' });
     // rect источника — сама строка (карточка растёт из неё)
     expect(opener.mock.calls[0]![1]).toMatchObject({ width: expect.any(Number) });
-    // Из мессенджера карточка стартует «Задачами» (#972).
-    expect(takeEmployeeCardTab('u-1')).toBe('tasks');
+    // Из группового чата карточка открывается сразу на вкладке «Чат» (#1618).
+    expect(takeEmployeeCardTab('u-1')).toBe('chat');
     close();
   });
 
@@ -111,7 +111,7 @@ describe('MemberRow — переход в карточку сотрудника 
     );
     fireEvent.click(container.querySelector('button[data-slot="member-person"]')!);
     expect(opener.mock.calls[0]![0]).toEqual({ kind: 'employee', id: 'u-2' });
-    expect(takeEmployeeCardTab('u-2')).toBe('tasks');
+    expect(takeEmployeeCardTab('u-2')).toBe('chat');
     close();
   });
 

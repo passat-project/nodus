@@ -4,15 +4,15 @@ import { parseMentionSegments } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { personTone, personToneVar } from '../ui/person-tone.js';
-import { openEmployeeCardFromChat } from './employee-card-nav.js';
+import { openEmployeeCardFromChat, useChatEmployeeCardStartTab } from './employee-card-nav.js';
 
 /**
  * Чип @упоминания (#176, модель Slack): inline-токен `@[текст](user:id)`
  * рендерится пилюлей персонального цвета упомянутого (#180 — тон
  * идентичности человека; палитра --name-1..7 текстопригодна на пузырях
- * обеих тем). Клик в ленте — карточка сотрудника (с #972 — вкладкой
- * «Задачи»); токен из текста убирается парсером (contracts), чип — его
- * визуальная замена.
+ * обеих тем). Клик в ленте — карточка сотрудника (в личном чате — вкладкой
+ * «Задачи», в групповой беседе/канале — сразу «Чат», #1618); токен из текста
+ * убирается парсером (contracts), чип — его визуальная замена.
  *
  * Контраст по поверхности (#224, ревизия приёмки): персональный тон на
  * СВОЁМ цветном пузыре давал «синее на синем». На пузыре variant=default
@@ -52,13 +52,14 @@ const CHIP_ON_OWN =
  *  разрывается переносом строки (nowrap-поведение inline-flex + truncate
  *  длинных ФИО на узких панелях). */
 export function MentionChip({ id, label }: { id: string; label: string }) {
+  const startTab = useChatEmployeeCardStartTab();
   return (
     <button
       type="button"
       data-slot="mention-chip"
       onClick={(e) => {
         e.stopPropagation();
-        if (id !== 'all') openEmployeeCardFromChat(id);
+        if (id !== 'all') openEmployeeCardFromChat(id, undefined, startTab);
       }}
       style={chipStyle(id)}
       className={cn(

@@ -3,7 +3,11 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PersonAvatar } from '../ui/person-avatar.js';
-import { openEmployeeCardFromChat } from './employee-card-nav.js';
+import {
+  openEmployeeCardFromChat,
+  useChatEmployeeCardStartTab,
+  type EmployeeCardStartTab,
+} from './employee-card-nav.js';
 
 /**
  * Аватар автора сообщения (#728): у ЧУЖОГО сообщения — настоящая кнопка
@@ -12,8 +16,9 @@ import { openEmployeeCardFromChat } from './employee-card-nav.js';
  * (shared-element) и при закрытии возвращает в чат на то же место (лента живёт
  * под карточкой, скролл/фокус не пересоздаются). Подсказка (`title`) — имя
  * человека: наведение на аватар должно называть автора, а не действие.
- * Открытие из мессенджера (#972) — вкладкой «Задачи» (employee-card-nav):
- * профиль не дублирует диалог, из которого пришли.
+ * Стартовая вкладка определяется контекстом беседы (#1618): из личного чата —
+ * «Задачи» (чтобы не дублировать уже открытый диалог), из любой групповой
+ * беседы/канала/треда — «Чат» (чтобы сразу написать лично).
  *
  * Своё сообщение — пассивная аватарка: свой профиль открывается из топбара,
  * карточка самого себя в ленте — лишний шаг (рекомендация issue #728).
@@ -33,6 +38,7 @@ export function MessageAuthorAvatar({
   mine,
   className,
   avatarClassName = 'size-7',
+  startTab,
 }: {
   /** Автор сообщения из DTO (`userRef`: id + имя + фото). */
   author: UserRef;
@@ -42,7 +48,12 @@ export function MessageAuthorAvatar({
   className?: string;
   /** Размер аватара: лента — size-7, блок перехода задачи — size-8. */
   avatarClassName?: string;
+  /** Явное переопределение стартовой вкладки карточки (по умолчанию из контекста беседы). */
+  startTab?: EmployeeCardStartTab;
 }) {
+  // Хук вызывается безусловно до раннего возврата для mine (Rules of Hooks).
+  const contextStartTab = useChatEmployeeCardStartTab();
+  const targetTab = startTab ?? contextStartTab;
   const avatar = (
     <PersonAvatar
       name={author.displayName}
@@ -66,7 +77,7 @@ export function MessageAuthorAvatar({
       title={author.displayName}
       onClick={(event) => {
         event.stopPropagation();
-        openEmployeeCardFromChat(author.id, event.currentTarget.getBoundingClientRect());
+        openEmployeeCardFromChat(author.id, event.currentTarget.getBoundingClientRect(), targetTab);
       }}
       className={cn(
         // w-fit: кнопка обнимает круг аватара — фокус-рамка идёт по
