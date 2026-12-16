@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 
@@ -18,14 +18,19 @@ import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useConversations } from '../api/chat-api.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
-import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
 import { MessengerSidebar } from './messenger-sidebar.js';
 import { useMessengerProjectSelection } from './messenger-project-selection.js';
-import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 import { useMessengerDismiss } from './use-messenger-dismiss.js';
 import { useOpenDirectChat } from './use-open-direct-chat.js';
+
+const LazyChatSettings = lazy(() =>
+  import('./chat-settings.js').then((m) => ({ default: m.ChatSettings })),
+);
+const LazyProjectSpace = lazy(() =>
+  import('./project-space/project-space.js').then((m) => ({ default: m.ProjectSpace })),
+);
 
 export type ChatTab = MessengerTabId;
 
@@ -161,7 +166,9 @@ export function MessengerBody({
     if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.chat.tabSettings} />;
     return (
       <div className="relative flex h-full flex-col">
-        <ChatSettings />
+        <Suspense fallback={null}>
+          <LazyChatSettings />
+        </Suspense>
       </div>
     );
   }
@@ -228,21 +235,23 @@ export function MessengerBody({
         {showWorkspace ? (
           isProjectsTab ? (
             activeProject ? (
-              <ProjectSpace
-                key={activeProject.id}
-                project={activeProject}
-                targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
-                targetConversation={targetMatchesActiveSpace ? active : null}
-                targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
-                onBackToList={
-                  isMobile
-                    ? () => {
-                        clearSelection();
-                        onBackToList?.();
-                      }
-                    : undefined
-                }
-              />
+              <Suspense fallback={null}>
+                <LazyProjectSpace
+                  key={activeProject.id}
+                  project={activeProject}
+                  targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
+                  targetConversation={targetMatchesActiveSpace ? active : null}
+                  targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
+                  onBackToList={
+                    isMobile
+                      ? () => {
+                          clearSelection();
+                          onBackToList?.();
+                        }
+                      : undefined
+                  }
+                />
+              </Suspense>
             ) : (
               <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
                 <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
