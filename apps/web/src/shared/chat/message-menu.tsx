@@ -11,6 +11,10 @@ import {
   MobileMessageMenuPortal,
   useMobileMessageMenu,
 } from './mobile-message-sheet.js';
+import {
+  MobileMessageGestureOverlay,
+  useMobileMessageGestures,
+} from './use-mobile-message-gestures.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
 import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
@@ -116,6 +120,34 @@ export function MessageMenu({
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
   const mobileMenu = useMobileMessageMenu(captureSelection);
+  const canMobileReact =
+    mobileMenu.enabled &&
+    !selectionActive &&
+    !isSystemLogKind(message) &&
+    message.seq > 0 &&
+    !message.deletedAt &&
+    variant !== 'source-window';
+  const canMobileSwipeReply =
+    mobileMenu.enabled &&
+    !selectionActive &&
+    !isSystemLogKind(message) &&
+    !message.deletedAt &&
+    variant !== 'source-window' &&
+    (replyMode === 'thread' ? Boolean(onOpenThread) : true);
+  const mobileGestures = useMobileMessageGestures({
+    enabled: mobileMenu.enabled,
+    message,
+    canReact: canMobileReact,
+    canSwipeReply: canMobileSwipeReply,
+    onSwipeReply: () => {
+      if (replyMode === 'thread') {
+        onOpenThread?.(message.threadRootId ?? message.id);
+      } else {
+        setReply(null);
+      }
+    },
+    longPress: mobileMenu.triggerProps,
+  });
 
   function captureSelection() {
     setMenuNow(Date.now());
@@ -310,10 +342,17 @@ export function MessageMenu({
     [replyQuotes, replyLabel, replyDisabled, closeMenu],
   );
 
-  /** #132 р.2: двойной клик по ПУЗРЬКУ = «Ответить» (горячая клавиша
-   *  реплая, канон Telegram): по тексту — нативное выделение слова, по
-   *  интерактивам и в режиме селекта/каналов — не срабатывает. */
-  function replyOnDoubleClick(event: React.MouseEvent) {
+  /**
+   * Двойной клик по пузырю:
+   * - на мобильном/сенсорном экране (#1619) ставит или снимает быструю реакцию `👍`;
+   * - на десктопе (#132 р.2) вызывает «Ответить» (по тексту — нативное выделение слова,
+   *   по интерактивам и в режиме селекта/каналов — не срабатывает).
+   */
+  function handleDoubleClick(event: React.MouseEvent) {
+    if (mobileMenu.enabled) {
+      mobileGestures.onMobileDoubleClick(event);
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (replyMode === 'thread' || selectionActive || isSystemLogKind(message) || !target?.closest)
       return;
@@ -339,7 +378,7 @@ export function MessageMenu({
             (selection-quote-bubble): scope/беседа/автор без проп-дрилла. */}
         <span
           ref={triggerRef}
-          className="block"
+          className="relative block"
           onContextMenuCapture={(event) => {
             // Меню — ТОЛЬКО по поверхности сообщения (пачка C, вердикт
             // 29.09): пузырь/карточка поста/надгробие/стикер. ПКМ по пустому
@@ -352,14 +391,23 @@ export function MessageMenu({
             }
             captureSelection();
           }}
-          {...mobileMenu.triggerProps}
-          onDoubleClick={replyOnDoubleClick}
+          {...mobileGestures.triggerProps}
+          onDoubleClick={handleDoubleClick}
           data-chat-message={message.id}
           data-chat-scope={scope}
           data-chat-conversation={conversationId}
           data-chat-reply-mode={replyMode}
         >
-          <MessageReplyProvider action={replyAction}>{children}</MessageReplyProvider>
+          <span ref={mobileGestures.contentRef} className="block">
+            <MessageReplyProvider action={replyAction}>{children}</MessageReplyProvider>
+          </span>
+          {mobileMenu.enabled ? (
+            <MobileMessageGestureOverlay
+              indicatorRef={mobileGestures.indicatorRef}
+              burstKey={mobileGestures.burstKey}
+              showSwipeIndicator={canMobileSwipeReply}
+            />
+          ) : null}
         </span>
       </ContextMenuTrigger>
       <MessageMenuContextContent

@@ -49,6 +49,8 @@ export function MessengerBody({
   onOpenThread,
   onCloseThread,
   onTabChange,
+  selectedProjectId,
+  onSelectProjectId,
   dormant = false,
 }: {
   tab: ChatTab;
@@ -60,6 +62,10 @@ export function MessengerBody({
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
   onTabChange?: (tab: ChatTab) => void;
+  /** Управляемый id открытого проекта (на мобильном живёт в URL `?project=` для кнопки «Назад», #1619). */
+  selectedProjectId?: string | null;
+  /** Смена открытого проекта на мобильном (`string` — открыть, `null` — вернуться в список). */
+  onSelectProjectId?: (projectId: string | null) => void;
   /** Истина, когда карточка мессенджера в стеке `?cards=` перекрыта другой карточкой. */
   dormant?: boolean;
 }) {
@@ -148,6 +154,8 @@ export function MessengerBody({
       projectsLoading: projectsQuery.isLoading,
       isFiltered: Boolean(search) || unreadOnly,
       isMobile,
+      controlledProjectId: isMobile ? selectedProjectId : undefined,
+      onControlledProjectChange: isMobile ? onSelectProjectId : undefined,
     });
 
   const hostNavigation = useMemo(
@@ -250,7 +258,7 @@ export function MessengerBody({
                       isMobile
                         ? () => {
                             clearSelection();
-                            onBackToList?.();
+                            if (conversationId) onBackToList?.();
                           }
                         : undefined
                     }

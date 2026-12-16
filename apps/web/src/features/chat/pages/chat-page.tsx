@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
+import { stripExitGuardFlags } from '../../../app/shell/mobile-history-stack.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { cachedConversation, useConversationById } from '../../../shared/chat/chat-queries.js';
@@ -12,6 +13,7 @@ import {
   messengerTabSearch,
   resolveChatTab,
 } from '../../../shared/chat/messenger-nav.js';
+import { isMobileViewport, useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MessengerBody, type ChatTab } from '../components/messenger-body.js';
 import { setPortalTabTitle } from '../../../shared/lib/tab-bridge.js';
 import { ui } from '@nodus/contracts';
@@ -26,7 +28,7 @@ function selectSearch(
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prev)) {
-    if (key === 'thread' || key === 'message') continue;
+    if (key === 'thread' || key === 'message' || key === 'project') continue;
     if (key === 'tab' && type) continue;
     next[key] = value;
   }
@@ -44,7 +46,7 @@ function targetSearch(
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prev)) {
-    if (key === 'thread' || key === 'tab' || key === 'message') continue;
+    if (key === 'thread' || key === 'tab' || key === 'message' || key === 'project') continue;
     next[key] = value;
   }
   if (type) Object.assign(next, messengerTabSearch(type, hasProject));
@@ -69,7 +71,9 @@ export function ChatPage() {
     thread?: string;
     tab?: string;
     message?: string;
+    project?: string;
   };
+  const isMobile = useIsMobile();
   const conversation = useConversationById(conversationId);
   const tab: ChatTab = resolveChatTab(
     search.tab,
@@ -129,14 +133,60 @@ export function ChatPage() {
     <MessengerBody
       tab={tab}
       conversationId={conversationId}
+      selectedProjectId={isMobile ? (search.project ?? null) : undefined}
+      onSelectProjectId={
+        isMobile
+          ? (projectId) => {
+              if (projectId) {
+                void navigate({
+                  to: '/chat',
+                  search: (prev) => ({
+                    ...prev,
+                    tab: 'projects',
+                    project: projectId,
+                    thread: undefined,
+                  }),
+                  state: (prev) => ({
+                    ...stripExitGuardFlags(prev),
+                    nodusMobileProject: true,
+                  }),
+                });
+                return;
+              }
+              if (window.history.state?.nodusMobileProject) {
+                window.history.back();
+                return;
+              }
+              void navigate({
+                to: '/chat',
+                search: (prev) => ({
+                  ...prev,
+                  tab: 'projects',
+                  project: undefined,
+                  thread: undefined,
+                }),
+                replace: true,
+              });
+            }
+          : undefined
+      }
       onSelectConversation={(id, type) => {
         const cached = cachedConversation(queryClient, id);
         const resolved = type ?? cached?.type;
         const hasProject = cached ? cached.project !== null : undefined;
+        const mobile = isMobileViewport();
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: id },
           search: (prev) => selectSearch(prev as Record<string, unknown>, resolved, hasProject),
+          ...(mobile
+            ? {
+                state: (prev) => ({
+                  ...stripExitGuardFlags(prev),
+                  nodusMobileChat: true,
+                }),
+              }
+            : {}),
         });
       }}
       // Внутренняя навигация мессенджера (вердикт 25.09): переход к беседе
@@ -148,6 +198,7 @@ export function ChatPage() {
         const cached = cachedConversation(queryClient, id);
         const type = cached?.type;
         const hasProject = cached ? cached.project !== null : undefined;
+        const mobile = isMobileViewport();
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: id },
@@ -155,26 +206,50 @@ export function ChatPage() {
             ...targetSearch(prev as Record<string, unknown>, type, hasProject),
             thread: threadRootId ?? undefined,
           }),
+          ...(mobile
+            ? {
+                state: (prev) => ({
+                  ...stripExitGuardFlags(prev),
+                  nodusMobileChat: true,
+                }),
+              }
+            : {}),
         });
       }}
-      onBackToList={() =>
+      onBackToList={() => {
+        if (isMobileViewport()) {
+          if (window.history.state?.nodusMobileChat) {
+            window.history.back();
+            return;
+          }
+          void navigate({
+            to: '/chat',
+            search: (prev) => ({ ...prev, thread: undefined, project: undefined }),
+            replace: true,
+          });
+          return;
+        }
         void navigate({
           to: '/chat',
           search: (prev) => ({ ...prev, thread: undefined }),
-        })
-      }
-      onTabChange={(nextTab) =>
+        });
+      }}
+      onTabChange={(nextTab) => {
+        const mobile = isMobileViewport();
         void navigate({
           to: '/chat',
           search: (prev) => ({
             ...prev,
             tab: nextTab === 'chats' ? undefined : nextTab,
             thread: undefined,
+            project: undefined,
           }),
-        })
-      }
+          ...(mobile ? { replace: true } : {}),
+        });
+      }}
       threadRootId={search.thread ?? null}
-      onOpenThread={(rootId) =>
+      onOpenThread={(rootId) => {
+        const mobile = isMobileViewport();
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: conversationId ?? '' },
@@ -183,15 +258,36 @@ export function ChatPage() {
           // не размонтирует карточку поверх (вердикт валидатора
           // #42: navigate c объектом затирает search целиком).
           search: (prev) => ({ ...prev, thread: rootId }),
-        })
-      }
-      onCloseThread={() =>
+          ...(mobile
+            ? {
+                state: (prev) => ({
+                  ...stripExitGuardFlags(prev),
+                  nodusMobileThread: true,
+                }),
+              }
+            : {}),
+        });
+      }}
+      onCloseThread={() => {
+        if (isMobileViewport()) {
+          if (window.history.state?.nodusMobileThread) {
+            window.history.back();
+            return;
+          }
+          void navigate({
+            to: '/chat/$conversationId',
+            params: { conversationId: conversationId ?? '' },
+            search: (prev) => ({ ...prev, thread: undefined }),
+            replace: true,
+          });
+          return;
+        }
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: conversationId ?? '' },
           search: (prev) => ({ ...prev, thread: undefined }),
-        })
-      }
+        });
+      }}
     />
   );
 }

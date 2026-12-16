@@ -25,6 +25,8 @@ import {
   CardTabStrip,
   CardTabStripAppearContext,
 } from '../../../../shared/ui/entity-card/card-tab-strip.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
+import { MobileProjectSpaceBody } from './mobile-project-space-body.js';
 import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
 import { ProjectEntityConversationsTab } from './project-entity-conversations-tab.js';
 import { ProjectFeed } from './project-feed.js';
@@ -32,6 +34,7 @@ import { ProjectSpaceEmpty } from './project-feed-empty.js';
 import { ProjectFoldersTab } from './project-folders-tab.js';
 import { ProjectSidePanel, type ProjectSidePanelView } from './project-side-panel.js';
 import { ProjectSpaceHeader, buildProjectSpaceTabs } from './project-space-header.js';
+import { useProjectSpaceMobileHistory } from './use-project-space-mobile-history.js';
 import { useProjectSpaceTargetNav } from './use-project-space-target-nav.js';
 
 export type ProjectSpaceTabId = 'feed' | 'channel' | 'general' | 'folders' | 'tasks' | 'letters';
@@ -54,6 +57,7 @@ export function ProjectSpace({
   targetThreadRootId?: string | null;
   onBackToList?: () => void;
 }) {
+  const isMobile = useIsMobile();
   const isVirtual = project.id === NO_PROJECT_SPACE_ID || project.virtual === 'no_project';
   const [activeTab, setActiveTab] = useState<ProjectSpaceTabId>('feed');
   const [activeFeedCard, setActiveFeedCard] = useState<ProjectFeedCard | null>(null);
@@ -216,6 +220,16 @@ export function ProjectSpace({
     if (!close) setSidePanelView(view);
   };
 
+  useProjectSpaceMobileHistory({
+    enabled: isMobile,
+    hasOpenLayer: Boolean(sidePanelOpen || activeFeedCard || channelThreadId),
+    onBackCloseLayer: () => {
+      if (sidePanelOpen) setSidePanelOpen(false);
+      else if (activeFeedCard) setActiveFeedCard(null);
+      else if (channelThreadId) setChannelThreadId(null);
+    },
+  });
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -230,7 +244,28 @@ export function ProjectSpace({
         />
 
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          {effectiveTab === 'feed' ? (
+          {isMobile ? (
+            <MobileProjectSpaceBody
+              project={project}
+              tabs={tabs}
+              activeTab={effectiveTab}
+              activeFeedCard={activeFeedCard}
+              channelConv={channelConv}
+              generalConv={generalConv}
+              channelThreadId={channelThreadId}
+              subTarget={subTarget}
+              onTabChange={(nextTab) => {
+                setActiveTab(nextTab);
+                if (nextTab !== 'feed') setActiveFeedCard(null);
+              }}
+              onToggleFeedCard={(card) =>
+                setActiveFeedCard((prev) => (prev?.id === card.id ? null : card))
+              }
+              onOpenFeedCard={setActiveFeedCard}
+              onCloseFeedDiscussion={() => setActiveFeedCard(null)}
+              onChannelThreadChange={setChannelThreadId}
+            />
+          ) : effectiveTab === 'feed' ? (
             <ProjectDiscussionSplit
               projectId={project.id}
               activeCard={activeFeedCard}

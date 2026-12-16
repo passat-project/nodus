@@ -15,6 +15,7 @@ import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { BotIcon } from '../../shared/ui/bot-icon.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
+import { getMobileStackDepth, resetMobileStackAndNavigate } from './mobile-history-stack.js';
 
 /** Вторичные маршруты подсвечивают вкладку «Меню». */
 const SECONDARY_PREFIXES = ['/company', '/crm', '/automation', '/settings'];
@@ -53,6 +54,9 @@ export function MobileBottomNav() {
   const setAssistantOpen = useAssistantStore((s) => s.setOpen);
   const hasCards = useRouterState({
     select: (s) => Boolean((s.location.search as { cards?: unknown } | undefined)?.cards),
+  });
+  const hasOpenProject = useRouterState({
+    select: (s) => Boolean((s.location.search as { project?: unknown } | undefined)?.project),
   });
   const navRef = useRef<HTMLElement>(null);
   // Высота меню — для карточек: они парят над ним, а не накрывают его (#1283).
@@ -151,6 +155,19 @@ export function MobileBottomNav() {
 
   const menuActive = !assistantOpen && (menuOpen || isSecondaryRoute);
 
+  /**
+   * Переходит на корневую вкладку без накопления браузерной истории (#1619):
+   * схлопывает текущий локальный стек раздела до глубины 0 и заменяет корень (`replace: true`).
+   */
+  const switchRootTab = (to: '/tasks' | '/letters' | '/chat' | '/menu') => {
+    resetMobileStackAndNavigate(() => {
+      void navigate({ to, replace: true });
+    });
+    if (assistantOpen) {
+      setAssistantOpen(false);
+    }
+  };
+
   const renderRouteButton = (item: NavRouteItem) => {
     const Icon = item.icon;
     return (
@@ -159,16 +176,19 @@ export function MobileBottomNav() {
         type="button"
         aria-current={item.active ? 'page' : undefined}
         onClick={() => {
-          if (assistantOpen) {
+          const onExactRoot =
+            pathname === item.to && !hasCards && !(item.to === '/chat' && hasOpenProject);
+          if (assistantOpen && onExactRoot) {
             setAssistantOpen(false);
-            if (pathname === item.to && !hasCards) return;
+            return;
           }
-          // Открытая карточка закрывается тапом по своему же разделу.
-          if (item.active && pathname === item.to && !hasCards) {
+          // Повторный тап по уже открытому корню вкладки плавно прокручивает список наверх;
+          // если открыта карточка, беседа, проект или подраздел — возвращаем на корень вкладки.
+          if (item.active && onExactRoot && getMobileStackDepth() === 0) {
             scrollActiveContentToTop();
             return;
           }
-          void navigate({ to: item.to });
+          switchRootTab(item.to);
         }}
         className={cn(
           'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
@@ -230,12 +250,16 @@ export function MobileBottomNav() {
         type="button"
         aria-current={menuActive ? 'page' : undefined}
         onClick={() => {
-          if (assistantOpen) {
+          const onExactMenuRoot = menuOpen && !hasCards;
+          if (assistantOpen && onExactMenuRoot) {
             setAssistantOpen(false);
-            if (menuOpen && !hasCards) return;
+            return;
           }
-          if (menuOpen && !hasCards) scrollActiveContentToTop();
-          else void navigate({ to: '/menu' });
+          if (onExactMenuRoot && getMobileStackDepth() === 0) {
+            scrollActiveContentToTop();
+            return;
+          }
+          switchRootTab('/menu');
         }}
         className={cn(
           'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',

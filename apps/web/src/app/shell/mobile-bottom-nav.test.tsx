@@ -108,10 +108,10 @@ describe('MobileBottomNav', () => {
     expect(mockSetAssistantOpen).toHaveBeenCalledWith(true);
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.mobile.nav.tasks) }));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks', replace: true });
 
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.nav.menu }));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/menu' });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/menu', replace: true });
   });
 
   it('плавно прокручивает контент наверх при повторном тапе по активной вкладке', () => {

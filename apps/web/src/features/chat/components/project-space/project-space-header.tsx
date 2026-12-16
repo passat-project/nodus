@@ -8,6 +8,7 @@ import {
   Megaphone,
   MessageSquare,
   Search,
+  SquareArrowOutUpRight,
 } from 'lucide-react';
 import { ui, type ProjectMessengerItem, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -128,13 +129,16 @@ export function ProjectSpaceHeader({
           iconClassName="size-4"
         />
       )}
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <h2 className="truncate text-sm font-semibold text-foreground" title={project.name}>
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2
+            className="min-w-0 truncate text-sm font-semibold text-foreground"
+            title={project.name}
+          >
             {project.name}
           </h2>
           {!isVirtual && project.code ? (
-            <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+            <span className="hidden shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums sm:inline">
               {project.code}
             </span>
           ) : null}
@@ -144,14 +148,32 @@ export function ProjectSpaceHeader({
             </span>
           ) : null}
         </div>
+        {!isVirtual && project.code ? (
+          <div className="truncate font-mono text-[11px] leading-tight text-muted-foreground tabular-nums sm:hidden">
+            {project.code}
+          </div>
+        ) : null}
       </div>
 
       {!isVirtual ? (
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <OpenCardButton
-            label={ui.chat.openProject}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="hidden md:flex">
+            <OpenCardButton
+              label={ui.chat.openProject}
+              onClick={() => openCard({ kind: 'project', id: project.id })}
+            />
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => openCard({ kind: 'project', id: project.id })}
-          />
+            aria-label={ui.chat.openProject}
+            title={ui.chat.openProject}
+            className="text-muted-foreground hover:bg-accent hover:text-foreground md:hidden"
+          >
+            <SquareArrowOutUpRight className="size-4" strokeWidth={1.75} />
+          </Button>
           <Button
             type="button"
             variant="ghost"

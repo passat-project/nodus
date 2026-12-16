@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { useRouter } from '@tanstack/react-router';
 
+import { isResettingMobileStack, stripExitGuardFlags } from './mobile-history-stack.js';
+
 const SURFACE = ['dialog', 'sheet', 'select', 'dropdown-menu', 'popover', 'context-menu']
   .map((slot) => `[data-slot="${slot}-content"]`)
   .join(',');
@@ -65,7 +67,7 @@ export function useMobileLayerHistory(enabled: boolean) {
           pushedDepth += 1;
           const current = history.location;
           history.push(current.href, {
-            ...current.state,
+            ...stripExitGuardFlags(current.state),
             nodusOverlay: true,
             nodusOverlayDepth: pushedDepth,
           });
@@ -75,6 +77,12 @@ export function useMobileLayerHistory(enabled: boolean) {
       }
 
       if (count < pushedDepth) {
+        if (isResettingMobileStack()) {
+          clearShrinkTimer();
+          pushedDepth = count;
+          if (pushedDepth === 0) baseHref = null;
+          return;
+        }
         if (!immediateShrink) {
           clearShrinkTimer();
           shrinkTimer = setTimeout(() => {

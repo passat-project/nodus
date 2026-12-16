@@ -32,6 +32,7 @@ import { isIosDevice, isStandalonePwa, usePwaInstallStore } from '../../shared/l
 import { refreshPwa } from '../../shared/lib/pwa-service-worker.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 import { WebPushToggle } from '../../shared/ui/web-push-toggle.js';
+import { stripExitGuardFlags } from './mobile-history-stack.js';
 import { useShellStore } from './shell-store.js';
 import { useOpenCard } from './use-card-stack.js';
 
@@ -72,7 +73,11 @@ export function MobileMenuPage() {
   const canRefreshPwa = !isDesktopShell() && isStandalonePwa();
 
   const goTo = (to: string, search?: Record<string, unknown>) => {
-    void navigate({ to, search });
+    void navigate({
+      to,
+      search,
+      state: (prev) => stripExitGuardFlags(prev),
+    });
   };
 
   /** Открывает профиль текущего пользователя в стеке карточек. */
