@@ -134,164 +134,166 @@ export function DashboardPeriodPicker({
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-72 space-y-3 p-3">
-          {canSelectCalendar ? (
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-muted p-0.5">
-              {(
-                [
-                  { id: 'presets', label: ui.reports.filters.presetsTab },
-                  { id: 'month', label: ui.reports.filters.selectMonth },
-                  { id: 'year', label: ui.reports.filters.selectYear },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                  className={cn(
-                    'h-7 rounded-sm px-2 text-xs font-medium transition-colors',
-                    tab === item.id
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <span className="optical-center">{item.label}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {tab === 'presets' ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-1">
-                {PRESET_OPTIONS.map((p) => (
+        <PopoverContent align="start" className="w-auto p-3">
+          <div className="min-w-[17rem] space-y-3">
+            {canSelectCalendar ? (
+              <div className="grid grid-cols-3 gap-1 rounded-md bg-muted p-0.5">
+                {(
+                  [
+                    { id: 'presets', label: ui.reports.filters.presetsTab },
+                    { id: 'month', label: ui.reports.filters.selectMonth },
+                    { id: 'year', label: ui.reports.filters.selectYear },
+                  ] as const
+                ).map((item) => (
                   <button
-                    key={p}
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    className={cn(
+                      'h-7 rounded-sm px-2 text-xs font-medium transition-colors',
+                      tab === item.id
+                        ? 'bg-card text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <span className="optical-center">{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {tab === 'presets' ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-1">
+                  {PRESET_OPTIONS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => {
+                        onPeriodChange(p);
+                        setOpen(false);
+                      }}
+                      className={cn(
+                        'flex h-8 items-center rounded-md px-2.5 text-left text-xs font-medium transition-colors',
+                        globalPeriod === p
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-foreground hover:bg-accent',
+                      )}
+                    >
+                      <span className="optical-center whitespace-nowrap">
+                        {ui.home.dashboard.periods[p]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {canSelectCalendar ? (
+                  <div className="space-y-1.5 pt-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {ui.reports.filters.customRange}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Input
+                        type="date"
+                        aria-label={ui.reports.filters.from}
+                        value={customRange?.from ?? ''}
+                        onChange={(e) =>
+                          selectRange(
+                            { from: e.target.value, to: customRange?.to || e.target.value },
+                            false,
+                          )
+                        }
+                        className="h-8 text-xs tabular-nums"
+                      />
+                      <Input
+                        type="date"
+                        aria-label={ui.reports.filters.to}
+                        value={customRange?.to ?? ''}
+                        onChange={(e) =>
+                          selectRange(
+                            { from: customRange?.from || e.target.value, to: e.target.value },
+                            false,
+                          )
+                        }
+                        className="h-8 text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {tab === 'month' && canSelectCalendar ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={ui.reports.filters.prevYearAria}
+                    onClick={() => setBrowseYear((y) => y - 1)}
+                    className="size-6"
+                  >
+                    <ChevronLeft className="size-4" />
+                  </Button>
+                  <span className="optical-center text-sm font-semibold tabular-nums">
+                    {browseYear}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={ui.reports.filters.nextYearAria}
+                    onClick={() => setBrowseYear((y) => y + 1)}
+                    className="size-6"
+                  >
+                    <ChevronRight className="size-4" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {ui.reports.filters.monthsShort.map((label, idx) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => selectRange(monthRange(browseYear, idx))}
+                      className={cn(
+                        'flex h-8 items-center justify-center rounded-md text-xs font-medium transition-colors',
+                        parsed?.kind === 'month' &&
+                          parsed.year === browseYear &&
+                          parsed.monthIndex === idx
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-foreground hover:bg-accent',
+                      )}
+                    >
+                      <span className="optical-center">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {tab === 'year' && canSelectCalendar ? (
+              <div className="grid grid-cols-3 gap-1.5">
+                {yearChoices.map((y) => (
+                  <button
+                    key={y}
                     type="button"
                     onClick={() => {
-                      onPeriodChange(p);
-                      setOpen(false);
+                      setBrowseYear(y);
+                      selectRange(yearRange(y));
                     }}
                     className={cn(
-                      'flex h-8 items-center rounded-md px-2.5 text-left text-xs font-medium transition-colors',
-                      globalPeriod === p
+                      'flex h-8 items-center justify-center rounded-md text-xs font-medium tabular-nums transition-colors',
+                      parsed?.kind === 'year' && parsed.year === y
                         ? 'bg-primary text-primary-foreground'
                         : 'text-foreground hover:bg-accent',
                     )}
                   >
-                    <span className="optical-center whitespace-nowrap">
-                      {ui.home.dashboard.periods[p]}
-                    </span>
+                    <span className="optical-center">{y}</span>
                   </button>
                 ))}
               </div>
-              {canSelectCalendar ? (
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {ui.reports.filters.customRange}
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Input
-                      type="date"
-                      aria-label={ui.reports.filters.from}
-                      value={customRange?.from ?? ''}
-                      onChange={(e) =>
-                        selectRange(
-                          { from: e.target.value, to: customRange?.to || e.target.value },
-                          false,
-                        )
-                      }
-                      className="h-8 text-xs tabular-nums"
-                    />
-                    <Input
-                      type="date"
-                      aria-label={ui.reports.filters.to}
-                      value={customRange?.to ?? ''}
-                      onChange={(e) =>
-                        selectRange(
-                          { from: customRange?.from || e.target.value, to: e.target.value },
-                          false,
-                        )
-                      }
-                      className="h-8 text-xs tabular-nums"
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {tab === 'month' && canSelectCalendar ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={ui.reports.filters.prevYearAria}
-                  onClick={() => setBrowseYear((y) => y - 1)}
-                  className="size-6"
-                >
-                  <ChevronLeft className="size-4" />
-                </Button>
-                <span className="optical-center text-sm font-semibold tabular-nums">
-                  {browseYear}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={ui.reports.filters.nextYearAria}
-                  onClick={() => setBrowseYear((y) => y + 1)}
-                  className="size-6"
-                >
-                  <ChevronRight className="size-4" />
-                </Button>
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                {ui.reports.filters.monthsShort.map((label, idx) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => selectRange(monthRange(browseYear, idx))}
-                    className={cn(
-                      'flex h-8 items-center justify-center rounded-md text-xs font-medium transition-colors',
-                      parsed?.kind === 'month' &&
-                        parsed.year === browseYear &&
-                        parsed.monthIndex === idx
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-foreground hover:bg-accent',
-                    )}
-                  >
-                    <span className="optical-center">{label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {tab === 'year' && canSelectCalendar ? (
-            <div className="grid grid-cols-3 gap-1.5">
-              {yearChoices.map((y) => (
-                <button
-                  key={y}
-                  type="button"
-                  onClick={() => {
-                    setBrowseYear(y);
-                    selectRange(yearRange(y));
-                  }}
-                  className={cn(
-                    'flex h-8 items-center justify-center rounded-md text-xs font-medium tabular-nums transition-colors',
-                    parsed?.kind === 'year' && parsed.year === y
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-foreground hover:bg-accent',
-                  )}
-                >
-                  <span className="optical-center">{y}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </PopoverContent>
       </Popover>
 
