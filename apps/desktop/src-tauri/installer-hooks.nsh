@@ -1,16 +1,10 @@
 ; Кастомные NSIS-хуки установщика и деинсталлятора Nodus (#1602).
 ; Работают строго в HKCU и профиле текущего пользователя (без прав админа).
 
-!macro NSIS_HOOK_PREINSTALL
-  ; 1. Завершаем зависший процесс оболочки и дочерние WebView2, чтобы не блокировали файлы.
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM "${MAINBINARYNAME}.exe" /T'
-  Pop $0
-  Pop $1
-  Sleep 300
-
-  ; 2. Защита от «зомби-записи» удаления: если в реестре есть UninstallString,
+!macro NODUS_CLEAN_ZOMBIE_STATE
+  ; 1. Защита от «зомби-записи» удаления: если в реестре есть UninstallString,
   ;    но сам uninstall.exe отсутствует на диске — удаляем битую запись из HKCU,
-  ;    чтобы новая установка прошла начисто и восстановила удаление в Windows.
+  ;    чтобы PageReinstall не пытался запустить пропавший uninstall.exe.
   ReadRegStr $0 HKCU "${UNINSTKEY}" "UninstallString"
   ${If} $0 != ""
     StrCpy $1 $0 1
@@ -28,7 +22,7 @@
     ${EndIf}
   ${EndIf}
 
-  ; 3. Чистим битую запись автозапуска в HKCU\Run (формат `"<exe>" --autostart` или без кавычек),
+  ; 2. Чистим битую запись автозапуска в HKCU\Run (формат `"<exe>" --autostart` или без кавычек),
   ;    если целевой .exe отсутствует на диске.
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${If} $0 != ""
@@ -64,8 +58,27 @@
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
     ${EndIf}
   ${EndIf}
+!macroend
 
-  ; 4. Сбрасываем старую регистрацию схемы nodus:// только для основного клиента,
+; В интерактивном режиме выполняем очистку ДО PageReinstall (экрана «Уже установлено»).
+Page custom NodusPreReinstallGuard
+
+Function NodusPreReinstallGuard
+  !insertmacro NODUS_CLEAN_ZOMBIE_STATE
+  Abort
+FunctionEnd
+
+!macro NSIS_HOOK_PREINSTALL
+  ; 1. Завершаем зависший процесс оболочки и дочерние WebView2, чтобы не блокировали файлы.
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM "${MAINBINARYNAME}.exe" /T'
+  Pop $0
+  Pop $1
+  Sleep 300
+
+  ; 2. В тихом режиме (/S) Page custom не вызывается — повторяем очистку здесь.
+  !insertmacro NODUS_CLEAN_ZOMBIE_STATE
+
+  ; 3. Сбрасываем старую регистрацию схемы nodus:// только для основного клиента,
   ;    чтобы бета-сборка (by.nodus.desktop.beta) не затирала схему стабильного.
   ${If} "${BUNDLEID}" == "by.nodus.desktop"
     DeleteRegKey HKCU "Software\Classes\nodus"
