@@ -233,54 +233,53 @@ export function MessengerBody({
         ) : null}
 
         {showWorkspace ? (
-          isProjectsTab ? (
-            activeProject ? (
-              <Suspense fallback={null}>
-                <LazyProjectSpace
-                  key={activeProject.id}
-                  project={activeProject}
-                  targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
-                  targetConversation={targetMatchesActiveSpace ? active : null}
-                  targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
-                  onBackToList={
-                    isMobile
-                      ? () => {
-                          clearSelection();
-                          onBackToList?.();
-                        }
-                      : undefined
-                  }
-                />
-              </Suspense>
-            ) : (
-              <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
-                <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
-                  <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
-                </span>
-              </div>
-            )
-          ) : (
-            // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром),
-            // поэтому при выборе чата или сбросе по Esc фон остаётся статичным и не дёргается.
-            <div className="relative flex min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
-              {active ? (
-                <ChatWorkspace
-                  conversation={active}
-                  threadRootId={threadRootId}
-                  onOpenThread={onOpenThread}
-                  onCloseThread={onCloseThread}
-                  onBackToList={onBackToList}
-                  showWallpaper={false}
-                />
+          // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром,
+          // мини-плеером и лентой вкладок), поэтому при переключении Чаты ↔ Проекты, выборе
+          // чата/проекта или сбросе по Esc фон остаётся статичным и не дёргается (#1613).
+          <div className="relative flex min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+            {isProjectsTab ? (
+              activeProject ? (
+                <Suspense fallback={null}>
+                  <LazyProjectSpace
+                    key={activeProject.id}
+                    project={activeProject}
+                    targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
+                    targetConversation={targetMatchesActiveSpace ? active : null}
+                    targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
+                    onBackToList={
+                      isMobile
+                        ? () => {
+                            clearSelection();
+                            onBackToList?.();
+                          }
+                        : undefined
+                    }
+                  />
+                </Suspense>
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6">
                   <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
-                    <span className="optical-center">{ui.chat.selectConversation}</span>
+                    <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
                   </span>
                 </div>
-              )}
-            </div>
-          )
+              )
+            ) : active ? (
+              <ChatWorkspace
+                conversation={active}
+                threadRootId={threadRootId}
+                onOpenThread={onOpenThread}
+                onCloseThread={onCloseThread}
+                onBackToList={onBackToList}
+                showWallpaper={false}
+              />
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                  <span className="optical-center">{ui.chat.selectConversation}</span>
+                </span>
+              </div>
+            )}
+          </div>
         ) : null}
       </div>
     </ChatHostNavigationContext.Provider>

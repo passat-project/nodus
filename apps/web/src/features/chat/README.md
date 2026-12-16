@@ -145,8 +145,10 @@ removed/role_changed → user-комната целевого).
 весь хром (шапки, композеры, панели) — тон панели `card`; лента каналов,
 личных чатов и тредов — ОДИН токен углубления `chat-zone` в обеих темах;
 статичные обои `.chat-wallpaper` подняты на общий правый контейнер
-`MessengerBody` (внутри `ChatWorkspace` / лент `showWallpaper={false}`,
-`ConversationBar` накладывается поверх фона без сдвига обоев по `Escape`), а в
+`MessengerBody` (внутри `ChatWorkspace`, `ProjectSpace` и их лент
+`showWallpaper={false}`, `ConversationBar`, `VoiceMiniPlayer` и шапка/вкладки
+`ProjectSpace` накладываются поверх общего фона без сдвига обоев по `Escape`
+и при переключении `Чаты ↔ Проекты`), а в
 `ChannelView` разделитель закрытого треда уходит в `w-0 overflow-hidden
 opacity-0` (исключает сдвиг на 1 px в каналах вроде «Новостей компании»);
 пузыри — выделенные токены `bubble-in`/`bubble-out` поверх углубления (канон

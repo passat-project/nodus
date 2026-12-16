@@ -1,6 +1,7 @@
 import { Folder } from 'lucide-react';
 import { ui, type ProjectNodeChatRef } from '@nodus/contracts';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
+import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { ChatComposer } from '../../../../shared/chat/chat-composer.js';
@@ -13,14 +14,22 @@ import { useSendFirstNodeMessage } from '../../../../shared/chat/project-space-q
 export function LazyFolderChatPane({
   projectId,
   node,
+  showWallpaper = true,
 }: {
   projectId: string;
   node: ProjectNodeChatRef;
+  /** Отключается в `MessengerBody`, где обои уже лежат на общем правом контейнере (#1613). */
+  showWallpaper?: boolean;
 }) {
   const sendFirst = useSendFirstNodeMessage(projectId, node.id);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-chat-zone chat-wallpaper">
+    <div
+      className={cn(
+        'flex h-full min-h-0 flex-1 flex-col',
+        showWallpaper && 'bg-chat-zone chat-wallpaper',
+      )}
+    >
       <div className="flex flex-1 items-center justify-center p-6">
         <Empty>
           <Folder className="mb-2 size-6 text-muted-foreground" strokeWidth={1.75} />

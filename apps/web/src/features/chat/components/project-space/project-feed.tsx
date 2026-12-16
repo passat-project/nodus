@@ -1,15 +1,16 @@
-import { ArrowDownIcon, ArrowUpIcon, Megaphone, MessageSquare, Zap } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NO_PROJECT_SPACE_ID, ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
-import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useFlashStore } from '../../../../shared/chat/jump-store.js';
 import { useProjectFeed } from '../../../../shared/chat/project-space-queries.js';
 import { hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import { useFeedViewportRead } from '../../../../shared/chat/use-viewport-read.js';
 import { ProjectFeedCardView } from './project-feed-card.js';
+import { ProjectFeedEmpty } from './project-feed-empty.js';
 import { pickNearestUnreadCard, type UnreadFeedDirection } from './project-feed-nav.helper.js';
 
 /** Допуск в пикселях, в пределах которого считаем пользователя находящимся у дна ленты (#1511). */
@@ -26,6 +27,7 @@ export function ProjectFeed({
   projectId,
   channelConversationId,
   activeCardId,
+  showWallpaper = true,
   onToggleDiscussion,
   onOpenDiscussion,
   onSwitchTab,
@@ -33,6 +35,8 @@ export function ProjectFeed({
   projectId: string;
   channelConversationId: string | null;
   activeCardId: string | null;
+  /** Отключается внутри `MessengerBody`, где обои уже лежат на общем правом контейнере (#1613). */
+  showWallpaper?: boolean;
   onToggleDiscussion: (card: ProjectFeedCard) => void;
   onOpenDiscussion: (card: ProjectFeedCard) => void;
   onSwitchTab: (tab: 'channel' | 'general') => void;
@@ -194,7 +198,12 @@ export function ProjectFeed({
 
   if (feedQuery.isLoading) {
     return (
-      <div className="flex h-full flex-col justify-end gap-3 bg-chat-zone chat-wallpaper p-4">
+      <div
+        className={cn(
+          'flex h-full flex-col justify-end gap-3 p-4',
+          showWallpaper && 'bg-chat-zone chat-wallpaper',
+        )}
+      >
         {Array.from({ length: 3 }).map((_, i) => (
           <div key={i} className="h-24 w-full max-w-2xl animate-pulse rounded-xl bg-muted/40" />
         ))}
@@ -204,49 +213,23 @@ export function ProjectFeed({
 
   if (cards.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center bg-chat-zone chat-wallpaper p-6">
-        <Empty>
-          <EmptyTitle>
-            {isVirtual
-              ? ui.chat.projectSpace.noProjectFeedEmptyTitle
-              : ui.chat.projectSpace.feedEmptyTitle}
-          </EmptyTitle>
-          <EmptyDescription>
-            {isVirtual
-              ? ui.chat.projectSpace.noProjectFeedEmptyHint
-              : ui.chat.projectSpace.feedEmptyHint}
-          </EmptyDescription>
-          {!isVirtual ? (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                onClick={() => onSwitchTab('general')}
-              >
-                <MessageSquare className="size-4" strokeWidth={1.75} />
-                {ui.chat.projectSpace.feedOpenGeneral}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onSwitchTab('channel')}
-              >
-                <Megaphone className="size-4" strokeWidth={1.75} />
-                {ui.chat.projectSpace.feedOpenChannel}
-              </Button>
-            </div>
-          ) : null}
-        </Empty>
-      </div>
+      <ProjectFeedEmpty
+        isVirtual={isVirtual}
+        showWallpaper={showWallpaper}
+        onSwitchTab={onSwitchTab}
+      />
     );
   }
 
   const badgeCount = importantUnreadCount > 0 ? importantUnreadCount : unreadCards.length;
 
   return (
-    <div className="@container relative flex h-full min-h-0 flex-1 flex-col bg-chat-zone chat-wallpaper">
+    <div
+      className={cn(
+        '@container relative flex h-full min-h-0 flex-1 flex-col',
+        showWallpaper && 'bg-chat-zone chat-wallpaper',
+      )}
+    >
       <div
         ref={viewportRef}
         className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto py-4 pr-4 pl-4 @[480px]:pr-16"
