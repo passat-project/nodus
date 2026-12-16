@@ -164,6 +164,7 @@ export class CustomFieldValueValidator {
       cp: new Set<string>(),
       proj: new Set<string>(),
       tProj: new Set<string>(),
+      typedProj: new Set<string>(),
       task: new Set<string>(),
       tTask: new Set<string>(),
       letter: new Set<string>(),
@@ -195,9 +196,14 @@ export class CustomFieldValueValidator {
         case 'counterparty':
           sets.cp.add(String(value));
           break;
-        case 'project':
-          (fTrusted ? sets.tProj : sets.proj).add(String(value));
+        case 'project': {
+          const projectId = String(value);
+          (fTrusted ? sets.tProj : sets.proj).add(projectId);
+          if ((definition.settings.projectTypeIds?.length ?? 0) > 0) {
+            sets.typedProj.add(projectId);
+          }
           break;
+        }
         case 'task':
           (fTrusted ? sets.tTask : sets.task).add(String(value));
           break;
@@ -229,6 +235,7 @@ export class CustomFieldValueValidator {
       new Set((await p).filter((r) => !r.deleted).map((r) => r.id));
     const empty = Promise.resolve(new Set<string>());
 
+    const projectCtxIds = new Set([...sets.tProj, ...sets.typedProj]);
     const [
       userRefs,
       activeUserIds,
@@ -237,7 +244,7 @@ export class CustomFieldValueValidator {
       currencies,
       counterparties,
       visibleProjects,
-      trustedProjects,
+      projectTypeById,
       visibleTasks,
       trustedTasks,
       visibleLetters,
@@ -253,7 +260,9 @@ export class CustomFieldValueValidator {
       this.dictionaries.itemRefs([...sets.curr], tx),
       this.counterparties.activeRefs([...sets.cp]),
       sets.proj.size > 0 ? this.visibleProjectIds(actor) : empty,
-      sets.tProj.size > 0 ? this.existingProjectIds([...sets.tProj], tx) : empty,
+      projectCtxIds.size > 0
+        ? this.projectTypesMap([...projectCtxIds], tx)
+        : Promise.resolve(new Map<string, string>()),
       sets.task.size > 0 && actor ? this.tasks.visibleForMany([...sets.task], actor) : empty,
       sets.tTask.size > 0 ? idsOf(this.tasks.refs([...sets.tTask], tx)) : empty,
       sets.letter.size > 0 && actor ? this.letters.visibleForMany([...sets.letter], actor) : empty,
@@ -299,7 +308,8 @@ export class CustomFieldValueValidator {
       ),
       activeCounterparties: new Set(counterparties.map((ref) => ref.id)),
       visibleProjects,
-      trustedProjects,
+      trustedProjects: new Set(projectTypeById.keys()),
+      projectTypeById,
       visibleTasks,
       trustedTasks,
       visibleLetters,
@@ -329,15 +339,14 @@ export class CustomFieldValueValidator {
     return new Set(scope.visibleProjectIds);
   }
 
-  /** Существующие проекты для trusted-записи шага/формулы без проверки видимости актора. */
-  private async existingProjectIds(
+  /** Карта `projectId → typeId` для trusted-записи и проверки `settings.projectTypeIds` (#1616). */
+  private async projectTypesMap(
     ids: readonly string[],
     tx?: TransactionClient,
-  ): Promise<ReadonlySet<string>> {
-    if (ids.length === 0) return new Set();
-    if (typeof this.projects.numberContext !== 'function') return new Set();
+  ): Promise<ReadonlyMap<string, string>> {
+    if (ids.length === 0 || typeof this.projects.numberContext !== 'function') return new Map();
     const ctx = await this.projects.numberContext(ids, [], tx);
-    return new Set(ctx.projects.map((p) => p.id));
+    return new Map(ctx.projects.map((p) => [p.id, p.typeId]));
   }
 }
 

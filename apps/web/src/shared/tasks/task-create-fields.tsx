@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import type { CreationFieldSlot, CustomFieldDefinition } from '@nodus/contracts';
+import { useState, type ReactNode } from 'react';
+import type { CreationFieldSlot, CustomFieldDefinition, CustomFieldRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
   Select,
@@ -57,16 +57,13 @@ export function SlotControl({
 }) {
   if (definition) {
     return (
-      <div className={cn('min-w-0', invalid && 'rounded-lg ring-1 ring-danger')}>
-        <CustomFieldEditor
-          definition={definition}
-          value={value as never}
-          refs={[]}
-          variant="form"
-          minDate={minDate}
-          onCommit={(next) => onChange(next)}
-        />
-      </div>
+      <CustomFieldSlotEditor
+        definition={definition}
+        value={value}
+        invalid={invalid}
+        minDate={minDate}
+        onChange={onChange}
+      />
     );
   }
 
@@ -264,5 +261,40 @@ function PeopleField({
         </button>
       </div>
     </PeoplePicker>
+  );
+}
+
+/** Обёртка редактора атрибута в окне создания (#1616): сохраняет `refs` выбранных
+ *  записей (проект, задача, письмо, контрагент, папка, строка реестра), чтобы после
+ *  выбора показывалось название записи, а не заглушка «Запись недоступна». */
+function CustomFieldSlotEditor({
+  definition,
+  value,
+  invalid,
+  minDate,
+  onChange,
+}: {
+  definition: CustomFieldDefinition;
+  value: unknown;
+  invalid: boolean;
+  minDate?: string;
+  onChange: (value: unknown) => void;
+}) {
+  const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
+  const mergedRefs = [...(definition.defaultRefs ?? []), ...pickedRefs];
+  return (
+    <div className={cn('min-w-0', invalid && 'rounded-lg ring-1 ring-danger')}>
+      <CustomFieldEditor
+        definition={definition}
+        value={value as never}
+        refs={mergedRefs}
+        variant="form"
+        minDate={minDate}
+        onCommit={(next, refs) => {
+          if (refs && refs.length > 0) setPickedRefs(refs);
+          onChange(next);
+        }}
+      />
+    </div>
   );
 }

@@ -12,6 +12,11 @@ import type { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import type { PeriodBounds } from '../ports/dashboard-period.js';
 import {
+  buildBiCrossFilterClausesSql,
+  buildBiPeriodClauseSql,
+  resolvePeriodDateField,
+} from './bi-query-context-filters.js';
+import {
   buildBiFilterClausesSql,
   buildDateBucketSql,
   resolveBiField,
@@ -95,7 +100,7 @@ export async function executeBiTable(
   const selectCols = resolvedCols.map(
     (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
   );
-  const orderExpr = spec.dateExpr ?? spec.idExpr;
+  const orderExpr = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
 
   const [countRows, dataRows] = await Promise.all([
     tx.$queryRaw<{ cnt: number }[]>`
@@ -158,7 +163,12 @@ export async function executeBiDrilldown(
         ? body.query.builderQuery
         : undefined;
 
-  const clauses: Prisma.Sql[] = [...rbacWhere, ...extraBucketClauses];
+  const filters = 'filters' in body.query ? body.query.filters : undefined;
+  const clauses: Prisma.Sql[] = [
+    ...rbacWhere,
+    ...extraBucketClauses,
+    ...buildBiCrossFilterClausesSql(filters, spec, bq),
+  ];
   const unnestFields: ResolvedBiField[] = [];
   if (bq) {
     clauses.push(...buildBiFilterClausesSql(bq.where, spec));
@@ -180,16 +190,13 @@ export async function executeBiDrilldown(
     }
   }
   const lateralSql = buildUnnestSql(unnestFields);
-  if (periodBounds?.from && spec.dateExpr) {
-    clauses.push(
-      Prisma.sql`${spec.dateExpr} >= ${periodBounds.from} AND ${spec.dateExpr} <= ${periodBounds.to}`,
-    );
-  }
+  const periodClause = buildBiPeriodClauseSql(periodBounds, bq, spec);
+  if (periodClause) clauses.push(periodClause);
   const whereSql = joinWhereSql(clauses);
   const subSql = spec.subtitleExpr
     ? Prisma.sql`(${spec.subtitleExpr})::text`
     : Prisma.sql`NULL::text`;
-  const orderSql = spec.dateExpr ?? spec.idExpr;
+  const orderSql = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
   const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
   return runWithBiTimeout(prisma, async (tx) => {

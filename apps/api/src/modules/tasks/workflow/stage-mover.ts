@@ -9,6 +9,7 @@ import type {
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export interface MovableTask {
@@ -67,6 +68,8 @@ export class StageMover {
       ...this.stateFields(task, target.systemState, now),
       ...(resultIssuedAt !== undefined ? { resultIssuedAt } : {}),
     });
+    // Смена стадии меняет состав решающих — сбрасываем TTL-кэш без задержки (#1616).
+    invalidateAllTaskDecidersCaches();
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
     const parentAudience =
       task.parentId && typeof this.tasks.parentAudienceIds === 'function'

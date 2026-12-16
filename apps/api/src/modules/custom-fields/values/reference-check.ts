@@ -27,6 +27,8 @@ export interface ReferenceFacts {
   trustedAll?: boolean;
   trustedFieldIds?: ReadonlySet<string>;
   trustedProjects?: ReadonlySet<string>;
+  /** Карта projectId → typeId для проверки ограничения типов проектов `settings.projectTypeIds` (#1616). */
+  projectTypeById?: ReadonlyMap<string, string>;
   trustedTasks?: ReadonlySet<string>;
   trustedLetters?: ReadonlySet<string>;
   trustedNodes?: ReadonlySet<string>;
@@ -76,10 +78,20 @@ export function checkOne(
     }
     case 'project': {
       // Видимый актёру проект (или существующий для доверенного поля, #636) — без оракула секретности.
+      const projectId = String(value);
       const set = fieldTrusted ? input.trustedProjects : input.visibleProjects;
-      return set?.has(String(value))
-        ? null
-        : { reason: 'not_found', message: 'Project not found or not visible' };
+      if (!set?.has(projectId)) {
+        return { reason: 'not_found', message: 'Project not found or not visible' };
+      }
+      // Проверка разрешённых типов проектов атрибута (#1616) выполняется после проверки видимости.
+      const allowedTypes = definition.settings.projectTypeIds;
+      if (allowedTypes && allowedTypes.length > 0 && input.projectTypeById) {
+        const typeId = input.projectTypeById.get(projectId);
+        if (!typeId || !allowedTypes.includes(typeId)) {
+          return { reason: 'not_found', message: 'Project type is not allowed for this field' };
+        }
+      }
+      return null;
     }
     case 'task': {
       const set = fieldTrusted ? input.trustedTasks : input.visibleTasks;

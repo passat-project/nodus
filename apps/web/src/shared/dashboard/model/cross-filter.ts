@@ -42,8 +42,11 @@ export function getBuilderGroupFilterDimension(
       return 'taskTypeId';
     case 'userId':
     case 'assigneeId':
+    case 'assignee':
+    case 'creator':
       return 'userId';
     case 'departmentId':
+    case 'creatorDepartment':
       return 'departmentId';
     case 'direction':
       return 'letterDirection';

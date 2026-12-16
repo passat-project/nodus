@@ -79,6 +79,8 @@ export const biBuilderQuerySchema = z.object({
   limit: z.number().int().min(3).max(50).default(12),
   /** Колонки для табличного виджета `table` (до 10). */
   columns: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+  /** Поле даты, по которому применяется период дашборда (по умолчанию системная дата сущности, #1616). */
+  dateField: z.string().trim().min(1).max(80).optional(),
 });
 export type BiBuilderQuery = z.infer<typeof biBuilderQuerySchema>;
 

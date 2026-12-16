@@ -20,6 +20,10 @@ const FILTER_OPS: readonly { value: ConditionFieldOp; label: string; needsValue:
   { value: 'eq', label: ui.reports.labels.filterOpEq, needsValue: true },
   { value: 'ne', label: ui.reports.labels.filterOpNe, needsValue: true },
   { value: 'contains', label: ui.reports.labels.filterOpContains, needsValue: true },
+  { value: 'gt', label: ui.reports.labels.filterOpGt, needsValue: true },
+  { value: 'gte', label: ui.reports.labels.filterOpGte, needsValue: true },
+  { value: 'lt', label: ui.reports.labels.filterOpLt, needsValue: true },
+  { value: 'lte', label: ui.reports.labels.filterOpLte, needsValue: true },
   { value: 'filled', label: ui.reports.labels.filterOpFilled, needsValue: false },
   { value: 'not_filled', label: ui.reports.labels.filterOpNotFilled, needsValue: false },
 ];

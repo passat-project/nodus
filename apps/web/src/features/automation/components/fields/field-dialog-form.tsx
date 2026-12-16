@@ -93,7 +93,8 @@ export function FieldDialogForm({
     (familyModifier(family) !== null ||
       family === 'number' ||
       family === 'money' ||
-      family === 'registry_row');
+      family === 'registry_row' ||
+      family === 'project');
   // «Карточка сотрудника» (#814) — место использования, а не вид: умолчание,
   // отчёты и формулы относятся к местам-записям и видны всегда. Карточка их
   // не исполняет (значение вводится вручную), но скрывать секции по галочке

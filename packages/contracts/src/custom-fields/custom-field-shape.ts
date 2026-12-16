@@ -36,6 +36,7 @@ export function checkDefinitionShape(
     currency: settings.currencyId !== undefined && settings.currencyId !== null,
     dictionary: settings.dictionaryId !== undefined,
     registry: settings.registryId !== undefined,
+    projectTypes: settings.projectTypeIds !== undefined,
   };
 
   if (has.precision && type !== 'number') {
@@ -64,6 +65,13 @@ export function checkDefinitionShape(
       code: 'settings_not_allowed',
       path: 'settings',
       message: 'registry is only allowed for registry_row fields',
+    });
+  }
+  if (has.projectTypes && type !== 'project') {
+    issues.push({
+      code: 'settings_not_allowed',
+      path: 'settings',
+      message: 'projectTypeIds is only allowed for project fields',
     });
   }
   if (type === 'money' && !has.currency) {

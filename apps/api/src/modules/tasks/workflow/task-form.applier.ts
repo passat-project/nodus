@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   fieldLocksOf,
   mergeLocks,
@@ -18,9 +18,18 @@ import type {
 } from '../../../core/ports/workflow-entity.port.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
+import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
@@ -47,6 +56,10 @@ export class TaskFormApplier {
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     private readonly eventBus: EventBus,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async apply(
@@ -143,6 +156,18 @@ export class TaskFormApplier {
             written.customFieldChanges.map((change) => change.fieldId),
           );
         }
+        // Пересчёт скрытого автоназвания после правки полей в окне перехода (#1616).
+        if (this.catalog && this.titleEvaluator) {
+          await recomputeHiddenTaskTitle({
+            tx,
+            repo: this.tasks,
+            catalog: this.catalog,
+            titleEvaluator: this.titleEvaluator,
+            taskId,
+            typeId: task.typeId,
+            actor,
+          });
+        }
         // Прежний ответственный уходит из раунда, если его больше не даёт
         // источник; новый входит, если источник его включает (#965).
         if (previousAssigneeId) {
@@ -153,6 +178,9 @@ export class TaskFormApplier {
         // итог перепроверяются по свежим ролям (иначе актор, передавший
         // задачу, дописал бы время/итог уже после передачи).
         const fresh = await this.tasks.findWithParticipants(taskId, tx);
+        if (fresh.title !== task.title) {
+          fields.title = { from: task.title, to: fresh.title };
+        }
         current = fresh;
         access = taskAccess(actorRoles(fresh, actor.id), actor.permissions);
       }

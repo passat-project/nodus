@@ -37,7 +37,7 @@ export function buildDateBucketSql(
           : bucket === 'quarter'
             ? 'quarter'
             : 'year';
-  const truncated = Prisma.sql`date_trunc(${unit}, (${expr})::timestamptz AT TIME ZONE ${tz})`;
+  const truncated = Prisma.sql`date_trunc(${unit}, CASE WHEN (${expr})::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN left((${expr})::text, 10)::timestamp WHEN (${expr})::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN ((${expr})::text)::timestamptz AT TIME ZONE ${tz} ELSE NULL END)`;
   const fmt =
     bucket === 'day'
       ? 'DD.MM.YYYY'
@@ -139,6 +139,22 @@ export function buildBiFilterClausesSql(
       const stageCol = spec.columns.stageId;
       if (stageCol) {
         parts.push(Prisma.sql`(${stageCol.expr})::text = ${clause.stageId}`);
+      }
+      continue;
+    }
+
+    if (clause.kind === 'system_state') {
+      const statusCol = spec.columns.status;
+      if (statusCol) {
+        parts.push(Prisma.sql`(${statusCol.expr})::text = ${clause.state}`);
+      }
+      continue;
+    }
+
+    if (clause.kind === 'outcome') {
+      const outcomeCol = spec.columns.stageOutcome;
+      if (outcomeCol) {
+        parts.push(Prisma.sql`(${outcomeCol.expr})::text = ${clause.outcome}`);
       }
       continue;
     }
@@ -255,13 +271,15 @@ export function isPgTimeoutError(error: unknown): boolean {
 const CF_TYPE_VALUE_KIND: Record<string, BiBuilderFieldMeta['valueKind']> = {
   money: 'money',
   number: 'number',
-  duration: 'number',
+  duration: 'duration',
   date: 'date',
   datetime: 'date',
   bool: 'boolean',
   enum: 'enum',
   multienum: 'enum',
   user: 'user',
+  department: 'department',
+  project: 'project',
 };
 
 /** Строит `BiBuilderEntitySchemaMeta` (метаданные доступных полей) из декларативной спецификации сущности. */

@@ -15,6 +15,43 @@ import type { FormulaResolver, FormulaValue } from './types.js';
 
 /** Функции каталога V1 (#632): ленивое ЕСЛИ, логика, числа, текст, даты. */
 
+/** Допустимый шаблон даты для `ТЕКСТ`: токены дня/месяца/года (рус. и лат.) и разделители. */
+const DATE_TOKEN_RE = /ГГГГ|YYYY|ГГ|YY|ММ|MM|ДД|DD/g;
+const DATE_PATTERN_RE = /^(?:ГГГГ|YYYY|ГГ|YY|ММ|MM|ДД|DD|[.\-/ ,:])+$/;
+
+/** Проверяет, содержит ли шаблон `ТЕКСТ` хотя бы один токен даты и только допустимые символы. */
+function isDatePattern(pattern: string): boolean {
+  if (!pattern || !DATE_PATTERN_RE.test(pattern)) return false;
+  DATE_TOKEN_RE.lastIndex = 0;
+  return DATE_TOKEN_RE.test(pattern);
+}
+
+/** Форматирует UTC-дату по шаблону Excel (`ДД.ММ.ГГГГ`, `DD.MM.YYYY`, `ГГГГ-ММ-ДД` и т.п.). */
+function formatDateByPattern(date: Date, pattern: string): string {
+  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
+  const yy = yyyy.slice(-2);
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  return pattern.replace(DATE_TOKEN_RE, (token) => {
+    switch (token) {
+      case 'ГГГГ':
+      case 'YYYY':
+        return yyyy;
+      case 'ГГ':
+      case 'YY':
+        return yy;
+      case 'ММ':
+      case 'MM':
+        return mm;
+      case 'ДД':
+      case 'DD':
+        return dd;
+      default:
+        return token;
+    }
+  });
+}
+
 export function evaluateCall(
   node: Extract<FormulaNode, { kind: 'call' }>,
   resolver: FormulaResolver,
@@ -77,10 +114,17 @@ export function evaluateCall(
       const value = args[0] ? evaluateNode(args[0], resolver) : null;
       if (value === null) return null;
       const pattern = args[1] ? asText(evaluateNode(args[1], resolver)) : '';
-      if (!/^[0#]+(\.[0#]+)?$/.test(pattern)) {
-        fail('type_mismatch', 'ТЕКСТ expects a format like 00 or 0.00');
+      if (/^[0#]+(\.[0#]+)?$/.test(pattern)) {
+        return formatByPattern(asNumber(value), pattern);
       }
-      return formatByPattern(asNumber(value), pattern);
+      // Форматирование дат по шаблону Excel (ДД.ММ.ГГГГ, DD.MM.YYYY, ГГГГ-ММ-ДД и т.п., #1616).
+      if (isDatePattern(pattern)) {
+        return formatDateByPattern(asDate(value), pattern);
+      }
+      return fail(
+        'type_mismatch',
+        'ТЕКСТ expects a numeric (00, 0.00) or date (ДД.ММ.ГГГГ) format',
+      );
     }
     case 'year':
     case 'month':

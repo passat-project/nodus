@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
+
+import { DashboardPeriodPicker } from './dashboard-period-picker.js';
+
+afterEach(cleanup);
+
+describe('DashboardPeriodPicker (#1616)', () => {
+  it('отображает полный календарный месяц и листает месяцы стрелками ←/→', () => {
+    const onPeriodChange = vi.fn();
+    const onCustomRangeChange = vi.fn();
+
+    render(
+      <DashboardPeriodPicker
+        globalPeriod="custom"
+        customRange={{ from: '2026-12-01', to: '2026-12-31' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    expect(screen.getByText('Декабрь 2026')).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(ui.reports.filters.prevPeriodAria));
+    expect(onCustomRangeChange).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30' });
+
+    fireEvent.click(screen.getByLabelText(ui.reports.filters.nextPeriodAria));
+    expect(onCustomRangeChange).toHaveBeenCalledWith({ from: '2027-01-01', to: '2027-01-31' });
+  });
+
+  it('отображает полный календарный год и листает годы стрелками ←/→', () => {
+    const onPeriodChange = vi.fn();
+    const onCustomRangeChange = vi.fn();
+
+    render(
+      <DashboardPeriodPicker
+        globalPeriod="custom"
+        customRange={{ from: '2026-01-01', to: '2026-12-31' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    expect(screen.getByText(`2026 ${ui.reports.filters.yearSuffix}`)).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(ui.reports.filters.prevPeriodAria));
+    expect(onCustomRangeChange).toHaveBeenCalledWith({ from: '2025-01-01', to: '2025-12-31' });
+  });
+
+  it('позволяет выбрать месяц и год через поповер', () => {
+    const onPeriodChange = vi.fn();
+    const onCustomRangeChange = vi.fn();
+
+    render(
+      <DashboardPeriodPicker
+        globalPeriod="this_month"
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText(ui.home.dashboard.inspector.fieldPeriod));
+    fireEvent.click(screen.getByText(ui.reports.filters.selectMonth));
+    fireEvent.click(screen.getByText('Фев'));
+
+    const year = new Date().getFullYear();
+    const lastDay = new Date(Date.UTC(year, 2, 0)).getUTCDate();
+    expect(onPeriodChange).toHaveBeenCalledWith('custom');
+    expect(onCustomRangeChange).toHaveBeenCalledWith({
+      from: `${year}-02-01`,
+      to: `${year}-02-${String(lastDay).padStart(2, '0')}`,
+    });
+  });
+});

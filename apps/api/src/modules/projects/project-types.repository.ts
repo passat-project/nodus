@@ -33,6 +33,7 @@ const typeSelect = {
   schemeJson: true,
   defaultTabsJson: true,
   archivedAt: true,
+  _count: { select: { projects: true } },
 } as const;
 type Row = Prisma.ProjectTypeGetPayload<{ select: typeof typeSelect }>;
 
@@ -55,6 +56,7 @@ export class ProjectTypesRepository {
       roles: projectTypeRolesOf(row.rolesJson),
       scheme: projectSchemeOf(row.schemeJson),
       defaultTabs: parsePinnedCardTabs(row.defaultTabsJson),
+      projectsCount: row._count?.projects ?? 0,
       archivedAt: row.archivedAt?.toISOString() ?? null,
     };
   }

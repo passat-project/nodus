@@ -23,6 +23,10 @@ import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
 import type { TaskHoldersService } from '../holders/task-holders.service.js';
+import {
+  invalidateAllTaskDecidersCaches,
+  type TaskDeciders,
+} from '../access/task-deciders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
@@ -87,6 +91,8 @@ export interface TaskCreateDeps {
   engine?: WorkflowEnginePort;
   /** Синхронный пересчёт проекции «Мои действия» в той же транзакции (#438). */
   holders?: TaskHoldersService;
+  /** Решающие начального статуса (#1616): вычисление адресатов `action.decision` при создании. */
+  deciders?: Pick<TaskDeciders, 'idsForStage'>;
   /** Серверное вычисление формулы названия при скрытом поле заголовка (#437). */
   titleEvaluator?: FormulaTitleEvaluator;
   /** Материализация формул привязки типа при создании задачи (BIZ-08). */
@@ -297,6 +303,31 @@ export async function createTaskInTx(
   // Синхронное наполнение проекции «Мои действия» (#438): следующий GET
   // счётчика и доски сразу видит созданную задачу без гонки с outbox.
   if (deps.holders) await deps.holders.recompute(tx, task.id);
+  // Решающие начального статуса (#1616): если задача осталась в начальной стадии
+  // (не уехала переходом `engine.execute`, который сам шлёт `task.stage_changed`),
+  // вычисляем внешних решающих для уведомления `action.decision` и WS-доставки.
+  const deciderIds =
+    plan.targetIsInitial && deps.deciders
+      ? (
+          await deps.deciders.idsForStage(
+            tx,
+            {
+              id: task.id,
+              workflowId: task.workflowId,
+              stageId: plan.initial.id,
+              systemState: plan.initial.systemState,
+              creatorId: plan.authorId,
+              assigneeId: plan.assigneeId,
+              projectId: task.projectId,
+              confidential: task.confidential,
+              customFields: (task.customFields ?? {}) as Record<string, unknown>,
+            },
+            { id: plan.initial.id, systemState: plan.initial.systemState },
+          )
+        ).slice(0, 200)
+      : [];
+  // Новая задача может сразу появиться у решающих — сбрасываем TTL-кэш решающих (#1616).
+  if (deciderIds.length > 0) invalidateAllTaskDecidersCaches(deciderIds);
   const parentAudience =
     task.parentId && typeof deps.repo.parentAudienceIds === 'function'
       ? await deps.repo.parentAudienceIds(tx, task.parentId)
@@ -310,6 +341,7 @@ export async function createTaskInTx(
         assigneeId: plan.assigneeId,
         participants: plan.participants,
       }),
+      ...(deciderIds.length > 0 ? { deciderIds } : {}),
       ...(parentAudience.length > 0 ? { parentAudience } : {}),
     },
     { actorId: plan.authorId, aggregateType: 'task', aggregateId: task.id },

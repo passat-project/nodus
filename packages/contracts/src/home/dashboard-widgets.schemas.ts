@@ -38,6 +38,8 @@ export const dashboardPeriodSchema = z.enum([
   'this_month',
   'prev_month',
   '90d',
+  'this_year',
+  'prev_year',
   '365d',
   'all',
   'custom',

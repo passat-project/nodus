@@ -116,13 +116,35 @@ describe('evaluate: функции', () => {
     expect(call('len', [self(1)])).toBe(0);
   });
 
-  it('ТЕКСТ дополняет нулями', () => {
+  it('ТЕКСТ дополняет нулями и форматирует ISO-даты (#1616)', () => {
     expect(
       evaluate({ kind: 'call', fn: 'text', args: [lit(7), lit('000')] }, resolver({})).value,
     ).toBe('007');
     expect(
       evaluate({ kind: 'call', fn: 'text', args: [lit(7.5), lit('00.00')] }, resolver({})).value,
     ).toBe('07.50');
+    expect(
+      evaluate(
+        { kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit('ДД.ММ.ГГГГ')] },
+        resolver({}),
+      ).value,
+    ).toBe('16.12.2026');
+    expect(
+      evaluate(
+        { kind: 'call', fn: 'text', args: [lit('2026-01-05'), lit('DD.MM.YY')] },
+        resolver({}),
+      ).value,
+    ).toBe('05.01.26');
+    expect(
+      evaluate(
+        { kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit('ГГГГ-ММ')] },
+        resolver({}),
+      ).value,
+    ).toBe('2026-12');
+    expect(
+      evaluate({ kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit('плохой')] }, resolver({}))
+        .error?.code,
+    ).toBe('type_mismatch');
   });
 
   it('ГОД/МЕСЯЦ/ДЕНЬ и РАЗНДАТ по ISO-датам', () => {

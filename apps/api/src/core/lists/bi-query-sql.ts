@@ -22,19 +22,17 @@ export {
 
 /** Безопасный регулярный шаблон числа в JSONB (мусор → NULL, без 500). */
 const NUMERIC_RE = '^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$';
+/** Регулярка UUID для безопасного каста JSONB-ссылок перед подзапросами имён. */
+const UUID_PG_RE = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+/** Регулярка ISO-даты в JSONB (`YYYY-MM-DD`). */
+const ISO_DATE_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
 /** Таймаут SQL-запроса BI-конструктора (мс): защищает БД от тяжёлых агрегатов. */
 export const BI_QUERY_TIMEOUT_MS = 5000;
 /**
- * Ссылочные типы кастомных полей на защищаемые сущности исключены из BI-конструктора
- * до внедрения per-actor SQL-маскировки целей (защита от утечки UUID секретных сущностей, I8).
+ * Ссылочные типы кастомных полей на защищаемые сущности, для которых пока нет
+ * per-actor SQL-маскировки (проекты `project` поддержаны с маскировкой `hiddenProjectIds`, #1616).
  */
-export const BI_EXCLUDED_CF_TYPES = new Set<string>([
-  'project',
-  'task',
-  'letter',
-  'node',
-  'registry_row',
-]);
+export const BI_EXCLUDED_CF_TYPES = new Set<string>(['task', 'letter', 'node', 'registry_row']);
 
 /** Описание одной системной колонки сущности в allowlist BI-конструктора. */
 export interface BiColumnSpec {
@@ -103,6 +101,8 @@ export interface BiEntitySqlSpec {
   readonly ancestorDefs?: ReadonlyMap<string, BiAncestorSpec>;
   /** Реестры (только для `registry_rows`). */
   readonly registries?: readonly { id: string; name: string }[];
+  /** Скрытые секретные проекты актёра (для маскировки `cf.*` типа `project` без утечек, I8). */
+  readonly hiddenProjectIds?: readonly string[];
 }
 
 /** Разрешённое поле BI-запроса: SQL-выражения и метаинформация. */
@@ -178,14 +178,82 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     }
 
     if (def.type === 'number' || def.type === 'duration') {
-      const num = Prisma.sql`(CASE WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`;
+      const rawNum = Prisma.sql`(CASE WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`;
+      // Длительность (`duration`) хранится в минутах → в BI-отчётах переводим в часы (/ 60, #1616).
+      const num = def.type === 'duration' ? Prisma.sql`(${rawNum} / 60)` : rawNum;
+      const label =
+        def.type === 'duration'
+          ? Prisma.sql`COALESCE((ROUND(${num}, 2))::float8::text, '')`
+          : Prisma.sql`COALESCE((${num})::text, '')`;
       return {
         key: field,
         label: def.name,
-        type: 'number',
+        type: def.type === 'duration' ? 'duration' : 'number',
         expr: num,
-        labelExpr: Prisma.sql`COALESCE((${num})::text, '')`,
+        labelExpr: label,
         numericExpr: num,
+        ...(def.type === 'duration' ? { scaleDivisor: 60 } : {}),
+      };
+    }
+
+    if (def.type === 'project') {
+      const hidden = [...(spec.hiddenProjectIds ?? [])];
+      const expr =
+        hidden.length > 0
+          ? Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN (CASE WHEN (${textVal})::uuid = ANY(${hidden}::uuid[]) THEN '__hidden_project__' ELSE ${textVal} END) ELSE NULL END)`
+          : Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN ${textVal} ELSE NULL END)`;
+      const labelExpr =
+        hidden.length > 0
+          ? Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN (CASE WHEN (${textVal})::uuid = ANY(${hidden}::uuid[]) THEN 'Скрытый проект' ELSE COALESCE((SELECT p."name" FROM "projects" p WHERE p."id" = (${textVal})::uuid), 'Удалённый проект') END) ELSE NULL END)`
+          : Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT p."name" FROM "projects" p WHERE p."id" = (${textVal})::uuid), 'Удалённый проект') ELSE NULL END)`;
+      return { key: field, label: def.name, type: 'project', expr, labelExpr, numericExpr: null };
+    }
+
+    if (def.type === 'user') {
+      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT u."display_name" FROM "users" u WHERE u."id" = (${textVal})::uuid), ${textVal}) ELSE NULL END)`;
+      return {
+        key: field,
+        label: def.name,
+        type: 'user',
+        expr: textVal,
+        labelExpr,
+        numericExpr: null,
+      };
+    }
+
+    if (def.type === 'department') {
+      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT d."name" FROM "departments" d WHERE d."id" = (${textVal})::uuid), ${textVal}) ELSE NULL END)`;
+      return {
+        key: field,
+        label: def.name,
+        type: 'department',
+        expr: textVal,
+        labelExpr,
+        numericExpr: null,
+      };
+    }
+
+    if (def.type === 'enum') {
+      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."label" FROM "dictionary_items" di WHERE di."id" = (${textVal})::uuid), ${textVal}) ELSE ${textVal} END)`;
+      return {
+        key: field,
+        label: def.name,
+        type: 'enum',
+        expr: textVal,
+        labelExpr,
+        numericExpr: null,
+      };
+    }
+
+    if (def.type === 'date') {
+      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${ISO_DATE_RE} THEN to_char(left(${textVal}, 10)::date, 'DD.MM.YYYY') ELSE ${textVal} END)`;
+      return {
+        key: field,
+        label: def.name,
+        type: 'date',
+        expr: textVal,
+        labelExpr,
+        numericExpr: null,
       };
     }
 
@@ -202,15 +270,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     }
 
     const mappedType: BiFieldValueKind =
-      def.type === 'date' || def.type === 'datetime'
-        ? 'date'
-        : def.type === 'bool'
-          ? 'boolean'
-          : def.type === 'enum'
-            ? 'enum'
-            : def.type === 'user'
-              ? 'user'
-              : 'text';
+      def.type === 'datetime' ? 'date' : def.type === 'bool' ? 'boolean' : 'text';
     return {
       key: field,
       label: def.name,

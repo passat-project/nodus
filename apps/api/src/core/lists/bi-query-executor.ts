@@ -5,6 +5,10 @@ import type { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import type { PeriodBounds } from '../ports/dashboard-period.js';
 import {
+  buildBiCrossFilterClausesSql,
+  buildBiPeriodClauseSql,
+} from './bi-query-context-filters.js';
+import {
   BI_EMPTY_LABEL,
   buildDimSql,
   buildUnnestSql,
@@ -47,12 +51,14 @@ export async function executeBiBuilderQuery(
     return { status: 'empty', generatedAt, data: null };
   }
 
-  const baseClauses: Prisma.Sql[] = [...rbacWhere, ...buildBiFilterClausesSql(bq.where, spec)];
-  if (periodBounds?.from && spec.dateExpr) {
-    baseClauses.push(
-      Prisma.sql`${spec.dateExpr} >= ${periodBounds.from} AND ${spec.dateExpr} <= ${periodBounds.to}`,
-    );
-  }
+  const filters = 'filters' in query ? query.filters : undefined;
+  const baseClauses: Prisma.Sql[] = [
+    ...rbacWhere,
+    ...buildBiFilterClausesSql(bq.where, spec),
+    ...buildBiCrossFilterClausesSql(filters, spec, bq),
+  ];
+  const periodClause = buildBiPeriodClauseSql(periodBounds, bq, spec);
+  if (periodClause) baseClauses.push(periodClause);
   const whereSql = joinWhereSql(baseClauses);
 
   return runWithBiTimeout(prisma, async (tx) => {

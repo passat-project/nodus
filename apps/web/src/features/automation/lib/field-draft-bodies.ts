@@ -36,6 +36,9 @@ function settingsOf(draft: FieldDraft, type: CustomFieldType): CustomFieldSettin
   if (type === 'registry_row' && draft.settings.registryId) {
     return { registryId: draft.settings.registryId };
   }
+  if (type === 'project' && (draft.settings.projectTypeIds?.length ?? 0) > 0) {
+    return { projectTypeIds: draft.settings.projectTypeIds };
+  }
   return {};
 }
 
@@ -91,6 +94,13 @@ export function patchBody(
     body.settings = { precision: draft.settings.precision ?? 0 };
   if (type === 'money' && draft.settings.currencyId !== definition.settings.currencyId)
     body.settings = { currencyId: draft.settings.currencyId ?? null };
+  if (type === 'project') {
+    const nextIds = [...(draft.settings.projectTypeIds ?? [])].sort();
+    const prevIds = [...(definition.settings.projectTypeIds ?? [])].sort();
+    if (JSON.stringify(nextIds) !== JSON.stringify(prevIds)) {
+      body.settings = { projectTypeIds: draft.settings.projectTypeIds ?? [] };
+    }
+  }
   if (JSON.stringify(defaultValue) !== JSON.stringify(definition.defaultValue))
     body.defaultValue = defaultValue;
   if (

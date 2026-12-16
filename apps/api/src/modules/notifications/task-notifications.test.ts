@@ -16,6 +16,26 @@ describe('taskNotices', () => {
     expect(n[0]!.preview).toBe('ПП-7 · Справка');
   });
 
+  it('создание в начальном статусе с решающими: внешние решающие получают action.decision (#1616)', () => {
+    const n = taskNotices(
+      'task.created',
+      {
+        number: 42,
+        title: 'Переработка · Иванов И.И. · 16.12.2026',
+        assigneeId: 'me',
+        coexecutorIds: ['cfo', 'co'],
+        deciderIds: ['cfo', 'me'],
+        roleActionUserIds: ['watcher', 'cfo'],
+      },
+      'me',
+    );
+    expect(n.map((x) => [x.userId, x.kind])).toEqual([
+      ['cfo', 'action.decision'],
+      ['co', 'action.assignment'],
+      ['watcher', 'task.stage_action'],
+    ]);
+  });
+
   it('завершение — постановщику, возврат — ответственному', () => {
     const base = { number: 1, toStageName: 'Завершена', creatorId: 'cr', assigneeId: 'as' };
     expect(

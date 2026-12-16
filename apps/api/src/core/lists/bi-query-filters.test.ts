@@ -36,6 +36,22 @@ const SPEC: BiEntitySqlSpec = {
       groupable: true,
       aggregatable: false,
     },
+    status: {
+      key: 'status',
+      label: 'Состояние',
+      type: 'enum',
+      expr: Prisma.sql`t."system_state"`,
+      groupable: true,
+      aggregatable: false,
+    },
+    stageOutcome: {
+      key: 'stageOutcome',
+      label: 'Итог',
+      type: 'enum',
+      expr: Prisma.sql`ws."outcome"`,
+      groupable: true,
+      aggregatable: false,
+    },
     hours: {
       key: 'hours',
       label: 'Часы',
@@ -76,16 +92,20 @@ describe('bi-query-filters', () => {
         { kind: 'type_in', typeIds: [] },
         { kind: 'type_in', typeIds: ['tp-1', 'tp-2'] },
         { kind: 'stage_is', stageId: 'st-1' },
+        { kind: 'system_state', state: 'closed' },
+        { kind: 'outcome', outcome: 'success' },
         { kind: 'field', field: 'title' as never, op: 'gte', value: 'A' },
         { kind: 'unknown' as never },
       ],
       SPEC,
     );
-    expect(parts).toHaveLength(5);
+    expect(parts).toHaveLength(7);
     expect(parts[1]?.strings.join('')).toBe('false');
     expect(parts[2]?.strings.join('')).toContain('ANY(');
     expect(parts[3]?.strings.join('')).toContain('stage_id');
-    expect(parts[4]?.strings.join('')).toContain('::text');
+    expect(parts[4]?.strings.join('')).toContain('system_state');
+    expect(parts[5]?.strings.join('')).toContain('outcome');
+    expect(parts[6]?.strings.join('')).toContain('::text');
   });
 
   it('распознаёт PG statement_timeout и пробрасывает не-таймаутные ошибки', async () => {

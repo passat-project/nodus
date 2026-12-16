@@ -137,4 +137,52 @@ describe('bi-query-sql (#1466)', () => {
       `ancestor.${ancId}`,
     ]);
   });
+
+  it('поддерживает cf.duration в часах (/ 60), cf.project с маскировкой секретных и подписи user/department/enum/date (#1616)', () => {
+    const cfDurId = '00000000-0000-4000-8000-000000000013';
+    const cfProjId = '00000000-0000-4000-8000-000000000014';
+    const cfUserId = '00000000-0000-4000-8000-000000000015';
+    const cfDeptId = '00000000-0000-4000-8000-000000000016';
+    const cfEnumId = '00000000-0000-4000-8000-000000000017';
+    const cfDateId = '00000000-0000-4000-8000-000000000018';
+    const secretProjectId = '11111111-1111-4111-8111-111111111111';
+
+    const extSpec: BiEntitySqlSpec = {
+      ...spec,
+      hiddenProjectIds: [secretProjectId],
+      cfDefs: new Map([
+        [cfDurId, { id: cfDurId, name: 'Трудозатраты', type: 'duration' }],
+        [cfProjId, { id: cfProjId, name: 'Проект переработки', type: 'project' }],
+        [cfUserId, { id: cfUserId, name: 'Согласующий', type: 'user' }],
+        [cfDeptId, { id: cfDeptId, name: 'Отдел', type: 'department' }],
+        [cfEnumId, { id: cfEnumId, name: 'Категория', type: 'enum' }],
+        [cfDateId, { id: cfDateId, name: 'Дата переработки', type: 'date' }],
+      ]),
+    };
+
+    const dur = resolveBiField(`cf.${cfDurId}`, extSpec);
+    expect(dur.type).toBe('duration');
+    expect(dur.scaleDivisor).toBe(60);
+    expect(dur.numericExpr?.sql).toContain('/ 60');
+
+    const proj = resolveBiField(`cf.${cfProjId}`, extSpec);
+    expect(proj.type).toBe('project');
+    expect(proj.expr.sql).toContain('__hidden_project__');
+    expect(proj.expr.values).toContainEqual([secretProjectId]);
+    expect(proj.labelExpr.sql).toContain('Скрытый проект');
+    expect(proj.labelExpr.sql).toContain('FROM "projects"');
+
+    const user = resolveBiField(`cf.${cfUserId}`, extSpec);
+    expect(user.labelExpr.sql).toContain('FROM "users"');
+
+    const dept = resolveBiField(`cf.${cfDeptId}`, extSpec);
+    expect(dept.labelExpr.sql).toContain('FROM "departments"');
+
+    const en = resolveBiField(`cf.${cfEnumId}`, extSpec);
+    expect(en.labelExpr.sql).toContain('FROM "dictionary_items"');
+
+    const dt = resolveBiField(`cf.${cfDateId}`, extSpec);
+    expect(dt.type).toBe('date');
+    expect(dt.labelExpr.sql).toContain('DD.MM.YYYY');
+  });
 });

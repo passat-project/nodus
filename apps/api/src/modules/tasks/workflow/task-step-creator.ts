@@ -37,6 +37,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { TaskDeciders } from '../access/task-deciders.service.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -84,6 +85,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Optional()
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
+    @Optional() private readonly deciders?: TaskDeciders,
   ) {}
 
   async create(
@@ -150,6 +152,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       policy: this.policy,
       events: this.eventBus,
       ...(this.holders ? { holders: this.holders } : {}),
+      ...(this.deciders ? { deciders: this.deciders } : {}),
       ...(this.formulas ? { formulas: this.formulas } : {}),
       ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
     };

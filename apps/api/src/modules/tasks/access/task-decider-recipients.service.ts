@@ -134,9 +134,13 @@ export class TaskDeciderRecipients {
         return this.profiles.filterActiveUserIds(source.userIds, tx);
       case 'field': {
         const fieldId = customFieldIdOfKey(source.field);
-        // Не user-поле источником решающего не является (паритет с matchesDecider).
+        // Не user-поле источником решающего не является; автор и ответственный
+        // исключаются (паритет с matchesDecider в @nodus/contracts, #1616).
         if (!fieldId || !userFieldIds.has(fieldId)) return [];
-        return this.profiles.filterActiveUserIds(userIdsOf(task.customFields[fieldId]), tx);
+        const candidates = userIdsOf(task.customFields[fieldId]).filter(
+          (id) => id !== task.creatorId && id !== task.assigneeId,
+        );
+        return this.profiles.filterActiveUserIds(candidates, tx);
       }
       case 'project_role': {
         if (!task.projectId) return [];

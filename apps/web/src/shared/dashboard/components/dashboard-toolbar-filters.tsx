@@ -1,4 +1,4 @@
-import { Calendar, ChevronDown, Filter, Plus, X } from 'lucide-react';
+import { Filter, Plus, X } from 'lucide-react';
 import {
   ui,
   type DashboardCrossFilters,
@@ -12,28 +12,15 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
-import { Input } from '@nodus/ui/components/input';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
 export { ToolbarViewActions } from './dashboard-toolbar-actions.js';
 
 import type { ActiveCrossFilter } from '../model/cross-filter.js';
 import { GlobalFilterViewChips } from './dashboard-global-filter-chips.js';
-
-const ALL_PERIOD_OPTIONS: readonly DashboardPeriod[] = [
-  '7d',
-  '30d',
-  'this_month',
-  'prev_month',
-  '90d',
-  '365d',
-  'all',
-  'custom',
-];
+import { DashboardPeriodPicker } from './dashboard-period-picker.js';
 
 export type GlobalFilterDim = DashboardGlobalFilterConfig['dimension'];
 
@@ -41,6 +28,7 @@ const CONFIGURABLE_GLOBAL_DIMENSIONS: readonly GlobalFilterDim[] = [
   'departmentId',
   'projectId',
   'portfolioId',
+  'taskTypeId',
   'letterDirection',
   'taskStatus',
   'taskPriority',
@@ -143,33 +131,12 @@ export function ViewFilterChips({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {showPeriodFilter ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={ui.home.dashboard.inspector.fieldPeriod}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Calendar className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="optical-center whitespace-nowrap">
-                {ui.home.dashboard.periods[globalPeriod]}
-              </span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-44">
-            <DropdownMenuRadioGroup
-              value={globalPeriod}
-              onValueChange={(val) => onPeriodChange(val as DashboardPeriod)}
-            >
-              {ALL_PERIOD_OPTIONS.map((p) => (
-                <DropdownMenuRadioItem key={p} value={p}>
-                  {ui.home.dashboard.periods[p]}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <DashboardPeriodPicker
+          globalPeriod={globalPeriod}
+          customRange={customRange}
+          onPeriodChange={onPeriodChange}
+          onCustomRangeChange={onCustomRangeChange}
+        />
       ) : null}
 
       {leftSlot}
@@ -180,30 +147,6 @@ export function ViewFilterChips({
           values={globalFilterValues}
           onChange={onGlobalFilterChange}
         />
-      ) : null}
-
-      {showPeriodFilter && globalPeriod === 'custom' && onCustomRangeChange ? (
-        <div className="flex items-center gap-1.5">
-          <Input
-            type="date"
-            aria-label={ui.reports.filters.from}
-            value={customRange?.from ?? ''}
-            onChange={(e) =>
-              onCustomRangeChange({ from: e.target.value, to: customRange?.to || e.target.value })
-            }
-            className="h-7 w-36 text-xs"
-          />
-          <span className="text-xs text-muted-foreground">–</span>
-          <Input
-            type="date"
-            aria-label={ui.reports.filters.to}
-            value={customRange?.to ?? ''}
-            onChange={(e) =>
-              onCustomRangeChange({ from: customRange?.from || e.target.value, to: e.target.value })
-            }
-            className="h-7 w-36 text-xs"
-          />
-        </div>
       ) : null}
 
       {crossFilters.length > 0 ? (

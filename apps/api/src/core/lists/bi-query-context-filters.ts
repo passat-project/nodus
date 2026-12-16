@@ -1,0 +1,194 @@
+import {
+  customFieldIdOfKey,
+  type BiBuilderQuery,
+  type DashboardCrossFilters,
+} from '@nodus/contracts';
+
+import { Prisma } from '../../generated/prisma/client.js';
+import { resolveWeekBounds, type PeriodBounds } from '../ports/dashboard-period.js';
+import { resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
+
+/** Регулярка ISO-даты `YYYY-MM-DD` (включая datetime с префиксом `YYYY-MM-DD...`). */
+const ISO_DATE_PREFIX_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
+
+/**
+ * Разрешает SQL-выражение даты для фильтрации периода и сортировки таблицы (#1616):
+ * если в `bq.dateField` выбрано конкретное поле даты (например `cf.<Дата переработки>`),
+ * возвращает безопасное выражение даты/времени этого поля, иначе `spec.dateExpr`.
+ */
+export function resolvePeriodDateField(
+  bq: BiBuilderQuery | undefined,
+  spec: BiEntitySqlSpec,
+): { expr: Prisma.Sql; isDateOnlyCf: boolean } | null {
+  if (bq?.dateField) {
+    const resolved = resolveBiField(bq.dateField, spec);
+    if (resolved.type === 'date') {
+      const cfId = customFieldIdOfKey(bq.dateField);
+      if (cfId !== null) {
+        const def = spec.cfDefs?.get(cfId);
+        if (def?.type === 'date') {
+          return {
+            expr: Prisma.sql`(CASE WHEN (${resolved.expr})::text ~ ${ISO_DATE_PREFIX_RE} THEN left((${resolved.expr})::text, 10)::date ELSE NULL END)`,
+            isDateOnlyCf: true,
+          };
+        }
+        return {
+          expr: Prisma.sql`(CASE WHEN (${resolved.expr})::text ~ ${ISO_DATE_PREFIX_RE} THEN ((${resolved.expr})::text)::timestamptz ELSE NULL END)`,
+          isDateOnlyCf: false,
+        };
+      }
+      return { expr: resolved.expr, isDateOnlyCf: false };
+    }
+  }
+  return spec.dateExpr ? { expr: spec.dateExpr, isDateOnlyCf: false } : null;
+}
+
+/** Строит SQL-предикат окна периода (`periodBounds`) поверх системной или выбранной даты (`bq.dateField`). */
+export function buildBiPeriodClauseSql(
+  bounds: PeriodBounds | null,
+  bq: BiBuilderQuery | undefined,
+  spec: BiEntitySqlSpec,
+): Prisma.Sql | null {
+  if (!bounds?.from) return null;
+  const target = resolvePeriodDateField(bq, spec);
+  if (!target) return null;
+  if (target.isDateOnlyCf) {
+    const fromIso = bounds.from.toISOString().slice(0, 10);
+    const toIso = bounds.to.toISOString().slice(0, 10);
+    return Prisma.sql`${target.expr} >= ${fromIso}::date AND ${target.expr} <= ${toIso}::date`;
+  }
+  return Prisma.sql`${target.expr} >= ${bounds.from} AND ${target.expr} <= ${bounds.to}`;
+}
+
+/**
+ * Находит ключи `cf.<uuid>` типа `project` для глобального фильтра `projectId` (#1616):
+ * сначала проверяет поля, явно упомянутые в `bq`, а если их нет (например, в KPI-виджете
+ * без `groupBy`), берёт все определения типа `project` сущности (обычно 1–2 поля, как «Проект переработки»).
+ */
+function referencedProjectCfKeys(bq: BiBuilderQuery | undefined, spec: BiEntitySqlSpec): string[] {
+  if (!spec.cfDefs) return [];
+  const candidates = new Set<string>();
+  if (bq?.groupBy?.field) candidates.add(bq.groupBy.field);
+  if (bq?.seriesBy?.field) candidates.add(bq.seriesBy.field);
+  for (const col of bq?.columns ?? []) candidates.add(col);
+  for (const clause of bq?.where ?? []) {
+    if (clause.kind === 'field') candidates.add(clause.field);
+  }
+  const explicit: string[] = [];
+  for (const key of candidates) {
+    const cfId = customFieldIdOfKey(key);
+    if (cfId && spec.cfDefs.get(cfId)?.type === 'project') {
+      explicit.push(key);
+    }
+  }
+  if (explicit.length > 0) return explicit;
+  const fallback: string[] = [];
+  for (const def of spec.cfDefs.values()) {
+    if (def.type === 'project') fallback.push(`cf.${def.id}`);
+    if (fallback.length >= 10) break;
+  }
+  return fallback;
+}
+
+/**
+ * Переводит глобальные фильтры шапки и кросс-фильтры полотна (`query.filters`)
+ * в параметризованный `Prisma.Sql[]` поверх `BiEntitySqlSpec` (#1616).
+ */
+export function buildBiCrossFilterClausesSql(
+  filters: DashboardCrossFilters | undefined,
+  spec: BiEntitySqlSpec,
+  bq: BiBuilderQuery | undefined,
+): Prisma.Sql[] {
+  if (!filters) return [];
+  const parts: Prisma.Sql[] = [];
+
+  if (filters.taskTypeId && spec.columns.typeId) {
+    parts.push(Prisma.sql`(${spec.columns.typeId.expr})::text = ${filters.taskTypeId}`);
+  }
+  if (filters.taskStatus && spec.columns.status) {
+    parts.push(Prisma.sql`(${spec.columns.status.expr})::text = ${filters.taskStatus}`);
+  }
+  if (filters.taskPriority && spec.columns.priority) {
+    parts.push(Prisma.sql`(${spec.columns.priority.expr})::text = ${filters.taskPriority}`);
+  }
+  if (filters.letterDirection && spec.columns.direction) {
+    parts.push(Prisma.sql`(${spec.columns.direction.expr})::text = ${filters.letterDirection}`);
+  }
+  if (filters.letterStageId && spec.columns.stageId) {
+    parts.push(Prisma.sql`(${spec.columns.stageId.expr})::text = ${filters.letterStageId}`);
+  }
+  if (filters.absenceType && spec.columns.type) {
+    parts.push(Prisma.sql`(${spec.columns.type.expr})::text = ${filters.absenceType}`);
+  }
+
+  if (filters.userId) {
+    const groupField = bq?.groupBy?.field;
+    const seriesField = bq?.seriesBy?.field;
+    const preferCreator =
+      spec.columns.creator && (groupField === 'creator' || seriesField === 'creator');
+    if (preferCreator && spec.columns.creator) {
+      parts.push(Prisma.sql`(${spec.columns.creator.expr})::text = ${filters.userId}`);
+    } else if (spec.columns.userId) {
+      parts.push(Prisma.sql`(${spec.columns.userId.expr})::text = ${filters.userId}`);
+    } else if (spec.columns.assignee && spec.columns.creator) {
+      parts.push(
+        Prisma.sql`((${spec.columns.assignee.expr})::text = ${filters.userId} OR (${spec.columns.creator.expr})::text = ${filters.userId})`,
+      );
+    } else if (spec.columns.assignee) {
+      parts.push(Prisma.sql`(${spec.columns.assignee.expr})::text = ${filters.userId}`);
+    }
+  }
+
+  if (filters.departmentId) {
+    const deptCol = spec.columns.creatorDepartment ?? spec.columns.departmentId;
+    if (deptCol) {
+      if (filters.departmentId === 'no-department') {
+        parts.push(Prisma.sql`${deptCol.expr} IS NULL`);
+      } else {
+        parts.push(Prisma.sql`(${deptCol.expr})::text = ${filters.departmentId}`);
+      }
+    }
+  }
+
+  if (filters.projectId) {
+    const hiddenSet = new Set(spec.hiddenProjectIds ?? []);
+    if (hiddenSet.has(filters.projectId)) {
+      parts.push(Prisma.sql`false`);
+    } else {
+      const cfProjectKeys = referencedProjectCfKeys(bq, spec);
+      const matchers: Prisma.Sql[] = [];
+      if (cfProjectKeys.length > 0) {
+        for (const cfKey of cfProjectKeys) {
+          const cfField = resolveBiField(cfKey, spec);
+          matchers.push(Prisma.sql`(${cfField.expr})::text = ${filters.projectId}`);
+        }
+      }
+      if (spec.columns.projectId) {
+        matchers.push(Prisma.sql`(${spec.columns.projectId.expr})::text = ${filters.projectId}`);
+      }
+      if (matchers.length === 1) {
+        parts.push(matchers[0]!);
+      } else if (matchers.length > 1) {
+        parts.push(Prisma.sql`(${Prisma.join(matchers, ' OR ')})`);
+      }
+    }
+  }
+
+  if (filters.weekStart) {
+    const weekClause = buildBiPeriodClauseSql(resolveWeekBounds(filters.weekStart), bq, spec);
+    if (weekClause) parts.push(weekClause);
+  }
+
+  if (filters.customFilters) {
+    for (const [key, val] of Object.entries(filters.customFilters)) {
+      try {
+        const resolved = resolveBiField(key, spec);
+        parts.push(Prisma.sql`(${resolved.expr})::text = ${val}`);
+      } catch {
+        // Неприменимое к данной сущности кастомное поле игнорируем (кросс-фильтр другого виджета).
+      }
+    }
+  }
+
+  return parts;
+}

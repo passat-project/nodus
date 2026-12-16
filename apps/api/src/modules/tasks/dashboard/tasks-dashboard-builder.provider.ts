@@ -128,7 +128,7 @@ export async function executeTasksBuilder(
   }
 
   const cfDefs = await loadTaskCfDefs(prisma);
-  const spec = buildTasksSqlSpec(cfDefs);
+  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds);
   return executeBiBuilderQuery(prisma, query, spec, rbacSql, bounds);
 }
 
@@ -141,20 +141,26 @@ export async function executeTasksDrilldown(
   scopeProjectIds: string[] | null,
 ): Promise<DrilldownResponse> {
   const cfDefs = await loadTaskCfDefs(prisma);
-  const spec = buildTasksSqlSpec(cfDefs);
+  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds);
   const rbacSql = buildTasksRbacSql(viewer, visibleTypeIds, scopeProjectIds);
   const period = 'period' in body.query ? body.query.period : '30d';
   const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
   const bounds = resolvePeriodBounds(period, new Date(), customRange);
+  const hasBuilderQuery =
+    body.query.kind === 'pivot' ||
+    body.query.kind === 'table' ||
+    ('builderQuery' in body.query && Boolean(body.query.builderQuery));
   const extra: Prisma.Sql[] = [];
-  if (body.dimension === 'taskStatus' && body.bucketKey) {
-    extra.push(Prisma.sql`t."system_state" = ${body.bucketKey}`);
-  } else if (body.dimension === 'taskPriority' && body.bucketKey) {
-    extra.push(Prisma.sql`t."priority" = ${body.bucketKey}`);
-  } else if (body.dimension === 'userId' && body.bucketKey) {
-    extra.push(Prisma.sql`t."assignee_id"::text = ${body.bucketKey}`);
-  } else if (body.dimension === 'projectId' && body.bucketKey) {
-    extra.push(Prisma.sql`t."project_id"::text = ${body.bucketKey}`);
+  if (!hasBuilderQuery && body.bucketKey) {
+    if (body.dimension === 'taskStatus') {
+      extra.push(Prisma.sql`t."system_state" = ${body.bucketKey}`);
+    } else if (body.dimension === 'taskPriority') {
+      extra.push(Prisma.sql`t."priority" = ${body.bucketKey}`);
+    } else if (body.dimension === 'userId') {
+      extra.push(Prisma.sql`t."assignee_id"::text = ${body.bucketKey}`);
+    } else if (body.dimension === 'projectId') {
+      extra.push(Prisma.sql`t."project_id"::text = ${body.bucketKey}`);
+    }
   }
   return executeBiDrilldown(prisma, body, spec, rbacSql, bounds, extra);
 }

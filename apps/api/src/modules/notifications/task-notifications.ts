@@ -32,8 +32,12 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
   };
   switch (type) {
     case 'task.created':
+      // Решающие начального статуса (#1616): первыми, чтобы «Ждёт вашего решения»
+      // побеждало при совпадении с другими ролями.
+      for (const id of ids(p.deciderIds)) add(id, 'action.decision');
       add(str(p.assigneeId), 'action.assignment');
       for (const id of ids(p.coexecutorIds)) add(id, 'action.assignment');
+      for (const id of ids(p.roleActionUserIds)) add(id, 'task.stage_action');
       break;
     case 'task.assigned':
       add(str(p.assigneeId), 'action.assignment');
