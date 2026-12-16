@@ -141,6 +141,15 @@ function resolveMargin(
  *    точно до живой строки цели.
  * Возвращает `false`, если сообщения нет ни в DOM, ни в ленте (нужен бэкфилл).
  */
+/**
+ * Порог видимой стрелки «вниз» примитива `MessageScroller` (8 px) и верхняя граница
+ * «слепой зоны» нижнего чипа «Просмотрено» (48 px): если цель находится в конце ленты
+ * и штатное выравнивание ведёт прямо к дну, но дно недокручено на `9..48 px` (чип
+ * «Просмотрено» скрыт за сгибом и стрелка горит), `skipIfVisible` не отменяет докрутку (#1611).
+ */
+const BOTTOM_TAIL_GAP_MIN_PX = 8;
+const BOTTOM_TAIL_GAP_MAX_PX = 48;
+
 export function fastJumpToMessage(
   container: HTMLElement,
   messageId: string,
@@ -155,8 +164,16 @@ export function fastJumpToMessage(
     });
   const existing = rowOf();
   if (existing && options.skipIfVisible && isMessageFullyVisible(existing, container)) {
-    options.onDone?.();
-    return true;
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const gapToBottom = maxScroll - container.scrollTop;
+    const clippedBottomTail =
+      gapToBottom > BOTTOM_TAIL_GAP_MIN_PX &&
+      gapToBottom <= BOTTOM_TAIL_GAP_MAX_PX &&
+      goalFor(existing) >= maxScroll - 1;
+    if (!clippedBottomTail) {
+      options.onDone?.();
+      return true;
+    }
   }
 
   const startSmooth = (): void => {

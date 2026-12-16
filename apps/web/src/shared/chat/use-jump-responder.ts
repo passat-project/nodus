@@ -35,16 +35,26 @@ export function useJumpResponder(match: {
   containerRef: RefObject<HTMLElement | null>;
   /** Механика окна ленты: цель в кэше, но вне окна DOM. */
   feedWindow?: FeedWindowApi | null;
+  /** Приостановить обработку `JumpTarget`, пока прыжком открытия владеет
+   *  `UnreadAnchor` (защита от обгона якоря на тёплом кэше во время `isFetching`, #1611). */
+  paused?: boolean;
 }): void {
   const queryClient = useQueryClient();
   // Скрытая поверхность (страница под слайдером, dormant-карточка) не потребляет JumpTarget,
   // чтобы открывшаяся сверху карточка мессенджера смогла выполнить прыжок (#1264).
   const surfaceVisible = useSurfaceVisible();
   const target = useJumpStore((s) => s.target);
-  const { conversationId, threadRootId, itemCount, containerRef, feedWindow } = match;
+  const {
+    conversationId,
+    threadRootId,
+    itemCount,
+    containerRef,
+    feedWindow,
+    paused = false,
+  } = match;
 
   useEffect(() => {
-    if (!surfaceVisible) return;
+    if (!surfaceVisible || paused) return;
     if (!target) return;
     if (target.conversationId !== conversationId) return;
     if ((target.threadRootId ?? null) !== threadRootId) return;
@@ -115,6 +125,7 @@ export function useJumpResponder(match: {
     conversationId,
     feedWindow,
     itemCount,
+    paused,
     queryClient,
     surfaceVisible,
     target,
@@ -129,6 +140,8 @@ export function JumpResponder(props: {
   itemCount: number;
   containerRef: RefObject<HTMLElement | null>;
   feedWindow?: FeedWindowApi | null;
+  /** Приостановить обработку `JumpTarget` на время якорной фазы открытия (#1611). */
+  paused?: boolean;
 }): null {
   useJumpResponder(props);
   return null;

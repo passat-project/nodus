@@ -5,7 +5,7 @@ import type { ChatMessage } from '@nodus/contracts';
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { scrollMessageIntoView } from './scroll-jump.js';
 import { findFirstUnreadId } from './unread-divider.js';
-import { unreadDividerContextMargin } from './unread-scroll-margin.js';
+import { resolveUnreadAnchorScroll, unreadDividerContextMargin } from './unread-scroll-margin.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -93,8 +93,31 @@ export function UnreadAnchor({
         }
         return vp.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
       };
+      const applyScroll = (current: HTMLElement): void => {
+        // Для якоря непрочитанных (`preferDivider`) расчёт цели идёт через
+        // `resolveUnreadAnchorScroll` как на кадре 0, так и в живой доводке
+        // `settleByGeometry` (#1611): пока весь хвост от плашки до дна (включая
+        // чип «Просмотрено» и поздно догрузившийся стикер без размеров) помещается
+        // ниже `DayBubble`, лента удерживается точно на дне; если вырос выше —
+        // плашка встаёт с контекстом `96..180 px` сверху.
+        if (preferDivider && align === 'start') {
+          scrollMessageIntoView(rowOf, current, {
+            align,
+            margin,
+            afterScroll: feedWindow.afterScroll,
+            resolveScrollTop: (node, container) =>
+              resolveUnreadAnchorScroll(container, node)?.scrollTop ?? null,
+          });
+          return;
+        }
+        scrollMessageIntoView(rowOf, current, {
+          align,
+          margin,
+          afterScroll: feedWindow.afterScroll,
+        });
+      };
       if (viewport && rowOf()) {
-        scrollMessageIntoView(rowOf, viewport, { align, margin });
+        applyScroll(viewport);
         return true;
       }
       // Строки нет в DOM — вне окна ленты: окно монтируется к цели, скролл —
@@ -103,7 +126,7 @@ export function UnreadAnchor({
         viewport &&
         feedWindow.reveal(messageId, () => {
           const current = viewportRef.current;
-          if (current) scrollMessageIntoView(rowOf, current, { align, margin });
+          if (current) applyScroll(current);
         }),
       );
     };

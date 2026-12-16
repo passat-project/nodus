@@ -269,6 +269,12 @@ export function useIncomingFollow({
         ? null
         : new ResizeObserver(() => {
             const height = viewport.clientHeight;
+            // Окно свернулось до нулевой высоты (0×0): не пишем `scrollTop = scrollHeight`,
+            // только запоминаем `prevClientHeight = 0` для последующего разворота (#1611).
+            if (height <= 0) {
+              prevClientHeight = height;
+              return;
+            }
             // Окно развернулось из свёрнутого состояния 0×0 → дотягиваем
             // накопившиеся фоновые сообщения до плашки непрочитанных (#1569).
             if (prevClientHeight <= 0 && height > 0 && pendingBgCatchupRef.current) {
@@ -299,7 +305,11 @@ export function useIncomingFollow({
       if (isUserActive()) {
         // Пользователь вернулся и проявил активность — дальше прокруткой управляет он.
         bgFollowActiveRef.current = false;
-        pendingBgCatchupRef.current = false;
+        // Если окно ещё не успело развернуться из 0×0 после клика по попапу,
+        // сохраняем отложенную дотяжку для ResizeObserver (#1611).
+        if (viewport.clientHeight > 0) {
+          pendingBgCatchupRef.current = false;
+        }
         revealingAnchorRef.current = null;
       }
     });

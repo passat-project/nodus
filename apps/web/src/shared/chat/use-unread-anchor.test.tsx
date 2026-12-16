@@ -180,7 +180,14 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     expect(typeof target).toBe('function');
     expect((target as () => HTMLElement | null)()).toBe(row);
     expect(container).toBe(viewportRef.current);
-    expect(options).toEqual({ align: 'start', margin: 112 });
+    expect(options).toEqual(
+      expect.objectContaining({
+        align: 'start',
+        margin: 112,
+        afterScroll: feedWindow.afterScroll,
+        resolveScrollTop: expect.any(Function),
+      }),
+    );
     expect(onAnchored).toHaveBeenCalledTimes(1);
   });
 
@@ -207,7 +214,10 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     expect(feedWindow.reveal.mock.calls[0]![0]).toBe('m2');
     await Promise.resolve();
     expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(scrollMessageIntoView).mock.calls[0]![2]).toEqual({ align: 'center' });
+    expect(vi.mocked(scrollMessageIntoView).mock.calls[0]![2]).toEqual({
+      align: 'center',
+      afterScroll: feedWindow.afterScroll,
+    });
     expect(consume).toHaveBeenCalledWith(7);
     expect(flash).toHaveBeenCalledWith('m2');
   });
@@ -228,5 +238,55 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     );
     expect(feedWindow.reveal).toHaveBeenCalledTimes(1);
     expect(scrollMessageIntoView).not.toHaveBeenCalled();
+  });
+
+  it('пограничная пачка непрочитанных помещается ниже DayBubble (#1611): resolveScrollTop возвращает точное дно и синхронизирует feedWindow', () => {
+    const onAnchored = vi.fn();
+    const afterScroll = vi.fn();
+    const viewport = document.createElement('div');
+    Object.defineProperty(viewport, 'scrollHeight', { value: 2000, configurable: true });
+    Object.defineProperty(viewport, 'clientHeight', { value: 700, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', { value: 1200, writable: true });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 700, height: 700, left: 0, right: 400, width: 400 }) as DOMRect;
+
+    const divider = document.createElement('div');
+    divider.setAttribute('data-divider-for', 'm2');
+    // contentTop = 1405 → хвост 595 px: между 700-126=574 и 700-44=656
+    divider.getBoundingClientRect = () =>
+      ({
+        top: 1405 - 1200,
+        bottom: 1436 - 1200,
+        height: 31,
+        left: 0,
+        right: 400,
+        width: 400,
+      }) as DOMRect;
+    viewport.appendChild(divider);
+
+    const feedWindow: FeedWindowApi = {
+      ...windowWith({}),
+      afterScroll,
+    };
+
+    render(
+      <UnreadAnchor
+        items={[msg('m1', 1), msg('m2', 2), msg('m3', 3)]}
+        isLoading={false}
+        isFetching={false}
+        anchorSeq={1}
+        jump={null}
+        viewportRef={{ current: viewport }}
+        feedWindow={feedWindow}
+        onAnchored={onAnchored}
+      />,
+    );
+
+    expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
+    const [, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
+    expect(container).toBe(viewport);
+    expect(options.afterScroll).toBe(afterScroll);
+    expect(options.resolveScrollTop?.(divider, viewport)).toBe(1300);
+    expect(onAnchored).toHaveBeenCalledTimes(1);
   });
 });

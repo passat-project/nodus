@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
-import { backgroundUnreadScrollTop, unreadDividerContextMargin } from './unread-scroll-margin.js';
+import {
+  backgroundUnreadScrollTop,
+  resolveUnreadAnchorScroll,
+  UNREAD_FIT_MIN_TOP_PX,
+  unreadDividerContextMargin,
+} from './unread-scroll-margin.js';
 
 function makeViewport(opts: { scrollHeight: number; clientHeight: number; scrollTop: number }) {
   const viewport = document.createElement('div');
@@ -61,5 +66,32 @@ describe('backgroundUnreadScrollTop (#1569)', () => {
     const anchor = makeAnchor(1000, 200);
     // bottomTarget = 5200 > maxTopToKeepAnchor (1000 - 144 = 856) → 856.
     expect(backgroundUnreadScrollTop(viewport, anchor)).toBe(856);
+  });
+
+  it('пограничная пачка (10–12 коротких сообщений, кейс #1611): хвост с чипом помещается ниже DayBubble → докручивает точно в дно', () => {
+    // clientHeight = 700, contextMargin = 126, UNREAD_FIT_MIN_TOP_PX = 44.
+    // Хвост от плашки до дна = 2000 - 1405 = 595 px:
+    // больше 700 - 126 = 574 (раньше оставлял gap = 21 px и резал чип «Просмотрено»),
+    // но меньше 700 - 44 = 656 → уступаем избыток верхнего контекста ради gap = 0.
+    const viewport = makeViewport({ scrollHeight: 2000, clientHeight: 700, scrollTop: 1200 });
+    const anchor = makeAnchor(1405, 1200);
+    expect(resolveUnreadAnchorScroll(viewport, anchor)).toEqual({
+      scrollTop: 1300,
+      fitsToBottom: true,
+    });
+    expect(backgroundUnreadScrollTop(viewport, anchor)).toBe(1300);
+  });
+
+  it('пачка чуть больше одного экрана (> clientHeight - 44): держит полный контекст сверху, оставляя > 52 px за сгибом', () => {
+    // Хвост = 2000 - 1340 = 660 px > 700 - 44 = 656 px: целиком в экран не влезает,
+    // поэтому плашка встаёт с полным контекстом 126 px, а последнее сообщение остаётся за сгибом.
+    const viewport = makeViewport({ scrollHeight: 2000, clientHeight: 700, scrollTop: 1200 });
+    const anchor = makeAnchor(1340, 1200);
+    expect(UNREAD_FIT_MIN_TOP_PX).toBe(44);
+    expect(resolveUnreadAnchorScroll(viewport, anchor)).toEqual({
+      scrollTop: 1214,
+      fitsToBottom: false,
+    });
+    expect(1300 - 1214).toBeGreaterThanOrEqual(52);
   });
 });
