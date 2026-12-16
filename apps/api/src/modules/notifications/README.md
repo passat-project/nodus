@@ -40,7 +40,8 @@ NotificationPriority>` не даст собрать код без строки.
   дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND).
 - События: `notification.dispatch_requested` (одиночная доставка/повтор; snapshot для
   тоста), `notification.dispatch_batch` (пакет до 200 получателей при групповом fan-out, #1278),
-  `notification.read` (гашение — синхронизация вкладок D2).
+  `notification.read` (гашение — синхронизация вкладок D2; несёт `sourceType`, чтобы клиент
+  безусловно гасил не-чатные источники без потери более свежих сообщений беседы, #1624).
 - Коды ошибок: `CHAT_URGENT_LIMIT_EXCEEDED`, `CHAT_URGENT_GROUP_TOO_LARGE`
   (проверяются в chat при отправке, I8).
 
@@ -64,7 +65,14 @@ NotificationPriority>` не даст собрать код без строки.
   `notification.dispatch_batch`, #1278/#1283) предварительно отсеивают получателей без
   активных подписок одним индексным батч-запросом (`WebPushRepository.findSubscribedUserIds`,
   #1439) и ставят в BullMQ-очередь `notification-web-push` (`WebPushQueue` → `WebPushWorker`)
-  только реальных подписчиков, не блокируя `EventDispatcher`. Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
+  только реальных подписчиков, не блокируя `EventDispatcher`. `chat.message_edited` на
+  телефон через Web Push не отправляется (#1624). Перед постановкой `WebPushQueue` одним
+  `MGET` проверяет активный ПК-presence в Redis (`nodus:presence:online:<userId>`, fail-open,
+  таймаут 150 мс) и задаёт индивидуальный grace period в `addBulk`: `urgent` — `3 с` (`online`) /
+  `0 с` (`offline`); не-`urgent` — `30 с` (`online`) / `3 с` (`offline` + чат) / `0 с` (`offline` +
+  не-чат). В момент отправки `WebPushWorker` перепроверяет `read_at` и актуальное состояние
+  участника чата (`CHAT_MEMBERSHIP_READER.memberState`: `snoozed`, `muted`, `lastReadSeq`;
+  для `chat.mention` — `lastReadAt >= created_at`, #1624). Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
   RFC 8030) с `Urgency: high` для `urgent`/`high`, уважает DND (кроме `urgent`),
   пропускает `low`, проверяет allowlist официальных push-доменов и DNS-rebinding через
   кастомный `https.Agent`, маскирует текст конфиденциальных писем, секретных проектов
@@ -80,19 +88,26 @@ NotificationPriority>` не даст собрать код без строки.
   (EventDispatcher, дедуп event_deliveries + уникальный индекс). Резолвер —
   чистая функция: автор skip; **ответ в трэде — получатели только наблюдатели
   трэда и @упомянутые (канон раунда 3, #300), остальной состав беседы мимо**;
-  **правка ответа в трэде (#974) — те же правила**: событие несёт
-  `threadRootId`, получатели — наблюдатели треда плюс новые @упомянутые, в
-  строке журнала заполнен `thread_root_id` (клик открывает обсуждение); правка
-  сообщения ленты по-прежнему уходит всем членам беседы;
+  **правка сообщения (`chat.message_edited`, #974, #1624)**: по умолчанию
+  правка тихая (`notifyReaders: false`) — уведомление `chat.message_edited` не
+  создаётся; при `notifyReaders: true` оно создаётся с приоритетом `medium`
+  (даже в личных сообщениях, без Web Push) и уходит строго тем, кто уже
+  прочитал сообщение до правки (`lastReadSeq >= seq`, с уважением `following` в
+  `project_node`, в треде — наблюдателям треда с `thread_root_id`). Новые
+  `@упоминания`, добавленные при правке, всегда формируют `chat.mention` (`high`),
+  независимо от `notifyReaders`;
   kind по контексту события; priority из декларативной таблицы `KIND_PRIORITY`;
   mute понижает до `low` (срочное пробивает). Snooze/DND/«открытый чат» —
   подавления клиента (контекст вкладки), журнал честен.
 - **Уведомления задач (`task-notifications.ts`, #1616)**: при `task.created` помимо `action.assignment` (ответственному) и `task.assigned` (соисполнителям) внешним решающим начального статуса (`payload.deciderIds`) уходит `action.decision` (с более высоким приоритетом при дедупе), а держателям ролевых кнопок (`payload.roleActionUserIds`) — `task.stage_action`.
-- **Прочитано на любом устройстве (#771)**: `ChatMembershipReader.conversationState`
+- **Прочитано на любом устройстве (#771, #1624)**: `ChatMembershipReader.conversationState`
   отдаёт `lastReadSeq`/`lastReadAt`; получатель с `lastReadSeq >= seq` строку
   журнала не получает (read-before-journal: квитанция могла обогнать разбор
-  `message_sent`). Правка не уведомляет, если сообщение прочитано ПОСЛЕ неё
-  (`lastReadSeq >= seq && lastReadAt >= editedAt`). `DispatchHandler`
+  `message_sent`). `MessageReadHandler` фильтрует гашение по `thread_root_id`
+  (`threadRootId ? thread_root_id = X : thread_root_id IS NULL`), чтобы чтение
+  ленты не гасило непрочитанные ответы треда и наоборот. Правка уведомляет
+  только при `notifyReaders: true` и только прочитавших до правки (`lastReadSeq >= seq`,
+  если не прочитали повторно после `editedAt`). `DispatchHandler`
   перепроверяет `read_at`/`repeats_stopped_at` перед записью ws-доставки и
   постановкой повтора; сам WS-фан-аут уже ушёл из outbox — клиент гасит
   прочитанное по `messageSeq`, snapshot несёт `messageSeq`/`sourceUpdatedAt`.

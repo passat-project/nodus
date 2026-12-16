@@ -58,6 +58,9 @@ pub(crate) struct ActivePopup {
     /// Срочное (#867, ADR-0019 «urgent — до реакции»): не угасает по таймеру
     /// активности и не вытесняется обычными попапами — висит до реакции.
     pub(crate) urgent: bool,
+    /// Приоритет в стеке (#1624): порядок снизу вверх (`Urgent` → `High` → `Medium`)
+    /// и правило вытеснения. Синхронизирован с `urgent` (`priority == Urgent`).
+    pub(crate) priority: crate::bridge::PopupPriority,
     /// id попапа (messageId беседы / notificationId письма): дедуп повторов
     /// (#880) — повтор срочного с тем же id не создаёт второе окно.
     pub(crate) popup_id: String,
@@ -123,18 +126,121 @@ pub(crate) struct PopupStack {
     pub(crate) avoid_reposition_deferred: bool,
 }
 
+/// Потолок срочных попапов в очереди ожидания (#1624).
+pub(crate) const MAX_URGENT_PENDING: usize = 20;
+/// Потолок важных (`high`) попапов в очереди ожидания (ровно 1 доп. стек, #1624).
+pub(crate) const MAX_HIGH_PENDING: usize = 3;
+
 impl PopupStack {
     pub(crate) fn free_slot(&self) -> Option<u32> {
         (0..MAX_STACK).find(|k| !self.active.iter().any(|p| p.slot == *k))
     }
-    /// Старейший попап без hover/поля ответа — кандидат на вытеснение.
-    /// Срочные не вытесняются (#880): висят до реакции, обычные их не сдвигают.
-    pub(crate) fn eviction_victim(&self) -> Option<String> {
+
+    /// Старейший спокойный попап с приоритетом `<= incoming` и не `Urgent` (#1624):
+    /// сначала вытесняются `Medium`, затем `High`; младший приоритет никогда не
+    /// вытесняет старший, а `Urgent` не вытесняется никогда.
+    pub(crate) fn eviction_victim_for(
+        &self,
+        incoming: crate::bridge::PopupPriority,
+    ) -> Option<String> {
         self.active
             .iter()
-            .filter(|p| !p.hover && !p.replying && !p.urgent)
-            .min_by_key(|p| p.counter)
+            .filter(|p| {
+                !p.hover
+                    && !p.replying
+                    && !p.urgent
+                    && p.priority != crate::bridge::PopupPriority::Urgent
+                    && p.priority <= incoming
+            })
+            .min_by_key(|p| (p.priority, p.counter))
             .map(|p| p.label.clone())
+    }
+
+    /// Обёртка совместимости для тестов: вытеснение на уровне `High`.
+    #[cfg(test)]
+    pub(crate) fn eviction_victim(&self) -> Option<String> {
+        self.eviction_victim_for(crate::bridge::PopupPriority::High)
+    }
+
+    /// Ставит попап в короткую приоритетную очередь `pending` без Битрикс-лавины (#1624):
+    /// - `Urgent`: до `MAX_URGENT_PENDING` (срочные не теряем);
+    /// - `High`: до `MAX_HIGH_PENDING` (3), при переполнении вытесняет старейший `High`
+    ///   ради свежести;
+    /// - `Medium`: в очередь не попадает (`false` → `StackPlacement::Dropped`).
+    pub(crate) fn enqueue_pending(&mut self, payload: PopupPayload) -> bool {
+        match payload.effective_priority() {
+            crate::bridge::PopupPriority::Urgent => {
+                let urgent_count = self
+                    .pending
+                    .iter()
+                    .filter(|p| p.effective_priority() == crate::bridge::PopupPriority::Urgent)
+                    .count();
+                if urgent_count >= MAX_URGENT_PENDING {
+                    return false;
+                }
+                self.pending.push_back(payload);
+                true
+            }
+            crate::bridge::PopupPriority::High => {
+                let high_indices: Vec<usize> = self
+                    .pending
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.effective_priority() == crate::bridge::PopupPriority::High)
+                    .map(|(i, _)| i)
+                    .collect();
+                if high_indices.len() >= MAX_HIGH_PENDING {
+                    if let Some(&oldest_high) = high_indices.first() {
+                        self.pending.remove(oldest_high);
+                    }
+                }
+                self.pending.push_back(payload);
+                true
+            }
+            crate::bridge::PopupPriority::Medium => false,
+        }
+    }
+
+    /// Извлекает следующий попап из очереди с максимальным приоритетом (внутри
+    /// одного уровня — FIFO; `Urgent` всегда выходит раньше `High`, #1624).
+    pub(crate) fn pop_next_pending(&mut self) -> Option<PopupPayload> {
+        let mut best_idx: Option<(usize, crate::bridge::PopupPriority)> = None;
+        for (idx, item) in self.pending.iter().enumerate() {
+            let prio = item.effective_priority();
+            match best_idx {
+                None => best_idx = Some((idx, prio)),
+                Some((_, best_prio)) if prio > best_prio => best_idx = Some((idx, prio)),
+                _ => {}
+            }
+        }
+        best_idx.and_then(|(idx, _)| self.pending.remove(idx))
+    }
+
+    /// Синхронно удаляет из `active` и `pending` все попапы цели до `up_to_seq` (#1624)
+    /// и возвращает `(label, activated_from)` удалённых активных записей.
+    pub(crate) fn remove_for_target(
+        &mut self,
+        key: &str,
+        up_to_seq: Option<u64>,
+    ) -> Vec<(String, Option<isize>)> {
+        self.pending
+            .retain(|p| !dismissable_payload(p, key, up_to_seq));
+        let mut removed = Vec::new();
+        self.active.retain(|p| {
+            if dismissable_active(p, key, up_to_seq) {
+                removed.push((p.label.clone(), p.activated_from));
+                false
+            } else {
+                true
+            }
+        });
+        removed
+    }
+
+    /// Проверяет, осталась ли запись `label` в `active` (защита от гонки
+    /// `dismiss_for_target` во время асинхронной сборки WebView2, #1624).
+    pub(crate) fn is_still_active(&self, label: &str) -> bool {
+        self.active.iter().any(|p| p.label == label)
     }
     /// Дедуп повторов (#880): попап с этим id уже висит или в очереди —
     /// второе окно не создаём (повтор срочного лишь мигает таскбаром).
@@ -244,15 +350,23 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
         }
         crate::popup_stack::StackPlacement::UpdatedInPlace(update) => {
             log::info!(
-                "popups::show: схлопнут in-place в {} (reset_fade={})",
+                "popups::show: схлопнут in-place в {} (reset_fade={}, priority_changed={})",
                 update.label,
-                update.reset_fade
+                update.reset_fade,
+                update.priority_changed
             );
             push_in_place_update(app, &update);
+            if update.priority_changed {
+                crate::layout::reposition_all(app);
+            }
             return;
         }
         crate::popup_stack::StackPlacement::Queued => {
             log::info!("popups::show: стек занят активным пользователем — попап в очереди");
+            return;
+        }
+        crate::popup_stack::StackPlacement::Dropped => {
+            log::info!("popups::show: стек занят более приоритетными попапами — medium пропущен");
             return;
         }
         crate::popup_stack::StackPlacement::CreateNew {
@@ -282,6 +396,19 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
     // ребёнок попапа — возвращает гвард `focus.rs` (#709, второй слой).
     let position = crate::anchor::initial_position(app);
     let win = build_popup_window(app, &label, POPUP_H, position);
+    // Защита от гонки (#1624): пока асинхронно собирался WebView2, могло прийти
+    // `dismiss_for_target` (прочтение на другом устройстве) и удалить запись из `active`.
+    // Проверяем ДО `reposition_all` и `spawn_ready_fallback`, чтобы не оставлять призрак.
+    if !stack(app).is_still_active(&label) {
+        log::info!(
+            "popups::show: запись {} уже погашена за время сборки WebView2 — закрываем без показа",
+            label
+        );
+        if let Some(w) = win {
+            let _ = w.close();
+        }
+        return;
+    }
     crate::layout::reposition_all(app);
     match &win {
         Some(_) => log::info!(
@@ -599,7 +726,7 @@ pub fn on_popup_destroyed(app: &AppHandle, label: &str) {
         let mut s = stack(app);
         s.active.retain(|p| p.label != label);
         if s.active.len() < MAX_STACK as usize {
-            s.pending.pop_front()
+            s.pop_next_pending()
         } else {
             None
         }
@@ -630,21 +757,29 @@ pub fn on_popup_destroyed(app: &AppHandle, label: &str) {
 /// сообщений `seq <= upToSeq`; более новое непрочитанное остаётся. `None` —
 /// прежнее поведение (открыл источник — гаснет вся беседа).
 pub fn dismiss_for_target(app: &AppHandle, key: &str, up_to_seq: Option<u64>) {
-    let labels: Vec<String> = {
-        let mut s = stack(app);
-        s.pending
-            .retain(|p| !dismissable_payload(p, key, up_to_seq));
-        s.active
-            .iter()
-            .filter(|p| dismissable_active(p, key, up_to_seq))
-            .map(|p| p.label.clone())
-            .collect()
-    };
-    for label in labels {
-        if let Some(w) = app.get_webview_window(&label) {
+    // Синхронно удаляем из `active` и `pending` под мьютексом (#1624), чтобы
+    // `popups::show` в процессе сборки WebView2 не показал уже прочитанный попап.
+    let removed = stack(app).remove_for_target(key, up_to_seq);
+    if removed.is_empty() {
+        return;
+    }
+    // Если среди закрываемых был попап в режиме ответа, державший системный
+    // foreground — возвращаем фокус прежнему владельцу ДО `close()` (как в `popup_close_all`).
+    let foreground = foreground_hwnd();
+    for (label, previous) in &removed {
+        if let Some(w) = app.get_webview_window(label) {
+            if hwnd_of(&w) == Some(foreground) {
+                restore_focus(app, &w, *previous);
+                break;
+            }
+        }
+    }
+    for (label, _) in &removed {
+        if let Some(w) = app.get_webview_window(label) {
             let _ = w.close();
         }
     }
+    crate::layout::reposition_all(app);
 }
 
 /// Попап источника подпадает под гашение (#771): без watermark — все, с
@@ -942,6 +1077,7 @@ mod tests {
             preview: "текст".into(),
             preview_attachment: None,
             urgent: false,
+            priority: None,
             can_reply: true,
             message_seq: None,
             in_active_chat: None,
@@ -968,6 +1104,7 @@ mod tests {
                 counter: k as u64,
                 dismiss_key: format!("conv-{k}"),
                 urgent: false,
+                priority: crate::bridge::PopupPriority::High,
                 popup_id: format!("m-{k}"),
                 message_seq: None,
                 count: 1,

@@ -56,6 +56,12 @@ export const downloadProgressEventSchema = z.object({
 });
 export type DownloadProgressEvent = z.infer<typeof downloadProgressEventSchema>;
 
+/** Уровень приоритета всплывающего попапа в стеке оболочки (#1624):
+ *  определяет порядок снизу вверх (`urgent` → `high` → `medium`) и политику
+ *  вытеснения/очереди при заполнении 3 слотов. */
+export const popupPrioritySchema = z.enum(['urgent', 'high', 'medium']);
+export type PopupPriority = z.infer<typeof popupPrioritySchema>;
+
 /** Запрос оболочке показать попап уведомления (стек право-низ, ADR-0019 п.4).
  *  Цель попапа — ровно ОДНА: беседа, письмо (#618), задача или проект (#1416);
  *  клик открывает источник в портале. */
@@ -86,6 +92,9 @@ export const popupPayloadSchema = z
     messageSeq: z.number().int().min(0).optional(),
     /** Важное (ADR-0016): попап висит до реакции, мигание критичное. */
     urgent: z.boolean(),
+    /** Приоритет карточки в стеке (#1624); optional для совместимости со старой
+     *  оболочкой (≤ 1.0.36 игнорирует неизвестное поле, новая выводит по `urgent`). */
+    priority: popupPrioritySchema.optional(),
     /** Разрешён ли быстрый ответ из попапа (только личные/групповые беседы). */
     canReply: z.boolean(),
     /** Пользователь активно находится в этой же беседе (открутил ленту вверх):

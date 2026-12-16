@@ -1,17 +1,29 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
 import { isWorkersDisabled } from '../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../core/redis/redis-connection.js';
+import {
+  CHAT_MEMBERSHIP_READER,
+  type ChatMembershipReader,
+} from '../chat/membership-reader.port.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { WEB_PUSH_QUEUE, WEB_PUSH_QUEUE_PREFIX, type WebPushJobData } from './web-push.queue.js';
 import { WebPushService } from './web-push.service.js';
 
 /**
- * In-process BullMQ-воркер доставки Web Push (#1283, ADR-0064):
- * - читает актуальную строку уведомления из БД (пропускает уже прочитанные/удалённые);
+ * In-process BullMQ-воркер доставки Web Push (#1283, #1624, ADR-0064):
+ * - читает актуальную строку уведомления из БД (пропускает прочитанные/удалённые/`low`/`chat.message_edited`);
+ * - для чатовых уведомлений перепроверяет `memberState` (`snoozed`, `muted`, `lastReadSeq`/`lastReadAt`),
+ *   закрывая гонку outbox `chat.message_read` после grace period;
  * - запускается только при активном `WEB_PUSH_ENABLED=true` и включённых воркерах (I11).
  */
 @Injectable()
@@ -23,6 +35,9 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
     private readonly repo: NotificationsRepository,
     private readonly webPush: WebPushService,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(CHAT_MEMBERSHIP_READER)
+    private readonly chatMembership?: ChatMembershipReader,
   ) {
     this.logger.setContext(WebPushWorker.name);
   }
@@ -55,7 +70,45 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
   /** Обрабатывает одну задачу доставки; публичный для unit-тестов без Redis. */
   async process(notificationId: string, attempt: number): Promise<'skipped' | 'processed'> {
     const row = await this.repo.findRaw(notificationId);
-    if (!row || row.read_at) return 'skipped';
+    if (!row || row.read_at || row.priority === 'low' || row.kind === 'chat.message_edited') {
+      return 'skipped';
+    }
+    // Точечная перепроверка состояния участника беседы после grace period (#1624):
+    // сравниваем `source_seq`/`created_at` строго с курсором СВОЕЙ области
+    // (`thread_reads` при `thread_root_id != null`, иначе `last_feed_read_seq/at`).
+    if (row.conversation_id && typeof this.chatMembership?.memberState === 'function') {
+      const member = await this.chatMembership.memberState(
+        row.conversation_id,
+        row.user_id,
+        row.thread_root_id,
+      );
+      if (!member) return 'skipped';
+      if ((member.snoozed || member.muted) && row.priority !== 'urgent') {
+        return 'skipped';
+      }
+      const areaReadSeq =
+        row.thread_root_id !== null
+          ? (member.lastReadSeq ?? 0)
+          : (member.lastFeedReadSeq ?? member.lastReadSeq ?? 0);
+      const areaReadAt =
+        row.thread_root_id !== null
+          ? (member.lastReadAt ?? null)
+          : member.lastFeedReadAt !== undefined
+            ? member.lastFeedReadAt
+            : (member.lastReadAt ?? null);
+      if (row.source_seq != null && areaReadSeq >= Number(row.source_seq)) {
+        // Новое @упоминание, добавленное правкой в уже прочитанное ранее сообщение,
+        // считается прочитанным только если курсор области обновился после `created_at` (#1624).
+        if (row.kind === 'chat.mention') {
+          const readAtMs = areaReadAt ? Date.parse(areaReadAt) : Number.NaN;
+          if (!Number.isNaN(readAtMs) && readAtMs >= row.created_at.getTime()) {
+            return 'skipped';
+          }
+        } else {
+          return 'skipped';
+        }
+      }
+    }
     await this.webPush.sendForNotification(row, attempt);
     return 'processed';
   }

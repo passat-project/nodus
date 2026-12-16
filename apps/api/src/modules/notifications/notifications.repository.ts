@@ -219,20 +219,26 @@ export class NotificationsRepository {
     return existing ? { row: existing, changed: false } : null;
   }
 
-  /** Гашение по источнику (вход в чат) до watermark — ВСЕ ярусы, включая
-   *  важное (прочитал = повторы этому получателю остановлены, #177
-   *  ревизия 05.10). */
+  /** Гашение по источнику (вход в чат) до watermark в своей области (`threadRootId`,
+   *  #1624): `null` — только лента, `string` — только тред, `undefined` — без фильтра. */
   async markReadBySource(
     userId: string,
     sourceId: string,
     upToSeq: number,
     tx?: TransactionClient,
+    threadRootId?: string | null,
   ): Promise<number> {
     const client = tx ?? this.prisma;
+    const threadFilter =
+      threadRootId === undefined
+        ? Prisma.empty
+        : threadRootId === null
+          ? Prisma.sql`AND thread_root_id IS NULL`
+          : Prisma.sql`AND thread_root_id = ${threadRootId}::uuid`;
     return client.$executeRaw(Prisma.sql`
       UPDATE notifications SET read_at = now()
       WHERE user_id = ${userId}::uuid AND source_id = ${sourceId}::uuid
-        AND source_seq <= ${BigInt(upToSeq)}::bigint AND read_at IS NULL
+        AND source_seq <= ${BigInt(upToSeq)}::bigint ${threadFilter} AND read_at IS NULL
     `);
   }
 
@@ -310,15 +316,26 @@ export class NotificationsRepository {
    *  markReadBySource). Ответ автора и стоп по реакции идут без границы. */
   async stopRepeats(
     userId: string,
-    where: { messageId?: string; conversationId?: string; upToSeq?: number },
+    where: {
+      messageId?: string;
+      conversationId?: string;
+      upToSeq?: number;
+      threadRootId?: string | null;
+    },
     tx?: TransactionClient,
   ): Promise<number> {
     const client = tx ?? this.prisma;
+    const threadFilter =
+      where.threadRootId === undefined
+        ? Prisma.empty
+        : where.threadRootId === null
+          ? Prisma.sql`AND thread_root_id IS NULL`
+          : Prisma.sql`AND thread_root_id = ${where.threadRootId}::uuid`;
     const scope =
       where.messageId !== undefined
         ? Prisma.sql`message_id = ${where.messageId}::uuid`
         : where.upToSeq !== undefined
-          ? Prisma.sql`source_id = ${where.conversationId}::uuid AND source_seq <= ${BigInt(where.upToSeq)}::bigint`
+          ? Prisma.sql`source_id = ${where.conversationId}::uuid AND source_seq <= ${BigInt(where.upToSeq)}::bigint ${threadFilter}`
           : Prisma.sql`source_id = ${where.conversationId}::uuid`;
     return client.$executeRaw(Prisma.sql`
       UPDATE notifications SET repeats_stopped_at = now()

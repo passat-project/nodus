@@ -54,7 +54,7 @@ describe('KIND_PRIORITY', () => {
     expect(KIND_PRIORITY['chat.thread_reply']).toBe('high');
     expect(KIND_PRIORITY['chat.group_message']).toBe('medium');
     expect(KIND_PRIORITY['chat.channel_post']).toBe('medium');
-    expect(KIND_PRIORITY['chat.message_edited']).toBe('low');
+    expect(KIND_PRIORITY['chat.message_edited']).toBe('medium');
     expect(KIND_PRIORITY['action.assignment']).toBe('medium');
   });
 

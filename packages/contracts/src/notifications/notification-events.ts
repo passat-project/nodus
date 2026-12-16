@@ -138,8 +138,12 @@ export type NotificationDispatchBatchPayload = z.infer<
 /** Гашение уведомлений пользователя (свои устройства: вкладки синхронны, D2). */
 export const notificationReadPayloadSchema = z.object({
   userId: z.uuid(),
-  /** Гашение по источнику (вход в чат) — id беседы; по id — прочтение. */
+  /** Гашение по источнику (вход в чат/сущность) — id источника; по id — точечное прочтение. */
   sourceId: z.uuid().nullable(),
+  /** Тип источника при гашении по сущности (#1624): позволяет клиенту отличать
+   *  частичное чтение беседы (`conversation`, где гашение попапов идёт по `upToSeq`)
+   *  от полного гашения карточки письма/задачи/проекта. */
+  sourceType: notificationSourceSchema.optional(),
   notificationIds: z.array(z.uuid()).nullable(),
   readAt: z.iso.datetime(),
 });

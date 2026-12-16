@@ -260,6 +260,7 @@ function rowToMessageRow(row: ConversationListRow): Parameters<MessageDtoMapper[
     fwdAuthorId: row.lm_fwd_author_id,
     fwdThreadRootId: row.lm_fwd_thread_root_id,
     editedAt: row.lm_edited_at,
+    editNotifiedAt: row.lm_edit_notified_at ?? null,
     deletedAt: row.lm_deleted_at,
     obliterated: false,
     createdAt: row.lm_created_at!,

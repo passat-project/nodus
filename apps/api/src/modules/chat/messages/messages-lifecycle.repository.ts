@@ -13,7 +13,10 @@ import { MESSAGE_COLS, type MessageRow } from './message-row.js';
  */
 @Injectable()
 export class MessagesLifecycleRepository {
-  /** Правка текста (только автор, не надгробие — гарантирует сервис). */
+  /** Правка текста (только автор, не надгробие — гарантирует сервис).
+   *  При `notifyReaders === true` (#1624) дополнительно фиксирует `edit_notified_at`
+   *  и `conversations.last_edit_notified_at`; при тихой правке старый `edit_notified_at`
+   *  сохраняется (повторная тихая правка не сбрасывает прошлое уведомление). */
   async updateEditText(
     conversationId: string,
     messageId: string,
@@ -25,26 +28,40 @@ export class MessagesLifecycleRepository {
     tx: TransactionClient,
     /** Новый формат текста (#720, ADR-0063); undefined — оставить прежний. */
     textFormat?: string,
+    /** Осознанная правка с колокольчиком «Уведомить прочитавших» (#1624). */
+    notifyReaders?: boolean,
   ): Promise<MessageRow> {
+    const notify = notifyReaders === true;
     const rows = await tx.$queryRaw<MessageRow[]>(Prisma.sql`
       UPDATE messages
       SET text = ${text},
           text_format = COALESCE(${textFormat ?? null}::text, text_format),
           mentioned_user_ids = ${JSON.stringify(mentionedUserIds)}::jsonb,
           ever_mentioned_user_ids = ${JSON.stringify(everMentionedUserIds)}::jsonb,
-          edited_at = now(), updated_at = now()
+          edited_at = now(),
+          edit_notified_at = CASE WHEN ${notify} THEN now() ELSE edit_notified_at END,
+          updated_at = now()
       WHERE id = ${messageId}::uuid AND conversation_id = ${conversationId}::uuid
         AND author_id = ${authorId}::uuid AND deleted_at IS NULL
       RETURNING ${MESSAGE_COLS}
     `);
     if (!rows[0]) throw new Error(`updateEditText: message ${messageId} not updatable`);
-    // Фиксируем момент последней правки в шапке беседы (#1431), чтобы
-    // `UNREAD_BUCKETS_LATERAL` отсекал полностью прочитанные беседы без скана `messages`.
-    await tx.$executeRaw(Prisma.sql`
-      UPDATE conversations
-      SET last_edited_at = GREATEST(COALESCE(last_edited_at, '-infinity'::timestamptz), ${rows[0].editedAt})
-      WHERE id = ${conversationId}::uuid
-    `);
+    // Фиксируем момент последней правки (и осознанной правки — #1624) в шапке
+    // беседы, чтобы `UNREAD_BUCKETS_LATERAL` отсекал полностью прочитанные беседы.
+    if (notify && rows[0].editNotifiedAt) {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE conversations
+        SET last_edited_at = GREATEST(COALESCE(last_edited_at, '-infinity'::timestamptz), ${rows[0].editedAt}),
+            last_edit_notified_at = GREATEST(COALESCE(last_edit_notified_at, '-infinity'::timestamptz), ${rows[0].editNotifiedAt})
+        WHERE id = ${conversationId}::uuid
+      `);
+    } else {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE conversations
+        SET last_edited_at = GREATEST(COALESCE(last_edited_at, '-infinity'::timestamptz), ${rows[0].editedAt})
+        WHERE id = ${conversationId}::uuid
+      `);
+    }
     return rows[0];
   }
 

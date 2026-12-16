@@ -129,10 +129,12 @@ export function patchConversationReadAtBatch(
       return conversation;
     }
     let earliest: string | null = null;
+    const lastEditNotifiedAt = last.editNotifiedAt ?? null;
     for (const p of payloads) {
       if ((p.threadRootId ?? null) !== null) continue;
       if (last.seq > p.upToSeq) continue;
-      if (last.editedAt !== null && p.readAt < last.editedAt) continue;
+      // Тихая правка не отбрасывает квитанцию прочтения последнего сообщения (#1624).
+      if (lastEditNotifiedAt !== null && p.readAt < lastEditNotifiedAt) continue;
       if (earliest === null || p.readAt < earliest) earliest = p.readAt;
     }
     return earliest === null
@@ -191,11 +193,24 @@ export function patchConversationLastMessage(
     const last = conversation.lastMessage;
     if (last !== null && last.seq > message.seq) return conversation;
     if (last !== null && last.seq === message.seq) {
-      // Не откатываем readAt, если локально уже известно о прочтении (и сообщение не редактировалось).
+      // Не откатываем readAt, если локально уже известно о прочтении и не было
+      // осознанной правки с колокольчиком (`editNotifiedAt`, #1624).
+      const lastNotified = last.editNotifiedAt ?? null;
+      const nextNotified = message.editNotifiedAt ?? null;
       const keepReadAt =
-        last.readAt !== null && message.readAt === null && last.editedAt === message.editedAt;
-      if (keepReadAt) return conversation;
-      if (last.readAt === message.readAt && last.editedAt === message.editedAt) return conversation;
+        last.readAt !== null && message.readAt === null && lastNotified === nextNotified;
+      if (keepReadAt) {
+        // При тихой правке обновляем текст/editedAt, сохраняя локальный readAt.
+        if (last.editedAt === message.editedAt && last.text === message.text) return conversation;
+        return { ...conversation, lastMessage: { ...message, readAt: last.readAt } };
+      }
+      if (
+        last.readAt === message.readAt &&
+        last.editedAt === message.editedAt &&
+        lastNotified === nextNotified
+      ) {
+        return conversation;
+      }
       return { ...conversation, lastMessage: message };
     }
     // Системные логи (`kind='system'`) не поднимают чат вверх списка — `lastActivityAt`
@@ -268,7 +283,7 @@ export function mergeStaleConversationPage(
       cachedLast.readAt !== null &&
       incomingLast.readAt === null &&
       incomingLast.deletedAt === null &&
-      cachedLast.editedAt === incomingLast.editedAt &&
+      (cachedLast.editNotifiedAt ?? null) === (incomingLast.editNotifiedAt ?? null) &&
       // Если число участников уменьшилось (исключили единственного прочитавшего),
       // доверяем серверному null и не замораживаем устаревшую двойную галку (#1516).
       row.membersCount >= cached.membersCount

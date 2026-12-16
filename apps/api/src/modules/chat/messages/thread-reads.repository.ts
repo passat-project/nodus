@@ -50,8 +50,14 @@ export class ThreadReadsRepository {
              AND msg.author_id <> ${userId}::uuid
              AND msg.deleted_at IS NULL
              AND NOT msg.obliterated
-             AND msg.edited_at IS NOT NULL
-             AND msg.edited_at > thread_reads.last_read_at
+             AND (
+               (msg.edit_notified_at IS NOT NULL AND msg.edit_notified_at > thread_reads.last_read_at)
+               OR (msg.edited_at IS NOT NULL
+                   AND msg.edited_at > thread_reads.last_read_at
+                   AND msg.mentioned_user_ids IS NOT NULL
+                   AND (msg.mentioned_user_ids @> to_jsonb(${userId}::text)
+                        OR msg.mentioned_user_ids @> to_jsonb('all'::text)))
+             )
          )
       RETURNING thread_reads.last_read_seq, thread_reads.last_read_at
     `);

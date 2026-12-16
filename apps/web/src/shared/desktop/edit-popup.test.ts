@@ -12,11 +12,13 @@ const h = vi.hoisted(() => ({
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
 vi.mock('./desktop-bridge.js', () => ({
   desktopShowPopup: (payload: unknown) => h.show(payload),
+  desktopDismissPopups: vi.fn(),
   desktopFlashTaskbar: vi.fn(),
   isDesktopShell: () => true,
 }));
 
 import { chatKeys } from '../chat/chat-keys.js';
+import { resetOwnReadWatermarkForTests, syncOwnRead } from '../socket/read-sync.js';
 import { showEditPopup } from './edit-popup.js';
 import { resetPopupTargets, takePopupTarget } from './popup-targets.js';
 
@@ -53,8 +55,50 @@ afterEach(() => {
   resetPopupTargets();
 });
 
-describe('попап о правке (#1079)', () => {
-  it('аватар и имя автора из самого сообщения, текст — «Изменено: …»', async () => {
+describe('попап о правке (#1079, #1624)', () => {
+  it('аватар и имя автора из кэша сообщений БЕЗ сетевого lookup, текст — «Изменено: …»', async () => {
+    const client = new QueryClient();
+    client.setQueryData(chatKeys.messages(CONV), {
+      pages: [
+        {
+          items: [
+            {
+              id: MSG,
+              author: {
+                id: 'a',
+                displayName: 'Петров Иван Сергеевич',
+                avatarUrl: '/api/v1/files/f/content?exp=1&sig=s',
+              },
+            },
+          ],
+          nextCursor: null,
+        },
+      ],
+      pageParams: [undefined],
+    });
+
+    await showEditPopup(client, snap(), CONV, { inActiveChat: true });
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(payload()).toMatchObject({
+      id: `edit:${MSG}`,
+      title: 'Петров Иван',
+      avatarUrl: `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
+      preview: ui.desktop.popupEdited('новый текст'),
+      urgent: false,
+      inActiveChat: true,
+    });
+  });
+
+  it('если actorName есть в снимке, а кэш пуст — показывает попап без HTTP lookup-шторма', async () => {
+    await showEditPopup(qc, snap(), CONV);
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(payload().title).toBe('Петров Иван');
+    expect(payload().avatarUrl).toBeUndefined();
+  });
+
+  it('редкий fallback lookup при отсутствии actorName и кэша подгружает автора и аватар', async () => {
     h.api.mockResolvedValue({
       items: [
         {
@@ -68,25 +112,13 @@ describe('попап о правке (#1079)', () => {
       ],
     });
 
-    await showEditPopup(qc, snap(), CONV);
+    await showEditPopup(qc, snap({ actorName: null }), CONV);
 
     expect(h.api).toHaveBeenCalledWith(`/chat/conversations/${CONV}/messages/lookup?ids=${MSG}`);
-    expect(payload()).toMatchObject({
-      id: `edit:${MSG}`,
-      title: 'Петров Иван',
-      avatarUrl: `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
-      preview: ui.desktop.popupEdited('новый текст'),
-      urgent: false,
-    });
-  });
-
-  it('lookup не ответил — попап приходит с именем из снимка, без аватара', async () => {
-    h.api.mockRejectedValue(new Error('offline'));
-
-    await showEditPopup(qc, snap(), CONV);
-
     expect(payload().title).toBe('Петров Иван');
-    expect(payload().avatarUrl).toBeUndefined();
+    expect(payload().avatarUrl).toBe(
+      `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
+    );
   });
 
   it('без имени и сообщения — прежний заголовок вида события, без запроса', async () => {
@@ -122,5 +154,19 @@ describe('попап о правке (#1079)', () => {
       seq: null,
     });
     expect(payload().threadRootId).toBe(ROOT);
+    expect(payload().priority).toBe('medium');
+  });
+
+  it('ownReadWatermark гасит попап правки, если сообщение прочитано после правки (#1624)', async () => {
+    resetOwnReadWatermarkForTests();
+    const editedAt = '2026-12-16T12:00:00.000Z';
+    syncOwnRead(CONV, 10, Date.parse('2026-12-16T12:01:00.000Z'));
+
+    await showEditPopup(qc, snap({ messageSeq: 5, sourceUpdatedAt: editedAt }), CONV);
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(h.show).not.toHaveBeenCalled();
+    expect(takePopupTarget(`edit:${MSG}`)).toBeUndefined();
+    resetOwnReadWatermarkForTests();
   });
 });

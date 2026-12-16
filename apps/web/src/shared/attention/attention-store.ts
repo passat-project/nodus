@@ -1,5 +1,7 @@
+import { isTouchOrMobile } from '../lib/use-mobile.js';
+
 /**
- * Единый источник «внимание пользователя» (#770, #1516, ADR-0038): один ответ
+ * Единый источник «внимание пользователя» (#770, #1516, #1624, ADR-0038): один ответ
  * на вопрос «человек действительно смотрит и взаимодействует?» для квитанций
  * прочтения, автоскролла, попапов и статуса присутствия.
  *
@@ -328,13 +330,20 @@ function noteInput(event?: Event): void {
 }
 
 function onVisibilityChange(): void {
-  commit({ visible: document.visibilityState !== 'hidden' });
+  const visible = document.visibilityState !== 'hidden';
+  // На мобильных touch-устройствах/PWA возврат из фона или открытие по тапу
+  // на Web Push само является осознанным действием (#1624): на ПК (в т.ч. в
+  // Tauri, где `isTouchOrMobile()` всегда false) строгие правила #1516 сохраняются.
+  const mobileWake = visible && isTouchOrMobile();
+  commit(mobileWake ? { visible: true, focused: true } : { visible }, mobileWake);
 }
 
 function onFocus(): void {
-  // Пассивное получение фокуса (например, закрытие чужого окна поверх Nodus
+  // На десктопе пассивное получение фокуса (закрытие чужого окна поверх Nodus
   // или клик по крестику неактивного окна) не считается активностью чтения (#1516).
-  commit({ focused: true }, false);
+  // На мобильном PWA фокус после тапа по пушу засчитывается как активность (#1624).
+  const mobileWake = isTouchOrMobile() && document.visibilityState !== 'hidden';
+  commit({ focused: true }, mobileWake);
 }
 
 function onBlur(): void {
@@ -355,13 +364,12 @@ export function startAttentionTracking(options?: { syncFromDom?: boolean }): () 
   // между импортом бандла и монтированием AppShell (или при перелогине, #1516).
   const shouldSync = options?.syncFromDom ?? !testResetActive;
   if (shouldSync) {
-    commit(
-      {
-        visible: document.visibilityState !== 'hidden',
-        focused: document.hasFocus(),
-      },
-      false,
-    );
+    const visible = document.visibilityState !== 'hidden';
+    const focused = document.hasFocus();
+    // На мобильном холодный старт PWA по тапу на пуш сразу открывает видимый
+    // экран чата без дополнительного касания внутри страницы (#1624).
+    const mobileWake = visible && focused && isTouchOrMobile();
+    commit({ visible, focused }, mobileWake);
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('focus', onFocus);

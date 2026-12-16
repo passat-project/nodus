@@ -289,34 +289,27 @@ describe('applyReadEvent — галки в списке бесед (#799)', () =
 
   it('mergeStaleConversationPage защищает от устаревшего рефетча, но пропускает сброс после edit (#1403)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const cachedMsg = msg({ author: ME_REF, seq: 5, readAt: READ_AT });
-    seedList(client, cachedMsg);
+    seedList(client, msg({ author: ME_REF, seq: 5, readAt: READ_AT }));
+    const merge = (m: ReturnType<typeof msg>) =>
+      mergeStaleConversationPage(client, chatKeys.conversations(), {
+        items: [conversation(m)],
+        nextCursor: null,
+      }).items[0]?.lastMessage;
 
     // Устаревший ответ сервера со старым seq=4 не откатывает lastMessage.
-    const staleOldSeq = mergeStaleConversationPage(client, chatKeys.conversations(), {
-      items: [conversation(msg({ author: ME_REF, seq: 4, readAt: null }))],
-      nextCursor: null,
-    });
-    expect(staleOldSeq.items[0]?.lastMessage?.seq).toBe(5);
-    expect(staleOldSeq.items[0]?.lastMessage?.readAt).toBe(READ_AT);
+    const staleOldSeq = merge(msg({ author: ME_REF, seq: 4, readAt: null }));
+    expect(staleOldSeq?.seq).toBe(5);
+    expect(staleOldSeq?.readAt).toBe(READ_AT);
 
     // Устаревший ответ с seq=5, но readAt=null (снят до квитанции) сохраняет readAt.
-    const staleNullRead = mergeStaleConversationPage(client, chatKeys.conversations(), {
-      items: [conversation(msg({ author: ME_REF, seq: 5, readAt: null }))],
-      nextCursor: null,
-    });
-    expect(staleNullRead.items[0]?.lastMessage?.readAt).toBe(READ_AT);
+    expect(merge(msg({ author: ME_REF, seq: 5, readAt: null }))?.readAt).toBe(READ_AT);
 
-    // Если сообщение было отредактировано (editedAt изменился), серверный сброс readAt принимается.
-    const edited = mergeStaleConversationPage(client, chatKeys.conversations(), {
-      items: [
-        conversation(
-          msg({ author: ME_REF, seq: 5, readAt: null, editedAt: '2026-11-12T10:10:00Z' }),
-        ),
-      ],
-      nextCursor: null,
-    });
-    expect(edited.items[0]?.lastMessage?.readAt).toBeNull();
+    // Осознанная правка (editNotifiedAt изменился) — серверный сброс readAt принимается (#1624).
+    const editAt = '2026-11-12T10:10:00Z';
+    expect(
+      merge(msg({ author: ME_REF, seq: 5, readAt: null, editedAt: editAt, editNotifiedAt: editAt }))
+        ?.readAt,
+    ).toBeNull();
   });
 
   it('patchConversationLastMessage инкрементирует unreadCount и бакеты для чужих сообщений (#1431)', () => {

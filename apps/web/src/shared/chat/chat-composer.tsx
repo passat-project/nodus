@@ -25,6 +25,7 @@ import { useComposerInputActions, useGrown } from './composer-input-utils.js';
 import { useSelectionPhase } from './selection-phase.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
 import { useResolvedComposerProjectId } from './entity-mentions-api.js';
+import { ComposerEditNotifyButton } from './composer-edit-notify.js';
 import { ComposerUrgentButton } from './composer-urgent.js';
 import { useComposerSendError } from './composer-errors.js';
 import { ComposerBanner } from './composer-banner.js';
@@ -201,11 +202,11 @@ export function ChatComposer({
   // Реестр чипов черновика (#228): в поле ВИДИМЫЙ текст, каретка нативная.
   const draftMentions = draft.mentions ?? [];
 
-  // Карта scope→беседа для окна вложений (#239): автокомплит подписи окна
-  // показывает состав участников, scope треда id беседы не несёт.
+  // Карта scope→беседа и признака не-Заметок для окна вложений (#239, #1624):
+  // автокомплит подписи и колокольчик правки окна читают её синхронно.
   useEffect(() => {
-    registerScopeConversation(focusId, conversationId);
-  }, [focusId, conversationId]);
+    registerScopeConversation(focusId, conversationId, urgentEnabled);
+  }, [focusId, conversationId, urgentEnabled]);
 
   // Морфология островка (селект) — хук selection-phase.ts (I5, #177).
   const { selPhase, toolbarSel } = useSelectionPhase(sel);
@@ -591,15 +592,24 @@ export function ChatComposer({
                     align={align}
                   />
                 ) : null}
-                {/* Молния «Важное» (#177, ревизия 05.10 — тоггл с бейджем
-                  зарядов): слева от смайликов; в правке, пересылке, селекте
-                  и без права поста — выключена; в Заметках — скрыта. */}
+                {/* Молния «Важное» (#177) в обычном режиме или колокольчик
+                  «Уведомить прочитавших» (#1624) в режиме правки — в одном
+                  слоте без скачка ширины; в Заметках (urgentEnabled=false)
+                  обе кнопки скрыты. */}
                 {urgentEnabled && disabledPlaceholder === null ? (
-                  <ComposerUrgentButton
-                    draftKey={focusId}
-                    align={align}
-                    disabled={draft.edit !== null || pending !== null || selPhase !== 'normal'}
-                  />
+                  draft.edit !== null ? (
+                    <ComposerEditNotifyButton
+                      draftKey={focusId}
+                      align={align}
+                      disabled={pending !== null || selPhase !== 'normal'}
+                    />
+                  ) : (
+                    <ComposerUrgentButton
+                      draftKey={focusId}
+                      align={align}
+                      disabled={pending !== null || selPhase !== 'normal'}
+                    />
+                  )
                 ) : null}
                 {/* Медиа-пикер (#130 → #143) или кнопка голоса (#1172). */}
                 <ComposerMediaSlot

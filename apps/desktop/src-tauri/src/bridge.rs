@@ -145,6 +145,16 @@ pub fn is_valid_conversation(s: &str) -> bool {
         })
 }
 
+/// Приоритет попапа в стеке оболочки (#1624): определяет порядок снизу вверх
+/// (`Urgent` → `High` → `Medium`) и политику вытеснения/очереди.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PopupPriority {
+    Medium = 1,
+    High = 2,
+    Urgent = 3,
+}
+
 /// Зеркало contracts `popupPayloadSchema` (desktop-bridge.schema.ts).
 /// Цель попапа — ровно одна: беседа, письмо (#618), задача или проект (#1416).
 #[derive(Clone, Deserialize, Serialize)]
@@ -166,6 +176,9 @@ pub struct PopupPayload {
     /// Превью — метка вложения («Фотография»): попап красит акцентом.
     pub preview_attachment: Option<bool>,
     pub urgent: bool,
+    /// Приоритет в стеке (#1624); `None` для старых клиентов — выводится из `urgent`.
+    #[serde(default)]
+    pub priority: Option<PopupPriority>,
     pub can_reply: bool,
     /// seq сообщения-причины (#771): гашение попапов при прочтении беседы на
     /// другом устройстве — только `seq <= upToSeq`, более новые остаются.
@@ -178,6 +191,16 @@ pub struct PopupPayload {
 }
 
 impl PopupPayload {
+    /// Эффективный приоритет карточки с обратной совместимостью (#1624):
+    /// `urgent: true` всегда даёт `Urgent`; при `priority: None` — `High`.
+    pub fn effective_priority(&self) -> PopupPriority {
+        if self.urgent {
+            PopupPriority::Urgent
+        } else {
+            self.priority.unwrap_or(PopupPriority::High)
+        }
+    }
+
     /// Ключ гашения попапов источника: портал зовёт dismiss по открытии
     /// беседы/письма/задачи/проекта — одна строка на цель.
     pub fn dismiss_key(&self) -> &str {
@@ -730,6 +753,7 @@ mod tests {
             preview_attachment: None,
             message_seq: None,
             urgent: false,
+            priority: None,
             can_reply: true,
             in_active_chat: None,
         }

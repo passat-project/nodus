@@ -14,10 +14,22 @@ import { PRESENCE_ROOM } from './rooms.ts';
 export const PRESENCE_AWAY_AFTER_MS = 5 * 60_000;
 /** Период фоновой проверки протухших сокетов (dead-man switch, #772). */
 export const PRESENCE_SWEEP_INTERVAL_MS = 30_000;
+/** TTL эфемерного ключа `online` в Redis (`2.5×` клиентского heartbeat 60 с, #1624). */
+export const PRESENCE_ONLINE_TTL_SEC = 150;
+/** Минимальный интервал перезаписи ключа `online` в Redis на одного пользователя (#1624). */
+export const PRESENCE_ONLINE_WRITE_THROTTLE_MS = 30_000;
+/** Префикс Redis-ключа активного присутствия (читается `WebPushQueue` в `api`, #1624). */
+export const PRESENCE_ONLINE_KEY_PREFIX = 'nodus:presence:online:';
 /** Окно антифлуда входящих событий `presence.activity` на одного пользователя. */
 const ACTIVITY_RATE_WINDOW_MS = 10_000;
 /** Максимум событий `presence.activity` на пользователя (суммарно по всем сокетам) за окно. */
 const ACTIVITY_RATE_MAX = 20;
+
+/** Best-effort зеркало активного присутствия `online` в Redis для отсрочки Web Push (#1624). */
+export interface PresenceOnlineStore {
+  markOnline(userId: string, ttlSec: number): void;
+  clearOnline(userId: string): void;
+}
 
 /** Состояние активности одного подключённого сокета. */
 interface SocketPresence {
@@ -41,6 +53,8 @@ export interface PresenceTrackerOptions {
   sweepIntervalMs?: number;
   /** Источник текущего времени в миллисекундах (по умолчанию `Date.now`). */
   now?: () => number;
+  /** Опциональное зеркало `online`-статуса в Redis (#1624). */
+  onlineStore?: PresenceOnlineStore;
 }
 
 /**
@@ -62,10 +76,13 @@ export class PresenceTracker {
   private readonly activityRates = new Map<string, ActivityRateWindow>();
   /** Последний зафиксированный/разосланный статус (`offline` = отсутствие ключа). */
   private readonly lastStatus = new Map<string, 'online' | 'away'>();
+  /** Момент последней записи `nodus:presence:online:<uid>` в Redis для троттлинга (#1624). */
+  private readonly lastOnlineWriteMs = new Map<string, number>();
   private readonly store: MembershipStore;
   private readonly io: Server;
   private readonly awayAfterMs: number;
   private readonly now: () => number;
+  private readonly onlineStore?: PresenceOnlineStore;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(store: MembershipStore, io: Server, options: PresenceTrackerOptions = {}) {
@@ -73,6 +90,7 @@ export class PresenceTracker {
     this.io = io;
     this.awayAfterMs = options.awayAfterMs ?? PRESENCE_AWAY_AFTER_MS;
     this.now = options.now ?? (() => Date.now());
+    this.onlineStore = options.onlineStore;
     const sweepIntervalMs = options.sweepIntervalMs ?? PRESENCE_SWEEP_INTERVAL_MS;
     if (sweepIntervalMs > 0) {
       this.sweepTimer = setInterval(() => {
@@ -125,6 +143,9 @@ export class PresenceTracker {
     if (next !== prev && next !== 'offline') {
       this.lastStatus.set(userId, next);
     }
+    if (next === 'online') {
+      this.touchOnlineStore(userId, now);
+    }
     socket.emit(REALTIME_EVENTS.PRESENCE_SNAPSHOT, { entries: await this.snapshot(now) });
     if (!this.hasSocket(userId, socket.id)) {
       return;
@@ -161,6 +182,10 @@ export class PresenceTracker {
     }
     info.lastActiveAt = parsed.data.active ? now : 0;
     this.syncStatus(userId, now);
+    // Продлеваем TTL в Redis даже если статус уже был `online` (heartbeat раз в 60 с, троттлинг 30 с, #1624).
+    if (parsed.data.active && this.statusFor(userId, now) === 'online') {
+      this.touchOnlineStore(userId, now);
+    }
     return true;
   }
 
@@ -232,7 +257,29 @@ export class PresenceTracker {
     } else {
       this.lastStatus.set(userId, next);
     }
+    if (next === 'online') {
+      this.touchOnlineStore(userId, now);
+    } else if (prev === 'online') {
+      this.clearOnlineStore(userId);
+    }
     void this.broadcastStatus(userId, next);
+  }
+
+  /** Обновляет ключ `online` в Redis не чаще раза в 30 с на пользователя (#1624). */
+  private touchOnlineStore(userId: string, now: number): void {
+    if (!this.onlineStore) return;
+    const prevWrite = this.lastOnlineWriteMs.get(userId);
+    if (prevWrite !== undefined && now - prevWrite < PRESENCE_ONLINE_WRITE_THROTTLE_MS) {
+      return;
+    }
+    this.lastOnlineWriteMs.set(userId, now);
+    this.onlineStore.markOnline(userId, PRESENCE_ONLINE_TTL_SEC);
+  }
+
+  /** Мгновенно удаляет ключ `online` и сбрасывает окно троттлинга (быстрый реконнект восстановит ключ, #1624). */
+  private clearOnlineStore(userId: string): void {
+    this.lastOnlineWriteMs.delete(userId);
+    this.onlineStore?.clearOnline(userId);
   }
 
   private async broadcastStatus(userId: string, status: PresenceStatus): Promise<void> {

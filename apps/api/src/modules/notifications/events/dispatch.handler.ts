@@ -84,12 +84,23 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     const webPushEnabled =
       this.webPushQueue &&
       (typeof this.webPushQueue.isConfigured !== 'function' || this.webPushQueue.isConfigured());
-    if (webPushEnabled && alive.priority !== 'low') {
+    // Правки сообщений (`chat.message_edited`) на телефон не отправляются никогда (#1624).
+    const kind = alive.kind ?? snapshot.kind;
+    if (webPushEnabled && alive.priority !== 'low' && kind !== 'chat.message_edited') {
       const hasSubscription = this.pushRepo
         ? (await this.pushRepo.findSubscribedUserIds([snapshot.userId])).has(snapshot.userId)
         : true;
       if (hasSubscription) {
-        await this.webPushQueue!.enqueue(alive.id, attempt);
+        const isChat = (alive.conversation_id ?? snapshot.conversationId) != null;
+        await this.webPushQueue!.enqueue(
+          {
+            notificationId: alive.id,
+            userId: snapshot.userId,
+            priority: alive.priority,
+            isChat,
+          },
+          attempt,
+        );
       }
     }
   }

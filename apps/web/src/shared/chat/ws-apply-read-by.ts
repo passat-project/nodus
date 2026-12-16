@@ -63,7 +63,9 @@ export function applyReadBatchToMessage(
     const thread = payload.threadRootId ?? null;
     const inScope = thread === null ? m.threadRootId === null : m.threadRootId === thread;
     if (!inScope || m.author.id === payload.userId || m.seq > payload.upToSeq) continue;
-    if (m.editedAt !== null && payload.readAt < m.editedAt) continue;
+    // Тихая правка (`editNotifiedAt == null`) не отменяет прошлые квитанции (#1624).
+    const editNotifiedAt = m.editNotifiedAt ?? null;
+    if (editNotifiedAt !== null && payload.readAt < editNotifiedAt) continue;
     if (existingIds === null) existingIds = new Set(m.readBy.map((ref) => ref.id));
     if (existingIds.has(payload.userId)) continue;
     existingIds.add(payload.userId);

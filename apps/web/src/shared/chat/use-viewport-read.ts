@@ -100,7 +100,12 @@ function useReadReceiptScheduler(
           // планировщик запоминает остаток для догона правок. Также гасим
           // висящие попапы/тосты до прочитанного seq (#1460).
           .then((receipt) => {
-            syncOwnRead(conversationId, receipt.upToSeq);
+            const readAtMs = receipt.readAt ? Date.parse(receipt.readAt) : undefined;
+            syncOwnRead(
+              conversationId,
+              receipt.upToSeq,
+              readAtMs !== undefined && !Number.isNaN(readAtMs) ? readAtMs : undefined,
+            );
             return applyReadReceipt(queryClient, conversationId, receipt, { threadRootId });
           })
           .then(() => {

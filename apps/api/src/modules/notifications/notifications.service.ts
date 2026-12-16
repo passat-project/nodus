@@ -100,7 +100,7 @@ export class NotificationsService {
       const read = await this.repo.readOne(userId, id, tx);
       if (!read) return null;
       if (read.changed) {
-        await this.emitRead(tx, userId, read.row.source_id, [read.row.id]);
+        await this.emitRead(tx, userId, read.row.source_id, [read.row.id], read.row.source_type);
       }
       return read.row;
     });
@@ -186,14 +186,19 @@ export class NotificationsService {
   }
 
   /** Гашение по источнику (обработчик chat.message_read): журнал + будило.
-   *  Повторы гасятся только до watermark'а (#770): прочтение старого не
-   *  останавливает срочные повторы более нового непрочитанного. */
-  async markReadBySource(userId: string, sourceId: string, upToSeq: number): Promise<number> {
+   *  Повторы и журнал гасятся строго в своей области (`threadRootId`) до
+   *  watermark'а (#770, #1624): чтение ленты не гасит тред и наоборот. */
+  async markReadBySource(
+    userId: string,
+    sourceId: string,
+    upToSeq: number,
+    threadRootId?: string | null,
+  ): Promise<number> {
     return this.txRunner.run(async (tx) => {
-      const read = await this.repo.markReadBySource(userId, sourceId, upToSeq, tx);
-      await this.repo.stopRepeats(userId, { conversationId: sourceId, upToSeq }, tx);
+      const read = await this.repo.markReadBySource(userId, sourceId, upToSeq, tx, threadRootId);
+      await this.repo.stopRepeats(userId, { conversationId: sourceId, upToSeq, threadRootId }, tx);
       if (read > 0) {
-        await this.emitRead(tx, userId, sourceId, null);
+        await this.emitRead(tx, userId, sourceId, null, 'conversation');
       }
       return read;
     });
@@ -204,7 +209,7 @@ export class NotificationsService {
   async readBySource(userId: string, sourceType: string, sourceId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
       const read = await this.repo.readByEntity(userId, sourceType, sourceId, tx);
-      if (read > 0) await this.emitRead(tx, userId, sourceId, null);
+      if (read > 0) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return read;
     });
   }
@@ -218,7 +223,9 @@ export class NotificationsService {
   async purgeByMessage(conversationId: string, messageId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
       const affected = [...new Set(await this.repo.deleteByMessage(messageId, tx))];
-      for (const userId of affected) await this.emitRead(tx, userId, conversationId, null);
+      for (const userId of affected) {
+        await this.emitRead(tx, userId, conversationId, null, 'conversation');
+      }
       return affected.length;
     });
   }
@@ -227,7 +234,7 @@ export class NotificationsService {
   async purgeBySource(sourceType: string, sourceId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
       const affected = [...new Set(await this.repo.deleteBySource(sourceType, sourceId, tx))];
-      for (const userId of affected) await this.emitRead(tx, userId, sourceId, null);
+      for (const userId of affected) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return affected.length;
     });
   }
@@ -243,7 +250,7 @@ export class NotificationsService {
       const affected = [
         ...new Set(await this.repo.deleteBySourceForUsers(sourceType, sourceId, userIds, tx)),
       ];
-      for (const userId of affected) await this.emitRead(tx, userId, sourceId, null);
+      for (const userId of affected) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return affected.length;
     });
   }
@@ -253,11 +260,18 @@ export class NotificationsService {
     userId: string,
     sourceId: string | null,
     notificationIds: string[] | null,
+    sourceType?: string,
   ): Promise<void> {
     await this.eventBus.emit(
       tx,
       NOTIFICATION_EVENTS.READ,
-      { userId, sourceId, notificationIds, readAt: new Date().toISOString() },
+      {
+        userId,
+        sourceId,
+        ...(sourceType ? { sourceType } : {}),
+        notificationIds,
+        readAt: new Date().toISOString(),
+      },
       { actorId: userId, aggregateType: 'notification', aggregateId: userId },
     );
   }
@@ -279,8 +293,9 @@ export class NotificationsService {
     event: MessageEditedInsertEvent,
     state: ChatConversationState,
     threadWatcherIds: readonly string[] = [],
+    threadReadCursors?: ReadonlyMap<string, { lastReadSeq: number; lastReadAt: string | null }>,
   ): NotificationInsert[] {
-    return buildInsertsFromEditedEvent(event, state, threadWatcherIds);
+    return buildInsertsFromEditedEvent(event, state, threadWatcherIds, threadReadCursors);
   }
 
   /** Обёртки порта чата для хендлеров (мокируются в тестах). */
@@ -290,6 +305,10 @@ export class NotificationsService {
 
   async threadWatcherIds(threadRootId: string) {
     return this.chatMembership.threadWatcherIds(threadRootId);
+  }
+
+  async threadReadCursors(threadRootId: string) {
+    return this.chatMembership.threadReadCursors?.(threadRootId);
   }
 
   /** Имя актора для снапшота будила (правка: события без DTO автора). */

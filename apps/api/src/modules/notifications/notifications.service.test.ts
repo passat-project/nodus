@@ -98,12 +98,15 @@ describe('NotificationsService.markReadBySource (#770)', () => {
     repo.markReadBySource.mockResolvedValue(3);
   });
 
-  it('повторы гасятся до watermark-а: stopRepeats получает upToSeq', async () => {
-    // Тест падает, если из сервиса убрать upToSeq: прочтение старого
-    // сообщения снова стало бы останавливать повторы нового важного.
-    await service.markReadBySource(USER, CONV, 41);
-    expect(repo.markReadBySource).toHaveBeenCalledWith(USER, CONV, 41, TX);
-    expect(repo.stopRepeats).toHaveBeenCalledWith(USER, { conversationId: CONV, upToSeq: 41 }, TX);
+  it('повторы гасятся до watermark-а: stopRepeats получает upToSeq и threadRootId', async () => {
+    // Тест падает, если из сервиса убрать upToSeq или threadRootId.
+    await service.markReadBySource(USER, CONV, 41, null);
+    expect(repo.markReadBySource).toHaveBeenCalledWith(USER, CONV, 41, TX, null);
+    expect(repo.stopRepeats).toHaveBeenCalledWith(
+      USER,
+      { conversationId: CONV, upToSeq: 41, threadRootId: null },
+      TX,
+    );
   });
 
   it('read > 0 — notification.read по источнику (бейдж другой вкладки)', async () => {

@@ -226,4 +226,57 @@ describe('toast-store dismiss: прочтение на другом устрой
     store.dismissForRead(CONV, 7);
     expect(useNotificationsToastStore.getState().personal).toEqual([]);
   });
+
+  it('при переполнении PERSONAL_TOAST_CAP срочные тосты не вытесняются обычным high (#1624)', () => {
+    useNotificationsToastStore.setState({ personal: [] });
+    const store = useNotificationsToastStore.getState();
+    store.push(
+      snap(1, { priority: 'urgent', messageId: 'm1', sourceId: 'c1', conversationId: 'c1' }),
+      0,
+    );
+    store.push(
+      snap(2, { priority: 'urgent', messageId: 'm2', sourceId: 'c2', conversationId: 'c2' }),
+      0,
+    );
+    store.push(
+      snap(3, { priority: 'urgent', messageId: 'm3', sourceId: 'c3', conversationId: 'c3' }),
+      0,
+    );
+    // Входящий high не выбивает срочные.
+    store.push(
+      snap(4, { priority: 'high', messageId: 'm4', sourceId: 'c4', conversationId: 'c4' }),
+      0,
+    );
+
+    expect(
+      useNotificationsToastStore.getState().personal.map((t) => t.snapshot.notificationId),
+    ).toEqual(['n1', 'n2', 'n3']);
+  });
+
+  it('dismissBySource гасит и personal, и сводную actions по sourceId (#1624)', () => {
+    const store = useNotificationsToastStore.getState();
+    useNotificationsToastStore.setState({
+      personal: [
+        {
+          key: 'a',
+          snapshot: snap(1, { sourceId: 'letter-1' }),
+          count: 1,
+          attempt: 0,
+          addedAt: Date.now(),
+        },
+        {
+          key: 'b',
+          snapshot: snap(2, { sourceId: 'letter-2' }),
+          count: 1,
+          attempt: 0,
+          addedAt: Date.now(),
+        },
+      ],
+      actions: { count: 1, latest: snap(3, { sourceId: 'letter-1' }) },
+    });
+
+    store.dismissBySource('letter-1');
+    expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual(['b']);
+    expect(useNotificationsToastStore.getState().actions).toEqual({ count: 0, latest: null });
+  });
 });

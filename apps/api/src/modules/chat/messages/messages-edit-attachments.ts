@@ -194,6 +194,8 @@ export async function emitMessageSentEvent(
   tx: TransactionClient,
   input: {
     conversationId: string;
+    /** Тип беседы (#1624): нужен клиенту при холодном кэше для приоритета попапа. */
+    conversationType?: string;
     inserted: MessageRow;
     userId: string;
     threadRootId: string | null;
@@ -202,13 +204,22 @@ export async function emitMessageSentEvent(
     payloadMessage: unknown;
   },
 ): Promise<void> {
-  const { conversationId, inserted, userId, threadRootId, urgent, mentionMatches, payloadMessage } =
-    input;
+  const {
+    conversationId,
+    conversationType,
+    inserted,
+    userId,
+    threadRootId,
+    urgent,
+    mentionMatches,
+    payloadMessage,
+  } = input;
   await eventBus.emit(
     tx,
     CHAT_EVENTS.MESSAGE_SENT,
     {
       conversationId,
+      ...(conversationType ? { conversationType } : {}),
       messageId: inserted.id,
       seq: Number(inserted.seq),
       authorId: userId,
@@ -265,6 +276,8 @@ export async function emitMessageEditedEvent(
     nextMentioned: readonly string[];
     previousEver: readonly string[];
     directNewMentioned: readonly string[];
+    /** Осознанная правка с колокольчиком (#1624). */
+    notifyReaders?: boolean;
   },
 ): Promise<void> {
   const {
@@ -275,6 +288,7 @@ export async function emitMessageEditedEvent(
     nextMentioned,
     previousEver,
     directNewMentioned,
+    notifyReaders,
   } = input;
   await eventBus.emit(
     tx,
@@ -292,6 +306,7 @@ export async function emitMessageEditedEvent(
       previousMentionedUserIds: previousEver.filter((id) => id !== MENTION_ALL_ID),
       previousMentionedAll: previousEver.includes(MENTION_ALL_ID),
       directMentionedUserIds: directNewMentioned,
+      ...(notifyReaders === true ? { notifyReaders: true } : {}),
     },
     { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
   );

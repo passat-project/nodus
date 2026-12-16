@@ -409,6 +409,7 @@ describe('MessagesService', () => {
         CHAT_EVENTS.MESSAGE_SENT,
         {
           conversationId: CONV,
+          conversationType: 'group',
           messageId: 'msg-new',
           seq: 7,
           authorId: ME,
@@ -466,6 +467,7 @@ describe('MessagesService', () => {
         lastSeq: 7,
         unreadCount: 0,
         unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+        readAt: expect.any(String),
       });
       expect(repo.advanceReadCursor).toHaveBeenCalledWith(CONV, ME, 7n, TX, { feed: true });
     });
@@ -487,6 +489,7 @@ describe('MessagesService', () => {
         lastSeq: 10,
         unreadCount: 4,
         unread: { urgent: 0, important: 1, normal: 3, quiet: 0 },
+        readAt: expect.any(String),
       });
       expect(conversations.unreadBucketsFor).toHaveBeenCalledWith(CONV, ME, TX);
       const advanceOrder = vi.mocked(repo.advanceReadCursor).mock.invocationCallOrder[0] ?? 0;
@@ -525,6 +528,7 @@ describe('MessagesService', () => {
         lastSeq: 10,
         unreadCount: 0,
         unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+        readAt: null,
       });
       expect(eventBus.emit).not.toHaveBeenCalled();
     });

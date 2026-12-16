@@ -42,7 +42,13 @@ export function dispatchMessageReadInvalidation({
   if (own) {
     applyReadEvent(queryClient, payload as never);
     if (conversationId && typeof payload.upToSeq === 'number') {
-      syncOwnRead(conversationId, payload.upToSeq);
+      const parsedReadAt =
+        typeof payload.readAt === 'string' ? Date.parse(payload.readAt) : Number.NaN;
+      syncOwnRead(
+        conversationId,
+        payload.upToSeq,
+        Number.isNaN(parsedReadAt) ? undefined : parsedReadAt,
+      );
       push(batcher, conversationId, 'states');
       if (
         !cachedConversation(queryClient, conversationId) &&

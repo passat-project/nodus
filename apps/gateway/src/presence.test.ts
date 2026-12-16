@@ -323,4 +323,41 @@ describe('PresenceTracker', () => {
       ],
     });
   });
+
+  it('зеркалит online в PresenceOnlineStore с троттлингом 30 с и сбрасывает окно при disconnect (#1624)', async () => {
+    let clock = 100_000;
+    const onlineStore = { markOnline: vi.fn(), clearOnline: vi.fn() };
+    const { io } = fakeIo();
+    const tracker = createTracker(fakeStore(), io, {
+      sweepIntervalMs: 0,
+      now: () => clock,
+      onlineStore,
+    });
+
+    const s1 = fakeSocket('s1', USER);
+    await tracker.connect(s1);
+    expect(onlineStore.markOnline).toHaveBeenCalledTimes(1);
+    expect(onlineStore.markOnline).toHaveBeenLastCalledWith(USER, 150);
+
+    // Через 10 с (< 30 с) повторный heartbeat не бьёт в Redis.
+    clock += 10_000;
+    tracker.handleActivity(s1, { active: true });
+    expect(onlineStore.markOnline).toHaveBeenCalledTimes(1);
+
+    // Через ещё 25 с (итого 35 с >= 30 с) TTL продлевается.
+    clock += 25_000;
+    tracker.handleActivity(s1, { active: true });
+    expect(onlineStore.markOnline).toHaveBeenCalledTimes(2);
+
+    // Disconnect сразу чистит ключ и сбрасывает окно троттлинга.
+    clock += 5_000;
+    tracker.disconnect(s1);
+    expect(onlineStore.clearOnline).toHaveBeenCalledTimes(1);
+    expect(onlineStore.clearOnline).toHaveBeenLastCalledWith(USER);
+
+    // Быстрый реконнект через 2 с (< 30 с) немедленно восстанавливает ключ в Redis.
+    clock += 2_000;
+    await tracker.connect(fakeSocket('s2', USER));
+    expect(onlineStore.markOnline).toHaveBeenCalledTimes(3);
+  });
 });

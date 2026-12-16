@@ -220,7 +220,7 @@ export async function applyReadReceipt(
         {
           userId: me.id,
           upToSeq: receipt.upToSeq,
-          readAt: new Date().toISOString(),
+          readAt: receipt.readAt ?? new Date().toISOString(),
           threadRootId: options?.threadRootId ?? null,
         },
         me.id,

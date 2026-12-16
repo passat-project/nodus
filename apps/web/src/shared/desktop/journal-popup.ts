@@ -1,13 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { NotificationSnapshot } from '@nodus/contracts';
+import type { NotificationSnapshot, PopupPriority } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
-import { chatKeys } from '../chat/chat-keys.js';
-import { isOpenConversationAtBottom } from '../chat/open-conversation.js';
-import { isOpenThreadAtBottom } from '../chat/open-thread.js';
+import { cachedConversation } from '../chat/chat-queries.js';
+import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
+import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
@@ -48,7 +48,10 @@ export function notifyDesktopJournal(
     notifyDesktopLetterNotice(snapshot);
     return;
   }
-  if (snapshot.kind === 'chat.message_edited') {
+  if (
+    snapshot.kind === 'chat.message_edited' ||
+    (snapshot.kind === 'chat.mention' && snapshot.sourceUpdatedAt !== undefined)
+  ) {
     gateEditPopup(snapshot, queryClient);
     return;
   }
@@ -68,6 +71,8 @@ export function notifyDesktopJournal(
   ) {
     const title = ui.notifications.kindTitles[snapshot.kind] || ui.notifications.detailTitle;
     const preview = (snapshot.preview ?? snapshot.actorName ?? '').slice(0, 500);
+    const priority: PopupPriority =
+      snapshot.priority === 'urgent' ? 'urgent' : snapshot.priority === 'high' ? 'high' : 'medium';
     void desktopShowPopup({
       id: snapshot.notificationId,
       ...(snapshot.sourceType === 'task'
@@ -76,34 +81,38 @@ export function notifyDesktopJournal(
       title: title.slice(0, 200),
       preview,
       urgent: snapshot.priority === 'urgent',
+      priority,
       canReply: false,
     });
     void desktopFlashTaskbar(snapshot.priority === 'urgent');
   }
 }
 
-/** Гейт попапа о правке (сам попап — `edit-popup.ts`, #1079).
- *  Трэд-гейт наблюдателей (threadNotifyAllowed) здесь НЕ применяется — это
- *  осознанно: аудитория правки решена сервером (#974: правка в обсуждении —
- *  только наблюдателям треда, правка ленты — всем членам), попап согласован
- *  с журналом/колокольчиком. Правила тишины «смотрю в беседу»/mute/snooze —
- *  применяются; правка ответа в треде (#1072) гасится только открытым окном
- *  ЭТОГО треда, как у живого пути. */
+/** Гейт попапа о правке и новом `@упоминании` из правки (`edit-popup.ts`, #1079, #1624).
+ *  Отсекает `priority === 'low' || silent` сразу (защита при холодном кэше
+ *  замьюченной беседы), проверяет `cachedConversation` (`muted`/`snoozed`) и
+ *  правило «смотрю в низ беседы/треда» с пробросом `inActiveChat` при прокрутке вверх. */
 function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
+  if (snapshot.priority === 'low' || snapshot.silent === true) return;
   const conversationId = snapshot.conversationId;
   if (!conversationId) return;
-  if (
-    isUserActive() &&
-    !isModalLayerOpen() &&
-    (snapshot.threadRootId !== null
+  const active = isUserActive();
+  const modalOpen = isModalLayerOpen();
+  const lookingAtBottom =
+    snapshot.threadRootId !== null
       ? isOpenThreadAtBottom({ conversationId, threadRootId: snapshot.threadRootId })
-      : isOpenConversationAtBottom(conversationId))
-  ) {
+      : isOpenConversationAtBottom(conversationId);
+  if (active && !modalOpen && lookingAtBottom) {
     return;
   }
-  const flags = conversationFlags(queryClient, conversationId);
+  const lookingAtChat =
+    snapshot.threadRootId !== null
+      ? isOpenThreadMatch({ conversationId, threadRootId: snapshot.threadRootId })
+      : getOpenConversation() === conversationId;
+  const inActiveChat = active && !modalOpen && lookingAtChat && !lookingAtBottom;
+  const flags = cachedConversation(queryClient, conversationId);
   if (flags?.muted || flags?.snoozed) return;
-  void showEditPopup(queryClient, snapshot, conversationId);
+  void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat });
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.
@@ -148,18 +157,8 @@ function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClie
       heading?.title || snapshot.conversationTitle || ui.notifications.kindTitles['urgent.message'],
     preview: heading?.byline ? ui.desktop.popupByline(heading.byline, text) : text,
     urgent: true,
+    priority: 'urgent',
     canReply: true,
   });
   void desktopFlashTaskbar(true);
-}
-
-/** Mute/snooze беседы из кэша списка (как в notifyDesktopMessage). */
-function conversationFlags(
-  queryClient: QueryClient,
-  conversationId: string,
-): { muted: boolean; snoozed: boolean } | null {
-  const cache = queryClient.getQueryData<{
-    items?: { id: string; muted: boolean; snoozed: boolean }[];
-  }>(chatKeys.conversations());
-  return cache?.items?.find((c) => c.id === conversationId) ?? null;
 }

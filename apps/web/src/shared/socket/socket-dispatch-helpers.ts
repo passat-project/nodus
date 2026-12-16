@@ -1,4 +1,8 @@
-import { chatMessageSentPayloadSchema, type RealtimeEnvelope } from '@nodus/contracts';
+import {
+  chatMessageSentPayloadSchema,
+  notificationSourceSchema,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
 
 import { notificationDispatched, notificationRead } from './notification-bridge.js';
 
@@ -44,7 +48,13 @@ export function dispatchNotification(envelope: RealtimeEnvelope): void {
       const ids = Array.isArray(payload.notificationIds)
         ? payload.notificationIds.filter((id): id is string => typeof id === 'string')
         : null;
-      notificationRead(payload.userId, (payload.sourceId as string | null) ?? null, ids);
+      const parsedSourceType = notificationSourceSchema.safeParse(payload.sourceType);
+      notificationRead(
+        payload.userId,
+        (payload.sourceId as string | null) ?? null,
+        ids,
+        parsedSourceType.success ? parsedSourceType.data : undefined,
+      );
     }
   }
 }

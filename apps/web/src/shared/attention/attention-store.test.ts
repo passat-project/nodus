@@ -291,4 +291,40 @@ describe('startAttentionTracking: stop (#1032)', () => {
     stopAgain();
     add.mockRestore();
   });
+
+  it('на мобильном PWA возврат visibilitychange → visible сразу включает userActive, а на десктопе нет (#1624)', () => {
+    const origMatchMedia = window.matchMedia;
+    const origVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    // Ветка мобильного touch-устройства (pointer: coarse).
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    resetAttentionForTests({ visible: false, focused: false, lastInputAt: 0 });
+    const stopMobile = startAttentionTracking();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(isUserActive()).toBe(true);
+    stopMobile();
+
+    // Ветка десктопа (pointer: fine): пассивный visibilitychange/focus не включает чтение.
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    resetAttentionForTests({ visible: false, focused: false, lastInputAt: 0 });
+    const stopDesktop = startAttentionTracking();
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+    expect(isUserActive()).toBe(false);
+    stopDesktop();
+
+    window.matchMedia = origMatchMedia;
+    if (origVisibility) Object.defineProperty(document, 'visibilityState', origVisibility);
+  });
 });

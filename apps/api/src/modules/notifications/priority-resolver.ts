@@ -43,7 +43,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'chat.mention': 'high',
   'chat.thread_reply': 'high',
   'chat.channel_post': 'medium',
-  'chat.message_edited': 'low',
+  // Осознанная правка с колокольчиком (#1624): видима серым счётчиком и попапом
+  // на ПК, но явно исключена из Web Push на телефон.
+  'chat.message_edited': 'medium',
   'action.assignment': 'medium',
   'action.approval': 'medium',
   'action.deadline': 'medium',

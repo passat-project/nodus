@@ -11,6 +11,7 @@ import { createRealtimeInvalidator } from './socket-invalidation.js';
 
 vi.mock('../desktop/desktop-bridge.js', () => ({
   desktopDismissPopups: vi.fn(async () => undefined),
+  isDesktopShell: vi.fn(() => false),
 }));
 vi.mock('./notification-bridge.js', () => ({
   notificationMessagesRead: vi.fn(),

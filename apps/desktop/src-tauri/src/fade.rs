@@ -127,7 +127,7 @@ fn tick_fade(app: &AppHandle) {
     {
         let mut s = stack(app);
         for p in s.active.iter_mut() {
-            if !fadable(p.urgent) {
+            if !fadable(p.urgent || p.priority == crate::bridge::PopupPriority::Urgent) {
                 continue;
             }
             match p
@@ -164,7 +164,7 @@ fn tick_fade(app: &AppHandle) {
         }
         s.active.retain(|p| !to_close.contains(&p.label));
         if s.active.len() < usize::try_from(MAX_STACK).unwrap_or(3) {
-            queued = s.pending.pop_front();
+            queued = s.pop_next_pending();
         }
     }
     let had_closes = !to_close.is_empty();

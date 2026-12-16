@@ -131,27 +131,43 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(bobList.find((m) => m.id === dmMsg.id)?.readBy).toEqual([]);
     });
 
-    it('правка исключает прочитавших до перечитывания', async () => {
+    it('тихая правка сохраняет прочитавших, а громкая (notifyReaders) исключает до перечитывания (#1624)', async () => {
       const sent = await send('правка readBy');
       await readAs(bob, sent.seq); // прочитал до правки
       let own = (await list(alice)).find((m) => m.id === sent.id)!;
       expect(own.readBy.map((r) => r.id)).toEqual([bob.id]);
 
-      const patch = await fx.api(
+      // Тихая правка по умолчанию не сбрасывает галочки прочтения.
+      const silentPatch = await fx.api(
         alice,
         'PATCH',
         `/chat/conversations/${conversationId}/messages/${sent.id}`,
         {
-          body: { text: 'правка readBy (изменено)' },
+          body: { text: 'правка readBy (тихая опечатка)' },
         },
       );
-      expect(patch.status).toBe(200);
+      expect(silentPatch.status).toBe(200);
 
       own = (await list(alice)).find((m) => m.id === sent.id)!;
-      expect(own.readAt).toBeNull(); // «повторный пуш прочитавшим» (#41)
+      expect(own.readAt).not.toBeNull();
+      expect(own.readBy.map((r) => r.id)).toEqual([bob.id]);
+
+      // Громкая правка (notifyReaders: true) сбрасывает readAt/readBy до повторного прочтения.
+      const loudPatch = await fx.api(
+        alice,
+        'PATCH',
+        `/chat/conversations/${conversationId}/messages/${sent.id}`,
+        {
+          body: { text: 'правка readBy (важное изменение)', notifyReaders: true },
+        },
+      );
+      expect(loudPatch.status).toBe(200);
+
+      own = (await list(alice)).find((m) => m.id === sent.id)!;
+      expect(own.readAt).toBeNull(); // «повторный пуш прочитавшим» (#41, #1624)
       expect(own.readBy).toEqual([]);
 
-      await readAs(carol, sent.seq); // перечитал после правки → единственный прочитавший
+      await readAs(carol, sent.seq); // перечитал после громкой правки → единственный прочитавший
       own = (await list(alice)).find((m) => m.id === sent.id)!;
       expect(own.readBy.map((r) => r.id)).toEqual([carol.id]);
     });

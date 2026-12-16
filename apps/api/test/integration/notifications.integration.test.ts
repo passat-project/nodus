@@ -185,17 +185,21 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(direct?.kind).toBe('chat.direct_message');
     });
 
-    it('#189: правка сообщения — уведомление участнику (не редактору), низкий приоритет', async () => {
+    it('#189/#1624: правка с notifyReaders=true — medium прочитавшему (не редактору)', async () => {
       const conversationId = await directId(bob, alice);
       const message = (await (
         await fx.api(bob, 'POST', `/chat/conversations/${conversationId}/messages`, {
           body: { text: 'исходный текст правки' },
           key: `notif-e-${fx.runId}`,
         })
-      ).json()) as { id: string };
+      ).json()) as { id: string; seq: number };
+      await fx.api(alice, 'POST', `/chat/conversations/${conversationId}/read`, {
+        body: { upToSeq: message.seq },
+        key: `notif-e-read-${fx.runId}`,
+      });
 
       await fx.api(bob, 'PATCH', `/chat/conversations/${conversationId}/messages/${message.id}`, {
-        body: { text: 'исправленный текст правки' },
+        body: { text: 'исправленный текст правки', notifyReaders: true },
         key: `notif-edit-${fx.runId}`,
       });
       await runPipeline();
@@ -211,7 +215,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const edited = aliceList.items.find(
         (i) => i.conversationId === conversationId && i.kind === 'chat.message_edited',
       );
-      expect(edited?.priority).toBe('low');
+      expect(edited?.priority).toBe('medium');
       expect(edited?.preview).toBe('исправленный текст правки');
 
       const bobList = (await (await listNotifications(bob, '?filter=unread&limit=100')).json()) as {

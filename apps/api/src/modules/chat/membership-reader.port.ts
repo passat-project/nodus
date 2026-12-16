@@ -10,6 +10,8 @@ export interface ChatMemberState {
   userId: string;
   /** Звук выключен: ярус понижается до background (ADR-0016 §3). */
   muted: boolean;
+  /** Беседа отложена («Посмотреть позже», #1624): не-срочный Web Push пропускается. */
+  snoozed?: boolean;
   /** Подписка на уведомления и счётчики папки (`project_node`, #456); по умолчанию true. */
   following?: boolean;
   /** Курсор беседы (бейдж непрочитанного, #771): уведомление о сообщении
@@ -19,6 +21,17 @@ export interface ChatMemberState {
   /** Момент последнего продвижения курсора; правка после прочтения не
    *  уведомляет (`lastReadAt >= editedAt`). */
   lastReadAt?: string | null;
+  /** Курсор чтения основной ленты (`conversation_members.last_feed_read_seq`, #971/#1624):
+   *  изолирует прочтение ленты от чтения тредов. */
+  lastFeedReadSeq?: number;
+  /** Момент последнего прочтения основной ленты (`conversation_members.last_feed_read_at`). */
+  lastFeedReadAt?: string | null;
+}
+
+/** Курсор чтения конкретного треда (`thread_reads`, #971/#1624). */
+export interface ChatThreadReadCursor {
+  lastReadSeq: number;
+  lastReadAt: string | null;
 }
 
 export interface ChatConversationState {
@@ -43,8 +56,20 @@ export interface ChatMembershipReader {
   /** Состав беседы с mute-флагами; null — беседы нет. */
   conversationState(conversationId: string): Promise<ChatConversationState | null>;
 
-  /** Наблюдатели треда (автор корня/реплаи/подписчики/@упомянутые). */
+  /** Точечное состояние одного активного (не скрывшего беседу) участника по PK
+   *  `(conversation_id, user_id)` для фоновой перепроверки `WebPushWorker` (#1624).
+   *  При переданном `threadRootId` подставляет курсор этого треда из `thread_reads`. */
+  memberState?(
+    conversationId: string,
+    userId: string,
+    threadRootId?: string | null,
+  ): Promise<ChatMemberState | null>;
+
+  /** Наблюдатели треда (автор корня/реплаи/подписчики/@упоминатые). */
   threadWatcherIds(threadRootId: string): Promise<string[]>;
+
+  /** Курсоры чтения ответов конкретного треда (`thread_reads`) по `userId` (#1624). */
+  threadReadCursors?(threadRootId: string): Promise<ReadonlyMap<string, ChatThreadReadCursor>>;
 
   /** Беседы, сообщения которых пользователь вправе читать (#952):
    *  членство БЕЗ фильтра hidden («скрытая» — только из списка, доступ есть)

@@ -22,9 +22,9 @@ const wideState = {
   type: 'project_channel' as const,
   title: 'Новости',
   members: [
-    { userId: AUTHOR, muted: false },
-    { userId: ALICE, muted: false },
-    { userId: BOB, muted: false },
+    { userId: AUTHOR, muted: false, lastReadSeq: 9, lastReadAt: null },
+    { userId: ALICE, muted: false, lastReadSeq: 9, lastReadAt: null },
+    { userId: BOB, muted: false, lastReadSeq: 9, lastReadAt: null },
   ],
 };
 
@@ -45,6 +45,7 @@ describe('buildInsertsFromEditedEvent: правка в треде (#974)', () =>
           text: 'Правка в обсуждении',
           seq: 9,
           threadRootId: ROOT,
+          notifyReaders: true,
         },
       },
       wideState,
@@ -67,6 +68,7 @@ describe('buildInsertsFromEditedEvent: правка в треде (#974)', () =>
           threadRootId: ROOT,
           mentionedUserIds: [BOB],
           previousMentionedUserIds: [],
+          notifyReaders: true,
         },
       },
       wideState,
@@ -92,11 +94,37 @@ describe('buildInsertsFromEditedEvent: правка в треде (#974)', () =>
           authorId: AUTHOR,
           text: 'Правка поста',
           seq: 9,
+          notifyReaders: true,
         },
       },
       wideState,
     );
     expect(inserts.map((i) => i.user_id)).toEqual([ALICE, BOB]);
     expect(inserts.every((i) => i.thread_root_id === null)).toBe(true);
+  });
+
+  it('изоляция курсоров лента ↔ тред (#1624): чтение ленты не даёт chat.message_edited на непрочитанный ответ треда', () => {
+    const threadCursors = new Map([
+      [ALICE, { lastReadSeq: 10, lastReadAt: '2026-12-16T10:00:00Z' }],
+      // BOB читал ленту (wideState.lastReadSeq = 20), но не открывал этот тред.
+    ]);
+    const inserts = svc.buildInsertsFromEditedEvent(
+      {
+        id: EVENT_ID,
+        payload: {
+          conversationId: CONV,
+          messageId: MSG,
+          authorId: AUTHOR,
+          text: 'Правка ответа',
+          seq: 9,
+          threadRootId: ROOT,
+          notifyReaders: true,
+        },
+      },
+      wideState,
+      [ALICE, BOB],
+      threadCursors,
+    );
+    expect(inserts.map((i) => i.user_id)).toEqual([ALICE]);
   });
 });

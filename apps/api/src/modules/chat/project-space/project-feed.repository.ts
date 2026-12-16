@@ -142,16 +142,19 @@ export class ProjectFeedRepository {
         LEFT JOIN LATERAL (
           SELECT
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE um.urgent = true)::int END AS unread_urgent,
+                 ELSE COUNT(*) FILTER (WHERE um.urgent = true AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq))::int END AS unread_urgent,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT cm.muted AND ${imp})::int END AS unread_important,
+                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT cm.muted AND ${imp})::int END AS unread_important,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT cm.muted AND cm.following = true
-                   AND um.kind IN ('text', 'poll') AND NOT ${imp})::int END AS unread_normal,
+                 ELSE COUNT(*) FILTER (WHERE NOT cm.muted AND cm.following = true
+                   AND ((um.id = m.id AND um.seq <= cm.last_feed_read_seq)
+                        OR (NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})))::int END AS unread_normal,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND cm.following = true
-                   AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
-                   AND NOT (NOT cm.muted AND ${imp}))::int END AS unread_quiet
+                 ELSE COUNT(*) FILTER (WHERE cm.following = true
+                   AND (((um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND cm.muted = true)
+                        OR (NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT um.urgent
+                            AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
+                            AND NOT (NOT cm.muted AND ${imp}))))::int END AS unread_quiet
           FROM messages um
           WHERE cm.user_id IS NOT NULL
             AND um.conversation_id = c.id
@@ -163,8 +166,8 @@ export class ProjectFeedRepository {
             AND (
               (um.id = m.id
                AND (um.seq > cm.last_feed_read_seq
-                    OR (um.edited_at IS NOT NULL
-                        AND (cm.last_feed_read_at IS NULL OR um.edited_at > cm.last_feed_read_at))))
+                    OR (um.edit_notified_at IS NOT NULL
+                        AND (cm.last_feed_read_at IS NULL OR um.edit_notified_at > cm.last_feed_read_at))))
               OR (um.id <> m.id
                   AND EXISTS (
                     SELECT 1 FROM thread_participants tp
@@ -210,16 +213,19 @@ export class ProjectFeedRepository {
         LEFT JOIN LATERAL (
           SELECT
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE um.urgent = true)::int END AS unread_urgent,
+                 ELSE COUNT(*) FILTER (WHERE um.urgent = true AND NOT (um.seq <= cm.last_read_seq))::int END AS unread_urgent,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT cm.muted AND ${imp})::int END AS unread_important,
+                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT (um.seq <= cm.last_read_seq) AND NOT cm.muted AND ${imp})::int END AS unread_important,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT cm.muted AND cm.following = true
-                   AND um.kind IN ('text', 'poll') AND NOT ${imp})::int END AS unread_normal,
+                 ELSE COUNT(*) FILTER (WHERE NOT cm.muted AND cm.following = true
+                   AND ((um.seq <= cm.last_read_seq)
+                        OR (NOT (um.seq <= cm.last_read_seq) AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})))::int END AS unread_normal,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND cm.following = true
-                   AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
-                   AND NOT (NOT cm.muted AND ${imp}))::int END AS unread_quiet
+                 ELSE COUNT(*) FILTER (WHERE cm.following = true
+                   AND (((um.seq <= cm.last_read_seq) AND cm.muted = true)
+                        OR (NOT (um.seq <= cm.last_read_seq) AND NOT um.urgent
+                            AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
+                            AND NOT (NOT cm.muted AND ${imp}))))::int END AS unread_quiet
           FROM messages um
           WHERE cm.user_id IS NOT NULL
             AND um.conversation_id = c.id
@@ -228,8 +234,8 @@ export class ProjectFeedRepository {
             AND um.deleted_at IS NULL
             AND NOT um.obliterated
             AND (um.seq > cm.last_read_seq
-                 OR (um.edited_at IS NOT NULL
-                     AND (cm.last_read_at IS NULL OR um.edited_at > cm.last_read_at)))
+                 OR (um.edit_notified_at IS NOT NULL
+                     AND (cm.last_read_at IS NULL OR um.edit_notified_at > cm.last_read_at)))
         ) ub ON true
         WHERE c.project_id = ${projectId}::uuid
           AND (
