@@ -153,7 +153,9 @@ export function StepTaskForm({
       <label className="col-span-2 flex min-w-0 flex-col gap-1">
         <span className="text-xs text-muted-foreground">
           {descSlot?.label ?? t.description}
-          {descSlot?.required ? <span className="ml-0.5 text-danger">*</span> : null}
+          {descSlot?.required ? (
+            <span className="ml-0.5 text-sm font-semibold leading-none text-danger">*</span>
+          ) : null}
         </span>
         <Textarea
           value={value.description ?? ''}
@@ -167,7 +169,7 @@ export function StepTaskForm({
         <span className="text-xs text-muted-foreground">
           {assigneeSlot?.label ?? t.assignee}
           {assigneeSlot?.required || assigneeRequired ? (
-            <span className="ml-0.5 text-danger">*</span>
+            <span className="ml-0.5 text-sm font-semibold leading-none text-danger">*</span>
           ) : null}
         </span>
         <PeopleField
@@ -181,7 +183,9 @@ export function StepTaskForm({
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs text-muted-foreground">
           {deadlineSlot?.label ?? t.deadline}
-          {deadlineSlot?.required ? <span className="ml-0.5 text-danger">*</span> : null}
+          {deadlineSlot?.required ? (
+            <span className="ml-0.5 text-sm font-semibold leading-none text-danger">*</span>
+          ) : null}
         </span>
         <DateTimePicker
           value={value.deadline ? new Date(value.deadline) : null}
@@ -211,7 +215,9 @@ export function StepTaskForm({
           >
             <span className="text-xs text-muted-foreground">
               {slot.label ?? def.name}
-              {slot.required ? <span className="ml-0.5 text-danger">*</span> : null}
+              {slot.required ? (
+                <span className="ml-0.5 text-sm font-semibold leading-none text-danger">*</span>
+              ) : null}
             </span>
             <CustomFieldEditor
               definition={def}

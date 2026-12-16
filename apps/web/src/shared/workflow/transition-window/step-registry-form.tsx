@@ -117,7 +117,9 @@ export function StepRegistryForm({
           >
             <span className="text-xs text-muted-foreground">
               {def.name}
-              {slot.state === 'required' ? <span className="ml-0.5 text-danger">*</span> : null}
+              {slot.state === 'required' ? (
+                <span className="ml-0.5 text-sm font-semibold leading-none text-danger">*</span>
+              ) : null}
             </span>
             <CustomFieldEditor
               definition={def}
