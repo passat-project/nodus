@@ -55,7 +55,7 @@ const users = (): UserListItem[] => [
     positionName: 'Руководитель BIM',
     departmentId: 'bim',
   }),
-  person('d-bim', { displayName: 'Заместитель Бим Отчество', departmentId: 'bim' }),
+  person('d-bim', { displayName: 'Заместитель Бим Петрович', departmentId: 'bim' }),
   person('b1', { displayName: 'Сотрудник Бим', departmentId: 'bim' }),
   person('h-lab', { displayName: 'Заведующий Лабораторией', departmentId: 'lab' }),
   person('l1', { displayName: 'Сотрудник Лаборатории', departmentId: 'lab' }),
@@ -209,7 +209,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
   it('заместитель: аватар и имя без отчества', () => {
     mount({ subject: bim });
     expect(screen.getByText('Заместитель Бим')).toBeTruthy();
-    expect(screen.getAllByTitle('Заместитель Бим Отчество').length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle('Заместитель Бим Петрович').length).toBeGreaterThan(0);
   });
 
   it('несколько заместителей — число с формой слова', () => {

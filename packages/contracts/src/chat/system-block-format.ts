@@ -86,6 +86,14 @@ export function formatSystemBlockText(
       return block.action === 'removed' ? s.chat.avatarRemoved : s.chat.avatarSet;
     case 'chat_message_pinned':
       return block.excerpt ? `${s.chat.messagePinned}: «${block.excerpt}»` : s.chat.messagePinned;
+    case 'company_member_joined': {
+      const name = block.userName ?? '';
+      const meta = [block.positionName, block.departmentName].filter(Boolean).join(', ');
+      if (!name) return s.chat.companyMemberJoined;
+      return meta
+        ? `${s.chat.companyMemberJoined}: ${name} (${meta})`
+        : `${s.chat.companyMemberJoined}: ${name}`;
+    }
     case 'stage_changed': {
       const head = block.automatic
         ? s.entity.automaticPrefix

@@ -11,6 +11,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 export interface ConversationListRow {
   id: string;
   type: string;
+  system_key?: string | null;
   title: string | null;
   description: string | null;
   visibility: string | null;
@@ -110,7 +111,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
       SELECT
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (WHERE um.urgent = true)::int END AS unread_urgent,
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
-          WHERE NOT um.urgent AND NOT cm.muted AND ${imp}
+          WHERE NOT um.urgent AND um.kind <> 'system' AND NOT cm.muted AND ${imp}
         )::int END AS unread_important,
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
           WHERE NOT um.urgent AND NOT cm.muted AND cm.following = true
@@ -118,8 +119,12 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         )::int END AS unread_normal,
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
           WHERE NOT um.urgent AND cm.following = true
-            AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
-            AND NOT (NOT cm.muted AND ${imp})
+            AND (
+              (um.kind = 'system' AND um.payload->>'event' = 'company_member_joined')
+              OR (um.kind <> 'system'
+                  AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
+                  AND NOT (NOT cm.muted AND ${imp}))
+            )
         )::int END AS unread_quiet
       FROM messages um
       WHERE NOT cm.snoozed
@@ -129,7 +134,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
                  AND (cm.last_read_at IS NULL OR c.last_edited_at > cm.last_read_at)))
         AND um.conversation_id = c.id
         AND um.author_id <> ${userId}::uuid
-        AND um.kind <> 'system'
+        AND (um.kind <> 'system' OR um.payload->>'event' = 'company_member_joined')
         AND um.deleted_at IS NULL
         AND NOT um.obliterated
         AND (
@@ -156,7 +161,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
 
 const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
   SELECT
-    c.id, c.type, c.title, c.description, c.visibility, c.permissions, c.avatar_file_id,
+    c.id, c.type, c.system_key, c.title, c.description, c.visibility, c.permissions, c.avatar_file_id,
     c.task_id, c.letter_id, c.project_id, c.node_id, c.entity_closed,
     c.last_message_at,
     ${ACTIVITY_EXPR(userId)} AS last_activity_at,

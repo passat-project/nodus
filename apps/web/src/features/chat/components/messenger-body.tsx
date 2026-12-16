@@ -1,12 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
-import { api } from '../../../shared/api-client.js';
-import { useAuthStore } from '../../../shared/auth-store.js';
-import { useActiveUsersList } from '../../../shared/api/users-list.js';
-import { invalidateConversationLists } from '../../../shared/chat/conversation-list-invalidation.js';
-import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import {
@@ -22,13 +18,19 @@ import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useConversations } from '../api/chat-api.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
-import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
 import { MessengerSidebar } from './messenger-sidebar.js';
 import { useMessengerProjectSelection } from './messenger-project-selection.js';
-import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 import { useMessengerDismiss } from './use-messenger-dismiss.js';
+import { useOpenDirectChat } from './use-open-direct-chat.js';
+
+const LazyChatSettings = lazy(() =>
+  import('./chat-settings.js').then((m) => ({ default: m.ChatSettings })),
+);
+const LazyProjectSpace = lazy(() =>
+  import('./project-space/project-space.js').then((m) => ({ default: m.ProjectSpace })),
+);
 
 export type ChatTab = MessengerTabId;
 
@@ -74,6 +76,7 @@ export function MessengerBody({
   });
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [prevTab, setPrevTab] = useState<ChatTab>(tab);
@@ -82,9 +85,17 @@ export function MessengerBody({
     setIncludeClosed(false);
     setUnreadOnly(false);
     setQuery('');
+    setSearchFocused(false);
   }
 
-  const search = useDebouncedValue(isMobile ? '' : query.trim(), 250);
+  const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
+  const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
+    query,
+    searchFocused,
+    unreadOnly,
+    peopleEnabled: !isMobile && tab === 'chats',
+    debounceDisabled: isMobile,
+  });
   const { data, isError } = useConversations();
   const tabQuery = useScopedConversations('chats', search, false, unreadOnly);
   const tabItems = useMemo(
@@ -102,66 +113,22 @@ export function MessengerBody({
     [projectsQuery.data],
   );
 
-  const meId = useAuthStore((s) => s.user?.id);
-  const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
-  const q = isMobile ? '' : query.trim().toLowerCase();
-  const { data: usersData } = useActiveUsersList({ enabled: tab === 'chats' && q.length >= 2 });
   const queryClient = useQueryClient();
 
   useEffect(() => {
     prefetchStickerPacks(queryClient);
   }, [queryClient]);
 
-  const directPeerIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const c of tabItems) {
-      if (c.type === 'direct') {
-        for (const m of c.membersPreview) ids.add(m.id);
-      }
-    }
-    return ids;
-  }, [tabItems]);
+  const visibleTabItems = useMemo(
+    () => filterConversations(tabItems),
+    [filterConversations, tabItems],
+  );
 
-  const peopleMatches = useMemo(() => {
-    if (q.length < 2 || tab !== 'chats') return [];
-    return (usersData?.items ?? []).filter(
-      (u: UserListItem) =>
-        u.status === 'active' &&
-        u.id !== meId &&
-        u.displayName.toLowerCase().includes(q) &&
-        !directPeerIds.has(u.id),
-    );
-  }, [q, tab, usersData, directPeerIds, meId]);
-
-  async function openDirectChat(userId: string): Promise<void> {
-    try {
-      const conversation = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
-        method: 'POST',
-      });
-      await api(`/chat/conversations/${conversation.id}`, {
-        method: 'PATCH',
-        body: { hidden: false },
-      });
-      await invalidateConversationLists(queryClient);
-      setQuery('');
-      onSelectConversation(conversation.id, conversation.type);
-    } catch {
-      setQuery('');
-    }
-  }
-
-  async function revealAndOpen(conversation: ConversationListItem): Promise<void> {
-    try {
-      await api(`/chat/conversations/${conversation.id}`, {
-        method: 'PATCH',
-        body: { hidden: false },
-      });
-      await invalidateConversationLists(queryClient);
-    } finally {
-      setQuery('');
-      onSelectConversation(conversation.id, conversation.type);
-    }
-  }
+  const { openDirectChat, revealAndOpen } = useOpenDirectChat({
+    setQuery,
+    setSearchFocused,
+    onSelectConversation,
+  });
 
   const active = useActiveConversation(
     conversationId,
@@ -199,7 +166,9 @@ export function MessengerBody({
     if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.chat.tabSettings} />;
     return (
       <div className="relative flex h-full flex-col">
-        <ChatSettings />
+        <Suspense fallback={null}>
+          <LazyChatSettings />
+        </Suspense>
       </div>
     );
   }
@@ -225,13 +194,14 @@ export function MessengerBody({
             unread={unread}
             query={query}
             search={search}
+            searchFocused={searchFocused}
             unreadOnly={unreadOnly}
             includeClosed={includeClosed}
             conversationId={conversationId}
             activeProjectId={activeProject?.id}
             projectItems={projectItems}
             projectsLoading={projectsQuery.isLoading}
-            tabItems={tabItems}
+            tabItems={visibleTabItems}
             tabLoading={tabQuery.isLoading}
             hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
             isFetchingNextPage={
@@ -240,7 +210,15 @@ export function MessengerBody({
             peopleMatches={peopleMatches}
             createKind={createKind}
             onQueryChange={setQuery}
-            onToggleUnreadOnly={() => setUnreadOnly((v) => !v)}
+            onSearchFocus={() => setSearchFocused(true)}
+            onDismissSearch={() => setSearchFocused(false)}
+            onToggleUnreadOnly={() =>
+              setUnreadOnly((v) => {
+                const next = !v;
+                if (next) setSearchFocused(false);
+                return next;
+              })
+            }
             onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
             onTabChange={onTabChange}
             onSelectConversation={onSelectConversation}
@@ -257,21 +235,23 @@ export function MessengerBody({
         {showWorkspace ? (
           isProjectsTab ? (
             activeProject ? (
-              <ProjectSpace
-                key={activeProject.id}
-                project={activeProject}
-                targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
-                targetConversation={targetMatchesActiveSpace ? active : null}
-                targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
-                onBackToList={
-                  isMobile
-                    ? () => {
-                        clearSelection();
-                        onBackToList?.();
-                      }
-                    : undefined
-                }
-              />
+              <Suspense fallback={null}>
+                <LazyProjectSpace
+                  key={activeProject.id}
+                  project={activeProject}
+                  targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
+                  targetConversation={targetMatchesActiveSpace ? active : null}
+                  targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
+                  onBackToList={
+                    isMobile
+                      ? () => {
+                          clearSelection();
+                          onBackToList?.();
+                        }
+                      : undefined
+                  }
+                />
+              </Suspense>
             ) : (
               <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
                 <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
@@ -279,19 +259,26 @@ export function MessengerBody({
                 </span>
               </div>
             )
-          ) : active ? (
-            <ChatWorkspace
-              conversation={active}
-              threadRootId={threadRootId}
-              onOpenThread={onOpenThread}
-              onCloseThread={onCloseThread}
-              onBackToList={onBackToList}
-            />
           ) : (
-            <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
-              <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
-                <span className="optical-center">{ui.chat.selectConversation}</span>
-              </span>
+            // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром),
+            // поэтому при выборе чата или сбросе по Esc фон остаётся статичным и не дёргается.
+            <div className="relative flex min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+              {active ? (
+                <ChatWorkspace
+                  conversation={active}
+                  threadRootId={threadRootId}
+                  onOpenThread={onOpenThread}
+                  onCloseThread={onCloseThread}
+                  onBackToList={onBackToList}
+                  showWallpaper={false}
+                />
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-6">
+                  <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                    <span className="optical-center">{ui.chat.selectConversation}</span>
+                  </span>
+                </div>
+              )}
             </div>
           )
         ) : null}

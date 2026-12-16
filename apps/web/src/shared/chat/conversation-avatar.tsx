@@ -1,6 +1,7 @@
 import { Folder, ListTodo, Mail, Megaphone, MessageSquare, Users } from 'lucide-react';
 import type { ConversationListItem, ConversationType } from '@nodus/contracts';
 
+import { CompanyChatGlyph } from '../ui/company-chat-glyph.js';
 import { NotesGlyph } from '../ui/notes-glyph.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { ProcessTypeIdentityIcon } from '../ui/process-type-identity-icon.js';
@@ -46,6 +47,8 @@ export function ConversationAvatar({
 }) {
   const TypeIcon = conversationTypeIcon[conversation.type];
   const notes = isNotesConversation(conversation, meId);
+  const systemKey = conversation.systemKey ?? null;
+  const isSystemChatTile = systemKey !== null && !conversation.avatarUrl;
   const processType =
     conversation.type === 'task'
       ? conversation.task?.type
@@ -62,6 +65,8 @@ export function ConversationAvatar({
     <span className={cn('relative inline-flex shrink-0 items-center justify-center', className)}>
       {notes ? (
         <NotesGlyph className="size-full" />
+      ) : isSystemChatTile ? (
+        <CompanyChatGlyph systemKey={systemKey} className="size-full" />
       ) : isEntityTile ? (
         <ProcessTypeIdentityIcon
           color={processType?.color}
@@ -76,7 +81,7 @@ export function ConversationAvatar({
           className="size-full"
         />
       )}
-      {TypeIcon && !isEntityTile ? (
+      {TypeIcon && !isEntityTile && !isSystemChatTile ? (
         <span
           aria-hidden
           className="absolute -right-0.5 -bottom-0.5 rounded-full bg-muted p-0.5 text-muted-foreground"

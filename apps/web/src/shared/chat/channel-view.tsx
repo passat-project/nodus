@@ -54,6 +54,7 @@ export function ChannelView({
   header,
   threadBarClass = 'h-14',
   canPost,
+  showWallpaper = true,
 }: {
   conversationId: string;
   threadRootId: string | null;
@@ -61,6 +62,8 @@ export function ChannelView({
   onCloseThread: () => void;
   /** Доменный гейт ленты (канал проекта: объявления — только руководство). */
   canPost?: boolean;
+  /** Отключается, когда фон уже вынесен на внешний контейнер мессенджера. */
+  showWallpaper?: boolean;
   /** Бар беседы — рендерится в колонке ленты (сжимается вместе с ней при
    *  открытии треда); у карточки проекта своего бара нет — не передаётся. */
   header?: ReactNode;
@@ -201,6 +204,7 @@ export function ChannelView({
                 onCloseThread={onCloseThread}
                 openThreadId={threadRootId}
                 canPost={canPost}
+                showWallpaper={showWallpaper}
               />
             </div>
           </div>
@@ -210,8 +214,8 @@ export function ChannelView({
               role=separator из дерева доступности. */}
           <div
             className={cn(
-              'relative w-px shrink-0 bg-border transition-opacity',
-              !open && 'opacity-0',
+              'relative shrink-0 transition-opacity',
+              open ? 'w-px bg-border opacity-100' : 'w-0 overflow-hidden opacity-0',
             )}
           >
             {open ? (

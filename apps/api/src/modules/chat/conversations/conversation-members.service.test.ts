@@ -35,6 +35,7 @@ function makeRepo() {
         id: string;
         type: string;
         projectId: string | null;
+        systemKey?: string | null;
         permissions: typeof DEFAULT_CONVERSATION_PERMISSIONS;
       }> => ({
         id: CONV,
@@ -387,6 +388,29 @@ describe('канал: с проектом состав ведёт проект, 
     await s.members.remove(MEMBER, CONV, PEER);
     expect(s.repo.removeMember).toHaveBeenCalledWith(CONV, PEER, TX);
     expect(s.eventBus.emit).toHaveBeenCalled();
+  });
+
+  it('системный чат компании (systemKey !== null) блокирует add, remove и updateInfo (changeInfo) (#1590)', async () => {
+    s.repo.findTypeAndPermissions.mockResolvedValue({
+      id: CONV,
+      type: 'project_channel',
+      projectId: null,
+      systemKey: 'company_news',
+      permissions: DEFAULT_CONVERSATION_PERMISSIONS,
+    });
+    s.repo.findMembership.mockResolvedValue(membershipOf(MEMBER, 'owner'));
+
+    await expect(s.members.add(MEMBER, CONV, { userIds: [PEER] })).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+    });
+    await expect(s.members.remove(MEMBER, CONV, PEER)).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+    });
+    await expect(
+      s.conversations.updateInfo(MEMBER, CONV, { title: 'Новое имя' }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+    });
   });
 });
 

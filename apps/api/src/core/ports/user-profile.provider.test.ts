@@ -38,6 +38,20 @@ describe('UserProfileProvider.listActiveIds (#434)', () => {
     });
   });
 
+  it('findFirstActiveAdminId выбирает только действующего админа портала (#1590)', async () => {
+    const findFirst = vi.fn(async () => ({ id: 'admin-1' }));
+    const provider = new UserProfileProvider({ user: { findFirst } } as never, {} as never);
+    await expect(provider.findFirstActiveAdminId()).resolves.toBe('admin-1');
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        status: 'active',
+        roles: { some: { role: { code: 'admin' } } },
+      },
+      select: { id: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  });
+
   it('findWorkRates возвращает карту ставок с дефолтом 1 и не ходит в БД на пустом списке (#1201)', async () => {
     const findMany = vi.fn(async () => [
       { id: 'u1', workRate: 0.5 },

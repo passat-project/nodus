@@ -176,6 +176,9 @@ export class ConversationItemMapper {
             : null,
         visibility: (row.visibility as ConversationListItem['visibility']) ?? null,
         description: row.description,
+        ...(row.system_key
+          ? { systemKey: row.system_key as ConversationListItem['systemKey'] }
+          : {}),
         project:
           row.project_id && (this.projectReader || (row.type !== 'task' && row.type !== 'letter'))
             ? (projectRefs.get(row.project_id) ?? null)

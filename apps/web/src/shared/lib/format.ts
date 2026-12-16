@@ -203,32 +203,53 @@ export function plural(n: number, forms: readonly [string, string, string]): str
   return forms[2] ?? '';
 }
 
+/** Паттерн отчества в последнем токене исторических ФИО (без скобок, #1589). */
+const PATRONYMIC_TOKEN_RE =
+  /^(?!.*[()]).*(?:ович|евич|овна|евна|ична|инична|улы|оглы|кызы)$|^(?:ильич|кузьмич|фомич|лукич|никитич|саввич|яковлевич)$/i;
+
+/** Разбивает ФИО и отделяет отчество только если последний токен действительно отчество (#1589). */
+function splitWithoutPatronymic(displayName: string): {
+  tokens: string[];
+  hadPatronymic: boolean;
+} {
+  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 3) {
+    return { tokens: parts, hadPatronymic: false };
+  }
+  const last = parts[parts.length - 1] ?? '';
+  if (PATRONYMIC_TOKEN_RE.test(last)) {
+    return { tokens: parts.slice(0, -1), hadPatronymic: true };
+  }
+  return { tokens: parts, hadPatronymic: false };
+}
+
 /** Короткое имя человека для компактных строк (просмотры чата, вердикт
  *  раунда 4: «имя фамилия, без отчества»). Полное имя в справочнике —
- * «Фамилия Имя Отчество»; здесь — «Имя Фамилия». Короткие формы (два токена
- *  и менее) не трогаем («Администратор Системный»). */
+ *  «Фамилия Имя [Отчество]», включая двойные фамилии («Гринюк (Ермакович) Анна»).
+ *  Если в строке 3+ слов было отчество — переставляет в «Имя Фамилия»;
+ *  современные формы без отчества (включая двойные фамилии) сохраняет целиком. */
 export function shortPersonName(displayName: string): string {
-  const parts = displayName.trim().split(/\s+/);
-  if (parts.length < 3) return displayName;
-  return `${parts[1]} ${parts[0]}`;
+  const { tokens, hadPatronymic } = splitWithoutPatronymic(displayName);
+  if (tokens.length === 0) return '';
+  if (!hadPatronymic || tokens.length < 2) return tokens.join(' ');
+  const firstName = tokens[tokens.length - 1] ?? '';
+  const lastName = tokens.slice(0, -1).join(' ');
+  return `${firstName} ${lastName}`;
 }
 
-/** Имя из «Фамилия Имя [Отчество]» — приветствия по имени (#132: раньше
- *  split(' ')[0] давал ФАМИЛИЮ — «Добрый день, Климович»). Единственный
- *  токен возвращается как есть. */
+/** Имя из «Фамилия [ВтораяФамилия] Имя [Отчество]» — приветствия по имени (#132, #1589).
+ *  Единственный токен возвращается как есть. */
 export function firstNameOf(displayName: string | null | undefined): string {
   if (!displayName) return '';
-  const parts = displayName.trim().split(/\s+/);
-  return parts[1] ?? parts[0] ?? '';
+  const { tokens } = splitWithoutPatronymic(displayName);
+  if (tokens.length === 0) return '';
+  return tokens[tokens.length - 1] ?? '';
 }
 
-/** «Фамилия Имя Отчество» → «Фамилия Имя» (#132 р.5): отчества убраны из UI,
- *  но СТАРЫЕ снапшоты сообщений (UserRef.displayName вшит в реплаи,
- *  пересылки, просмотры, typing) не мигрируются — фронт чистит НАВСЕГДА.
- *  Правило простое: ≥3 токенов → третий отбрасывается; короткие формы
- *  («Имя Фамилия», «Администратор») не трогаем. */
+/** «Фамилия [ВтораяФамилия] Имя [Отчество]» → «Фамилия [ВтораяФамилия] Имя» (#132 р.5, #1589):
+ *  сохраняет двойные фамилии (в т.ч. в скобках вроде «Гринюк (Ермакович) Анна»),
+ *  убирает только отчество из старых снапшотов сообщений. */
 export function withoutPatronymic(displayName: string): string {
-  const parts = displayName.trim().split(/\s+/);
-  if (parts.length < 3) return displayName;
-  return `${parts[0]} ${parts[1]}`;
+  const { tokens } = splitWithoutPatronymic(displayName);
+  return tokens.join(' ');
 }

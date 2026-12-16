@@ -19,10 +19,20 @@ describe('MessengerPeopleMatches', () => {
     expect(container.textContent).toBe('');
 
     const users = [
-      { id: 'u-1', displayName: 'Иванов Пётр Сергеевич', avatarUrl: null },
+      {
+        id: 'u-1',
+        displayName: 'Гринюк (Ермакович) Анна Сергеевна',
+        avatarUrl: null,
+        positionName: 'Ведущий инженер',
+        departmentName: 'Отдел ГИП',
+      },
     ] as unknown as UserListItem[];
-    rerender(<MessengerPeopleMatches people={users} onPick={onPick} />);
+    rerender(<MessengerPeopleMatches people={users} heading="Все сотрудники" onPick={onPick} />);
 
+    expect(screen.getByText('Все сотрудники')).not.toBeNull();
+    expect(screen.getByText('Гринюк (Ермакович) Анна')).not.toBeNull();
+    expect(screen.getByText('Ведущий инженер')).not.toBeNull();
+    expect(screen.getByText('Отдел ГИП')).not.toBeNull();
     fireEvent.click(screen.getByRole('button'));
     expect(onPick).toHaveBeenCalledWith('u-1');
   });

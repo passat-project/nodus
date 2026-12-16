@@ -7,11 +7,14 @@
 /// - (user_min, user_max) WHERE type='direct' + CHECK user_min <= user_max;
 /// - (project_id) WHERE type='project_channel' AND project_id IS NOT NULL;
 /// - (project_id) WHERE type='project_chat' AND project_id IS NOT NULL (#456);
-/// - (node_id) WHERE type='project_node' AND node_id IS NOT NULL (#456).
+/// - (node_id) WHERE type='project_node' AND node_id IS NOT NULL (#456);
+/// - (system_key) WHERE system_key IS NOT NULL (#1590).
 model Conversation {
   id            String    @id @default(uuid()) @db.Uuid
   /// direct | group | project_channel | project_chat | project_node | task | letter.
   type          String
+  /// Системный ключ общекорпоративной беседы: company_general | company_news (#1590).
+  systemKey     String?   @map("system_key")
   title         String?
   description   String?
   /// closed | open (null у direct/task/letter).

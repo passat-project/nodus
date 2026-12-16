@@ -69,12 +69,12 @@ export class GroupSystemMessagesHandler {
         );
         return;
       case CHAT_EVENTS.MEMBER_ADDED:
-        if (isGroup) {
+        if (isGroup && !conv.systemKey) {
           await this.onMembersAdded(conversationId, event as DomainEvent<ChatMemberAddedPayload>);
         }
         return;
       case CHAT_EVENTS.MEMBER_REMOVED:
-        if (isGroup) {
+        if (isGroup && !conv.systemKey) {
           await this.onMemberRemoved(
             conversationId,
             event as DomainEvent<ChatMemberRemovedPayload>,

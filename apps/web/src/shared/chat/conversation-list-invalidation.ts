@@ -1,5 +1,10 @@
-import type { QueryClient } from '@tanstack/react-query';
-import { NO_PROJECT_SPACE_ID } from '@nodus/contracts';
+import type { InfiniteData, QueryClient } from '@tanstack/react-query';
+import {
+  NO_PROJECT_SPACE_ID,
+  type ChatMessage,
+  type ConversationListItem,
+  type Paginated,
+} from '@nodus/contracts';
 
 import { invalidateNow } from '../api/task-invalidate.js';
 import { chatKeys } from './chat-keys.js';
@@ -61,4 +66,46 @@ export function invalidateChatConversationMutation(
 /** Ключ куста бесед (им инвалидируют батчеры и мутации) — провести точечно. */
 export function isConversationListsKey(key: readonly unknown[]): boolean {
   return JSON.stringify(key) === JSON.stringify(chatKeys.conversations());
+}
+
+/**
+ * Прогревает кэш нового или только что открытого личного диалога ДО навигации (#1589):
+ * исключает многократную перерисовку правой панели («Выберите беседу» → пусто → скелетон → пустой чат).
+ */
+export function warmDirectConversationCache(
+  queryClient: QueryClient,
+  conversation: ConversationListItem,
+): void {
+  const ready: ConversationListItem = conversation.hidden
+    ? { ...conversation, hidden: false }
+    : conversation;
+
+  queryClient.setQueryData(chatKeys.conversation(ready.id), ready);
+  queryClient.setQueryData(chatKeys.conversationLookup(ready.id), ready);
+
+  queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
+    if (!old) return old;
+    if (old.items.some((c) => c.id === ready.id)) return old;
+    return { ...old, items: [ready, ...old.items] };
+  });
+
+  queryClient.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(
+    chatKeys.scoped('chats', undefined, false, false),
+    (old) => {
+      if (!old || old.pages.length === 0) return old;
+      if (old.pages.some((p) => p.items.some((c) => c.id === ready.id))) return old;
+      const [first, ...rest] = old.pages;
+      return { ...old, pages: [{ ...first!, items: [ready, ...first!.items] }, ...rest] };
+    },
+  );
+
+  if (
+    ready.lastMessage === null &&
+    queryClient.getQueryData(chatKeys.messages(ready.id)) === undefined
+  ) {
+    queryClient.setQueryData<Paginated<ChatMessage>>(chatKeys.messages(ready.id), {
+      items: [],
+      nextCursor: null,
+    });
+  }
 }

@@ -84,24 +84,37 @@ export class SystemMessageService {
   /** Записывает одну системную строку в беседу; тихо выходит при выключенном чате или дубле. */
   async post(input: PostSystemMessageInput): Promise<boolean> {
     if (!(await this.featureFlags.isEnabled('chat'))) return false;
+    const prepared = this.prepareInput(input);
+    if (!prepared) return false;
+    return this.txRunner.run((tx) => this.writeInTx(tx, prepared));
+  }
+
+  /**
+   * Записывает системную строку внутри уже открытой транзакции вызывающего
+   * (для атомарности с изменением состава/сущности без риска потери при сбое, #1590).
+   */
+  async postInTx(tx: TransactionClient, input: PostSystemMessageInput): Promise<boolean> {
+    const prepared = this.prepareInput(input);
+    if (!prepared) return false;
+    return this.writeInTx(tx, prepared);
+  }
+
+  private prepareInput(input: PostSystemMessageInput) {
     const block = sanitizeSystemBlock(input.block);
     const text = formatSystemBlockText(block, input.fallbackText ?? '').trim();
-    if (!text) return false;
+    if (!text) return null;
     const authorId = block.systemActor || !input.actorId ? CHAT_SYSTEM_AUTHOR_ID : input.actorId;
     const clientMessageId = input.suffix
       ? `sys:${input.eventId}:${input.suffix}`
       : `sys:${input.eventId}`;
-
-    return this.txRunner.run((tx) =>
-      this.writeInTx(tx, {
-        conversationId: input.conversationId,
-        authorId,
-        clientMessageId,
-        text,
-        block,
-        createdAt: input.createdAt ?? new Date(),
-      }),
-    );
+    return {
+      conversationId: input.conversationId,
+      authorId,
+      clientMessageId,
+      text,
+      block,
+      createdAt: input.createdAt ?? new Date(),
+    };
   }
 
   /**

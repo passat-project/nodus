@@ -19,6 +19,8 @@ interface ThreadFeedProps {
    *  объявление, пишут только руководство и `project.channel.post` (Р8 #52);
    *  треды при этом открыты всем участникам. */
   canPost?: boolean;
+  /** Отключается, когда фон уже вынесен на внешний контейнер мессенджера. */
+  showWallpaper?: boolean;
 }
 
 /**
@@ -47,6 +49,7 @@ function ChannelFeedGate({
   onCloseThread,
   openThreadId,
   canPost,
+  showWallpaper = true,
 }: ThreadFeedProps) {
   const userId = useAuthStore((s) => s.user?.id);
   const scope = channelFeedScope(conversationId);
@@ -77,6 +80,7 @@ function ChannelFeedGate({
       onCloseThread={onCloseThread}
       openThreadId={openThreadId}
       canPost={canPost}
+      showWallpaper={showWallpaper}
     />
   );
 }

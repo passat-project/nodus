@@ -21,6 +21,7 @@ export const systemMessageStrings = {
     avatarSet: 'Обновил фото чата',
     avatarRemoved: 'Удалил фото чата',
     messagePinned: 'Закрепил сообщение',
+    companyMemberJoined: 'В команде новый сотрудник',
   },
   /** Универсальные события сущностей (задачи, письма, проекты, папки). */
   entity: {

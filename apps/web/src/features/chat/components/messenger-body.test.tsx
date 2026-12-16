@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 const ids = vi.hoisted(() => ({
   conv: '00000000-0000-4000-8000-0000000000a1',
@@ -19,30 +20,54 @@ const conversation = vi.hoisted(() => ({
   readOnly: false,
 }));
 
+const scopedConversationsSpy = vi.fn<
+  (...args: unknown[]) => { data: { pages: Array<{ items: (typeof conversation)[] }> } }
+>(() => ({
+  data: { pages: [{ items: [conversation] }] },
+}));
+
 vi.mock('../api/chat-api.js', () => ({
   useConversations: () => ({ data: { items: [conversation] }, isError: false }),
 }));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
-  useScopedConversations: () => ({ data: { pages: [{ items: [conversation] }] } }),
+  useScopedConversations: (...args: unknown[]) => scopedConversationsSpy(...args),
   useActiveConversation: () => conversation,
   useChatUnreadSummary: () => ({ data: undefined }),
 }));
 vi.mock('../../../shared/api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: [] } }),
-  useActiveUsersList: () => ({ data: { items: [] } }),
+  useActiveUsersList: () => ({
+    data: {
+      items: [
+        {
+          id: 'u-anna',
+          displayName: 'Гринюк (Ермакович) Анна Сергеевна',
+          avatarUrl: null,
+          status: 'active',
+          positionName: 'Инженер',
+          departmentName: 'Отдел ГИП',
+        },
+      ],
+    },
+  }),
 }));
 vi.mock('../../../shared/chat/conversation-open-responder.js', () => ({
   ConversationOpenResponder: () => null,
 }));
 vi.mock('./conversation-list.js', () => ({
   ConversationList: ({
+    header,
     onSelect,
   }: {
+    header?: ReactNode;
     onSelect: (conversation: { id: string; type: string }) => void;
   }) => (
-    <button type="button" onClick={() => onSelect({ id: 'c-2', type: 'task' })}>
-      выбрать беседу
-    </button>
+    <div>
+      {header}
+      <button type="button" onClick={() => onSelect({ id: 'c-2', type: 'task' })}>
+        выбрать беседу
+      </button>
+    </div>
   ),
 }));
 vi.mock('./chat-workspace.js', () => ({ ChatWorkspace: () => null }));
@@ -96,5 +121,36 @@ describe('MessengerBody (#719, #1510)', () => {
     mount(vi.fn(), onSelect);
     fireEvent.click(screen.getByRole('button', { name: 'выбрать беседу' }));
     expect(onSelect).toHaveBeenCalledWith('c-2', 'task');
+  });
+
+  it('поиск синхронизирует сотрудников и чаты единым debounce 250 мс и уважает «• Новые» (#1589)', () => {
+    vi.useFakeTimers();
+    try {
+      scopedConversationsSpy.mockClear();
+      mount(vi.fn());
+
+      const input = screen.getByRole('textbox', { name: ui.common.search });
+      fireEvent.focus(input);
+      // По фокусу с пустым поиском — сразу весь список сотрудников.
+      expect(screen.getByText('Гринюк (Ермакович) Анна')).not.toBeNull();
+
+      // Первые < 250 мс при вводе первой буквы остаётся каталог сотрудников без мерцания обычных чатов.
+      fireEvent.change(input, { target: { value: 'инженер' } });
+      expect(screen.getByText('Гринюк (Ермакович) Анна')).not.toBeNull();
+      expect(screen.queryByRole('button', { name: 'выбрать беседу' })).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(screen.getByText('Гринюк (Ермакович) Анна')).not.toBeNull();
+      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', 'инженер', false, false);
+
+      // При включении «• Новые» сотрудники скрываются, а в запрос идёт unreadOnly=true.
+      fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
+      expect(screen.queryByText('Гринюк (Ермакович) Анна')).toBeNull();
+      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', 'инженер', false, true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

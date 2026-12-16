@@ -12,6 +12,7 @@ import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCalendarKeys } from './calendar-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
+import { pushDirectoryKeys } from './directory-invalidation.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
 import { pushViewsKeys } from './views-invalidation.js';
@@ -91,6 +92,8 @@ export function dispatchDomainInvalidation(
   } else if (pushRegistryKeys(batcher, envelope.type, payload)) {
     return;
   } else if (pushAbsenceKeys(batcher, envelope.type, payload, queryClient)) {
+    return;
+  } else if (pushDirectoryKeys(batcher, envelope.type)) {
     return;
   } else if (pushHomeKeys(batcher, envelope.type)) {
     return;

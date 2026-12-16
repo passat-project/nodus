@@ -17,6 +17,11 @@ import {
   type RealtimeEnvelope,
 } from '@nodus/contracts';
 
+import {
+  DIRECTORY_BROADCAST,
+  routeStickerEvent,
+  toAnonymizedDirectoryBroadcast,
+} from './route-directory-events.ts';
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
@@ -43,12 +48,6 @@ export const USER_SESSIONS_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSIONS_REVOKE
 
 /** Смена прав или состава роли (SEC-18): клиенты обязаны перепройти хендшейк со свежим JWT. */
 export const ROLE_ACCESS_CHANGED_EVENT = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
-
-/** Установка/снятие пака «себе» (#318): меняется только набор владельца. */
-const STICKER_INSTALL_EVENTS = new Set<string>([
-  CHAT_EVENTS.STICKER_PACK_INSTALLED,
-  CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
-]);
 
 /** Каталожные события без персональных данных — широковещательно в presence (#428, #431, #556, #1319). */
 const CATALOG_BROADCAST = new Set<string>([
@@ -141,6 +140,9 @@ export async function routeEnvelope(
       // дожидается drain), клиент получает `io server disconnect` без автореконнекта.
       io.in(room).disconnectSockets(true);
     }
+    if (DIRECTORY_BROADCAST.has(envelope.type)) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, toAnonymizedDirectoryBroadcast(envelope));
+    }
     return;
   }
 
@@ -180,6 +182,10 @@ export async function routeEnvelope(
     const anon: RealtimeEnvelope = { ...envelope };
     delete (anon as Partial<RealtimeEnvelope>).actorId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anon);
+    return;
+  }
+  if (DIRECTORY_BROADCAST.has(envelope.type)) {
+    io.to(PRESENCE_ROOM).emit(envelope.type, toAnonymizedDirectoryBroadcast(envelope));
     return;
   }
   if (CATALOG_BROADCAST.has(envelope.type)) {
@@ -303,7 +309,7 @@ export async function routeEnvelope(
   }
 
   if (envelope.type.startsWith('chat.sticker_')) {
-    routeStickerEvent(io, envelope, payload);
+    routeStickerEvent(io, envelope, payload, PRESENCE_ROOM, userRoom, emitToUsers);
     return;
   }
 
@@ -398,25 +404,6 @@ export async function routeEnvelope(
       emitter.emit(envelope.type, envelope);
     }
   }
-}
-
-function routeStickerEvent(
-  io: Server,
-  envelope: RealtimeEnvelope,
-  payload: Record<string, unknown>,
-): void {
-  if (STICKER_INSTALL_EVENTS.has(envelope.type)) {
-    if (typeof payload.userId === 'string') {
-      io.to(userRoom(payload.userId)).emit(envelope.type, envelope);
-    }
-    return;
-  }
-  if (payload.scope === 'corporate') {
-    io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
-    return;
-  }
-  // Личный пак: только видящие его; без scope/audience (старый формат) — никому.
-  emitToUsers(io, envelope, memberIdsOf(payload.audience));
 }
 
 function memberIdsOf(value: unknown): string[] {

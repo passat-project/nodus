@@ -37,6 +37,7 @@ export function ChatWorkspace({
   onOpenThread,
   onCloseThread,
   onBackToList,
+  showWallpaper = true,
 }: {
   conversation: ConversationListItem;
   threadRootId: string | null;
@@ -44,6 +45,8 @@ export function ChatWorkspace({
   onCloseThread: () => void;
   /** Возврат к списку бесед в мобильном master-detail режиме (#1283). */
   onBackToList?: () => void;
+  /** Отключается в мессенджере, где фон лежит на общем правом контейнере (без скачка при Esc). */
+  showWallpaper?: boolean;
 }) {
   // Панель беседы (закон: у каждого чата) — хостится рабочей областью;
   // тоггл — кнопка СПРАВА ВВЕРХУ бара беседы (канон кнопки «О задаче»).
@@ -131,6 +134,7 @@ export function ChatWorkspace({
           onCloseThread={onCloseThread}
           header={bar}
           threadBarClass="h-14"
+          showWallpaper={showWallpaper}
         />
       ) : (
         // Колонка чата: overflow-hidden — на узких окнах лента гибнет в 0
@@ -142,12 +146,13 @@ export function ChatWorkspace({
           {bar}
           <div className="relative z-0 flex min-h-0 flex-1">
             {notes ? (
-              <NotesPane conversationId={conversation.id} />
+              <NotesPane conversationId={conversation.id} showWallpaper={showWallpaper} />
             ) : (
               <ConversationPane
                 conversationId={conversation.id}
                 showAuthor={conversation.type !== 'direct'}
                 conversation={conversation}
+                showWallpaper={showWallpaper}
               />
             )}
           </div>

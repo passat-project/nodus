@@ -85,6 +85,7 @@ export function ConversationPane({
   emptyLabel = ui.chat.directEmpty,
   conversation,
   composerClassName,
+  showWallpaper = true,
 }: {
   conversationId: string;
   showAuthor?: boolean;
@@ -92,6 +93,8 @@ export function ConversationPane({
   emptyLabel?: string;
   /** Геометрия композера хоста (карточка задачи: высота покоя = бар действий). */
   composerClassName?: string;
+  /** Отключается, когда фон уже вынесен на внешний контейнер мессенджера. */
+  showWallpaper?: boolean;
   /** Строка беседы от find-or-create хоста (чат задачи, личка): якорь
    *  непрочитанных и черновик, когда беседы нет в первой странице списка. */
   conversation?: ConversationListItem;
@@ -108,7 +111,12 @@ export function ConversationPane({
   );
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+    <div
+      className={cn(
+        'flex h-full min-w-0 flex-1 flex-col',
+        showWallpaper && 'chat-wallpaper bg-chat-zone',
+      )}
+    >
       {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
           островке композера (вердикт 24.09 — верх ленты не двигается). */}
       <PinBar conversationId={conversationId} />

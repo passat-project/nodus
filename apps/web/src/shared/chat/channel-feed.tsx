@@ -1,38 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui } from '@nodus/contracts';
-import {
-  MessageScroller,
-  MessageScrollerContent,
-  MessageScrollerProvider,
-  MessageScrollerViewport,
-} from '@nodus/ui/components/message-scroller';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
-import { MessageGroup } from '@nodus/ui/components/message';
+import { ui, type ChatMessage } from '@nodus/contracts';
+import { MessageScrollerProvider } from '@nodus/ui/components/message-scroller';
 import { cn } from '@nodus/ui/lib/utils';
-import type { ChatMessage } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { useChannelBlocks } from './channel-blocks.js';
+import { ChannelFeedScroller } from './channel-feed-scroller.js';
 import { ChatComposer } from './chat-composer.js';
 import { useChatAlignment } from './chat-layout.js';
-import { ConversationViewsLine } from './views-line.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
-import { FeedScrollerButton } from './feed-scroller-button.js';
 import { buildMessageRuns } from './message-groups.js';
-import { DayBubble } from './day-bubble.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
-import { FeedWindowBlocks } from './feed-window-blocks.js';
 import { useFeedEnterMotion } from './use-feed-enter-motion.js';
 import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
 import type { FeedPosition } from './feed-position-store.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useJumpResponder } from './use-jump-responder.js';
-import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-lightbox-store.js';
+import type { ChatGalleryScopeConfig } from './media-lightbox-store.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { selectionComposerProps, useFeedSelection } from './use-feed-selection.js';
 import { useBoxSelection } from './use-box-selection.js';
@@ -93,6 +82,7 @@ export function ChannelFeed({
   onCloseThread,
   openThreadId,
   canPost,
+  showWallpaper = true,
 }: {
   conversationId: string;
   /** Запомненное место чтения; null — открыть вниз. */
@@ -101,6 +91,8 @@ export function ChannelFeed({
   onCloseThread: () => void;
   openThreadId: string | null;
   canPost?: boolean;
+  /** Отключается, когда общий фон уже лежит под шапкой в родительском мессенджере. */
+  showWallpaper?: boolean;
 }) {
   const scope = channelFeedScope(conversationId);
 
@@ -281,7 +273,12 @@ export function ChannelFeed({
   );
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+    <div
+      className={cn(
+        'flex h-full min-w-0 flex-1 flex-col',
+        showWallpaper && 'chat-wallpaper bg-chat-zone',
+      )}
+    >
       {/* Пин-бар НА МЕСТЕ и в селекте: батч-команды — узкий островок
           композера (вердикт 24.09 — верх ленты не двигается). */}
       <PinBar conversationId={conversationId} onOpenThread={onOpenThread} />
@@ -310,64 +307,24 @@ export function ChannelFeed({
             />
           ) : null}
           <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
-          {/* Браузерное якорение выключено: геометрию держит окно ленты —
-              ровно одна компенсация (#1133). */}
-          <MessageScroller className="@container min-h-0 flex-1">
-            <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
-              {/* Р.12: скелетоны-полоски убраны (три широкие полосы на первое
-                  открытие после перезагрузки читались артефактом); лента
-                  загрузки — пустая, контент проявляется feed-reveal. */}
-              <MessageScrollerContent
-                className={cn(
-                  'feed-reveal pt-2 pr-4 pb-0 pl-4 @[480px]:pr-16',
-                  (selection.selectionActive || box.active) && 'select-none',
-                )}
-              >
-                {isLoading ? null : roots.length === 0 ? (
-                  <div className="flex h-full items-center justify-center">
-                    <Empty>
-                      <EmptyTitle>{ui.chat.feedEmpty}</EmptyTitle>
-                    </Empty>
-                  </div>
-                ) : (
-                  <MessageGroup className="gap-0">
-                    {/* Sentinel истории — первый элемент ленты (#307). */}
-                    {topSentinel}
-                    {/* Р.7: лента ЯКОРИТСЯ НИЗОМ (модель Telegram: переписка
-                        растёт снизу вверх — первый пост внизу, пустоты под
-                        контентом не бывает): якорение низа — канон
-                        MessageScrollerContent (h-max min-h-full justify-end),
-                        pill «Просмотрено» всегда у нижней кромки статично. */}
-                    <ChatGalleryScopeContext.Provider value={galleryScope}>
-                      <FeedWindowBlocks window={feedWindow} blocks={blocks} />
-                    </ChatGalleryScopeContext.Provider>
-                    {/* Метка просмотров — ВСЕГДА последний элемент ленты постов
-                        (модель Битрикс24); текст фильтруется от автора нижнего
-                        поста (views-line); зазор сверху = 1.5× нижнего (#132 р.2). */}
-                    {/* Пилюля просмотров — ВСЕГДА СЛЕВА (вердикт владельца 29.09:
-                        не выравнивается по сторонам даже в «По обе стороны»). */}
-                    <ConversationViewsLine
-                      conversationId={conversationId}
-                      conversation={conversation}
-                      messages={roots}
-                      className="mt-1"
-                    />
-                  </MessageGroup>
-                )}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
-            {/* Стрелка «вниз» (#175): та же, что в чатах, — с непрочитанными
-                плавный прыжок к первому непрочитанному посту, без — в конец;
-                чип-счётчик непрочитанных живёт на кнопке. */}
-            <FeedScrollerButton
-              firstUnreadId={firstUnreadId}
-              viewportRef={viewportRef}
-              unreadCount={conversation?.unreadCount ?? 0}
-              feedWindow={windowApi}
-              threadUnread={unreadThreadNav}
-            />
-          </MessageScroller>
+          <ChannelFeedScroller
+            conversationId={conversationId}
+            conversation={conversation}
+            viewportRef={viewportRef}
+            isLoading={isLoading}
+            roots={roots}
+            selectionActive={selection.selectionActive}
+            boxActive={box.active}
+            topSentinel={topSentinel}
+            galleryScope={galleryScope}
+            feedWindow={feedWindow}
+            blocks={blocks}
+            loadingOlder={loadingOlder}
+            hasMore={hasMore}
+            firstUnreadId={firstUnreadId}
+            windowApi={windowApi}
+            unreadThreadNav={unreadThreadNav}
+          />
         </MessageScrollerProvider>
       </FeedDropzone>
       {/* Композер ленты ВСЕГДА смонтирован (р.8): с правами — полный ввод,
