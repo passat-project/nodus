@@ -92,4 +92,25 @@ describe('useMenuFocusGuard (#599)', () => {
       menu.remove();
     }
   });
+
+  it('если фокус уже в другом открытом [role="menu"] — закрытие старого меню не крадёт фокус (#1622)', () => {
+    const { result } = renderHook(() => useMenuFocusGuard());
+    const closingMenu = document.createElement('div');
+    closingMenu.setAttribute('role', 'menu');
+    const otherMenu = document.createElement('div');
+    otherMenu.setAttribute('role', 'menu');
+    const otherItem = document.createElement('button');
+    otherMenu.appendChild(otherItem);
+    document.body.append(closingMenu, otherMenu);
+    otherItem.focus();
+    const event = { preventDefault: vi.fn(), currentTarget: closingMenu } as unknown as Event;
+
+    try {
+      result.current.contentProps.onCloseAutoFocus(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    } finally {
+      closingMenu.remove();
+      otherMenu.remove();
+    }
+  });
 });

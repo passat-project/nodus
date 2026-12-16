@@ -47,10 +47,15 @@ export function useMenuFocusGuard() {
         if (
           active instanceof HTMLElement &&
           active !== document.body &&
-          active !== document.documentElement &&
-          !active.closest('[role="menu"]')
+          active !== document.documentElement
         ) {
-          event.preventDefault();
+          // Сверяем с контейнером именно закрывающегося меню (`event.currentTarget`),
+          // чтобы не перепутать его с другим уже открытым `[role="menu"]` (#1622).
+          const closingMenu = event.currentTarget instanceof Node ? event.currentTarget : null;
+          const insideClosingMenu = closingMenu
+            ? closingMenu.contains(active)
+            : Boolean(active.closest('[role="menu"]'));
+          if (!insideClosingMenu) event.preventDefault();
         }
       },
     },

@@ -204,15 +204,21 @@ test.describe('живой чат: две сессии (#104)', () => {
     // событие → галочки у A; низ беседы у B открыт — квитанция уходит сама).
     await expect(pageA.getByLabel('просмотрено').first()).toBeVisible({ timeout: 10_000 });
 
-    // Разрыв сети: B офлайн → A шлёт второе → дожидаемся записи msg2 на сервер
-    // (индикатор «отправлено», а не только оптимистичный DOM) → B возвращается и догоняет (#1622).
+    // Разрыв сети: B офлайн → A шлёт второе → ждём реального POST /messages → 201 на сервере
+    // (а не только оптимистичного рендера с pending-галочкой) → B возвращается и догоняет (#1622).
     await contextB.setOffline(true);
     const msg2 = `e2e-ws-${RUN}-msg2`;
+    const sentMsg2 = pageA.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        res.url().includes(`/chat/conversations/${conversationId}/messages`) &&
+        res.status() === 201,
+      { timeout: 10_000 },
+    );
     await composer.fill(msg2);
     await composer.press('Enter');
-    const rowMsg2A = pageA.locator('[data-message-id]', { hasText: msg2 }).first();
-    await expect(rowMsg2A).toBeVisible({ timeout: 5_000 });
-    await expect(rowMsg2A.getByLabel('отправлено')).toBeVisible({ timeout: 5_000 });
+    await sentMsg2;
+    await expect(pageA.getByText(msg2).first()).toBeVisible({ timeout: 5_000 });
     await expect(pageB.getByText(msg2)).toBeHidden(); // офлайн — не видел
     await contextB.setOffline(false);
     await expect(pageB.getByText(msg2).first()).toBeVisible({ timeout: 20_000 });
@@ -275,7 +281,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     // ГАРДЫ premise: (1) лента B обязана быть загружена ДО колеса — на
     // медленном CI колесо по пустому/верхнему скроллеру тратилось впустую,
     // авто-догон ставил B вниз и msg3 оставался видимым; (2) после колеса
-    // утверждаем, что верх ДОСТИГНУТ (msg1 из теста 1) — иначе тест падает
+    // утверждаем, что верх ДОСТИГНУТ (якорное `topMsg` этого теста) — иначе тест падает
     // громко в месте причины, а не следствия.
     const viewportB = pageB.locator('[data-slot="message-scroller-viewport"]');
     await expect(viewportB.locator('[data-message-id]').first()).toBeVisible({

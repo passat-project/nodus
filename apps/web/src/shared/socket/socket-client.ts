@@ -60,7 +60,7 @@ const RECONNECT_JITTER_MAX_MS = 6_000;
 /** Таймер случайного джиттера при auth:reauth (смена прав роли у отдела, #1431). */
 let reauthTimer: ReturnType<typeof setTimeout> | null = null;
 const REAUTH_JITTER_MAX_MS = 3_000;
-/** Снятие слушателя `window` `'online'` (догон при выходе из кратковременного офлайна). */
+/** Снятие слушателей `window` `'offline'`/`'online'` (перезапуск half-open WS и догон, #1622). */
 let onlineCleanup: (() => void) | null = null;
 
 function clearReconnectSync(): void {
