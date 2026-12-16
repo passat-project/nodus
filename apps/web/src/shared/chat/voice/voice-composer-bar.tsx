@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { Loader2, Pause, Play, Trash2 } from 'lucide-react';
+import { Loader2, Pause, Play, Sparkles, Trash2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { SendHexIcon } from '../../ui/send-hex-icon.js';
+import type { ComposerVoiceAction } from '../use-composer-voice.js';
 import { useVoiceDraftPreview } from './use-voice-draft-preview.js';
 import { formatVoiceDuration } from './voice-format.js';
 import type { VoiceRecordingDraft } from './voice-recorder-engine.js';
@@ -22,12 +23,23 @@ import { VoiceWaveform } from './voice-waveform.js';
 function VoiceSendButton({
   uploading,
   disabled = false,
+  action = 'send',
   onSend,
 }: {
   uploading: boolean;
   disabled?: boolean;
+  /** Действие записи: отправить голосовое или распознать в текст (#1300). */
+  action?: ComposerVoiceAction;
   onSend: () => void;
 }) {
+  const transcribe = action === 'transcribe';
+  const label = uploading
+    ? transcribe
+      ? ui.chat.voiceRecognizing
+      : ui.chat.voiceRecordSend
+    : transcribe
+      ? ui.chat.voiceTranscribe
+      : ui.chat.voiceRecordSend;
   return (
     <Button
       type="button"
@@ -36,12 +48,14 @@ function VoiceSendButton({
       onClick={onSend}
       disabled={disabled || uploading}
       aria-busy={uploading || undefined}
-      aria-label={ui.chat.voiceRecordSend}
-      title={ui.chat.voiceRecordSend}
+      aria-label={label}
+      title={label}
       className="shrink-0 text-info hover:text-info"
     >
       {uploading ? (
         <Loader2 className="size-4 animate-spin" strokeWidth={2} />
+      ) : transcribe ? (
+        <Sparkles className="size-4" strokeWidth={2} />
       ) : (
         <SendHexIcon className="size-5" />
       )}
@@ -79,6 +93,7 @@ export function VoiceLiveBar({
   uploading = false,
   pauseEnabled = true,
   sendEnabled = true,
+  voiceAction = 'send',
   onPause,
   onDiscard,
   onSend,
@@ -88,6 +103,8 @@ export function VoiceLiveBar({
   uploading?: boolean;
   pauseEnabled?: boolean;
   sendEnabled?: boolean;
+  /** Действие записи: отправить голосовое или распознать в текст (#1300). */
+  voiceAction?: ComposerVoiceAction;
   onPause: () => void;
   onDiscard: () => void;
   onSend: () => void;
@@ -122,7 +139,12 @@ export function VoiceLiveBar({
           ))}
         </span>
       </span>
-      <VoiceSendButton uploading={uploading} disabled={!sendEnabled} onSend={onSend} />
+      <VoiceSendButton
+        uploading={uploading}
+        disabled={!sendEnabled}
+        action={voiceAction}
+        onSend={onSend}
+      />
       <Button
         type="button"
         variant="ghost"
@@ -143,11 +165,14 @@ export function VoiceLiveBar({
 export function VoiceDraftBar({
   draft,
   uploading = false,
+  voiceAction = 'send',
   onDiscard,
   onSend,
 }: {
   draft: VoiceRecordingDraft;
   uploading?: boolean;
+  /** Действие с черновиком: отправить вложение или распознать (#1300). */
+  voiceAction?: ComposerVoiceAction;
   onDiscard: () => void;
   onSend: () => void;
 }) {
@@ -218,6 +243,7 @@ export function VoiceDraftBar({
       </span>
       <VoiceSendButton
         uploading={uploading}
+        action={voiceAction}
         onSend={() => {
           preview.pause();
           onSend();

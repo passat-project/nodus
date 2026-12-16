@@ -174,6 +174,7 @@ export * from './storage/storage-admin.schemas.js';
 export * from './assistant/assistant-limits.js';
 export * from './assistant/assistant.schemas.js';
 export * from './assistant/assistant-memory.schemas.js';
+export * from './assistant/assistant-voice.schemas.js';
 export * from './assistant/ai-settings.schemas.js';
 export * from './assistant/mcp-settings.schemas.js';
 export * from './observability/rum.schema.js';

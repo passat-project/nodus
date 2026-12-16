@@ -1,3 +1,4 @@
+import type { ComposerVoiceAction } from '../use-composer-voice.js';
 import type { VoiceHoldState } from './voice-hold-gesture.js';
 import { VoiceHoldBar } from './voice-hold-bar.js';
 import { VoiceDraftBar, VoiceLiveBar } from './voice-composer-bar.js';
@@ -13,6 +14,7 @@ export interface ComposerVoiceBarInput {
   isRecording: boolean;
   isUploading: boolean;
   hasDraft: boolean;
+  voiceAction?: ComposerVoiceAction;
   hold: { state: VoiceHoldState };
   pause: () => Promise<void>;
   discard: () => void;
@@ -49,6 +51,7 @@ export function ComposerVoiceBar({ voice }: { voice: ComposerVoiceBarInput }) {
         uploading={voice.isUploading}
         pauseEnabled={voice.isRecording}
         sendEnabled={voice.isRecording}
+        voiceAction={voice.voiceAction}
         onPause={() => void voice.pause()}
         onDiscard={voice.discard}
         onSend={() => void voice.sendVoice()}
@@ -60,6 +63,7 @@ export function ComposerVoiceBar({ voice }: { voice: ComposerVoiceBarInput }) {
       <VoiceDraftBar
         draft={voice.draft}
         uploading={voice.isUploading}
+        voiceAction={voice.voiceAction}
         onDiscard={voice.discard}
         onSend={() => void voice.sendVoice()}
       />

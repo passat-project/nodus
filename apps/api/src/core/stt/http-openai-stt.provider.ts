@@ -5,6 +5,7 @@ import type {
   SttTranscribeInput,
   SttTranscribeResult,
 } from '../ports/stt-provider.port.js';
+import { SttLimiter } from './stt-limiter.js';
 
 /** Параметры HTTP-клиента OpenAI-совместимого локального STT-сервера (#1241). */
 export interface HttpOpenAiSttConfig {
@@ -87,6 +88,7 @@ export class HttpOpenAiSttProvider implements SttProvider {
   constructor(
     config: HttpOpenAiSttConfig,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly limiter: SttLimiter = new SttLimiter(),
   ) {
     this.endpointUrl = `${config.baseUrl.replace(/\/+$/, '')}/v1/audio/transcriptions`;
     this.authToken = config.authToken;
@@ -98,7 +100,24 @@ export class HttpOpenAiSttProvider implements SttProvider {
     return true;
   }
 
+  tryAcquire(): boolean {
+    return this.limiter.tryAcquire();
+  }
+
+  release(): void {
+    this.limiter.release();
+  }
+
   async transcribe(input: SttTranscribeInput): Promise<SttTranscribeResult> {
+    await this.limiter.acquire();
+    try {
+      return await this.transcribeHeld(input);
+    } finally {
+      this.limiter.release();
+    }
+  }
+
+  async transcribeHeld(input: SttTranscribeInput): Promise<SttTranscribeResult> {
     const started = performance.now();
     const form = new FormData();
     // Копируем в ArrayBuffer-backed Uint8Array для строгой совместимости с BlobPart.

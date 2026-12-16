@@ -3,6 +3,7 @@ import { Global, Logger, Module } from '@nestjs/common';
 import { STT_PROVIDER, type SttProvider } from '../ports/stt-provider.port.js';
 import { HttpOpenAiSttProvider } from './http-openai-stt.provider.js';
 import { NoopSttProvider } from './noop-stt.provider.js';
+import { SttLimiter } from './stt-limiter.js';
 
 const logger = new Logger('SttModule');
 
@@ -54,7 +55,11 @@ function safeSttOrigin(rawUrl: string): string {
         logger.log(
           `Транскрибация голосовых (STT) включена (origin=${safeSttOrigin(baseUrl)}, model=${model}, timeoutMs=${timeoutMs})`,
         );
-        return new HttpOpenAiSttProvider({ baseUrl, authToken, model, timeoutMs });
+        return new HttpOpenAiSttProvider(
+          { baseUrl, authToken, model, timeoutMs },
+          fetch,
+          new SttLimiter(),
+        );
       },
     },
   ],
