@@ -84,6 +84,11 @@ export class WorkflowStepNoticeHandler {
     );
     if (recipientIds.length === 0) return;
 
+    const actorRef =
+      event.actorId && typeof this.notifications.actorRef === 'function'
+        ? await this.notifications.actorRef(event.actorId)
+        : null;
+
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         recipientIds.map((userId) => ({
@@ -124,7 +129,9 @@ export class WorkflowStepNoticeHandler {
               messageId: null,
               threadRootId: null,
               preview: row.preview,
-              actorName: null,
+              actorName: actorRef?.displayName ?? null,
+              ...(event.actorId ? { actorId: event.actorId } : {}),
+              ...(actorRef?.avatarUrl ? { actorAvatarUrl: actorRef.avatarUrl } : {}),
               silent,
             },
             attempt: 0,

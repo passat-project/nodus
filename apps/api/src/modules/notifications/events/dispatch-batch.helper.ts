@@ -27,6 +27,7 @@ export interface CreatedNotificationRow {
   message_id: string | null;
   thread_root_id: string | null;
   preview: string | null;
+  subject_title?: string | null;
 }
 
 /**
@@ -45,6 +46,7 @@ export async function dispatchCreatedNotifications(opts: {
   created: ReadonlyArray<CreatedNotificationRow>;
   service: Pick<NotificationsService, 'shouldDeliver'> & {
     shouldDeliverBatch?: NotificationsService['shouldDeliverBatch'];
+    actorRef?: NotificationsService['actorRef'];
   };
   repo: Partial<Pick<NotificationsRepository, 'recordDeliveriesBatch'>>;
   eventBus: EventBus;
@@ -77,6 +79,16 @@ export async function dispatchCreatedNotifications(opts: {
         )
       : await Promise.all(created.map((row) => service.shouldDeliver(row.user_id, row.priority)));
 
+  let resolvedActorName = actorName;
+  let actorAvatarUrl: string | null = null;
+  if (actorId && typeof service.actorRef === 'function') {
+    const ref = await service.actorRef(actorId, tx);
+    if (ref) {
+      resolvedActorName = actorName ?? ref.displayName;
+      actorAvatarUrl = ref.avatarUrl ?? null;
+    }
+  }
+
   if (created.length === 1) {
     const row = created[0]!;
     const single: NotificationDispatchPayload = {
@@ -92,11 +104,14 @@ export async function dispatchCreatedNotifications(opts: {
         messageId: row.message_id,
         threadRootId: row.thread_root_id,
         preview: row.preview,
+        ...(row.subject_title ? { subjectTitle: row.subject_title } : {}),
         ...(row.conversation_id !== null && row.source_seq !== undefined
           ? { messageSeq: Number(row.source_seq) }
           : {}),
         ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
-        actorName,
+        actorName: resolvedActorName,
+        ...(actorId ? { actorId } : {}),
+        ...(actorAvatarUrl ? { actorAvatarUrl } : {}),
         silent: !deliverFlags[0],
       },
       attempt: 0,
@@ -120,7 +135,14 @@ export async function dispatchCreatedNotifications(opts: {
     );
   }
 
-  const shared = extractUniformShared(created, sourceType, actorName, sourceUpdatedAt);
+  const shared = extractUniformShared(
+    created,
+    sourceType,
+    resolvedActorName,
+    actorId,
+    actorAvatarUrl,
+    sourceUpdatedAt,
+  );
   for (let offset = 0; offset < created.length; offset += NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS) {
     const sliceRows = created.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
     const sliceFlags = deliverFlags.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
@@ -131,7 +153,9 @@ export async function dispatchCreatedNotifications(opts: {
             sliceRows,
             sliceFlags,
             sourceType,
-            actorName,
+            resolvedActorName,
+            actorId,
+            actorAvatarUrl,
             sourceUpdatedAt,
           ),
         };
@@ -152,6 +176,8 @@ function buildLegacyBatchItems(
   deliverFlags: ReadonlyArray<boolean>,
   sourceType: NotificationSnapshot['sourceType'] | undefined,
   actorName: string | null,
+  actorId: string | null,
+  actorAvatarUrl: string | null,
   sourceUpdatedAt: string | undefined,
 ): NotificationDispatchPayload[] {
   return rows.map((row, idx) => ({
@@ -167,11 +193,14 @@ function buildLegacyBatchItems(
       messageId: row.message_id,
       threadRootId: row.thread_root_id,
       preview: row.preview,
+      ...(row.subject_title ? { subjectTitle: row.subject_title } : {}),
       ...(row.conversation_id !== null && row.source_seq !== undefined
         ? { messageSeq: Number(row.source_seq) }
         : {}),
       ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
       actorName,
+      ...(actorId ? { actorId } : {}),
+      ...(actorAvatarUrl ? { actorAvatarUrl } : {}),
       silent: !deliverFlags[idx],
     },
     attempt: 0,
@@ -187,6 +216,8 @@ function extractUniformShared(
   created: ReadonlyArray<CreatedNotificationRow>,
   sourceType: NotificationSnapshot['sourceType'] | undefined,
   actorName: string | null,
+  actorId: string | null,
+  actorAvatarUrl: string | null,
   sourceUpdatedAt: string | undefined,
 ): NotificationBatchSharedSnapshot | null {
   const first = created[0];
@@ -200,6 +231,7 @@ function extractUniformShared(
       row.message_id !== first.message_id ||
       row.thread_root_id !== first.thread_root_id ||
       row.preview !== first.preview ||
+      row.subject_title !== first.subject_title ||
       row.source_seq !== first.source_seq
     ) {
       return null;
@@ -213,11 +245,14 @@ function extractUniformShared(
     messageId: first.message_id,
     threadRootId: first.thread_root_id,
     preview: first.preview,
+    ...(first.subject_title ? { subjectTitle: first.subject_title } : {}),
     ...(first.conversation_id !== null && first.source_seq !== undefined
       ? { messageSeq: Number(first.source_seq) }
       : {}),
     ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
     actorName,
+    ...(actorId ? { actorId } : {}),
+    ...(actorAvatarUrl ? { actorAvatarUrl } : {}),
   };
 }
 

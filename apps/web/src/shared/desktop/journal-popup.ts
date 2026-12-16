@@ -8,7 +8,9 @@ import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
+import { presentNotification } from '../notifications/format-notification.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
+import { resolveAvatarUrl } from './desktop-notify.js';
 import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
 import { popupHeading } from './popup-heading.js';
@@ -69,17 +71,17 @@ export function notifyDesktopJournal(
     snapshot.kind !== 'task.deleted' &&
     (snapshot.sourceType === 'task' || snapshot.sourceType === 'project')
   ) {
-    const title = ui.notifications.kindTitles[snapshot.kind] || ui.notifications.detailTitle;
-    const preview = (snapshot.preview ?? snapshot.actorName ?? '').slice(0, 500);
     const priority: PopupPriority =
       snapshot.priority === 'urgent' ? 'urgent' : snapshot.priority === 'high' ? 'high' : 'medium';
+    const view = presentNotification(snapshot);
     void desktopShowPopup({
       id: snapshot.notificationId,
       ...(snapshot.sourceType === 'task'
         ? { taskId: snapshot.sourceId }
         : { projectId: snapshot.sourceId }),
-      title: title.slice(0, 200),
-      preview,
+      title: view.title.slice(0, 200),
+      preview: view.reason.slice(0, 500),
+      avatarUrl: resolveAvatarUrl(snapshot.actorAvatarUrl),
       urgent: snapshot.priority === 'urgent',
       priority,
       canReply: false,

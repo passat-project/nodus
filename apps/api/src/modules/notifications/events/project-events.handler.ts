@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { PROJECT_EVENTS, type DomainEvent, type NotificationKind } from '@nodus/contracts';
+import { PROJECT_EVENTS, ui, type DomainEvent, type NotificationKind } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -13,6 +13,7 @@ import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
 export interface ProjectStageNotice {
   userId: string;
   kind: NotificationKind;
+  subjectTitle: string;
   preview: string;
 }
 
@@ -34,15 +35,24 @@ export function projectStageNotices(
   actorId: string | null,
 ): ProjectStageNotice[] {
   if (payload.cause === 'workflow_migration') return [];
-  const projectName = str(payload.projectName) ?? '';
-  const toStageName = str(payload.toStageName) ?? '';
-  const preview = [projectName, toStageName].filter(Boolean).join(' · ').slice(0, 200);
+  const projectName = str(payload.projectName)?.trim() || '';
+  const toStageName = str(payload.toStageName)?.trim() || '';
+  const subjectTitle = (projectName || ui.notifications.defaultProjectTitle).slice(0, 200);
+  const previewOf = (kind: NotificationKind) => {
+    const base = ui.notifications.reasonByKind[kind];
+    return (toStageName ? `${base}: «${toStageName}»` : base).slice(0, 200);
+  };
   const isAutomation = payload.automation === true;
   const out = new Map<string, ProjectStageNotice>();
 
   for (const userId of ids(payload.awaitingUserIds)) {
     if (!isAutomation && userId === actorId) continue;
-    out.set(userId, { userId, kind: 'project.action_required', preview });
+    out.set(userId, {
+      userId,
+      kind: 'project.action_required',
+      subjectTitle,
+      preview: previewOf('project.action_required'),
+    });
   }
   if (isAutomation) {
     const mgmt = new Set<string>();
@@ -51,7 +61,12 @@ export function projectStageNotices(
     for (const id of ids(payload.assistantIds)) mgmt.add(id);
     for (const userId of mgmt) {
       if (!out.has(userId)) {
-        out.set(userId, { userId, kind: 'project.stage_changed', preview });
+        out.set(userId, {
+          userId,
+          kind: 'project.stage_changed',
+          subjectTitle,
+          preview: previewOf('project.stage_changed'),
+        });
       }
     }
   }
@@ -95,6 +110,7 @@ export class ProjectStageNotifyHandler {
           source_seq: 0n,
           actor_id: actorId,
           preview: n.preview,
+          subject_title: n.subjectTitle,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,

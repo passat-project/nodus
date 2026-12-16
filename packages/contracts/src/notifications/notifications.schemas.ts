@@ -157,8 +157,10 @@ export const notificationSchema = z.object({
   ruleId: z.uuid().nullable().optional(),
   /** Кто породил (автор сообщения); null — системное. */
   actor: userRefSchema.nullable(),
-  /** Превью текста (выжимка «что»); null — без текста. */
+  /** Превью текста или причина события (#1626); null — без текста. */
   preview: z.string().nullable(),
+  /** Заголовок объекта-источника для 2-строчных карточек (задача, письмо, встреча, проект; #1626). */
+  subjectTitle: z.string().nullable().optional(),
   /** Полный текст важного — тело «листа ознакомления» (только urgent). */
   urgentText: z.string().nullable(),
   conversationId: z.uuid().nullable(),

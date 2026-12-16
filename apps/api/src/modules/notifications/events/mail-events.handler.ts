@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { CORRESPONDENCE_EVENTS, Permission, type DomainEvent } from '@nodus/contracts';
+import { CORRESPONDENCE_EVENTS, Permission, ui, type DomainEvent } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -40,6 +40,7 @@ class MailNotificationWriter {
     notice: {
       kind: 'letter.arrived' | 'mail.sync_failed' | 'letter.send_failed';
       preview: string;
+      subjectTitle?: string;
       sourceType: 'letter' | 'mail';
       sourceId: string;
     },
@@ -59,6 +60,7 @@ class MailNotificationWriter {
           source_seq: 0n,
           actor_id: event.actorId,
           preview: notice.preview,
+          subject_title: notice.subjectTitle ?? null,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,
@@ -98,7 +100,9 @@ export class LetterArrivedNotifyHandler {
     const subject = event.payload.subject;
     await this.writer.write(event, {
       kind: 'letter.arrived',
-      preview: typeof subject === 'string' && subject ? subject : 'Письмо без темы',
+      subjectTitle:
+        typeof subject === 'string' && subject.trim() ? subject.trim() : 'Письмо без темы',
+      preview: ui.notifications.reasonByKind['letter.arrived'],
       sourceType: 'letter',
       sourceId: String(event.payload.letterId),
     });
@@ -115,6 +119,7 @@ export class MailSyncFailedNotifyHandler {
     if (typeof sourceId !== 'string' || typeof error !== 'string') return;
     await this.writer.write(event, {
       kind: 'mail.sync_failed',
+      subjectTitle: ui.notifications.kindTitles['mail.sync_failed'],
       preview: error,
       sourceType: 'mail',
       sourceId,
@@ -133,6 +138,7 @@ export class LetterSendFailedNotifyHandler {
     const error = event.payload.error;
     await this.writer.write(event, {
       kind: 'letter.send_failed',
+      subjectTitle: ui.notifications.kindTitles['letter.send_failed'],
       preview: typeof error === 'string' ? error : 'Ошибка отправки',
       sourceType: 'letter',
       sourceId: letterId,

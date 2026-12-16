@@ -26,6 +26,7 @@ export interface NotificationRow {
   rule_id: string | null;
   actor_id: string | null;
   preview: string | null;
+  subject_title?: string | null;
   urgent_text: string | null;
   conversation_id: string | null;
   conversation_title: string | null;
@@ -40,8 +41,8 @@ export interface NotificationRow {
 /** Вход создания журнала (id/uuid генерирует сервис; seq/времена — БД). */
 export type NotificationInsert = Omit<
   NotificationRow,
-  'seq' | 'created_at' | 'read_at' | 'ack_at' | 'repeats_stopped_at' | 'rule_id'
-> & { event_id: string; rule_id?: string | null };
+  'seq' | 'created_at' | 'read_at' | 'ack_at' | 'repeats_stopped_at' | 'rule_id' | 'subject_title'
+> & { event_id: string; rule_id?: string | null; subject_title?: string | null };
 
 /** Превью строки ленты: обрезаем текст сообщения на границе слова. */
 export const PREVIEW_MAX = 160;
@@ -64,7 +65,7 @@ const NOTIFICATION_COLS = Prisma.sql`
   id, seq, user_id AS "user_id", priority, kind,
   source_type AS "source_type", source_id AS "source_id", source_seq AS "source_seq",
   rule_id AS "rule_id",
-  actor_id AS "actor_id", preview, urgent_text AS "urgent_text",
+  actor_id AS "actor_id", preview, subject_title AS "subject_title", urgent_text AS "urgent_text",
   conversation_id AS "conversation_id", conversation_title AS "conversation_title",
   message_id AS "message_id", thread_root_id AS "thread_root_id",
   created_at AS "created_at", read_at AS "read_at", ack_at AS "ack_at",
@@ -121,7 +122,10 @@ export class NotificationsRepository {
       conditions.push(Prisma.sql`seq > ${BigInt(query.afterSeq)}::bigint`);
     }
     if (query.q !== undefined && query.q.length > 0) {
-      conditions.push(Prisma.sql`preview ILIKE ${'%' + query.q + '%'}`);
+      const pattern = `%${query.q}%`;
+      conditions.push(
+        Prisma.sql`(preview ILIKE ${pattern} OR COALESCE(subject_title, '') ILIKE ${pattern} OR COALESCE(conversation_title, '') ILIKE ${pattern})`,
+      );
     }
     if (query.cursor !== undefined) {
       conditions.push(Prisma.sql`seq < ${BigInt(query.cursor)}::bigint`);
@@ -168,7 +172,7 @@ export class NotificationsRepository {
       (r) => Prisma.sql`(
         ${r.id}::uuid, ${r.user_id}::uuid, ${r.priority}, ${r.kind},
         ${r.source_type}, ${r.source_id}::uuid, ${r.source_seq}::bigint,
-        ${r.rule_id ?? null}, ${r.actor_id}::uuid, ${r.preview}, ${r.urgent_text},
+        ${r.rule_id ?? null}, ${r.actor_id}::uuid, ${r.preview}, ${r.subject_title ?? null}, ${r.urgent_text},
         ${r.conversation_id}::uuid, ${r.conversation_title}, ${r.message_id}::uuid,
         ${r.thread_root_id}::uuid, ${r.event_id}::uuid
       )`,
@@ -176,7 +180,7 @@ export class NotificationsRepository {
     return client.$queryRaw<NotificationRow[]>(Prisma.sql`
       INSERT INTO notifications (
         id, user_id, priority, kind, source_type, source_id, source_seq,
-        rule_id, actor_id, preview, urgent_text, conversation_id,
+        rule_id, actor_id, preview, subject_title, urgent_text, conversation_id,
         conversation_title, message_id, thread_root_id, event_id
       ) VALUES ${Prisma.join(values)}
       ON CONFLICT (event_id, user_id) DO NOTHING
@@ -502,6 +506,7 @@ export class NotificationsRepository {
       ruleId: row.rule_id,
       actor: row.actor_id ? (refs.get(row.actor_id) ?? null) : null,
       preview: row.preview,
+      subjectTitle: row.subject_title ?? null,
       urgentText: row.urgent_text,
       conversationId: row.conversation_id,
       conversationTitle: row.conversation_title,

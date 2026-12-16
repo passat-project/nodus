@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 
+import { stubLoadedImage } from '../../../test/stub-loaded-image.js';
 import { useNotificationsToastStore } from '../model/toast-store.js';
 import { NotificationToasts } from './notification-toasts.js';
 
@@ -242,5 +243,48 @@ describe('NotificationToasts: колонка под топбаром справ�
     mountToasts();
     const column = screen.getByLabelText(ui.notifications.bellLabel);
     expect(column.classList.contains('top-[calc(3.5rem+14px)]')).toBe(true);
+  });
+
+  it('рендерит реальный avatarUrl сотрудника и системную иконку при actorName=null (#1626)', () => {
+    const restore = stubLoadedImage();
+    try {
+      useNotificationsToastStore.setState({
+        personal: [
+          {
+            key: 'ava-toast',
+            count: 1,
+            attempt: 0,
+            addedAt: Date.now(),
+            snapshot: {
+              notificationId: '55555555-5555-4555-8555-555555555551',
+              userId: '22222222-2222-4222-8222-222222222222',
+              priority: 'high',
+              kind: 'task.deadline_changed',
+              sourceType: 'task',
+              sourceId: '44444444-4444-4444-8444-444444444441',
+              conversationId: null,
+              conversationTitle: null,
+              messageId: null,
+              threadRootId: null,
+              subjectTitle: 'Платформа NormaCore',
+              preview: 'Срок изменён: до 22.12 17:00',
+              actorName: 'Иван Петров',
+              actorId: '11111111-1111-4111-8111-111111111111',
+              actorAvatarUrl: 'https://files.nodus.local/avatar/ivan.webp',
+            },
+          },
+        ],
+        actions: { count: 0, latest: null },
+        mutedConversations: new Set<string>(),
+        snoozedConversations: new Set<string>(),
+        dnd: { enabled: false, start: '22:00', end: '08:00' },
+      });
+      mountToasts();
+      const img = document.querySelector('[data-slot="avatar"] img');
+      expect(img?.getAttribute('src')).toBe('https://files.nodus.local/avatar/ivan.webp');
+      expect(screen.getByText('Платформа NormaCore')).toBeTruthy();
+    } finally {
+      restore();
+    }
   });
 });

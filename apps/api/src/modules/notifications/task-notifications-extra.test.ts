@@ -19,8 +19,18 @@ describe('taskNotices: ролевые переходы и причина зам�
         'me',
       ),
     ).toEqual([
-      { userId: 'co1', kind: 'task.stage_action', preview: 'ПП-9 · Согласовать смету' },
-      { userId: 'a', kind: 'task.stage_action', preview: 'ПП-9 · Согласовать смету' },
+      {
+        userId: 'co1',
+        kind: 'task.stage_action',
+        subjectTitle: 'Согласовать смету',
+        preview: 'Требуется ваше действие на текущей стадии',
+      },
+      {
+        userId: 'a',
+        kind: 'task.stage_action',
+        subjectTitle: 'Согласовать смету',
+        preview: 'Требуется ваше действие на текущей стадии',
+      },
     ]);
   });
 
@@ -42,5 +52,77 @@ describe('taskNotices: ролевые переходы и причина зам�
     expect(notices).toHaveLength(1);
     expect(notices[0]?.kind).toBe('task.deadline_changed');
     expect(notices[0]?.preview).toContain('Задержка от смежников');
+  });
+
+  it('старт сбора — участникам «нужно сдать», автор исключён (#434)', () => {
+    const payload = {
+      number: 8,
+      title: 'Сдать отчёт',
+      transitionName: 'Завершить',
+      broadcast: false,
+      participantIds: ['u1', 'u2', 'me'],
+    };
+    expect(taskNotices('task.press_requested', payload, 'me')).toEqual([
+      {
+        userId: 'u1',
+        kind: 'action.press',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Требуется сдать вашу отметку',
+      },
+      {
+        userId: 'u2',
+        kind: 'action.press',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Требуется сдать вашу отметку',
+      },
+    ]);
+  });
+
+  it('старт «Все сотрудники» — без персональных уведомлений (анти-спам)', () => {
+    const payload = {
+      number: 8,
+      title: 'Ознакомление',
+      transitionName: 'Ознакомлен',
+      broadcast: true,
+      participantIds: ['u1', 'u2'],
+    };
+    expect(taskNotices('task.press_requested', payload, 'me')).toEqual([]);
+  });
+
+  it('возврат отметки — адресно возвращённым (#434)', () => {
+    const payload = {
+      number: 8,
+      title: 'Сдать отчёт',
+      transitionName: 'Завершить',
+      broadcast: true,
+      userIds: ['u1', 'me'],
+      reason: 'Доработать',
+    };
+    expect(taskNotices('task.press_returned', payload, 'me')).toEqual([
+      {
+        userId: 'u1',
+        kind: 'task.press_returned',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Результат отметки возвращён на доработку',
+      },
+    ]);
+  });
+
+  it('все сдали, проверки не прошли — причины и сам ответственный (#434, В1)', () => {
+    const payload = {
+      number: 8,
+      title: 'Сдать отчёт',
+      audience: ['me'],
+      transitionName: 'Завершить',
+      reasons: ['Не внесено затраченное время'],
+    };
+    expect(taskNotices('task.press_blocked', payload, 'me')).toEqual([
+      {
+        userId: 'me',
+        kind: 'task.press_blocked',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Все сдали, мешает: Не внесено затраченное время',
+      },
+    ]);
   });
 });

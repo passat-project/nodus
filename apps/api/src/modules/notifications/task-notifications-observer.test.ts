@@ -19,8 +19,18 @@ describe('taskNotices: участники и наблюдатели', () => {
         'me',
       ),
     ).toEqual([
-      { userId: 'o', kind: 'task.observer_added', preview: 'ПП-2 · T' },
-      { userId: 'co', kind: 'action.assignment', preview: 'ПП-2 · T' },
+      {
+        userId: 'o',
+        kind: 'task.observer_added',
+        subjectTitle: 'T',
+        preview: 'Вас добавили наблюдателем к задаче',
+      },
+      {
+        userId: 'co',
+        kind: 'action.assignment',
+        subjectTitle: 'T',
+        preview: 'Вам назначена эта задача',
+      },
     ]);
 
     expect(

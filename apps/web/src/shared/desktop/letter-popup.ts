@@ -2,7 +2,9 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
+import { presentNotification } from '../notifications/format-notification.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
+import { resolveAvatarUrl } from './desktop-notify.js';
 
 /**
  * Попап оболочки о почте (#618, В4: «по каждому новому письму… не хуже
@@ -17,11 +19,12 @@ export function notifyDesktopLetter(snapshot: NotificationSnapshot): void {
   if (snapshot.kind !== 'letter.arrived') return;
   const meId = useAuthStore.getState().user?.id ?? null;
   if (meId === null || snapshot.userId !== meId) return; // чужие будила
+  const view = presentNotification(snapshot);
   void desktopShowPopup({
     id: snapshot.notificationId,
     letterId: snapshot.sourceId,
-    title: ui.notifications.kindTitles['letter.arrived'],
-    preview: (snapshot.preview ?? '').slice(0, 500),
+    title: view.title.slice(0, 200),
+    preview: view.reason.slice(0, 500),
     urgent: false,
     priority: 'medium',
     canReply: false,
@@ -29,19 +32,23 @@ export function notifyDesktopLetter(snapshot: NotificationSnapshot): void {
   void desktopFlashTaskbar(false);
 }
 
-/** Попап шага «Уведомить» по письму (#463): заголовок — текст шага
- *  («Поступило письмо на резолюцию»), ниже — кто нажал; клик открывает
- *  карточку письма. Канал тот же, что «Поступило письмо» (#618). */
+/** Попап шага «Уведомить» по письму (#463): при наличии `subjectTitle` сверху
+ *  показывается тема письма и причина снизу; иначе legacy-текст шага заголовком. */
 export function notifyDesktopLetterNotice(snapshot: NotificationSnapshot): void {
   if (!isDesktopShell()) return;
   if (snapshot.kind !== 'step_notice' || snapshot.sourceType !== 'letter') return;
   const meId = useAuthStore.getState().user?.id ?? null;
   if (meId === null || snapshot.userId !== meId) return;
+  const view = snapshot.subjectTitle ? presentNotification(snapshot) : null;
   void desktopShowPopup({
     id: snapshot.notificationId,
     letterId: snapshot.sourceId,
-    title: (snapshot.preview || ui.notifications.kindTitles.step_notice).slice(0, 200),
-    preview: snapshot.actorName ?? '',
+    title: (view ? view.title : snapshot.preview || ui.notifications.kindTitles.step_notice).slice(
+      0,
+      200,
+    ),
+    preview: (view ? view.reason : (snapshot.actorName ?? '')).slice(0, 500),
+    avatarUrl: resolveAvatarUrl(snapshot.actorAvatarUrl),
     urgent: false,
     priority: 'medium',
     canReply: false,

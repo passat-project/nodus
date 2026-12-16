@@ -138,13 +138,18 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
       sourceId: '55555555-5555-4555-8555-555555555555',
       conversationId: null,
       messageId: null,
-      preview: 'Проверить узлы',
+      subjectTitle: 'Согласование КМД',
+      preview: 'Требуется ваше действие на текущей стадии',
+      actorAvatarUrl: '/api/v1/files/avatar-1/content?sig=abc',
     };
     notifyDesktopJournal(taskSnap, 0, qc);
     expect(desktopShowPopup).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'n1',
         taskId: '55555555-5555-4555-8555-555555555555',
+        title: 'Согласование КМД',
+        preview: 'Требуется ваше действие на текущей стадии · Иван Петров',
+        avatarUrl: `${window.location.origin}/api/v1/files/avatar-1/content?sig=abc`,
         canReply: false,
       }),
     );
@@ -157,13 +162,16 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
       sourceId: '66666666-6666-4666-8666-666666666666',
       conversationId: null,
       messageId: null,
-      preview: 'Договор 1 · Согласование',
+      subjectTitle: 'Договор 1',
+      preview: 'Согласование',
     };
     notifyDesktopJournal(projectSnap, 0, qc);
     expect(desktopShowPopup).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'n1',
         projectId: '66666666-6666-4666-8666-666666666666',
+        title: 'Договор 1',
+        preview: 'Согласование · Иван Петров',
         canReply: false,
       }),
     );

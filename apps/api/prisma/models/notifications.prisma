@@ -26,8 +26,10 @@ model Notification {
   /// Правило процесса (для source_type=workflow, #1110): переход к правилу.
   ruleId            String?   @map("rule_id")
   actorId           String?   @map("actor_id") @db.Uuid
-  /// Превью текста (поиск, строка ленты).
+  /// Превью текста или причина события (поиск, строка ленты).
   preview           String?
+  /// Заголовок объекта-источника для 2-строчных карточек (задача, письмо, встреча, проект; #1626).
+  subjectTitle      String?   @map("subject_title")
   /// Полный текст важного — тело строки журнала/пуша (только urgent).
   urgentText        String?   @map("urgent_text")
   conversationId    String?   @map("conversation_id") @db.Uuid

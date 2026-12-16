@@ -21,12 +21,14 @@ describe('taskNotices: смена срока (#996)', () => {
       {
         userId: 'as',
         kind: 'task.deadline_changed',
-        preview: 'ПП-5 · Переезд офиса · до 5 декабря, 17:00',
+        subjectTitle: 'Переезд офиса',
+        preview: 'Срок изменён: до 5 декабря, 17:00',
       },
       {
         userId: 'co',
         kind: 'task.deadline_changed',
-        preview: 'ПП-5 · Переезд офиса · до 5 декабря, 17:00',
+        subjectTitle: 'Переезд офиса',
+        preview: 'Срок изменён: до 5 декабря, 17:00',
       },
     ]);
     // Изменил ответственный — постановщику и соисполнителю.
@@ -47,7 +49,12 @@ describe('taskNotices: смена срока (#996)', () => {
       assigneeId: 'as',
     };
     expect(taskNotices('task.updated', base, 'cr')).toEqual([
-      { userId: 'as', kind: 'task.deadline_changed', preview: 'ПП-5 · Переезд офиса · срок снят' },
+      {
+        userId: 'as',
+        kind: 'task.deadline_changed',
+        subjectTitle: 'Переезд офиса',
+        preview: 'Срок снят',
+      },
     ]);
     // «Просто сохранил» карточку: deadline пришёл, фактической смены нет.
     expect(taskNotices('task.updated', { ...base, deadlineChanged: false }, 'cr')).toEqual([]);

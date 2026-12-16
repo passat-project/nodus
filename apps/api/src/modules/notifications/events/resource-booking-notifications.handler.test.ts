@@ -109,8 +109,8 @@ describe('ResourceBookingNotificationsHandler (#470)', () => {
       { userId: HOLDER, kind: 'resource.booking_assigned_owner', priority: 'medium' },
     ]);
     expect(rows[0]).toMatchObject({ source_type: 'resource_booking', source_id: BOOKING_ID });
-    expect(String(rows[0]!.preview)).toContain('Конференц-зал №11');
-    expect(String(rows[0]!.preview)).toContain('Совещание с заказчиком');
+    expect(String(rows[0]!.subject_title)).toContain('Конференц-зал №11');
+    expect(String(rows[0]!.subject_title)).toContain('Совещание с заказчиком');
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       NOTIFICATION_EVENTS.DISPATCH_BATCH,
@@ -221,7 +221,8 @@ describe('ResourceBookingNotificationsHandler (#470)', () => {
       { userId: OWNER_MAIN, kind: 'resource.booking_assigned_owner' },
       { userId: OWNER_LINKED, kind: 'resource.booking_assigned_owner' },
     ]);
-    expect(String(rows[0]!.preview)).toContain('Конференц-зал №11');
+    expect(String(rows[0]!.subject_title)).toContain('Конференц-зал №11');
+    expect(String(rows[0]!.subject_title)).not.toContain('Секретная встреча');
     expect(String(rows[0]!.preview)).not.toContain('Секретная встреча');
   });
 

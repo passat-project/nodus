@@ -34,7 +34,8 @@ describe('projectStageNotices (#1416)', () => {
       {
         userId: 'assistant-1',
         kind: 'project.action_required',
-        preview: 'ЖК Рассвет · Согласование',
+        subjectTitle: 'ЖК Рассвет',
+        preview: 'Проект ожидает ручного перевода стадии: «Согласование»',
       },
     ]);
   });
@@ -56,12 +57,14 @@ describe('projectStageNotices (#1416)', () => {
       {
         userId: 'manager-1',
         kind: 'project.action_required',
-        preview: 'Корпус №2 · Рабочая документация',
+        subjectTitle: 'Корпус №2',
+        preview: 'Проект ожидает ручного перевода стадии: «Рабочая документация»',
       },
       {
         userId: 'assistant-1',
         kind: 'project.stage_changed',
-        preview: 'Корпус №2 · Рабочая документация',
+        subjectTitle: 'Корпус №2',
+        preview: 'Стадия проекта переключена автоматически: «Рабочая документация»',
       },
     ]);
   });

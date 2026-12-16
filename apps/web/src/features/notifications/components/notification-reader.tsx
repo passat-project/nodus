@@ -24,6 +24,7 @@ import {
 } from '../model/open-notification.js';
 
 import { NotificationKindIcon } from './notification-kind-icon.js';
+import { presentFeedNotification } from '../model/format-notification.js';
 
 /**
  * Встроенная панель просмотра уведомления (#244, #1199): открывается
@@ -138,18 +139,25 @@ function ReaderSkeleton() {
   );
 }
 
-/** Мета источника: автор (аватар) и момент — единая шапка тела карточки. */
+/** Мета источника: автор (аватар) или иконка вида события и момент — единая шапка тела карточки. */
 function ReaderMeta({ item }: { item: Notification }) {
+  const view = presentFeedNotification(item);
   return (
     <div className="flex items-center gap-3">
-      {item.actor === null && item.kind === 'rule_disabled' ? (
+      {item.actor === null ? (
         <NotificationKindIcon kind={item.kind} className="size-10" />
       ) : (
-        <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-10" />
+        <PersonAvatar
+          name={item.actor.displayName}
+          avatarUrl={item.actor.avatarUrl}
+          className="size-10"
+        />
       )}
       <div className="min-w-0">
         <div className="truncate text-sm font-semibold">
-          {item.actor?.displayName ?? ui.notifications.detailTitle}
+          {view.layout === 'entity'
+            ? view.title
+            : (item.actor?.displayName ?? ui.notifications.detailTitle)}
         </div>
         <div className="text-xs text-muted-foreground">
           {new Date(item.createdAt).toLocaleString('ru-RU')}
@@ -176,7 +184,9 @@ function PlainBody({ item, onCloseAll }: { item: Notification; onCloseAll: () =>
     read.mutate(item.id);
   }, [item.id, item.readAt, read]);
 
-  const bodyText = item.urgentText ?? item.preview ?? '';
+  const view = presentFeedNotification(item);
+  const bodyText =
+    item.urgentText ?? (view.layout === 'entity' ? view.reason : (item.preview ?? ''));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { notificationKindSchema } from '@nodus/contracts';
 
-import { NotificationKindIcon } from './notification-kind-icon.js';
+import { NotificationKindGlyph, NotificationKindIcon } from './notification-kind-icon.js';
 
 afterEach(cleanup);
 
-describe('иконка вида системного уведомления (#1110)', () => {
-  it('«правило отключено» — свой знак вместо аватара-заглушки', () => {
-    const { container } = render(<NotificationKindIcon kind="rule_disabled" />);
-    expect(container.querySelector('svg')).toBeTruthy();
+describe('иконки видов уведомлений (#1110, #1626)', () => {
+  it('каждый из всех типов уведомлений имеет собственную иконку вместо заглушки N', () => {
+    for (const kind of notificationKindSchema.options) {
+      const { container, unmount } = render(<NotificationKindIcon kind={kind} />);
+      expect(container.querySelector(`[data-kind-icon="${kind}"]`)).toBeTruthy();
+      expect(container.querySelector('svg')).toBeTruthy();
+      unmount();
+    }
   });
 
-  it('прочие виды — знака нет (показывается аватар-заглушка)', () => {
-    const { container } = render(<NotificationKindIcon kind="step_notice" />);
-    expect(container.innerHTML).toBe('');
+  it('компактный глиф для строки причины рендерится для любого вида', () => {
+    const { container } = render(<NotificationKindGlyph kind="task.deadline_changed" />);
+    expect(container.querySelector('svg')).toBeTruthy();
   });
 });

@@ -1,4 +1,4 @@
-import { BellRing, MessageSquare, MessageSquareReply, Zap } from 'lucide-react';
+import { MessageSquare, MessageSquareReply, Zap } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { Notification, NotificationPriority } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -6,8 +6,9 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
-import { NotificationKindIcon } from './notification-kind-icon.js';
+import { NotificationKindGlyph, NotificationKindIcon } from './notification-kind-icon.js';
 import { formatListTimestamp } from '../../../shared/lib/format.js';
+import { presentFeedNotification } from '../model/format-notification.js';
 import { formatCount, type NotificationGroup } from '../model/group-notifications.js';
 import { rowSourceRect } from '../model/open-notification.js';
 import type { SourceRect } from '../../../app/shell/slider-panel.js';
@@ -21,11 +22,10 @@ const PRIORITY_LABEL: Record<NotificationPriority, string> = {
 };
 
 /**
- * Единая с мессенджером маркировка важности строки Центра уведомлений (#1511):
- * - `urgent` → фирменная молния `primary` + чип «Срочно»;
- * - `high` → красный маркер + чип «Важно» (`danger`);
- * - `medium` → спокойный нейтральный маркер «Обычное»;
- * - `low` → тихая приглушённая точка «Тихое».
+ * Маркировка важности строки Центра уведомлений (#1511, ревизия #1626):
+ * - `urgent` → фирменная молния `primary` + чип «Срочно» (единственное выделение);
+ * - `high`, `medium` и `low` → визуально не разделяются, спокойная нейтральная точка
+ *   (сортировка в секции внимания по-прежнему держит `high` выше `medium`).
  */
 function PriorityMark({ priority, muted }: { priority: NotificationPriority; muted?: boolean }) {
   const label = PRIORITY_LABEL[priority];
@@ -45,38 +45,12 @@ function PriorityMark({ priority, muted }: { priority: NotificationPriority; mut
       </span>
     );
   }
-  if (priority === 'high') {
-    return (
-      <span
-        data-priority="high"
-        title={label}
-        aria-label={label}
-        className={cn(
-          'inline-flex h-4.5 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] leading-none font-medium',
-          muted ? 'bg-muted text-muted-foreground' : 'bg-danger/12 text-danger',
-        )}
-      >
-        <span
-          className={cn(
-            'inline-block size-1.5 shrink-0 rounded-full',
-            muted ? 'bg-muted-foreground/40' : 'bg-danger',
-          )}
-          aria-hidden
-        />
-        {label}
-      </span>
-    );
-  }
   return (
     <span
       data-priority={priority}
       className={cn(
         'inline-flex size-1.5 shrink-0 rounded-full',
-        muted
-          ? 'bg-muted-foreground/30'
-          : priority === 'medium'
-            ? 'bg-muted-foreground/70'
-            : 'bg-muted-foreground/35',
+        muted ? 'bg-muted-foreground/30' : 'bg-muted-foreground/55',
       )}
       title={label}
       aria-label={label}
@@ -84,14 +58,12 @@ function PriorityMark({ priority, muted }: { priority: NotificationPriority; mut
   );
 }
 
-function kindTitle(kind: Notification['kind']): string {
-  return ui.notifications.kindTitles[kind];
-}
-
 /**
- * Строка Центра уведомлений (#100, #1199, #1511): кто (аватар) · что (выжимка) ·
- * где (источник) · когда + единая 4-уровневая метка важности (`Срочно`/`Важно`/
- * `Обычное`/`Тихое`). Прочитанные записи в «Истории» приглушены.
+ * Строка Центра уведомлений (#100, #1199, #1511, #1626):
+ * - для чатов: аватар автора · сообщение · беседа;
+ * - для сущностей (задачи, письма, встречи, проекты, система): иконка события или аватар,
+ *   сверху название объекта (без кода ПП-), снизу подробная причина.
+ * Прочитанные записи в «Истории» приглушены.
  */
 export function NotificationRow({
   group,
@@ -103,11 +75,10 @@ export function NotificationRow({
   read?: boolean;
 }) {
   const item = group.latest;
+  const view = presentFeedNotification(item);
   function handleClick(e: MouseEvent<HTMLElement>) {
     onOpen(item, rowSourceRect(e));
   }
-
-  const where = item.conversationTitle ?? '';
 
   return (
     <article
@@ -118,43 +89,55 @@ export function NotificationRow({
     >
       <button type="button" onClick={handleClick} className="block w-full px-3.5 py-3 text-left">
         <div className="flex items-start gap-3">
-          {item.actor === null && item.kind === 'rule_disabled' ? (
+          {item.actor === null ? (
             <NotificationKindIcon kind={item.kind} className="size-9" />
           ) : (
-            <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-9 shrink-0" />
+            <PersonAvatar
+              name={item.actor.displayName}
+              avatarUrl={item.actor.avatarUrl}
+              className="size-9 shrink-0"
+            />
           )}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <PriorityMark priority={item.priority} muted={read} />
+            <div className="flex items-start gap-2">
+              <span className="flex h-[22px] shrink-0 items-center">
+                <PriorityMark priority={item.priority} muted={read} />
+              </span>
               <span
                 className={cn(
-                  'truncate text-sm',
+                  'min-w-0 flex-1 text-sm leading-snug',
+                  view.layout === 'entity' ? 'line-clamp-2' : 'truncate',
                   read ? 'font-medium text-foreground/80' : 'font-semibold text-foreground',
                 )}
               >
-                {item.actor?.displayName ?? kindTitle(item.kind)}
+                {view.title}
               </span>
-              {group.count > 1 ? (
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  +{formatCount(group.count - 1)}
+              <span className="ml-auto flex h-[22px] shrink-0 items-center gap-2">
+                {group.count > 1 ? (
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    +{formatCount(group.count - 1)}
+                  </span>
+                ) : null}
+                <span className="font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                  {formatListTimestamp(item.createdAt)}
                 </span>
-              ) : null}
-              <span className="ml-auto shrink-0 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                {formatListTimestamp(item.createdAt)}
               </span>
             </div>
             <div
               className={cn(
-                'mt-0.5 truncate text-sm',
-                read ? 'text-muted-foreground' : 'text-foreground/90',
+                'mt-1 flex items-start gap-1.5 text-xs leading-relaxed',
+                read ? 'text-muted-foreground/80' : 'text-muted-foreground',
               )}
             >
-              {kindTitle(item.kind)}
-              {item.preview ? ' · ' : ''}
-              {item.preview ? <MentionSnippet text={item.preview} /> : null}
+              {view.layout === 'entity' && item.actor !== null ? (
+                <NotificationKindGlyph kind={item.kind} className="mt-[2px]" />
+              ) : null}
+              <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <MentionSnippet text={view.reason} />
+              </span>
             </div>
-            {where.length > 0 ? (
-              <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            {view.context ? (
+              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                 {item.kind === 'chat.thread_reply' ? (
                   <MessageSquareReply className="size-3 shrink-0" strokeWidth={1.75} />
                 ) : item.priority === 'urgent' ? (
@@ -163,12 +146,10 @@ export function NotificationRow({
                     strokeWidth={0}
                     fill="currentColor"
                   />
-                ) : item.priority === 'medium' ? (
-                  <BellRing className="size-3 shrink-0" strokeWidth={1.75} />
                 ) : (
                   <MessageSquare className="size-3 shrink-0" strokeWidth={1.75} />
                 )}
-                <span className="truncate">{where}</span>
+                <span className="truncate">{view.context}</span>
               </div>
             ) : null}
           </div>

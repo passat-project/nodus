@@ -6,6 +6,7 @@ import {
   letterPressStartedPayloadSchema,
   NOTIFICATION_EVENTS,
   Permission,
+  ui,
   type DomainEvent,
   type NotificationKind,
 } from '@nodus/contracts';
@@ -44,11 +45,16 @@ export class LetterNotificationWriter {
   async writeToUsers(
     event: DomainEvent<Record<string, unknown>>,
     userIds: readonly string[],
-    notice: { kind: NotificationKind; letterId: string; preview: string },
+    notice: { kind: NotificationKind; letterId: string; preview: string; subjectTitle?: string },
   ): Promise<void> {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const recipients = [...new Set(userIds)].filter((id) => id && id !== event.actorId);
     if (recipients.length === 0) return;
+
+    const actorRef =
+      event.actorId && typeof this.notifications.actorRef === 'function'
+        ? await this.notifications.actorRef(event.actorId)
+        : null;
 
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
@@ -62,6 +68,7 @@ export class LetterNotificationWriter {
           source_seq: 0n,
           actor_id: event.actorId,
           preview: notice.preview,
+          subject_title: notice.subjectTitle ?? null,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,
@@ -90,7 +97,10 @@ export class LetterNotificationWriter {
               messageId: null,
               threadRootId: null,
               preview: row.preview,
-              actorName: null,
+              ...(row.subject_title ? { subjectTitle: row.subject_title } : {}),
+              actorName: actorRef?.displayName ?? null,
+              ...(event.actorId ? { actorId: event.actorId } : {}),
+              ...(actorRef?.avatarUrl ? { actorAvatarUrl: actorRef.avatarUrl } : {}),
               silent,
             },
             attempt: 0,
@@ -107,6 +117,13 @@ export class LetterNotificationWriter {
     const holders = await this.membership.holdersOf(Permission.CORRESPONDENCE_REGISTER);
     return holders.map((h) => h.id);
   }
+}
+
+/** Возвращает тему или рег. номер письма для верхней строки карточки уведомления (#1626). */
+function letterSubjectTitle(subject: unknown, regNumber: unknown): string {
+  const s = typeof subject === 'string' ? subject.trim() : '';
+  const r = typeof regNumber === 'string' ? regNumber.trim() : '';
+  return s || r || ui.notifications.defaultLetterTitle;
 }
 
 /** Уведомления по событиям исходящего письма и сборов отметок (#464). */
@@ -181,6 +198,7 @@ export class LetterLifecycleNotifyHandler {
       await this.writer.writeToUsers(event, parsed.data.participantIds, {
         kind: 'action.press',
         letterId: parsed.data.letterId,
+        subjectTitle: letterSubjectTitle(parsed.data.subject, parsed.data.regNumber),
         preview: `Требуется ваше действие: «${parsed.data.transitionName}»`,
       });
       return;
@@ -192,6 +210,7 @@ export class LetterLifecycleNotifyHandler {
       await this.writer.writeToUsers(event, parsed.data.userIds, {
         kind: 'task.press_returned',
         letterId: parsed.data.letterId,
+        subjectTitle: letterSubjectTitle(parsed.data.subject, parsed.data.regNumber),
         preview: 'Отметка по письму возвращена на доработку',
       });
       return;
@@ -212,6 +231,7 @@ export class LetterLifecycleNotifyHandler {
       await this.writer.writeToUsers(event, audience, {
         kind: 'step_notice',
         letterId,
+        subjectTitle: letterSubjectTitle(event.payload.subject, event.payload.regNumber),
         preview: transitionName
           ? `Переход «${transitionName}» требует вашего подтверждения${suffix}`
           : `Переход по письму заблокирован после сбора отметок${suffix}`,
@@ -228,14 +248,11 @@ export class LetterLifecycleNotifyHandler {
         ? event.payload.added.filter((id): id is string => typeof id === 'string')
         : [];
       if (added.length === 0) return;
-      const regNumber =
-        typeof event.payload.regNumber === 'string' ? event.payload.regNumber : null;
-      const subject = typeof event.payload.subject === 'string' ? event.payload.subject : null;
-      const preview = [regNumber, subject].filter(Boolean).join(' · ') || 'Письмо';
       await this.writer.writeToUsers(event, added, {
         kind: 'letter.observer_added',
         letterId,
-        preview,
+        subjectTitle: letterSubjectTitle(event.payload.subject, event.payload.regNumber),
+        preview: ui.notifications.reasonByKind['letter.observer_added'],
       });
     }
   }

@@ -83,8 +83,12 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
         { userId: HR_2, kind: 'absence.requested', priority: 'medium' },
       ],
     );
-    expect(reqRows[0]).toMatchObject({ source_type: 'absence', source_id: ABSENCE_ID });
-    expect(reqRows[0]!.preview).toBe('Иванов Иван: Трудовой отпуск, 20.12.2026 – 30.12.2026');
+    expect(reqRows[0]).toMatchObject({
+      source_type: 'absence',
+      source_id: ABSENCE_ID,
+      subject_title: 'Иванов Иван: Трудовой отпуск, 20.12.2026 – 30.12.2026',
+    });
+    expect(reqRows[0]!.preview).toBe('Новая заявка на отсутствие требует рассмотрения');
     expect(req.eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       NOTIFICATION_EVENTS.DISPATCH_BATCH,
@@ -113,7 +117,8 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
       user_id: HR_1,
       kind: 'absence.requested_urgent',
       priority: 'high',
-      preview: 'Иванов Иван: Отгул, 16.12.2026 · Срочно',
+      subject_title: 'Иванов Иван: Отгул, 16.12.2026',
+      preview: 'Срочная заявка на отсутствие требует рассмотрения',
     });
   });
 
@@ -137,7 +142,8 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
       user_id: EMPLOYEE,
       kind: 'absence.approved',
       priority: 'medium',
-      preview: 'Трудовой отпуск, 10.01.2027 – 20.01.2027 · Одобрено',
+      subject_title: 'Трудовой отпуск, 10.01.2027 – 20.01.2027',
+      preview: 'Заявка на отсутствие одобрена',
     });
 
     // Если кадровик одобрил сам себе — уведомление не создаётся.
@@ -176,7 +182,8 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
       user_id: EMPLOYEE,
       kind: 'absence.rejected',
       priority: 'high',
-      preview: 'Отпуск за свой счёт, 01.02.2027 · Отклонено: Совпадает со сдачей объекта',
+      subject_title: 'Отпуск за свой счёт, 01.02.2027',
+      preview: 'Заявка на отсутствие отклонена: Совпадает со сдачей объекта',
     });
   });
 
@@ -236,7 +243,8 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
       kind: 'absence.reminder_urgent',
       priority: 'high',
       actor_id: null,
-      preview: 'Иванов Иван: Трудовой отпуск, 17.12.2026 – 20.12.2026 · Требуется оформление',
+      subject_title: 'Иванов Иван: Трудовой отпуск, 17.12.2026 – 20.12.2026',
+      preview: 'Требуется срочное оформление отсутствия',
     });
   });
 
