@@ -58,6 +58,7 @@ vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
 
 import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
 import { ProjectFeedCardView } from './project-feed-card.js';
+import { ProjectSpaceEmpty } from './project-feed-empty.js';
 import { ProjectFeed } from './project-feed.js';
 import { ProjectList } from './project-list.js';
 
@@ -290,5 +291,9 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     const postCard = makeCard({ kind: 'channel_post', rootMessageId: 'root-99' });
     wrap(<ProjectFeedCardView card={postCard} open onToggleDiscussion={vi.fn()} />);
     expect(screen.getByText('Свернуть')).toBeTruthy();
+
+    cleanup();
+    wrap(<ProjectSpaceEmpty title="Нет канала" />);
+    expect(screen.getByText('Нет канала')).toBeTruthy();
   });
 });

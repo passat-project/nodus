@@ -9,7 +9,7 @@ const { mockUploadVoice, mockPrepareFinish, mockDiscard, mockSetUploading, mockT
     mockPrepareFinish: vi.fn(),
     mockDiscard: vi.fn(),
     mockSetUploading: vi.fn(),
-    mockToast: { error: vi.fn() },
+    mockToast: { error: vi.fn(), info: vi.fn() },
   }),
 );
 
@@ -127,6 +127,86 @@ describe('useComposerVoice', () => {
     );
     expect(requestScrollEnd).toHaveBeenCalledTimes(1);
     expect(mockDiscard).toHaveBeenCalledTimes(1);
+  });
+
+  it('ставит uploading до prepareFinish — панель не мигает черновиком при сборке файла', async () => {
+    let resolveFinish:
+      ((value: { file: File; durationMs: number; waveform: number[] }) => void) | undefined;
+    mockPrepareFinish.mockImplementationOnce(
+      () =>
+        new Promise<{ file: File; durationMs: number; waveform: number[] }>((resolve) => {
+          resolveFinish = resolve;
+        }),
+    );
+    const onSubmit = vi.fn();
+    const { result } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'conv-1',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit,
+        requestScrollEnd: vi.fn(),
+      }),
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.sendVoice();
+    });
+    expect(mockSetUploading).toHaveBeenCalledTimes(1);
+    expect(mockSetUploading).toHaveBeenCalledWith(true);
+    expect(mockUploadVoice).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveFinish?.({
+        file: new File([new Uint8Array([1])], 'voice.webm', { type: 'audio/webm' }),
+        durationMs: 4_000,
+        waveform: [10, 50],
+      });
+      await pending;
+    });
+    expect(mockSetUploading).not.toHaveBeenCalledWith(false);
+    expect(mockUploadVoice).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('повторный вызов отправки во время сборки файла игнорируется', async () => {
+    let resolveFinish:
+      ((value: { file: File; durationMs: number; waveform: number[] }) => void) | undefined;
+    mockPrepareFinish.mockImplementationOnce(
+      () =>
+        new Promise<{ file: File; durationMs: number; waveform: number[] }>((resolve) => {
+          resolveFinish = resolve;
+        }),
+    );
+    const onSubmit = vi.fn();
+    const { result } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'conv-1',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit,
+        requestScrollEnd: vi.fn(),
+      }),
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.sendVoice();
+      void result.current.sendVoice();
+    });
+    expect(mockPrepareFinish).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFinish?.({
+        file: new File([new Uint8Array([1])], 'voice.webm', { type: 'audio/webm' }),
+        durationMs: 4_000,
+        waveform: [10, 50],
+      });
+      await pending;
+    });
+    expect(mockUploadVoice).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('при ошибке загрузки показывает тост и сохраняет черновик для повтора', async () => {

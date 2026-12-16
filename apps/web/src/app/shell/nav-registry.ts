@@ -273,18 +273,11 @@ export const NAV_MODULES: NavModuleDef[] = [
     rail: false,
     tabs: [
       {
-        id: 'file-servers',
-        label: ui.portalSettings.sections.fileServers,
-        search: { tab: 'file-servers' },
-        permission: Permission.PORTAL_SETTINGS_MANAGE,
-        isActive: (s) => (s.get('tab') ?? 'file-servers') === 'file-servers',
-      },
-      {
         id: 'storage',
         label: ui.portalSettings.sections.storage,
         search: { tab: 'storage' },
         permission: Permission.PORTAL_SETTINGS_MANAGE,
-        isActive: (s) => s.get('tab') === 'storage',
+        isActive: (s) => (s.get('tab') ?? 'storage') === 'storage',
       },
       {
         id: 'ai',
@@ -293,6 +286,13 @@ export const NAV_MODULES: NavModuleDef[] = [
         permission: Permission.PORTAL_SETTINGS_MANAGE,
         enabled: assistantAvailable,
         isActive: (s) => s.get('tab') === 'ai',
+      },
+      {
+        id: 'file-servers',
+        label: ui.portalSettings.sections.fileServers,
+        search: { tab: 'file-servers' },
+        permission: Permission.PORTAL_SETTINGS_MANAGE,
+        isActive: (s) => s.get('tab') === 'file-servers',
       },
       ...accessTab('settings', Permission.PORTAL_SETTINGS_MANAGE),
     ],

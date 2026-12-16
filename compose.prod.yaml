@@ -40,6 +40,12 @@ services:
       NODE_OPTIONS: ${NODUS_API_NODE_OPTIONS:---max-old-space-size=1280}
       # Пул libuv под sharp, DNS, файловые и крипто-операции (#1431; дефолт Node — 4).
       UV_THREADPOOL_SIZE: ${NODUS_API_UV_THREADPOOL_SIZE:-8}
+      # Путь к read-only JSON-снимку S.M.A.R.T. физических дисков хоста (#1609).
+      STORAGE_DISKS_HEALTH_PATH: ${STORAGE_DISKS_HEALTH_PATH:-/run/nodus-status/disks-health.json}
+    volumes:
+      # Монтируем каталог целиком (не отдельный файл!), чтобы атомарный rename на хосте
+      # сразу виделся внутри контейнера без его перезапуска (#1609).
+      - '${NODUS_STATUS_DIR:-/srv/nodus/status}:/run/nodus-status:ro'
     deploy:
       resources:
         limits:

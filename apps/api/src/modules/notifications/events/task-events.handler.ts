@@ -105,3 +105,12 @@ export class TaskPressRequestedNotifyHandler extends handlerFor(TASK_EVENTS.PRES
 @Injectable()
 export class TaskPressReturnedNotifyHandler extends handlerFor(TASK_EVENTS.PRESS_RETURNED) {}
 export class TaskPressBlockedNotifyHandler extends handlerFor(TASK_EVENTS.PRESS_BLOCKED) {}
+
+/**
+ * Удаление задачи (#1545): «Задача удалена» ответственному и соисполнителям.
+ * ВАЖНО: в провайдерах модуля регистрируется ПОСЛЕ `TaskDeletedNotifyHandler`
+ * (purge старых строк источника) — диспетчер зовёт хендлеры в порядке
+ * провайдеров, иначе purge снёс бы только что созданные уведомления.
+ */
+@Injectable()
+export class TaskDeletedRecordNotifyHandler extends handlerFor(TASK_EVENTS.DELETED) {}

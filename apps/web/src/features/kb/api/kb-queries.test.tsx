@@ -4,8 +4,36 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { KbTreeResponse } from '@nodus/contracts';
+
+// jsdom 30 на Windows зависает на XHR-загрузке FormData с File. Оставляем
+// реальную сборку multipart в uploadKbPageFile и проверяем её контракт, а
+// транспорт apiUpload (сам покрыт api-client.test.ts) подменяем fetch-ом к тому
+// же MSW-маршруту без сериализации File в теле.
+vi.mock('../../../shared/api-client.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shared/api-client.js')>();
+  async function fakeUpload<T>(path: string, form: FormData): Promise<T> {
+    const keys = [...form.keys()];
+    if (keys.join(',') !== 'size,file') {
+      throw new Error(`multipart order: ${keys.join(',')}`);
+    }
+    const size = form.get('size');
+    const file = form.get('file');
+    if (size !== '3' || !(file instanceof File) || file.name !== 'note.txt') {
+      throw new Error('multipart fields');
+    }
+    const response = await fetch(`/api/v1${path}`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    });
+    if (!response.ok) {
+      throw new actual.ApiError('INTERNAL_ERROR', `upload ${response.status}`, response.status);
+    }
+    return (await response.json()) as T;
+  }
+  return { ...actual, apiUpload: fakeUpload };
+});
 
 import '../../../shared/custom-fields/mocks/custom-fields-handlers.js';
 import { MOCK_KB_GUIDE_SPACE_ID, resetMockKbStore } from '../../../shared/mocks/data/kb.js';
@@ -13,13 +41,11 @@ import { demoProjectRows } from '../../../shared/mocks/data/projects.js';
 import { kbSpaceIconComponent, kbSpaceToneColor } from '../lib/kb-icons.js';
 import {
   buildKbTree,
-  clampKbTreeWidth,
   collectKbAncestorIds,
   filterKbTreeItems,
+  kbTreeWidthStorageKey,
   pickDefaultKbPageId,
   pickFirstKbPageInFolder,
-  readKbTreeWidth,
-  writeKbTreeWidth,
 } from '../lib/kb-tree-utils.js';
 import { kbKeys } from './kb-keys.js';
 import {
@@ -136,12 +162,8 @@ describe('Хуки API, оптимистичные мутации и утили�
     expect(
       filterKbTreeItems(items, { draftsOnly: false, pinnedOnly: true }).map((i) => i.id),
     ).toEqual(['f1', 'p2']);
-    expect(clampKbTreeWidth(120)).toBe(200);
-    expect(clampKbTreeWidth(999)).toBe(460);
-    writeKbTreeWidth(false, 340);
-    expect(readKbTreeWidth(false)).toBe(340);
-    window.localStorage.removeItem('nodus-kb-tree-width-v1');
-    expect(readKbTreeWidth(true)).toBe(240);
+    expect(kbTreeWidthStorageKey(false)).toBe('nodus-kb-tree-width-v1');
+    expect(kbTreeWidthStorageKey(true)).toBe('nodus-kb-tree-width-embedded-v1');
     expect(kbSpaceIconComponent('book-open')).toBeTruthy();
     expect(kbSpaceToneColor(1)).toContain('var(--');
     expect(kbSpaceToneColor(99)).toContain('var(--');

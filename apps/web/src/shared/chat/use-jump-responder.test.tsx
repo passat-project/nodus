@@ -261,4 +261,46 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     await vi.waitFor(() => expect(revealMessage).toHaveBeenCalledTimes(1));
     expect(useJumpStore.getState().target).toBeNull();
   });
+
+  it('paused=true приостанавливает потребление JumpTarget на время якорной фазы открытия (#1611)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const viewport = document.createElement('div');
+    const el = document.createElement('div');
+    el.dataset.messageId = 'msg-fresh';
+    viewport.append(el);
+    document.body.append(viewport);
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <JumpResponder
+          conversationId={CONV}
+          threadRootId={null}
+          itemCount={1}
+          containerRef={{ current: viewport }}
+          paused
+        />
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      useJumpStore.getState().request(CONV, 'msg-fresh', null);
+    });
+
+    expect(revealMessage).not.toHaveBeenCalled();
+    expect(useJumpStore.getState().target?.messageId).toBe('msg-fresh');
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <JumpResponder
+          conversationId={CONV}
+          threadRootId={null}
+          itemCount={1}
+          containerRef={{ current: viewport }}
+          paused={false}
+        />
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() => expect(revealMessage).toHaveBeenCalledTimes(1));
+    expect(useJumpStore.getState().target).toBeNull();
+  });
 });

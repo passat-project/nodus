@@ -115,6 +115,17 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     expect(getDashboardWidgets(result.current.draft!).length).toBe(initialCount + 1);
   });
 
+  it('пресет XL расширяет виджет до 8 колонок (#1555)', () => {
+    const serverDoc = defaultHomeDashboardDocument();
+    const { result } = renderHook(() => useDashboardEditor('home-xl', serverDoc, 1));
+    act(() => result.current.enterEdit());
+    const first = getDashboardWidgets(result.current.draft!)[0]!;
+    act(() => result.current.resizePreset(first.id, 'xl'));
+    expect(
+      getDashboardWidgets(result.current.draft!).find((w) => w.id === first.id)?.layout.w,
+    ).toBe(8);
+  });
+
   it('resizePreset и moveStep не создают наложений в сетке', () => {
     const serverDoc = defaultHomeDashboardDocument();
     const { result } = renderHook(() => useDashboardEditor('dash-1', serverDoc, 1));

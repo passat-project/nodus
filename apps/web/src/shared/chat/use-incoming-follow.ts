@@ -208,14 +208,23 @@ export function useIncomingFollow({
                 return;
               }
               const liveDivider = liveViewport.querySelector<HTMLElement>('[data-divider-for]');
-              const liveTarget = liveDivider ?? row;
+              const matchingLiveDivider =
+                liveDivider && liveDivider.getAttribute('data-divider-for') === targetAnchorId
+                  ? liveDivider
+                  : null;
+              const liveTarget = matchingLiveDivider ?? row;
               if (!liveTarget) return;
               const top = backgroundUnreadScrollTop(liveViewport, liveTarget);
               if (top === null) return;
-              bgWritingRef.current = true;
-              liveViewport.scrollTop = top;
-              bgWritingRef.current = false;
+              // Фоновая дотяжка двигает ленту только вперёд к новым сообщениям и никогда
+              // не отбрасывает назад в прошлое к давно пройденному якорю (#1611).
+              if (top > liveViewport.scrollTop) {
+                bgWritingRef.current = true;
+                liveViewport.scrollTop = top;
+                bgWritingRef.current = false;
+              }
               atBottomRef.current = isAtBottom(liveViewport);
+              if (isUserActive()) bgFollowActiveRef.current = false;
             });
           });
         } else if (!reveal) {
@@ -236,6 +245,7 @@ export function useIncomingFollow({
         scheduleAfterBgScroll();
       }
       atBottomRef.current = isAtBottom(viewport);
+      if (isUserActive()) bgFollowActiveRef.current = false;
     },
     [backgroundFollow, enabled, scheduleAfterBgScroll, viewportRef],
   );
@@ -269,6 +279,12 @@ export function useIncomingFollow({
         ? null
         : new ResizeObserver(() => {
             const height = viewport.clientHeight;
+            // Окно свернулось до нулевой высоты (0×0): не пишем `scrollTop = scrollHeight`,
+            // только запоминаем `prevClientHeight = 0` для последующего разворота (#1611).
+            if (height <= 0) {
+              prevClientHeight = height;
+              return;
+            }
             // Окно развернулось из свёрнутого состояния 0×0 → дотягиваем
             // накопившиеся фоновые сообщения до плашки непрочитанных (#1569).
             if (prevClientHeight <= 0 && height > 0 && pendingBgCatchupRef.current) {
@@ -297,10 +313,13 @@ export function useIncomingFollow({
         applyBackgroundCatchup();
       }
       if (isUserActive()) {
-        // Пользователь вернулся и проявил активность — дальше прокруткой управляет он.
-        bgFollowActiveRef.current = false;
-        pendingBgCatchupRef.current = false;
-        revealingAnchorRef.current = null;
+        // Если окно ещё не успело развернуться из 0×0 после клика по попапу либо
+        // в полёте асинхронный `reveal` вытесненного якоря, не отменяем отложенную
+        // дотяжку — `bgFollowActiveRef` сбросится по её завершении (#1611).
+        if (viewport.clientHeight > 0 && revealingAnchorRef.current === null) {
+          bgFollowActiveRef.current = false;
+          pendingBgCatchupRef.current = false;
+        }
       }
     });
     return () => {

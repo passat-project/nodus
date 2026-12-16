@@ -1,11 +1,11 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 
 import type { ChatMessage } from '@nodus/contracts';
 
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { scrollMessageIntoView } from './scroll-jump.js';
 import { findFirstUnreadId } from './unread-divider.js';
-import { unreadDividerContextMargin } from './unread-scroll-margin.js';
+import { resolveUnreadAnchorScroll, unreadDividerContextMargin } from './unread-scroll-margin.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -62,6 +62,29 @@ export function UnreadAnchor({
   onAnchored: () => void;
 }): null {
   const settled = useRef(false);
+  const disposedRef = useRef(false);
+  const afterScrollQueuedRef = useRef(false);
+  const feedWindowRef = useRef(feedWindow);
+  feedWindowRef.current = feedWindow;
+
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+    };
+  }, []);
+
+  // Откладываем `feedWindow.afterScroll()` (содержащий `flushSync`) в microtask,
+  // чтобы не вызывать `flushSync` синхронно внутри `useEffect` или `useLayoutEffect`
+  // (`feedWindow.reveal`) в CommitContext React 19 (#1611).
+  const scheduleAfterScroll = useCallback((): void => {
+    if (afterScrollQueuedRef.current) return;
+    afterScrollQueuedRef.current = true;
+    queueMicrotask(() => {
+      afterScrollQueuedRef.current = false;
+      if (!disposedRef.current) feedWindowRef.current.afterScroll();
+    });
+  }, []);
 
   // Строго `useEffect`, не `useLayoutEffect`: при холодном входе `MessageScroller`
   // монтируется со скелетоном, и его `MutationObserver` применяет дефолтный
@@ -93,8 +116,31 @@ export function UnreadAnchor({
         }
         return vp.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
       };
+      const applyScroll = (current: HTMLElement): void => {
+        // Для якоря непрочитанных (`preferDivider`) расчёт цели идёт через
+        // `resolveUnreadAnchorScroll` как на кадре 0, так и в живой доводке
+        // `settleByGeometry` (#1611): пока весь хвост от плашки до дна (включая
+        // чип «Просмотрено» и поздно догрузившийся стикер без размеров) помещается
+        // ниже `DayBubble`, лента удерживается точно на дне; если вырос выше —
+        // плашка встаёт с контекстом `96..180 px` сверху.
+        if (preferDivider && align === 'start') {
+          scrollMessageIntoView(rowOf, current, {
+            align,
+            margin,
+            afterScroll: scheduleAfterScroll,
+            resolveScrollTop: (node, container) =>
+              resolveUnreadAnchorScroll(container, node)?.scrollTop ?? null,
+          });
+          return;
+        }
+        scrollMessageIntoView(rowOf, current, {
+          align,
+          margin,
+          afterScroll: scheduleAfterScroll,
+        });
+      };
       if (viewport && rowOf()) {
-        scrollMessageIntoView(rowOf, viewport, { align, margin });
+        applyScroll(viewport);
         return true;
       }
       // Строки нет в DOM — вне окна ленты: окно монтируется к цели, скролл —
@@ -103,7 +149,7 @@ export function UnreadAnchor({
         viewport &&
         feedWindow.reveal(messageId, () => {
           const current = viewportRef.current;
-          if (current) scrollMessageIntoView(rowOf, current, { align, margin });
+          if (current) applyScroll(current);
         }),
       );
     };
@@ -132,7 +178,18 @@ export function UnreadAnchor({
     }
     // Нет цели в окне — дефолт (низ) уже применён примитивом; якорь завершён.
     onAnchored();
-  }, [items, isLoading, isFetching, anchorSeq, meId, jump, viewportRef, feedWindow, onAnchored]);
+  }, [
+    items,
+    isLoading,
+    isFetching,
+    anchorSeq,
+    meId,
+    jump,
+    viewportRef,
+    feedWindow,
+    onAnchored,
+    scheduleAfterScroll,
+  ]);
 
   return null;
 }

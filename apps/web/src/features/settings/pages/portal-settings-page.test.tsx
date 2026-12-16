@@ -7,10 +7,10 @@ import { useAuthStore } from '../../../shared/auth-store.js';
 import { PortalSettingsPage } from './portal-settings-page.js';
 
 /**
- * Страница «Настройки портала» (#558): без права — заглушка; с правом —
- * раздел по вкладке топбара (`?tab=access` — «Права доступа», иначе
- * «Файловые серверы»). Левое перечисление разделов убрано (вердикт
- * владельца 16.11.2026) — разделы живут вкладками в топбаре.
+ * Страница «Настройки портала» (#558, #1609): без права — заглушка; с правом —
+ * раздел по вкладке топбара (`?tab=access` — «Права доступа», `?tab=file-servers` —
+ * «Файловые серверы», по умолчанию — «Хранилище»). Левое перечисление разделов убрано
+ * (вердикт владельца 16.11.2026) — разделы живут вкладками в топбаре.
  */
 
 const { search } = vi.hoisted(() => ({ search: { current: {} as { tab?: string } } }));
@@ -55,10 +55,10 @@ describe('страница настроек портала', () => {
     expect(screen.getByText(ui.portalSettings.noAccess)).toBeTruthy();
   });
 
-  it('по умолчанию — «Файловые серверы», без левого перечисления', () => {
+  it('по умолчанию — «Хранилище», без левого перечисления', () => {
     asUser(['portal.settings.manage']);
     render(<PortalSettingsPage />);
-    expect(screen.getByText('файловые серверы')).toBeTruthy();
+    expect(screen.getByText('хранилище')).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: ui.portalSettings.title })).toBeNull();
     expect(screen.queryByRole('button', { name: ui.portalSettings.sections.access })).toBeNull();
   });
@@ -70,10 +70,10 @@ describe('страница настроек портала', () => {
     expect(screen.getByText('матрица прав')).toBeTruthy();
   });
 
-  it('?tab=storage — вкладка «Хранилище»', () => {
+  it('?tab=file-servers — вкладка «Файловые серверы»', () => {
     asUser(['portal.settings.manage']);
-    search.current = { tab: 'storage' };
+    search.current = { tab: 'file-servers' };
     render(<PortalSettingsPage />);
-    expect(screen.getByText('хранилище')).toBeTruthy();
+    expect(screen.getByText('файловые серверы')).toBeTruthy();
   });
 });

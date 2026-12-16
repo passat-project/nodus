@@ -80,8 +80,9 @@ export class StorageAdminService {
     await this.indexService.ensureIndexPopulated();
     const canViewConf = this.canViewConfidential(actor);
     // Ограничиваем пиковый параллелизм SQL против пула PG (max = 20): 2 последовательных этапа.
-    const [disk, database, backup, agg] = await Promise.all([
+    const [disk, diskHealth, database, backup, agg] = await Promise.all([
       this.metrics.readDiskStats(),
+      this.metrics.readDiskHealth(),
       this.metrics.readDatabaseStats(),
       this.metrics.readBackupStatus(),
       this.overviewRepo.readOverviewAggregates(canViewConf),
@@ -96,6 +97,7 @@ export class StorageAdminService {
 
     return {
       disk,
+      diskHealth,
       silo: buildStorageSiloStats(agg, cleanup.oldVersions.count, unusedBytes),
       database,
       backup,

@@ -165,7 +165,7 @@ export function ProjectFoldersTab({
     const isFollowing = conversation?.following ?? false;
 
     return (
-      <div className="flex h-full min-h-0 flex-1 flex-col bg-card">
+      <div className="flex h-full min-h-0 flex-1 flex-col">
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
           {drill ? (
             <Button
@@ -240,10 +240,11 @@ export function ProjectFoldersTab({
               conversation={conversation}
               showAuthor
               composerPlaceholder={ui.chat.projectSpace.folderMessagePlaceholder}
+              showWallpaper={false}
             />
           </div>
         ) : nodeRef ? (
-          <LazyFolderChatPane projectId={projectId} node={nodeRef} />
+          <LazyFolderChatPane projectId={projectId} node={nodeRef} showWallpaper={false} />
         ) : null}
       </div>
     );

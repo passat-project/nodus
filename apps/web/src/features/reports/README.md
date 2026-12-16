@@ -7,7 +7,7 @@
 
 - `pages/reports-workspace-page.tsx` — сплит-окно: изменяемое по ширине дерево папок/отчётов слева + шапка `ReportHeader` + полотно `DashboardCanvas` справа; 4 вкладки (`Общие`, `Мои отчёты`, `Шаблоны`, `Права доступа`).
 - `pages/reports-access-page.tsx` — матрица прав модуля (`reports.manage_shared`, `reports.manage_all`).
-- `components/` — `report-tree-pane.tsx` (слот шеврона, встроенный фильтр, один `+`, ресайз ширины), `report-tree-nodes.tsx` (узлы папок и отчётов с 100% кликабельностью), `report-tree-dnd.tsx` (`@dnd-kit/core` перенос по папкам и в корень без сдвига `Δy = 0px`), `report-tree-context-menu.tsx` (ПКМ-меню действий без кнопок `...`), `report-header.tsx` (без прыжка в режиме «Настроить»), `report-create-dialog.tsx` (каталог 20+ шаблонов с поиском), `report-folder-dialog.tsx`, `report-share-dialog.tsx`, `report-delete-dialog.tsx`.
+- `components/` — `report-tree-pane.tsx` (слот шеврона, встроенный фильтр, один `+`, ресайз ширины на едином `ResizableLeftPane` `220–460 px`), `report-tree-nodes.tsx` (узлы папок и отчётов с 100% кликабельностью), `report-tree-dnd.tsx` (`@dnd-kit/core` перенос по папкам и в корень без сдвига `Δy = 0px`), `report-tree-context-menu.tsx` (ПКМ-меню действий без кнопок `...`), `report-header.tsx` (без прыжка в режиме «Настроить»), `report-create-dialog.tsx` (каталог 20+ шаблонов с поиском), `report-folder-dialog.tsx`, `report-share-dialog.tsx`, `report-delete-dialog.tsx`.
 - `api/` — HTTP-клиент (`reports-api.ts`), TanStack Query хуки с `keepPreviousData` (`reports-queries.ts`), лёгкий префетч (`reports-prefetch.ts`), MSW-моки для dev/тестов.
 
 ## Реалтайм

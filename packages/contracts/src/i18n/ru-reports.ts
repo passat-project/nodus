@@ -208,10 +208,10 @@ export const reportsStrings = {
     projectPrefix: 'Проект',
     portfolioPrefix: 'Портфель',
     heightPresetsLabel: 'Высота блока',
-    heightCompact: 'Компакт',
+    heightCompact: 'Низкий',
     heightMedium: 'Средний',
     heightTall: 'Высокий',
-    heightPoster: 'Большой',
+    heightPoster: 'Очень высокий',
   },
   projectTab: {
     connectTemplate: 'Подключить шаблон отчёта',

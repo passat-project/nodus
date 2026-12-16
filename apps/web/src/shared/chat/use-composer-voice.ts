@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
@@ -6,6 +6,7 @@ import type { ChatDraft, PendingAttachment } from './chat-drafts.js';
 import { toWireText, type DraftMention } from './composer-mention-registry.js';
 import type { ComposerSubmit } from './composer-submit.js';
 import { uploadVoiceAttachment } from './upload-attachment.js';
+import { useVoiceHold } from './voice/use-voice-hold.js';
 import { useVoiceRecorder } from './voice/use-voice-recorder.js';
 
 /**
@@ -28,15 +29,22 @@ export function useComposerVoice({
   requestScrollEnd: () => void;
 }) {
   const recorder = useVoiceRecorder(focusId);
+  const busyRef = useRef(false);
 
   const sendVoice = useCallback(async (): Promise<void> => {
-    if (recorder.mode === 'uploading') return;
-    // Собираем файл без удаления черновика: при ошибке сети/сервера запись
-    // остаётся в композере и пользователь может повторить отправку (#1172).
-    const finished = await recorder.prepareFinish();
-    if (!finished) return;
+    if (busyRef.current || recorder.mode === 'uploading') return;
+    busyRef.current = true;
+    // Переводим панель в «отправляем» ДО prepareFinish: декодирование и
+    // сборка файла не должны мигать на экране состоянием черновика (#1301).
     recorder.setUploading(true);
     try {
+      // Собираем файл без удаления черновика: при ошибке сети/сервера запись
+      // остаётся в композере и пользователь может повторить отправку (#1172).
+      const finished = await recorder.prepareFinish();
+      if (!finished) {
+        recorder.setUploading(false);
+        return;
+      }
       const attachment = await uploadVoiceAttachment(finished.file, {
         durationMs: finished.durationMs,
         waveform: finished.waveform,
@@ -64,11 +72,22 @@ export function useComposerVoice({
     } catch {
       toast.error(ui.chat.uploadFailed);
       recorder.setUploading(false);
+    } finally {
+      busyRef.current = false;
     }
   }, [draft.reply, draft.text, draft.urgent, draftMentions, onSubmit, recorder, requestScrollEnd]);
 
+  // Удержание микрофона на телефоне (#1301): старт/отправка/отмена/замок.
+  const hold = useVoiceHold({
+    onStart: recorder.start,
+    onSend: sendVoice,
+    onDiscard: recorder.discard,
+    onHint: () => toast.info(ui.chat.voiceHoldHint),
+  });
+
   return {
     ...recorder,
+    hold,
     hasDraft: recorder.mode === 'paused' && recorder.draft !== null,
     isRecording: recorder.mode === 'recording',
     isUploading: recorder.mode === 'uploading',

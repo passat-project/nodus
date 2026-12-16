@@ -147,6 +147,31 @@ describe('TasksService', () => {
     );
   });
 
+  it('удаление: в payload DELETED уходят ответственный и соисполнители (#1545)', async () => {
+    const { service, query, eventBus } = setup();
+    query.visibleRow.mockResolvedValueOnce({
+      id: 't1',
+      number: 7,
+      title: 'Т',
+      creatorId: 'alice',
+      assigneeId: 'bob',
+      projectId: 'p1',
+      nodeId: null,
+      parentId: null,
+      participants: [
+        { userId: 'co', role: 'coexecutor' },
+        { userId: 'ob', role: 'observer' },
+      ],
+    });
+    await service.remove({ ...USER, id: 'alice' }, 't1');
+    const call = eventBus.emit.mock.calls.find((c) => c[1] === 'task.deleted');
+    expect(call?.[2]).toMatchObject({
+      taskId: 't1',
+      assigneeId: 'bob',
+      coexecutorIds: ['co'],
+    });
+  });
+
   it('подзадача со скрытым пресетом другого проекта не наследует nodeId родителя (#1390)', async () => {
     const { service, repo, catalog, query } = setup();
     const PROJECT_A = '11111111-1111-4111-8111-111111111111';

@@ -6,9 +6,9 @@ import {
   type ProjectMessengerItem,
   type UserListItem,
 } from '@nodus/contracts';
-import { cn } from '@nodus/ui/lib/utils';
 
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
+import { ResizableLeftPane } from '../../../shared/ui/resizable-left-pane.js';
 import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dialog.js';
 import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { ConversationList } from './conversation-list.js';
@@ -16,6 +16,15 @@ import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { MessengerSearchInput, useOutsideDismiss } from './messenger-search-input.js';
 import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ProjectList } from './project-space/project-list.js';
+
+/** Ключ сохранения ширины левой панели мессенджера (единый для вкладок «Чаты» и «Проекты»). */
+export const MESSENGER_SIDEBAR_STORAGE_KEY = 'nodus-messenger-sidebar-width-v1';
+/** Стартовая ширина левой панели мессенджера по умолчанию (вровень с Битрикс24, #1603). */
+export const MESSENGER_SIDEBAR_DEFAULT_WIDTH = 440;
+/** Минимальная ширина левой панели мессенджера на десктопе. */
+export const MESSENGER_SIDEBAR_MIN_WIDTH = 340;
+/** Максимальная ширина левой панели мессенджера на десктопе. */
+export const MESSENGER_SIDEBAR_MAX_WIDTH = 560;
 
 /** Плейсхолдер строки поиска без троеточий для текущей вкладки мессенджера. */
 function searchPlaceholderFor(tab: MessengerTabId): string {
@@ -105,14 +114,8 @@ export function MessengerSidebar({
       <MessengerPeopleMatches people={peopleMatches} onPick={onOpenDirectChat} />
     ) : undefined;
 
-  return (
-    <aside
-      ref={desktopRef}
-      className={cn(
-        'relative flex flex-col bg-card',
-        isMobile ? 'min-w-0 flex-1' : 'w-80 shrink-0 border-r border-border',
-      )}
-    >
+  const content = (
+    <>
       {isMobile && onTabChange ? (
         <MobileMessengerLists
           tab={workTab}
@@ -210,6 +213,28 @@ export function MessengerSidebar({
       {isMobile && tab === 'chats' ? (
         <ChatCreateTrigger variant="fab" onSelectKind={onCreateKindChange} />
       ) : null}
-    </aside>
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <aside ref={desktopRef} className="relative flex min-w-0 flex-1 flex-col bg-card">
+        {content}
+      </aside>
+    );
+  }
+
+  return (
+    <ResizableLeftPane
+      as="aside"
+      paneRef={desktopRef}
+      storageKey={MESSENGER_SIDEBAR_STORAGE_KEY}
+      defaultWidth={MESSENGER_SIDEBAR_DEFAULT_WIDTH}
+      minWidth={MESSENGER_SIDEBAR_MIN_WIDTH}
+      maxWidth={MESSENGER_SIDEBAR_MAX_WIDTH}
+      minOtherWidth={360}
+    >
+      {content}
+    </ResizableLeftPane>
   );
 }

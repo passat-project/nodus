@@ -35,6 +35,13 @@ export interface ScrollIntoViewOptions {
   afterScroll?: () => void;
   /** Навигация дошла до цели (не прервана читателем — `scroll-owner.ts`). */
   onDone?: () => void;
+  /**
+   * Пользовательский расчёт целевого `scrollTop` по живым DOM-узлам
+   * (например, `resolveUnreadAnchorScroll` для якоря непрочитанных:
+   * держит точный низ, пока хвост помещается в экран ниже `DayBubble`, и
+   * переходит на контекстный отступ над плашкой при росте контента, #1611).
+   */
+  resolveScrollTop?: (target: HTMLElement, container: HTMLElement) => number | null;
 }
 
 /** Допуск на субпиксельные расхождения getBoundingClientRect. */
@@ -60,10 +67,15 @@ export function resolveTarget(el: HTMLElement | (() => HTMLElement | null)): HTM
 export function scrollTopFor(
   el: HTMLElement | (() => HTMLElement | null),
   container: HTMLElement,
-  options: Pick<ScrollIntoViewOptions, 'align' | 'margin'>,
+  options: Pick<ScrollIntoViewOptions, 'align' | 'margin' | 'resolveScrollTop'>,
 ): number {
   const node = resolveTarget(el);
   if (!node) return container.scrollTop;
+  const max = Math.max(0, container.scrollHeight - container.clientHeight);
+  if (options.resolveScrollTop) {
+    const resolved = options.resolveScrollTop(node, container);
+    if (resolved !== null) return Math.min(Math.max(resolved, 0), max);
+  }
   const c = container.getBoundingClientRect();
   const r = node.getBoundingClientRect();
   const targetTop = r.top - c.top + container.scrollTop;
@@ -71,6 +83,5 @@ export function scrollTopFor(
     options.align === 'start'
       ? targetTop - (options.margin ?? 0)
       : targetTop - (container.clientHeight - r.height) / 2;
-  const max = Math.max(0, container.scrollHeight - container.clientHeight);
   return Math.min(Math.max(desired, 0), max);
 }

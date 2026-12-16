@@ -138,8 +138,13 @@ type SourceCard = {
 export function sourceCardOf(
   item: Pick<Notification, 'conversationId' | 'sourceId'> & {
     sourceType?: Notification['sourceType'];
+    /** Вид уведомления: удалённая задача не имеет живого источника (#1545). */
+    kind?: Notification['kind'];
   },
 ): SourceCard | null {
+  // Удалённая задача (#1545): карточки больше нет — уведомление открывается
+  // во встроенном ридере, без 404-слайдера.
+  if (item.kind === 'task.deleted') return null;
   if (item.conversationId) return { kind: 'messenger', id: item.conversationId };
   if (item.sourceType === 'task') return { kind: 'task', id: item.sourceId };
   if (item.sourceType === 'letter') return { kind: 'letter', id: item.sourceId };
