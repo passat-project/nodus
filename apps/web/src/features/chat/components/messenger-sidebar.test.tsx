@@ -10,7 +10,11 @@ import {
   type UserListItem,
 } from '@nodus/contracts';
 
-import { MessengerSidebar } from './messenger-sidebar.js';
+import {
+  MESSENGER_SIDEBAR_DEFAULT_WIDTH,
+  MESSENGER_SIDEBAR_STORAGE_KEY,
+  MessengerSidebar,
+} from './messenger-sidebar.js';
 
 vi.mock('./chat-create-trigger.js', () => ({ ChatCreateTrigger: () => null }));
 vi.mock('./chat-create-dialog.js', () => ({ ChatCreateDialog: () => null }));
@@ -105,7 +109,10 @@ function mountSidebar(overrides: Partial<Parameters<typeof MessengerSidebar>[0]>
 }
 
 describe('MessengerSidebar (#1589)', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+  });
 
   it('не показывает пустую заглушку «Пусто» под найденными сотрудниками, когда бесед 0', () => {
     const person = makePerson('u-1', 'Гринюк (Ермакович) Анна Сергеевна', {
@@ -185,5 +192,30 @@ describe('MessengerSidebar (#1589)', () => {
 
     expect(screen.queryByText('Буркунцова Сузанна')).toBeNull();
     expect(screen.getByText(ui.chat.projectSpace.unreadOnlyEmpty)).not.toBeNull();
+  });
+
+  it('использует дефолтную ширину 440 px и делит сохранённую ширину между «Чатами» и «Проектами» (#1603)', () => {
+    const first = mountSidebar({ tab: 'chats', workTab: 'chats' });
+    const asideChats = first.container.querySelector('aside')!;
+    expect(asideChats.style.width).toBe(`${MESSENGER_SIDEBAR_DEFAULT_WIDTH}px`);
+
+    // Меняем ширину на вкладке «Чаты» клавишей — сохраняется общий ключ модуля.
+    const splitter = screen.getByRole('separator');
+    fireEvent.keyDown(splitter, { key: 'ArrowRight', shiftKey: true });
+    expect(asideChats.style.width).toBe(`${MESSENGER_SIDEBAR_DEFAULT_WIDTH + 24}px`);
+    expect(window.localStorage.getItem(MESSENGER_SIDEBAR_STORAGE_KEY)).toBe(
+      String(MESSENGER_SIDEBAR_DEFAULT_WIDTH + 24),
+    );
+    first.unmount();
+
+    // Открываем вкладку «Проекты» — ширина совпадает до пикселя.
+    const second = mountSidebar({ tab: 'projects', workTab: 'projects' });
+    const asideProjects = second.container.querySelector('aside')!;
+    expect(asideProjects.style.width).toBe(`${MESSENGER_SIDEBAR_DEFAULT_WIDTH + 24}px`);
+  });
+
+  it('на мобильном рендерит полноширинную панель без перегородки ресайза', () => {
+    mountSidebar({ isMobile: true, tab: 'chats', workTab: 'chats' });
+    expect(screen.queryByRole('separator')).toBeNull();
   });
 });

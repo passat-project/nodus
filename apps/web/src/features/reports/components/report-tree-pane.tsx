@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -22,7 +22,7 @@ import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
+import { ResizableLeftPane } from '../../../shared/ui/resizable-left-pane.js';
 import {
   filterReportTreeGroups,
   ReportTreeBottomRootDropZone,
@@ -37,16 +37,11 @@ import {
   type ReportTreeNodeActions,
 } from './report-tree-nodes.js';
 
+/** Параметры изменяемой левой колонки дерева отчётов (#1466, #1603). */
 const STORAGE_KEY = 'nodus-reports-tree-width-v1';
 const DEFAULT_WIDTH = 280;
 const MIN_WIDTH = 220;
-const MAX_WIDTH = 420;
-
-function readWidth(): number {
-  if (typeof window === 'undefined') return DEFAULT_WIDTH;
-  const raw = Number(window.localStorage.getItem(STORAGE_KEY));
-  return Number.isFinite(raw) && raw >= MIN_WIDTH && raw <= MAX_WIDTH ? raw : DEFAULT_WIDTH;
-}
+const MAX_WIDTH = 460;
 
 export type ReportTreePaneProps = Omit<
   ReportTreeNodeActions,
@@ -73,8 +68,6 @@ export function ReportTreePane(props: ReportTreePaneProps) {
     onCreateReport,
     onCreateFolder,
   } = props;
-  const colRef = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(readWidth);
   const [search, setSearch] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
@@ -90,23 +83,6 @@ export function ReportTreePane(props: ReportTreePaneProps) {
     const timer = setTimeout(() => setShowTreeSkeleton(true), 280);
     return () => clearTimeout(timer);
   }, [loading]);
-
-  const handleCommit = (next: number) => {
-    setWidth(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, String(next));
-    } catch {
-      /* Игнорируем отказ хранилища. */
-    }
-  };
-
-  const handleReset = () => {
-    if (colRef.current) {
-      colRef.current.style.width = `${DEFAULT_WIDTH}px`;
-      colRef.current.style.minWidth = `${DEFAULT_WIDTH}px`;
-    }
-    handleCommit(DEFAULT_WIDTH);
-  };
 
   const q = search.trim().toLowerCase();
 
@@ -161,10 +137,14 @@ export function ReportTreePane(props: ReportTreePaneProps) {
   };
 
   return (
-    <div
-      ref={colRef}
-      style={{ width: `${width}px`, minWidth: `${width}px` }}
-      className="relative flex h-full shrink-0 flex-col border-r border-border bg-card print:hidden"
+    <ResizableLeftPane
+      as="div"
+      storageKey={STORAGE_KEY}
+      defaultWidth={DEFAULT_WIDTH}
+      minWidth={MIN_WIDTH}
+      maxWidth={MAX_WIDTH}
+      minOtherWidth={360}
+      className="print:hidden"
     >
       {/* Шапка дерева `h-14` по эталону `KbTree` / `RegistriesTab`: поиск с фильтром внутри и один `+` */}
       <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border pr-2 pl-2.5">
@@ -316,15 +296,6 @@ export function ReportTreePane(props: ReportTreePaneProps) {
           </DndContext>
         )}
       </div>
-
-      <CardDataSplitter
-        dataRef={colRef}
-        dataW={width}
-        min={MIN_WIDTH}
-        max={MAX_WIDTH}
-        onCommit={handleCommit}
-        onReset={handleReset}
-      />
-    </div>
+    </ResizableLeftPane>
   );
 }
