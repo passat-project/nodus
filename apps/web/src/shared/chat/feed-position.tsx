@@ -17,7 +17,7 @@ import type { FeedPosition } from './feed-position-store.js';
 import { useFeedPositionStore } from './feed-position-store.js';
 import { isAtBottom } from './use-incoming-follow.js';
 import { ensureOlderPage } from './messages-history.js';
-import { isScrollAnimating } from './scroll-owner.js';
+import { isScrollAnimating, isScrollOwned } from './scroll-owner.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -56,6 +56,22 @@ export function feedPositionOf(
   return null;
 }
 
+/** Максимальный `seq` строки, пересекающейся с видимой областью вьюпорта (#1611). */
+export function maxVisibleSeqOf(
+  viewport: HTMLElement,
+  seqOf: (messageId: string) => number | undefined,
+): number | null {
+  const { top: vpTop, bottom: vpBottom } = viewport.getBoundingClientRect();
+  let maxSeq: number | null = null;
+  for (const row of viewport.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    const r = row.getBoundingClientRect();
+    if (r.bottom <= vpTop || r.top >= vpBottom) continue;
+    const seq = seqOf(row.dataset.messageId ?? '');
+    if (seq !== undefined && seq > 0 && (maxSeq === null || seq > maxSeq)) maxSeq = seq;
+  }
+  return maxSeq;
+}
+
 export type FeedPositionTarget = { messageId: string; seq: number };
 
 /**
@@ -85,6 +101,9 @@ export function useFeedPositionMemory({
   viewportRef,
   items,
   enabled = true,
+  ignoreInitialOffset = false,
+  unreadCount = 0,
+  readSeq = null,
 }: {
   userId: string | undefined;
   /** Scope ленты — тот же, что у решения об якоре открытия. */
@@ -93,33 +112,59 @@ export function useFeedPositionMemory({
   items: readonly ChatMessage[];
   /** Выключено, пока ленту ведёт якорь открытия. */
   enabled?: boolean;
+  /** Лента открылась на автоматическом якоре непрочитанных (не на запомненном
+   *  месте истории): пока пользователь сам не прокрутит ленту, стартовое
+   *  положение у плашки не записывается в память места, чтобы повторный вход
+   *  сдвинул ленту к новой границе непрочитанных (#1611). */
+  ignoreInitialOffset?: boolean;
+  /** Текущее число непрочитанных сообщений беседы (#1611). */
+  unreadCount?: number;
+  /** Актуальный знак прочтения (`effectiveReadSeq(serverReadSeq, localReadSeq)`, #1611):
+   *  если при выходе граница прочтения видна на экране (читатель листал непрочитанные
+   *  вниз, а не уходил в старую историю), место не запоминается — следующий вход
+   *  поднимет новую плашку непрочитанных наверх экрана. */
+  readSeq?: number | null;
 }): void {
   const seqById = useMemo(
     () => new Map(items.map((message) => [message.id, message.seq])),
     [items],
   );
-  const latest = useRef({ enabled, userId, scope, seqById });
-  latest.current = { enabled, userId, scope, seqById };
-  // Пользователь сам ушёл вверх читать историю (или лента открылась не у низа).
-  // Пришедшие в фоне/трее сообщения отталкивают от низа, но не считаются
-  // «читал историю» — не перебиваем якорь непрочитанных при следующем входе (#1569).
+  const latest = useRef({ enabled, userId, scope, seqById, unreadCount, readSeq });
+  latest.current = { enabled, userId, scope, seqById, unreadCount, readSeq };
+  // Пользователь сам ушёл вверх читать историю (или лента открылась на сохранённом месте).
+  // Пришедшие в фоне/трее сообщения и автоматический якорь непрочитанных не считаются
+  // «читал историю» — не перебиваем якорь непрочитанных при следующем входе (#1569, #1611).
   const userScrolledAwayRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!enabled) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
-    userScrolledAwayRef.current = !isAtBottom(viewport);
-  }, [enabled, viewportRef]);
+    userScrolledAwayRef.current = ignoreInitialOffset ? false : !isAtBottom(viewport);
+  }, [enabled, ignoreInitialOffset, viewportRef]);
 
   const save = useCallback((): void => {
-    const { enabled: on, userId: user, scope: key, seqById: seqs } = latest.current;
+    const {
+      enabled: on,
+      userId: user,
+      scope: key,
+      seqById: seqs,
+      unreadCount: unread,
+      readSeq: readEdge,
+    } = latest.current;
     if (!on || !user) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const store = useFeedPositionStore.getState();
-    // У самого низа или если от низа оттолкнула лишь фоновая пачка — места нет.
-    if (isAtBottom(viewport) || !userScrolledAwayRef.current) {
+    // Читатель листал текущие непрочитанные вниз (граница прочтения прямо на экране,
+    // а не глубоко ниже в истории): не фиксируем старый верх экрана, чтобы при
+    // повторном входе новая плашка «Непрочитанные сообщения» встала сверху (#1611).
+    const maxVisible =
+      unread > 0 && readEdge !== null ? maxVisibleSeqOf(viewport, (id) => seqs.get(id)) : null;
+    const readingUnreadEdge =
+      unread > 0 && readEdge !== null && maxVisible !== null && maxVisible >= readEdge;
+    // У самого низа, на краю чтения непрочитанных или после фоновой пачки — места нет.
+    if (isAtBottom(viewport) || !userScrolledAwayRef.current || readingUnreadEdge) {
       store.clear(user, key);
       return;
     }
@@ -138,8 +183,9 @@ export function useFeedPositionMemory({
     if (!viewport) return;
     let timer = 0;
     const schedule = (): void => {
-      // Во время программного перелёта не перезаписываем место промежуточным кадром.
-      if (isScrollAnimating(viewport)) return;
+      // Во время фазы якоря открытия, программного перелёта или живой доводки
+      // не принимаем программное событие `scroll` за ручной уход в историю (#1611).
+      if (!latest.current.enabled || isScrollAnimating(viewport) || isScrollOwned(viewport)) return;
       if (isAtBottom(viewport)) {
         userScrolledAwayRef.current = false;
       } else if (isUserActive()) {

@@ -70,6 +70,7 @@ export const homeStrings = {
     widgetSizeSmall: 'Малый',
     widgetSizeMedium: 'Средний',
     widgetSizeLarge: 'Широкий',
+    widgetSizeXL: 'Очень широкий',
     widgetSizeFull: 'Во всю ширину',
     resizeWidth: 'Изменить ширину',
     resizeHeight: 'Изменить высоту',

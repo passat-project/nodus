@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   STORAGE_BULK_MAX_IDS,
+  storageDiskHealthSchema,
   storageFileIdsBodySchema,
   storageFileRowSchema,
   storageFilesQuerySchema,
@@ -88,6 +89,7 @@ describe('storage-admin.schemas (#1238)', () => {
         usedPercent: 58.6,
         mountPath: '/',
       },
+      diskHealth: null,
       silo: {
         totalBytes: 200_000_000_000,
         logicalBytes: 240_000_000_000,
@@ -173,5 +175,63 @@ describe('storage-admin.schemas (#1238)', () => {
     };
     expect(storageTrashRowSchema.safeParse({ ...base, daysLeft: 28 }).success).toBe(true);
     expect(storageTrashRowSchema.safeParse({ ...base, daysLeft: 31 }).success).toBe(false);
+  });
+
+  it('storageDiskHealthSchema валидирует NVMe/SSD/SAS/HDD и границы lifePercent 0..100 (#1609)', () => {
+    const valid = storageDiskHealthSchema.safeParse({
+      collectedAt: '2026-12-16T11:00:00.000Z',
+      disks: [
+        {
+          device: 'nvme0',
+          kind: 'nvme',
+          label: 'NVMe',
+          model: 'KINGSTON SKC3000S512G',
+          capacityBytes: 512_110_190_592,
+          lifePercent: 88,
+          smartPassed: true,
+          temperatureC: 55,
+          powerOnHours: 3_771,
+          dataWrittenBytes: 38_117_239_296_000,
+          availableSparePercent: 100,
+          mediaErrors: 0,
+        },
+        {
+          device: 'sda',
+          kind: 'hdd',
+          label: 'HDD',
+          model: 'WDC WD40EFAX',
+          capacityBytes: 4_000_787_030_016,
+          lifePercent: null,
+          smartPassed: true,
+          temperatureC: 37,
+          powerOnHours: 12_400,
+          dataWrittenBytes: null,
+          availableSparePercent: null,
+          mediaErrors: 0,
+        },
+      ],
+    });
+    expect(valid.success).toBe(true);
+
+    const invalidLife = storageDiskHealthSchema.safeParse({
+      collectedAt: '2026-12-16T11:00:00.000Z',
+      disks: [
+        {
+          device: 'nvme0',
+          kind: 'nvme',
+          label: 'NVMe',
+          model: 'KINGSTON SKC3000S512G',
+          capacityBytes: null,
+          lifePercent: 105,
+          smartPassed: true,
+          temperatureC: null,
+          powerOnHours: null,
+          dataWrittenBytes: null,
+          availableSparePercent: null,
+          mediaErrors: null,
+        },
+      ],
+    });
+    expect(invalidLife.success).toBe(false);
   });
 });

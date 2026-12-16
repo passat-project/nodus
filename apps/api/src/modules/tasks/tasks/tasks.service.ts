@@ -309,7 +309,15 @@ export class TasksService {
         {
           taskId: id,
           number: row.number,
+          title: row.title,
           audience: audienceIds(row),
+          // Роли для уведомления об удалении (#1545): ответственный и
+          // соисполнители должны узнать, что задачу сняли; наблюдатели —
+          // нет (их канал — чат задачи, по конвенции #996).
+          assigneeId: row.assigneeId ?? null,
+          coexecutorIds: row.participants
+            .filter((p) => p.role === 'coexecutor')
+            .map((p) => p.userId),
           projectId: row.projectId,
           nodeId: row.nodeId,
           parentId: row.parentId,

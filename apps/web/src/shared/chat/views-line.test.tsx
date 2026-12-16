@@ -8,11 +8,11 @@ import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { ConversationViewsLine } from './views-line.js';
 
-/** Строка просмотров над композером (#102 раунд 2, #1569): в direct — время
+/** Строка просмотров над композером (#102 раунд 2, #1569, #1604): в direct — время
  *  просмотра СВОЕГО последнего сообщения; в групповых — единый список
- *  просмотревших ПОСЛЕДНЕГО обычного сообщения независимо от автора (с «Вы»
- *  первым, если текущий пользователь среди прочитавших); при непустой ленте
- *  без квитанции держится невидимый резерв высоты. */
+ *  просмотревших ПОСЛЕДНЕГО обычного сообщения независимо от автора (один «Вы»
+ *  скрыт; при нескольких зрителях — «Вы и ещё N», в попапе все с полным именем);
+ *  при непустой ленте без квитанции держится невидимый резерв высоты. */
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const u = (id: string, displayName: string) => ({ id, displayName, avatarUrl: null });
@@ -72,16 +72,28 @@ const msg = (overrides: Partial<ChatMessage> = {}): ChatMessage => ({
   ...overrides,
 });
 
+function viewElement(
+  messages: ChatMessage[],
+  conversationId = 'conv-1',
+  conversation?: ConversationListItem,
+) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ConversationViewsLine
+        conversationId={conversationId}
+        conversation={conversation}
+        messages={messages}
+      />
+    </QueryClientProvider>
+  );
+}
+
 function renderLine(type: 'group' | 'direct', messages: ChatMessage[]) {
   queryClient.setQueryData(chatKeys.conversations(), {
     items: [conv(type)],
     nextCursor: null,
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ConversationViewsLine conversationId="conv-1" messages={messages} />
-    </QueryClientProvider>,
-  );
+  return render(viewElement(messages));
 }
 
 describe('ConversationViewsLine (#102 раунд 2)', () => {
@@ -156,70 +168,93 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
     expect(screen.queryByText('Просмотрено:')).toBeNull();
     // Квитанции ещё нет — невидимый слот той же геометрии: стена не двигается.
     expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine
-          conversationId="conv-1"
-          messages={[msg({ deletedAt: '2026-09-25T10:00:00Z', readBy: [] })]}
-        />
-      </QueryClientProvider>,
-    );
+    rerender(viewElement([msg({ deletedAt: '2026-09-25T10:00:00Z', readBy: [] })]));
     expect(screen.queryByText('Просмотрено:')).toBeNull();
     expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine
-          conversationId="conv-1"
-          messages={[msg({ author: { id: 'u1', displayName: 'Анна', avatarUrl: null } })]}
-        />
-      </QueryClientProvider>,
-    );
+    rerender(viewElement([msg({ author: u('u1', 'Анна') })]));
     expect(screen.queryByText('Просмотрено:')).toBeNull();
     // Своих сообщений нет — резерв всё равно держится: нижний зазор единый,
     // и -bottom-2 ховер-пикера реакций не создаёт люфт прокрутки при pb-0.
     expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
     // Беседа вне списка — резерв тоже держится.
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine
-          conversationId="unknown-conv"
-          messages={[msg({ author: { id: 'u1', displayName: 'Анна', avatarUrl: null } })]}
-        />
-      </QueryClientProvider>,
-    );
+    rerender(viewElement([msg({ author: u('u1', 'Анна') })], 'unknown-conv'));
     expect(screen.queryByText('Просмотрено:')).toBeNull();
     expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
     // Пустая лента — резерва нет.
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine conversationId="conv-1" messages={[]} />
-      </QueryClientProvider>,
-    );
+    rerender(viewElement([]));
     expect(container.querySelector('[data-slot="views-reserved"]')).toBeNull();
   });
 
-  it('группа: чужое последнее сообщение показывает свой реальный readBy (не старого своего) и выводит «Вы и ещё N» (#1569)', () => {
+  it('группа: чужое последнее сообщение показывает свой реальный readBy (не старого своего) и выводит «Вы и ещё N», а попап показывает всех с полными именами (#1569, #1604)', () => {
+    useAuthStore.setState({
+      user: {
+        id: 'me',
+        email: 'me@test.nodus',
+        displayName: 'Климович Александр Петрович',
+        permissions: [],
+      },
+    });
     renderLine('group', [
       msg({
         id: 'm0',
         seq: 1,
-        author: u('me', 'Я'),
+        author: u('me', 'Климович Александр Петрович'),
         readBy: [u('u1', 'Анна Первая'), u('u2', 'Борис Второй'), u('u3', 'Вера Третья')],
       }),
       msg({
         id: 'm1',
         seq: 2,
         author: u('u1', 'Анна Первая'),
-        readBy: [u('u2', 'Борис Второй'), u('me', 'Я')],
+        readBy: [u('u2', 'Борис Второй'), u('me', 'Климович Александр Петрович')],
       }),
     ]);
     expect(screen.getByText('Просмотрено:')).toBeTruthy();
     expect(screen.getByText('Вы')).toBeTruthy();
     expect(screen.getByText('ещё 1')).toBeTruthy();
+
+    // Клик по «Вы» и по «ещё 1» открывает попап со всеми просмотревшими.
+    fireEvent.click(screen.getByText('Вы'));
+    const popupFromYou = document.querySelector('[data-slot="views-popup"]');
+    expect(popupFromYou?.textContent).toContain('Борис Второй');
+    expect(popupFromYou?.textContent).toContain('Александр Климович');
+    expect(popupFromYou?.textContent).not.toContain('Вы');
+    fireEvent.keyDown(document, { key: 'Escape' });
+
     fireEvent.click(screen.getByText('ещё 1'));
-    const popup = document.querySelector('[data-slot="views-popup"]');
-    expect(popup?.textContent).toContain('Борис Второй');
-    expect(popup?.textContent).not.toContain('Я');
+    const popupFromMore = document.querySelector('[data-slot="views-popup"]');
+    expect(popupFromMore?.textContent).toContain('Борис Второй');
+    expect(popupFromMore?.textContent).toContain('Александр Климович');
+    expect(popupFromMore?.textContent).not.toContain('Вы');
+  });
+
+  it('группа: единственный просмотр только текущим пользователем скрывает плашку «Просмотрено: Вы», держит резерв и закрывает открытый попап (#1604)', () => {
+    useAuthStore.setState({
+      user: {
+        id: 'me',
+        email: 'me@test.nodus',
+        displayName: 'Климович Александр Петрович',
+        permissions: [],
+      },
+    });
+    const meRef = u('me', 'Климович Александр Петрович');
+    const { rerender, container } = renderLine('group', [
+      msg({
+        id: 'm1',
+        seq: 1,
+        author: u('u1', 'Анна Первая'),
+        readBy: [u('u2', 'Борис Второй'), meRef],
+      }),
+    ]);
+    fireEvent.click(screen.getByText('ещё 1'));
+    expect(document.querySelector('[data-slot="views-popup"]')).not.toBeNull();
+
+    rerender(
+      viewElement([msg({ id: 'm1', seq: 1, author: u('u1', 'Анна Первая'), readBy: [meRef] })]),
+    );
+    expect(screen.queryByText('Просмотрено:')).toBeNull();
+    expect(screen.queryByText('Вы')).toBeNull();
+    expect(document.querySelector('[data-slot="views-popup"]')).toBeNull();
+    expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
   });
 
   it('группа: неписавший сотрудник видит «Просмотрено» последнего чужого сообщения, а при удалённом последнем плашка скрыта (#1569)', () => {
@@ -229,44 +264,24 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
     expect(screen.getByText('Просмотрено:')).toBeTruthy();
     expect(screen.getByText('Борис Второй')).toBeTruthy();
     rerender(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine
-          conversationId="conv-1"
-          messages={[
-            msg({ id: 'm0', seq: 1, readBy: [u('u1', 'Анна Первая')] }),
-            msg({
-              id: 'm1',
-              seq: 2,
-              author: u('u1', 'Анна Первая'),
-              deletedAt: '2026-09-25T10:10:00Z',
-            }),
-          ]}
-        />
-      </QueryClientProvider>,
+      viewElement([
+        msg({ id: 'm0', seq: 1, readBy: [u('u1', 'Анна Первая')] }),
+        msg({
+          id: 'm1',
+          seq: 2,
+          author: u('u1', 'Анна Первая'),
+          deletedAt: '2026-09-25T10:10:00Z',
+        }),
+      ]),
     );
     expect(screen.queryByText('Просмотрено:')).toBeNull();
   });
 
   it('системные логи не перехватывают последнее обычное сообщение (#1516, #1569)', () => {
     renderLine('group', [
-      msg({
-        id: 'm0',
-        seq: 1,
-        readBy: [{ id: 'u1', displayName: 'Анна Первая', avatarUrl: null }],
-      }),
-      msg({
-        id: 'sys-mine',
-        seq: 2,
-        kind: 'system',
-        author: { id: 'me', displayName: 'Я', avatarUrl: null },
-        readBy: [],
-      }),
-      msg({
-        id: 'sys-u1',
-        seq: 3,
-        kind: 'task_transition',
-        author: { id: 'u1', displayName: 'Анна Первая', avatarUrl: null },
-      }),
+      msg({ id: 'm0', seq: 1, readBy: [u('u1', 'Анна Первая')] }),
+      msg({ id: 'sys-mine', seq: 2, kind: 'system', author: u('me', 'Я'), readBy: [] }),
+      msg({ id: 'sys-u1', seq: 3, kind: 'task_transition', author: u('u1', 'Анна Первая') }),
     ]);
     expect(screen.getByText('Просмотрено:')).toBeTruthy();
     expect(screen.getByText('Анна Первая')).toBeTruthy();
@@ -290,34 +305,24 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
       membersPreview: [{ id: 'me', displayName: 'Я', avatarUrl: null }],
       membersCount: 1,
     } as ConversationListItem;
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine
-          conversationId="conv-1"
-          conversation={notesConv}
-          messages={[msg({ id: 'm1', seq: 1, readAt })]}
-        />
-      </QueryClientProvider>,
-    );
+    rerender(viewElement([msg({ id: 'm1', seq: 1, readAt })], 'conv-1', notesConv));
     expect(screen.queryByText(/Просмотрено:/)).toBeNull();
   });
 
   it('беседа, переданная пропом (вне топ-50 списка), отображает «Просмотрено» (#1516)', () => {
     render(
-      <QueryClientProvider client={queryClient}>
-        <ConversationViewsLine
-          conversationId="conv-task"
-          conversation={{ ...conv('group'), id: 'conv-task' }}
-          messages={[
-            msg({
-              id: 'm1',
-              conversationId: 'conv-task',
-              seq: 1,
-              readBy: [{ id: 'u1', displayName: 'Анна Первая', avatarUrl: null }],
-            }),
-          ]}
-        />
-      </QueryClientProvider>,
+      viewElement(
+        [
+          msg({
+            id: 'm1',
+            conversationId: 'conv-task',
+            seq: 1,
+            readBy: [u('u1', 'Анна Первая')],
+          }),
+        ],
+        'conv-task',
+        { ...conv('group'), id: 'conv-task' },
+      ),
     );
     expect(screen.getByText('Просмотрено:')).toBeTruthy();
     expect(screen.getByText('Анна Первая')).toBeTruthy();

@@ -469,7 +469,13 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
   «обновите приложение» (гейт `NODUS_MIN_SHELL_VERSION`). Каналы обновлений не
   пересекаются: манифест несёт target-ключи `windows-x86_64-nsis`/`-msi`,
   апдейтер выбирает по типу своей установки (`upgradeCode` зафиксирован в
-  `tauri.conf.json`). Раздача и выпуск — runbook `docs/runbooks/desktop-deploy.md`:
+  `tauri.conf.json`). NSIS-установщик использует `src-tauri/installer-hooks.nsh`
+  (#1602): до установки закрывает зависший процесс оболочки, удаляет битые
+  «зомби-записи» `UninstallString` в `HKCU` (если `uninstall.exe` отсутствует на
+  диске) и сбрасывает старую схему `nodus://`, а при полном удалении (включая
+  кнопку «Удалить» в Windows) чистит автозапуск (`Run` и `StartupApproved\Run`),
+  схему `nodus://` и каталоги данных `by.nodus.desktop` без прав администратора.
+  Раздача и выпуск — runbook `docs/runbooks/desktop-deploy.md`:
   подписанный выпуск собирает CI (`.github/workflows/desktop-release.yml`, ключ в
   окружении `desktop-signing`, запуск после Approve владельца), на сервер файлы
   кладёт `scripts/desktop-publish.mjs` в версионные каталоги `releases/<версия>/`.

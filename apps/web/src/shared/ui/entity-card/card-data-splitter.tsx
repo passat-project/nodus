@@ -1,4 +1,4 @@
-import { useCallback, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { useCallback, type KeyboardEvent, type PointerEvent } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { useWindowPointerDrag } from '../use-window-pointer-drag.js';
@@ -22,7 +22,8 @@ export function CardDataSplitter({
   onReset,
   onDraggingChange,
 }: {
-  dataRef: RefObject<HTMLDivElement | null>;
+  /** Ссылка на DOM-элемент левой панели (`div` или `aside`), ширину которого меняет перегородка. */
+  dataRef: { readonly current: HTMLElement | null };
   dataW: number;
   min?: number;
   max: number;

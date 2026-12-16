@@ -11,15 +11,22 @@ import {
   useRegistryAccessSummary,
 } from '../../../../shared/registries/api/registries-api.js';
 import { RegistryTableView } from '../../../../shared/registries/components/registry-table-view.js';
+import { ResizableLeftPane } from '../../../../shared/ui/resizable-left-pane.js';
 import { RegistryCreateDialog } from './registry-create-dialog.js';
 import { RegistryListFilterMenu } from './registry-list-filter-menu.js';
 import { RegistrySettingsDialog } from './registry-settings-dialog.js';
 
+/** Параметры изменяемой левой колонки раздела «Автоматизация → Реестры» (#1603). */
+const REGISTRIES_SIDEBAR_STORAGE_KEY = 'nodus-automation-registries-sidebar-width-v1';
+const REGISTRIES_SIDEBAR_DEFAULT_WIDTH = 320;
+const REGISTRIES_SIDEBAR_MIN_WIDTH = 240;
+const REGISTRIES_SIDEBAR_MAX_WIDTH = 520;
+
 /**
- * Вкладка «Автоматизация → Реестры» (#636):
+ * Вкладка «Автоматизация → Реестры» (#636, #1603):
  * строго повторяет двухпанельную геометрию Мессенджера (`messenger-body.tsx`) и
  * Базы знаний (`kb-space-workspace.tsx`):
- * - обе панели на едином тоне `bg-card`, разделены `border-r border-border`;
+ * - обе панели на едином тоне `bg-card`, разделены ресайзабельной перегородкой `ResizableLeftPane`;
  * - шапка левой панели (`h-14 border-b border-border`) и единая шапка таблицы справа
  *   (`h-14 border-b border-border`) образуют сплошную горизонтальную линию до пикселя;
  * - слева в шапке только строка поиска и компактные иконки (архив, `+` создания реестра).
@@ -71,8 +78,15 @@ export function RegistriesTab() {
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-card">
-      {/* Левая колонка — один в один с мессенджером: единый тон bg-card, шапка h-14. */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
+      {/* Левая колонка — единая ресайзабельная панель: тон bg-card, шапка h-14. */}
+      <ResizableLeftPane
+        as="aside"
+        storageKey={REGISTRIES_SIDEBAR_STORAGE_KEY}
+        defaultWidth={REGISTRIES_SIDEBAR_DEFAULT_WIDTH}
+        minWidth={REGISTRIES_SIDEBAR_MIN_WIDTH}
+        maxWidth={REGISTRIES_SIDEBAR_MAX_WIDTH}
+        minOtherWidth={420}
+      >
         <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
           {/* Канон БЗ (kb-tree.tsx): фильтр — иконкой ВНУТРИ строки поиска справа,
               снаружи справа от поиска — только «+». */}
@@ -151,7 +165,7 @@ export function RegistriesTab() {
             })
           )}
         </div>
-      </aside>
+      </ResizableLeftPane>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
         {activeRegistry ? (

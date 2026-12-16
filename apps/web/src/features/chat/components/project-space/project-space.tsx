@@ -9,7 +9,6 @@ import {
   type ProjectFeedCard,
   type ProjectMessengerItem,
 } from '@nodus/contracts';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
 import { subscribeShellHide } from '../../../../shared/attention/attention-store.js';
 import { ChannelView } from '../../../../shared/chat/channel-view.js';
@@ -29,6 +28,7 @@ import {
 import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
 import { ProjectEntityConversationsTab } from './project-entity-conversations-tab.js';
 import { ProjectFeed } from './project-feed.js';
+import { ProjectSpaceEmpty } from './project-feed-empty.js';
 import { ProjectFoldersTab } from './project-folders-tab.js';
 import { ProjectSidePanel, type ProjectSidePanelView } from './project-side-panel.js';
 import { ProjectSpaceHeader, buildProjectSpaceTabs } from './project-space-header.js';
@@ -208,14 +208,6 @@ export function ProjectSpace({
     </div>
   );
 
-  const emptyPane = (title: string) => (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-chat-zone p-6">
-      <Empty>
-        <EmptyTitle>{title}</EmptyTitle>
-      </Empty>
-    </div>
-  );
-
   const toggleSidePanel = (view: ProjectSidePanelView) => {
     const close =
       sidePanelOpen &&
@@ -249,6 +241,7 @@ export function ProjectSpace({
                 projectId={project.id}
                 channelConversationId={channelConv?.id ?? null}
                 activeCardId={activeFeedCard?.id ?? null}
+                showWallpaper={false}
                 onToggleDiscussion={(card) =>
                   setActiveFeedCard((prev) => (prev?.id === card.id ? null : card))
                 }
@@ -265,11 +258,12 @@ export function ProjectSpace({
                 onCloseThread={() => setChannelThreadId(null)}
                 header={tabsBar}
                 threadBarClass="h-10"
+                showWallpaper={false}
               />
             ) : (
               <div className="flex h-full min-w-0 flex-1 flex-col">
                 {tabsBar}
-                {emptyPane(ui.projects.noChannel)}
+                <ProjectSpaceEmpty title={ui.projects.noChannel} />
               </div>
             )
           ) : effectiveTab === 'general' ? (
@@ -282,10 +276,11 @@ export function ProjectSpace({
                     conversation={generalConv}
                     showAuthor
                     composerPlaceholder={ui.chat.newMessage}
+                    showWallpaper={false}
                   />
                 </div>
               ) : (
-                emptyPane(ui.projects.noChat)
+                <ProjectSpaceEmpty title={ui.projects.noChat} />
               )}
             </div>
           ) : effectiveTab === 'folders' ? (

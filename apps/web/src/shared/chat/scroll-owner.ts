@@ -32,6 +32,13 @@ export function isScrollAnimating(container: HTMLElement): boolean {
   return animating.has(container);
 }
 
+/** Прокруткой контейнера сейчас владеет программный перелёт или живая доводка
+ *  `settleByGeometry` (#1611): их события `scroll` не считаются ручной прокруткой
+ *  читателя, но при первом жесте (`wheel`/`touch`/`pointer`/`keydown`) владение снимается. */
+export function isScrollOwned(container: HTMLElement): boolean {
+  return owners.has(container);
+}
+
 /**
  * Временно подавляет автоприлипание `pinBottom` в `useFeedWindow` на время
  * плавной анимации раскрытия/сворачивания внутри пузыря (#1241), чтобы два

@@ -49,6 +49,7 @@ export function useStorageSectionState() {
   );
   const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
   const [siloStatsOpen, setSiloStatsOpen] = useState(false);
+  const [diskHealthOpen, setDiskHealthOpen] = useState(false);
 
   const patchSearch = useCallback(
     (patch: Partial<StorageSearchParams>) => {
@@ -196,6 +197,8 @@ export function useStorageSectionState() {
     setEmptyTrashOpen,
     siloStatsOpen,
     setSiloStatsOpen,
+    diskHealthOpen,
+    setDiskHealthOpen,
     patchSearch,
     onSection,
     overviewQuery,

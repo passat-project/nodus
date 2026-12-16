@@ -7,6 +7,8 @@ import { ui } from '@nodus/contracts';
 
 const ids = vi.hoisted(() => ({
   conv: '00000000-0000-4000-8000-0000000000a1',
+  isMobile: false,
+  projects: [] as Array<{ id: string; name: string }>,
 }));
 
 const conversation = vi.hoisted(() => ({
@@ -50,6 +52,30 @@ vi.mock('../../../shared/api/users-list.js', () => ({
       ],
     },
   }),
+}));
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => ids.isMobile,
+}));
+vi.mock('../../../shared/chat/project-space-queries.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../shared/chat/project-space-queries.js')>();
+  return {
+    ...actual,
+    useMessengerProjects: () => ({
+      data: { pages: [{ items: ids.projects }] },
+      isLoading: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+    }),
+  };
+});
+vi.mock('./project-space/project-space.js', () => ({
+  ProjectSpace: ({ onBackToList }: { onBackToList?: () => void }) => (
+    <button type="button" onClick={onBackToList}>
+      назад из проекта
+    </button>
+  ),
 }));
 vi.mock('../../../shared/chat/conversation-open-responder.js', () => ({
   ConversationOpenResponder: () => null,
@@ -151,6 +177,75 @@ describe('MessengerBody (#719, #1510)', () => {
       expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', 'инженер', false, true);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('сохраняет единый DOM-узел .chat-wallpaper при переключении «Чаты ↔ Проекты» (#1613)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { container, rerender } = render(
+      <MessengerBody
+        tab="chats"
+        conversationId={ids.conv}
+        onSelectConversation={vi.fn()}
+        threadRootId={null}
+        onOpenThread={vi.fn()}
+        onCloseThread={vi.fn()}
+        onTabChange={vi.fn()}
+      />,
+      { wrapper },
+    );
+
+    const wallpaperChats = container.querySelector('.chat-wallpaper');
+    expect(wallpaperChats).not.toBeNull();
+
+    rerender(
+      <MessengerBody
+        tab="projects"
+        conversationId={undefined}
+        onSelectConversation={vi.fn()}
+        threadRootId={null}
+        onOpenThread={vi.fn()}
+        onCloseThread={vi.fn()}
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    const wallpaperProjects = container.querySelector('.chat-wallpaper');
+    expect(wallpaperProjects).toBe(wallpaperChats);
+  });
+
+  it('на мобильном в «Проектах» вызывает onBackToList при возврате из проекта (#1613)', async () => {
+    ids.isMobile = true;
+    ids.projects = [{ id: 'proj-1', name: 'Проект 1' }];
+    const onBackToList = vi.fn();
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      render(
+        <MessengerBody
+          tab="projects"
+          conversationId={ids.conv}
+          onSelectConversation={vi.fn()}
+          threadRootId={null}
+          onOpenThread={vi.fn()}
+          onCloseThread={vi.fn()}
+          onTabChange={vi.fn()}
+          onBackToList={onBackToList}
+        />,
+        { wrapper },
+      );
+
+      const backBtn = await screen.findByRole('button', { name: 'назад из проекта' });
+      fireEvent.click(backBtn);
+      expect(onBackToList).toHaveBeenCalledTimes(1);
+    } finally {
+      ids.isMobile = false;
+      ids.projects = [];
     }
   });
 });

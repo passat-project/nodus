@@ -145,6 +145,22 @@ export function settleByGeometry(
       return;
     }
     missing = 0;
+    const max = Math.max(0, container.scrollHeight - container.clientHeight);
+    // Пользовательская функция цели (например, `resolveUnreadAnchorScroll`, #1611):
+    // при поздней догрузке медиа без размеров удерживает точный низ, пока хвост
+    // помещается в экран, либо переключается на контекстный отступ над плашкой.
+    if (options.resolveScrollTop) {
+      const targetTop = options.resolveScrollTop(node, container);
+      if (targetTop !== null) {
+        const clamped = Math.min(Math.max(targetTop, 0), max);
+        if (Math.abs(clamped - container.scrollTop) > 1) {
+          container.scrollTop = clamped;
+          options.afterScroll?.();
+        }
+      }
+      requestAnimationFrame(tick);
+      return;
+    }
     const c = container.getBoundingClientRect();
     const r = node.getBoundingClientRect();
     const want =
@@ -152,7 +168,6 @@ export function settleByGeometry(
         ? c.top + (options.margin ?? 0)
         : c.top + (container.clientHeight - r.height) / 2;
     const delta = r.top - want;
-    const max = Math.max(0, container.scrollHeight - container.clientHeight);
     // У низа ленты цель нельзя поднять выше места посадки: гаснем сразу и
     // оставляем низ ленте — иначе входящее сообщение в эти полсекунды доводка
     // «отклеивала» бы от низа, возвращая прежнюю цель на её место.

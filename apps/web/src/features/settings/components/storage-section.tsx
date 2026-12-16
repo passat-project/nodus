@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { StorageCleanupView } from './storage-cleanup-view.js';
+import { StorageDiskHealthDialog } from './storage-disk-health-dialog.js';
 import { storageFileColumns } from './storage-file-columns.js';
 import { StorageFilesView } from './storage-files-view.js';
 import { StorageHeader } from './storage-header.js';
@@ -234,12 +235,19 @@ export function StorageSection() {
                 olderDays: undefined,
               })
             }
+            onOpenDiskHealth={() => s.setDiskHealthOpen(true)}
             onOpenSiloStats={() => s.setSiloStatsOpen(true)}
             onOpenTrash={() => s.onSection('trash')}
             onOpenCleanup={() => s.onSection('cleanup')}
           />
         </div>
       </div>
+
+      <StorageDiskHealthDialog
+        open={s.diskHealthOpen}
+        diskHealth={s.overviewQuery.data?.diskHealth}
+        onClose={() => s.setDiskHealthOpen(false)}
+      />
 
       <StorageSiloStatsDialog
         open={s.siloStatsOpen}

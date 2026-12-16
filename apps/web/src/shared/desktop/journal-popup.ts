@@ -58,9 +58,12 @@ export function notifyDesktopJournal(
   }
   // Уведомления задач и проектов (#1416): все рабочие и срочные (`priority !== 'low'`)
   // события поднимают всплывающий попап Tauri; клик открывает карточку сущности.
+  // Исключение (#1545): `task.deleted` — карточка удалённой задачи даёт 404,
+  // уведомление остаётся в журнале/Центре (клик там идёт через sourceCardOf → ридер).
   if (
     snapshot.priority !== 'low' &&
     snapshot.silent !== true &&
+    snapshot.kind !== 'task.deleted' &&
     (snapshot.sourceType === 'task' || snapshot.sourceType === 'project')
   ) {
     const title = ui.notifications.kindTitles[snapshot.kind] || ui.notifications.detailTitle;
