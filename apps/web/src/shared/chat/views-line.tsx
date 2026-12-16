@@ -21,7 +21,9 @@ import { isSystemLogKind } from './system-log-collapse.js';
  *   просмотревших ПОСЛЕДНЕГО обычного (несистемного) сообщения ленты независимо
  *   от автора (если последнее сообщение удалено — плашки нет). Если текущий
  *   пользователь есть среди просмотревших, в тексте плашки он выводится первым
- *   как «Вы» («Просмотрено: Вы» / «Просмотрено: Вы и ещё N»).
+ *   как «Вы» при наличии других зрителей («Просмотрено: Вы и ещё N»),
+ *   а выпадающий список содержит всех прочитавших (включая меня с полным именем);
+ *   если сообщение просмотрел только текущий пользователь один, плашка скрыта (#1604).
  * Один компонент для трёх лент: беседа, тред (только `replies`), лента канала.
  */
 
@@ -50,8 +52,9 @@ function lastRegularMessage(messages: readonly ChatMessage[]): ChatMessage | und
 /**
  * Упорядочивает зрителей группового сообщения для плашки «Просмотрено» (#1569):
  * если текущий пользователь (`meId`) есть среди прочитавших, ставит его на
- * первую позицию, чтобы плашка показывала «Просмотрено: Вы» / «Вы и ещё N»,
- * а остальные участники шли в серверном порядке без дублирования.
+ * первую позицию, чтобы при наличии других зрителей плашка показывала
+ * «Просмотрено: Вы и ещё N», а остальные участники шли в серверном порядке
+ * без дублирования.
  */
 export function orderViewersForPill(
   readBy: readonly UserRef[],
@@ -170,9 +173,10 @@ export function ConversationViewsLine({
     cachedConversation(queryClient, conversationId) ??
     null;
   const [popupAnchor, setPopupAnchor] = useState<HTMLElement | null>(null);
-  /** Чем открыт попап (пачка C, вердикт 29.09): клик по ИМЕНИ — весь список
-   *  просмотревших; клик по «ещё N» — ТОЛЬКО остальные (названный текстом
-   *  сотрудник не дублируется ни счётчиком, ни списком). */
+  /** Чем открыт попап (пачка C, вердикт 29.09; уточнение #1604):
+   *  - клик по ИМЕНИ/«Вы» — весь список просмотревших;
+   *  - клик по «ещё N» — когда первый назван по имени, только остальные (без дубля),
+   *    но для «Вы и ещё N» показываем всех с именами/фамилиями (включая себя). */
   const [popupMode, setPopupMode] = useState<'all' | 'rest'>('rest');
   const nameRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -184,19 +188,23 @@ export function ConversationViewsLine({
       ? orderViewersForPill(lastRegular.readBy, me?.id)
       : [];
 
-  // Сбрасываем открытый попап при смене беседы, исчезновении зрителей или когда
-  // в режиме «ещё N» остался ≤ 1 зритель — иначе попап мог открыться пустым или
-  // на отсоединённом DOM-якоре (#1516).
+  // Сбрасываем открытый попап при смене беседы, исчезновении зрителей, единственном
+  // просмотре только собой или когда в режиме «ещё N» остался ≤ 1 зритель (#1516, #1604).
+  const firstViewerId = viewers[0]?.id;
   useEffect(() => {
     setPopupAnchor(null);
   }, [conversationId]);
 
   useEffect(() => {
     if (popupAnchor === null) return;
-    if (viewers.length === 0 || (popupMode === 'rest' && viewers.length <= 1)) {
+    if (
+      viewers.length === 0 ||
+      (viewers.length === 1 && firstViewerId === me?.id) ||
+      (popupMode === 'rest' && viewers.length <= 1)
+    ) {
       setPopupAnchor(null);
     }
-  }, [popupAnchor, popupMode, viewers.length]);
+  }, [firstViewerId, me?.id, popupAnchor, popupMode, viewers.length]);
 
   // В пустой ленте резерв не нужен; при наличии хотя бы одного сообщения
   // (своего или чужого) всегда держим резерв высоты метки «Просмотрено»,
@@ -208,7 +216,7 @@ export function ConversationViewsLine({
     return <ReservedViewsSlot className={className} />;
   }
   // #132 р.2: якорь попапа — «ещё N» (левый край попапа = левый край слова);
-  // одного зрителя — его имя / «Вы».
+  // для единственного другого зрителя — его имя.
   const openPopup = (mode: 'all' | 'rest') => {
     setPopupMode(mode);
     setPopupAnchor(mode === 'rest' ? (moreRef.current ?? nameRef.current) : nameRef.current);
@@ -246,8 +254,17 @@ export function ConversationViewsLine({
 
   if (viewers.length === 0) return <ReservedViewsSlot className={className} />;
   const first = viewers[0]!;
-  const firstLabel = first.id === me?.id ? ui.chat.readByYou : shortPersonName(first.displayName);
+  // Когда единственным просмотревшим оказался только текущий пользователь,
+  // плашку «Просмотрено: Вы» не показываем — удерживаем резерв высоты (#1604).
+  if (viewers.length === 1 && first.id === me?.id) {
+    return <ReservedViewsSlot className={className} />;
+  }
+  const isSelfFirst = first.id === me?.id;
+  const firstLabel = isSelfFirst ? ui.chat.readByYou : shortPersonName(first.displayName);
   const more = viewers.length - 1;
+  // При «Вы и ещё N» в попапе перечисляем всех (включая себя с полным именем);
+  // при «Имя и ещё N» кнопка «ещё N» оставляет только не перечисленных в строке.
+  const popupViewers = popupMode === 'rest' && !isSelfFirst ? viewers.slice(1) : viewers;
 
   return (
     <div key="views-visible-group" className={cn('w-fit max-w-full', className)}>
@@ -267,11 +284,9 @@ export function ConversationViewsLine({
         >
           {firstLabel}
         </button>
-        {/* #132 р.2: союз «и» — обычный текст (I15: ключ andConjunction —
-            замечание валидатора, не хардкод); подчёркнута и кликабельна
-            только часть «ещё N» (как в Телеграме). Пачка C (вердикт 29.09):
-            «ещё N» = ОСТАЛЬНЫЕ (N = all − названный) — названный сотрудник
-            не дублируется ни счётчиком, ни попапом. */}
+        {/* Союз «и» — обычный текст (I15: andConjunction); подчёркнута и кликабельна
+            только часть «ещё N». При «Имя и ещё N» попап показывает остальных,
+            а при «Вы и ещё N» — всех с именами и фамилиями (#1604). */}
         {more > 0 ? (
           <>
             <span className="shrink-0">{ui.chat.andConjunction}</span>
@@ -288,7 +303,7 @@ export function ConversationViewsLine({
       </div>
       <ViewsPopup
         anchor={popupAnchor}
-        viewers={popupMode === 'rest' ? viewers.slice(1) : viewers}
+        viewers={popupViewers}
         onClose={() => setPopupAnchor(null)}
       />
     </div>
