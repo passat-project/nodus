@@ -28,8 +28,48 @@
     ${EndIf}
   ${EndIf}
 
-  ; 3. Сбрасываем старую регистрацию схемы nodus://, чтобы установщик прописал актуальную.
-  DeleteRegKey HKCU "Software\Classes\nodus"
+  ; 3. Чистим битую запись автозапуска в HKCU\Run (формат `"<exe>" --autostart` или без кавычек),
+  ;    если целевой .exe отсутствует на диске.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+  ${If} $0 != ""
+    StrCpy $1 ""
+    StrCpy $2 $0 1
+    ${If} $2 == '"'
+      StrCpy $0 $0 "" 1
+      StrCpy $3 0
+      ${Do}
+        StrCpy $4 $0 1 $3
+        ${If} $4 == ""
+        ${OrIf} $4 == '"'
+          StrCpy $1 $0 $3
+          ${ExitDo}
+        ${EndIf}
+        IntOp $3 $3 + 1
+      ${Loop}
+    ${Else}
+      StrCpy $3 0
+      ${Do}
+        StrCpy $4 $0 1 $3
+        ${If} $4 == ""
+        ${OrIf} $4 == " "
+          StrCpy $1 $0 $3
+          ${ExitDo}
+        ${EndIf}
+        IntOp $3 $3 + 1
+      ${Loop}
+    ${EndIf}
+    ${If} $1 == ""
+    ${OrIfNot} ${FileExists} "$1"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
+    ${EndIf}
+  ${EndIf}
+
+  ; 4. Сбрасываем старую регистрацию схемы nodus:// только для основного клиента,
+  ;    чтобы бета-сборка (by.nodus.desktop.beta) не затирала схему стабильного.
+  ${If} "${BUNDLEID}" == "by.nodus.desktop"
+    DeleteRegKey HKCU "Software\Classes\nodus"
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -45,7 +85,10 @@
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
-    DeleteRegKey HKCU "Software\Classes\nodus"
+
+    ${If} "${BUNDLEID}" == "by.nodus.desktop"
+      DeleteRegKey HKCU "Software\Classes\nodus"
+    ${EndIf}
 
     SetShellVarContext current
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
