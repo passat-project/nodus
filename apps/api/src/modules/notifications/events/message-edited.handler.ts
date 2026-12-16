@@ -69,11 +69,16 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
 
     const state = await this.service.conversationState(payload.conversationId);
     if (!state) return; // беседа исчезла — журналимое событие потеряло источник
-    // #974: правка ответа в обсуждении — только наблюдателям треда (как у
-    // отправки); правка сообщения ленты — всем членам беседы.
-    const watchers = payload.threadRootId
-      ? await this.service.threadWatcherIds(payload.threadRootId)
-      : [];
+    // #974/#1624: правка ответа в обсуждении — только наблюдателям треда с
+    // изолированными курсорами из `thread_reads`; правка ленты — всем членам беседы.
+    const [watchers, threadCursors] = payload.threadRootId
+      ? await Promise.all([
+          this.service.threadWatcherIds(payload.threadRootId),
+          typeof this.service.threadReadCursors === 'function'
+            ? this.service.threadReadCursors(payload.threadRootId)
+            : Promise.resolve(undefined),
+        ])
+      : [[], undefined];
     const inserts = this.service.buildInsertsFromEditedEvent(
       {
         id: event.id,
@@ -95,6 +100,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
       },
       state,
       watchers,
+      threadCursors,
     );
     if (inserts.length === 0) return;
     const actorName = await this.service.actorName(payload.authorId);

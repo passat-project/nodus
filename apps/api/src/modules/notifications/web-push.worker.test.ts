@@ -123,5 +123,56 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
       lastReadAt: '2026-12-16T10:06:00Z',
     });
     expect(await worker.process('mention-edit-1', 0)).toBe('skipped');
+
+    // 5. Изоляция областей лента ↔ тред (#1624): чтение ленты (lastReadSeq=12) НЕ гасит пуш треда (thread_root_id != null).
+    const threadReplyRow = {
+      id: 'thread-reply-1',
+      kind: 'chat.thread_reply',
+      priority: 'medium',
+      read_at: null,
+      conversation_id: 'c1',
+      thread_root_id: 'root-1',
+      user_id: 'u1',
+      source_seq: 11n,
+      created_at: new Date('2026-12-16T10:10:00Z'),
+    };
+    repo.findRaw.mockResolvedValueOnce(threadReplyRow);
+    // memberState получил thread_root_id='root-1' и вернул курсор треда 0 (тред не читали).
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: false,
+      snoozed: false,
+      lastReadSeq: 0,
+      lastReadAt: null,
+      lastFeedReadSeq: 12,
+      lastFeedReadAt: '2026-12-16T10:11:00Z',
+    });
+    expect(await worker.process('thread-reply-1', 0)).toBe('processed');
+    expect(chatMembership.memberState).toHaveBeenLastCalledWith('c1', 'u1', 'root-1');
+
+    // 6. Симметрично: чтение треда (lastReadSeq=12, lastFeedReadSeq=5) НЕ гасит пуш ленты (thread_root_id = null, seq=11).
+    const feedPostRow = {
+      id: 'feed-post-1',
+      kind: 'chat.group_message',
+      priority: 'medium',
+      read_at: null,
+      conversation_id: 'c1',
+      thread_root_id: null,
+      user_id: 'u1',
+      source_seq: 11n,
+      created_at: new Date('2026-12-16T10:10:00Z'),
+    };
+    repo.findRaw.mockResolvedValueOnce(feedPostRow);
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: false,
+      snoozed: false,
+      lastReadSeq: 12,
+      lastReadAt: '2026-12-16T10:11:00Z',
+      lastFeedReadSeq: 5,
+      lastFeedReadAt: '2026-12-16T09:00:00Z',
+    });
+    expect(await worker.process('feed-post-1', 0)).toBe('processed');
+    expect(chatMembership.memberState).toHaveBeenLastCalledWith('c1', 'u1', null);
   });
 });

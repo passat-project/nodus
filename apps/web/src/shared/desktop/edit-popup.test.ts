@@ -55,8 +55,50 @@ afterEach(() => {
   resetPopupTargets();
 });
 
-describe('попап о правке (#1079)', () => {
-  it('аватар и имя автора из самого сообщения, текст — «Изменено: …»', async () => {
+describe('попап о правке (#1079, #1624)', () => {
+  it('аватар и имя автора из кэша сообщений БЕЗ сетевого lookup, текст — «Изменено: …»', async () => {
+    const client = new QueryClient();
+    client.setQueryData(chatKeys.messages(CONV), {
+      pages: [
+        {
+          items: [
+            {
+              id: MSG,
+              author: {
+                id: 'a',
+                displayName: 'Петров Иван Сергеевич',
+                avatarUrl: '/api/v1/files/f/content?exp=1&sig=s',
+              },
+            },
+          ],
+          nextCursor: null,
+        },
+      ],
+      pageParams: [undefined],
+    });
+
+    await showEditPopup(client, snap(), CONV, { inActiveChat: true });
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(payload()).toMatchObject({
+      id: `edit:${MSG}`,
+      title: 'Петров Иван',
+      avatarUrl: `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
+      preview: ui.desktop.popupEdited('новый текст'),
+      urgent: false,
+      inActiveChat: true,
+    });
+  });
+
+  it('если actorName есть в снимке, а кэш пуст — показывает попап без HTTP lookup-шторма', async () => {
+    await showEditPopup(qc, snap(), CONV);
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(payload().title).toBe('Петров Иван');
+    expect(payload().avatarUrl).toBeUndefined();
+  });
+
+  it('редкий fallback lookup при отсутствии actorName и кэша подгружает автора и аватар', async () => {
     h.api.mockResolvedValue({
       items: [
         {
@@ -70,25 +112,13 @@ describe('попап о правке (#1079)', () => {
       ],
     });
 
-    await showEditPopup(qc, snap(), CONV);
+    await showEditPopup(qc, snap({ actorName: null }), CONV);
 
     expect(h.api).toHaveBeenCalledWith(`/chat/conversations/${CONV}/messages/lookup?ids=${MSG}`);
-    expect(payload()).toMatchObject({
-      id: `edit:${MSG}`,
-      title: 'Петров Иван',
-      avatarUrl: `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
-      preview: ui.desktop.popupEdited('новый текст'),
-      urgent: false,
-    });
-  });
-
-  it('lookup не ответил — попап приходит с именем из снимка, без аватара', async () => {
-    h.api.mockRejectedValue(new Error('offline'));
-
-    await showEditPopup(qc, snap(), CONV);
-
     expect(payload().title).toBe('Петров Иван');
-    expect(payload().avatarUrl).toBeUndefined();
+    expect(payload().avatarUrl).toBe(
+      `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
+    );
   });
 
   it('без имени и сообщения — прежний заголовок вида события, без запроса', async () => {

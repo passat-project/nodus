@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { MembershipReaderProvider } from './membership-reader.provider.js';
 
 describe('MembershipReaderProvider (#1624)', () => {
-  it('conversationState возвращает тип, название и участников включая snoozed', async () => {
+  it('conversationState возвращает тип, название и участников включая snoozed и lastFeedRead*', async () => {
     const readAt = new Date('2026-12-16T10:00:00.000Z');
+    const feedReadAt = new Date('2026-12-16T09:30:00.000Z');
     const queryRaw = vi
       .fn()
       .mockResolvedValueOnce([{ type: 'group', title: 'Проектный' }])
@@ -16,6 +17,8 @@ describe('MembershipReaderProvider (#1624)', () => {
           following: true,
           last_read_seq: 12n,
           last_read_at: readAt,
+          last_feed_read_seq: 8n,
+          last_feed_read_at: feedReadAt,
         },
       ]);
     const provider = new MembershipReaderProvider({ $queryRaw: queryRaw } as never, {} as never);
@@ -32,36 +35,69 @@ describe('MembershipReaderProvider (#1624)', () => {
           following: true,
           lastReadSeq: 12,
           lastReadAt: '2026-12-16T10:00:00.000Z',
+          lastFeedReadSeq: 8,
+          lastFeedReadAt: '2026-12-16T09:30:00.000Z',
         },
       ],
     });
   });
 
-  it('memberState возвращает точечное состояние участника или null при отсутствии', async () => {
+  it('memberState изолирует курсор треда из thread_reads при переданном threadRootId', async () => {
     const readAt = new Date('2026-12-16T12:00:00.000Z');
-    const queryRaw = vi
-      .fn()
-      .mockResolvedValueOnce([
-        {
-          user_id: 'u-2',
-          muted: true,
-          snoozed: false,
-          following: false,
-          last_read_seq: 42n,
-          last_read_at: readAt,
-        },
-      ])
-      .mockResolvedValueOnce([]);
-    const provider = new MembershipReaderProvider({ $queryRaw: queryRaw } as never, {} as never);
-
-    await expect(provider.memberState('conv-1', 'u-2')).resolves.toEqual({
-      userId: 'u-2',
+    const threadAt = new Date('2026-12-16T11:00:00.000Z');
+    const memberRow = {
+      user_id: 'u-2',
       muted: true,
       snoozed: false,
       following: false,
+      last_read_seq: 42n,
+      last_read_at: readAt,
+      last_feed_read_seq: 40n,
+      last_feed_read_at: readAt,
+    };
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([memberRow])
+      .mockResolvedValueOnce([memberRow])
+      .mockResolvedValueOnce([{ last_read_seq: 15n, last_read_at: threadAt }])
+      .mockResolvedValueOnce([memberRow])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    const provider = new MembershipReaderProvider({ $queryRaw: queryRaw } as never, {} as never);
+
+    // Без threadRootId — возвращает lastFeedReadSeq/At и общий курсор.
+    await expect(provider.memberState('conv-1', 'u-2')).resolves.toMatchObject({
+      userId: 'u-2',
       lastReadSeq: 42,
-      lastReadAt: '2026-12-16T12:00:00.000Z',
+      lastFeedReadSeq: 40,
+    });
+    // С threadRootId и строкой в thread_reads — подставляет курсор треда.
+    await expect(provider.memberState('conv-1', 'u-2', 'root-1')).resolves.toMatchObject({
+      lastReadSeq: 15,
+      lastReadAt: '2026-12-16T11:00:00.000Z',
+      lastFeedReadSeq: 40,
+    });
+    // С threadRootId без строки в thread_reads — курсор треда равен 0/null (тред не читали).
+    await expect(provider.memberState('conv-1', 'u-2', 'root-2')).resolves.toMatchObject({
+      lastReadSeq: 0,
+      lastReadAt: null,
+      lastFeedReadSeq: 40,
     });
     await expect(provider.memberState('conv-1', 'u-missing')).resolves.toBeNull();
+  });
+
+  it('threadReadCursors возвращает карту курсоров чтения треда по userId', async () => {
+    const readAt = new Date('2026-12-16T11:30:00.000Z');
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ user_id: 'u-1', last_read_seq: 9n, last_read_at: readAt }]);
+    const provider = new MembershipReaderProvider({ $queryRaw: queryRaw } as never, {} as never);
+
+    const cursors = await provider.threadReadCursors('root-1');
+    expect(cursors.get('u-1')).toEqual({
+      lastReadSeq: 9,
+      lastReadAt: '2026-12-16T11:30:00.000Z',
+    });
+    expect(cursors.get('u-2')).toBeUndefined();
   });
 });

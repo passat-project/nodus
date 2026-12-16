@@ -63,9 +63,12 @@ export function useNotificationSink(): void {
       read: ({ sourceId, sourceType, notificationIds }) => {
         if (notificationIds) {
           useNotificationsToastStore.getState().dismissByNotificationIds(notificationIds);
+          if (!isDesktopShell() && notificationIds.length > 0) {
+            dismissPwaNotifications(notificationIds.map((id) => `urgent:${id}`));
+          }
           return;
         }
-        // Гашение всех уведомлений сущности (письма/задачи/проекты, #1624):
+        // Гашение всех уведомлений сущности (письма/задачи/проекты/брони/отсутствия, #1624):
         // для бесед (`sourceType === 'conversation'`) безусловное гашение
         // запрещено — частичное чтение не должно сносить более новые urgent-попапы
         // (их точечно гасит `chat.message_read` по `upToSeq`).
@@ -74,7 +77,7 @@ export function useNotificationSink(): void {
             void desktopDismissPopups(sourceId);
           } else {
             useNotificationsToastStore.getState().dismissBySource(sourceId);
-            dismissPwaNotifications(sourceId);
+            dismissPwaNotifications(sourceType ? [`${sourceType}:${sourceId}`] : sourceId);
           }
         }
       },

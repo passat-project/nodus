@@ -9,6 +9,9 @@ const ENTITY_PUSH_TAG_PREFIXES = [
   'letter:',
   'project:',
   'calendar_event:',
+  'resource_booking:',
+  'absence:',
+  'workflow:',
 ] as const;
 
 /** Обновление SW не чаще раза в 5 минут при возврате в приложение (#1325). */

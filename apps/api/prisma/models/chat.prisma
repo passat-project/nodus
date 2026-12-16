@@ -190,7 +190,9 @@ model Message {
   /// - `messages_conv_main_created_idx` (conversation_id, created_at, seq) и
   ///   `messages_conv_thread_root_idx` (conversation_id, thread_root_id) (#1269);
   /// - `messages_conversation_id_edited_at_partial_idx` (conversation_id, edited_at DESC)
-  ///   WHERE edited_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1431).
+  ///   WHERE edited_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1431);
+  /// - `messages_conversation_id_edit_notified_at_partial_idx` (conversation_id, edit_notified_at DESC)
+  ///   WHERE edit_notified_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1624).
   @@map("messages")
 }
 

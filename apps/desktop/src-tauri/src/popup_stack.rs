@@ -31,6 +31,9 @@ pub(crate) struct PopupInPlaceUpdate {
     pub(crate) label: String,
     pub(crate) payload_json: serde_json::Value,
     pub(crate) reset_fade: bool,
+    /// Повысился ли приоритет карточки (например, `Medium → High` при @упоминании
+    /// в открытом чате): при `true` нужно перестроить порядок столбика `reposition_all` (#1624).
+    pub(crate) priority_changed: bool,
 }
 
 /// Действие, которое должен исполнить `popups::show` после решения политики стека.
@@ -159,10 +162,12 @@ pub(crate) fn place_popup(
     // 1. Внутри открытого чата наверху — всегда схлопывание в 1 карточку (#1624).
     if let Some(idx) = find_collapse_index(&s.active, &payload) {
         let target = &mut s.active[idx];
+        let prev_priority = target.priority;
         target.count = target.count.saturating_add(1);
         target.last_message_ms = now_ms;
         target.message_seq = max_seq(target.message_seq, payload.message_seq);
         target.priority = target.priority.max(incoming_priority);
+        let priority_changed = target.priority != prev_priority;
         target.urgent = target.priority == PopupPriority::Urgent;
         let reset_fade = !target.hover && !target.replying;
         if reset_fade {
@@ -183,6 +188,7 @@ pub(crate) fn place_popup(
             label: target.label.clone(),
             payload_json: target.payload.clone(),
             reset_fade,
+            priority_changed,
         });
     }
 
@@ -207,6 +213,7 @@ pub(crate) fn place_popup(
                     label: absorber.label.clone(),
                     payload_json: absorber.payload.clone(),
                     reset_fade: false,
+                    priority_changed: false,
                 });
             }
             s.active.retain(|p| p.label != victim_label);
@@ -568,5 +575,30 @@ mod tests {
         let removed = s.remove_for_target("c1", Some(5));
         assert_eq!(removed.len(), 1);
         assert!(!s.is_still_active(&label));
+    }
+
+    #[test]
+    fn повышение_приоритета_in_place_выставляет_priority_changed_для_перестановки_стека() {
+        let mut s = PopupStack::default();
+        let mut m1 = msg_prio("m1", "c1", 1, PopupPriority::Medium, "Группа");
+        m1.in_active_chat = Some(true);
+        place_popup(&mut s, m1, "light", 1_000);
+
+        // Второе Medium-сообщение того же открытого чата приоритет не меняет.
+        let mut m2 = msg_prio("m2", "c1", 2, PopupPriority::Medium, "Ещё");
+        m2.in_active_chat = Some(true);
+        match place_popup(&mut s, m2, "light", 2_000) {
+            StackPlacement::UpdatedInPlace(u) => assert!(!u.priority_changed),
+            _ => panic!("ожидался UpdatedInPlace"),
+        }
+
+        // @упоминание (High) в том же открытом чате повышает приоритет и требует reposition_all.
+        let mut m3 = msg_prio("m3", "c1", 3, PopupPriority::High, "@Ты");
+        m3.in_active_chat = Some(true);
+        match place_popup(&mut s, m3, "light", 3_000) {
+            StackPlacement::UpdatedInPlace(u) => assert!(u.priority_changed),
+            _ => panic!("ожидался UpdatedInPlace"),
+        }
+        assert_eq!(s.active[0].priority, PopupPriority::High);
     }
 }

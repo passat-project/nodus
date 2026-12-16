@@ -51,6 +51,9 @@ describe('pwa-service-worker (#1624)', () => {
         'letter:conv-42',
         'project:conv-42',
         'calendar_event:conv-42',
+        'resource_booking:conv-42',
+        'absence:conv-42',
+        'workflow:conv-42',
       ],
     });
 

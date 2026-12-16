@@ -6,8 +6,8 @@ import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { cachedConversation } from '../chat/chat-queries.js';
-import { isOpenConversationAtBottom } from '../chat/open-conversation.js';
-import { isOpenThreadAtBottom } from '../chat/open-thread.js';
+import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
+import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
@@ -91,23 +91,28 @@ export function notifyDesktopJournal(
 /** Гейт попапа о правке и новом `@упоминании` из правки (`edit-popup.ts`, #1079, #1624).
  *  Отсекает `priority === 'low' || silent` сразу (защита при холодном кэше
  *  замьюченной беседы), проверяет `cachedConversation` (`muted`/`snoozed`) и
- *  правило «смотрю в низ беседы/треда». */
+ *  правило «смотрю в низ беседы/треда» с пробросом `inActiveChat` при прокрутке вверх. */
 function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
   if (snapshot.priority === 'low' || snapshot.silent === true) return;
   const conversationId = snapshot.conversationId;
   if (!conversationId) return;
-  if (
-    isUserActive() &&
-    !isModalLayerOpen() &&
-    (snapshot.threadRootId !== null
+  const active = isUserActive();
+  const modalOpen = isModalLayerOpen();
+  const lookingAtBottom =
+    snapshot.threadRootId !== null
       ? isOpenThreadAtBottom({ conversationId, threadRootId: snapshot.threadRootId })
-      : isOpenConversationAtBottom(conversationId))
-  ) {
+      : isOpenConversationAtBottom(conversationId);
+  if (active && !modalOpen && lookingAtBottom) {
     return;
   }
+  const lookingAtChat =
+    snapshot.threadRootId !== null
+      ? isOpenThreadMatch({ conversationId, threadRootId: snapshot.threadRootId })
+      : getOpenConversation() === conversationId;
+  const inActiveChat = active && !modalOpen && lookingAtChat && !lookingAtBottom;
   const flags = cachedConversation(queryClient, conversationId);
   if (flags?.muted || flags?.snoozed) return;
-  void showEditPopup(queryClient, snapshot, conversationId);
+  void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat });
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.

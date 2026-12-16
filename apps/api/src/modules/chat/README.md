@@ -167,7 +167,7 @@ SET last_seq = last_seq + n RETURNING` в транзакции отправки 
   ВИДИМОСТЬ вьюпортом всей строки; раунд 3: низ строки виден = просмотрено)**:
   `conversation_members.last_read_seq` (GREATEST, не откатывается) +
   `last_read_at` — КУРСОР БЕСЕДЫ (бейдж непрочитанного), двигают и лента, и
-  тред («увидел где угодно»). Unread = COUNT(seq > last_read_seq OR edited_at >
+  тред («увидел где угодно»). Unread = COUNT(seq > last_read_seq OR edit_notified_at >
   last_read_at) по индексу `(conversation_id, seq)` — без денормализованных
   счётчиков. **Каналы (type=project_channel, раунд 3): бейдж = непрочитанные
   КОРНИ + непрочитанные ответы ТОЛЬКО в наблюдаемых трэдах**

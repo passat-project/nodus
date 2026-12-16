@@ -8,6 +8,7 @@ import type {
   ChatConversationState,
   ChatMemberState,
   ChatMembershipReader,
+  ChatThreadReadCursor,
 } from './membership-reader.port.js';
 
 interface MemberStateRow {
@@ -15,6 +16,14 @@ interface MemberStateRow {
   muted: boolean;
   snoozed: boolean;
   following: boolean;
+  last_read_seq: bigint;
+  last_read_at: Date | null;
+  last_feed_read_seq: bigint;
+  last_feed_read_at: Date | null;
+}
+
+interface ThreadReadRow {
+  user_id: string;
   last_read_seq: bigint;
   last_read_at: Date | null;
 }
@@ -39,7 +48,9 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     `);
     if (conversation.length === 0) return null;
     const members = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at FROM conversation_members
+      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at,
+             last_feed_read_seq, last_feed_read_at
+      FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND hidden = false
     `);
     return {
@@ -52,15 +63,23 @@ export class MembershipReaderProvider implements ChatMembershipReader {
         following: m.following,
         lastReadSeq: Number(m.last_read_seq),
         lastReadAt: m.last_read_at?.toISOString() ?? null,
+        lastFeedReadSeq: Number(m.last_feed_read_seq),
+        lastFeedReadAt: m.last_feed_read_at?.toISOString() ?? null,
       })),
     };
   }
 
   /** Точечный PK-запрос состояния участника для `WebPushWorker` (#1624):
-   *  не загружает весь состав большой группы на каждую отложенную джобу. */
-  async memberState(conversationId: string, userId: string): Promise<ChatMemberState | null> {
+   *  не загружает весь состав большой группы на каждую отложенную джобу.
+   *  При переданном `threadRootId` подставляет изолированный курсор из `thread_reads`. */
+  async memberState(
+    conversationId: string,
+    userId: string,
+    threadRootId?: string | null,
+  ): Promise<ChatMemberState | null> {
     const rows = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at
+      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at,
+             last_feed_read_seq, last_feed_read_at
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid
         AND user_id = ${userId}::uuid
@@ -68,13 +87,26 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     `);
     const m = rows[0];
     if (!m) return null;
+    let lastReadSeq = Number(m.last_read_seq);
+    let lastReadAt = m.last_read_at?.toISOString() ?? null;
+    if (threadRootId) {
+      const threadRows = await this.prisma.$queryRaw<Omit<ThreadReadRow, 'user_id'>[]>(Prisma.sql`
+        SELECT last_read_seq, last_read_at FROM thread_reads
+        WHERE thread_root_id = ${threadRootId}::uuid AND user_id = ${userId}::uuid
+      `);
+      const tr = threadRows[0];
+      lastReadSeq = tr ? Number(tr.last_read_seq) : 0;
+      lastReadAt = tr?.last_read_at?.toISOString() ?? null;
+    }
     return {
       userId: m.user_id,
       muted: m.muted,
       snoozed: m.snoozed,
       following: m.following,
-      lastReadSeq: Number(m.last_read_seq),
-      lastReadAt: m.last_read_at?.toISOString() ?? null,
+      lastReadSeq,
+      lastReadAt,
+      lastFeedReadSeq: Number(m.last_feed_read_seq),
+      lastFeedReadAt: m.last_feed_read_at?.toISOString() ?? null,
     };
   }
 
@@ -83,6 +115,25 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       SELECT user_id FROM thread_participants WHERE thread_root_id = ${threadRootId}::uuid
     `);
     return rows.map((r) => r.user_id);
+  }
+
+  /** Курсоры чтения ответов конкретного треда (`thread_reads`) для `buildInsertsFromEditedEvent` (#1624). */
+  async threadReadCursors(
+    threadRootId: string,
+  ): Promise<ReadonlyMap<string, ChatThreadReadCursor>> {
+    const rows = await this.prisma.$queryRaw<ThreadReadRow[]>(Prisma.sql`
+      SELECT user_id, last_read_seq, last_read_at
+      FROM thread_reads
+      WHERE thread_root_id = ${threadRootId}::uuid
+    `);
+    const result = new Map<string, ChatThreadReadCursor>();
+    for (const r of rows) {
+      result.set(r.user_id, {
+        lastReadSeq: Number(r.last_read_seq),
+        lastReadAt: r.last_read_at?.toISOString() ?? null,
+      });
+    }
+    return result;
   }
 
   /** Читаемые беседы (#952): членство без hidden (архив доступен) ∪ чаты

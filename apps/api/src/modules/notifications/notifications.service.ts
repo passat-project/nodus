@@ -100,7 +100,7 @@ export class NotificationsService {
       const read = await this.repo.readOne(userId, id, tx);
       if (!read) return null;
       if (read.changed) {
-        await this.emitRead(tx, userId, read.row.source_id, [read.row.id]);
+        await this.emitRead(tx, userId, read.row.source_id, [read.row.id], read.row.source_type);
       }
       return read.row;
     });
@@ -293,8 +293,9 @@ export class NotificationsService {
     event: MessageEditedInsertEvent,
     state: ChatConversationState,
     threadWatcherIds: readonly string[] = [],
+    threadReadCursors?: ReadonlyMap<string, { lastReadSeq: number; lastReadAt: string | null }>,
   ): NotificationInsert[] {
-    return buildInsertsFromEditedEvent(event, state, threadWatcherIds);
+    return buildInsertsFromEditedEvent(event, state, threadWatcherIds, threadReadCursors);
   }
 
   /** Обёртки порта чата для хендлеров (мокируются в тестах). */
@@ -304,6 +305,10 @@ export class NotificationsService {
 
   async threadWatcherIds(threadRootId: string) {
     return this.chatMembership.threadWatcherIds(threadRootId);
+  }
+
+  async threadReadCursors(threadRootId: string) {
+    return this.chatMembership.threadReadCursors?.(threadRootId);
   }
 
   /** Имя актора для снапшота будила (правка: события без DTO автора). */

@@ -73,18 +73,34 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
     if (!row || row.read_at || row.priority === 'low' || row.kind === 'chat.message_edited') {
       return 'skipped';
     }
-    // Точечная перепроверка состояния участника беседы после grace period (#1624).
+    // Точечная перепроверка состояния участника беседы после grace period (#1624):
+    // сравниваем `source_seq`/`created_at` строго с курсором СВОЕЙ области
+    // (`thread_reads` при `thread_root_id != null`, иначе `last_feed_read_seq/at`).
     if (row.conversation_id && typeof this.chatMembership?.memberState === 'function') {
-      const member = await this.chatMembership.memberState(row.conversation_id, row.user_id);
+      const member = await this.chatMembership.memberState(
+        row.conversation_id,
+        row.user_id,
+        row.thread_root_id,
+      );
       if (!member) return 'skipped';
       if ((member.snoozed || member.muted) && row.priority !== 'urgent') {
         return 'skipped';
       }
-      if (row.source_seq != null && (member.lastReadSeq ?? 0) >= Number(row.source_seq)) {
+      const areaReadSeq =
+        row.thread_root_id !== null
+          ? (member.lastReadSeq ?? 0)
+          : (member.lastFeedReadSeq ?? member.lastReadSeq ?? 0);
+      const areaReadAt =
+        row.thread_root_id !== null
+          ? (member.lastReadAt ?? null)
+          : member.lastFeedReadAt !== undefined
+            ? member.lastFeedReadAt
+            : (member.lastReadAt ?? null);
+      if (row.source_seq != null && areaReadSeq >= Number(row.source_seq)) {
         // Новое @упоминание, добавленное правкой в уже прочитанное ранее сообщение,
-        // считается прочитанным только если `lastReadAt >= row.created_at` (#1624).
+        // считается прочитанным только если курсор области обновился после `created_at` (#1624).
         if (row.kind === 'chat.mention') {
-          const readAtMs = member.lastReadAt ? Date.parse(member.lastReadAt) : Number.NaN;
+          const readAtMs = areaReadAt ? Date.parse(areaReadAt) : Number.NaN;
           if (!Number.isNaN(readAtMs) && readAtMs >= row.created_at.getTime()) {
             return 'skipped';
           }

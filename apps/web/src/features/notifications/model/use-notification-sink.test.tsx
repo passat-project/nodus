@@ -7,6 +7,7 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
+import { dismissPwaNotifications } from '../../../shared/lib/pwa-service-worker.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import {
   registerNotificationSink,
@@ -20,6 +21,9 @@ vi.mock('../../../shared/desktop/desktop-bridge.js', () => ({
 }));
 vi.mock('../../../shared/desktop/journal-popup.js', () => ({
   notifyDesktopJournal: vi.fn(),
+}));
+vi.mock('../../../shared/lib/pwa-service-worker.js', () => ({
+  dismissPwaNotifications: vi.fn(),
 }));
 vi.mock('../../../shared/socket/notification-bridge.js', () => ({
   registerNotificationSink: vi.fn(),
@@ -132,12 +136,14 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
   });
 
-  it('notification.read с id гасит тост точечно (#771)', () => {
+  it('notification.read с id гасит тост точечно и шлёт urgent:<id> в PWA (#771, #1624)', () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
+    vi.mocked(dismissPwaNotifications).mockClear();
     mount();
     sink?.dispatched(snap(6), 0);
     sink?.read({ userId: ME, sourceId: CONV, notificationIds: ['n6'] });
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+    expect(dismissPwaNotifications).toHaveBeenCalledWith(['urgent:n6']);
   });
 
   it('уже прочитанное (read-курсор) не всплывает и не дублирует инвалидацию (#771, #1431)', () => {
@@ -229,9 +235,11 @@ describe('useNotificationSink: канал по контуру', () => {
       'k-conv',
     ]);
 
-    // Прочтение письма гасит все тосты этого письма.
+    // Прочтение письма гасит все тосты этого письма и шлёт точный тег в PWA.
+    vi.mocked(dismissPwaNotifications).mockClear();
     sink?.read({ userId: 'u1', sourceId: letterId, sourceType: 'letter', notificationIds: null });
     expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual(['k-conv']);
+    expect(dismissPwaNotifications).toHaveBeenCalledWith([`letter:${letterId}`]);
   });
 
   it('размонтирование снимает синк', () => {

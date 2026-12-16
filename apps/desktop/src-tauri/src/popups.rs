@@ -350,11 +350,15 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
         }
         crate::popup_stack::StackPlacement::UpdatedInPlace(update) => {
             log::info!(
-                "popups::show: схлопнут in-place в {} (reset_fade={})",
+                "popups::show: схлопнут in-place в {} (reset_fade={}, priority_changed={})",
                 update.label,
-                update.reset_fade
+                update.reset_fade,
+                update.priority_changed
             );
             push_in_place_update(app, &update);
+            if update.priority_changed {
+                crate::layout::reposition_all(app);
+            }
             return;
         }
         crate::popup_stack::StackPlacement::Queued => {

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { stripMentionTokens, stripRichTextToPlain } from '@nodus/contracts';
 
-import type { ChatConversationState } from '../chat/membership-reader.port.js';
+import type {
+  ChatConversationState,
+  ChatMemberState,
+  ChatThreadReadCursor,
+} from '../chat/membership-reader.port.js';
 import { PREVIEW_MAX, type NotificationInsert } from './notifications.repository.js';
 import { resolveMessageNotifications, KIND_PRIORITY } from './priority-resolver.js';
 
@@ -112,6 +116,7 @@ export function buildInsertsFromEditedEvent(
   event: MessageEditedInsertEvent,
   state: ChatConversationState,
   threadWatcherIds: readonly string[] = [],
+  threadReadCursors?: ReadonlyMap<string, ChatThreadReadCursor>,
 ): NotificationInsert[] {
   const rawText = event.payload.text ?? '';
   const text =
@@ -130,13 +135,27 @@ export function buildInsertsFromEditedEvent(
   // правки — уведомление нужно: текст на экране изменился.
   const editedAtMs = event.payload.editedAt ? Date.parse(event.payload.editedAt) : Number.NaN;
   const notifyReaders = event.payload.notifyReaders === true;
-  // Отсекаем тех, кто уже перечитал сообщение ПОСЛЕ правки (`lastReadAt >= editedAt`,
+  // Изоляция курсоров областей (#971/#1624): для корневых сообщений берём
+  // `lastFeedReadSeq`/`lastFeedReadAt` (с фолбэком на `lastReadSeq`/`lastReadAt`
+  // для старых фикстур), для ответов треда — курсор из `thread_reads`.
+  const readCursorOf = (m: ChatMemberState): { seq: number; at: string | null } => {
+    if (threadRootId !== null && threadReadCursors) {
+      const tr = threadReadCursors.get(m.userId);
+      return { seq: tr?.lastReadSeq ?? 0, at: tr?.lastReadAt ?? null };
+    }
+    return {
+      seq: m.lastFeedReadSeq ?? m.lastReadSeq ?? 0,
+      at: m.lastFeedReadAt !== undefined ? m.lastFeedReadAt : (m.lastReadAt ?? null),
+    };
+  };
+  // Отсекаем тех, кто уже перечитал сообщение ПОСЛЕ правки (`areaReadAt >= editedAt`,
   // включая новые @упоминания — текст и упоминание уже видны на экране, #771, #1624).
   const eligible = state.members.filter((m) => {
     if (m.userId === event.payload.authorId) return false;
-    if ((m.lastReadSeq ?? 0) < event.payload.seq) return true;
-    if (m.lastReadAt == null || Number.isNaN(editedAtMs)) return true;
-    const readAtMs = Date.parse(m.lastReadAt);
+    const cursor = readCursorOf(m);
+    if (cursor.seq < event.payload.seq) return true;
+    if (cursor.at == null || Number.isNaN(editedAtMs)) return true;
+    const readAtMs = Date.parse(cursor.at);
     return Number.isNaN(readAtMs) || readAtMs < editedAtMs;
   });
 
@@ -174,9 +193,9 @@ export function buildInsertsFromEditedEvent(
     // Обычная тихая правка (`notifyReaders !== true`) никого не будит (#1624).
     if (!notifyReaders) continue;
     // Осознанная правка с колокольчиком уведомляет СТРОГО тех, кто уже читал
-    // сообщение ДО правки (`lastReadSeq >= seq`, включая исторических читателей
-    // с `lastReadAt == null`), уважает `following` в `project_node` и `watchers` в треде.
-    const alreadyReadBeforeEdit = (m.lastReadSeq ?? 0) >= event.payload.seq;
+    // сообщение ДО правки в его области (`areaReadSeq >= seq`, включая исторических
+    // читателей с `lastReadAt == null`), уважает `following` в `project_node` и `watchers` в треде.
+    const alreadyReadBeforeEdit = readCursorOf(m).seq >= event.payload.seq;
     if (!alreadyReadBeforeEdit) continue;
     if (state.type === 'project_node' && m.following === false) continue;
     if (threadRootId !== null && !watchers.has(m.userId)) continue;
