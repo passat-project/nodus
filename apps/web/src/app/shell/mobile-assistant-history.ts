@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useRouter } from '@tanstack/react-router';
 
 import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
+import { isResettingMobileStack, stripExitGuardFlags } from './mobile-history-stack.js';
 
 /**
  * Телефон (#1283): системная кнопка «Назад» закрывает полноэкранного ассистента,
@@ -24,11 +25,16 @@ export function useMobileAssistantHistory(enabled: boolean) {
       const { href, state } = history.location;
       if (!state.nodusAssistant) {
         pushedRef.current = true;
-        history.push(href, { ...state, nodusAssistant: true });
+        history.push(href, {
+          ...stripExitGuardFlags(state),
+          nodusAssistant: true,
+        });
         history.flush();
       }
     } else if (pushedRef.current) {
       pushedRef.current = false;
+      // При сбросе стека нижней навигацией откат записи ассистента уже делает `history.go(-depth)`.
+      if (isResettingMobileStack()) return;
       const { state } = history.location;
       // Если закрыли программно (кнопкой X) и поверх нет чужой шторки — откатываем свою запись.
       if (state.nodusAssistant && !state.nodusOverlay) {

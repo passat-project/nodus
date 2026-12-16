@@ -6,6 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 interface BodyProps {
   onSelectConversation: (id: string, type?: string) => void;
   onOpenConversation: (id: string, threadRootId: string | null) => void;
+  onBackToList: () => void;
+  onTabChange: (tab: string) => void;
+  onOpenThread: (rootId: string) => void;
+  onCloseThread: () => void;
+  selectedProjectId?: string | null;
+  onSelectProjectId?: (projectId: string | null) => void;
 }
 
 const h = vi.hoisted(() => ({
@@ -16,6 +22,7 @@ const h = vi.hoisted(() => ({
   bodyProps: undefined as unknown as BodyProps,
   tabs: [] as string[],
   jump: vi.fn(),
+  mobile: false,
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -33,6 +40,10 @@ vi.mock('../../../shared/chat/conversations.js', () => ({
 vi.mock('../../../shared/chat/jump-store.js', () => ({ requestMessageJump: h.jump }));
 vi.mock('../../../shared/desktop/desktop-bridge.js', () => ({ isDesktopShell: () => false }));
 vi.mock('../../../shared/lib/tab-bridge.js', () => ({ setPortalTabTitle: vi.fn() }));
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => h.mobile,
+  isMobileViewport: () => h.mobile,
+}));
 vi.mock('../components/messenger-body.js', () => ({
   MessengerBody: (props: BodyProps & { tab: string }) => {
     h.tabs.push(props.tab);
@@ -62,6 +73,8 @@ afterEach(() => {
   h.conversation = undefined;
   h.cache = {};
   h.tabs.length = 0;
+  h.mobile = false;
+  window.history.replaceState({}, '', window.location.href);
 });
 
 describe('ChatPage — вкладка по типу беседы (#1062)', () => {
@@ -169,5 +182,129 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
       cards: 'x',
       thread: 'root-2',
     });
+  });
+
+  it('мобильный режим (#1619): вкладки через replace, чат/тред/проект пушатся и откатываются через history.back', () => {
+    h.mobile = true;
+    h.search = { tab: 'projects', project: 'p-1' };
+    h.conversation = { id: 'c-task', type: 'direct' };
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    mount();
+    h.navigate.mockClear();
+
+    expect(h.bodyProps.selectedProjectId).toBe('p-1');
+
+    // Выбор проекта — push с nodusMobileProject и снятым nodusExitGuard.
+    act(() => h.bodyProps.onSelectProjectId?.('p-2'));
+    const openProj = h.navigate.mock.calls.at(-1)![0] as {
+      search: (p: Record<string, unknown>) => Record<string, unknown>;
+      state: (p: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(openProj.search({ cards: 'x', thread: 't1' })).toEqual({
+      cards: 'x',
+      tab: 'projects',
+      project: 'p-2',
+      thread: undefined,
+    });
+    expect(openProj.state({ nodusExitGuard: true })).toEqual({ nodusMobileProject: true });
+
+    // Закрытие проекта с флагом nodusMobileProject -> history.back(); с вложенным drill -> history.go(-(1+depth)); без него -> replace.
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    window.history.replaceState({ nodusMobileProject: true }, '', window.location.href);
+    act(() => h.bodyProps.onSelectProjectId?.(null));
+    expect(backSpy).toHaveBeenCalledTimes(1);
+
+    window.history.replaceState(
+      { nodusMobileProject: true, nodusProjectDrill: true, nodusProjectDrillDepth: 2 },
+      '',
+      window.location.href,
+    );
+    act(() => h.bodyProps.onSelectProjectId?.(null));
+    expect(goSpy).toHaveBeenCalledWith(-3);
+
+    window.history.replaceState({}, '', window.location.href);
+    act(() => h.bodyProps.onSelectProjectId?.(null));
+    expect(h.navigate.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ replace: true }));
+    goSpy.mockRestore();
+
+    // Смена вкладки на мобильном всегда replace: true и сбрасывает project.
+    act(() => h.bodyProps.onTabChange('projects'));
+    const tabCall = h.navigate.mock.calls.at(-1)![0] as {
+      replace?: boolean;
+      search: (p: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(tabCall.replace).toBe(true);
+    expect(tabCall.search({ project: 'p-1', thread: 't1' })).toEqual({
+      tab: 'projects',
+      project: undefined,
+      thread: undefined,
+    });
+
+    // Открытие беседы очищает унаследованные флаги оверлея/треда/проекта.
+    act(() => h.bodyProps.onSelectConversation('c-2', 'direct'));
+    const selState = (
+      h.navigate.mock.calls.at(-1)![0] as {
+        state: (p: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).state({
+      nodusExitGuard: true,
+      nodusOverlay: true,
+      nodusOverlayDepth: 1,
+      nodusMobileThread: true,
+      nodusProjectDrill: true,
+    });
+    expect(selState).toEqual({ nodusMobileChat: true });
+
+    act(() => h.bodyProps.onOpenConversation('c-3', 'r-1'));
+    const openConvState = (
+      h.navigate.mock.calls.at(-1)![0] as {
+        state: (p: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).state({ nodusExitGuard: true });
+    expect(openConvState).toEqual({ nodusMobileChat: true });
+
+    window.history.replaceState({ nodusMobileChat: true }, '', window.location.href);
+    act(() => h.bodyProps.onBackToList());
+    expect(backSpy).toHaveBeenCalledTimes(2);
+
+    // Если в проектном пространстве по /chat/<id> открыты слои drill, ← откатывает 1 + drillDepth.
+    const backGoSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    window.history.replaceState(
+      { nodusMobileChat: true, nodusProjectDrill: true, nodusProjectDrillDepth: 2 },
+      '',
+      window.location.href,
+    );
+    act(() => h.bodyProps.onBackToList());
+    expect(backGoSpy).toHaveBeenCalledWith(-3);
+    backGoSpy.mockRestore();
+
+    window.history.replaceState({}, '', window.location.href);
+    act(() => h.bodyProps.onBackToList());
+    expect(h.navigate.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ replace: true }));
+
+    act(() => h.bodyProps.onOpenThread('r-9'));
+    const threadState = (
+      h.navigate.mock.calls.at(-1)![0] as {
+        state: (p: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).state({ nodusExitGuard: true });
+    expect(threadState).toEqual({ nodusMobileThread: true });
+
+    window.history.replaceState({ nodusMobileThread: true }, '', window.location.href);
+    act(() => h.bodyProps.onCloseThread());
+    expect(backSpy).toHaveBeenCalledTimes(3);
+
+    window.history.replaceState({ nodusMobileChat: true }, '', window.location.href);
+    act(() => h.bodyProps.onCloseThread());
+    const closeThreadFallback = h.navigate.mock.calls.at(-1)![0] as {
+      replace?: boolean;
+      state?: (p: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(closeThreadFallback.replace).toBe(true);
+    expect(closeThreadFallback.state?.({ nodusMobileChat: true })).toEqual({
+      nodusMobileChat: true,
+    });
+
+    backSpy.mockRestore();
   });
 });

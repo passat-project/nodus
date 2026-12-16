@@ -6,11 +6,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { cachedConversation } from './chat-queries.js';
-import {
-  MESSAGE_SURFACE_SELECTOR,
-  MobileMessageMenuPortal,
-  useMobileMessageMenu,
-} from './mobile-message-sheet.js';
+import { MESSAGE_SURFACE_SELECTOR, MobileMessageMenuPortal } from './mobile-message-sheet.js';
+import { MobileMessageGestureOverlay } from './use-mobile-message-gestures.js';
+import { useMessageMenuMobile } from './use-message-menu-mobile.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
 import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
@@ -25,7 +23,6 @@ import { usePinToggle } from './pin-mutations.js';
 import { usePollWithdraw } from './poll-mutations.js';
 import { quoteIntoThreadScope } from './quote-thread.js';
 import { selectionFragmentIn } from './selection-fragment.js';
-import { isSystemLogKind } from './system-log-collapse.js';
 import { useSelectionStore } from './selection-store.js';
 import { useCanModerateMessages } from './use-can-moderate.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
@@ -115,7 +112,16 @@ export function MessageMenu({
   const [menuNow, setMenuNow] = useState(() => Date.now());
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
-  const mobileMenu = useMobileMessageMenu(captureSelection);
+  const { mobileMenu, mobileGestures, canMobileSwipeReply, handleDoubleClick } =
+    useMessageMenuMobile({
+      message,
+      selectionActive,
+      replyMode,
+      variant,
+      captureSelection,
+      onOpenThread,
+      onReply: () => setReply(null),
+    });
 
   function captureSelection() {
     setMenuNow(Date.now());
@@ -310,22 +316,6 @@ export function MessageMenu({
     [replyQuotes, replyLabel, replyDisabled, closeMenu],
   );
 
-  /** #132 р.2: двойной клик по ПУЗРЬКУ = «Ответить» (горячая клавиша
-   *  реплая, канон Telegram): по тексту — нативное выделение слова, по
-   *  интерактивам и в режиме селекта/каналов — не срабатывает. */
-  function replyOnDoubleClick(event: React.MouseEvent) {
-    const target = event.target as HTMLElement | null;
-    if (replyMode === 'thread' || selectionActive || isSystemLogKind(message) || !target?.closest)
-      return;
-    if (
-      target.closest(
-        '[data-slot="message-text"], button, a, input, textarea, [contenteditable="true"]',
-      )
-    )
-      return;
-    setReply(null);
-  }
-
   return (
     <ContextMenu
       open={menuOpen}
@@ -339,7 +329,7 @@ export function MessageMenu({
             (selection-quote-bubble): scope/беседа/автор без проп-дрилла. */}
         <span
           ref={triggerRef}
-          className="block"
+          className="relative block"
           onContextMenuCapture={(event) => {
             // Меню — ТОЛЬКО по поверхности сообщения (пачка C, вердикт
             // 29.09): пузырь/карточка поста/надгробие/стикер. ПКМ по пустому
@@ -352,14 +342,23 @@ export function MessageMenu({
             }
             captureSelection();
           }}
-          {...mobileMenu.triggerProps}
-          onDoubleClick={replyOnDoubleClick}
+          {...mobileGestures.triggerProps}
+          onDoubleClick={handleDoubleClick}
           data-chat-message={message.id}
           data-chat-scope={scope}
           data-chat-conversation={conversationId}
           data-chat-reply-mode={replyMode}
         >
-          <MessageReplyProvider action={replyAction}>{children}</MessageReplyProvider>
+          <span ref={mobileGestures.contentRef} className="block">
+            <MessageReplyProvider action={replyAction}>{children}</MessageReplyProvider>
+          </span>
+          {mobileMenu.enabled ? (
+            <MobileMessageGestureOverlay
+              indicatorRef={mobileGestures.indicatorRef}
+              burstKey={mobileGestures.burstKey}
+              showSwipeIndicator={canMobileSwipeReply}
+            />
+          ) : null}
         </span>
       </ContextMenuTrigger>
       <MessageMenuContextContent

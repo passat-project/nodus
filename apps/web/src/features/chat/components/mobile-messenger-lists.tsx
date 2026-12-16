@@ -11,6 +11,7 @@ import { api } from '../../../shared/api-client.js';
 import { useScopedConversations } from '../../../shared/chat/chat-queries.js';
 import type { MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
+import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
   MobileTabPager,
   type MobileTabItem,
@@ -157,7 +158,7 @@ function MobileScopeConversationList({
   );
 }
 
-/** Мобильная вкладка «Проекты» внутри `MobileTabPager`. */
+/** Мобильная вкладка «Проекты» внутри `MobileTabPager`: единый поиск и «• Новые» со списком проектов (#1619). */
 function MobileProjectsTabList({
   activeProjectId,
   onSelectProject,
@@ -165,26 +166,42 @@ function MobileProjectsTabList({
   activeProjectId?: string;
   onSelectProject: (project: ProjectMessengerItem) => void;
 }) {
+  const [queryText, setQueryText] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
-  const query = useMessengerProjects('', includeClosed);
+  // 250мс debounce (единый стандарт со списком чатов и десктопом): ввод символа не плодит лишние HTTP-запросы.
+  const search = useDebouncedValue(queryText.trim(), 250, { immediateWhenEmpty: true });
+  const query = useMessengerProjects(search, includeClosed, true, unreadOnly);
   const projects = useMemo(
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data],
   );
   return (
-    <ProjectList
-      projects={projects}
-      isLoading={query.isLoading}
-      hasNextPage={query.hasNextPage}
-      isFetchingNextPage={query.isFetchingNextPage}
-      onLoadMore={() => void query.fetchNextPage()}
-      activeProjectId={activeProjectId}
-      includeClosed={includeClosed}
-      searching={false}
-      unreadOnly={false}
-      onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
-      onSelect={onSelectProject}
-    />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center border-b border-border px-3 py-2">
+        <MessengerSearchInput
+          value={queryText}
+          placeholder={ui.chat.projectSpace.searchProjectsPlaceholder}
+          unreadOnly={unreadOnly}
+          searchFocused={false}
+          onChange={setQueryText}
+          onToggleUnreadOnly={() => setUnreadOnly((v) => !v)}
+        />
+      </div>
+      <ProjectList
+        projects={projects}
+        isLoading={query.isLoading}
+        hasNextPage={query.hasNextPage}
+        isFetchingNextPage={query.isFetchingNextPage}
+        onLoadMore={() => void query.fetchNextPage()}
+        activeProjectId={activeProjectId}
+        includeClosed={includeClosed}
+        searching={search.length > 0}
+        unreadOnly={unreadOnly}
+        onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
+        onSelect={onSelectProject}
+      />
+    </div>
   );
 }
 

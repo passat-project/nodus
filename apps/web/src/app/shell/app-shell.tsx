@@ -109,9 +109,15 @@ export function AppShell() {
   // Отслеживание экранной клавиатуры на мобильных (iOS Safari + Android Chrome).
   useVisualViewportKeyboard(isMobile);
 
-  // При чтении беседы сохраняем разделы внизу, но не дублируем её собственную шапку.
+  // При чтении беседы или открытого пространства проекта сохраняем разделы внизу,
+  // но не дублируем собственную шапку беседы/проекта верхним MobileTopBar (#1619).
+  const hasMobileOpenProject = useRouterState({
+    select: (s) => Boolean((s.location.search as { project?: unknown } | undefined)?.project),
+  });
   const inMobileConversation =
-    isMobile && pathname.startsWith('/chat/') && pathname.length > '/chat/'.length;
+    isMobile &&
+    ((pathname.startsWith('/chat/') && pathname.length > '/chat/'.length) ||
+      (pathname === '/chat' && hasMobileOpenProject));
   // Меню разделов видно всегда (#1283): карточки, беседы и окно ИИ «Nodus» парят над ним.
   // Ссылки портала (#644, #1126): внутренние карточки — стеком, адреса своего
   // портала — роутером (модификатор/средний клик — новой вкладкой), внешние в

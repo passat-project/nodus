@@ -53,16 +53,25 @@ export function resolveActiveProject(opts: {
   active: ConversationListItem | null | undefined;
   projectItems: readonly ProjectMessengerItem[];
   isMobile: boolean;
+  /** Истина, когда на мобильном пользователь явно смотрит список проектов без открытой беседы. */
+  hasExplicitTarget?: boolean;
 }): ProjectMessengerItem | null {
-  const { selectedProjectId, selectedSnapshot, targetSpaceId, active, projectItems, isMobile } =
-    opts;
+  const {
+    selectedProjectId,
+    selectedSnapshot,
+    targetSpaceId,
+    active,
+    projectItems,
+    isMobile,
+    hasExplicitTarget = true,
+  } = opts;
   if (selectedProjectId) {
     const found = projectItems.find((p) => p.id === selectedProjectId);
     if (found) return found;
     if (selectedSnapshot && selectedSnapshot.id === selectedProjectId) return selectedSnapshot;
     if (selectedProjectId === NO_PROJECT_SPACE_ID) return makeVirtualNoProjectItem();
   }
-  if (targetSpaceId) {
+  if (targetSpaceId && (!isMobile || hasExplicitTarget)) {
     const byTarget = projectItems.find((p) => p.id === targetSpaceId);
     if (byTarget) return byTarget;
     if (targetSpaceId === NO_PROJECT_SPACE_ID) return makeVirtualNoProjectItem();
@@ -86,11 +95,13 @@ export function resolveActiveProject(opts: {
 }
 
 /**
- * Управляет выбранным проектом и его снимком на вкладке «Проекты» (#1510):
+ * Управляет выбранным проектом и его снимком на вкладке «Проекты» (#1510, #1619):
  * - фильтрация сайдбара (поиск / «Только непрочитанные») не размонтирует `ProjectSpace`;
  * - на десктопе фиксирует первый авто-выбранный проект, чтобы пересортировка после прочтения
  *   не перебрасывала пользователя в другой проект;
- * - поддерживает внешние deep-link переходы и сброс на мобильной кнопке «Назад».
+ * - на мобильном поддерживает управляемый `controlledProjectId` (из URL `?project=` для
+ *   системной кнопки «Назад») и никогда не «залипает» от прошлых чатов при свайпе
+ *   из вкладки «Чаты» во вкладку «Проекты».
  */
 export function useMessengerProjectSelection(opts: {
   tab: string;
@@ -101,6 +112,10 @@ export function useMessengerProjectSelection(opts: {
   projectsLoading: boolean;
   isFiltered: boolean;
   isMobile: boolean;
+  /** Управляемый id открытого проекта на мобильном (`/chat?tab=projects&project=...`). */
+  controlledProjectId?: string | null;
+  /** Коллбэк смены открытого проекта на мобильном (пуш в историю / откат). */
+  onControlledProjectChange?: (projectId: string | null) => void;
 }) {
   const {
     tab,
@@ -111,24 +126,53 @@ export function useMessengerProjectSelection(opts: {
     projectsLoading,
     isFiltered,
     isMobile,
+    controlledProjectId,
+    onControlledProjectChange,
   } = opts;
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const isControlled = controlledProjectId !== undefined;
+  const [localProjectId, setLocalProjectId] = useState<string | null>(null);
   const [selectedSnapshot, setSelectedSnapshot] = useState<ProjectMessengerItem | null>(null);
+
+  const selectedProjectId = isControlled ? controlledProjectId : localProjectId;
 
   const targetSpaceId = useMemo(
     () => resolveTargetSpaceId(active, projectItems, projectsLoading, isFiltered),
     [active, isFiltered, projectItems, projectsLoading],
   );
 
+  // На мобильном уход с вкладки «Проекты» очищает локально выбранный проект, чтобы повторный
+  // свайп из «Чатов» в «Проекты» всегда открывал список проектов, а не старую ленту (#1619).
+  const prevTabRef = useRef(tab);
+  useEffect(() => {
+    if (prevTabRef.current !== tab) {
+      prevTabRef.current = tab;
+      if (isMobile && tab !== 'projects') {
+        setLocalProjectId(null);
+        setSelectedSnapshot(null);
+      }
+    }
+  }, [isMobile, tab]);
+
   const lastNavTargetRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!conversationId || !targetSpaceId) return;
+    // На мобильном обычные беседы на вкладке «Чаты» не должны выставлять проект впрок (#1619).
+    if (isMobile && tab !== 'projects') return;
     if (isFiltered && lastNavTargetRef.current) return;
     const navKey = `${conversationId}:${threadRootId ?? ''}`;
     if (lastNavTargetRef.current === navKey || projectsLoading) return;
     lastNavTargetRef.current = navKey;
-    setSelectedProjectId(targetSpaceId);
-  }, [conversationId, isFiltered, projectsLoading, targetSpaceId, threadRootId]);
+    if (!isControlled) setLocalProjectId(targetSpaceId);
+  }, [
+    conversationId,
+    isControlled,
+    isFiltered,
+    isMobile,
+    projectsLoading,
+    tab,
+    targetSpaceId,
+    threadRootId,
+  ]);
 
   const activeProject = useMemo(
     () =>
@@ -139,8 +183,17 @@ export function useMessengerProjectSelection(opts: {
         active,
         projectItems,
         isMobile,
+        hasExplicitTarget: Boolean(conversationId),
       }),
-    [active, isMobile, projectItems, selectedProjectId, selectedSnapshot, targetSpaceId],
+    [
+      active,
+      conversationId,
+      isMobile,
+      projectItems,
+      selectedProjectId,
+      selectedSnapshot,
+      targetSpaceId,
+    ],
   );
 
   useEffect(() => {
@@ -151,7 +204,7 @@ export function useMessengerProjectSelection(opts: {
       !targetSpaceId &&
       projectItems[0]
     ) {
-      setSelectedProjectId(projectItems[0].id);
+      setLocalProjectId(projectItems[0].id);
       setSelectedSnapshot(projectItems[0]);
       return;
     }
@@ -164,12 +217,24 @@ export function useMessengerProjectSelection(opts: {
     activeProject,
     targetSpaceId,
     selectProject: (project: ProjectMessengerItem) => {
-      setSelectedProjectId(project.id);
       setSelectedSnapshot(project);
+      if (isControlled) {
+        onControlledProjectChange?.(project.id);
+      } else {
+        setLocalProjectId(project.id);
+      }
     },
     clearSelection: () => {
-      setSelectedProjectId(null);
       setSelectedSnapshot(null);
+      if (isControlled) {
+        onControlledProjectChange?.(null);
+      } else {
+        setLocalProjectId(null);
+      }
+    },
+    clearSnapshotOnly: () => {
+      setSelectedSnapshot(null);
+      if (!isControlled) setLocalProjectId(null);
     },
   };
 }

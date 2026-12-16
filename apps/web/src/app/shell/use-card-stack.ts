@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { isMobileViewport } from '../../shared/lib/use-mobile.js';
 
 import { cardStackSearch, parseCardStack, sameCard, type CardRef } from './card-stack.js';
+import { stripExitGuardFlags } from './mobile-history-stack.js';
 import { useShellStore } from './shell-store.js';
 import type { SourceRect } from './slider-panel.js';
 
@@ -27,7 +28,12 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
       setLastSource(sourceRect ?? null);
       void navigate({
         to: '.',
-        state: isMobileViewport() ? (prev) => ({ ...prev, nodusMobileCard: true }) : undefined,
+        state: isMobileViewport()
+          ? (prev) => ({
+              ...stripExitGuardFlags(prev),
+              nodusMobileCard: true,
+            })
+          : undefined,
         search: (prev) => {
           const stack = parseCardStack(prev.cards, prev.occ);
           const top = stack[stack.length - 1];
@@ -51,6 +57,12 @@ export function useOpenCards(): (refs: readonly CardRef[]) => void {
       if (refs.length === 0) return;
       void navigate({
         to: '.',
+        state: isMobileViewport()
+          ? (prev) => ({
+              ...stripExitGuardFlags(prev),
+              nodusMobileCard: true,
+            })
+          : undefined,
         search: (prev) => {
           const stack = parseCardStack(prev.cards, prev.occ);
           const next = [...stack];
@@ -78,6 +90,7 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
       void navigate({
         to: '.',
         replace: true,
+        state: (prev) => prev,
         search: (prev) => {
           const stack = parseCardStack(prev.cards, prev.occ);
           if (stack.length === 0) return prev;
@@ -95,7 +108,11 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
 export function useCloseCard(): () => void {
   const navigate = useNavigate();
   return useCallback(() => {
-    if (isMobileViewport() && window.history.state?.nodusMobileCard) {
+    const state = window.history.state as {
+      nodusMobileCard?: boolean;
+      nodusOverlay?: boolean;
+    } | null;
+    if (isMobileViewport() && state?.nodusMobileCard && !state.nodusOverlay) {
       window.history.back();
       return;
     }
