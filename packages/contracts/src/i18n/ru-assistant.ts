@@ -57,7 +57,7 @@ export const assistantStrings = {
   emptySession: 'В этом диалоге ещё нет сообщений',
   contextChip: 'Контекст',
   compactingChip: 'Сжатие контекста…',
-  compactingComposerPlaceholder: 'Идёт сжатие контекста диалога…',
+  compactingComposerPlaceholder: 'Идёт сжатие контекста диалога',
   compactedTitle: 'Контекст сжат',
   compactedSummaryLabel: 'Сводка контекста',
   compactionFailed: 'Не удалось сжать контекст — диалог продолжит работу без сжатия',
