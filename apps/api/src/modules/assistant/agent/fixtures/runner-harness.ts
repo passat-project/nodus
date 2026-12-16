@@ -86,17 +86,21 @@ export function fakeRepository() {
   return { repo, messages, events, runs, toolCalls };
 }
 
-/** Провайдер по сценарию: массив шагов, каждый — поток событий. */
-export function scriptedProvider(steps: LlmStreamEvent[][]) {
+/** Шаг сценарного провайдера: поток событий или ошибка провайдера. */
+export type ScriptedStep = LlmStreamEvent[] | { error: Error };
+
+/** Провайдер по сценарию: массив шагов, каждый — поток событий или ошибка. */
+export function scriptedProvider(steps: ScriptedStep[]) {
   let step = 0;
   const requests: LlmChatRequest[] = [];
   return {
     requests,
     async *streamChat(request: LlmChatRequest): AsyncIterable<LlmStreamEvent> {
       requests.push(request);
-      const events = steps[step] ?? [{ type: 'done', finishReason: 'stop' }];
+      const current = steps[step] ?? [{ type: 'done', finishReason: 'stop' }];
       step += 1;
-      for (const event of events) {
+      if (!Array.isArray(current)) throw current.error;
+      for (const event of current) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         yield event;
       }
@@ -114,7 +118,7 @@ export function mcpStub(resolveEnabled: () => Promise<unknown> = async () => [])
 
 /** Прогон на стенде: те же фейки, что в agent-runner.test.ts. */
 export function build(
-  steps: LlmStreamEvent[][],
+  steps: ScriptedStep[],
   options: { mcp?: { resolveEnabled: ReturnType<typeof vi.fn> } } = {},
 ) {
   const fake = fakeRepository();
@@ -153,8 +157,21 @@ export function build(
     })),
   };
   const compaction = {
-    historyPrefix: vi.fn(async () => [] as never[]),
-    scheduleAfterRun: vi.fn(),
+    buildHistory: vi.fn(async (_sessionId: string, excludeId?: string) => ({
+      prior: [] as never[],
+      rows: fake.messages.filter((row: MessageRow) => row.id !== excludeId),
+      checkpoint: null,
+    })),
+    compactAfterRun: vi.fn(async (input: { afterMessageId: string; contextTokens: number }) => ({
+      id: 'compaction-1',
+      seq: 1,
+      afterMessageId: input.afterMessageId,
+      digest: '### Вопросы и темы сотрудника\n- тест',
+      tokensBefore: input.contextTokens,
+      tokensAfter: 20,
+      createdAt: new Date().toISOString(),
+    })),
+    compactBeforeRun: vi.fn(async () => null),
   };
   const runner = new AgentRunnerService(
     fake.repo as unknown as AssistantRepository,

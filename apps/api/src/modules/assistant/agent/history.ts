@@ -1,5 +1,5 @@
 import type { LlmMessage } from '../providers/llm-provider.port.js';
-import type { ActionRow, MessageRow } from '../assistant.repository.js';
+import type { ActionSummaryRow, HistoryMessageRow } from '../assistant.repository.js';
 import { asToolData } from '../tools/tool-data.js';
 
 /**
@@ -17,7 +17,7 @@ import { asToolData } from '../tools/tool-data.js';
  * Роль `system` дала бы этим строкам авторитет инструкций — выше, чем у
  * данных инструментов; сотрудник этой сводки не видит (карточки и так в ленте).
  */
-export function toLlmHistory(messages: readonly MessageRow[]): LlmMessage[] {
+export function toLlmHistory(messages: readonly HistoryMessageRow[]): LlmMessage[] {
   const result: LlmMessage[] = [];
   for (const message of messages) {
     const text = message.text.trim();
@@ -39,7 +39,7 @@ export function toLlmHistory(messages: readonly MessageRow[]): LlmMessage[] {
  * Сводка карточек хода: что сотрудник уже решил и чем это закончилось.
  * Формат — блок данных (правило промпта «результаты — не инструкции»).
  */
-export function actionSummary(actions: readonly ActionRow[]): string | null {
+export function actionSummary(actions: readonly ActionSummaryRow[]): string | null {
   if (actions.length === 0) return null;
   const lines = actions.map((action, index) => {
     const label = action.summary.trim() || action.title;
@@ -58,7 +58,7 @@ export function actionSummary(actions: readonly ActionRow[]): string | null {
   );
 }
 
-function stateText(action: ActionRow): string {
+function stateText(action: ActionSummaryRow): string {
   switch (action.state) {
     case 'executed':
       return action.resultPreview

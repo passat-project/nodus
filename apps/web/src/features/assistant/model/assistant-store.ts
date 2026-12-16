@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import type { AssistantAction, AssistantNote, AssistantToolCall } from '@nodus/contracts';
+import type {
+  AssistantAction,
+  AssistantCompaction,
+  AssistantNote,
+  AssistantToolCall,
+} from '@nodus/contracts';
 
 import { safeLocalGet } from '../../../shared/lib/safe-storage.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
@@ -37,6 +42,11 @@ export interface AssistantLiveRun {
   /** Карточки действий прогона (Ф2): подтверждение/результат записи. */
   actions: AssistantAction[];
   status: 'running' | 'done' | 'error' | 'cancelled';
+  /** Идёт cache-safe сжатие после ответа (#1489): ввод заблокирован. */
+  compacting: boolean;
+  compactionAfterMessageId: string | null;
+  compaction: AssistantCompaction | null;
+  compactionError: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   /** Модель прогона (подпись под ответом). */
@@ -148,6 +158,10 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
         tools: [],
         actions: [],
         status: 'running',
+        compacting: false,
+        compactionAfterMessageId: null,
+        compaction: null,
+        compactionError: null,
         errorCode: null,
         errorMessage: null,
         model: null,
@@ -209,6 +223,7 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
             live: {
               ...state.live,
               status,
+              compacting: false,
               errorCode: error?.code ?? null,
               errorMessage: error?.message ?? null,
             },

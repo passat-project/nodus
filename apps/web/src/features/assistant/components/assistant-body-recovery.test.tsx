@@ -116,7 +116,7 @@ const SESSION: AssistantSession = {
   archived: false,
   createdAt: '2026-11-17T08:00:00.000Z',
   updatedAt: '2026-11-17T09:00:00.000Z',
-  lastMessageAt: '2026-11-17T09:00:00.000Z',
+  lastMessageAt: new Date().toISOString(),
   messageCount: 2,
 };
 
@@ -245,6 +245,76 @@ describe('AssistantBody: лента, повтор и подхват прогон
     // Буфер прогона тот же, но поток оборван закрытием — подписка нужна снова.
     expect(h.recover).toHaveBeenCalledTimes(2);
     expect(h.recover).toHaveBeenLastCalledWith('run-live', 's-1', last.id);
+  });
+
+  it('закрыли во время сжатия: буфер compacting с оборванным потоком подхватывается заново (#1489)', () => {
+    h.isStreamActive.mockReturnValue(false);
+    const last = message('assistant', { streaming: true, runId: 'run-live' });
+    setMessages([message('user', { text: 'вопрос' }), last]);
+    useAssistantStore.getState().startLive({
+      runId: 'run-live',
+      sessionId: 's-1',
+      userText: '',
+      userMessageId: null,
+    });
+    useAssistantStore.getState().patchLive({ compacting: true });
+    renderBody();
+    expect(h.recover).toHaveBeenCalledWith('run-live', 's-1', last.id);
+  });
+
+  it('устаревший live-буфер после завершения прогона в закрытой панели уступает серверу', () => {
+    h.isStreamActive.mockReturnValue(false);
+    setMessages([
+      message('user', { text: 'вопрос' }),
+      message('assistant', { text: 'ответ', runId: 'run-old' }),
+    ]);
+    useAssistantStore.getState().startLive({
+      runId: 'run-old',
+      sessionId: 's-1',
+      userText: '',
+      userMessageId: null,
+    });
+    useAssistantStore.getState().patchLive({ compacting: true, messageId: 'old-msg' });
+    renderBody();
+    expect(useAssistantStore.getState().live).toBeNull();
+    expect(h.recover).not.toHaveBeenCalled();
+  });
+
+  it('открытая панель после штатного финала: live done + устаревший streaming в кэше — recover не нужен', () => {
+    h.isStreamActive.mockReturnValue(false);
+    const last = message('assistant', { streaming: true, runId: 'run-live' });
+    setMessages([message('user', { text: 'вопрос' }), last]);
+    useAssistantStore.getState().startLive({
+      runId: 'run-live',
+      sessionId: 's-1',
+      userText: '',
+      userMessageId: null,
+    });
+    useAssistantStore.getState().patchLive({ status: 'done', text: 'Готовый ответ' });
+    renderBody();
+    expect(h.recover).not.toHaveBeenCalled();
+    expect(useAssistantStore.getState().live?.text).toBe('Готовый ответ');
+  });
+
+  it('отмена и ошибка сжатия не стираются после refetch истории', () => {
+    h.isStreamActive.mockReturnValue(false);
+    setMessages([
+      message('user', { text: 'вопрос' }),
+      message('assistant', { text: 'ответ', runId: 'run-live' }),
+    ]);
+    useAssistantStore.getState().startLive({
+      runId: 'run-live',
+      sessionId: 's-1',
+      userText: '',
+      userMessageId: null,
+    });
+    useAssistantStore.getState().patchLive({
+      status: 'cancelled',
+      compactionError: 'Не удалось сжать контекст',
+    });
+    renderBody();
+    expect(useAssistantStore.getState().live?.status).toBe('cancelled');
+    expect(useAssistantStore.getState().live?.compactionError).toBe('Не удалось сжать контекст');
   });
 
   it('последнее сообщение не стримится — подхвата нет', () => {

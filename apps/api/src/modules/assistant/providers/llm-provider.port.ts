@@ -37,6 +37,8 @@ export interface LlmChatRequest {
   model: string;
   messages: LlmMessage[];
   tools?: LlmToolDefinition[];
+  /** `none` — суммаризация через тот же кэшированный префикс без вызовов (#1489). */
+  toolChoice?: 'auto' | 'none';
   temperature?: number;
   /** Стабильный идентификатор сессии для sticky routing и KV-cache affinity (OpenRouter `session_id` / `x-session-id`, #1386). */
   sessionId?: string;

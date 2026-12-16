@@ -131,7 +131,11 @@ describe('AgentRunnerService: анти-цикл и мягкая посадка (
       } as unknown as ToolExecutorService,
       { propose: vi.fn() } as never,
       { promptLines: vi.fn(async () => []), port: vi.fn() } as never,
-      { historyPrefix: vi.fn(async () => []), scheduleAfterRun: vi.fn() } as never,
+      {
+        buildHistory: vi.fn(async () => ({ prior: [], rows: [], checkpoint: null })),
+        compactAfterRun: vi.fn(),
+        compactBeforeRun: vi.fn(),
+      } as never,
       bus2,
       { register: vi.fn(() => () => undefined), notify: vi.fn() } as never,
       logger as never,

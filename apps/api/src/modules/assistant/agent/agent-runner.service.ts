@@ -8,26 +8,30 @@ import { AssistantMemoryService } from '../assistant-memory.service.js';
 import { AssistantRepository } from '../assistant.repository.js';
 import { McpSettingsService } from '../mcp/mcp-settings.service.js';
 import { AiSettingsService } from '../providers/ai-settings.service.js';
-import { type LlmMessage, type LlmToolCall } from '../providers/llm-provider.port.js';
+import { type LlmMessage, type LlmToolDefinition } from '../providers/llm-provider.port.js';
 import { RunBusService } from '../run-bus.service.js';
 import { buildCatalog } from '../tools/catalog.js';
 import { externalMcpTools } from '../tools/definitions/mcp.tools.js';
-import { searchTools as lexicalSearchTools } from '../tools/search.js';
-import type {
-  AssistantToolDefinition,
-  ScreenContext,
-  ToolContext,
-} from '../tools/tool-definition.js';
+import type { ScreenContext } from '../tools/tool-definition.js';
 import { toLlmTools } from '../tools/tool-schema.js';
 import { ToolExecutorService } from '../tools/tool-executor.service.js';
 import { ToolSemanticSearchService } from '../tools/tool-semantic-search.service.js';
-import { toLlmHistory } from './history.js';
 import { AssistantCompactionService } from './compaction.service.js';
-import { clearOldToolResults, estimateMessagesTokens } from './context-budget.js';
+import { isContextOverflowError } from './compaction.js';
+import { compactAfterAnswer, compactBeforeStep } from './run-compaction.js';
+import { runLandingStep } from './run-landing.js';
+import {
+  clearOldToolResults,
+  compactionThresholdTokens,
+  emergencyClearThresholdTokens,
+  estimateMessagesTokens,
+  estimateTokens,
+  resolveContextWindow,
+} from './context-budget.js';
 import { addTokens } from './agent-runner.utils.js';
 import { RunCompletionNotifier } from './run-completion.js';
 import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
-import { continuationPrompt, fixedCoreTools, landingPrompt } from './run-routing.js';
+import { continuationPrompt, fixedCoreTools } from './run-routing.js';
 import { RunLoopGuard, type LandingReason } from './loop-guard.js';
 import { streamModelStep } from './model-step.js';
 import {
@@ -38,7 +42,7 @@ import {
   type ActiveRun,
 } from './run-failure.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
-import { executeToolCallsBatch, type ExecuteToolCallsBatchResult } from './tool-calls-runner.js';
+import { buildRunToolContext, executeToolCallsForRun } from './run-tool-context.js';
 
 export {
   CALL_TOOL_ID,
@@ -48,12 +52,12 @@ export {
   initialActiveToolIds,
 } from './run-routing.js';
 
-/** Лимит вызовов умного поиска (`mode: 'semantic'`) за один прогон (#1209, защита GPU). */
-const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
 /** Потолок одновременных прогонов ассистента на процесс API (#1431, защита памяти). */
 const MAX_ACTIVE_RUNS = 50;
 /** Запас времени до жёсткого таймаута прогона для «мягкой посадки» итогового ответа (#1562). */
 const SOFT_LANDING_RESERVE_MS = 25_000;
+/** Отдельный потолок cache-safe сжатия после/до ответа (#1489). */
+const COMPACTION_TIMEOUT_MS = 60_000;
 /** Запасной текст, если модель не сформировала ни ответа, ни содержательных шагов при посадке. */
 const LANDING_FALLBACK_TEXT =
   'Исследование остановлено по ограничению шагов или времени, но итоговый ответ не сформирован. Попробуйте уточнить или сузить вопрос.';
@@ -129,6 +133,14 @@ export class AgentRunnerService {
     return false;
   }
 
+  /** Идёт ли в сессии сжатие контекста (409 с отдельным текстом, #1489). */
+  isCompacting(sessionId: string): boolean {
+    for (const run of this.active.values()) {
+      if (run.sessionId === sessionId && run.phase === 'compacting') return true;
+    }
+    return false;
+  }
+
   /** Отмена сотрудником: откладываем причину, чтобы отличить от таймаута. */
   cancel(runId: string): boolean {
     const run = this.active.get(runId);
@@ -163,10 +175,18 @@ export class AgentRunnerService {
       );
     }
     this.active.set(params.runId, active);
-    const timer = setTimeout(() => {
-      active.reason = 'timeout';
-      active.controller.abort();
-    }, ASSISTANT_LIMITS.maxRunSeconds * 1_000);
+    let timer: NodeJS.Timeout | undefined;
+    const armTimer = (ms: number): void => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          active.reason = 'timeout';
+          active.controller.abort();
+        },
+        Math.max(1, ms),
+      );
+    };
+    armTimer(ASSISTANT_LIMITS.maxRunSeconds * 1_000);
 
     let messageId: string | null = null;
     let text = '';
@@ -218,20 +238,6 @@ export class AgentRunnerService {
         model: resolved.modelId,
       });
 
-      const history = await this.repo.recentMessages(
-        params.sessionId,
-        ASSISTANT_LIMITS.maxHistoryMessages,
-      );
-      // Сжатая память сессии (#943): сегменты старых ответов + несжатые
-      // ранние вопросы. Дальше идут последние сообщения — всегда дословно.
-      const historyPrefix = await this.compaction.historyPrefix(
-        params.sessionId,
-        history[0] ?? null,
-      );
-      const priorMessages = [
-        ...historyPrefix,
-        ...toLlmHistory(history.filter((row) => row.id !== message.id)),
-      ];
       const catalog = buildCatalog({ permissions: params.permissions, features: params.features });
       // Внешние MCP-инструменты (ADR-0047): ВСЕ включённые серверы равнозначны
       // (поиск, Blender, GitHub — что угодно). Список инструментов сервера
@@ -265,63 +271,60 @@ export class AgentRunnerService {
         externalCatalog: externalCatalog.digest,
         memories: memoryLines,
       });
-      const messages: LlmMessage[] = [{ role: 'system', content: prompt }, ...priorMessages];
-      if (params.continuation) {
-        // Продолжение — не новый вопрос сотрудника: служебное уведомление
-        // в хвосте истории не трогает закэшированный префикс `system prompt`.
-        messages.push({ role: 'user', content: continuationPrompt(params.continuation) });
+      const windowTokens = resolveContextWindow(resolved.model.contextWindow);
+      const thresholdTokens = compactionThresholdTokens(windowTokens);
+      const history = await this.compaction.buildHistory(params.sessionId, message.id);
+      const currentQuestion =
+        history.rows.findLast((row) => row.role === 'user' && row.runId === params.runId) ?? null;
+      const sourceRows = history.rows.filter((row) => row.id !== currentQuestion?.id);
+      const continuationTail: LlmMessage[] = params.continuation
+        ? [{ role: 'user', content: continuationPrompt(params.continuation) }]
+        : [];
+      const messages: LlmMessage[] = [
+        { role: 'system', content: prompt },
+        ...history.prior,
+        ...continuationTail,
+      ];
+      // Страховочный pre-run путь (#1489): после падения прошлого сжатия или
+      // смены модели на меньшее окно сжимаем до первого шага, сохраняя вопрос.
+      const preCompact = (): Promise<boolean> =>
+        compactBeforeStep({
+          runId: params.runId,
+          sessionId: params.sessionId,
+          excludeMessageId: message.id,
+          sourceRows,
+          currentQuestion,
+          prompt,
+          continuationTail,
+          messages,
+          resolved,
+          active,
+          bus: this.bus,
+          compaction: this.compaction,
+          logger: this.logger,
+          timeoutMs: COMPACTION_TIMEOUT_MS,
+          armTimer,
+          remainingMainMs: () =>
+            startedAt.getTime() + ASSISTANT_LIMITS.maxRunSeconds * 1_000 - Date.now(),
+        });
+      if (estimateMessagesTokens(messages) >= thresholdTokens) {
+        await preCompact();
       }
 
-      let semanticCallsUsed = 0;
-      const toolContext: ToolContext = {
+      const toolContext = buildRunToolContext({
+        runId: params.runId,
+        userId: params.userId,
         authorization: params.authorization,
         screen: params.screen,
         signal: active.controller.signal,
-        available: toolsAll,
+        toolsAll,
         nativeToolIds: fixedToolIds,
-        markDiscovered: (ids) => {
-          for (const id of ids) discoveredToolIds.add(id);
-        },
-        searchTools: async (query, limit, kind) => {
-          const pool = kind ? toolsAll.filter((tool) => tool.kind === kind) : toolsAll;
-          if (!this.semanticToolSearch) {
-            return lexicalSearchTools(pool, query, limit);
-          }
-          const startedAt = Date.now();
-          const outcome = await this.semanticToolSearch.search(
-            pool,
-            query,
-            limit,
-            active.controller.signal,
-          );
-          this.logger.info(
-            {
-              runId: params.runId,
-              mode: outcome.mode,
-              kind: kind ?? 'all',
-              results: outcome.tools.length,
-              durationMs: Date.now() - startedAt,
-            },
-            'Assistant tools.search completed',
-          );
-          return outcome.tools;
-        },
-        // Имена вместо id в карточке действия: сотруднику показывается
-        // «исполнитель Иванов», а не uuid из аргументов модели.
-        read: (path) =>
-          this.executor.readJson(params.authorization, path, active.controller.signal),
-        callApi: (request) =>
-          this.executor.callGet(params.authorization, request, active.controller.signal),
-        semanticSearchBudget: {
-          tryConsume: () => {
-            if (semanticCallsUsed >= MAX_SEMANTIC_SEARCH_PER_RUN) return false;
-            semanticCallsUsed += 1;
-            return true;
-          },
-          remaining: () => Math.max(0, MAX_SEMANTIC_SEARCH_PER_RUN - semanticCallsUsed),
-        },
-        memory: this.memory.port(params.userId, params.runId),
-      };
+        discoveredToolIds,
+        semanticToolSearch: this.semanticToolSearch,
+        executor: this.executor,
+        memory: this.memory,
+        logger: this.logger,
+      });
 
       let executedSteps = 0;
       const loopGuard = new RunLoopGuard();
@@ -329,6 +332,9 @@ export class AgentRunnerService {
         startedAt.getTime() +
         Math.max(10_000, ASSISTANT_LIMITS.maxRunSeconds * 1_000 - SOFT_LANDING_RESERVE_MS);
       let landingReason: LandingReason | null = null;
+      let overflowRetried = false;
+      let lastStepMessages: LlmMessage[] = messages;
+      let lastStepTools: readonly LlmToolDefinition[] = fixedTools;
 
       for (let step = 1; step <= ASSISTANT_LIMITS.maxSteps; step += 1) {
         if (active.controller.signal.aborted) throw abortReason(active);
@@ -338,31 +344,49 @@ export class AgentRunnerService {
         // в сообщении склеивались бы ответы всех шагов (дубль, находка живой
         // проверки 17.11.2026).
         text = '';
+        lastStepMessages = [...messages];
+        lastStepTools = fixedTools;
 
-        const stepOutcome = await streamModelStep({
-          runId: params.runId,
-          sessionId: params.sessionId,
-          resolved,
-          messages,
-          tools: fixedTools,
-          step,
-          active,
-          logger: this.logger,
-          onTextDelta: (delta) => {
-            text += delta;
-            this.bus.publishDelta(params.runId, 'message.delta', delta);
-          },
-          onReasoningDelta: (delta) => {
-            reasoning += delta;
-            this.bus.publishDelta(params.runId, 'reasoning.delta', delta);
-          },
-          onUsage: (usage) => {
-            inputTokens = addTokens(inputTokens, usage.inputTokens);
-            outputTokens = addTokens(outputTokens, usage.outputTokens);
-            cachedInputTokens = addTokens(cachedInputTokens, usage.cachedInputTokens ?? null);
-            if (usage.inputTokens !== null) lastInputTokens = usage.inputTokens;
-          },
-        });
+        let stepOutcome: Awaited<ReturnType<typeof streamModelStep>>;
+        try {
+          stepOutcome = await streamModelStep({
+            runId: params.runId,
+            sessionId: params.sessionId,
+            resolved,
+            messages,
+            tools: fixedTools,
+            step,
+            active,
+            logger: this.logger,
+            onTextDelta: (delta) => {
+              text += delta;
+              this.bus.publishDelta(params.runId, 'message.delta', delta);
+            },
+            onReasoningDelta: (delta) => {
+              reasoning += delta;
+              this.bus.publishDelta(params.runId, 'reasoning.delta', delta);
+            },
+            onUsage: (usage) => {
+              inputTokens = addTokens(inputTokens, usage.inputTokens);
+              outputTokens = addTokens(outputTokens, usage.outputTokens);
+              cachedInputTokens = addTokens(cachedInputTokens, usage.cachedInputTokens ?? null);
+              if (usage.inputTokens !== null) lastInputTokens = usage.inputTokens;
+            },
+          });
+        } catch (error) {
+          if (
+            step === 1 &&
+            !overflowRetried &&
+            !active.controller.signal.aborted &&
+            isContextOverflowError(error) &&
+            (await preCompact())
+          ) {
+            overflowRetried = true;
+            step -= 1;
+            continue;
+          }
+          throw error;
+        }
         const { stepText, calls } = stepOutcome;
 
         if (stepText.trim().length > bestText.trim().length) {
@@ -388,23 +412,32 @@ export class AgentRunnerService {
           content: stepText.trim() ? stepText : null,
           tool_calls: calls,
         });
-        const batchResult = await this.runToolCalls(
+        const batchResult = await executeToolCallsForRun({
           params,
-          message.id,
+          messageId: message.id,
           step,
           calls,
-          toolsAll,
+          catalog: toolsAll,
           fixedToolIds,
           discoveredToolIds,
-          toolContext,
+          context: toolContext,
           messages,
           loopGuard,
-        );
-        // Старые результаты инструментов — главный источник шума в прогоне:
-        // чистим, сохраняя последние и валидность пар tool_calls/tool (#943).
-        const cleared = clearOldToolResults(messages);
-        if (cleared > 0) {
-          this.logger.info({ runId: params.runId, cleared }, 'Old tool results cleared');
+          repo: this.repo,
+          bus: this.bus,
+          actions: this.actions,
+          executor: this.executor,
+        });
+        // Обычный шаг НЕ мутирует tool_result (KV-cache между шагами, #1489):
+        // аварийная пачечная очистка — только у края окна модели.
+        if (estimateMessagesTokens(messages) >= emergencyClearThresholdTokens(windowTokens)) {
+          const cleared = clearOldToolResults(messages);
+          if (cleared > 0) {
+            this.logger.info(
+              { runId: params.runId, cleared },
+              'Emergency old tool results cleared',
+            );
+          }
         }
 
         if (batchResult.shouldStopForLoop) {
@@ -424,25 +457,16 @@ export class AgentRunnerService {
       let landedWithSummary = false;
       if (landingReason !== null) {
         if (active.controller.signal.aborted) throw abortReason(active);
-        this.logger.info(
-          {
-            runId: params.runId,
-            sessionId: params.sessionId,
-            reason: landingReason,
-            executedSteps,
-          },
-          'Assistant run entering graceful landing',
-        );
-        messages.push({ role: 'user', content: landingPrompt(landingReason) });
         executedSteps += 1;
         text = '';
-        const landingOutcome = await streamModelStep({
+        lastStepTools = [];
+        const landing = await runLandingStep({
           runId: params.runId,
           sessionId: params.sessionId,
-          resolved,
+          reason: landingReason,
+          executedSteps,
           messages,
-          tools: [],
-          step: executedSteps,
+          resolved,
           active,
           logger: this.logger,
           onTextDelta: (delta) => {
@@ -460,7 +484,8 @@ export class AgentRunnerService {
             if (usage.inputTokens !== null) lastInputTokens = usage.inputTokens;
           },
         });
-        if (landingOutcome.stepText.trim().length > 0) {
+        lastStepMessages = landing.requestMessages;
+        if (landing.stepText.trim().length > 0) {
           landedWithSummary = true;
         } else if (!bestText.trim()) {
           text = LANDING_FALLBACK_TEXT;
@@ -473,7 +498,8 @@ export class AgentRunnerService {
       const finalText = lastStepWins ? text : bestText;
       const answerNotes = finalNotes(notes, lastStepWins ? executedSteps : bestStep);
       const finishedAt = new Date();
-      const contextTokens = lastInputTokens ?? estimateMessagesTokens(messages);
+      const contextTokens =
+        lastInputTokens ?? estimateMessagesTokens(lastStepMessages) + estimateTokens(finalText);
       const cacheHitPct =
         inputTokens && inputTokens > 0 && cachedInputTokens !== null
           ? Math.round((cachedInputTokens / inputTokens) * 1000) / 10
@@ -498,14 +524,6 @@ export class AgentRunnerService {
         errorCode: null,
         notes: answerNotes,
       });
-      await this.repo.updateRun(params.runId, {
-        status: 'completed',
-        finishedAt,
-        inputTokens,
-        outputTokens,
-        cachedInputTokens,
-        contextTokens,
-      });
       await this.bus.publish(params.runId, 'message.completed', {
         messageId: message.id,
         text: finalText,
@@ -513,14 +531,42 @@ export class AgentRunnerService {
         notes: answerNotes,
         workMs: finishedAt.getTime() - startedAt.getTime(),
       });
+      // Cache-safe сжатие (#1489) — после видимого ответа, внутри того же
+      // SSE-потока; workMs уже зафиксирован, ошибка/таймаут сжатия не валит прогон.
+      if (contextTokens >= thresholdTokens) {
+        await compactAfterAnswer({
+          runId: params.runId,
+          sessionId: params.sessionId,
+          afterMessageId: message.id,
+          finalText,
+          resolved,
+          tools: lastStepTools,
+          prefixMessages: lastStepMessages,
+          contextRows: history.rows,
+          contextTokens,
+          active,
+          bus: this.bus,
+          compaction: this.compaction,
+          logger: this.logger,
+          timeoutMs: COMPACTION_TIMEOUT_MS,
+          armTimer,
+        });
+      }
+      const finishedAtRun = new Date();
+      await this.repo.updateRun(params.runId, {
+        status: 'completed',
+        finishedAt: finishedAtRun,
+        inputTokens,
+        outputTokens,
+        cachedInputTokens,
+        contextTokens,
+      });
       await this.bus.publish(params.runId, 'run.completed', {
         inputTokens,
         outputTokens,
         cachedInputTokens,
         contextTokens,
       });
-      // Сжатие — после ответа: сотрудник не ждёт модель-суммаризатор.
-      this.compaction.scheduleAfterRun(params.sessionId, contextTokens);
     } catch (error) {
       await failRun({
         repo: this.repo,
@@ -543,40 +589,5 @@ export class AgentRunnerService {
       // Сессия свободна: отложенное продолжение пачки (#916) может стартовать.
       this.completion.notify(params.sessionId);
     }
-  }
-
-  /** Делегирует исполнение пачки вызовов инструментов модуля `executeToolCallsBatch`. */
-  private async runToolCalls(
-    params: RunParams,
-    messageId: string,
-    step: number,
-    calls: readonly LlmToolCall[],
-    catalog: readonly AssistantToolDefinition[],
-    fixedToolIds: ReadonlySet<string>,
-    discoveredToolIds: ReadonlySet<string>,
-    context: ToolContext,
-    messages: LlmMessage[],
-    loopGuard: RunLoopGuard,
-  ): Promise<ExecuteToolCallsBatchResult> {
-    return executeToolCallsBatch({
-      runId: params.runId,
-      sessionId: params.sessionId,
-      userId: params.userId,
-      authorization: params.authorization,
-      autoExecute: params.autoExecute,
-      messageId,
-      step,
-      calls,
-      catalog,
-      fixedToolIds,
-      discoveredToolIds,
-      context,
-      messages,
-      repo: this.repo,
-      bus: this.bus,
-      actions: this.actions,
-      executor: this.executor,
-      loopGuard,
-    });
   }
 }

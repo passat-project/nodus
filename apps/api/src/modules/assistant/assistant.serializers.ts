@@ -3,6 +3,7 @@ import type {
   AssistantActionField,
   AssistantActionState,
   AssistantMemory,
+  AssistantCompaction,
   AssistantMessage,
   AssistantRun,
   AssistantSession,
@@ -11,6 +12,7 @@ import type {
 
 import type {
   ActionRow,
+  ContextCheckpointRow,
   MemoryRow,
   MessageRow,
   RunRow,
@@ -49,6 +51,18 @@ export function toToolCallDto(row: ToolCallRow): AssistantToolCall {
     errorCode: row.errorCode,
     href: row.href,
     hrefLabel: row.hrefLabel,
+  };
+}
+
+export function toCompactionDto(row: ContextCheckpointRow): AssistantCompaction {
+  return {
+    id: row.id,
+    seq: row.seq,
+    afterMessageId: row.afterMessageId,
+    digest: row.digest,
+    tokensBefore: row.tokensBefore,
+    tokensAfter: row.tokensAfter,
+    createdAt: row.createdAt.toISOString(),
   };
 }
 

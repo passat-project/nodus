@@ -205,7 +205,7 @@ describe('AssistantRepository: сообщения (#893)', () => {
     expect(prisma.assistantMessage.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { sessionId: SESSION_ID },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 200,
       }),
     );
@@ -220,7 +220,9 @@ describe('AssistantRepository: сообщения (#893)', () => {
 
   it('ход работы: вызовы читаются по шагу и порядку, мусор в репликах отбрасывается (#1422)', async () => {
     const { repo, prisma } = makeRepo();
+    // Выборка последних 200 идёт desc и переворачивается в хронологический порядок.
     prisma.assistantMessage.findMany.mockResolvedValueOnce([
+      messageRow({ notes: { не: 'массив' } }),
       messageRow({
         notes: [
           { step: 2, text: 'Теперь письма.' },
@@ -230,7 +232,6 @@ describe('AssistantRepository: сообщения (#893)', () => {
           null,
         ],
       }),
-      messageRow({ notes: { не: 'массив' } }),
     ]);
     const messages = await repo.listMessages(SESSION_ID, 200);
     expect(prisma.assistantMessage.findMany).toHaveBeenCalledWith(
@@ -242,31 +243,6 @@ describe('AssistantRepository: сообщения (#893)', () => {
     );
     expect(messages[0]?.notes).toEqual([{ step: 2, text: 'Теперь письма.' }]);
     expect(messages[1]?.notes).toEqual([]);
-  });
-
-  it('recentMessages переворачивает выборку в хронологический порядок', async () => {
-    const { repo, prisma } = makeRepo();
-    prisma.assistantMessage.findMany.mockResolvedValueOnce([
-      messageRow({ id: 'newer', text: 'второй' }),
-      messageRow({ id: 'older', text: 'первый' }),
-    ]);
-    const messages = await repo.recentMessages(SESSION_ID, 20);
-    expect(prisma.assistantMessage.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ orderBy: { createdAt: 'desc' }, take: 20 }),
-    );
-    expect(messages.map((message) => message.id)).toEqual(['older', 'newer']);
-  });
-
-  it('messagesBefore: строго раньше границы и по возрастанию (#943)', async () => {
-    const { repo, prisma } = makeRepo();
-    const boundary = new Date('2026-11-17T10:00:00.000Z');
-    await repo.messagesBefore(SESSION_ID, { createdAt: boundary });
-    expect(prisma.assistantMessage.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { sessionId: SESSION_ID, createdAt: { lt: boundary } },
-        orderBy: { createdAt: 'asc' },
-      }),
-    );
   });
 
   it('createMessage: пустой текст — строка, а не undefined; статус прогона null', async () => {

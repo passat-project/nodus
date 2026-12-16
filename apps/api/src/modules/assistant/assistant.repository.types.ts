@@ -127,13 +127,31 @@ export interface RunRow {
   createdAt: Date;
 }
 
-/** Сегмент сжатия истории (#943): старые ответы заменены сводкой. */
-export interface ContextSegmentRow {
+/** Минимальная проекция карточки действия для сводки контекста/промпта. */
+export type ActionSummaryRow = Pick<
+  ActionRow,
+  'summary' | 'title' | 'state' | 'resultPreview' | 'errorCode'
+>;
+
+/** Узкая строка истории для промпта и сжатия (#1489): без тяжёлых JSON. */
+export interface HistoryMessageRow {
   id: string;
   sessionId: string;
-  fromMessageId: string;
-  toMessageId: string;
+  runId: string | null;
+  role: string;
+  text: string;
+  errorCode: string | null;
+  createdAt: Date;
+  actions: ActionSummaryRow[];
+}
+
+/** Чекпоинт сжатия контекста (#1489): эпоха после `afterMessageId`. */
+export interface ContextCheckpointRow {
+  id: string;
+  sessionId: string;
   seq: number;
+  afterMessageId: string;
+  tailFromMessageId: string | null;
   digest: string;
   tokensBefore: number;
   tokensAfter: number;

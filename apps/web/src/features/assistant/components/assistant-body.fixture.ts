@@ -7,6 +7,6 @@ export const SESSION: AssistantSession = {
   archived: false,
   createdAt: '2026-11-17T08:00:00.000Z',
   updatedAt: '2026-11-17T09:00:00.000Z',
-  lastMessageAt: '2026-11-17T09:00:00.000Z',
+  lastMessageAt: new Date().toISOString(),
   messageCount: 2,
 };

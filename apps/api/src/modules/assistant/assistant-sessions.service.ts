@@ -5,6 +5,7 @@ import type { AuthUser } from '@nodus/contracts';
 import {
   ASSISTANT_LIMITS,
   ErrorCode,
+  ui,
   type AssistantContext,
   type AssistantMessageList,
   type AssistantSession,
@@ -19,8 +20,9 @@ import { FeatureFlagService } from '../../core/feature-flags/feature-flag.servic
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { AgentRunnerService } from './agent/agent-runner.service.js';
 import { AssistantContinuationService } from './agent/continuation.service.js';
+import { AssistantContextRepository } from './assistant-context.repository.js';
 import { AssistantRepository } from './assistant.repository.js';
-import { toMessageDto, toSessionDto } from './assistant.serializers.js';
+import { toCompactionDto, toMessageDto, toSessionDto } from './assistant.serializers.js';
 import type { ScreenContext } from './tools/tool-definition.js';
 
 /** Раздел портала в контексте: id из nav-registry (латиница, короткий). */
@@ -37,6 +39,7 @@ const MODULE_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 export class AssistantSessionsService {
   constructor(
     private readonly repo: AssistantRepository,
+    private readonly contextRepo: AssistantContextRepository,
     private readonly runner: AgentRunnerService,
     private readonly continuation: AssistantContinuationService,
     private readonly featureFlags: FeatureFlagService,
@@ -71,8 +74,15 @@ export class AssistantSessionsService {
   async messages(user: AuthUser, id: string): Promise<AssistantMessageList> {
     const session = await this.repo.findSession(user.id, id);
     if (!session) throw DomainException.notFound('Диалог не найден');
-    const rows = await this.repo.listMessages(id, 200);
-    return { items: rows.map(toMessageDto), nextCursor: null };
+    const [rows, checkpoints] = await Promise.all([
+      this.repo.listMessages(id, 200),
+      this.contextRepo.listContextCheckpoints(id),
+    ]);
+    return {
+      items: rows.map(toMessageDto),
+      nextCursor: null,
+      compactions: checkpoints.map(toCompactionDto),
+    };
   }
 
   /**
@@ -108,7 +118,12 @@ export class AssistantSessionsService {
     // Текст возвращается в композер (ошибка мутации), «Продолжить сейчас»
     // остаётся путём повтора.
     if (this.runner.isSessionActive(id) || this.continuation.hasPendingResume(id)) {
-      throw new DomainException(ErrorCode.CONFLICT, 'Ответ ещё печатается — дождитесь завершения');
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        this.runner.isCompacting?.(id)
+          ? ui.assistant.compactingConflict
+          : 'Ответ ещё печатается — дождитесь завершения',
+      );
     }
 
     const text = body.text.trim();

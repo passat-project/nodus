@@ -13,8 +13,10 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import {
   type ActionBatchRow,
   type ActionRow,
-  type ContextSegmentRow,
+  type ActionSummaryRow,
+  type ContextCheckpointRow,
   type EventRow,
+  type HistoryMessageRow,
   type MemoryRow,
   type MessageNoteRow,
   type MessageRow,
@@ -28,8 +30,10 @@ import { mapMemory, mapMessage, mapRun } from './assistant.repository.mappers.js
 export type {
   ActionBatchRow,
   ActionRow,
-  ContextSegmentRow,
+  ActionSummaryRow,
+  ContextCheckpointRow,
   EventRow,
+  HistoryMessageRow,
   MemoryRow,
   MessageNoteRow,
   MessageRow,
@@ -142,35 +146,71 @@ export class AssistantRepository extends AssistantActionsRepository {
 
   // ----- Сообщения -----
 
+  /** Последние `limit` сообщений в хронологическом порядке для ленты. */
   async listMessages(sessionId: string, limit: number): Promise<MessageRow[]> {
     const rows = await this.prisma.assistantMessage.findMany({
       where: { sessionId },
-      orderBy: { createdAt: 'asc' },
-      take: limit,
-      include: MESSAGE_INCLUDE,
-    });
-    return rows.map(mapMessage);
-  }
-
-  /** Последние `limit` сообщений в хронологическом порядке — для промпта. */
-  async recentMessages(sessionId: string, limit: number): Promise<MessageRow[]> {
-    const rows = await this.prisma.assistantMessage.findMany({
-      where: { sessionId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit,
       include: MESSAGE_INCLUDE,
     });
     return rows.map(mapMessage).reverse();
   }
 
-  /** Сообщения строго раньше указанного — источник для сжатия старых ходов. */
-  async messagesBefore(sessionId: string, before: { createdAt: Date }): Promise<MessageRow[]> {
-    const rows = await this.prisma.assistantMessage.findMany({
-      where: { sessionId, createdAt: { lt: before.createdAt } },
-      orderBy: { createdAt: 'asc' },
-      include: MESSAGE_INCLUDE,
+  /**
+   * Узкий срез истории для промпта/сжатия (#1489): страницы по 200 строк без
+   * тяжёлых `toolCalls`/`notes`/`reasoning`, только id/role/text/errorCode/
+   * createdAt и summary-поля карточек действий. Диапазон от чекпоинта передаёт
+   * сервис сжатия, чтобы не читать всю сессию целиком.
+   */
+  async listHistoryMessages(
+    sessionId: string,
+    options: { excludeId?: string; createdAt?: { gte?: Date; gt?: Date } } = {},
+  ): Promise<HistoryMessageRow[]> {
+    const pageSize = 200;
+    const rows: HistoryMessageRow[] = [];
+    for (let skip = 0; ; skip += pageSize) {
+      const page = await this.prisma.assistantMessage.findMany({
+        where: {
+          sessionId,
+          ...(options.excludeId ? { id: { not: options.excludeId } } : {}),
+          ...(options.createdAt ? { createdAt: options.createdAt } : {}),
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip,
+        take: pageSize,
+        select: {
+          id: true,
+          sessionId: true,
+          runId: true,
+          role: true,
+          text: true,
+          errorCode: true,
+          createdAt: true,
+          actions: {
+            orderBy: { createdAt: 'asc' },
+            select: {
+              summary: true,
+              title: true,
+              state: true,
+              resultPreview: true,
+              errorCode: true,
+            },
+          },
+        },
+      });
+      rows.push(...page);
+      if (page.length < pageSize) break;
+    }
+    return rows;
+  }
+
+  async findMessageTime(sessionId: string, id: string): Promise<Date | null> {
+    const row = await this.prisma.assistantMessage.findFirst({
+      where: { id, sessionId },
+      select: { createdAt: true },
     });
-    return rows.map(mapMessage);
+    return row?.createdAt ?? null;
   }
 
   async createMessage(input: {

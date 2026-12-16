@@ -96,6 +96,7 @@ describe('assistantSessionSchema / списки (#889)', () => {
     expect(assistantMessageListSchema.parse({ items: [], nextCursor: null })).toEqual({
       items: [],
       nextCursor: null,
+      compactions: [],
     });
     expect(
       assistantMessageListSchema.parse({ items: [message], nextCursor: 'cursor' }).items,

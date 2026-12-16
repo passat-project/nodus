@@ -22,7 +22,7 @@ model AssistantSession {
   messages        AssistantMessage[]
   runs            AssistantRun[]
   actionBatches   AssistantActionBatch[]
-  contextSegments AssistantContextSegment[]
+  contextCheckpoints AssistantContextCheckpoint[]
 
   /// Список «мои сессии» (архив отдельно) и выбор последней при открытии.
   @@index([userId, archivedAt, lastMessageAt])
@@ -58,33 +58,31 @@ model AssistantMessage {
   @@map("assistant_messages")
 }
 
-/// Сегмент сжатия истории (#943): старые ОТВЕТЫ ассистента заменяются
-/// сводкой, вопросы сотрудника остаются дословно. Оригиналы сообщений не
-/// удаляются — сегмент лишь говорит, что диапазон `from..to` уже сжат.
-/// `seq` — порядок сегментов в сессии; `@@unique([session_id, seq])` держит
-/// идемпотентность при повторной генерации.
-model AssistantContextSegment {
-  id            String   @id @default(uuid()) @db.Uuid
-  sessionId     String   @map("session_id") @db.Uuid
-  /// Первое и последнее сообщение диапазона (включительно).
-  fromMessageId String   @map("from_message_id") @db.Uuid
-  toMessageId   String   @map("to_message_id") @db.Uuid
-  /// Порядковый номер сегмента в сессии (1..n).
-  seq           Int
-  /// Готовый текст для промпта: вопросы дословно + сжатые ответы + факты.
-  digest        String
-  /// Оценка токенов исходного диапазона и сводки — для отчёта/индикатора.
-  tokensBefore  Int      @map("tokens_before")
-  tokensAfter   Int      @map("tokens_after")
-  /// Модель, сделавшая сводку (аудит; null — fallback-усечение).
-  modelId       String?  @map("model_id")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+/// Чекпоинт сжатия контекста (#1489): эпоха после `afterMessageId`, в
+/// которой модель получает `digest` + дословный хвост от `tailFromMessageId`.
+/// Оригиналы сообщений не удаляются — по `afterMessageId` лента ставит чип.
+model AssistantContextCheckpoint {
+  id                String   @id @default(uuid()) @db.Uuid
+  sessionId         String   @map("session_id") @db.Uuid
+  /// Порядковый номер сжатия в сессии (1..n).
+  seq               Int
+  /// Последнее сообщение перед сжатием (после него чип в ленте).
+  afterMessageId    String   @map("after_message_id") @db.Uuid
+  /// Первое сообщение сохранённого дословного хвоста; null — только digest.
+  tailFromMessageId String?  @map("tail_from_message_id") @db.Uuid
+  /// Структурированное саммари для контекста модели и раскрытия чипа.
+  digest            String
+  tokensBefore      Int      @map("tokens_before")
+  tokensAfter       Int      @map("tokens_after")
+  /// Модель, сделавшая сводку (null — аварийный детерминированный fallback).
+  modelId           String?  @map("model_id")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   session AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@unique([sessionId, seq])
   @@index([sessionId, createdAt])
-  @@map("assistant_context_segments")
+  @@map("assistant_context_checkpoints")
 }
 
 /// Пачка карточек одного хода агента (#916): продолжение прогона после
