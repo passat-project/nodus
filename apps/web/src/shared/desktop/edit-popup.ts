@@ -4,39 +4,55 @@ import { ui } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { isEntityId } from '../lib/entity-id.js';
+import { getOwnReadWatermark } from '../socket/read-sync.js';
 import { desktopFlashTaskbar, desktopShowPopup } from './desktop-bridge.js';
 import { resolveAvatarUrl } from './desktop-notify.js';
 import { popupHeading } from './popup-heading.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
+/** Проверяет по `ownReadWatermark`, не прочитано ли событие правки на этом/другом
+ *  устройстве по серверному времени (`readAtMs >= editedAtMs`, #1624). */
+function isEditAlreadyRead(conversationId: string, snapshot: NotificationSnapshot): boolean {
+  const watermark = getOwnReadWatermark(conversationId);
+  if (!watermark) return false;
+  if (snapshot.messageSeq !== undefined && watermark.upToSeq < snapshot.messageSeq) {
+    return false;
+  }
+  const updatedMs = snapshot.sourceUpdatedAt ? Date.parse(snapshot.sourceUpdatedAt) : Number.NaN;
+  return !Number.isNaN(updatedMs) && watermark.readAtMs >= updatedMs;
+}
+
 /**
- * Попап о правке сообщения (#1079) — по виду как попап сообщения: аватар и
- * имя автора правки, текст «Изменено: …» (прежний вид «Сообщение
- * отредактировано» + имя в тексте выглядел системным: кто и что поменял, не
- * считывалось). В снимке журнала аватара нет — автор берётся из самого
- * сообщения (lookup беседы, только участнику; правит сообщение только его
- * автор). Lookup не ответил — попап всё равно приходит: имя из снимка,
- * инициалы вместо аватара. Правила тишины решает вызывающий
- * (`journal-popup.ts`).
+ * Попап о правке сообщения (`chat.message_edited`) и новом `@упоминании` из
+ * правки (`chat.mention` с `sourceUpdatedAt`, #1079, #1624):
+ * - префикс `edit:` сохраняется для обоих видов (совместим с `popup-reply.ts`);
+ * - проверяет `ownReadWatermark` до и после `await editAuthor`;
+ * - для `chat.mention` ставит `priority: 'high'` и превью без «Изменено:»,
+ *   для `chat.message_edited` — `priority: 'medium'` и «Изменено: …».
  */
 export async function showEditPopup(
   queryClient: QueryClient,
   snapshot: NotificationSnapshot,
   conversationId: string,
 ): Promise<void> {
+  if (isEditAlreadyRead(conversationId, snapshot)) return;
+
+  const author = await editAuthor(conversationId, snapshot.messageId);
+  // Повторная проверка после await (#1624): за время HTTP-запроса могли прочитать.
+  if (isEditAlreadyRead(conversationId, snapshot)) return;
+
   // Неймспейс edit: — иначе id=messageId совпал бы с живым попапом того же
-  // сообщения и дедуп стека swallowed бы правку, пока оригинал висит (#880,
-  // замечание валидатора): «отошёл, собеседник правит» — правка обязана прийти.
+  // сообщения и дедуп стека проглотил бы правку (#880); также поддерживается
+  // в fallback-разборе `popup-reply.ts`.
   const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
-  // Цель быстрого ответа (#1077): ответ на правку в обсуждении — в обсуждение.
+  // Регистрируем цель быстрого ответа после всех отсевов (#1077, #1624).
   rememberPopupTarget(id, {
     conversationId,
     threadRootId: snapshot.threadRootId,
     messageId: snapshot.messageId,
     seq: snapshot.messageSeq ?? null,
   });
-  const author = await editAuthor(conversationId, snapshot.messageId);
-  // Откуда правка (#1080): в группе/канале/задаче — название беседы в
+  // Откуда событие (#1080): в группе/канале/задаче — название беседы в
   // заголовке, автор — перед текстом.
   const heading = popupHeading(queryClient, {
     conversationId,
@@ -44,17 +60,26 @@ export async function showEditPopup(
     authorName: author?.displayName ?? snapshot.actorName,
   });
   const text = (snapshot.preview ?? '').slice(0, 200);
+  const isMention = snapshot.kind === 'chat.mention';
+  const preview = isMention
+    ? heading.byline
+      ? ui.desktop.popupByline(heading.byline, text)
+      : text
+    : heading.byline
+      ? ui.desktop.popupEditedBy(heading.byline, text)
+      : ui.desktop.popupEdited(text);
   void desktopShowPopup({
     id,
     conversationId,
     threadRootId: snapshot.threadRootId ?? undefined,
     messageSeq: snapshot.messageSeq,
-    title: heading.title || ui.notifications.kindTitles['chat.message_edited'],
+    title:
+      heading.title ||
+      ui.notifications.kindTitles[isMention ? 'chat.mention' : 'chat.message_edited'],
     avatarUrl: resolveAvatarUrl(author?.avatarUrl),
-    preview: heading.byline
-      ? ui.desktop.popupEditedBy(heading.byline, text)
-      : ui.desktop.popupEdited(text),
+    preview,
     urgent: false,
+    priority: isMention ? 'high' : 'medium',
     canReply: true,
   });
   void desktopFlashTaskbar(false);

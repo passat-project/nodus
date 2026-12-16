@@ -12,11 +12,13 @@ const h = vi.hoisted(() => ({
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
 vi.mock('./desktop-bridge.js', () => ({
   desktopShowPopup: (payload: unknown) => h.show(payload),
+  desktopDismissPopups: vi.fn(),
   desktopFlashTaskbar: vi.fn(),
   isDesktopShell: () => true,
 }));
 
 import { chatKeys } from '../chat/chat-keys.js';
+import { resetOwnReadWatermarkForTests, syncOwnRead } from '../socket/read-sync.js';
 import { showEditPopup } from './edit-popup.js';
 import { resetPopupTargets, takePopupTarget } from './popup-targets.js';
 
@@ -122,5 +124,19 @@ describe('попап о правке (#1079)', () => {
       seq: null,
     });
     expect(payload().threadRootId).toBe(ROOT);
+    expect(payload().priority).toBe('medium');
+  });
+
+  it('ownReadWatermark гасит попап правки, если сообщение прочитано после правки (#1624)', async () => {
+    resetOwnReadWatermarkForTests();
+    const editedAt = '2026-12-16T12:00:00.000Z';
+    syncOwnRead(CONV, 10, Date.parse('2026-12-16T12:01:00.000Z'));
+
+    await showEditPopup(qc, snap({ messageSeq: 5, sourceUpdatedAt: editedAt }), CONV);
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(h.show).not.toHaveBeenCalled();
+    expect(takePopupTarget(`edit:${MSG}`)).toBeUndefined();
+    resetOwnReadWatermarkForTests();
   });
 });

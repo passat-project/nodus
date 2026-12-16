@@ -7,7 +7,7 @@ import { createAccessTokenVerifier, type AccessTokenVerifier } from './auth.ts';
 import { ChatEventsConsumer } from './fanout.ts';
 import { buildHealthPayload } from './health-payload.ts';
 import type { MembershipStore, UserStatusReader } from './membership.ts';
-import { PresenceTracker } from './presence.ts';
+import { PresenceTracker, type PresenceOnlineStore } from './presence.ts';
 import type { TokenRevokedChecker } from './revoked.ts';
 import { registerRoomHandlers, userRoom } from './rooms.ts';
 import { TypingThrottler } from './typing.ts';
@@ -22,6 +22,8 @@ export interface GatewayDeps {
    *  отдельный НЕблокирующий Redis-клиент из main.ts. `null` — выключить
    *  (health-тесты и изолированные сборки). */
   isTokenRevoked: TokenRevokedChecker | null;
+  /** Опциональное зеркало `online`-статуса в Redis для отсрочки Web Push (#1624). */
+  presenceOnlineStore?: PresenceOnlineStore;
 }
 
 export interface GatewayServer {
@@ -59,7 +61,9 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
   const verify: AccessTokenVerifier = createAccessTokenVerifier(deps.jwtSecret);
   const isTokenRevoked = deps.isTokenRevoked;
   const typing = new TypingThrottler(io, deps.store);
-  const presence = new PresenceTracker(deps.store, io);
+  const presence = new PresenceTracker(deps.store, io, {
+    onlineStore: deps.presenceOnlineStore,
+  });
 
   io.use((socket, next) => {
     // Middleware socket.io ждёт void: промис проверки разворачиваем сами.

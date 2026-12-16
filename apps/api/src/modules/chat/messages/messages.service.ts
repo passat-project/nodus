@@ -264,7 +264,7 @@ export class MessagesService {
       if (target === 0n) {
         const unread = await this.conversations.unreadBucketsFor(conversationId, userId, tx);
         const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
-        return { upToSeq: 0, lastSeq: Number(lastSeq), unreadCount, unread };
+        return { upToSeq: 0, lastSeq: Number(lastSeq), unreadCount, unread, readAt: null };
       }
       const { advanced, lastReadAt } = await this.readState.advanceReadCursor(
         conversationId,
@@ -295,8 +295,9 @@ export class MessagesService {
       // гасит бейдж точно, без ожидания опроса.
       const unread = await this.conversations.unreadBucketsFor(conversationId, userId, tx);
       const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
+      let effectiveReadAt: Date | null = null;
       if (advanced || threadAdvanced) {
-        const effectiveReadAt =
+        effectiveReadAt =
           threadRootId !== undefined
             ? (threadLastReadAt ?? lastReadAt ?? new Date())
             : (lastReadAt ?? new Date());
@@ -319,7 +320,13 @@ export class MessagesService {
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
-      return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount, unread };
+      return {
+        upToSeq: Number(target),
+        lastSeq: Number(lastSeq),
+        unreadCount,
+        unread,
+        readAt: effectiveReadAt?.toISOString() ?? null,
+      };
     });
   }
 

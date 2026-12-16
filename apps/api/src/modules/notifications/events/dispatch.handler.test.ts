@@ -123,11 +123,21 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     repo.findById.mockResolvedValueOnce({
       id: '99999999-9999-9999-9999-999999999999',
       priority: 'high',
+      kind: 'chat.direct_message',
+      conversation_id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
       read_at: null,
       repeats_stopped_at: null,
     });
-    await withPush.handle(makeEvent({ priority: 'high' }, 0));
-    expect(webPushQueue.enqueue).toHaveBeenCalledWith('99999999-9999-9999-9999-999999999999', 0);
+    await withPush.handle(makeEvent({ priority: 'high', kind: 'chat.direct_message' }, 0));
+    expect(webPushQueue.enqueue).toHaveBeenCalledWith(
+      {
+        notificationId: '99999999-9999-9999-9999-999999999999',
+        userId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        priority: 'high',
+        isChat: true,
+      },
+      0,
+    );
 
     webPushQueue.enqueue.mockClear();
     repo.findById.mockResolvedValueOnce({
@@ -137,6 +147,18 @@ describe('DispatchHandler: повторы важного (#177)', () => {
       repeats_stopped_at: null,
     });
     await withPush.handle(makeEvent({ priority: 'low' }, 0));
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
+
+    // Осознанная правка (`chat.message_edited`, priority=medium) на телефон НЕ уходит (#1624).
+    webPushQueue.enqueue.mockClear();
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'medium',
+      kind: 'chat.message_edited',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPush.handle(makeEvent({ priority: 'medium', kind: 'chat.message_edited' }, 0));
     expect(webPushQueue.enqueue).not.toHaveBeenCalled();
   });
 
@@ -180,7 +202,15 @@ describe('DispatchHandler: повторы важного (#177)', () => {
       repeats_stopped_at: null,
     });
     await withPrefilter.handle(makeEvent({ priority: 'high' }, 0));
-    expect(webPushQueue.enqueue).toHaveBeenCalledWith('99999999-9999-9999-9999-999999999999', 0);
+    expect(webPushQueue.enqueue).toHaveBeenCalledWith(
+      {
+        notificationId: '99999999-9999-9999-9999-999999999999',
+        userId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        priority: 'high',
+        isChat: false,
+      },
+      0,
+    );
 
     // Web Push выключен → даже не ходим в pushRepo
     webPushQueue.enqueue.mockClear();

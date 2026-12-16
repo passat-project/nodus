@@ -1,29 +1,25 @@
-import {
-  escapePlainTextToMarkdown,
-  type ChatMessage,
-  type MessageAttachment,
-  type MessageTextFormat,
-  type ReplyPreview,
-} from '@nodus/contracts';
+import { escapePlainTextToMarkdown, type ChatMessage, type ReplyPreview } from '@nodus/contracts';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { chatDraftsPersistOptions } from './chat-drafts-persist.js';
+import { EMPTY_DRAFT, type ChatDraft, type PendingAttachment } from './chat-drafts-types.js';
 import {
   applyEditToMentions,
   fromWireText,
   insertMentionDraft,
   removeMentionDraft,
   replaceMentionLabelDraft,
-  type DraftMention,
 } from './composer-mention-registry.js';
 import {
   pendingRowFromAttachment,
   restoreFailedIntoDraft,
   type FailedSendRestore,
 } from './draft-restore.js';
-import { replyDraftFrom, replyDraftFromPreview, type ReplyDraft } from './reply-snapshot.js';
+import { replyDraftFrom, replyDraftFromPreview } from './reply-snapshot.js';
 
+export type { ChatDraft, EditDraft, PendingAttachment } from './chat-drafts-types.js';
+export { EMPTY_DRAFT } from './chat-drafts-types.js';
 export type { ReplyDraft } from './reply-snapshot.js';
 
 /**
@@ -36,64 +32,6 @@ export type { ReplyDraft } from './reply-snapshot.js';
  * файлы черновика после перезагрузки). Пустой черновик удаляется из стора —
  * индикатор в списке бесед гаснет.
  */
-
-export interface PendingAttachment {
-  localId: string;
-  fileName: string;
-  mime: string;
-  size: number;
-  /** 0..1 — для кольца/бара прогресса. */
-  progress: number;
-  /** `processing` — тело уже принято сервером, но ответа ещё нет: сервер
-   *  стримит файл в хранилище и пишет строки БД (#717). Отдельное состояние,
-   *  чтобы окно объясняло паузу, а не выглядело залипшим на 100%. */
-  status: 'uploading' | 'processing' | 'ready' | 'error';
-  /** Заполняется по завершении загрузки (attachmentIds отправки). */
-  attachment: MessageAttachment | null;
-  /** Превью трей (локальный objectURL изображения). */
-  objectUrl: string | null;
-}
-
-export interface EditDraft {
-  messageId: string;
-  originalText: string;
-  /** Формат исходного сообщения для чистого превью баннера правки (#720). */
-  originalTextFormat?: MessageTextFormat;
-  /** Вложения правимого сообщения на момент входа в правку (#188): отличить
-   *  строки сообщения (крестик — локальный detach) от новых загрузок
-   *  (крестик — отмена на сервере). */
-  originalIds: string[];
-}
-
-export interface ChatDraft {
-  /** ВИДИМЫЙ текст поля (#228): просто ИМЯ сотрудника в месте чипа —
-   *  каретка/клики нативны; wire-токены пересобираются на отправке. */
-  text: string;
-  /** Привязки чипов-упоминаний к диапазонам display-текста (#228). */
-  mentions: DraftMention[];
-  reply: ReplyDraft | null;
-  edit: EditDraft | null;
-  /** Текст композера до входа в режим правки — восстанавливается отменой. */
-  preEditText: string | null;
-  /** Реестр упоминаний до входа в правку — восстанавливается отменой (#228). */
-  preEditMentions: DraftMention[] | null;
-  attachments: PendingAttachment[];
-  /** «Важное» (#177, ревизия 05.10): клик молнии — простой тоггл.
-   *  Сессионное состояние — НЕ персистится (после перезагрузки молния
-   *  выключена: случайного важного нет). */
-  urgent: boolean;
-}
-
-export const EMPTY_DRAFT: ChatDraft = {
-  text: '',
-  mentions: [],
-  reply: null,
-  edit: null,
-  preEditText: null,
-  preEditMentions: null,
-  attachments: [],
-  urgent: false,
-};
 
 export interface DraftsState {
   drafts: Record<string, ChatDraft>;
@@ -118,6 +56,8 @@ export interface DraftsState {
   setReply: (key: string, message: ChatMessage, quoteText?: string | null) => void;
   cancelReply: (key: string) => void;
   setEdit: (key: string, message: ChatMessage) => void;
+  /** Переключение колокольчика «Уведомить прочитавших» в активной правке (#1624). */
+  setEditNotifyReaders: (key: string, notifyReaders: boolean) => void;
   cancelEdit: (key: string) => void;
   /** Правка сохранена/отправлена: режим снят, восстановлен исходный текст. */
   finishEdit: (key: string) => void;
@@ -254,6 +194,7 @@ export const useChatDrafts = create<DraftsState>()(
               originalText: message.text,
               originalTextFormat: message.textFormat,
               originalIds: message.attachments.map((a) => a.id),
+              notifyReaders: false,
             },
             preEditText: d.edit ? d.preEditText : d.text,
             preEditMentions: d.edit ? d.preEditMentions : (d.mentions ?? []),
@@ -270,6 +211,12 @@ export const useChatDrafts = create<DraftsState>()(
             // ready-карточки с серверным DTO (id строки = localId).
             attachments: message.attachments.map((a) => pendingRowFromAttachment(a)),
           })),
+        })),
+      setEditNotifyReaders: (key, notifyReaders) =>
+        set((s) => ({
+          drafts: patchDraft(s.drafts, key, (d) =>
+            d.edit ? { ...d, edit: { ...d.edit, notifyReaders } } : d,
+          ),
         })),
       cancelEdit: (key) =>
         set((s) => ({

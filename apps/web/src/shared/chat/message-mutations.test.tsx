@@ -97,37 +97,60 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('useEditMessage — оптимистичность (A4)', () => {
-  it('текст/editedAt/readAt=null в кэше ДО ответа сервера, onSuccess — серверная версия', async () => {
+describe('useEditMessage — оптимистичность (A4, #1624)', () => {
+  it('тихая правка сохраняет readAt, а правка с notifyReaders сбрасывает readAt=null ДО ответа сервера', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     seed(client, message());
     const gate = deferred<Response>();
     stubFetch(gate.promise);
     const { result } = renderHook(() => useEditMessage(CONV), { wrapper: makeWrapper(client) });
 
+    // Тихая правка (по умолчанию) сохраняет readAt.
     await act(async () => {
-      result.current.mutate({ messageId: M1, text: 'новый текст' });
+      result.current.mutate({ messageId: M1, text: 'тихая правка' });
     });
-
-    // Оптимистично: до resolve.
     let cached = items(client)[0];
-    expect(cached?.text).toBe('новый текст');
+    expect(cached?.text).toBe('тихая правка');
     expect(cached?.editedAt).not.toBeNull();
-    // «Повторный пуш прочитавшим» (решение #41): галочки read → sent.
-    expect(cached?.readAt).toBeNull();
+    expect(cached?.readAt).toBe('2026-09-24T10:00:00Z');
 
-    const server = message({ text: 'новый текст', editedAt: '2026-09-24T11:00:00Z', readAt: null });
+    const serverSilent = message({ text: 'тихая правка', editedAt: '2026-09-24T10:30:00Z' });
     await act(async () => {
       gate.resolve(
-        new Response(JSON.stringify(server), {
+        new Response(JSON.stringify(serverSilent), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         }),
       );
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    // Громкая правка (notifyReaders: true) сбрасывает readAt=null оптимистично.
+    const gateLoud = deferred<Response>();
+    stubFetch(gateLoud.promise);
+    await act(async () => {
+      result.current.mutate({ messageId: M1, text: 'новый текст', notifyReaders: true });
+    });
     cached = items(client)[0];
-    expect(cached?.editedAt).toBe('2026-09-24T11:00:00Z');
+    expect(cached?.text).toBe('новый текст');
+    expect(cached?.editNotifiedAt).not.toBeNull();
+    expect(cached?.readAt).toBeNull();
+
+    const server = message({
+      text: 'новый текст',
+      editedAt: '2026-09-24T11:00:00Z',
+      editNotifiedAt: '2026-09-24T11:00:00Z',
+      readAt: null,
+    });
+    await act(async () => {
+      gateLoud.resolve(
+        new Response(JSON.stringify(server), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => expect(items(client)[0]?.editedAt).toBe('2026-09-24T11:00:00Z'));
   });
 
   it('ошибка сервера — откат по снапшоту', async () => {

@@ -315,6 +315,7 @@ export class MessageActionsService {
           CHAT_EVENTS.MESSAGE_SENT,
           {
             conversationId: targetConversationId,
+            conversationType: conversation.type,
             messageId: row.id,
             seq: Number(row.seq),
             authorId: userId,

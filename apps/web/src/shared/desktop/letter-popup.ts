@@ -23,6 +23,7 @@ export function notifyDesktopLetter(snapshot: NotificationSnapshot): void {
     title: ui.notifications.kindTitles['letter.arrived'],
     preview: (snapshot.preview ?? '').slice(0, 500),
     urgent: false,
+    priority: 'medium',
     canReply: false,
   });
   void desktopFlashTaskbar(false);
@@ -42,6 +43,7 @@ export function notifyDesktopLetterNotice(snapshot: NotificationSnapshot): void 
     title: (snapshot.preview || ui.notifications.kindTitles.step_notice).slice(0, 200),
     preview: snapshot.actorName ?? '',
     urgent: false,
+    priority: 'medium',
     canReply: false,
   });
   void desktopFlashTaskbar(false);

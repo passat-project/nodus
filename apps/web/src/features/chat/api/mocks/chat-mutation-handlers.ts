@@ -148,10 +148,14 @@ export const chatMutationHandlers = [
       }
     }
     if (changed) {
+      const nowIso = new Date().toISOString();
       message.text = body.text;
       if (body.textFormat !== undefined) message.textFormat = body.textFormat;
-      message.editedAt = new Date().toISOString();
-      message.readAt = null;
+      message.editedAt = nowIso;
+      // Тихая правка (#1624) сохраняет галочки `readAt`/`readBy`; сброс и
+      // `editNotifiedAt` происходят только при включённом колокольчике.
+      if (body.notifyReaders === true)
+        Object.assign(message, { editNotifiedAt: nowIso, readAt: null, readBy: [] });
       // Упоминания пересчитываются по итоговому тексту (#176, паритет
       // серверу): новые упомянутые — наблюдатели трэда, убранные — нет.
       const mentionIds = mockMentionTargets(body.text, message.author.id, (id) =>
@@ -305,7 +309,6 @@ export const chatMutationHandlers = [
         pinned: false,
         forwardedFrom: null,
         readAt: null,
-
         readBy: [],
         urgent: false,
         mentionedUserIds: [],
@@ -343,7 +346,6 @@ export const chatMutationHandlers = [
           threadRootId: source.threadRootId,
         },
         readAt: null,
-
         readBy: [],
         urgent: false,
         mentionedUserIds: [],

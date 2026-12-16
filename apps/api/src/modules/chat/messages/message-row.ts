@@ -29,6 +29,8 @@ export interface MessageRow {
   fwdAuthorId: string | null;
   fwdThreadRootId: string | null;
   editedAt: Date | null;
+  /** Момент последней осознанной правки с колокольчиком (#1624). */
+  editNotifiedAt?: Date | null;
   deletedAt: Date | null;
   obliterated: boolean;
   urgent: boolean;
@@ -89,6 +91,7 @@ export const MESSAGE_COLS = Prisma.sql`
   fwd_author_id AS "fwdAuthorId",
   fwd_thread_root_id AS "fwdThreadRootId",
   edited_at AS "editedAt",
+  edit_notified_at AS "editNotifiedAt",
   deleted_at AS "deletedAt",
   obliterated,
   urgent,

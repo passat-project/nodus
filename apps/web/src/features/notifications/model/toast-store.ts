@@ -67,6 +67,8 @@ interface NotificationsToastState {
   dismissForRead: (conversationId: string, upToSeq: number) => void;
   /** Одиночное уведомление прочитано (клик/другое устройство). */
   dismissByNotificationIds: (notificationIds: readonly string[]) => void;
+  /** Полное гашение всех тостов сущности (письмо/задача/проект, #1624). */
+  dismissBySource: (sourceId: string) => void;
   clearPersonal: () => void;
   dismissActions: () => void;
   /** Синхронизация сводной карточки с журналом (#616): внимание угасло —
@@ -226,12 +228,30 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       });
       return;
     }
-    const personal = [
-      ...state.personal,
-      { key, snapshot, count: 1, attempt, addedAt: now, maxMessageSeq: snapshot.messageSeq },
-    ];
-    // F2: кап 4 видимых — старейшее вытесняется.
-    set({ personal: personal.slice(Math.max(0, personal.length - PERSONAL_TOAST_CAP)) });
+    const nextItem: PersonalToast = {
+      key,
+      snapshot,
+      count: 1,
+      attempt,
+      addedAt: now,
+      maxMessageSeq: snapshot.messageSeq,
+    };
+    // Защита `urgent` от вытеснения при переполнении PERSONAL_TOAST_CAP (#1624):
+    // сначала убираем старейший не-urgent; если все 3 слота заняты urgent,
+    // входящий не-urgent не выбивает срочные (остаётся в колокольчике).
+    let personal = [...state.personal];
+    if (personal.length >= PERSONAL_TOAST_CAP) {
+      const nonUrgentIdx = personal.findIndex((t) => t.snapshot.priority !== 'urgent');
+      if (nonUrgentIdx >= 0) {
+        personal.splice(nonUrgentIdx, 1);
+        personal.push(nextItem);
+      } else if (snapshot.priority === 'urgent') {
+        personal = [...personal.slice(1), nextItem];
+      }
+    } else {
+      personal.push(nextItem);
+    }
+    set({ personal });
   },
 
   dismissPersonal: (key) => set((s) => ({ personal: s.personal.filter((t) => t.key !== key) })),
@@ -251,6 +271,11 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
     const ids = new Set(notificationIds);
     set((s) => ({ personal: s.personal.filter((t) => !ids.has(t.snapshot.notificationId)) }));
   },
+  dismissBySource: (sourceId) =>
+    set((s) => ({
+      personal: s.personal.filter((t) => t.snapshot.sourceId !== sourceId),
+      actions: s.actions.latest?.sourceId === sourceId ? { count: 0, latest: null } : s.actions,
+    })),
   clearPersonal: () => set({ personal: [] }),
   dismissActions: () => set({ actions: { count: 0, latest: null } }),
   syncWithAttention: (attention) => {

@@ -27,6 +27,8 @@ export interface EditMessageVars {
   attachmentRenames?: Array<{ id: string; name: string }>;
   /** Оптимистичный состав для кэша ленты (I4): DTO с именами окна. */
   optimisticAttachments?: MessageAttachment[];
+  /** Осознанная правка с колокольчиком «Уведомить прочитавших» (#1624). */
+  notifyReaders?: boolean;
 }
 
 /** Вход в правку сообщения (#188): с вложениями — окно отправки в режиме
@@ -88,6 +90,7 @@ export function toEditVars(submit: {
     messageId: submit.edit.messageId,
     text: submit.text,
     ...(submit.textFormat !== undefined ? { textFormat: submit.textFormat } : {}),
+    ...(submit.edit.notifyReaders === true ? { notifyReaders: true } : {}),
   };
   if (submit.editComposition) {
     const ready = submit.attachments.flatMap((item) =>

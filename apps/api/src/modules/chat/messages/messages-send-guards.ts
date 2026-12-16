@@ -122,9 +122,11 @@ export async function applyMessageEditMutation(
     tx,
   ] as const;
   const updated =
-    body.textFormat !== undefined
-      ? await deps.lifecycle.updateEditText(...editArgs, body.textFormat)
-      : await deps.lifecycle.updateEditText(...editArgs);
+    body.notifyReaders === true
+      ? await deps.lifecycle.updateEditText(...editArgs, body.textFormat, true)
+      : body.textFormat !== undefined
+        ? await deps.lifecycle.updateEditText(...editArgs, body.textFormat)
+        : await deps.lifecycle.updateEditText(...editArgs);
   if (message.text !== body.text) {
     await addMentionWatchers(
       deps.threadParticipants,
@@ -142,6 +144,7 @@ export async function applyMessageEditMutation(
     nextMentioned,
     previousEver,
     directNewMentioned,
+    ...(body.notifyReaders === true ? { notifyReaders: true } : {}),
   });
   return updated;
 }

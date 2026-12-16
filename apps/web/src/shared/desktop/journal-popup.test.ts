@@ -173,4 +173,39 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
     notifyDesktopJournal({ ...projectSnap, kind: 'project.stage_changed', priority: 'low' }, 0, qc);
     expect(desktopShowPopup).not.toHaveBeenCalled();
   });
+
+  it('новое @упоминание, рождённое правкой (sourceUpdatedAt), поднимает попап с priority=high (#1624)', async () => {
+    vi.mocked(desktopShowPopup).mockClear();
+    const mentionSnap: NotificationSnapshot = {
+      ...snap('chat.mention'),
+      priority: 'high',
+      sourceUpdatedAt: '2026-12-16T12:00:00.000Z',
+      preview: '@Анна посмотри смету',
+    };
+    notifyDesktopJournal(mentionSnap, 0, qc);
+    await vi.waitFor(() => {
+      expect(desktopShowPopup).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: `edit:${mentionSnap.messageId}`,
+          priority: 'high',
+          preview: '@Анна посмотри смету',
+        }),
+      );
+    });
+  });
+
+  it('chat.message_edited с priority=low при холодном кэше бесед не поднимает попап (#1624)', () => {
+    vi.mocked(desktopShowPopup).mockClear();
+    const coldQc = new QueryClient();
+    notifyDesktopJournal(
+      {
+        ...snap('chat.message_edited'),
+        priority: 'low',
+        sourceUpdatedAt: '2026-12-16T12:00:00.000Z',
+      },
+      0,
+      coldQc,
+    );
+    expect(desktopShowPopup).not.toHaveBeenCalled();
+  });
 });

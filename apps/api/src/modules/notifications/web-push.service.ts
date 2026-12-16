@@ -229,8 +229,8 @@ export class WebPushService {
    */
   async sendForNotification(row: NotificationRow, attempt: number): Promise<void> {
     if (!this.config.enabled) return;
-    // Фоновый low-приоритет не будит телефон (спека #1283).
-    if (row.priority === 'low') return;
+    // Фоновый low-приоритет и правки сообщений не будят телефон (#1283, #1624).
+    if (row.priority === 'low' || row.kind === 'chat.message_edited') return;
 
     const allowed = await this.notificationsService.shouldDeliver(row.user_id, row.priority);
     if (!allowed) return;

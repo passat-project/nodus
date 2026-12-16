@@ -43,4 +43,85 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
 
     await worker.onModuleDestroy();
   });
+
+  it('перепроверяет memberState (snoozed/muted/lastReadSeq) и сохраняет chat.mention из правки (#1624)', async () => {
+    const repo = { findRaw: vi.fn() };
+    const webPush = {
+      isConfigured: vi.fn().mockReturnValue(false),
+      sendForNotification: vi.fn().mockResolvedValue(undefined),
+    };
+    const logger = { setContext: vi.fn(), warn: vi.fn() };
+    const chatMembership = { memberState: vi.fn() };
+    const worker = new WebPushWorker(
+      repo as never,
+      webPush as never,
+      logger as never,
+      chatMembership as never,
+    );
+
+    // 1. chat.message_edited пропускается сразу, даже без запроса к memberState.
+    repo.findRaw.mockResolvedValueOnce({
+      id: 'edit-1',
+      kind: 'chat.message_edited',
+      priority: 'medium',
+      read_at: null,
+      conversation_id: 'c1',
+      user_id: 'u1',
+    });
+    expect(await worker.process('edit-1', 0)).toBe('skipped');
+    expect(chatMembership.memberState).not.toHaveBeenCalled();
+
+    // 2. Беседа snoozed для обычного сообщения → пропуск; для urgent → доставляется.
+    repo.findRaw.mockResolvedValueOnce({
+      id: 'snooze-1',
+      kind: 'chat.direct_message',
+      priority: 'high',
+      read_at: null,
+      conversation_id: 'c1',
+      user_id: 'u1',
+      source_seq: 10n,
+      created_at: new Date('2026-12-16T10:05:00Z'),
+    });
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: false,
+      snoozed: true,
+      lastReadSeq: 5,
+      lastReadAt: '2026-12-16T10:00:00Z',
+    });
+    expect(await worker.process('snooze-1', 0)).toBe('skipped');
+
+    // 3. Новое @упоминание, добавленное правкой в уже прочитанное сообщение (lastReadAt < created_at) → доставляется!
+    const mentionFromEdit = {
+      id: 'mention-edit-1',
+      kind: 'chat.mention',
+      priority: 'high',
+      read_at: null,
+      conversation_id: 'c1',
+      user_id: 'u1',
+      source_seq: 5n,
+      created_at: new Date('2026-12-16T10:05:00Z'),
+    };
+    repo.findRaw.mockResolvedValueOnce(mentionFromEdit);
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: false,
+      snoozed: false,
+      lastReadSeq: 5,
+      lastReadAt: '2026-12-16T10:00:00Z',
+    });
+    expect(await worker.process('mention-edit-1', 0)).toBe('processed');
+    expect(webPush.sendForNotification).toHaveBeenCalledWith(mentionFromEdit, 0);
+
+    // 4. То же @упоминание, если пользователь перечитал ПОСЛЕ правки (lastReadAt >= created_at) → пропуск.
+    repo.findRaw.mockResolvedValueOnce(mentionFromEdit);
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: false,
+      snoozed: false,
+      lastReadSeq: 5,
+      lastReadAt: '2026-12-16T10:06:00Z',
+    });
+    expect(await worker.process('mention-edit-1', 0)).toBe('skipped');
+  });
 });

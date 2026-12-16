@@ -155,7 +155,11 @@ describe('NotificationsService.buildInsertsFromEditedEvent', () => {
     {} as never,
   );
 
-  it('всем членам кроме редактора; kind/превью/watermark из события', () => {
+  it('всем прочитавшим членам кроме редактора при notifyReaders=true; kind/превью/watermark из события', () => {
+    const readState = {
+      ...state,
+      members: state.members.map((m) => ({ ...m, lastReadSeq: 9, lastReadAt: null })),
+    };
     const inserts = svc.buildInsertsFromEditedEvent(
       {
         id: EVENT_ID,
@@ -165,13 +169,14 @@ describe('NotificationsService.buildInsertsFromEditedEvent', () => {
           authorId: AUTHOR,
           text: 'Новый текст',
           seq: 9,
+          notifyReaders: true,
         },
       },
-      state,
+      readState,
     );
     expect(inserts.map((i) => i.user_id)).toEqual([ALICE]);
     expect(inserts[0]).toMatchObject({
-      priority: 'low',
+      priority: 'medium',
       kind: 'chat.message_edited',
       source_seq: 9n,
       actor_id: AUTHOR,
@@ -183,12 +188,23 @@ describe('NotificationsService.buildInsertsFromEditedEvent', () => {
 
   it('превью режется до PREVIEW_MAX', () => {
     const long = 'а'.repeat(500);
+    const readState = {
+      ...state,
+      members: state.members.map((m) => ({ ...m, lastReadSeq: 9, lastReadAt: null })),
+    };
     const inserts = svc.buildInsertsFromEditedEvent(
       {
         id: EVENT_ID,
-        payload: { conversationId: CONV, messageId: MSG, authorId: AUTHOR, text: long, seq: 9 },
+        payload: {
+          conversationId: CONV,
+          messageId: MSG,
+          authorId: AUTHOR,
+          text: long,
+          seq: 9,
+          notifyReaders: true,
+        },
       },
-      state,
+      readState,
     );
     expect(inserts[0]!.preview!.length).toBe(160);
     expect(inserts[0]!.urgent_text).toBeNull();
@@ -216,6 +232,10 @@ describe('NotificationsService.buildInsertsFromEditedEvent', () => {
   });
 
   it('упомянутый в ПРЕДЫДУЩЕЙ версии (в т.ч. убрали-вернули) → НЕ дёргается упоминанием', () => {
+    const readState = {
+      ...state,
+      members: state.members.map((m) => ({ ...m, lastReadSeq: 9, lastReadAt: null })),
+    };
     const inserts = svc.buildInsertsFromEditedEvent(
       {
         id: EVENT_ID,
@@ -227,99 +247,72 @@ describe('NotificationsService.buildInsertsFromEditedEvent', () => {
           seq: 9,
           mentionedUserIds: [ALICE],
           previousMentionedUserIds: [ALICE],
+          notifyReaders: true,
+        },
+      },
+      readState,
+    );
+    const alice = inserts.find((i) => i.user_id === ALICE)!;
+    expect(alice).toMatchObject({ kind: 'chat.message_edited', priority: 'medium' });
+  });
+
+  const buildBroadcast = (extra: Record<string, unknown>) =>
+    svc.buildInsertsFromEditedEvent(
+      {
+        id: EVENT_ID,
+        payload: {
+          conversationId: CONV,
+          messageId: MSG,
+          authorId: AUTHOR,
+          text: 'Текст',
+          seq: 9,
+          ...extra,
         },
       },
       state,
     );
-    const alice = inserts.find((i) => i.user_id === ALICE)!;
-    expect(alice).toMatchObject({ kind: 'chat.message_edited', priority: 'low' });
-  });
 
   /** Вердикт владельца 10.10: замена @Все на ЛИЧНЫЙ тэг — высший приоритет
    *  (broadcast в истории НЕ глушит первый личный тэг). */
   it('«@Все → @Анна»: Анне chat.mention (high), broadcast-соседям — low', () => {
-    const inserts = svc.buildInsertsFromEditedEvent(
-      {
-        id: EVENT_ID,
-        payload: {
-          conversationId: CONV,
-          messageId: MSG,
-          authorId: AUTHOR,
-          text: 'Текст с @Анной',
-          seq: 9,
-          // Новая версия: прямой тэг Анны (expanded = [ALICE]).
-          mentionedUserIds: [ALICE],
-          // История: только broadcast «Все» — личных тэгов не было.
-          previousMentionedUserIds: [],
-          previousMentionedAll: true,
-          directMentionedUserIds: [ALICE],
-        },
-      },
-      state,
-    );
-    const alice = inserts.find((i) => i.user_id === ALICE)!;
-    expect(alice).toMatchObject({ kind: 'chat.mention', priority: 'high' });
+    const inserts = buildBroadcast({
+      text: 'Текст с @Анной',
+      mentionedUserIds: [ALICE],
+      previousMentionedUserIds: [],
+      previousMentionedAll: true,
+      directMentionedUserIds: [ALICE],
+    });
+    expect(inserts.find((i) => i.user_id === ALICE)).toMatchObject({
+      kind: 'chat.mention',
+      priority: 'high',
+    });
   });
 
   it('«@Все остался»: повторный broadcast никого не пингает (low всем)', () => {
-    const inserts = svc.buildInsertsFromEditedEvent(
-      {
-        id: EVENT_ID,
-        payload: {
-          conversationId: CONV,
-          messageId: MSG,
-          authorId: AUTHOR,
-          text: 'Текст',
-          seq: 9,
-          mentionedUserIds: [ALICE], // expanded «Все» покрывает Анну
-          previousMentionedUserIds: [],
-          previousMentionedAll: true,
-          directMentionedUserIds: [], // личных тэгов в новой версии нет
-        },
-      },
-      state,
-    );
+    const inserts = buildBroadcast({
+      mentionedUserIds: [ALICE],
+      previousMentionedUserIds: [],
+      previousMentionedAll: true,
+      directMentionedUserIds: [],
+    });
     expect(inserts.every((i) => i.kind === 'chat.message_edited')).toBe(true);
   });
 
   it('правка ДОБАВИЛА @Все (первый broadcast): участникам high', () => {
-    const inserts = svc.buildInsertsFromEditedEvent(
-      {
-        id: EVENT_ID,
-        payload: {
-          conversationId: CONV,
-          messageId: MSG,
-          authorId: AUTHOR,
-          text: 'Текст',
-          seq: 9,
-          mentionedUserIds: [ALICE],
-          previousMentionedUserIds: [],
-          previousMentionedAll: false,
-          directMentionedUserIds: [],
-        },
-      },
-      state,
-    );
-    const alice = inserts.find((i) => i.user_id === ALICE)!;
-    expect(alice).toMatchObject({ kind: 'chat.mention', priority: 'high' });
+    const inserts = buildBroadcast({
+      mentionedUserIds: [ALICE],
+      previousMentionedUserIds: [],
+      previousMentionedAll: false,
+      directMentionedUserIds: [],
+    });
+    expect(inserts.find((i) => i.user_id === ALICE)).toMatchObject({
+      kind: 'chat.mention',
+      priority: 'high',
+    });
   });
 
   it('payload без множеств (события до #239) → прежнее поведение: все edited (low)', () => {
-    const inserts = svc.buildInsertsFromEditedEvent(
-      {
-        id: EVENT_ID,
-        payload: {
-          conversationId: CONV,
-          messageId: MSG,
-          authorId: AUTHOR,
-          text: 'Текст',
-          seq: 9,
-          mentionedUserIds: [],
-          previousMentionedUserIds: [],
-        },
-      },
-      state,
-    );
+    const inserts = buildBroadcast({ mentionedUserIds: [], previousMentionedUserIds: [] });
     expect(inserts.every((i) => i.kind === 'chat.message_edited')).toBe(true);
   });
 });

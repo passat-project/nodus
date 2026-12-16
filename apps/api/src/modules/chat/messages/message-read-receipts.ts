@@ -46,7 +46,8 @@ function isReceiptIneligible(
  * `readAt = createdAt` (#1516).
  */
 export function computeReadAt(
-  row: Pick<MessageRow, 'authorId' | 'seq' | 'editedAt' | 'createdAt'> & {
+  row: Pick<MessageRow, 'authorId' | 'seq' | 'createdAt'> & {
+    editNotifiedAt?: Date | null;
     deletedAt?: Date | null;
     kind?: string;
   },
@@ -89,7 +90,8 @@ export function feedReadCursors(
 
 /** Вычисляет `readAt` свежеотправленного сообщения по курсорам ленты (без тредов). */
 export function computeFreshReadAt(
-  row: Pick<MessageRow, 'authorId' | 'seq' | 'editedAt' | 'createdAt' | 'threadRootId'> & {
+  row: Pick<MessageRow, 'authorId' | 'seq' | 'createdAt' | 'threadRootId'> & {
+    editNotifiedAt?: Date | null;
     deletedAt?: Date | null;
     kind?: string;
   },
@@ -142,7 +144,8 @@ function sortDatedCursors(cursors: readonly ReadCursor[]): DatedReadCursor[] {
  *   кроме автора сообщения, включая самого зрителя — единые данные для всех).
  */
 export function computeReadBy(
-  row: Pick<MessageRow, 'authorId' | 'seq' | 'editedAt'> & {
+  row: Pick<MessageRow, 'authorId' | 'seq'> & {
+    editNotifiedAt?: Date | null;
     deletedAt?: Date | null;
     kind?: string;
   },
@@ -165,7 +168,8 @@ export function computeReadBy(
  * - В не-`direct` беседах список виден всем участникам, в `direct` — только автору.
  */
 export async function resolveReadByBatch<
-  T extends Pick<MessageRow, 'conversationId' | 'authorId' | 'seq' | 'editedAt'> & {
+  T extends Pick<MessageRow, 'conversationId' | 'authorId' | 'seq'> & {
+    editNotifiedAt?: Date | null;
     deletedAt?: Date | null;
     kind?: string;
   },
@@ -230,15 +234,18 @@ export function resolveRowReadCursors<
 }
 
 function readCursors(
-  row: Pick<MessageRow, 'authorId' | 'seq' | 'editedAt'>,
+  row: Pick<MessageRow, 'authorId' | 'seq'> & { editNotifiedAt?: Date | null },
   cursors: readonly ReadCursor[],
 ): { userId: string; lastReadAt: Date }[] {
   const readers: { userId: string; lastReadAt: Date }[] = [];
+  // Тихая правка (`editNotifiedAt == null`) не сбрасывает квитанции (#1624);
+  // только осознанная правка с колокольчиком требует перечитывания после `editNotifiedAt`.
+  const notifiedAt = row.editNotifiedAt ?? null;
   for (const other of cursors) {
     if (other.userId === row.authorId) continue;
     const readCurrent = other.lastReadSeq >= row.seq;
     const readAfterEdit =
-      row.editedAt === null || (other.lastReadAt !== null && other.lastReadAt >= row.editedAt);
+      notifiedAt === null || (other.lastReadAt !== null && other.lastReadAt >= notifiedAt);
     if (readCurrent && readAfterEdit && other.lastReadAt !== null) {
       readers.push({ userId: other.userId, lastReadAt: other.lastReadAt });
     }

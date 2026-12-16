@@ -197,6 +197,12 @@ pub(crate) fn initial_bottom(app: &AppHandle, anchor: &Anchor) -> i32 {
 /// порядок по счёту показа (новейший у ПОЛА), позиции кумулятивно по
 /// фактическим высотам, «Скрыть все» только над ПОЛНЫМ столбиком
 /// (смысл — быстро убрать 3 попапа; фидбек 08.10 п.4).
+/// Единый порядок карточек в столбике снизу вверх (#1624):
+/// у пола всегда `Urgent`, выше `High`, сверху `Medium`; внутри уровня — новейший ниже.
+fn sort_popup_order(order: &mut [&mut ActivePopup]) {
+    order.sort_by_key(|p| (std::cmp::Reverse(p.priority), std::cmp::Reverse(p.counter)));
+}
+
 pub(crate) fn reposition_all(app: &AppHandle) {
     popup_animator::cancel();
     let Some(anchor) = resolve_anchor(app) else {
@@ -208,9 +214,9 @@ pub(crate) fn reposition_all(app: &AppHandle) {
         let x = anchor.right();
         let mut s = stack(app);
         s.avoid_reposition_deferred = false;
-        let full = s.active.len() >= MAX_STACK as usize;
+        let full = s.active.len() >= MAX_STACK as usize || !s.pending.is_empty();
         let mut order: Vec<&mut ActivePopup> = s.active.iter_mut().collect();
-        order.sort_by_key(|p| std::cmp::Reverse(p.counter));
+        sort_popup_order(&mut order);
         let heights: Vec<f64> = order.iter().map(|p| p.height).collect();
         let total_h = stack_total_height(&heights, anchor.scale, full);
         let bottom = effective_bottom(&anchor, avoid, total_h);
@@ -272,10 +278,10 @@ pub(crate) fn reposition_for_avoid_change(app: &AppHandle) {
             return;
         }
         s.avoid_reposition_deferred = false;
-        let full = s.active.len() >= MAX_STACK as usize;
+        let full = s.active.len() >= MAX_STACK as usize || !s.pending.is_empty();
         let x = anchor.right();
         let mut order: Vec<&mut ActivePopup> = s.active.iter_mut().collect();
-        order.sort_by_key(|p| std::cmp::Reverse(p.counter));
+        sort_popup_order(&mut order);
         let heights: Vec<f64> = order.iter().map(|p| p.height).collect();
         let total_h = stack_total_height(&heights, anchor.scale, full);
         let bottom = effective_bottom(&anchor, avoid, total_h);
@@ -385,12 +391,12 @@ fn place_hide_all(app: &AppHandle, anchor: &Anchor, bottom: i32) {
         let height = anchor.px(HIDE_ALL_H);
         let mut s = stack(app);
         let mut order: Vec<&mut ActivePopup> = s.active.iter_mut().collect();
-        order.sort_by_key(|p| std::cmp::Reverse(p.counter));
+        sort_popup_order(&mut order);
         let heights: Vec<f64> = order.iter().map(|p| p.height).collect();
         let top = column(bottom, &heights, anchor.scale, GAP)
             .last()
             .map(|(y, _)| *y);
-        let full = s.active.len() >= MAX_STACK as usize;
+        let full = s.active.len() >= MAX_STACK as usize || !s.pending.is_empty();
         s.hide_all_live = full;
         if !full {
             None

@@ -195,6 +195,45 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
   });
 
+  it('notification.read гасит тосты сущности при sourceType !== conversation и не сносит беседу (#1624)', () => {
+    mount();
+    const letterId = '77777777-7777-4777-8777-777777777777';
+    useNotificationsToastStore.setState({
+      personal: [
+        {
+          key: 'k-letter',
+          snapshot: { ...snap(1), sourceType: 'letter', sourceId: letterId, conversationId: null },
+          count: 1,
+          attempt: 0,
+          addedAt: Date.now(),
+        },
+        {
+          key: 'k-conv',
+          snapshot: {
+            ...snap(2),
+            sourceType: 'conversation',
+            sourceId: CONV,
+            conversationId: CONV,
+          },
+          count: 1,
+          attempt: 0,
+          addedAt: Date.now(),
+        },
+      ],
+    });
+
+    // Частичное чтение беседы не должно безусловно сносить все тосты беседы.
+    sink?.read({ userId: 'u1', sourceId: CONV, sourceType: 'conversation', notificationIds: null });
+    expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual([
+      'k-letter',
+      'k-conv',
+    ]);
+
+    // Прочтение письма гасит все тосты этого письма.
+    sink?.read({ userId: 'u1', sourceId: letterId, sourceType: 'letter', notificationIds: null });
+    expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual(['k-conv']);
+  });
+
   it('размонтирование снимает синк', () => {
     const { unmount } = mount();
     unmount();

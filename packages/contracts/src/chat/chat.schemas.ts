@@ -134,6 +134,10 @@ export const messageSchema = z.object({
   reactions: z.array(messageReactionSchema),
   attachments: z.array(messageAttachmentSchema),
   editedAt: z.iso.datetime().nullable(),
+  /** Момент последней осознанной правки с включённым колокольчиком (#1624):
+   *  null — тихие правки не сбрасывают галочки `readAt`/`readBy` и не зажигают
+   *  непрочитанность. Optional — совместимость со старыми событиями/кэшами. */
+  editNotifiedAt: z.iso.datetime().nullable().optional(),
   /** Надгробие: сообщение удалено СО СЛЕДОМ (хоть один участник прочитал —
    *  правило определяет сервер по курсорам прочтения). text='', вложения и
    *  реакции очищены; UI рендерит placeholder «Сообщение удалено». */
@@ -145,12 +149,13 @@ export const messageSchema = z.object({
   forwardedFrom: forwardedFromSchema.nullable(),
   /** Метка прочтения: момент, когда сообщение прочитал ПЕРВЫЙ из участников
    *  (модель Битрикс24/Telegram, #102; в direct — единственный собеседник,
-   *  семантика прежняя). null — отправлено, ещё никем не прочитано. Правка
-   *  сбрасывает метку до перечитывания — «повторный пуш прочитавшим» (#41). */
+   *  семантика прежняя). null — отправлено, ещё никем не прочитано. Сбрасывается
+   *  только при осознанной правке с колокольчиком (`editNotifiedAt`, #1624). */
   readAt: z.iso.datetime().nullable(),
   /** Прочитавшие сообщение на момент выдачи (сортировка по времени прочтения).
    *  Только для СВОИХ сообщений (приватность: прочитавших видит лишь автор);
-   *  у чужих — пустой массив. Правка исключает прочитавшего до перечитывания. */
+   *  у чужих — пустой массив. Осознанная правка (`editNotifiedAt`, #1624)
+   *  исключает прочитавшего до перечитывания. */
   readBy: z.array(userRefSchema),
   /** «Важное сообщение» (#100): пробивается через mute/DND верхним ярусом
    *  уведомлений; само по себе действий получателя не требует. */
@@ -283,6 +288,9 @@ export const readConversationResultSchema = z.object({
   unreadCount: z.number().int().nonnegative(),
   /** Раскладка остатка непрочитанного по трём уровням важности (#456). */
   unread: unreadBucketsSchema,
+  /** Серверное БД-время фиксации прочтения (#1624): передаётся в локальный
+   *  `ownReadWatermark` вместо клиентского `Date.now()` для защиты от clock skew. */
+  readAt: z.iso.datetime().nullable().optional(),
 });
 export type ReadConversationResult = z.infer<typeof readConversationResultSchema>;
 
@@ -531,6 +539,10 @@ export const editMessageBodySchema = z
     textFormat: messageTextFormatSchema.optional(),
     attachmentIds: z.array(z.uuid()).max(20).optional(),
     attachmentRenames: z.array(attachmentRenameSchema).max(20).optional(),
+    /** Осознанная правка с колокольчиком (#1624): true — уведомить уже
+     *  прочитавших (серый счётчик `medium`, попап без Web Push, сброс галочек);
+     *  по умолчанию false (тихая правка — только метка «изменено»). */
+    notifyReaders: z.boolean().optional(),
   })
   .refine((v) => v.text.length > 0 || (v.attachmentIds?.length ?? 0) > 0, {
     message: 'text or attachmentIds required',

@@ -90,17 +90,21 @@ describe('buildInsertsFromMessageEvent (чистый сборщик)', () => {
     expect(buildInsertsFromMessageEvent(event(), readUpTo6, [])).toHaveLength(1);
   });
 
-  it('правка после прочтения не уведомляет; прочитал до правки — уведомляет (#771)', () => {
-    const edited = {
+  it('тихая правка не будит никого; громкая (notifyReaders=true) — только прочитавших до правки (#771, #1624)', () => {
+    const quietEdit = {
       id: EVENT_ID,
       payload: {
         conversationId: CONV,
         messageId: MSG,
         authorId: AUTHOR,
-        text: 'Правка',
+        text: 'Опечатка',
         seq: 7,
         editedAt: '2026-12-01T10:00:00.000Z',
       },
+    };
+    const loudEdit = {
+      ...quietEdit,
+      payload: { ...quietEdit.payload, notifyReaders: true },
     };
     const readAfter = {
       ...state,
@@ -114,7 +118,7 @@ describe('buildInsertsFromMessageEvent (чистый сборщик)', () => {
         },
       ],
     };
-    expect(buildInsertsFromEditedEvent(edited, readAfter, [])).toHaveLength(0);
+    expect(buildInsertsFromEditedEvent(loudEdit, readAfter, [])).toHaveLength(0);
 
     const readBefore = {
       ...readAfter,
@@ -128,6 +132,64 @@ describe('buildInsertsFromMessageEvent (чистый сборщик)', () => {
         },
       ],
     };
-    expect(buildInsertsFromEditedEvent(edited, readBefore, [])).toHaveLength(1);
+    // Тихая правка никого не будит.
+    expect(buildInsertsFromEditedEvent(quietEdit, readBefore, [])).toHaveLength(0);
+    // Громкая правка создаёт `chat.message_edited` с priority=medium для прочитавшего до правки.
+    const rows = buildInsertsFromEditedEvent(loudEdit, readBefore, []);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      user_id: ALICE,
+      kind: 'chat.message_edited',
+      priority: 'medium',
+    });
+
+    // Нечитавший (`lastReadSeq < seq`) не получает уведомление даже при громкой правке.
+    const unreadMember = {
+      ...state,
+      members: [
+        { userId: AUTHOR, muted: false, lastReadSeq: 0, lastReadAt: null },
+        { userId: ALICE, muted: false, lastReadSeq: 4, lastReadAt: '2026-12-01T09:55:00.000Z' },
+      ],
+    };
+    expect(buildInsertsFromEditedEvent(loudEdit, unreadMember, [])).toHaveLength(0);
+
+    // Исторический читатель (`lastReadSeq >= seq`, `lastReadAt == null`) уведомляется.
+    const legacyReader = {
+      ...state,
+      members: [
+        { userId: AUTHOR, muted: false, lastReadSeq: 0, lastReadAt: null },
+        { userId: ALICE, muted: false, lastReadSeq: 7, lastReadAt: null },
+      ],
+    };
+    expect(buildInsertsFromEditedEvent(loudEdit, legacyReader, [])).toHaveLength(1);
+
+    // Отписанный от `project_node` (`following === false`) громкую правку не получает.
+    const unfollowedNode = {
+      type: 'project_node' as const,
+      title: 'Папка',
+      members: [
+        { userId: AUTHOR, muted: false, following: true, lastReadSeq: 7, lastReadAt: null },
+        { userId: ALICE, muted: false, following: false, lastReadSeq: 7, lastReadAt: null },
+      ],
+    };
+    expect(buildInsertsFromEditedEvent(loudEdit, unfollowedNode, [])).toHaveLength(0);
+
+    // Новое `@упоминание` работает даже при тихой правке и для нечитавшего.
+    const quietMention = {
+      ...quietEdit,
+      payload: {
+        ...quietEdit.payload,
+        mentionedUserIds: [ALICE],
+        directMentionedUserIds: [ALICE],
+        previousMentionedUserIds: [],
+      },
+    };
+    const mentionRows = buildInsertsFromEditedEvent(quietMention, unreadMember, []);
+    expect(mentionRows).toHaveLength(1);
+    expect(mentionRows[0]).toMatchObject({
+      user_id: ALICE,
+      kind: 'chat.mention',
+      priority: 'high',
+    });
   });
 });

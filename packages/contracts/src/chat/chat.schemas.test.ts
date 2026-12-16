@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { listConversationsQuerySchema, sendMessageBodySchema } from './chat.schemas.js';
+import {
+  editMessageBodySchema,
+  listConversationsQuerySchema,
+  readConversationResultSchema,
+  sendMessageBodySchema,
+} from './chat.schemas.js';
 
 const ATTACHMENT = '11111111-1111-4111-8111-111111111111';
 const STICKER = '22222222-2222-4222-8222-222222222222';
@@ -32,5 +37,25 @@ describe('listConversationsQuerySchema: срез списка бесед', () =>
   it('без scope — all; неизвестный срез отклоняется', () => {
     expect(listConversationsQuerySchema.parse({}).scope).toBe('all');
     expect(listConversationsQuerySchema.safeParse({ scope: 'personal' }).success).toBe(false);
+  });
+});
+
+describe('editMessageBodySchema и readConversationResultSchema (#1624)', () => {
+  it('принимает опциональный флаг notifyReaders в теле правки', () => {
+    expect(
+      editMessageBodySchema.parse({ text: 'обновлено', notifyReaders: true }).notifyReaders,
+    ).toBe(true);
+    expect(editMessageBodySchema.parse({ text: 'тихо' }).notifyReaders).toBeUndefined();
+  });
+
+  it('принимает опциональный серверный readAt в результате прочтения', () => {
+    const parsed = readConversationResultSchema.parse({
+      upToSeq: 5,
+      lastSeq: 5,
+      unreadCount: 0,
+      unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      readAt: '2026-12-16T18:00:00.000Z',
+    });
+    expect(parsed.readAt).toBe('2026-12-16T18:00:00.000Z');
   });
 });

@@ -22,9 +22,9 @@ const wideState = {
   type: 'project_channel' as const,
   title: 'Новости',
   members: [
-    { userId: AUTHOR, muted: false },
-    { userId: ALICE, muted: false },
-    { userId: BOB, muted: false },
+    { userId: AUTHOR, muted: false, lastReadSeq: 9, lastReadAt: null },
+    { userId: ALICE, muted: false, lastReadSeq: 9, lastReadAt: null },
+    { userId: BOB, muted: false, lastReadSeq: 9, lastReadAt: null },
   ],
 };
 
@@ -45,6 +45,7 @@ describe('buildInsertsFromEditedEvent: правка в треде (#974)', () =>
           text: 'Правка в обсуждении',
           seq: 9,
           threadRootId: ROOT,
+          notifyReaders: true,
         },
       },
       wideState,
@@ -67,6 +68,7 @@ describe('buildInsertsFromEditedEvent: правка в треде (#974)', () =>
           threadRootId: ROOT,
           mentionedUserIds: [BOB],
           previousMentionedUserIds: [],
+          notifyReaders: true,
         },
       },
       wideState,
@@ -92,6 +94,7 @@ describe('buildInsertsFromEditedEvent: правка в треде (#974)', () =>
           authorId: AUTHOR,
           text: 'Правка поста',
           seq: 9,
+          notifyReaders: true,
         },
       },
       wideState,

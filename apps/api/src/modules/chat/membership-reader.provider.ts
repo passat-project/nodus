@@ -6,12 +6,14 @@ import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-
 import type {
   ChatConversationRef,
   ChatConversationState,
+  ChatMemberState,
   ChatMembershipReader,
 } from './membership-reader.port.js';
 
 interface MemberStateRow {
   user_id: string;
   muted: boolean;
+  snoozed: boolean;
   following: boolean;
   last_read_seq: bigint;
   last_read_at: Date | null;
@@ -37,7 +39,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     `);
     if (conversation.length === 0) return null;
     const members = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, following, last_read_seq, last_read_at FROM conversation_members
+      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND hidden = false
     `);
     return {
@@ -46,10 +48,33 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       members: members.map((m) => ({
         userId: m.user_id,
         muted: m.muted,
+        snoozed: m.snoozed,
         following: m.following,
         lastReadSeq: Number(m.last_read_seq),
         lastReadAt: m.last_read_at?.toISOString() ?? null,
       })),
+    };
+  }
+
+  /** Точечный PK-запрос состояния участника для `WebPushWorker` (#1624):
+   *  не загружает весь состав большой группы на каждую отложенную джобу. */
+  async memberState(conversationId: string, userId: string): Promise<ChatMemberState | null> {
+    const rows = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
+      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at
+      FROM conversation_members
+      WHERE conversation_id = ${conversationId}::uuid
+        AND user_id = ${userId}::uuid
+        AND hidden = false
+    `);
+    const m = rows[0];
+    if (!m) return null;
+    return {
+      userId: m.user_id,
+      muted: m.muted,
+      snoozed: m.snoozed,
+      following: m.following,
+      lastReadSeq: Number(m.last_read_seq),
+      lastReadAt: m.last_read_at?.toISOString() ?? null,
     };
   }
 

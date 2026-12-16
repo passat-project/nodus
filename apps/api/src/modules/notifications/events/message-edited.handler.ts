@@ -15,6 +15,8 @@ interface MessageEditedPayload {
   messageId?: string;
   authorId?: string;
   text?: string;
+  /** Формат текста после правки (#720, ADR-0063). */
+  textFormat?: string;
   seq?: number;
   /** Момент правки (#771): прочитанное после него не уведомляем. */
   editedAt?: string;
@@ -27,6 +29,8 @@ interface MessageEditedPayload {
   directMentionedUserIds?: string[];
   /** Тихое системное обновление (дописывание пачки файлов задачи, #495): уведомления не шлём. */
   silent?: boolean;
+  /** Осознанная правка с колокольчиком «Уведомить прочитавших» (#1624). */
+  notifyReaders?: boolean;
 }
 
 /**
@@ -78,6 +82,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
           messageId: payload.messageId,
           authorId: payload.authorId,
           text: payload.text ?? '',
+          ...(payload.textFormat ? { textFormat: payload.textFormat } : {}),
           seq: payload.seq,
           ...(payload.editedAt ? { editedAt: payload.editedAt } : {}),
           threadRootId: payload.threadRootId ?? null,
@@ -85,6 +90,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
           previousMentionedUserIds: payload.previousMentionedUserIds ?? [],
           previousMentionedAll: payload.previousMentionedAll ?? false,
           directMentionedUserIds: payload.directMentionedUserIds ?? [],
+          ...(payload.notifyReaders === true ? { notifyReaders: true } : {}),
         },
       },
       state,

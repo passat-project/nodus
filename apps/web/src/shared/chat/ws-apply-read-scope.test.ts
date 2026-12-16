@@ -142,12 +142,17 @@ describe('applyReadEvent: область квитанции (#1026)', () => {
     expect(reply?.readBy).toEqual([]);
   });
 
-  it('temp-сообщения (seq=0), системные логи и правки после readAt не получают чужое прочтение (#1516)', () => {
+  it('temp-сообщения (seq=0), системные логи и громкие правки после readAt не получают чужое прочтение (#1516, #1624)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     seed(client, [
       msg({ id: 'temp', seq: 0 }),
       msg({ id: 'sys', kind: 'system', seq: 2 }),
-      msg({ id: 'edited-later', seq: 3, editedAt: '2026-09-27T10:05:00Z' }),
+      msg({
+        id: 'edited-later',
+        seq: 3,
+        editedAt: '2026-09-27T10:05:00Z',
+        editNotifiedAt: '2026-09-27T10:05:00Z',
+      }),
       msg({ id: 'normal', seq: 4, editedAt: '2026-09-27T09:55:00Z' }),
     ]);
 
@@ -208,12 +213,13 @@ describe('applyReadEvent: область квитанции (#1026)', () => {
     expect(items(client)[1]?.readAt).toBeNull();
   });
 
-  it('patchConversationReadAt и mergeStaleConversationPage уважают editedAt и удаление участника (#1516)', () => {
+  it('patchConversationReadAt и mergeStaleConversationPage уважают editNotifiedAt и удаление участника (#1516, #1624)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const edited = msg({
       id: 'm-edited',
       seq: 5,
       editedAt: '2026-09-27T10:05:00Z',
+      editNotifiedAt: '2026-09-27T10:05:00Z',
       readAt: null,
     });
     client.setQueryData(chatKeys.conversations(), {

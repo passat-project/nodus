@@ -6,7 +6,7 @@ import type { MessageRow } from './message-row.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { computeReadAt, computeReadBy } from './message-read-receipts.js';
 
-type ReadAtRow = Pick<MessageRow, 'authorId' | 'seq' | 'editedAt' | 'createdAt'>;
+type ReadAtRow = Pick<MessageRow, 'authorId' | 'seq' | 'editedAt' | 'editNotifiedAt' | 'createdAt'>;
 
 const T0 = new Date('2026-09-24T09:00:00Z');
 const T1 = new Date('2026-09-24T10:00:00Z');
@@ -14,7 +14,14 @@ const T2 = new Date('2026-09-24T11:00:00Z');
 const T3 = new Date('2026-09-24T12:00:00Z');
 
 function row(overrides: Partial<ReadAtRow> = {}): ReadAtRow {
-  return { authorId: 'me-1', seq: 5n, editedAt: null, createdAt: T0, ...overrides };
+  return {
+    authorId: 'me-1',
+    seq: 5n,
+    editedAt: null,
+    editNotifiedAt: null,
+    createdAt: T0,
+    ...overrides,
+  };
 }
 
 function member(overrides: Partial<MemberRow> = {}): MemberRow {
@@ -78,16 +85,22 @@ describe('computeReadAt (первый прочитавший, #102)', () => {
     expect(computeReadAt(row(), all, 'me-1')).toBe('2026-09-24T10:00:00.000Z');
   });
 
-  it('правка: неперечитавшие исключаются, readAt — первый перечитавший', () => {
+  it('осознанная правка (editNotifiedAt): неперечитавшие исключаются; тихая правка сохраняет readAt (#1624)', () => {
     const me = member({ userId: 'me-1' });
     const read = (id: string, at: Date) => member({ userId: id, lastReadSeq: 9n, lastReadAt: at });
-    const edited = row({ editedAt: T2 });
-    // a прочитал ДО правки — исключён; b перечитал после → его момент.
-    expect(computeReadAt(edited, [me, read('a', T1), read('b', T3)], 'me-1')).toBe(
+    // Тихая правка (только editedAt, без editNotifiedAt) не сбрасывает галочки.
+    const quietEdited = row({ editedAt: T2, editNotifiedAt: null });
+    expect(computeReadAt(quietEdited, [me, read('a', T1)], 'me-1')).toBe(
+      '2026-09-24T10:00:00.000Z',
+    );
+
+    // Осознанная правка с колокольчиком (editNotifiedAt = T2): a исключён, b перечитал после.
+    const loudEdited = row({ editedAt: T2, editNotifiedAt: T2 });
+    expect(computeReadAt(loudEdited, [me, read('a', T1), read('b', T3)], 'me-1')).toBe(
       '2026-09-24T12:00:00.000Z',
     );
-    // Никто не перечитал → null.
-    expect(computeReadAt(edited, [me, read('a', T1)], 'me-1')).toBeNull();
+    // Никто не перечитал после осознанной правки → null.
+    expect(computeReadAt(loudEdited, [me, read('a', T1)], 'me-1')).toBeNull();
   });
 
   it('lastReadAt=null при lastReadSeq>0 не считается прочитавшим', () => {
@@ -138,11 +151,16 @@ describe('computeReadBy (#102, #1569)', () => {
     ]);
   });
 
-  it('правка исключает прочитавшего до перечитывания', () => {
+  it('осознанная правка исключает прочитавшего до перечитывания; тихая сохраняет readBy (#1624)', () => {
     const me = member({ userId: 'me-1' });
     const read = (id: string, at: Date) => member({ userId: id, lastReadSeq: 9n, lastReadAt: at });
-    const edited = row({ editedAt: T2 });
-    expect(computeReadBy(edited, [me, read('a', T1), read('b', T3)], 'me-1')).toEqual([
+    const quietEdited = row({ editedAt: T2, editNotifiedAt: null });
+    expect(computeReadBy(quietEdited, [me, read('a', T1), read('b', T3)], 'me-1')).toEqual([
+      { userId: 'a', lastReadAt: T1 },
+      { userId: 'b', lastReadAt: T3 },
+    ]);
+    const loudEdited = row({ editedAt: T2, editNotifiedAt: T2 });
+    expect(computeReadBy(loudEdited, [me, read('a', T1), read('b', T3)], 'me-1')).toEqual([
       { userId: 'b', lastReadAt: T3 },
     ]);
   });

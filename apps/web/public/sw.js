@@ -19,11 +19,30 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Ручное обновление установленного PWA (#1325): кнопка «Обновить приложение»
-// шлёт SKIP_WAITING ожидающему воркеру, чтобы активировать новую версию сразу.
+// Ручное обновление установленного PWA (#1325) и оппортунистическое гашение
+// уведомлений из шторки при прочтении на другом устройстве (#1624).
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'SKIP_WAITING') {
     void self.skipWaiting();
+    return;
+  }
+  if (data.type === 'DISMISS_NOTIFICATIONS' && Array.isArray(data.tags)) {
+    const tags = data.tags.filter((t) => typeof t === 'string' && t.length > 0 && t.length <= 200);
+    if (tags.length === 0) return;
+    event.waitUntil(
+      Promise.all(
+        tags.map((tag) =>
+          self.registration
+            .getNotifications({ tag })
+            .then((list) => {
+              for (const n of list) n.close();
+            })
+            .catch(() => undefined),
+        ),
+      ),
+    );
   }
 });
 
@@ -158,6 +177,13 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of windowClients) {
         if (client.frameType === 'top-level' && 'focus' in client) {
           return client.focus().then(() => {
+            // Сигнализируем клиенту об осознанном открытии из пуша (#1624):
+            // снимает холодный замок внимания на мобильном PWA для POST /read.
+            try {
+              client.postMessage({ type: 'PUSH_OPENED' });
+            } catch {
+              // ignore
+            }
             if ('navigate' in client && client.url !== targetUrl) {
               return client.navigate(targetUrl).catch(() => undefined);
             }

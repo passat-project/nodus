@@ -70,6 +70,24 @@ describe('popupPayloadSchema (#618)', () => {
     ).toBe(false);
     expect(popupPayloadSchema.safeParse(base).success).toBe(false);
   });
+
+  it('priority принимает urgent/high/medium и опционален для старой оболочки (#1624)', () => {
+    for (const priority of ['urgent', 'high', 'medium'] as const) {
+      const parsed = popupPayloadSchema.safeParse({
+        ...base,
+        conversationId: CONVERSATION_ID,
+        priority,
+      });
+      expect(parsed.success && parsed.data.priority).toBe(priority);
+    }
+    expect(
+      popupPayloadSchema.safeParse({
+        ...base,
+        conversationId: CONVERSATION_ID,
+        priority: 'low',
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('popupAvoidRectSchema (#1502)', () => {

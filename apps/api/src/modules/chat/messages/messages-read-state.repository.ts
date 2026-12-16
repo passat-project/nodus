@@ -76,8 +76,14 @@ export class MessagesReadStateRepository {
                  AND msg.author_id <> ${userId}::uuid
                  AND msg.deleted_at IS NULL
                  AND NOT msg.obliterated
-                 AND msg.edited_at IS NOT NULL
-                 AND msg.edited_at > m.last_read_at
+                 AND (
+                   (msg.edit_notified_at IS NOT NULL AND msg.edit_notified_at > m.last_read_at)
+                   OR (msg.edited_at IS NOT NULL
+                       AND msg.edited_at > m.last_read_at
+                       AND msg.mentioned_user_ids IS NOT NULL
+                       AND (msg.mentioned_user_ids @> to_jsonb(${userId}::text)
+                            OR msg.mentioned_user_ids @> to_jsonb('all'::text)))
+                 )
              ))
       RETURNING m.last_read_seq, m.last_read_at
     `);
@@ -103,8 +109,14 @@ export class MessagesReadStateRepository {
                      AND msg.author_id <> ${userId}::uuid
                      AND msg.deleted_at IS NULL
                      AND NOT msg.obliterated
-                     AND msg.edited_at IS NOT NULL
-                     AND msg.edited_at > m.last_feed_read_at
+                     AND (
+                       (msg.edit_notified_at IS NOT NULL AND msg.edit_notified_at > m.last_feed_read_at)
+                       OR (msg.edited_at IS NOT NULL
+                           AND msg.edited_at > m.last_feed_read_at
+                           AND msg.mentioned_user_ids IS NOT NULL
+                           AND (msg.mentioned_user_ids @> to_jsonb(${userId}::text)
+                                OR msg.mentioned_user_ids @> to_jsonb('all'::text)))
+                     )
                  ))
           RETURNING m.last_feed_read_seq, m.last_feed_read_at
         `,

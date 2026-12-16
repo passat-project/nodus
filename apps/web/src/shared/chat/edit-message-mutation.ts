@@ -27,23 +27,25 @@ export function useEditMessage(conversationId: string, draftScope?: string) {
           ...(vars.attachmentRenames !== undefined
             ? { attachmentRenames: vars.attachmentRenames }
             : {}),
+          ...(vars.notifyReaders === true ? { notifyReaders: true } : {}),
         },
       }),
 
     onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey: chatKeys.messages(conversationId) });
       const snapshot = snapshotMessages(qc, conversationId);
-      // «Повторный пуш прочитавшим» (решение #41, #1516): editedAt + сброс readAt
-      // и readBy — галочки read→sent, «Просмотрено» и ПКМ «Кто просмотрел»
-      // сбрасываются синхронно до ответа сервера (I4). Состав вложений (#188):
-      // окно дало оптимистичный список — применяем ДО ответа сервера.
+      // Тихая правка (#1624) меняет только текст и `editedAt`, сохраняя галочки
+      // `readAt`/`readBy` без мигания. При включённом колокольчике (`notifyReaders`)
+      // синхронно ставим `editNotifiedAt` и сбрасываем `readAt`/`readBy` (I4).
+      const nowIso = new Date().toISOString();
       mapMessage(qc, conversationId, vars.messageId, (m) => ({
         ...m,
         text: vars.text,
         ...(vars.textFormat !== undefined ? { textFormat: vars.textFormat } : {}),
-        editedAt: new Date().toISOString(),
-        readAt: null,
-        readBy: [],
+        editedAt: nowIso,
+        ...(vars.notifyReaders === true
+          ? { editNotifiedAt: nowIso, readAt: null, readBy: [] }
+          : {}),
         ...(vars.optimisticAttachments !== undefined
           ? { attachments: vars.optimisticAttachments }
           : {}),

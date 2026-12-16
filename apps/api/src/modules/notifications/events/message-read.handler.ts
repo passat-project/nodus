@@ -8,13 +8,14 @@ interface MessageReadPayload {
   conversationId: string;
   userId: string;
   upToSeq: number;
+  /** Область чтения (#1624): `null` — лента, `uuid` — тред, `undefined` — старое событие без фильтра. */
+  threadRootId?: string | null;
 }
 
 /**
- * Подписчик `chat.message_read` (#100): вход в источник гасит журнал этого
- * пользователя по беседе (high/medium/low до watermark; автопрочтение
- * высокого приоритета) и останавливает срочные повторы (C2: прочитал → стоп;
- * строка висит до ознакомления). Идемпотентно: повторное гашение — no-op.
+ * Подписчик `chat.message_read` (#100, #1624): вход в источник гасит журнал
+ * этого пользователя по беседе в своей области (`thread_root_id`) до watermark
+ * и останавливает срочные повторы. Идемпотентно: повторное гашение — no-op.
  */
 @Injectable()
 export class MessageReadHandler implements DomainEventHandler<MessageReadPayload> {
@@ -27,8 +28,10 @@ export class MessageReadHandler implements DomainEventHandler<MessageReadPayload
 
   async handle(event: DomainEvent<MessageReadPayload>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
-    const { conversationId, userId, upToSeq } = event.payload;
+    const { conversationId, userId, upToSeq, threadRootId } = event.payload;
     if (!conversationId || !userId || typeof upToSeq !== 'number') return;
-    await this.service.markReadBySource(userId, conversationId, upToSeq);
+    // Передаём `threadRootId` как есть (без `?? null`): `undefined` сохраняет
+    // обратную совместимость со старыми событиями без этого поля (#1624).
+    await this.service.markReadBySource(userId, conversationId, upToSeq, threadRootId);
   }
 }

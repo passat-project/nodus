@@ -17,13 +17,14 @@ import { attachPreviewImages, hasAttachPreview } from './attach-preview.js';
 import { AttachSendRow } from './attach-send-row.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
 import { ComposerFormatToggleButton } from './chat-composer-format-toggle.js';
+import { ComposerEditNotifyButton } from './composer-edit-notify.js';
 import { addFiles, replaceFile } from './composer-files.js';
 import { useAttachSendDialog } from './dialog-stores.js';
 import { ImageLightbox } from './image-lightbox.js';
 import { ComposerBanner } from './composer-banner.js';
 import { FileDropOverlay, useFileDrop } from './feed-dropzone.js';
 import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
-import { scopeConversationOf } from './scope-conversations.js';
+import { scopeConversationOf, scopeEditNotifyAllowed } from './scope-conversations.js';
 import { useAttachSend } from './use-attach-send.js';
 
 /**
@@ -345,6 +346,9 @@ export function AttachSendDialogHost() {
               onToggle={() => setToolbarOpen((v) => !v)}
               align=""
             />
+            {editMode && scopeEditNotifyAllowed(scope) ? (
+              <ComposerEditNotifyButton draftKey={scope} disabled={sending} />
+            ) : null}
           </div>
           <Button type="button" variant="ghost" onClick={cancelAll}>
             {ui.common.cancel}

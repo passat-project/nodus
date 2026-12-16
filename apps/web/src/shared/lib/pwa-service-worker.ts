@@ -1,5 +1,15 @@
 import { getApiMockConfig } from '../api/api-mock-config.js';
+import { markUserInteraction } from '../attention/attention-store.js';
 import { isDesktopShell } from '../desktop/desktop-bridge.js';
+
+/** Префиксы Web Push тегов сущностей (согласовано с `web-push-payload.ts`, #1624). */
+const ENTITY_PUSH_TAG_PREFIXES = [
+  'chat:',
+  'task:',
+  'letter:',
+  'project:',
+  'calendar_event:',
+] as const;
 
 /** Обновление SW не чаще раза в 5 минут при возврате в приложение (#1325). */
 const UPDATE_THROTTLE_MS = 5 * 60 * 1000;
@@ -11,6 +21,7 @@ let lastUpdateAt = 0;
 let listenersBound = false;
 let loadHandler: (() => void) | null = null;
 let visibilityHandler: (() => void) | null = null;
+let swMessageHandler: ((event: MessageEvent) => void) | null = null;
 
 /** Только для тестов: сбросить сохранённую регистрацию, троттлинг и слушатели. */
 export function resetPwaServiceWorkerForTests(): void {
@@ -21,6 +32,10 @@ export function resetPwaServiceWorkerForTests(): void {
   if (visibilityHandler) {
     document.removeEventListener('visibilitychange', visibilityHandler);
     visibilityHandler = null;
+  }
+  if (swMessageHandler && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.removeEventListener('message', swMessageHandler);
+    swMessageHandler = null;
   }
   listenersBound = false;
   registration = null;
@@ -62,6 +77,48 @@ export function registerPwaServiceWorker(): void {
     void currentRegistration().then((reg) => reg?.update().catch(() => undefined));
   };
   document.addEventListener('visibilitychange', visibilityHandler);
+
+  // Сообщение `PUSH_OPENED` из `sw.js` при тапе на пуш (#1624): фиксируем
+  // осознанное взаимодействие, чтобы сразу ушла квитанция `POST /read`.
+  swMessageHandler = (event: MessageEvent) => {
+    const data = event.data as { type?: unknown } | null;
+    if (data && data.type === 'PUSH_OPENED') {
+      markUserInteraction();
+    }
+  };
+  navigator.serviceWorker.addEventListener('message', swMessageHandler);
+}
+
+/**
+ * Оппортунистически закрывает системные уведомления живого PWA по точному
+ * списку тегов или по `sourceId` (все префиксы сущностей из `web-push-payload.ts`, #1624).
+ * В десктоп-оболочке и при отсутствии активного SW — безопасный no-op.
+ */
+export function dismissPwaNotifications(tagsOrSourceId: string | readonly string[]): void {
+  if (isDesktopShell() || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return;
+  }
+  const tags =
+    typeof tagsOrSourceId === 'string'
+      ? ENTITY_PUSH_TAG_PREFIXES.map((prefix) => `${prefix}${tagsOrSourceId}`)
+      : [...tagsOrSourceId];
+  if (tags.length === 0) return;
+  const controller = navigator.serviceWorker.controller;
+  if (controller) {
+    try {
+      controller.postMessage({ type: 'DISMISS_NOTIFICATIONS', tags });
+      return;
+    } catch {
+      // Fallback через активную регистрацию ниже.
+    }
+  }
+  void currentRegistration().then((reg) => {
+    try {
+      reg?.active?.postMessage({ type: 'DISMISS_NOTIFICATIONS', tags });
+    } catch {
+      // ignore
+    }
+  });
 }
 /** Текущая регистрация SW (сохранённая при регистрации или найденная по scope). */
 async function currentRegistration(): Promise<ServiceWorkerRegistration | null> {

@@ -4,17 +4,18 @@ import {
   stripMentionTokens,
   stripRichTextToPlain,
   ui,
+  type PopupPriority,
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
-import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { threadNotifyAllowed } from '../chat/thread-notify-gate.js';
+import { getOwnReadWatermark } from '../socket/read-sync.js';
 import {
   desktopFlashTaskbar,
   desktopLogPopupDecision,
@@ -56,7 +57,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     record(ids, 'invalid_payload', 'schema');
     return;
   }
-  const { conversationId, urgent, mentionedUserIds } = parsed.data;
+  const { conversationId, conversationType, urgent, mentionedUserIds } = parsed.data;
   // Сужаем один раз: вложенная showPopup не сохраняет narrowing `message`
   // (сообщение схемы опционально).
   const incoming = message;
@@ -70,10 +71,12 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     record(ids, 'muted');
     return;
   }
-  // #771: сообщение уже прочитано на этом/другом устройстве (read-событие
-  // обогнало live-путь) — попап не показываем. Кэша беседы нет — не гадаем.
+  // #771, #1624: сообщение уже прочитано на этом/другом устройстве (read-событие
+  // обогнало live-путь или пришло до холодного кэша беседы) — проверяем и кэш,
+  // и локальный `ownReadWatermark`.
   const cached = cachedConversation(queryClient, conversationId);
-  if (cached && (cached.myLastReadSeq ?? 0) >= incoming.seq) {
+  const watermarkSeq = getOwnReadWatermark(conversationId)?.upToSeq ?? 0;
+  if (Math.max(cached?.myLastReadSeq ?? 0, watermarkSeq) >= incoming.seq) {
     record(ids, 'read');
     return;
   }
@@ -101,12 +104,12 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
         : 'other_conversation';
 
   if (!urgent) {
-    const flags = conversationFlags(queryClient, conversationId);
-    if (flags?.muted) {
+    // Используем `cachedConversation` (#1624) — видит и scoped-кэши/проекты.
+    if (cached?.muted) {
       record(ids, 'muted');
       return;
     }
-    if (flags?.snoozed) {
+    if (cached?.snoozed) {
       record(ids, 'snoozed');
       return;
     }
@@ -122,14 +125,35 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       message.threadRootId,
       mentionedUserIds,
     ).then((allowed) => {
-      if (allowed) showPopup();
-      else record(ids, 'thread_wait');
+      if (!allowed) {
+        record(ids, 'thread_wait');
+        return;
+      }
+      // Повторная проверка после await (#1624): за время HTTP-запроса могли прочитать.
+      const freshReadSeq = Math.max(
+        cachedConversation(queryClient, conversationId)?.myLastReadSeq ?? 0,
+        getOwnReadWatermark(conversationId)?.upToSeq ?? 0,
+      );
+      if (freshReadSeq >= incoming.seq) {
+        record(ids, 'read');
+        return;
+      }
+      showPopup();
     });
     return;
   }
   showPopup();
 
   function showPopup(): void {
+    // Приоритет карточки в стеке оболочки (#1624): urgent > high (direct/упоминание/тред) > medium.
+    const mentionedMe =
+      meId !== null && (mentionedUserIds.includes(meId) || mentionedUserIds.includes('all'));
+    const convType = conversationType ?? cached?.type;
+    const priority: PopupPriority = urgent
+      ? 'urgent'
+      : mentionedMe || incoming.threadRootId !== null || convType === 'direct'
+        ? 'high'
+        : 'medium';
     // Гейт пропустил: пользователь не «смотрит в беседу» — фиксируем почему
     // (иначе успешный попап не отличить от «тишины без следа»).
     record(ids, 'not_active', passDetail);
@@ -178,6 +202,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       previewAttachment,
       messageSeq: incoming.seq,
       urgent,
+      priority,
       canReply: true,
       ...(inActiveChat ? { inActiveChat: true } : {}),
     })
@@ -275,17 +300,6 @@ function attachmentLabel(
                   ? t.attachmentAudio
                   : t.attachmentFile;
   return attachments.length > 1 ? `${label} ×${attachments.length}` : label;
-}
-
-/** Mute/snooze беседы из кэша списка (WS-инвалидация несёт свежесть). */
-function conversationFlags(
-  queryClient: QueryClient,
-  conversationId: string,
-): { muted: boolean; snoozed: boolean } | null {
-  const cache = queryClient.getQueryData<{
-    items?: { id: string; muted: boolean; snoozed: boolean }[];
-  }>(chatKeys.conversations());
-  return cache?.items?.find((c) => c.id === conversationId) ?? null;
 }
 
 /** Аватар для мини-UI попапа: окно живёт в tauri-origine (index.html), поэтому

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { messageSchema, linkPreviewSchema } from '../chat/chat.schemas.js';
+import { conversationTypeSchema, messageSchema, linkPreviewSchema } from '../chat/chat.schemas.js';
 import { entityMentionKindSchema } from '../chat/entity-mentions.js';
 import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
@@ -176,6 +176,9 @@ export type ChatMemberRoleChangedPayload = z.infer<typeof chatMemberRoleChangedP
 
 export const chatMessageSentPayloadSchema = z.object({
   conversationId: z.uuid(),
+  /** Тип беседы (#1624): нужен клиенту при холодном кэше списка бесед, чтобы
+   *  точно определить приоритет десктоп-попапа (`direct` → `high`, иначе `medium`). */
+  conversationType: conversationTypeSchema.optional(),
   messageId: z.uuid(),
   /** Порядковый номер в беседе (курсор подписчиков: seq > lastSeen). */
   seq: z.number().int().min(1),
@@ -225,6 +228,9 @@ export const chatMessageEditedPayloadSchema = z.object({
   /** Тихое обновление системного сообщения (дописывание пачки файлов задачи, #495):
    *  notifications не шлёт колокольчик/push, лента обновляется вживую. */
   silent: z.boolean().optional(),
+  /** Осознанная правка с колокольчиком (#1624): true — уведомить уже прочитавших;
+   *  отсутствует / false — тихая правка (уведомляются только новые @упоминания). */
+  notifyReaders: z.boolean().optional(),
 });
 export type ChatMessageEditedPayload = z.infer<typeof chatMessageEditedPayloadSchema>;
 

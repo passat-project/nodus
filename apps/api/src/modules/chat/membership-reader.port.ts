@@ -10,6 +10,8 @@ export interface ChatMemberState {
   userId: string;
   /** Звук выключен: ярус понижается до background (ADR-0016 §3). */
   muted: boolean;
+  /** Беседа отложена («Посмотреть позже», #1624): не-срочный Web Push пропускается. */
+  snoozed?: boolean;
   /** Подписка на уведомления и счётчики папки (`project_node`, #456); по умолчанию true. */
   following?: boolean;
   /** Курсор беседы (бейдж непрочитанного, #771): уведомление о сообщении
@@ -42,6 +44,10 @@ export const CHAT_MEMBERSHIP_READER = Symbol('CHAT_MEMBERSHIP_READER');
 export interface ChatMembershipReader {
   /** Состав беседы с mute-флагами; null — беседы нет. */
   conversationState(conversationId: string): Promise<ChatConversationState | null>;
+
+  /** Точечное состояние одного активного (не скрывшего беседу) участника по PK
+   *  `(conversation_id, user_id)` для фоновой перепроверки `WebPushWorker` (#1624). */
+  memberState?(conversationId: string, userId: string): Promise<ChatMemberState | null>;
 
   /** Наблюдатели треда (автор корня/реплаи/подписчики/@упомянутые). */
   threadWatcherIds(threadRootId: string): Promise<string[]>;

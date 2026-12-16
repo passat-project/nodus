@@ -135,6 +135,7 @@ describe('chat-drafts (#188: правка с вложениями)', () => {
       messageId: 'm1',
       originalText: 'текст',
       originalIds: ['a', 'b'],
+      notifyReaders: false,
     });
     expect(draft.text).toBe('текст');
     expect(draft.attachments.map((a) => a.localId)).toEqual(['a', 'b']);
@@ -162,5 +163,23 @@ describe('chat-drafts (#188: правка с вложениями)', () => {
 
     const draft = useChatDrafts.getState().drafts['conversation:c1'] ?? EMPTY_DRAFT;
     expect(draft.attachments.map((a) => a.localId)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('setEditNotifyReaders переключает колокольчик и пробрасывает notifyReaders в toEditVars (#1624)', () => {
+    const message = { id: 'm1', text: 'текст', attachments: [] } as unknown as ChatMessage;
+    useChatDrafts.getState().setEdit('conversation:c1', message);
+    expect(useChatDrafts.getState().drafts['conversation:c1']?.edit?.notifyReaders).toBe(false);
+
+    useChatDrafts.getState().setEditNotifyReaders('conversation:c1', true);
+    const edit = useChatDrafts.getState().drafts['conversation:c1']?.edit ?? null;
+    expect(edit?.notifyReaders).toBe(true);
+    expect(toEditVars({ text: 'обновлено', attachments: [], edit })?.notifyReaders).toBe(true);
+
+    // Повторное выключение возвращает тихую правку (без поля notifyReaders).
+    useChatDrafts.getState().setEditNotifyReaders('conversation:c1', false);
+    const quietEdit = useChatDrafts.getState().drafts['conversation:c1']?.edit ?? null;
+    expect(
+      toEditVars({ text: 'обновлено', attachments: [], edit: quietEdit })?.notifyReaders,
+    ).toBeUndefined();
   });
 });

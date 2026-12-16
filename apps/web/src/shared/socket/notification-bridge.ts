@@ -1,4 +1,4 @@
-import type { NotificationSnapshot } from '@nodus/contracts';
+import type { NotificationSnapshot, NotificationSource } from '@nodus/contracts';
 
 /**
  * Порт-адаптер «сокет → фича уведомлений» (паттерн card-bridge, #100):
@@ -8,10 +8,11 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 export interface NotificationSink {
   /** Уведомление создано/повторено (тост по ярусу + счётчики). */
   dispatched: (snapshot: NotificationSnapshot, attempt: number) => void;
-  /** Гашение (вкладки синхронны, D2). */
+  /** Гашение (вкладки синхронны, D2; `sourceType` отличает беседы от карточек, #1624). */
   read: (payload: {
     userId: string;
     sourceId: string | null;
+    sourceType?: NotificationSource;
     notificationIds: string[] | null;
   }) => void;
   /** Прочтение беседы на любом устройстве (#771): погасить тосты до seq. */
@@ -33,8 +34,9 @@ export function notificationRead(
   userId: string,
   sourceId: string | null,
   notificationIds: string[] | null = null,
+  sourceType?: NotificationSource,
 ): void {
-  sink?.read({ userId, sourceId, notificationIds });
+  sink?.read({ userId, sourceId, sourceType, notificationIds });
 }
 
 /** Прочтение беседы (своё, с любого устройства) — тост до watermark гаснет. */

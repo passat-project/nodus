@@ -45,6 +45,8 @@ export interface MessageEditedInsertEvent {
     previousMentionedUserIds?: string[];
     previousMentionedAll?: boolean;
     directMentionedUserIds?: string[];
+    /** Осознанная правка с колокольчиком «Уведомить прочитавших» (#1624). */
+    notifyReaders?: boolean;
   };
 }
 
@@ -127,37 +129,33 @@ export function buildInsertsFromEditedEvent(
   // (курсор дошёл до seq и метка чтения позже editedAt). Прочитал раньше
   // правки — уведомление нужно: текст на экране изменился.
   const editedAtMs = event.payload.editedAt ? Date.parse(event.payload.editedAt) : Number.NaN;
-  const members = state.members.filter((m) => {
+  const notifyReaders = event.payload.notifyReaders === true;
+  // Отсекаем тех, кто уже перечитал сообщение ПОСЛЕ правки (`lastReadAt >= editedAt`,
+  // включая новые @упоминания — текст и упоминание уже видны на экране, #771, #1624).
+  const eligible = state.members.filter((m) => {
+    if (m.userId === event.payload.authorId) return false;
     if ((m.lastReadSeq ?? 0) < event.payload.seq) return true;
-    const readAtMs = m.lastReadAt == null ? Number.NaN : Date.parse(m.lastReadAt);
-    if (Number.isNaN(editedAtMs) || Number.isNaN(readAtMs)) return true;
-    return readAtMs < editedAtMs;
+    if (m.lastReadAt == null || Number.isNaN(editedAtMs)) return true;
+    const readAtMs = Date.parse(m.lastReadAt);
+    return Number.isNaN(readAtMs) || readAtMs < editedAtMs;
   });
-  // #974: правка ответа в обсуждении — только наблюдателям треда (иначе
-  // правка в канале на 170 человек будила всех); правка ленты — как раньше,
-  // всем членам беседы. Новый @упомянутый получает уведомление в любом случае.
-  const audience = new Set<string>(
-    threadRootId === null
-      ? members.map((m) => m.userId)
-      : members.filter((m) => watchers.has(m.userId)).map((m) => m.userId),
-  );
-  for (const userId of mentioned) audience.add(userId);
-  return members
-    .filter((m) => m.userId !== event.payload.authorId && audience.has(m.userId))
-    .map((m) => {
-      // Первый личный тэг — high (broadcast в истории его НЕ глушит,
-      // вердикт владельца 10.10: «@Все → @Анна — Анне высший»); или
-      // первый broadcast («Все» добавлен правкой, человека не тэгали).
-      const newly =
-        mentioned.has(m.userId) &&
-        !everDirect.has(m.userId) &&
-        (directNew.has(m.userId) || !hadAllBefore);
-      const kind = newly ? 'chat.mention' : 'chat.message_edited';
-      return {
+
+  const inserts: NotificationInsert[] = [];
+  for (const m of eligible) {
+    // Первый личный тэг — high (broadcast в истории его НЕ глушит,
+    // вердикт владельца 10.10: «@Все → @Анна — Анне высший»); или
+    // первый broadcast («Все» добавлен правкой, человека не тэгали).
+    const newlyMentioned =
+      mentioned.has(m.userId) &&
+      !everDirect.has(m.userId) &&
+      (directNew.has(m.userId) || !hadAllBefore);
+
+    if (newlyMentioned) {
+      inserts.push({
         id: randomUUID(),
         user_id: m.userId,
-        priority: KIND_PRIORITY[kind],
-        kind,
+        priority: m.muted ? 'low' : KIND_PRIORITY['chat.mention'],
+        kind: 'chat.mention',
         source_type: 'conversation',
         source_id: event.payload.conversationId,
         source_seq: BigInt(event.payload.seq),
@@ -169,6 +167,37 @@ export function buildInsertsFromEditedEvent(
         message_id: event.payload.messageId,
         thread_root_id: threadRootId,
         event_id: event.id,
-      };
+      });
+      continue;
+    }
+
+    // Обычная тихая правка (`notifyReaders !== true`) никого не будит (#1624).
+    if (!notifyReaders) continue;
+    // Осознанная правка с колокольчиком уведомляет СТРОГО тех, кто уже читал
+    // сообщение ДО правки (`lastReadSeq >= seq`, включая исторических читателей
+    // с `lastReadAt == null`), уважает `following` в `project_node` и `watchers` в треде.
+    const alreadyReadBeforeEdit = (m.lastReadSeq ?? 0) >= event.payload.seq;
+    if (!alreadyReadBeforeEdit) continue;
+    if (state.type === 'project_node' && m.following === false) continue;
+    if (threadRootId !== null && !watchers.has(m.userId)) continue;
+
+    inserts.push({
+      id: randomUUID(),
+      user_id: m.userId,
+      priority: m.muted ? 'low' : KIND_PRIORITY['chat.message_edited'],
+      kind: 'chat.message_edited',
+      source_type: 'conversation',
+      source_id: event.payload.conversationId,
+      source_seq: BigInt(event.payload.seq),
+      actor_id: event.payload.authorId,
+      preview: previewOf(text),
+      urgent_text: null,
+      conversation_id: event.payload.conversationId,
+      conversation_title: state.title,
+      message_id: event.payload.messageId,
+      thread_root_id: threadRootId,
+      event_id: event.id,
     });
+  }
+  return inserts;
 }

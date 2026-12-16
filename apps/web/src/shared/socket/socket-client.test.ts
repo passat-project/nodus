@@ -228,9 +228,10 @@ describe('dispatchNotification: notification.read (#771)', () => {
       payload: {
         userId: OTHER,
         sourceId: 'src-1',
+        sourceType: 'task',
         notificationIds: ['n1', 42, null, 'n2'],
       },
     });
-    expect(notificationRead).toHaveBeenCalledWith(OTHER, 'src-1', ['n1', 'n2']);
+    expect(notificationRead).toHaveBeenCalledWith(OTHER, 'src-1', ['n1', 'n2'], 'task');
   });
 });
