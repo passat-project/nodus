@@ -134,6 +134,36 @@ export function ChatPage() {
     return () => setPortalTabTitle(undefined);
   }, [tabTitle]);
 
+  /** Очищает унаследованные флаги прошлых слоёв мессенджера перед пушем новой записи. */
+  const cleanChatLayerState = <T extends object>(prev: T | undefined | null) => {
+    const base = { ...stripExitGuardFlags(prev) } as Record<string, unknown>;
+    delete base.nodusMobileChat;
+    delete base.nodusMobileThread;
+    delete base.nodusMobileProject;
+    delete base.nodusProjectDrill;
+    delete base.nodusProjectDrillDepth;
+    return base;
+  };
+
+  /** Откатывает `1 + drillDepth` шагов истории (саму запись чата/проекта и вложенные слои `ProjectSpace`). */
+  const popWithProjectDrill = (state: {
+    nodusProjectDrill?: boolean;
+    nodusProjectDrillDepth?: number;
+  }) => {
+    const drillDepth =
+      typeof state.nodusProjectDrillDepth === 'number'
+        ? Math.max(0, state.nodusProjectDrillDepth)
+        : state.nodusProjectDrill
+          ? 1
+          : 0;
+    const steps = 1 + drillDepth;
+    if (steps > 1 && typeof window.history.go === 'function') {
+      window.history.go(-steps);
+    } else {
+      window.history.back();
+    }
+  };
+
   const currentHistoryState = () =>
     (getActiveMobileHistory()?.location.state ?? window.history.state) as {
       nodusMobileProject?: boolean;
@@ -173,7 +203,7 @@ export function ChatPage() {
                     thread: undefined,
                   }),
                   state: (prev) => ({
-                    ...stripExitGuardFlags(prev),
+                    ...cleanChatLayerState(prev),
                     nodusMobileProject: true,
                   }),
                 });
@@ -181,18 +211,7 @@ export function ChatPage() {
               }
               const state = currentHistoryState();
               if (state?.nodusMobileProject && !state.nodusOverlay) {
-                const drillDepth =
-                  typeof state.nodusProjectDrillDepth === 'number'
-                    ? Math.max(0, state.nodusProjectDrillDepth)
-                    : state.nodusProjectDrill
-                      ? 1
-                      : 0;
-                const steps = 1 + drillDepth;
-                if (steps > 1 && typeof window.history.go === 'function') {
-                  window.history.go(-steps);
-                } else {
-                  window.history.back();
-                }
+                popWithProjectDrill(state);
                 return;
               }
               void navigate({
@@ -220,7 +239,7 @@ export function ChatPage() {
           ...(mobile
             ? {
                 state: (prev) => ({
-                  ...stripExitGuardFlags(prev),
+                  ...cleanChatLayerState(prev),
                   nodusMobileChat: true,
                 }),
               }
@@ -247,7 +266,7 @@ export function ChatPage() {
           ...(mobile
             ? {
                 state: (prev) => ({
-                  ...stripExitGuardFlags(prev),
+                  ...cleanChatLayerState(prev),
                   nodusMobileChat: true,
                 }),
               }
@@ -258,7 +277,7 @@ export function ChatPage() {
         if (isMobileViewport()) {
           const state = currentHistoryState();
           if (state?.nodusMobileChat && !state.nodusMobileThread && !state.nodusOverlay) {
-            window.history.back();
+            popWithProjectDrill(state);
             return;
           }
           void navigate({
@@ -318,6 +337,7 @@ export function ChatPage() {
             to: '/chat/$conversationId',
             params: { conversationId: conversationId ?? '' },
             search: (prev) => ({ ...prev, thread: undefined }),
+            state: (prev) => prev,
             replace: true,
           });
           return;

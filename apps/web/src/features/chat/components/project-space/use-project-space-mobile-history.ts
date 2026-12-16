@@ -34,7 +34,8 @@ export function useProjectSpaceMobileHistory({
 }: {
   enabled: boolean;
   layerDepth: number;
-  onBackCloseLayer: () => void;
+  /** Закрывает ровно `steps` верхних активных слоёв проекта за один проход. */
+  onBackCloseLayer: (steps: number) => void;
 }) {
   const pushedDepthRef = useRef(0);
   const retiringRef = useRef(false);
@@ -90,11 +91,11 @@ export function useProjectSpaceMobileHistory({
     if (!history) return;
 
     return history.subscribe(({ location, action }) => {
+      if (action.type !== 'BACK' && action.type !== 'GO') return;
       if (retiringRef.current) {
         retiringRef.current = false;
         return;
       }
-      if (action.type !== 'BACK' && action.type !== 'GO') return;
       if (pushedDepthRef.current === 0) return;
 
       const nextDepth = drillDepthOf(location.state);
@@ -102,9 +103,7 @@ export function useProjectSpaceMobileHistory({
 
       const steps = pushedDepthRef.current - nextDepth;
       pushedDepthRef.current = nextDepth;
-      for (let i = 0; i < steps; i += 1) {
-        closeRef.current();
-      }
+      closeRef.current(steps);
     });
   }, [enabled]);
 }

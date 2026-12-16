@@ -63,20 +63,33 @@ function clearFallbackTimer(): void {
 }
 
 /**
- * Снимает флаги корневого якоря (`nodusExitGuard` / `nodusExitRoot`) и служебные
- * идентификаторы прошлой записи истории (`key`, `__TSR_index`) при пуше дочерних слоёв
- * (карточек, шторок, поиска, ассистента, чата, проекта), чтобы признак корня жил строго
- * на одной записи глубины 0, а новая запись получила свежий `key` роутера.
+ * Снимает флаги корневого якоря (`nodusExitGuard` / `nodusExitRoot`), оверлея
+ * (`nodusOverlay` / `nodusOverlayDepth`) и служебные идентификаторы прошлой записи
+ * истории (`key`, `__TSR_index`) при пуше дочерних слоёв (карточек, поиска, ассистента,
+ * чата, проекта, подслоёв), чтобы асинхронно закрывающийся оверлей не просачивался в
+ * следующую запись стека, а `useMobileLayerHistory` выставлял свои флаги явно поверх.
  */
 export function stripExitGuardFlags<T extends object>(
   state: T | undefined | null,
-): T & { nodusExitGuard?: undefined; nodusExitRoot?: undefined } {
+): T & {
+  nodusExitGuard?: undefined;
+  nodusExitRoot?: undefined;
+  nodusOverlay?: undefined;
+  nodusOverlayDepth?: undefined;
+} {
   const copy = { ...(state ?? ({} as T)) } as Record<string, unknown>;
   delete copy.nodusExitGuard;
   delete copy.nodusExitRoot;
+  delete copy.nodusOverlay;
+  delete copy.nodusOverlayDepth;
   delete copy.key;
   delete copy.__TSR_index;
-  return copy as T & { nodusExitGuard?: undefined; nodusExitRoot?: undefined };
+  return copy as T & {
+    nodusExitGuard?: undefined;
+    nodusExitRoot?: undefined;
+    nodusOverlay?: undefined;
+    nodusOverlayDepth?: undefined;
+  };
 }
 
 /** Регистрирует активную историю мобильной оболочки (вызывается из `useMobileExitGuard`). */

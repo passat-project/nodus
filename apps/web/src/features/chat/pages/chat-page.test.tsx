@@ -240,13 +240,19 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
       thread: undefined,
     });
 
-    // Открытие и закрытие беседы + треда на мобильном.
+    // Открытие беседы очищает унаследованные флаги оверлея/треда/проекта.
     act(() => h.bodyProps.onSelectConversation('c-2', 'direct'));
     const selState = (
       h.navigate.mock.calls.at(-1)![0] as {
         state: (p: Record<string, unknown>) => Record<string, unknown>;
       }
-    ).state({ nodusExitGuard: true });
+    ).state({
+      nodusExitGuard: true,
+      nodusOverlay: true,
+      nodusOverlayDepth: 1,
+      nodusMobileThread: true,
+      nodusProjectDrill: true,
+    });
     expect(selState).toEqual({ nodusMobileChat: true });
 
     act(() => h.bodyProps.onOpenConversation('c-3', 'r-1'));
@@ -260,6 +266,17 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     window.history.replaceState({ nodusMobileChat: true }, '', window.location.href);
     act(() => h.bodyProps.onBackToList());
     expect(backSpy).toHaveBeenCalledTimes(2);
+
+    // Если в проектном пространстве по /chat/<id> открыты слои drill, ← откатывает 1 + drillDepth.
+    const backGoSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    window.history.replaceState(
+      { nodusMobileChat: true, nodusProjectDrill: true, nodusProjectDrillDepth: 2 },
+      '',
+      window.location.href,
+    );
+    act(() => h.bodyProps.onBackToList());
+    expect(backGoSpy).toHaveBeenCalledWith(-3);
+    backGoSpy.mockRestore();
 
     window.history.replaceState({}, '', window.location.href);
     act(() => h.bodyProps.onBackToList());
@@ -277,9 +294,16 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     act(() => h.bodyProps.onCloseThread());
     expect(backSpy).toHaveBeenCalledTimes(3);
 
-    window.history.replaceState({}, '', window.location.href);
+    window.history.replaceState({ nodusMobileChat: true }, '', window.location.href);
     act(() => h.bodyProps.onCloseThread());
-    expect(h.navigate.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ replace: true }));
+    const closeThreadFallback = h.navigate.mock.calls.at(-1)![0] as {
+      replace?: boolean;
+      state?: (p: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(closeThreadFallback.replace).toBe(true);
+    expect(closeThreadFallback.state?.({ nodusMobileChat: true })).toEqual({
+      nodusMobileChat: true,
+    });
 
     backSpy.mockRestore();
   });

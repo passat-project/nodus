@@ -220,10 +220,19 @@ export function ProjectSpace({
   useProjectSpaceMobileHistory({
     enabled: isMobile,
     layerDepth: mobileLayerDepth,
-    onBackCloseLayer: () => {
-      if (sidePanelOpen) setSidePanelOpen(false);
-      else if (activeFeedCard) setActiveFeedCard(null);
-      else if (channelThreadId) setChannelThreadId(null);
+    onBackCloseLayer: (steps) => {
+      let remaining = steps;
+      if (remaining > 0 && sidePanelOpen) {
+        setSidePanelOpen(false);
+        remaining -= 1;
+      }
+      if (remaining > 0 && activeFeedCard) {
+        setActiveFeedCard(null);
+        remaining -= 1;
+      }
+      if (remaining > 0 && channelThreadId) {
+        setChannelThreadId(null);
+      }
     },
   });
 

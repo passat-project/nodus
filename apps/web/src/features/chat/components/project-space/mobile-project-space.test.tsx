@@ -135,6 +135,14 @@ function createFakeHistory() {
       const loc = stack[stack.length - 1]!;
       subs.forEach((fn) => fn({ location: loc, action: { type: 'BACK' } }));
     }),
+    go: vi.fn((delta: number) => {
+      if (delta < 0) {
+        const steps = Math.min(stack.length - 1, Math.abs(delta));
+        for (let i = 0; i < steps; i += 1) stack.pop();
+      }
+      const loc = stack[stack.length - 1]!;
+      subs.forEach((fn) => fn({ location: loc, action: { type: 'GO' } }));
+    }),
     subscribe: (fn: Sub) => {
       subs.add(fn);
       return () => subs.delete(fn);
@@ -290,13 +298,21 @@ describe('Мобильная вкладка «Проекты» и простра
 
     // Первое «Назад» закрывает только «О проекте», обсуждение остаётся со своей записью в истории.
     act(() => fakeHistory.back());
-    expect(onBackCloseLayer).toHaveBeenCalledTimes(1);
+    expect(onBackCloseLayer).toHaveBeenLastCalledWith(1);
     expect(fakeHistory.depth).toBe(2);
     expect(fakeHistory.location.state.nodusProjectDrillDepth).toBe(1);
 
     // Второе «Назад» закрывает обсуждение и возвращает в «Ленту» проекта.
     act(() => fakeHistory.back());
-    expect(onBackCloseLayer).toHaveBeenCalledTimes(2);
+    expect(onBackCloseLayer).toHaveBeenLastCalledWith(1);
+    expect(fakeHistory.depth).toBe(1);
+
+    // Многошаговый откат (go(-2)) передаёт steps = 2 в одном вызове onBackCloseLayer.
+    rerender({ layerDepth: 0 });
+    rerender({ layerDepth: 2 });
+    expect(fakeHistory.depth).toBe(3);
+    act(() => fakeHistory.go(-2));
+    expect(onBackCloseLayer).toHaveBeenLastCalledWith(2);
     expect(fakeHistory.depth).toBe(1);
 
     // Программное закрытие кнопкой ← откатывает запись через history.back().
