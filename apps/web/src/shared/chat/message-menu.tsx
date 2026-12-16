@@ -6,15 +6,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { cachedConversation } from './chat-queries.js';
-import {
-  MESSAGE_SURFACE_SELECTOR,
-  MobileMessageMenuPortal,
-  useMobileMessageMenu,
-} from './mobile-message-sheet.js';
-import {
-  MobileMessageGestureOverlay,
-  useMobileMessageGestures,
-} from './use-mobile-message-gestures.js';
+import { MESSAGE_SURFACE_SELECTOR, MobileMessageMenuPortal } from './mobile-message-sheet.js';
+import { MobileMessageGestureOverlay } from './use-mobile-message-gestures.js';
+import { useMessageMenuMobile } from './use-message-menu-mobile.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
 import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
@@ -29,7 +23,6 @@ import { usePinToggle } from './pin-mutations.js';
 import { usePollWithdraw } from './poll-mutations.js';
 import { quoteIntoThreadScope } from './quote-thread.js';
 import { selectionFragmentIn } from './selection-fragment.js';
-import { isSystemLogKind } from './system-log-collapse.js';
 import { useSelectionStore } from './selection-store.js';
 import { useCanModerateMessages } from './use-can-moderate.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
@@ -119,36 +112,16 @@ export function MessageMenu({
   const [menuNow, setMenuNow] = useState(() => Date.now());
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
-  const mobileMenu = useMobileMessageMenu(captureSelection);
-  const canMobileReact =
-    mobileMenu.enabled &&
-    !selectionActive &&
-    !isSystemLogKind(message) &&
-    message.seq > 0 &&
-    !message.deletedAt &&
-    variant !== 'source-window';
-  const canMobileSwipeReply =
-    mobileMenu.enabled &&
-    !selectionActive &&
-    !isSystemLogKind(message) &&
-    message.seq > 0 &&
-    !message.deletedAt &&
-    variant !== 'source-window' &&
-    (replyMode === 'thread' ? Boolean(onOpenThread) : true);
-  const mobileGestures = useMobileMessageGestures({
-    enabled: mobileMenu.enabled,
-    message,
-    canReact: canMobileReact,
-    canSwipeReply: canMobileSwipeReply,
-    onSwipeReply: () => {
-      if (replyMode === 'thread') {
-        onOpenThread?.(message.threadRootId ?? message.id);
-      } else {
-        setReply(null);
-      }
-    },
-    longPress: mobileMenu.triggerProps,
-  });
+  const { mobileMenu, mobileGestures, canMobileSwipeReply, handleDoubleClick } =
+    useMessageMenuMobile({
+      message,
+      selectionActive,
+      replyMode,
+      variant,
+      captureSelection,
+      onOpenThread,
+      onReply: () => setReply(null),
+    });
 
   function captureSelection() {
     setMenuNow(Date.now());
@@ -342,29 +315,6 @@ export function MessageMenu({
         : null,
     [replyQuotes, replyLabel, replyDisabled, closeMenu],
   );
-
-  /**
-   * Двойной клик по пузырю:
-   * - на мобильном/сенсорном экране (#1619) ставит или снимает быструю реакцию `👍`;
-   * - на десктопе (#132 р.2) вызывает «Ответить» (по тексту — нативное выделение слова,
-   *   по интерактивам и в режиме селекта/каналов — не срабатывает).
-   */
-  function handleDoubleClick(event: React.MouseEvent) {
-    if (mobileMenu.enabled) {
-      mobileGestures.onMobileDoubleClick(event);
-      return;
-    }
-    const target = event.target as HTMLElement | null;
-    if (replyMode === 'thread' || selectionActive || isSystemLogKind(message) || !target?.closest)
-      return;
-    if (
-      target.closest(
-        '[data-slot="message-text"], button, a, input, textarea, [contenteditable="true"]',
-      )
-    )
-      return;
-    setReply(null);
-  }
 
   return (
     <ContextMenu

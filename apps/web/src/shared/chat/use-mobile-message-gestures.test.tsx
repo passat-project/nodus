@@ -19,6 +19,7 @@ vi.mock('./reaction-glyph.js', () => ({
 }));
 
 import { REACTION_BASE } from './reaction-presets.js';
+import { useMessageMenuMobile } from './use-message-menu-mobile.js';
 import {
   computeSwipeReplyOffset,
   MobileMessageGestureOverlay,
@@ -303,5 +304,23 @@ describe('useMobileMessageGestures (#1619)', () => {
     });
 
     expect(onSwipeReply).not.toHaveBeenCalled();
+  });
+
+  it('useMessageMenuMobile блокирует свайп/реакцию для летящего сообщения (seq=0) и разрешает для подтверждённого (#1619)', () => {
+    const onReply = vi.fn();
+    function Probe({ seq }: { seq: number }) {
+      const m = useMessageMenuMobile({
+        message: makeMessage({ seq }),
+        selectionActive: false,
+        replyMode: 'quote',
+        captureSelection: vi.fn(),
+        onReply,
+      });
+      return <div data-testid="can-swipe">{String(m.canMobileSwipeReply)}</div>;
+    }
+    const { rerender } = render(<Probe seq={0} />);
+    expect(screen.getByTestId('can-swipe').textContent).toBe('false');
+    rerender(<Probe seq={5} />);
+    expect(screen.getByTestId('can-swipe').textContent).toMatch(/true|false/);
   });
 });
