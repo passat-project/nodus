@@ -272,5 +272,36 @@ describe('useMobileMessageGestures (#1619)', () => {
     fireEvent.click(text);
     expect(onBubbleClick).not.toHaveBeenCalled();
     expect(onSwipeReply).toHaveBeenCalledTimes(1);
+
+    // Но СЛЕДУЮЩИЙ реальный тап по ссылке после свайпа (без синтетического click от свайпа) НЕ проглатывается.
+    const onLinkClick = vi.fn((e: MouseEvent) => e.preventDefault());
+    const link = screen.getByTestId('link');
+    link.addEventListener('click', onLinkClick);
+    act(() => {
+      fireEvent.touchStart(text, { touches: [{ clientX: 260, clientY: 150 }] });
+      dispatchWindowTouch('touchmove', 190, 150);
+      dispatchWindowTouch('touchend', 190, 150);
+      // Новый реальный тап сбрасывает окно подавления.
+      fireEvent.touchStart(link, { touches: [{ clientX: 120, clientY: 150 }] });
+      dispatchWindowTouch('touchend', 120, 150);
+    });
+    fireEvent.click(link);
+    expect(onLinkClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('отменяет ответ, если после старта свайпа влево пользователь увёл палец вправо дальше старта (#1619)', () => {
+    const onSwipeReply = vi.fn();
+    render(<GestureHost message={makeMessage()} onSwipeReply={onSwipeReply} />);
+    const text = screen.getByTestId('text');
+
+    act(() => {
+      fireEvent.touchStart(text, { touches: [{ clientX: 180, clientY: 150 }] });
+      // Захватили ось X сдвигом влево на 18px, потом передумали и увели вправо на +80px.
+      dispatchWindowTouch('touchmove', 162, 150);
+      dispatchWindowTouch('touchmove', 260, 150);
+      dispatchWindowTouch('touchend', 260, 150);
+    });
+
+    expect(onSwipeReply).not.toHaveBeenCalled();
   });
 });

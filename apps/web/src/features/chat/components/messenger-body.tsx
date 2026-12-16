@@ -51,6 +51,7 @@ export function MessengerBody({
   onTabChange,
   selectedProjectId,
   onSelectProjectId,
+  onClearStaleProjectId,
   dormant = false,
 }: {
   tab: ChatTab;
@@ -66,6 +67,8 @@ export function MessengerBody({
   selectedProjectId?: string | null;
   /** Смена открытого проекта на мобильном (`string` — открыть, `null` — вернуться в список). */
   onSelectProjectId?: (projectId: string | null) => void;
+  /** Очистка осиротевшего `?project=` через `replace: true`, если проект не найден после перезагрузки. */
+  onClearStaleProjectId?: () => void;
   /** Истина, когда карточка мессенджера в стеке `?cards=` перекрыта другой карточкой. */
   dormant?: boolean;
 }) {
@@ -144,7 +147,7 @@ export function MessengerBody({
   );
   useExternalMessengerTab(active, onTabChange);
 
-  const { activeProject, targetSpaceId, selectProject, clearSelection } =
+  const { activeProject, targetSpaceId, selectProject, clearSelection, clearSnapshotOnly } =
     useMessengerProjectSelection({
       tab,
       conversationId,
@@ -157,6 +160,28 @@ export function MessengerBody({
       controlledProjectId: isMobile ? selectedProjectId : undefined,
       onControlledProjectChange: isMobile ? onSelectProjectId : undefined,
     });
+
+  // Если после F5 в URL остался `?project=<id>`, которого нет в загруженном списке открытых
+  // проектов (например, архивный проект), снимаем осиротевший параметр через `replace`,
+  // чтобы `AppShell` не скрывал `MobileTopBar` над списком проектов (#1619).
+  useEffect(() => {
+    if (
+      isMobile &&
+      tab === 'projects' &&
+      selectedProjectId &&
+      !projectsQuery.isLoading &&
+      !activeProject
+    ) {
+      onClearStaleProjectId?.();
+    }
+  }, [
+    activeProject,
+    isMobile,
+    onClearStaleProjectId,
+    projectsQuery.isLoading,
+    selectedProjectId,
+    tab,
+  ]);
 
   const hostNavigation = useMemo(
     () => ({
@@ -257,8 +282,14 @@ export function MessengerBody({
                     onBackToList={
                       isMobile
                         ? () => {
-                            clearSelection();
-                            if (conversationId) onBackToList?.();
+                            if (conversationId) {
+                              // Deep-link `/chat/<id>` без `?project=` закрывается одной навигацией
+                              // `onBackToList`, без конкурирующего `onSelectProjectId(null)`.
+                              clearSnapshotOnly();
+                              onBackToList?.();
+                            } else {
+                              clearSelection();
+                            }
                           }
                         : undefined
                     }

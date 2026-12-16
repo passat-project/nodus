@@ -201,6 +201,39 @@ describe('useMobileExitGuard', () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 
+  it('не откатывает историю дважды при быстром двойном переключении корневых вкладок во время асинхронного сброса (#1619)', () => {
+    render(<GuardHost enabled />);
+    act(() => {
+      document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      historyRef.current.push('/tasks?cards=task:1', {
+        ...stripExitGuardFlags(historyRef.current.location.state),
+        nodusMobileCard: true,
+      });
+    });
+
+    // Имитируем асинхронный браузерный history.back: первый вызов ещё не доставил popstate.
+    let deliverPop!: () => void;
+    const origBack = historyRef.current.back;
+    const asyncBack = vi.fn(() => {
+      deliverPop = () => origBack();
+    });
+    historyRef.current.back = asyncBack;
+
+    const firstTab = vi.fn();
+    const secondTab = vi.fn(() => historyRef.current.replace('/letters', {}));
+    act(() => {
+      resetMobileStackAndNavigate(firstTab);
+      resetMobileStackAndNavigate(secondTab);
+    });
+
+    // Откат истории был вызван ровно ОДИН раз, а не дважды!
+    expect(asyncBack).toHaveBeenCalledTimes(1);
+    act(() => deliverPop());
+    expect(firstTab).not.toHaveBeenCalled();
+    expect(secondTab).toHaveBeenCalledTimes(1);
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
   it('не вмешивается при enabled=false и при открытом оверлее', () => {
     const { rerender } = render(<GuardHost enabled={false} />);
     document.dispatchEvent(new Event('pointerdown', { bubbles: true }));

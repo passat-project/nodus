@@ -131,6 +131,7 @@ export function MessageMenu({
     mobileMenu.enabled &&
     !selectionActive &&
     !isSystemLogKind(message) &&
+    message.seq > 0 &&
     !message.deletedAt &&
     variant !== 'source-window' &&
     (replyMode === 'thread' ? Boolean(onOpenThread) : true);

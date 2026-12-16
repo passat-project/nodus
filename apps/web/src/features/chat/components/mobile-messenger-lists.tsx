@@ -11,6 +11,7 @@ import { api } from '../../../shared/api-client.js';
 import { useScopedConversations } from '../../../shared/chat/chat-queries.js';
 import type { MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
+import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
   MobileTabPager,
   type MobileTabItem,
@@ -168,7 +169,8 @@ function MobileProjectsTabList({
   const [queryText, setQueryText] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
-  const search = queryText.trim();
+  // 250мс debounce (единый стандарт со списком чатов и десктопом): ввод символа не плодит лишние HTTP-запросы.
+  const search = useDebouncedValue(queryText.trim(), 250, { immediateWhenEmpty: true });
   const query = useMessengerProjects(search, includeClosed, true, unreadOnly);
   const projects = useMemo(
     () => query.data?.pages.flatMap((page) => page.items) ?? [],

@@ -90,6 +90,7 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
       void navigate({
         to: '.',
         replace: true,
+        state: (prev) => prev,
         search: (prev) => {
           const stack = parseCardStack(prev.cards, prev.occ);
           if (stack.length === 0) return prev;
@@ -107,7 +108,11 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
 export function useCloseCard(): () => void {
   const navigate = useNavigate();
   return useCallback(() => {
-    if (isMobileViewport() && window.history.state?.nodusMobileCard) {
+    const state = window.history.state as {
+      nodusMobileCard?: boolean;
+      nodusOverlay?: boolean;
+    } | null;
+    if (isMobileViewport() && state?.nodusMobileCard && !state.nodusOverlay) {
       window.history.back();
       return;
     }

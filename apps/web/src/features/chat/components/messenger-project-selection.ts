@@ -232,5 +232,9 @@ export function useMessengerProjectSelection(opts: {
         setLocalProjectId(null);
       }
     },
+    clearSnapshotOnly: () => {
+      setSelectedSnapshot(null);
+      if (!isControlled) setLocalProjectId(null);
+    },
   };
 }

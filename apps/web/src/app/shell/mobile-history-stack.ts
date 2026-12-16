@@ -20,6 +20,7 @@ export interface MobileHistoryLike {
       nodusExitGuard?: boolean;
       nodusOverlay?: boolean;
       nodusProjectDrill?: boolean;
+      nodusProjectDrillDepth?: number;
     };
   };
   push: (href: string, state?: Record<string, unknown>) => void;
@@ -36,6 +37,7 @@ export interface MobileHistoryLike {
           nodusExitGuard?: boolean;
           nodusOverlay?: boolean;
           nodusProjectDrill?: boolean;
+          nodusProjectDrillDepth?: number;
         };
       };
       action: { type: string };
@@ -174,12 +176,18 @@ export function resetMobileStackAndNavigate(runReplace: () => void): void {
   const history = activeHistory;
   const depth = stackDepth;
 
+  // Если откат стека уже запущен (асинхронный popstate ещё в пути), просто подменяем
+  // целевую вкладку и НЕ ставим в очередь второй `history.go(-depth)`, чтобы не пробить корень.
+  if (resetting) {
+    pendingReplace = runReplace;
+    return;
+  }
+
   if (!history || depth <= 0) {
     runReplace();
     return;
   }
 
-  // Отменяем предыдущий незавершённый сброс (если пользователь быстро переключил 2 вкладки).
   clearFallbackTimer();
   resetting = true;
   pendingReplace = runReplace;

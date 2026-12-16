@@ -6,54 +6,83 @@ import {
   stripExitGuardFlags,
 } from '../../../../app/shell/mobile-history-stack.js';
 
+/** Читает глубину вложенных слоёв `ProjectSpace` из состояния записи истории. */
+function drillDepthOf(state: {
+  nodusProjectDrill?: boolean;
+  nodusProjectDrillDepth?: number;
+}): number {
+  if (typeof state.nodusProjectDrillDepth === 'number') {
+    return Math.max(0, state.nodusProjectDrillDepth);
+  }
+  return state.nodusProjectDrill ? 1 : 0;
+}
+
 /**
- * Привязывает внутренние мобильные слои `ProjectSpace` (открытое обсуждение карточки
- * «Ленты», тред «Канала», боковая панель «О проекте» / поиск) к системной кнопке «Назад» (#1619):
- * - при открытии любого слоя кладёт одну запись `nodusProjectDrill: true` в активную историю;
- * - нажатие «Назад» закрывает внутренний слой, возвращая пользователя в «Ленту» проекта,
- *   а не выкидывая сразу в список проектов;
- * - программное закрытие кнопкой `←` / `×` откатывает запись через `history.back()`.
+ * Многоуровневая привязка внутренних мобильных слоёв `ProjectSpace` (открытое обсуждение
+ * карточки «Ленты», тред «Канала», боковая панель «О проекте» / поиск) к системной кнопке
+ * «Назад» (#1619):
+ * - каждый новый слой (например, обсуждение «Ленты» → поверх него «О проекте») кладёт свою
+ *   запись с `nodusProjectDrillDepth: N`;
+ * - системное «Назад» закрывает ровно один верхний слой за нажатие, возвращая из панели
+ *   обратно в обсуждение, а из обсуждения — в «Ленту» проекта;
+ * - программное закрытие кнопкой `←` / `×` откатывает ровно лишние записи истории.
  */
 export function useProjectSpaceMobileHistory({
   enabled,
-  hasOpenLayer,
+  layerDepth,
   onBackCloseLayer,
 }: {
   enabled: boolean;
-  hasOpenLayer: boolean;
+  layerDepth: number;
   onBackCloseLayer: () => void;
 }) {
-  const pushedRef = useRef(false);
+  const pushedDepthRef = useRef(0);
+  const retiringRef = useRef(false);
   const closeRef = useRef(onBackCloseLayer);
   closeRef.current = onBackCloseLayer;
 
   useEffect(() => {
     if (!enabled) {
-      pushedRef.current = false;
+      pushedDepthRef.current = 0;
+      retiringRef.current = false;
       return;
     }
     const history = getActiveMobileHistory();
     if (!history) return;
 
-    if (hasOpenLayer) {
-      const { href, state } = history.location;
-      if (!state.nodusProjectDrill) {
-        pushedRef.current = true;
+    const currentPushed = pushedDepthRef.current;
+    if (layerDepth > currentPushed) {
+      let depth = currentPushed;
+      while (depth < layerDepth) {
+        depth += 1;
+        const { href, state } = history.location;
         history.push(href, {
           ...stripExitGuardFlags(state),
           nodusProjectDrill: true,
+          nodusProjectDrillDepth: depth,
         });
         history.flush();
       }
-    } else if (pushedRef.current) {
-      pushedRef.current = false;
+      pushedDepthRef.current = depth;
+      return;
+    }
+
+    if (layerDepth < currentPushed) {
+      pushedDepthRef.current = layerDepth;
       if (isResettingMobileStack()) return;
       const { state } = history.location;
-      if (state.nodusProjectDrill && !state.nodusOverlay) {
-        history.back();
+      const stateDepth = drillDepthOf(state);
+      if (!state.nodusOverlay && stateDepth > layerDepth) {
+        const delta = stateDepth - layerDepth;
+        retiringRef.current = true;
+        if (delta === 1 || typeof history.go !== 'function') {
+          history.back();
+        } else {
+          history.go(-delta);
+        }
       }
     }
-  }, [enabled, hasOpenLayer]);
+  }, [enabled, layerDepth]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -61,10 +90,19 @@ export function useProjectSpaceMobileHistory({
     if (!history) return;
 
     return history.subscribe(({ location, action }) => {
+      if (retiringRef.current) {
+        retiringRef.current = false;
+        return;
+      }
       if (action.type !== 'BACK' && action.type !== 'GO') return;
-      if (!pushedRef.current) return;
-      if (!location.state.nodusProjectDrill) {
-        pushedRef.current = false;
+      if (pushedDepthRef.current === 0) return;
+
+      const nextDepth = drillDepthOf(location.state);
+      if (nextDepth >= pushedDepthRef.current) return;
+
+      const steps = pushedDepthRef.current - nextDepth;
+      pushedDepthRef.current = nextDepth;
+      for (let i = 0; i < steps; i += 1) {
         closeRef.current();
       }
     });

@@ -178,5 +178,6 @@ declare module '@tanstack/react-router' {
     nodusMobileThread?: boolean;
     nodusMobileProject?: boolean;
     nodusProjectDrill?: boolean;
+    nodusProjectDrillDepth?: number;
   }
 }

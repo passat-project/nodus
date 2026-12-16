@@ -2,7 +2,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
-import { stripExitGuardFlags } from '../../../app/shell/mobile-history-stack.js';
+import {
+  getActiveMobileHistory,
+  stripExitGuardFlags,
+} from '../../../app/shell/mobile-history-stack.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { cachedConversation, useConversationById } from '../../../shared/chat/chat-queries.js';
@@ -93,6 +96,7 @@ export function ChatPage() {
       to: '/chat/$conversationId',
       params: { conversationId },
       search: (prev) => ({ ...prev, tab: expected }),
+      state: (prev) => prev,
       replace: true,
     });
   }, [conversation, conversationId, navigate, search.tab]);
@@ -108,6 +112,7 @@ export function ChatPage() {
       to: '/chat/$conversationId',
       params: { conversationId },
       search: (prev) => ({ ...prev, message: undefined }),
+      state: (prev) => prev,
       replace: true,
     });
   }, [conversationId, navigate, search.message, search.thread]);
@@ -129,11 +134,32 @@ export function ChatPage() {
     return () => setPortalTabTitle(undefined);
   }, [tabTitle]);
 
+  const currentHistoryState = () =>
+    (getActiveMobileHistory()?.location.state ?? window.history.state) as {
+      nodusMobileProject?: boolean;
+      nodusProjectDrill?: boolean;
+      nodusProjectDrillDepth?: number;
+      nodusMobileChat?: boolean;
+      nodusMobileThread?: boolean;
+      nodusOverlay?: boolean;
+    } | null;
+
   return (
     <MessengerBody
       tab={tab}
       conversationId={conversationId}
       selectedProjectId={isMobile ? (search.project ?? null) : undefined}
+      onClearStaleProjectId={
+        isMobile
+          ? () =>
+              void navigate({
+                to: '/chat',
+                search: (prev) => ({ ...prev, project: undefined }),
+                state: (prev) => prev,
+                replace: true,
+              })
+          : undefined
+      }
       onSelectProjectId={
         isMobile
           ? (projectId) => {
@@ -153,8 +179,20 @@ export function ChatPage() {
                 });
                 return;
               }
-              if (window.history.state?.nodusMobileProject) {
-                window.history.back();
+              const state = currentHistoryState();
+              if (state?.nodusMobileProject && !state.nodusOverlay) {
+                const drillDepth =
+                  typeof state.nodusProjectDrillDepth === 'number'
+                    ? Math.max(0, state.nodusProjectDrillDepth)
+                    : state.nodusProjectDrill
+                      ? 1
+                      : 0;
+                const steps = 1 + drillDepth;
+                if (steps > 1 && typeof window.history.go === 'function') {
+                  window.history.go(-steps);
+                } else {
+                  window.history.back();
+                }
                 return;
               }
               void navigate({
@@ -218,7 +256,8 @@ export function ChatPage() {
       }}
       onBackToList={() => {
         if (isMobileViewport()) {
-          if (window.history.state?.nodusMobileChat) {
+          const state = currentHistoryState();
+          if (state?.nodusMobileChat && !state.nodusMobileThread && !state.nodusOverlay) {
             window.history.back();
             return;
           }
@@ -270,7 +309,8 @@ export function ChatPage() {
       }}
       onCloseThread={() => {
         if (isMobileViewport()) {
-          if (window.history.state?.nodusMobileThread) {
+          const state = currentHistoryState();
+          if (state?.nodusMobileThread && !state.nodusOverlay) {
             window.history.back();
             return;
           }

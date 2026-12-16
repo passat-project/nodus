@@ -208,14 +208,24 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     });
     expect(openProj.state({ nodusExitGuard: true })).toEqual({ nodusMobileProject: true });
 
-    // Закрытие проекта с флагом nodusMobileProject -> history.back(); без него -> replace.
+    // Закрытие проекта с флагом nodusMobileProject -> history.back(); с вложенным drill -> history.go(-(1+depth)); без него -> replace.
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     window.history.replaceState({ nodusMobileProject: true }, '', window.location.href);
     act(() => h.bodyProps.onSelectProjectId?.(null));
     expect(backSpy).toHaveBeenCalledTimes(1);
 
+    window.history.replaceState(
+      { nodusMobileProject: true, nodusProjectDrill: true, nodusProjectDrillDepth: 2 },
+      '',
+      window.location.href,
+    );
+    act(() => h.bodyProps.onSelectProjectId?.(null));
+    expect(goSpy).toHaveBeenCalledWith(-3);
+
     window.history.replaceState({}, '', window.location.href);
     act(() => h.bodyProps.onSelectProjectId?.(null));
     expect(h.navigate.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ replace: true }));
+    goSpy.mockRestore();
 
     // Смена вкладки на мобильном всегда replace: true и сбрасывает project.
     act(() => h.bodyProps.onTabChange('projects'));

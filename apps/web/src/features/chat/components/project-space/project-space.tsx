@@ -214,9 +214,12 @@ export function ProjectSpace({
     if (!close) setSidePanelView(view);
   };
 
+  const mobileLayerDepth =
+    Number(sidePanelOpen) + Number(Boolean(activeFeedCard)) + Number(Boolean(channelThreadId));
+
   useProjectSpaceMobileHistory({
     enabled: isMobile,
-    hasOpenLayer: Boolean(sidePanelOpen || activeFeedCard || channelThreadId),
+    layerDepth: mobileLayerDepth,
     onBackCloseLayer: () => {
       if (sidePanelOpen) setSidePanelOpen(false);
       else if (activeFeedCard) setActiveFeedCard(null);

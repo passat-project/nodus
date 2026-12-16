@@ -22,6 +22,8 @@ const SINGLE_TAP_MAX_MS = 280;
 const TAP_SLOP_PX = 12;
 const DOUBLE_TAP_DISTANCE_PX = 40;
 const DOUBLE_TAP_DEDUP_MS = 450;
+/** Окно подавления синтетического `click` после свайпа/двойного тапа (мс), чтобы не глотать следующий реальный тап. */
+const CLICK_SUPPRESS_WINDOW_MS = 400;
 const SWIPE_EDGE_GUARD_PX = 20;
 const SWIPE_AXIS_LOCK_PX = 10;
 const REACTION_BURST_MS = 460;
@@ -68,7 +70,7 @@ export function useMobileMessageGestures({
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const lastDoubleTapAtRef = useRef(0);
-  const suppressNextClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
   const sessionRef = useRef<TouchSession | null>(null);
   const cleanupTimerRef = useRef<number | null>(null);
   const burstTimerRef = useRef<number | null>(null);
@@ -159,19 +161,22 @@ export function useMobileMessageGestures({
       const touch = event.touches[0];
       if (!touch) return;
 
+      // Новый реальный тап сбрасывает окно подавления от предыдущего жеста.
+      suppressClickUntilRef.current = 0;
       releaseWindow();
       const target = event.target;
       const insideEdge =
         touch.clientX < SWIPE_EDGE_GUARD_PX ||
         touch.clientX > window.innerWidth - SWIPE_EDGE_GUARD_PX;
       const blocked = target instanceof Element && Boolean(target.closest(SWIPE_BLOCKED_SELECTOR));
+      const canSwipe = swipeOn && !insideEdge && !blocked;
 
       sessionRef.current = {
         startX: touch.clientX,
         startY: touch.clientY,
         startTime: Date.now(),
         target,
-        canSwipe: swipeOn && !insideEdge && !blocked,
+        canSwipe,
         axis: null,
         swiping: false,
         armed: false,
@@ -197,7 +202,9 @@ export function useMobileMessageGestures({
 
         if (s.axis === null) {
           if (Math.abs(rawDy) >= SWIPE_AXIS_LOCK_PX && Math.abs(rawDy) >= Math.abs(rawDx)) {
-            s.axis = 'y';
+            // Отдаём вертикальную прокрутку композитору браузера немедленно, снимая non-passive слушатели.
+            sessionRef.current = null;
+            releaseWindow();
             return;
           }
           if (rawDx < -SWIPE_AXIS_LOCK_PX && Math.abs(rawDx) > Math.abs(rawDy) * 1.35) {
@@ -217,7 +224,8 @@ export function useMobileMessageGestures({
         if (nativeEvent.cancelable) nativeEvent.preventDefault();
 
         const offset = computeSwipeReplyOffset(rawDx);
-        const nowArmed = Math.abs(rawDx) >= SWIPE_TRIGGER_PX;
+        // Проверяем строго сдвиг ВЛЕВО (`rawDx <= -SWIPE_TRIGGER_PX`), чтобы уход пальца вправо отменял ответ.
+        const nowArmed = rawDx <= -SWIPE_TRIGGER_PX;
         if (nowArmed && !s.armed) triggerHaptic(12);
         s.armed = nowArmed;
         applySwipeDomFrame(contentRef.current, indicatorRef.current, offset, nowArmed);
@@ -230,7 +238,7 @@ export function useMobileMessageGestures({
         if (!s) return;
 
         if (s.swiping) {
-          suppressNextClickRef.current = true;
+          suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_WINDOW_MS;
           const shouldReply = s.armed;
           resetSwipeDom(true);
           if (shouldReply) stateRef.current.onSwipeReply?.();
@@ -256,7 +264,7 @@ export function useMobileMessageGestures({
           ) {
             lastTapRef.current = null;
             lastDoubleTapAtRef.current = now;
-            suppressNextClickRef.current = true;
+            suppressClickUntilRef.current = now + CLICK_SUPPRESS_WINDOW_MS;
             if (nativeEvent.cancelable) nativeEvent.preventDefault();
             toggleBaseReaction();
           } else {
@@ -266,7 +274,7 @@ export function useMobileMessageGestures({
       };
 
       windowListenersRef.current = { move: onWindowMove, end: onWindowEnd, cancel: onWindowCancel };
-      window.addEventListener('touchmove', onWindowMove, { passive: false });
+      window.addEventListener('touchmove', onWindowMove, { passive: !canSwipe });
       window.addEventListener('touchend', onWindowEnd, { passive: false });
       window.addEventListener('touchcancel', onWindowCancel, { passive: true });
       window.addEventListener('blur', onWindowCancel);
@@ -284,11 +292,14 @@ export function useMobileMessageGestures({
     stateRef.current.longPress?.onTouchCancel();
   }, []);
   const onClickCapture = useCallback((event: React.MouseEvent) => {
-    if (suppressNextClickRef.current) {
-      suppressNextClickRef.current = false;
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+    if (suppressClickUntilRef.current > 0) {
+      const active = Date.now() <= suppressClickUntilRef.current;
+      suppressClickUntilRef.current = 0;
+      if (active) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
     }
     stateRef.current.longPress?.onClickCapture(event);
   }, []);

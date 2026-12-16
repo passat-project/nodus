@@ -270,33 +270,40 @@ describe('Мобильная вкладка «Проекты» и простра
     expect(screen.queryByTestId('conv-pane')).toBeNull();
   });
 
-  it('useProjectSpaceMobileHistory закрывает открытое обсуждение по системной кнопке «Назад» и откатывает при закрытии кнопкой', () => {
+  it('useProjectSpaceMobileHistory пошагово закрывает многоуровневые слои (обсуждение + «О проекте») по «Назад» и откатывает программно', () => {
     const fakeHistory = createFakeHistory();
     const detach = attachMobileHistory(fakeHistory);
     const onBackCloseLayer = vi.fn();
 
     const { rerender, unmount } = renderHook(
-      ({ hasOpenLayer }) =>
-        useProjectSpaceMobileHistory({ enabled: true, hasOpenLayer, onBackCloseLayer }),
-      { initialProps: { hasOpenLayer: false } },
+      ({ layerDepth }) =>
+        useProjectSpaceMobileHistory({ enabled: true, layerDepth, onBackCloseLayer }),
+      { initialProps: { layerDepth: 0 } },
     );
     expect(fakeHistory.depth).toBe(1);
 
-    rerender({ hasOpenLayer: true });
-    expect(fakeHistory.depth).toBe(2);
-    expect(fakeHistory.location.state.nodusProjectDrill).toBe(true);
+    // Слой 1: обсуждение в Ленте; слой 2: поверх него «О проекте».
+    rerender({ layerDepth: 1 });
+    rerender({ layerDepth: 2 });
+    expect(fakeHistory.depth).toBe(3);
+    expect(fakeHistory.location.state.nodusProjectDrillDepth).toBe(2);
 
-    act(() => {
-      fakeHistory.back();
-    });
+    // Первое «Назад» закрывает только «О проекте», обсуждение остаётся со своей записью в истории.
+    act(() => fakeHistory.back());
     expect(onBackCloseLayer).toHaveBeenCalledTimes(1);
+    expect(fakeHistory.depth).toBe(2);
+    expect(fakeHistory.location.state.nodusProjectDrillDepth).toBe(1);
+
+    // Второе «Назад» закрывает обсуждение и возвращает в «Ленту» проекта.
+    act(() => fakeHistory.back());
+    expect(onBackCloseLayer).toHaveBeenCalledTimes(2);
     expect(fakeHistory.depth).toBe(1);
 
-    // Повторное открытие и программное закрытие кнопкой ← откатывает запись через history.back().
-    rerender({ hasOpenLayer: false });
-    rerender({ hasOpenLayer: true });
+    // Программное закрытие кнопкой ← откатывает запись через history.back().
+    rerender({ layerDepth: 0 });
+    rerender({ layerDepth: 1 });
     expect(fakeHistory.depth).toBe(2);
-    rerender({ hasOpenLayer: false });
+    rerender({ layerDepth: 0 });
     expect(fakeHistory.depth).toBe(1);
 
     unmount();
