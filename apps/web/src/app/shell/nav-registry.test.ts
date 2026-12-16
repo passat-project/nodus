@@ -174,18 +174,18 @@ describe('реестр навигации: «Настройки портала»
   const settings = NAV_MODULES.find((module) => module.id === 'settings')!;
   const manager = [Permission.PORTAL_SETTINGS_MANAGE];
 
-  it('страница — вне рейки, вкладки — «Файловые серверы», «Хранилище», «ИИ-агент» и «Права доступа»', () => {
+  it('страница — вне рейки, вкладки — «Хранилище», «ИИ-агент», «Файловые серверы» и «Права доступа»', () => {
     expect(settings.rail).toBe(false);
     expect(settings.to).toBe('/settings');
-    expect(settings.tabs.map((tab) => tab.id)).toEqual(['file-servers', 'storage', 'ai', 'access']);
+    expect(settings.tabs.map((tab) => tab.id)).toEqual(['storage', 'ai', 'file-servers', 'access']);
     expect(RAIL_MODULES.map((module) => module.id)).not.toContain('settings');
   });
 
-  it('«Файловые серверы» — вкладка по умолчанию; access остаётся последней', () => {
-    const [fileServers] = settings.tabs;
+  it('«Хранилище» — вкладка по умолчанию; access остаётся последней', () => {
+    const [storage] = settings.tabs;
     const access = settings.tabs.at(-1)!;
-    expect(fileServers!.isActive(new URLSearchParams(''), manager)).toBe(true);
-    expect(fileServers!.isActive(new URLSearchParams('tab=access'), manager)).toBe(false);
+    expect(storage!.isActive(new URLSearchParams(''), manager)).toBe(true);
+    expect(storage!.isActive(new URLSearchParams('tab=access'), manager)).toBe(false);
     expect(access!.search).toEqual({ tab: 'access' });
     expect(access!.isActive(new URLSearchParams('tab=access'), manager)).toBe(true);
   });

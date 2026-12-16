@@ -118,6 +118,47 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
 1. В Hub нажмите **Add System**, укажите внутренний IP второго сервера и порт `45876`.
 2. Установите агент на целевой сервер с выданным `KEY` и откройте порт `45876/tcp` на целевом сервере строго от `<SERVER_IP>` мониторинга.
 
+### 7. Экспорт S.M.A.R.T. физических дисков в раздел «Хранилище» Nodus (`#1609`)
+
+Чтобы администратор видел остаток ресурса (`%`) и состояние всех физических дисков (`NVMe`, `SSD`, `SAS`, `HDD`) прямо в карточке **Диск сервера** в Nodus без выдачи привилегий и `/dev/*` контейнеру `nodus_api`, на хосте настраивается системный таймер, который раз в 30 минут атомарно обновляет read-only JSON в `/srv/nodus/status/disks-health.json` (в `compose.prod.yaml` каталог `/srv/nodus/status` монтируется в `/run/nodus-status:ro` целиком, поэтому обновления видны контейнеру сразу без перезапуска):
+
+```bash
+sudo mkdir -p /srv/nodus/status
+sudo chown nodusadmin:nodusadmin /srv/nodus/status
+sudo chmod 755 /srv/nodus/status
+
+sudo tee /etc/systemd/system/nodus-disks-health.service >/dev/null <<'EOF'
+[Unit]
+Description=Collect physical disks S.M.A.R.T. health snapshot for Nodus
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/nodus-repo/scripts/prod-disks-health.mjs --out /srv/nodus/status/disks-health.json
+# Опционально для серверов с аппаратным RAID-контроллером:
+# Environment="SMARTCTL_EXTRA_DEVICES=/dev/bus/0:megaraid,0;/dev/bus/0:megaraid,1"
+EOF
+
+sudo tee /etc/systemd/system/nodus-disks-health.timer >/dev/null <<'EOF'
+[Unit]
+Description=Refresh Nodus physical disks S.M.A.R.T. snapshot every 30 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now nodus-disks-health.timer
+sudo systemctl start nodus-disks-health.service
+cat /srv/nodus/status/disks-health.json
+```
+
+При добавлении, замене или переносе системы на новые диски скрипт автоматически обнаружит актуальное железо через `smartctl --scan -j` при следующем запуске таймера; если таймер перестанет обновлять файл более 24 часов, портал подсветит индикатор предупреждением.
+
 ## Проверка результата
 
 - `docker ps --filter name=nodus_beszel` — оба контейнера `nodus_beszel` и `nodus_beszel_agent` в статусе `Up (healthy)`.
