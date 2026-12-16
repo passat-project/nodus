@@ -1,8 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Plus, X, Zap } from 'lucide-react';
-import { ui, type AssistantMessage } from '@nodus/contracts';
+import { ErrorCode, ui, type AssistantMessage } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { toast } from 'sonner';
 
+import { ApiError } from '../../../shared/api-client.js';
+import { toastApiError } from '../../../shared/api/error-toast.js';
 import { ChatComposer } from '../../../shared/chat/chat-composer.js';
 import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
 import { useScrollEndStore } from '../../../shared/chat/scroll-end-store.js';
@@ -27,6 +30,7 @@ import { AssistantFeed, AssistantGlyph } from './assistant-feed.js';
 import { AssistantMemoryPicker } from './assistant-memory-picker.js';
 import { AssistantSessionPicker } from './assistant-session-picker.js';
 import { AssistantWelcome } from './assistant-welcome.js';
+import { transcribeAssistantVoice } from '../api/assistant-voice-api.js';
 
 const strings = ui.assistant;
 
@@ -58,6 +62,33 @@ export function AssistantBody() {
   const cancelRun = useCancelAssistantRun();
   const running = useIsRunActive(activeId);
   const ctx = useAssistantContext();
+
+  // Голосовой ввод (#1300): аудио уходит в self-hosted STT, в поле попадает
+  // только текст. Специфичные ошибки — тостами, без потери черновика.
+  const transcribeVoice = useCallback(
+    async (file: File, durationMs: number, signal?: AbortSignal) => {
+      try {
+        const text = await transcribeAssistantVoice(file, durationMs, signal);
+        if (!text.trim()) {
+          toast.info(strings.voice.empty);
+          return null;
+        }
+        return text;
+      } catch (error) {
+        const isAbortError = (error as { name?: string } | null)?.name === 'AbortError';
+        // Молчим только при отмене внешним сигналом (размонтирование/смена
+        // беседы); таймаут XHR тоже даёт AbortError, но его показываем тостом.
+        if (isAbortError && signal?.aborted) return null;
+        if (!isAbortError && error instanceof ApiError && error.code !== ErrorCode.INTERNAL_ERROR) {
+          toastApiError(error);
+        } else {
+          toast.error(ui.chat.voiceTranscribeError);
+        }
+        return null;
+      }
+    },
+    [],
+  );
 
   const sessions = sessionsQuery.data?.items;
   const active = sessions?.find((session) => session.id === activeId) ?? null;
@@ -254,9 +285,9 @@ export function AssistantBody() {
             stickersEnabled={false}
             urgentEnabled={false}
             /* Вердикт владельца 17.11.2026: смайлов нет — их слот занимает
-                 микрофон (аудиозапись в будущем); отправка видна всегда, во
-                 время прогона в том же слоте — красный «Остановить». */
+                 микрофон; с #1300 это голосовой ввод с распознаванием в текст. */
             emojiPicker={false}
+            voiceTranscribe={transcribeVoice}
             formattingEnabled={false}
             alwaysShowSend
             running={running}

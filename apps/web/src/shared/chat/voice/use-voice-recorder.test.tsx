@@ -172,6 +172,61 @@ describe('useVoiceRecorder', () => {
     expect(result.current.mode).toBe('paused');
   });
 
+  it('передаёт потолок записи и своё уведомление для режима распознавания', async () => {
+    let capturedCallbacks: RecorderCallbacks | undefined;
+    mockEngine.start.mockImplementationOnce(async (cbs: RecorderCallbacks) => {
+      capturedCallbacks = cbs;
+    });
+    const { result } = renderHook(() => useVoiceRecorder('conv-limit', 5_000, 'Лимит 5 минут'));
+    await act(async () => {
+      await result.current.start();
+    });
+    expect(capturedCallbacks?.maxDurationMs).toBe(5_000);
+    act(() => {
+      capturedCallbacks?.onMaxDurationReached(makeDraft(5_000));
+    });
+    expect(mockToast.info).toHaveBeenCalledWith('Лимит 5 минут');
+    expect(result.current.mode).toBe('paused');
+  });
+
+  it('discard во время prepareFinish не воскрешает черновик', async () => {
+    let resolvePrepare:
+      | ((value: {
+          recording: { file: File; durationMs: number; waveform: number[] };
+          draft: VoiceRecordingDraft;
+        }) => void)
+      | undefined;
+    mockEngine.prepareFinished.mockImplementationOnce(
+      () =>
+        new Promise<{
+          recording: { file: File; durationMs: number; waveform: number[] };
+          draft: VoiceRecordingDraft;
+        }>((resolve) => {
+          resolvePrepare = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useVoiceRecorder('conv-discard'));
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = result.current.prepareFinish();
+    });
+    act(() => {
+      result.current.discard();
+    });
+    await act(async () => {
+      resolvePrepare?.({
+        recording: {
+          file: new File([new Uint8Array([1, 2])], 'voice.webm', { type: 'audio/webm' }),
+          durationMs: 3_400,
+          waveform: [15, 60, 40],
+        },
+        draft: makeDraft(),
+      });
+      expect(await pending).toBeNull();
+    });
+    expect(result.current.draft).toBeNull();
+  });
+
   it('сбрасывает состояние и черновик при смене resetKey без размонтирования', async () => {
     const { result, rerender } = renderHook(({ key }) => useVoiceRecorder(key), {
       initialProps: { key: 'conv-a' },
@@ -253,6 +308,7 @@ describe('useVoiceRecorder', () => {
     expect(result.current.mode).toBe('idle');
 
     // finish с too-short → info-тост и сброс
+    mockEngine.prepareFinished.mockReset();
     mockEngine.prepareFinished.mockRejectedValueOnce(new Error('too-short'));
     const res = await act(async () => result.current.finish());
     expect(res).toBeNull();

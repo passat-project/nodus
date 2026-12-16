@@ -34,6 +34,12 @@ export interface SttTranscribeResult {
 export interface SttProvider {
   /** Доступно ли распознавание речи в текущей конфигурации сервера. */
   isAvailable(): boolean;
-  /** Выполнить распознавание речи из буфера аудио. */
+  /** Выполнить распознавание (блокирующе ждёт общего слота STT). */
   transcribe(input: SttTranscribeInput): Promise<SttTranscribeResult>;
+  /** Неблокирующий захват общего слота (HTTP-путь ассистента). */
+  tryAcquire(): boolean;
+  /** Освободить слот, захваченный `tryAcquire`. */
+  release(): void;
+  /** Распознавание при уже захваченном слоте (после `tryAcquire`). Только внутренний контракт: внешние потребители обязаны использовать `transcribe`, иначе обходится сериализация GPU. */
+  transcribeHeld(input: SttTranscribeInput): Promise<SttTranscribeResult>;
 }

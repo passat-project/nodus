@@ -65,11 +65,14 @@ const IDEMPOTENCY_EXCLUDED_PREFIXES = [
  * ответа кэшировать нельзя — иначе действующий токен 7 дней/24 часа лежит
  * в Redis открытым текстом (ADR-0054 §8). Idempotency-Key у web-клиента есть
  * на каждой мутации, поэтому без исключения сюда попадали бы все выпуски.
+ * Голосовой ввод ассистента (#1300) — точный путь: ответ приватный, ничего
+ * не мутирует, multipart-тело не хэшируется.
  */
 const IDEMPOTENCY_EXCLUDED_PATTERNS: readonly RegExp[] = [
   /^\/api\/v1\/directory\/invitations$/,
   /^\/api\/v1\/directory\/invitations\/[^/]+\/reissue$/,
   /^\/api\/v1\/directory\/users\/[^/]+\/password-reset$/,
+  /^\/api\/v1\/assistant\/transcribe$/,
 ];
 
 /** Маршрут не кэшируется механизмом идемпотентности (экспорт — для тестов). */

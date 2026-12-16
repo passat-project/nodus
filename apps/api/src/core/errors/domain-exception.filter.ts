@@ -253,6 +253,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // MCP-сервер (#902): не найден — 404. Сбой проверки соединения — не ошибка
   // HTTP-конвейера: ответ проверки приходит данными `ok: false`.
   [ErrorCode.ASSISTANT_MCP_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  // Голосовой ввод ассистента (#1300): аудио вне лимитов/формата и сбой STT.
+  [ErrorCode.ASSISTANT_VOICE_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
+  [ErrorCode.ASSISTANT_VOICE_TOO_LONG]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.ASSISTANT_VOICE_UNREADABLE]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.ASSISTANT_VOICE_UNSUPPORTED]: HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+  [ErrorCode.ASSISTANT_STT_UNAVAILABLE]: HttpStatus.SERVICE_UNAVAILABLE,
+  [ErrorCode.ASSISTANT_STT_FAILED]: HttpStatus.BAD_GATEWAY,
   // Поиск (#952): statement_timeout — сервис не успел, клиент может уточнить
   // запрос и повторить (504, не 500: состояние портала исправно).
   [ErrorCode.SEARCH_TIMEOUT]: HttpStatus.GATEWAY_TIMEOUT,

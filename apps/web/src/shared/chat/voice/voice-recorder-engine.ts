@@ -33,10 +33,12 @@ export interface FinishedVoiceRecording {
 export interface RecorderCallbacks {
   /** Обновление длительности и нового столбика живой волны (~12 раз/с). */
   onTick: (durationMs: number, liveLevel: number) => void;
-  /** Достигнут потолок 10 минут — движок автоматически перешёл на паузу. */
+  /** Достигнут потолок — движок автоматически перешёл на паузу. */
   onMaxDurationReached: (draft: VoiceRecordingDraft) => void;
   /** Сбой во время записи. */
   onError: (code: VoiceRecorderErrorCode) => void;
+  /** Индивидуальный потолок записи (по умолчанию `MAX_VOICE_DURATION_MS`). */
+  maxDurationMs?: number;
 }
 
 /** Классификация ошибки `getUserMedia` для показа точного сообщения пользователю. */
@@ -66,6 +68,8 @@ export class VoiceRecorderEngine {
   private mime = 'audio/webm';
   private draft: VoiceRecordingDraft | null = null;
   private stopping = false;
+  /** Текущий потолок записи: 10 мин по умолчанию, 5 мин в режиме распознавания. */
+  private maxDurationMs = MAX_VOICE_DURATION_MS;
   /** Монотонный номер сессии записи: отсекает устаревший `getUserMedia` после `discard()` (PERF-08). */
   private sessionSeq = 0;
 
@@ -130,6 +134,7 @@ export class VoiceRecorderEngine {
 
     this.setupAnalyser(stream);
     this.segmentStartedAt = performance.now();
+    this.maxDurationMs = callbacks.maxDurationMs ?? MAX_VOICE_DURATION_MS;
     // Без timeslice: Chromium >=140 пишет seekable WebM с корректной структурой.
     recorder.start();
 
@@ -138,7 +143,7 @@ export class VoiceRecorderEngine {
       const level = this.readRmsLevel();
       this.liveLevels.push(level);
       callbacks.onTick(elapsed, level);
-      if (elapsed >= MAX_VOICE_DURATION_MS && !this.stopping) {
+      if (elapsed >= this.maxDurationMs && !this.stopping) {
         this.stopping = true;
         void this.pause()
           .then((pausedDraft) => {
@@ -170,7 +175,7 @@ export class VoiceRecorderEngine {
     this.revokeDraftUrl();
     const merged = await mergeAudioSegments(this.segments, this.liveLevels);
     const durationMs = Math.min(
-      MAX_VOICE_DURATION_MS,
+      this.maxDurationMs,
       merged.durationMs ?? Math.max(this.accumulatedMs, 0),
     );
     this.accumulatedMs = durationMs;

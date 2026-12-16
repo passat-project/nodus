@@ -21,6 +21,9 @@ import { AssistantRunsController } from './assistant-runs.controller.js';
 import { AssistantRunsService } from './assistant-runs.service.js';
 import { AssistantSessionsController } from './assistant-sessions.controller.js';
 import { AssistantSessionsService } from './assistant-sessions.service.js';
+import { AudioDurationProbe } from './voice/audio-duration-probe.js';
+import { AssistantVoiceController } from './voice/assistant-voice.controller.js';
+import { AssistantVoiceService } from './voice/assistant-voice.service.js';
 import { AiSettingsController } from './providers/ai-settings.controller.js';
 import { AiSettingsRepository } from './providers/ai-settings.repository.js';
 import { AiSettingsService } from './providers/ai-settings.service.js';
@@ -48,6 +51,7 @@ import { ToolSemanticSearchService } from './tools/tool-semantic-search.service.
     AssistantActionsController,
     AssistantBatchesController,
     AssistantMemoryController,
+    AssistantVoiceController,
     AiSettingsController,
     McpSettingsController,
   ],
@@ -67,6 +71,8 @@ import { ToolSemanticSearchService } from './tools/tool-semantic-search.service.
     AssistantAccessRevokedHandler,
     RunCompletionNotifier,
     AssistantMemoryService,
+    AssistantVoiceService,
+    AudioDurationProbe,
     AgentRunnerService,
     AssistantCompactionService,
     ToolExecutorService,
