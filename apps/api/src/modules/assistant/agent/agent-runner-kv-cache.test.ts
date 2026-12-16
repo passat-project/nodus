@@ -107,7 +107,7 @@ describe('AgentRunnerService: сохранение KV-cache при tools.search 
     const repo = {
       createMessage: vi.fn(async () => ({ id: 'msg-1' })),
       updateRun: vi.fn(async () => undefined),
-      recentMessages: vi.fn(async () => [
+      listAllMessages: vi.fn(async () => [
         {
           id: 'u-1',
           sessionId: 'sess-1',
@@ -170,8 +170,13 @@ describe('AgentRunnerService: сохранение KV-cache при tools.search 
       })),
     };
     const compaction = {
-      historyPrefix: vi.fn(async () => []),
-      scheduleAfterRun: vi.fn(),
+      buildHistory: vi.fn(async () => ({
+        prior: [{ role: 'user' as const, content: 'Спиши 2 часа на задачу' }],
+        rows: [],
+        checkpoint: null,
+      })),
+      compactAfterRun: vi.fn(),
+      compactBeforeRun: vi.fn(),
     };
     const bus = {
       open: vi.fn(async () => undefined),

@@ -111,8 +111,6 @@ import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
  * прогона. API-хуки, контекст и видимые дети замоканы — проверяется связка.
  */
 
-const session = (id: string, title: string): AssistantSession => ({ ...SESSION, id, title });
-
 function setSessions(items: AssistantSession[], isPending = false) {
   h.sessions.mockReturnValue({ data: { items }, isPending });
 }
@@ -196,14 +194,6 @@ describe('AssistantBody: шапка окна', () => {
     expect(useAssistantStore.getState().activeId).toBeNull();
     expect(useAssistantStore.getState().live).toBeNull();
     expect(useAssistantStore.getState().pending).toBeNull();
-  });
-
-  it('первое открытие выбирает последнюю сессию (ровно один раз)', () => {
-    useAssistantStore.setState({ activeId: null });
-    setSessions([session('s-3', 'Свежий диалог'), session('s-2', 'Старый диалог')]);
-    renderBody();
-
-    expect(useAssistantStore.getState().activeId).toBe('s-3');
   });
 
   it('закрытие окна останавливает поток прогона', () => {

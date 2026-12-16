@@ -90,7 +90,11 @@ describe('useAssistantSessions / useAssistantMessages (#893)', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/messages')) {
-        return json({ items: [], nextCursor: null } satisfies AssistantMessageList);
+        return json({
+          items: [],
+          nextCursor: null,
+          compactions: [],
+        } satisfies AssistantMessageList);
       }
       return json({ items: [session], nextCursor: null });
     });
@@ -225,7 +229,7 @@ describe('useSendAssistantMessage: вопрос без фантомных пуз
       vi.fn(async () => json({ code: 'INTERNAL_ERROR', message: 'Сбой' }, 500)),
     );
     const queryClient = client();
-    const snapshot: AssistantMessageList = { items: [], nextCursor: null };
+    const snapshot: AssistantMessageList = { items: [], nextCursor: null, compactions: [] };
     queryClient.setQueryData(assistantKeys.messages(SESSION_ID), snapshot);
     const { result } = renderHook(() => useSendAssistantMessage(), {
       wrapper: wrapper(queryClient),

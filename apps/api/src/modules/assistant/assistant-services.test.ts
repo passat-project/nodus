@@ -98,7 +98,11 @@ describe('AssistantSessionsService (#893)', () => {
       touchSession: vi.fn(async () => undefined),
       closeOpenBatches: vi.fn(async () => undefined),
     };
-    const runner = { start: vi.fn(), isSessionActive: vi.fn(() => false) };
+    const runner = {
+      start: vi.fn(),
+      isSessionActive: vi.fn(() => false),
+      isCompacting: vi.fn(() => false),
+    };
     // Тот же контракт гейта, что у AssistantContinuationService: очередь по
     // сессии, чтобы тест параллельных отправок проверял настоящее поведение.
     const chains = new Map<string, Promise<unknown>>();
@@ -115,13 +119,17 @@ describe('AssistantSessionsService (#893)', () => {
       }),
     };
     const flags = { enabledModules: vi.fn(async () => ['tasks', 'chat']) };
+    const contextRepo = {
+      listContextCheckpoints: vi.fn(async (): Promise<unknown[]> => []),
+    };
     const service = new AssistantSessionsService(
       repo as never,
+      contextRepo as never,
       runner as never,
       continuation as never,
       flags as never,
     );
-    return { service, repo, runner, continuation, flags };
+    return { service, repo, runner, continuation, flags, contextRepo };
   }
 
   it('list отдаёт диалоги без курсора (лимит сессий — серверный)', async () => {
@@ -154,16 +162,51 @@ describe('AssistantSessionsService (#893)', () => {
     await expectNotFound(foreign.service.remove(user, SESSION_ID));
   });
 
-  it('messages: чужая сессия — 404, своя — история с вызовами', async () => {
-    const { service, repo } = makeService();
+  it('messages: чужая сессия — 404, своя — история с вызовами и чекпоинтами сжатия', async () => {
+    const { service, repo, contextRepo } = makeService();
+    vi.mocked(contextRepo.listContextCheckpoints).mockResolvedValueOnce([
+      {
+        id: 'cp-1',
+        sessionId: SESSION_ID,
+        seq: 1,
+        afterMessageId: MESSAGE_ID,
+        tailFromMessageId: null,
+        digest: '### Вопросы и темы сотрудника\n- Задачи',
+        tokensBefore: 104_000,
+        tokensAfter: 15_000,
+        modelId: 'm',
+        createdAt: NOW,
+      } as never,
+    ]);
     const history = await service.messages(user, SESSION_ID);
     expect(history.items).toHaveLength(1);
     expect(repo.listMessages).toHaveBeenCalledWith(SESSION_ID, 200);
+    expect(history.compactions).toEqual([
+      expect.objectContaining({
+        id: 'cp-1',
+        seq: 1,
+        afterMessageId: MESSAGE_ID,
+        tokensBefore: 104_000,
+        tokensAfter: 15_000,
+      }),
+    ]);
 
     const missing = makeService(null);
     await expect(missing.service.messages(user, SESSION_ID)).rejects.toBeInstanceOf(
       DomainException,
     );
+  });
+
+  it('sendMessage: во время сжатия возвращает 409 с текстом «Идёт сжатие контекста» (#1489)', async () => {
+    const { service, runner } = makeService();
+    runner.isSessionActive.mockReturnValue(true);
+    runner.isCompacting.mockReturnValue(true);
+    await expect(
+      service.sendMessage(user, SESSION_ID, { text: 'Вопрос' }, 'Bearer token'),
+    ).rejects.toMatchObject({
+      code: expect.stringContaining('CONFLICT'),
+      message: expect.stringContaining('сжатие контекста'),
+    });
   });
 
   it('sendMessage: архивный диалог — 409, отправка недоступна', async () => {

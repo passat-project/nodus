@@ -153,8 +153,21 @@ export function build(
     })),
   };
   const compaction = {
-    historyPrefix: vi.fn(async () => [] as never[]),
-    scheduleAfterRun: vi.fn(),
+    buildHistory: vi.fn(async (_sessionId: string, excludeId?: string) => ({
+      prior: [] as never[],
+      rows: fake.messages.filter((row: MessageRow) => row.id !== excludeId),
+      checkpoint: null,
+    })),
+    compactAfterRun: vi.fn(async (input: { afterMessageId: string; contextTokens: number }) => ({
+      id: 'compaction-1',
+      seq: 1,
+      afterMessageId: input.afterMessageId,
+      digest: '### Вопросы и темы сотрудника\n- тест',
+      tokensBefore: input.contextTokens,
+      tokensAfter: 20,
+      createdAt: new Date().toISOString(),
+    })),
+    compactBeforeRun: vi.fn(async () => null),
   };
   const runner = new AgentRunnerService(
     fake.repo as unknown as AssistantRepository,

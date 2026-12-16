@@ -80,7 +80,7 @@ export const assistantChatHandlers = [
     if (!canUse()) return forbidden();
     const session = sessions.find((item) => item.id === params.id);
     if (!session) return notFound();
-    return HttpResponse.json({ items: session.messages, nextCursor: null });
+    return HttpResponse.json({ items: session.messages, nextCursor: null, compactions: [] });
   }),
 
   http.post('/api/v1/assistant/sessions/:id/messages', async ({ params, request }) => {

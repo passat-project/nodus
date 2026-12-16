@@ -189,18 +189,37 @@ function applyEvent(
       live.upsertAction(parsed.data.action);
       break;
     case 'message.completed':
+      // Ответ виден, но поток может продолжить cache-safe сжатием (#1489).
       live.patchLive({
         text: parsed.data.text,
         reasoning: parsed.data.reasoning ?? '',
-        // Финал авторитетен: сервер мог выбрать ответом текст другого шага.
         ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
         workMs: parsed.data.workMs ?? null,
-        status: 'done',
+      });
+      break;
+    case 'compaction.started':
+      live.patchLive({
+        compacting: true,
+        compactionAfterMessageId: parsed.data.afterMessageId,
+        compactionError: null,
+      });
+      break;
+    case 'compaction.completed':
+      live.patchLive({
+        compacting: false,
+        compaction: parsed.data.compaction,
+      });
+      break;
+    case 'compaction.failed':
+      live.patchLive({
+        compacting: false,
+        compactionError: parsed.data.message,
       });
       break;
     case 'run.completed':
       live.patchLive({
         status: 'done',
+        compacting: false,
         inputTokens: parsed.data.inputTokens,
         outputTokens: parsed.data.outputTokens,
       });

@@ -1,12 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import { useRef } from 'react';
-import {
-  ui,
-  type AssistantAction,
-  type AssistantMessage,
-  type AssistantNote,
-  type AssistantToolCall,
-} from '@nodus/contracts';
+import { ui, type AssistantCompaction, type AssistantMessage } from '@nodus/contracts';
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -21,22 +15,19 @@ import { ScrollEndResponder } from '../../../shared/chat/scroll-end-responder.js
 import { useIncomingFollow } from '../../../shared/chat/use-incoming-follow.js';
 import { AssistantActionBatchBar } from './assistant-action-batch.js';
 import { AssistantActionCard } from './assistant-action-card.js';
+import { AssistantCompactionChip } from './assistant-compaction-chip.js';
 import { AssistantMarkdown } from './assistant-markdown.js';
 import { AssistantMessageMenu } from './assistant-message-menu.js';
 import { DayBubble } from '../../../shared/chat/day-bubble.js';
 import { DayChip } from '../../../shared/chat/day-chip.js';
-import {
-  buildMessageRuns,
-  formatDayLabel,
-  type MessageRun,
-} from '../../../shared/chat/message-groups.js';
+import { formatDayLabel } from '../../../shared/chat/message-groups.js';
 import { MessageRunView } from '../../../shared/chat/message-run.js';
 import { BotIcon } from '../../../shared/ui/bot-icon.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { usePersonAvatarUrl } from '../../../shared/ui/use-person-avatar-url.js';
 import type { AssistantLiveRun } from '../model/assistant-store.js';
 import { batchFor, groupActionsByMessage } from '../model/assistant-batch-state.js';
-import { toChatMessage } from '../model/assistant-messages.js';
+import { buildSegments } from '../model/assistant-segments.js';
 import { ASSISTANT_SCROLL_SCOPE } from '../model/assistant-scroll.js';
 import { useStickyBottom } from '../model/use-sticky-bottom.js';
 import { AssistantEntityLinks } from './assistant-tool-rows.js';
@@ -80,67 +71,6 @@ function TypingDots() {
   );
 }
 
-/** Сегмент ленты: серия реплик одного автора + ход работы над ответом. */
-interface Segment {
-  run: MessageRun;
-  tools: AssistantToolCall[];
-  /** Промежуточные реплики хода работы (#1422): не пузыри. */
-  notes: AssistantNote[];
-  /** Длительность работы над ответом — в свёрнутую строку хода. */
-  workMs: number | null;
-  /** Карточки действий хода (Ф2): подтверждение/результат записи. */
-  actions: AssistantAction[];
-  reasoning: string | null;
-  streaming: boolean;
-  errorCode: string | null;
-  /** Текст для пузыря: упавший прогон без текста показывает только строку
-   *  ошибки с «Повторить», а не пустой пузырь с временем. */
-  visible: boolean;
-  showDay: boolean;
-}
-
-/** Автор-сотрудник для пузырей «справа»: id нужен для группировки. */
-function meOf(meId: string | undefined) {
-  return meId ? ({ id: meId, displayName: ui.common.you, avatarUrl: null } as const) : null;
-}
-
-/** Разбиение ленты на сегменты: ассистентский ход с вызовами, репликами или
- *  размышлениями начинается с хода работы, затем пузыри ответа. */
-function buildSegments(messages: readonly AssistantMessage[], meId: string | undefined): Segment[] {
-  const groups: AssistantMessage[][] = [];
-  for (const message of messages) {
-    const preamble =
-      message.role === 'assistant' &&
-      (message.toolCalls.length > 0 || message.notes.length > 0 || Boolean(message.reasoning));
-    const current = groups.at(-1);
-    const sameAuthor = current?.at(-1)?.role === message.role;
-    if (!current || !sameAuthor || preamble) groups.push([message]);
-    else current.push(message);
-  }
-  return groups.map((group, index) => {
-    const runs = buildMessageRuns(
-      group.map((message) => toChatMessage(message, meOf(meId))),
-      meId,
-    );
-    const first = group[0]!;
-    const previous = groups[index - 1]?.at(-1);
-    return {
-      run: runs[0]!,
-      tools: first.role === 'assistant' ? first.toolCalls : [],
-      notes: first.role === 'assistant' ? first.notes : [],
-      workMs: first.role === 'assistant' ? first.workMs : null,
-      actions: group.flatMap((message) => message.actions),
-      reasoning: first.role === 'assistant' ? first.reasoning : null,
-      streaming: group.some((message) => message.streaming),
-      errorCode: group.find((message) => message.errorCode)?.errorCode ?? null,
-      visible: group.some((message) => message.text.trim().length > 0),
-      showDay: previous
-        ? new Date(previous.createdAt).toDateString() !== new Date(first.createdAt).toDateString()
-        : true,
-    };
-  });
-}
-
 /**
  * Лента диалога (#895): канон мессенджера (серии, пузыри, чип дня) + ход
  * работы агента над ответом (вызовы, реплики, размышления), который после
@@ -148,11 +78,13 @@ function buildSegments(messages: readonly AssistantMessage[], meId: string | und
  */
 export function AssistantFeed({
   messages,
+  compactions = [],
   live,
   activeSessionId,
   onRetry,
 }: {
   messages: readonly AssistantMessage[];
+  compactions?: readonly AssistantCompaction[];
   live: AssistantLiveRun | null;
   activeSessionId: string | null;
   onRetry: () => void;
@@ -166,7 +98,21 @@ export function AssistantFeed({
   const me = useAuthStore((state) => state.user);
   const myAvatarUrl = usePersonAvatarUrl(me?.id);
   const showLive = Boolean(live && live.sessionId === activeSessionId);
-  const segments = buildSegments(messages, me?.id);
+  const allCompactions = [...compactions];
+  if (
+    showLive &&
+    live?.compaction &&
+    !allCompactions.some((item) => item.id === live.compaction!.id)
+  ) {
+    allCompactions.push(live.compaction);
+  }
+  const compactionsByMessage = new Map<string, AssistantCompaction[]>();
+  for (const compaction of allCompactions) {
+    const list = compactionsByMessage.get(compaction.afterMessageId) ?? [];
+    list.push(compaction);
+    compactionsByMessage.set(compaction.afterMessageId, list);
+  }
+  const segments = buildSegments(messages, me?.id, new Set(compactionsByMessage.keys()));
   // Догон смотрит только на «последняя строка — не моя»: полная форма
   // ChatMessage здесь не нужна (id + автор).
   const followItems = messages.map((message) => ({
@@ -286,9 +232,28 @@ export function AssistantFeed({
                     </button>
                   </div>
                 ) : null}
+                {(compactionsByMessage.get(segment.lastMessageId) ?? []).map((compaction) => (
+                  <div key={compaction.id} className="pl-9">
+                    <AssistantCompactionChip compaction={compaction} />
+                  </div>
+                ))}
               </div>
             ))}
-            {showLive && live && live.status === 'running' ? (
+            {showLive && live?.compacting ? (
+              <div className="pl-9">
+                <AssistantCompactionChip compacting />
+              </div>
+            ) : null}
+            {showLive && live?.compactionError ? (
+              <div className="pl-9">
+                <AssistantCompactionChip error={live.compactionError} />
+              </div>
+            ) : null}
+            {showLive &&
+            live &&
+            live.status === 'running' &&
+            !live.compacting &&
+            live.workMs === null ? (
               <div className="flex items-end gap-2">
                 <AssistantGlyph className="size-7 rounded-full" />
                 <div className="rounded-2xl bg-bubble-in px-2.5">

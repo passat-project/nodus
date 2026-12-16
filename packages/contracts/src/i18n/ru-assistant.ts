@@ -56,6 +56,12 @@ export const assistantStrings = {
   cancelled: 'Остановлено',
   emptySession: 'В этом диалоге ещё нет сообщений',
   contextChip: 'Контекст',
+  compactingChip: 'Сжатие контекста…',
+  compactingComposerPlaceholder: 'Идёт сжатие контекста диалога…',
+  compactedTitle: 'Контекст сжат',
+  compactedSummaryLabel: 'Сводка контекста',
+  compactionFailed: 'Не удалось сжать контекст — диалог продолжит работу без сжатия',
+  compactingConflict: 'Идёт сжатие контекста — дождитесь завершения',
   contextModule: 'Раздел',
   contextCard: 'Открыта карточка',
   /** Карточка действия (Ф2, #899): подтверждение записи в портал. */

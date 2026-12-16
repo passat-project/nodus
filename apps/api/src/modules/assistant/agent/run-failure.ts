@@ -22,6 +22,8 @@ export interface ActiveRun {
   sessionId: string;
   /** Владелец прогона — для немедленной остановки при деактивации/отзыве прав (SEC-16). */
   userId: string;
+  /** Фаза прогона: ответ модели или cache-safe сжатие после него (#1489). */
+  phase: 'answering' | 'compacting';
 }
 
 /** Ошибка прогона с кодом для интерфейса (лимит шагов и подобные). */
@@ -137,7 +139,13 @@ export async function failRun(input: {
 
 /** Создаёт дескриптор активного прогона с новым `AbortController`. */
 export function createActiveRun(sessionId: string, userId: string): ActiveRun {
-  return { controller: new AbortController(), reason: null, sessionId, userId };
+  return {
+    controller: new AbortController(),
+    reason: null,
+    sessionId,
+    userId,
+    phase: 'answering',
+  };
 }
 
 /** Отказ запуска при превышении потолка одновременных прогонов ассистента (#1431). */

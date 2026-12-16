@@ -60,15 +60,13 @@ describe('AgentRunnerService: цикл (#893)', () => {
     expect(finishedRun?.status).toBe('completed');
     expect(finishedRun?.inputTokens).toBe(250);
     expect(finishedRun?.outputTokens).toBe(50);
-    // Заполнение контекста — токены ПОСЛЕДНЕГО запроса (150), не сумма шагов
-    // (250): от этого зависит порог сжатия 50% (#943).
+    // Заполнение контекста — токены ПОСЛЕДНЕГО запроса (150), не сумма шагов (250).
     expect(finishedRun?.contextTokens).toBe(150);
     expect(events.find((event) => event.type === 'run.completed')?.data).toMatchObject({
       contextTokens: 150,
     });
-    // Порог не достигнут (дефолтное окно 128k), но решение о сжатии принимает
-    // сервис — раннер обязан передать ему актуальное заполнение.
-    expect(vi.mocked(compaction.scheduleAfterRun)).toHaveBeenCalledWith('session-1', 150);
+    // Порог 100k не достигнут — сжатие не запускается (#1489).
+    expect(compaction.compactAfterRun).not.toHaveBeenCalled();
     // Вызов инструмента сохранён с результатом и ссылкой «Открыть».
     const toolCall = [...fake.toolCalls.values()][0];
     expect(toolCall).toMatchObject({ status: 'done', href: '?cards=task:1' });
@@ -148,7 +146,11 @@ describe('AgentRunnerService: цикл (#893)', () => {
       { execute: vi.fn() } as unknown as ToolExecutorService,
       { propose: vi.fn() } as never,
       { promptLines: vi.fn(async () => []), port: vi.fn() } as never,
-      { historyPrefix: vi.fn(async () => []), scheduleAfterRun: vi.fn() } as never,
+      {
+        buildHistory: vi.fn(async () => ({ prior: [], rows: [], checkpoint: null })),
+        compactAfterRun: vi.fn(),
+        compactBeforeRun: vi.fn(),
+      } as never,
       bus2,
       { register: vi.fn(() => () => undefined), notify: vi.fn() } as never,
       logger as never,

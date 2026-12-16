@@ -90,7 +90,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       model: request.model,
       messages: request.messages,
       stream: true,
-      ...(request.tools?.length ? { tools: request.tools, tool_choice: 'auto' } : {}),
+      ...(request.tools?.length
+        ? {
+            tools: request.tools,
+            tool_choice: request.toolChoice === 'none' ? 'none' : (request.toolChoice ?? 'auto'),
+          }
+        : {}),
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       // OpenRouter sticky routing (#1386): `session_id` в теле (и `x-session-id` в заголовке)
       // привязывает шаги диалога к одной реплике инференса для максимального KV-cache hit rate.

@@ -1,58 +1,66 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
-import type { ContextSegmentRow } from './assistant.repository.types.js';
+import type { ContextCheckpointRow } from './assistant.repository.types.js';
 
 /**
- * Сегменты сжатия истории ассистента (#943). Отдельная таблица модуля —
+ * Чекпоинты сжатия контекста ассистента (#1489). Отдельная таблица модуля —
  * вынесена из `AssistantRepository`, чтобы файл доступа к таблицам не рос
- * за 500 строк (I5); `messagesBefore` остаётся там, где живут сообщения.
+ * за 500 строк (I5).
  */
 @Injectable()
 export class AssistantContextRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listContextSegments(sessionId: string): Promise<ContextSegmentRow[]> {
-    const rows = await this.prisma.assistantContextSegment.findMany({
+  async listContextCheckpoints(sessionId: string): Promise<ContextCheckpointRow[]> {
+    const rows = await this.prisma.assistantContextCheckpoint.findMany({
       where: { sessionId },
       orderBy: { seq: 'asc' },
     });
-    return rows.map(mapContextSegment);
+    return rows.map(mapContextCheckpoint);
   }
 
-  async createContextSegment(input: {
+  async latestContextCheckpoint(sessionId: string): Promise<ContextCheckpointRow | null> {
+    const row = await this.prisma.assistantContextCheckpoint.findFirst({
+      where: { sessionId },
+      orderBy: { seq: 'desc' },
+    });
+    return row ? mapContextCheckpoint(row) : null;
+  }
+
+  async createContextCheckpoint(input: {
     sessionId: string;
-    fromMessageId: string;
-    toMessageId: string;
     seq: number;
+    afterMessageId: string;
+    tailFromMessageId: string | null;
     digest: string;
     tokensBefore: number;
     tokensAfter: number;
     modelId: string | null;
-  }): Promise<ContextSegmentRow> {
-    const row = await this.prisma.assistantContextSegment.create({ data: input });
-    return mapContextSegment(row);
+  }): Promise<ContextCheckpointRow> {
+    const row = await this.prisma.assistantContextCheckpoint.create({ data: input });
+    return mapContextCheckpoint(row);
   }
 }
 
-function mapContextSegment(row: {
+function mapContextCheckpoint(row: {
   id: string;
   sessionId: string;
-  fromMessageId: string;
-  toMessageId: string;
   seq: number;
+  afterMessageId: string;
+  tailFromMessageId: string | null;
   digest: string;
   tokensBefore: number;
   tokensAfter: number;
   modelId: string | null;
   createdAt: Date;
-}): ContextSegmentRow {
+}): ContextCheckpointRow {
   return {
     id: row.id,
     sessionId: row.sessionId,
-    fromMessageId: row.fromMessageId,
-    toMessageId: row.toMessageId,
     seq: row.seq,
+    afterMessageId: row.afterMessageId,
+    tailFromMessageId: row.tailFromMessageId,
     digest: row.digest,
     tokensBefore: row.tokensBefore,
     tokensAfter: row.tokensAfter,

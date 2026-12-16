@@ -19,6 +19,7 @@ import {
   useSendAssistantMessage,
 } from '../api/assistant-api.js';
 import { useAssistantStore } from '../model/assistant-store.js';
+import { companyDayKey, isSameCompanyDay } from '../model/assistant-day.js';
 import { useAssistantContext } from '../model/use-assistant-context.js';
 import { AssistantBatchStrip } from './assistant-batch-strip.js';
 import { AssistantBypassButton } from './assistant-bypass-button.js';
@@ -61,20 +62,40 @@ export function AssistantBody() {
 
   const sessions = sessionsQuery.data?.items;
   const active = sessions?.find((session) => session.id === activeId) ?? null;
+  const compactions = messagesQuery.data?.compactions ?? [];
   const base = mergeLiveMessage(messagesQuery.data?.items ?? [], live, activeId);
+  const compacting = Boolean(live && live.sessionId === activeId && live.compacting);
   // Первый вопрос «Нового диалога»: сессии ещё нет, POST /sessions в полёте —
   // пузырь уже в ленте (I4: как в мессенджере, без ожидания сервера).
   const messages: AssistantMessage[] =
     pending && !live ? [...base, pendingAssistantMessage(pending)] : base;
   const empty = messages.length === 0;
 
-  // Первое открытие панели — прошлый чат (вердикт владельца 16.11.2026):
-  // ровно один раз, дальше выбор сотрудника не перебиваем.
+  // Первое открытие панели и каждый новый календарный день компании
+  // (Europe/Minsk): последний сегодняшний чат открываем, вчерашний — нет (#1489).
   const initialized = useRef(false);
+  const checkedDayRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!open || initialized.current || sessionsQuery.isPending) return;
+    if (!open || sessionsQuery.isPending) return;
+    const now = new Date();
+    const today = companyDayKey(now);
+    if (initialized.current && checkedDayRef.current === today) return;
     initialized.current = true;
-    if (!activeId) setActive(sessions?.[0]?.id ?? null);
+    checkedDayRef.current = today;
+    if (activeId) {
+      const activeSession = sessions?.find((item) => item.id === activeId);
+      if (
+        activeSession &&
+        !isSameCompanyDay(activeSession.lastMessageAt ?? activeSession.createdAt, now)
+      ) {
+        setActive(null);
+      }
+      return;
+    }
+    const latest = sessions?.[0];
+    if (latest && isSameCompanyDay(latest.lastMessageAt ?? latest.createdAt, now)) {
+      setActive(latest.id);
+    }
   }, [open, sessionsQuery.isPending, sessions, activeId, setActive]);
 
   // Закрытие окна не бросает прогон в фоне: поток закрывается, сервер
@@ -114,7 +135,7 @@ export function AssistantBody() {
 
   async function ask(text: string, onFail?: () => void) {
     const prompt = text.trim();
-    if (!prompt) return;
+    if (!prompt || compacting) return;
     // Режим «без подтверждений» — снимок на ОТПРАВКУ: включённый байпас
     // действует для этого вопроса, даже если диалог создаётся сейчас
     // (ADR-0048; сброс режима — при смене диалога/закрытии окна).
@@ -238,6 +259,7 @@ export function AssistantBody() {
           <AssistantFeed
             key={activeId ?? 'new'}
             messages={messages}
+            compactions={compactions}
             live={live}
             activeSessionId={activeId}
             onRetry={() => void ask(lastUserText)}
@@ -259,7 +281,8 @@ export function AssistantBody() {
             emojiPicker={false}
             formattingEnabled={false}
             alwaysShowSend
-            running={running}
+            disabledPlaceholder={compacting ? strings.compactingComposerPlaceholder : null}
+            running={running && !compacting}
             onStop={stop}
             stopLabel={strings.stop}
             leadingControl={
@@ -281,7 +304,7 @@ export function AssistantBody() {
             }
             onSubmit={(submit) => {
               const text = submit.text.trim();
-              if (!text) return;
+              if (!text || compacting) return;
               useChatDrafts.getState().setText('assistant', '');
               void ask(text, () => {
                 useChatDrafts.getState().restoreFailedSend('assistant', {

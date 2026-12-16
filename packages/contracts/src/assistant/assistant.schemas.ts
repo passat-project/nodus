@@ -207,9 +207,22 @@ export const assistantSessionListSchema = z.object({
 });
 export type AssistantSessionList = z.infer<typeof assistantSessionListSchema>;
 
+/** Чекпоинт сжатия контекста сессии (#1489): эпоха после сообщения. */
+export const assistantCompactionSchema = z.object({
+  id: z.uuid(),
+  seq: z.number().int().positive(),
+  afterMessageId: z.uuid(),
+  digest: z.string().min(1),
+  tokensBefore: z.number().int().nonnegative(),
+  tokensAfter: z.number().int().nonnegative(),
+  createdAt: z.iso.datetime(),
+});
+export type AssistantCompaction = z.infer<typeof assistantCompactionSchema>;
+
 export const assistantMessageListSchema = z.object({
   items: z.array(assistantMessageSchema),
   nextCursor: z.string().min(1).nullable(),
+  compactions: z.array(assistantCompactionSchema).default([]),
 });
 export type AssistantMessageList = z.infer<typeof assistantMessageListSchema>;
 
@@ -308,6 +321,9 @@ export const assistantRunEventTypeSchema = z.enum([
   'action.failed',
   'action.undone',
   'message.completed',
+  'compaction.started',
+  'compaction.completed',
+  'compaction.failed',
   'run.completed',
   'run.error',
   'run.cancelled',
@@ -369,6 +385,18 @@ export const assistantRunEventDataSchema = z.discriminatedUnion('type', [
      *  авторитетен — заменяет собранное из потока. Старые журналы — без полей. */
     notes: z.array(assistantNoteSchema).optional(),
     workMs: z.number().int().nonnegative().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal('compaction.started'),
+    afterMessageId: z.uuid().nullable(),
+  }),
+  z.object({
+    type: z.literal('compaction.completed'),
+    compaction: assistantCompactionSchema,
+  }),
+  z.object({
+    type: z.literal('compaction.failed'),
+    message: z.string(),
   }),
   z.object({
     type: z.literal('run.completed'),

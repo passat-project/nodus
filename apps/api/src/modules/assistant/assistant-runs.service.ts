@@ -47,7 +47,7 @@ export class AssistantRunsService {
     );
     // Страховка от «висящего» потока: прогон живёт не дольше maxRunSeconds,
     // плюс запас на последние записи. Брошенное соединение не держит воркер.
-    return stream.pipe(takeUntil(timer((ASSISTANT_LIMITS.maxRunSeconds + 30) * 1_000)));
+    return stream.pipe(takeUntil(timer((ASSISTANT_LIMITS.maxRunSeconds + 90) * 1_000)));
   }
 
   /**

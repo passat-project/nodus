@@ -13,7 +13,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import {
   type ActionBatchRow,
   type ActionRow,
-  type ContextSegmentRow,
+  type ContextCheckpointRow,
   type EventRow,
   type MemoryRow,
   type MessageNoteRow,
@@ -28,7 +28,7 @@ import { mapMemory, mapMessage, mapRun } from './assistant.repository.mappers.js
 export type {
   ActionBatchRow,
   ActionRow,
-  ContextSegmentRow,
+  ContextCheckpointRow,
   EventRow,
   MemoryRow,
   MessageNoteRow,
@@ -142,35 +142,33 @@ export class AssistantRepository extends AssistantActionsRepository {
 
   // ----- Сообщения -----
 
+  /** Последние `limit` сообщений в хронологическом порядке для ленты. */
   async listMessages(sessionId: string, limit: number): Promise<MessageRow[]> {
     const rows = await this.prisma.assistantMessage.findMany({
       where: { sessionId },
-      orderBy: { createdAt: 'asc' },
-      take: limit,
-      include: MESSAGE_INCLUDE,
-    });
-    return rows.map(mapMessage);
-  }
-
-  /** Последние `limit` сообщений в хронологическом порядке — для промпта. */
-  async recentMessages(sessionId: string, limit: number): Promise<MessageRow[]> {
-    const rows = await this.prisma.assistantMessage.findMany({
-      where: { sessionId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit,
       include: MESSAGE_INCLUDE,
     });
     return rows.map(mapMessage).reverse();
   }
 
-  /** Сообщения строго раньше указанного — источник для сжатия старых ходов. */
-  async messagesBefore(sessionId: string, before: { createdAt: Date }): Promise<MessageRow[]> {
+  /** Вся история сессии по возрастанию времени — append-only контекст #1489. */
+  async listAllMessages(sessionId: string): Promise<MessageRow[]> {
     const rows = await this.prisma.assistantMessage.findMany({
-      where: { sessionId, createdAt: { lt: before.createdAt } },
-      orderBy: { createdAt: 'asc' },
+      where: { sessionId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: MESSAGE_INCLUDE,
     });
     return rows.map(mapMessage);
+  }
+
+  async findMessage(sessionId: string, id: string): Promise<MessageRow | null> {
+    const row = await this.prisma.assistantMessage.findFirst({
+      where: { id, sessionId },
+      include: MESSAGE_INCLUDE,
+    });
+    return row ? mapMessage(row) : null;
   }
 
   async createMessage(input: {

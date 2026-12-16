@@ -127,13 +127,13 @@ export interface RunRow {
   createdAt: Date;
 }
 
-/** Сегмент сжатия истории (#943): старые ответы заменены сводкой. */
-export interface ContextSegmentRow {
+/** Чекпоинт сжатия контекста (#1489): эпоха после `afterMessageId`. */
+export interface ContextCheckpointRow {
   id: string;
   sessionId: string;
-  fromMessageId: string;
-  toMessageId: string;
   seq: number;
+  afterMessageId: string;
+  tailFromMessageId: string | null;
   digest: string;
   tokensBefore: number;
   tokensAfter: number;
