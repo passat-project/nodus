@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 
 import type { ChatMessage } from '@nodus/contracts';
 
@@ -62,6 +62,29 @@ export function UnreadAnchor({
   onAnchored: () => void;
 }): null {
   const settled = useRef(false);
+  const disposedRef = useRef(false);
+  const afterScrollQueuedRef = useRef(false);
+  const feedWindowRef = useRef(feedWindow);
+  feedWindowRef.current = feedWindow;
+
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+    };
+  }, []);
+
+  // Откладываем `feedWindow.afterScroll()` (содержащий `flushSync`) в microtask,
+  // чтобы не вызывать `flushSync` синхронно внутри `useEffect` или `useLayoutEffect`
+  // (`feedWindow.reveal`) в CommitContext React 19 (#1611).
+  const scheduleAfterScroll = useCallback((): void => {
+    if (afterScrollQueuedRef.current) return;
+    afterScrollQueuedRef.current = true;
+    queueMicrotask(() => {
+      afterScrollQueuedRef.current = false;
+      if (!disposedRef.current) feedWindowRef.current.afterScroll();
+    });
+  }, []);
 
   // Строго `useEffect`, не `useLayoutEffect`: при холодном входе `MessageScroller`
   // монтируется со скелетоном, и его `MutationObserver` применяет дефолтный
@@ -104,7 +127,7 @@ export function UnreadAnchor({
           scrollMessageIntoView(rowOf, current, {
             align,
             margin,
-            afterScroll: feedWindow.afterScroll,
+            afterScroll: scheduleAfterScroll,
             resolveScrollTop: (node, container) =>
               resolveUnreadAnchorScroll(container, node)?.scrollTop ?? null,
           });
@@ -113,7 +136,7 @@ export function UnreadAnchor({
         scrollMessageIntoView(rowOf, current, {
           align,
           margin,
-          afterScroll: feedWindow.afterScroll,
+          afterScroll: scheduleAfterScroll,
         });
       };
       if (viewport && rowOf()) {
@@ -155,7 +178,18 @@ export function UnreadAnchor({
     }
     // Нет цели в окне — дефолт (низ) уже применён примитивом; якорь завершён.
     onAnchored();
-  }, [items, isLoading, isFetching, anchorSeq, meId, jump, viewportRef, feedWindow, onAnchored]);
+  }, [
+    items,
+    isLoading,
+    isFetching,
+    anchorSeq,
+    meId,
+    jump,
+    viewportRef,
+    feedWindow,
+    onAnchored,
+    scheduleAfterScroll,
+  ]);
 
   return null;
 }

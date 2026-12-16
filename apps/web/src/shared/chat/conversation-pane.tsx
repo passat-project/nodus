@@ -245,6 +245,9 @@ function ConversationFeed({
   // якоря — после MutationObserver-прохода примитива; дальше модальный
   // autoScroll: догон включается только фактом «пользователь у низа».
   const [anchoring, setAnchoring] = useState(open.anchoring);
+  // Замораживаем на маунте рядом с `anchoring`, чтобы пересчёт `ready` в `ConversationOpen`
+  // на живой ленте не сбрасывал `userScrolledAwayRef` в `useFeedPositionMemory` (#1611).
+  const [ignoreInitialOffset] = useState(() => open.anchoring && !open.position && !open.jump);
   const releaseAnchor = useCallback(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => setAnchoring(false)));
   }, []);
@@ -271,6 +274,7 @@ function ConversationFeed({
   // переставляется только при переоткрытии чата или по клику на стрелку «вниз».
   const {
     dividerId: firstUnreadId,
+    liveUnreadId,
     openReadSeq,
     syncToLive,
   } = useUnreadDivider({
@@ -391,7 +395,7 @@ function ConversationFeed({
     enabled: !anchoring,
     compensateGrowth: false,
     backgroundFollow: true,
-    unreadAnchorId: firstUnreadId,
+    unreadAnchorId: liveUnreadId,
     onAfterBackgroundScroll: handleAfterBgScroll,
     onRevealUnreadAnchor: handleRevealUnreadAnchor,
   });
@@ -415,7 +419,7 @@ function ConversationFeed({
     viewportRef,
     items,
     enabled: !anchoring,
-    ignoreInitialOffset: open.anchoring && !open.position && !open.jump,
+    ignoreInitialOffset,
     unreadCount: conversation?.unreadCount ?? 0,
     readSeq: effectiveReadSeq(conversation?.myLastReadSeq ?? null, localReadSeq),
   });

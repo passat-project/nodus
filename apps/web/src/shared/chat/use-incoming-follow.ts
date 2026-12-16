@@ -208,14 +208,23 @@ export function useIncomingFollow({
                 return;
               }
               const liveDivider = liveViewport.querySelector<HTMLElement>('[data-divider-for]');
-              const liveTarget = liveDivider ?? row;
+              const matchingLiveDivider =
+                liveDivider && liveDivider.getAttribute('data-divider-for') === targetAnchorId
+                  ? liveDivider
+                  : null;
+              const liveTarget = matchingLiveDivider ?? row;
               if (!liveTarget) return;
               const top = backgroundUnreadScrollTop(liveViewport, liveTarget);
               if (top === null) return;
-              bgWritingRef.current = true;
-              liveViewport.scrollTop = top;
-              bgWritingRef.current = false;
+              // Фоновая дотяжка двигает ленту только вперёд к новым сообщениям и никогда
+              // не отбрасывает назад в прошлое к давно пройденному якорю (#1611).
+              if (top > liveViewport.scrollTop) {
+                bgWritingRef.current = true;
+                liveViewport.scrollTop = top;
+                bgWritingRef.current = false;
+              }
               atBottomRef.current = isAtBottom(liveViewport);
+              if (isUserActive()) bgFollowActiveRef.current = false;
             });
           });
         } else if (!reveal) {
@@ -236,6 +245,7 @@ export function useIncomingFollow({
         scheduleAfterBgScroll();
       }
       atBottomRef.current = isAtBottom(viewport);
+      if (isUserActive()) bgFollowActiveRef.current = false;
     },
     [backgroundFollow, enabled, scheduleAfterBgScroll, viewportRef],
   );
@@ -303,14 +313,14 @@ export function useIncomingFollow({
         applyBackgroundCatchup();
       }
       if (isUserActive()) {
-        // Пользователь вернулся и проявил активность — дальше прокруткой управляет он.
-        bgFollowActiveRef.current = false;
         // Если окно ещё не успело развернуться из 0×0 после клика по попапу,
-        // сохраняем отложенную дотяжку для ResizeObserver (#1611).
+        // сохраняем флаги отложенной дотяжки для ResizeObserver (#1611);
+        // при видимой геометрии — сразу отдаём управление прокруткой пользователю.
         if (viewport.clientHeight > 0) {
+          bgFollowActiveRef.current = false;
           pendingBgCatchupRef.current = false;
+          revealingAnchorRef.current = null;
         }
-        revealingAnchorRef.current = null;
       }
     });
     return () => {

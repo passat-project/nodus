@@ -184,7 +184,7 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
       expect.objectContaining({
         align: 'start',
         margin: 112,
-        afterScroll: feedWindow.afterScroll,
+        afterScroll: expect.any(Function),
         resolveScrollTop: expect.any(Function),
       }),
     );
@@ -216,7 +216,7 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
     expect(vi.mocked(scrollMessageIntoView).mock.calls[0]![2]).toEqual({
       align: 'center',
-      afterScroll: feedWindow.afterScroll,
+      afterScroll: expect.any(Function),
     });
     expect(consume).toHaveBeenCalledWith(7);
     expect(flash).toHaveBeenCalledWith('m2');
@@ -240,7 +240,7 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     expect(scrollMessageIntoView).not.toHaveBeenCalled();
   });
 
-  it('пограничная пачка непрочитанных помещается ниже DayBubble (#1611): resolveScrollTop возвращает точное дно и синхронизирует feedWindow', () => {
+  it('пограничная пачка непрочитанных помещается ниже DayBubble (#1611): resolveScrollTop возвращает точное дно и синхронизирует feedWindow вне CommitContext', async () => {
     const onAnchored = vi.fn();
     const afterScroll = vi.fn();
     const viewport = document.createElement('div');
@@ -285,8 +285,12 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
     const [, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
     expect(container).toBe(viewport);
-    expect(options.afterScroll).toBe(afterScroll);
     expect(options.resolveScrollTop?.(divider, viewport)).toBe(1300);
+    // `afterScroll` откладывается в microtask, чтобы не вызывать `flushSync` внутри CommitContext React 19.
+    options.afterScroll?.();
+    expect(afterScroll).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(afterScroll).toHaveBeenCalledTimes(1);
     expect(onAnchored).toHaveBeenCalledTimes(1);
   });
 });

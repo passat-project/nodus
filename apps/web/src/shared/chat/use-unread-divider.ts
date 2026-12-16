@@ -97,6 +97,8 @@ export function useUnreadDivider({
 }): {
   /** id сообщения, над которым стоит плашка; null — плашки нет. */
   dividerId: string | null;
+  /** Актуальное первое непрочитанное сообщение (для фонового автодогона без отброса к старой плашке, #1611). */
+  liveUnreadId: string | null;
   /** Снимок `myLastReadSeq` на маунте — порог якоря открытия. */
   openReadSeq: number | null;
   /** Переставить плашку на ЖИВУЮ границу — только в момент анимации
@@ -171,5 +173,5 @@ export function useUnreadDivider({
     return target;
   }, []);
 
-  return { dividerId, openReadSeq: openMeta.readSeq, syncToLive };
+  return { dividerId, liveUnreadId: liveId, openReadSeq: openMeta.readSeq, syncToLive };
 }
