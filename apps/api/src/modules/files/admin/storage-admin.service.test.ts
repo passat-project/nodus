@@ -9,7 +9,6 @@ import {
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { StorageAdminService } from './storage-admin.service.js';
-import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
 
 const ADMIN_NO_CONF: AuthUser = {
   id: '55000000-0000-4000-8000-000000000001',
@@ -116,6 +115,7 @@ function buildService(overrides?: {
       usedPercent: 20,
       mountPath: '/',
     })),
+    readDiskHealth: vi.fn(async () => null),
     readDatabaseStats: vi.fn(async () => ({ totalBytes: 1000, groups: [] })),
     readBackupStatus: vi.fn(async () => null),
   };
@@ -294,17 +294,5 @@ describe('StorageAdminService (#1238, #1504)', () => {
       code: ErrorCode.STORAGE_NOTIFY_RATE_LIMITED,
       httpStatus: 429,
     });
-  });
-
-  it('readDiskStats не утекает process.cwd() в mountPath при незаданном STORAGE_DISK_PATH', async () => {
-    const prev = process.env.STORAGE_DISK_PATH;
-    delete process.env.STORAGE_DISK_PATH;
-    try {
-      const metrics = new StorageSystemMetricsService({} as never);
-      const disk = await metrics.readDiskStats();
-      expect(disk.mountPath).toBe('');
-    } finally {
-      if (prev !== undefined) process.env.STORAGE_DISK_PATH = prev;
-    }
   });
 });

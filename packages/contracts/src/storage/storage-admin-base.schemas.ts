@@ -58,6 +58,10 @@ export const storageDbGroupKeySchema = z.enum([
 ]);
 export type StorageDbGroupKey = z.infer<typeof storageDbGroupKeySchema>;
 
+/** Тип физического накопителя сервера для короткой маркировки в интерфейсе (#1609). */
+export const storageDiskKindSchema = z.enum(['nvme', 'ssd', 'sas', 'hdd']);
+export type StorageDiskKind = z.infer<typeof storageDiskKindSchema>;
+
 /** Краткая карточка владельца файла в таблицах «Хранилища». */
 export const storageOwnerRefSchema = z.object({
   id: z.uuid(),

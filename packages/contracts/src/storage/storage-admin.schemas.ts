@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { cursorQuerySchema, paginatedSchema } from '../pagination/paginated.schema.js';
 import {
   storageDbGroupKeySchema,
+  storageDiskKindSchema,
   storageFileCategorySchema,
   storageSourceSchema,
 } from './storage-admin-base.schemas.js';
@@ -30,6 +31,44 @@ export const storageDiskStatsSchema = z.object({
   mountPath: z.string(),
 });
 export type StorageDiskStats = z.infer<typeof storageDiskStatsSchema>;
+
+/** Состояние одного физического накопителя сервера по данным S.M.A.R.T. (#1609). */
+export const storageDiskHealthItemSchema = z.object({
+  /** Короткое системное имя устройства (`nvme0`, `sda`). */
+  device: z.string().min(1).max(64),
+  /** Тип накопителя для короткой метки (`NVMe`, `SSD`, `SAS`, `HDD`). */
+  kind: storageDiskKindSchema,
+  /** Короткое отображаемое имя накопителя (`NVMe`, `NVMe 1`, `SSD`, `SAS`, `HDD`). */
+  label: z.string().min(1).max(32),
+  /** Модель накопителя (например `KINGSTON SKC3000S512G`). */
+  model: z.string().min(1).max(120),
+  /** Физическая ёмкость диска в байтах (`null`, если не передана контроллером). */
+  capacityBytes: z.number().int().nonnegative().nullable(),
+  /** Остаток ресурса в процентах `0..100` (`null` для HDD или без датчика износа). */
+  lifePercent: z.number().int().min(0).max(100).nullable(),
+  /** Итог самодиагностики S.M.A.R.T. (`true` = норма, `false` = сбой, `null` = неизвестно). */
+  smartPassed: z.boolean().nullable(),
+  /** Текущая температура накопителя в °C (`null`, если датчик недоступен). */
+  temperatureC: z.number().int().min(-50).max(150).nullable(),
+  /** Время наработки во включённом состоянии в часах. */
+  powerOnHours: z.number().int().nonnegative().nullable(),
+  /** Суммарный объём записанных данных за всё время в байтах. */
+  dataWrittenBytes: z.number().int().nonnegative().nullable(),
+  /** Запас резервных блоков NVMe в процентах `0..100`. */
+  availableSparePercent: z.number().int().min(0).max(100).nullable(),
+  /** Число зафиксированных ошибок носителя (`media_errors` / `Reallocated_Sector_Ct`). */
+  mediaErrors: z.number().int().nonnegative().nullable(),
+});
+export type StorageDiskHealthItem = z.infer<typeof storageDiskHealthItemSchema>;
+
+/** Снимок состояния всех физических накопителей сервера из read-only JSON хоста (#1609). */
+export const storageDiskHealthSchema = z.object({
+  /** Время последнего замера S.M.A.R.T. на хосте (UTC ISO 8601). */
+  collectedAt: z.iso.datetime(),
+  /** Список обнаруженных физических накопителей (до 32). */
+  disks: z.array(storageDiskHealthItemSchema).max(32),
+});
+export type StorageDiskHealth = z.infer<typeof storageDiskHealthSchema>;
 
 /** Элемент топ-5 файлов с наибольшей экономией места благодаря дедупликации (#1504). */
 export const storageTopSavedFileSchema = z.object({
@@ -151,6 +190,7 @@ export type StorageTopUser = z.infer<typeof storageTopUserSchema>;
 /** Полный ответ `GET /api/v1/admin/storage/overview`. */
 export const storageOverviewResponseSchema = z.object({
   disk: storageDiskStatsSchema,
+  diskHealth: storageDiskHealthSchema.nullable(),
   silo: storageSiloStatsSchema,
   database: storageDatabaseStatsSchema,
   backup: storageBackupStatsSchema.nullable(),

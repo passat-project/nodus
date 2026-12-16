@@ -45,9 +45,10 @@ export function PortalSettingsPage() {
   }
 
   if (search.tab === 'access') return <ModuleAccessMatrix module="settings" />;
-  // «Хранилище» (#1238): диск, SILO, БД, корзина 30 дн. и очистка файлов.
-  if (search.tab === 'storage') return <StorageSection />;
   // ИИ-агент (#894): провайдеры моделей и правила ассистента.
   if (search.tab === 'ai') return <AiSettingsSection />;
-  return <FileServersSection />;
+  // «Файловые серверы» (#558): белый список сетевых путей — редко используемая вкладка перед «Правами».
+  if (search.tab === 'file-servers') return <FileServersSection />;
+  // «Хранилище» (#1238, #1609): самая частая вкладка — открывается по умолчанию.
+  return <StorageSection />;
 }

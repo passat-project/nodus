@@ -4,6 +4,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatStorageBytes } from '../../../shared/lib/format.js';
+import { StorageDiskHealthTrigger } from './storage-disk-health-trigger.js';
 
 const strings = ui.portalSettings.storage;
 
@@ -40,10 +41,12 @@ export function diskToneClass(usedPercent: number): string {
  */
 export function StorageOverviewCollapsedBar({
   data,
+  onOpenDiskHealth,
   onOpenSiloStats,
   onOpenTrash,
 }: {
   data: StorageOverviewResponse;
+  onOpenDiskHealth: () => void;
   onOpenSiloStats: () => void;
   onOpenTrash: () => void;
 }) {
@@ -73,6 +76,7 @@ export function StorageOverviewCollapsedBar({
           ) : (
             <span className="text-xs text-muted-foreground">{strings.kpi.diskUnavailable}</span>
           )}
+          <StorageDiskHealthTrigger diskHealth={data.diskHealth} onOpen={onOpenDiskHealth} />
         </div>
         <span className="h-3.5 w-px bg-border/70" aria-hidden />
         <button

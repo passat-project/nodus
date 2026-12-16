@@ -111,7 +111,7 @@ node /opt/nodus-repo/scripts/prod-backup.mjs --mode pre-release --prod-dir /srv/
 - `sudo reboot` → через 2–3 минуты стек поднимается автоматически без ручного вмешательства.
 - `node /opt/nodus-repo/scripts/prod-backup.mjs --mode verify --prod-dir /srv/nodus` → зелёный итог проверки восстановления.
 - Нагрузочный прогон k6 (`apps/gateway/perf`, `#473`) подтверждает `p95 < 200 мс`.
-- Для постоянного контроля диска, ОЗУ, S.M.A.R.T., GPU и контейнеров с алертами на почту разверните независимый стек мониторинга в `/srv/monitoring` по `docs/runbooks/host-monitoring.md` (`#1349`).
+- Для постоянного контроля диска, ОЗУ, S.M.A.R.T., GPU и контейнеров с алертами на почту разверните независимый стек мониторинга в `/srv/monitoring` и включите системный таймер `nodus-disks-health.timer` (экспорт S.M.A.R.T. физических дисков в `/srv/nodus/status/disks-health.json` для раздела «Хранилище» портала) по `docs/runbooks/host-monitoring.md` (`#1349`, `#1609`).
 
 ## Откат
 
