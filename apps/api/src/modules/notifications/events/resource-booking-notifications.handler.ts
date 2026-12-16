@@ -5,6 +5,7 @@ import {
   RESOURCE_EVENTS,
   resourceBookingEventPayloadSchema,
   resourceReturnDuePayloadSchema,
+  ui,
   type DomainEvent,
   type ResourceBookingEventPayload,
 } from '@nodus/contracts';
@@ -34,6 +35,7 @@ type ResourceBookingNotificationKind =
 interface ResourceBookingNotice {
   userId: string;
   kind: ResourceBookingNotificationKind;
+  subjectTitle: string;
   preview: string;
 }
 
@@ -62,17 +64,23 @@ function formatOccurrencesCount(count: number): string {
   return `${count} повторений`;
 }
 
-/** Собирает превью-строку с учётом скрытия деталей (`hideDetails`) и серийности. */
-function buildPreview(payload: ResourceBookingEventPayload, suffix?: string): string {
+/** Собирает заголовок бронирования («Ресурс · Тема») с учётом `hideDetails`. */
+function buildSubjectTitle(payload: ResourceBookingEventPayload): string {
   const parts: string[] = [payload.resourceName];
   if (!payload.hideDetails && payload.title?.trim()) {
     parts.push(payload.title.trim());
   }
-  if (payload.occurrencesCount && payload.occurrencesCount > 1) {
-    parts.push(formatOccurrencesCount(payload.occurrencesCount));
-  }
+  return parts.join(' · ').slice(0, PREVIEW_MAX);
+}
+
+/** Собирает причину события бронирования для нижней строки карточки (#1626). */
+function buildReasonPreview(payload: ResourceBookingEventPayload, suffix?: string): string {
+  const parts: string[] = [];
   if (suffix?.trim()) {
     parts.push(suffix.trim());
+  }
+  if (payload.occurrencesCount && payload.occurrencesCount > 1) {
+    parts.push(formatOccurrencesCount(payload.occurrencesCount));
   }
   return parts.join(' · ').slice(0, PREVIEW_MAX);
 }
@@ -137,6 +145,7 @@ export class ResourceBookingNotificationsHandler {
           source_seq: 0n,
           actor_id: event.actorId ?? null,
           preview: notice.preview,
+          subject_title: notice.subjectTitle,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,
@@ -171,7 +180,8 @@ export class ResourceBookingNotificationsHandler {
       return;
     }
     const payload = parsed.data;
-    const preview = `${payload.resourceName} · Скоро срок возврата`.slice(0, PREVIEW_MAX);
+    const subjectTitle = payload.resourceName.slice(0, PREVIEW_MAX);
+    const preview = ui.notifications.reasonByKind['resource.booking_return_due'];
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         [
@@ -185,6 +195,7 @@ export class ResourceBookingNotificationsHandler {
             source_seq: 0n,
             actor_id: null,
             preview,
+            subject_title: subjectTitle,
             urgent_text: null,
             conversation_id: null,
             conversation_title: null,
@@ -216,6 +227,7 @@ export class ResourceBookingNotificationsHandler {
     actorId: string | null,
   ): Promise<ResourceBookingNotice[]> {
     const out = new Map<string, ResourceBookingNotice>();
+    const subjectTitle = buildSubjectTitle(payload);
     /** Добавляет адресата, исключая инициатора события и дубли по `userId`. */
     const addNotice = (
       userId: string | null | undefined,
@@ -223,7 +235,7 @@ export class ResourceBookingNotificationsHandler {
       preview: string,
     ): void => {
       if (!userId || userId === actorId || out.has(userId)) return;
-      out.set(userId, { userId, kind, preview });
+      out.set(userId, { userId, kind, subjectTitle, preview });
     };
 
     const ownerIds = nonEmptyUnique([payload.resourceOwnerId, payload.linkedResourceOwnerId]);
@@ -231,16 +243,17 @@ export class ResourceBookingNotificationsHandler {
     if (eventType === RESOURCE_EVENTS.BOOKING_CREATED) {
       if (payload.status === 'pending') {
         const approvalRecipients = await this.resolveApprovalRecipients(ownerIds, payload);
-        const approvalPreview = buildPreview(payload, 'Запрос на согласование');
+        const approvalPreview =
+          buildReasonPreview(payload, 'Запрос на согласование') ||
+          ui.notifications.reasonByKind['resource.booking_approval_requested'];
         for (const userId of approvalRecipients) {
           addNotice(userId, 'resource.booking_approval_requested', approvalPreview);
         }
       }
 
-      const assignedPreview = buildPreview(
-        payload,
-        payload.hideDetails ? 'Забронировано' : undefined,
-      );
+      const assignedPreview =
+        buildReasonPreview(payload, 'Забронировано') ||
+        ui.notifications.reasonByKind['resource.booking_assigned_owner'];
       for (const ownerId of ownerIds) {
         addNotice(ownerId, 'resource.booking_assigned_owner', assignedPreview);
       }
@@ -253,12 +266,14 @@ export class ResourceBookingNotificationsHandler {
     if (eventType === RESOURCE_EVENTS.BOOKING_UPDATED) {
       if (payload.approvalRequested && payload.status === 'pending') {
         const approvalRecipients = await this.resolveApprovalRecipients(ownerIds, payload);
-        const approvalPreview = buildPreview(payload, 'Запрос на согласование');
+        const approvalPreview =
+          buildReasonPreview(payload, 'Запрос на согласование') ||
+          ui.notifications.reasonByKind['resource.booking_approval_requested'];
         for (const userId of approvalRecipients) {
           addNotice(userId, 'resource.booking_approval_requested', approvalPreview);
         }
       }
-      const updatedPreview = buildPreview(payload, 'Бронирование изменено');
+      const updatedPreview = buildReasonPreview(payload, 'Бронирование изменено');
       for (const ownerId of ownerIds) {
         addNotice(ownerId, 'resource.booking_assigned_owner', updatedPreview);
       }
@@ -269,7 +284,7 @@ export class ResourceBookingNotificationsHandler {
       if (payload.toStatus === 'confirmed' || payload.toStatus === 'rejected') {
         const decisionText = payload.toStatus === 'confirmed' ? 'Подтверждено' : 'Отклонено';
         const reasonText = payload.reason?.trim() ? `: ${payload.reason.trim()}` : '';
-        const decisionPreview = buildPreview(payload, `${decisionText}${reasonText}`);
+        const decisionPreview = buildReasonPreview(payload, `${decisionText}${reasonText}`);
         addNotice(payload.holderUserId, 'resource.booking_decision', decisionPreview);
       }
       return [...out.values()];
@@ -277,7 +292,7 @@ export class ResourceBookingNotificationsHandler {
 
     if (eventType === RESOURCE_EVENTS.BOOKING_CANCELLED) {
       const reasonText = payload.reason?.trim() ? `: ${payload.reason.trim()}` : '';
-      const cancelledPreview = buildPreview(payload, `Бронирование отменено${reasonText}`);
+      const cancelledPreview = buildReasonPreview(payload, `Бронирование отменено${reasonText}`);
       if (payload.cancelledById && payload.cancelledById !== payload.holderUserId) {
         addNotice(payload.holderUserId, 'resource.booking_cancelled_by_other', cancelledPreview);
       }

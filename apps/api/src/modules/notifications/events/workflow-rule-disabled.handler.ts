@@ -50,7 +50,8 @@ export class WorkflowRuleDisabledHandler {
     }
     const { workflowId, ruleId, ruleName, ownerId } = parsed.data;
     if (!ownerId) return;
-    const preview = `Правило «${ruleName}» отключено после ${RULE_LIMITS.failuresToDisable} сбоев подряд`;
+    const subjectTitle = ruleName;
+    const preview = `Правило отключено после ${RULE_LIMITS.failuresToDisable} сбоев подряд`;
 
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
@@ -66,6 +67,7 @@ export class WorkflowRuleDisabledHandler {
             rule_id: ruleId,
             actor_id: null,
             preview,
+            subject_title: subjectTitle,
             urgent_text: null,
             conversation_id: null,
             conversation_title: null,
@@ -93,6 +95,7 @@ export class WorkflowRuleDisabledHandler {
               messageId: null,
               threadRootId: null,
               preview: row.preview,
+              subjectTitle,
               actorName: null,
             },
             attempt: 0,

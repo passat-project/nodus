@@ -47,6 +47,7 @@ class TaskNotificationWriter {
           source_seq: 0n,
           actor_id: event.actorId,
           preview: n.preview,
+          subject_title: n.subjectTitle,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,

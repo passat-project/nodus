@@ -3,6 +3,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import {
   CALENDAR_EVENTS,
   calendarNotificationPayloadSchema,
+  ui,
   type CalendarNotificationPayload,
   type DomainEvent,
   type NotificationKind,
@@ -30,37 +31,41 @@ const EVENT_TO_KIND: Record<string, NotificationKind> = {
   [CALENDAR_EVENTS.RESOURCE_DETACHED]: 'calendar.resource_detached',
 };
 
-/** Форматирует краткое превью события календаря для журнала и веб-тоста. */
-function buildCalendarPreview(eventType: string, payload: CalendarNotificationPayload): string {
-  const title = payload.title?.trim() || 'Встреча';
+/** Форматирует краткую причину события календаря для нижней строки карточки (#1626). */
+function buildCalendarReason(eventType: string, payload: CalendarNotificationPayload): string {
+  const reason = payload.reason?.trim() ? ` · ${payload.reason.trim()}` : '';
   if (eventType === CALENDAR_EVENTS.INVITED) {
-    return `Приглашение на встречу: ${title}`.slice(0, PREVIEW_MAX);
+    return ui.notifications.reasonByKind['calendar.invited'].slice(0, PREVIEW_MAX);
   }
   if (eventType === CALENDAR_EVENTS.EVENT_UPDATED) {
-    return `Встреча изменена: ${title}`.slice(0, PREVIEW_MAX);
+    return ui.notifications.reasonByKind['calendar.event_updated'].slice(0, PREVIEW_MAX);
   }
   if (eventType === CALENDAR_EVENTS.EVENT_CANCELLED) {
-    const reason = payload.reason?.trim() ? ` · ${payload.reason.trim()}` : '';
-    return `Встреча отменена: ${title}${reason}`.slice(0, PREVIEW_MAX);
+    return `${ui.notifications.reasonByKind['calendar.event_cancelled']}${reason}`.slice(
+      0,
+      PREVIEW_MAX,
+    );
   }
   if (eventType === CALENDAR_EVENTS.RSVP_CHANGED) {
     const label =
       payload.rsvpStatus === 'accepted'
-        ? 'Придёт'
+        ? 'придёт'
         : payload.rsvpStatus === 'tentative'
-          ? 'Возможно'
-          : 'Не сможет';
-    const reason = payload.reason?.trim() ? ` · ${payload.reason.trim()}` : '';
-    return `${label}: ${title}${reason}`.slice(0, PREVIEW_MAX);
+          ? 'возможно'
+          : 'не сможет';
+    return `${ui.notifications.rsvpReplyPrefix} ${label}${reason}`.slice(0, PREVIEW_MAX);
   }
   if (eventType === CALENDAR_EVENTS.REMINDER_TRIGGERED) {
-    return `Скоро начнётся: ${title}`.slice(0, PREVIEW_MAX);
+    return ui.notifications.reasonByKind['calendar.reminder'].slice(0, PREVIEW_MAX);
   }
   if (eventType === CALENDAR_EVENTS.RESOURCE_DETACHED) {
-    const res = payload.resourceName ? ` (${payload.resourceName})` : '';
-    return `Ресурс освобождён${res}: ${title}`.slice(0, PREVIEW_MAX);
+    return (
+      payload.resourceName
+        ? `${ui.notifications.resourceDetachedPrefix} «${payload.resourceName}»`
+        : ui.notifications.reasonByKind['calendar.resource_detached']
+    ).slice(0, PREVIEW_MAX);
   }
-  return title.slice(0, PREVIEW_MAX);
+  return ui.notifications.defaultMeetingTitle;
 }
 
 /**
@@ -114,7 +119,11 @@ export class CalendarNotificationsHandler {
     );
     if (recipients.length === 0) return;
 
-    const preview = buildCalendarPreview(event.type, payload);
+    const subjectTitle = (payload.title?.trim() || ui.notifications.defaultMeetingTitle).slice(
+      0,
+      PREVIEW_MAX,
+    );
+    const preview = buildCalendarReason(event.type, payload);
     const priority = KIND_PRIORITY[kind];
 
     await this.txRunner.run(async (tx) => {
@@ -129,6 +138,7 @@ export class CalendarNotificationsHandler {
           source_seq: 0n,
           actor_id: actorId,
           preview,
+          subject_title: subjectTitle,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,

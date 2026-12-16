@@ -40,6 +40,7 @@ type AbsenceNotificationKind = Extract<
 interface AbsenceNotice {
   userId: string;
   kind: AbsenceNotificationKind;
+  subjectTitle: string;
   preview: string;
 }
 
@@ -118,6 +119,7 @@ export class AbsenceNotificationsHandler {
           source_seq: 0n,
           actor_id: actorId,
           preview: notice.preview,
+          subject_title: notice.subjectTitle,
           urgent_text: null,
           conversation_id: null,
           conversation_title: null,
@@ -157,12 +159,18 @@ export class AbsenceNotificationsHandler {
       const kind: AbsenceNotificationKind = urgent
         ? 'absence.requested_urgent'
         : 'absence.requested';
-      const base = `${name}: ${this.typeLabel(p.type)}, ${formatPeriodRu(p.startDate, p.endDate)}`;
-      const preview = (urgent ? `${base} · Срочно` : base).slice(0, PREVIEW_MAX);
+      const subjectTitle =
+        `${name}: ${this.typeLabel(p.type)}, ${formatPeriodRu(p.startDate, p.endDate)}`.slice(
+          0,
+          PREVIEW_MAX,
+        );
+      const preview = ui.notifications.reasonByKind[kind];
       return {
         absenceId: p.absenceId,
         actorId,
-        notices: deduplicateNotices(recipients.map((userId) => ({ userId, kind, preview }))),
+        notices: deduplicateNotices(
+          recipients.map((userId) => ({ userId, kind, subjectTitle, preview })),
+        ),
       };
     }
 
@@ -173,11 +181,24 @@ export class AbsenceNotificationsHandler {
       if (!p.userId || p.userId === actorId) return null;
       const rejected = event.type === ABSENCE_EVENTS.REJECTED;
       const kind: AbsenceNotificationKind = rejected ? 'absence.rejected' : 'absence.approved';
-      const base = `${this.typeLabel(p.type)}, ${formatPeriodRu(p.startDate, p.endDate)}`;
+      const subjectTitle =
+        `${this.typeLabel(p.type)}, ${formatPeriodRu(p.startDate, p.endDate)}`.slice(
+          0,
+          PREVIEW_MAX,
+        );
       const comment = p.decisionComment?.trim();
-      const suffix = rejected ? (comment ? `Отклонено: ${comment}` : 'Отклонено') : 'Одобрено';
-      const preview = `${base} · ${suffix}`.slice(0, PREVIEW_MAX);
-      return { absenceId: p.absenceId, actorId, notices: [{ userId: p.userId, kind, preview }] };
+      const preview = (
+        rejected
+          ? comment
+            ? `${ui.notifications.reasonByKind[kind]}: ${comment}`
+            : ui.notifications.reasonByKind[kind]
+          : ui.notifications.reasonByKind[kind]
+      ).slice(0, PREVIEW_MAX);
+      return {
+        absenceId: p.absenceId,
+        actorId,
+        notices: [{ userId: p.userId, kind, subjectTitle, preview }],
+      };
     }
 
     if (event.type === ABSENCE_EVENTS.REMINDER) {
@@ -193,15 +214,18 @@ export class AbsenceNotificationsHandler {
         const name = await this.resolveEmployeeName(p.userId);
         const hrKind: AbsenceNotificationKind =
           p.urgency === 'urgent' ? 'absence.reminder_urgent' : 'absence.reminder_hr';
-        const suffix = p.urgency === 'urgent' ? ' · Требуется оформление' : '';
-        const hrPreview = `${name}: ${label}, ${period}${suffix}`.slice(0, PREVIEW_MAX);
-        for (const userId of hrIds) notices.push({ userId, kind: hrKind, preview: hrPreview });
+        const hrSubject = `${name}: ${label}, ${period}`.slice(0, PREVIEW_MAX);
+        const hrPreview = ui.notifications.reasonByKind[hrKind];
+        for (const userId of hrIds) {
+          notices.push({ userId, kind: hrKind, subjectTitle: hrSubject, preview: hrPreview });
+        }
       }
       if (p.notifyEmployee && p.userId) {
         notices.push({
           userId: p.userId,
           kind: 'absence.reminder_employee',
-          preview: `${label}, ${period}`.slice(0, PREVIEW_MAX),
+          subjectTitle: `${label}, ${period}`.slice(0, PREVIEW_MAX),
+          preview: ui.notifications.reasonByKind['absence.reminder_employee'],
         });
       }
       return { absenceId: p.absenceId, actorId: null, notices: deduplicateNotices(notices) };

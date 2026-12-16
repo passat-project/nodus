@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import {
   FILE_EVENTS,
   NOTIFICATION_EVENTS,
+  ui,
   type DomainEvent,
   type FileStorageNoticePayload,
 } from '@nodus/contracts';
@@ -34,6 +35,7 @@ export class FileStorageNoticeHandler {
     const payload = event.payload;
     if (!payload?.targetUserId) return;
 
+    const subjectTitle = ui.notifications.kindTitles['file.storage_notice'];
     const preview = payload.note?.trim()
       ? payload.note.trim().slice(0, 280)
       : 'Администратор просит проверить и очистить крупные вложения в чатах';
@@ -51,6 +53,7 @@ export class FileStorageNoticeHandler {
             source_seq: 0n,
             actor_id: null,
             preview,
+            subject_title: subjectTitle,
             urgent_text: null,
             conversation_id: null,
             conversation_title: null,
@@ -78,6 +81,7 @@ export class FileStorageNoticeHandler {
               messageId: null,
               threadRootId: null,
               preview: row.preview,
+              subjectTitle,
               actorName: null,
             },
             attempt: 0,

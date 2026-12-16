@@ -42,8 +42,10 @@ export const notificationSnapshotSchema = z.object({
   conversationTitle: z.string().nullable(),
   messageId: z.uuid().nullable(),
   threadRootId: z.uuid().nullable(),
-  /** Короткое превью текста (null — без текста). */
+  /** Короткое превью текста или причина события (#1626); null — без текста. */
   preview: z.string().nullable(),
+  /** Заголовок объекта-источника для 2-строчных карточек (#1626). */
+  subjectTitle: z.string().nullable().optional(),
   /** seq сообщения-источника (#771): гашение попапа/тоста по watermark
    *  прочтения с другого устройства; нет у не-чатовых видов. */
   messageSeq: z.number().int().min(0).optional(),
@@ -52,6 +54,9 @@ export const notificationSnapshotSchema = z.object({
   sourceUpdatedAt: z.iso.datetime().optional(),
   /** Имя актора для тоста (null — системное/повтор без имени). */
   actorName: z.string().nullable(),
+  /** Идентификатор и подписанный URL аватара актора для живого тоста (#1626). */
+  actorId: z.uuid().nullable().optional(),
+  actorAvatarUrl: z.string().nullable().optional(),
   /** #1142: тихая доставка — окно «Не беспокоить». Клиент обновляет журнал
    *  и бейдж, но не показывает тост/попап; сервер остаётся источником тишины. */
   silent: z.boolean().optional(),
@@ -80,12 +85,18 @@ export const notificationBatchSharedSnapshotSchema = z.object({
   conversationTitle: z.string().nullable(),
   messageId: z.uuid().nullable(),
   threadRootId: z.uuid().nullable(),
+  /** Короткое превью текста или причина события (#1626). */
   preview: z.string().nullable(),
+  /** Заголовок объекта-источника для пачки (#1626). */
+  subjectTitle: z.string().nullable().optional(),
   /** seq сообщения-источника (#771), общий для однородной пачки. */
   messageSeq: z.number().int().min(0).optional(),
   /** Момент правки источника (#771), общий для пачки. */
   sourceUpdatedAt: z.iso.datetime().optional(),
   actorName: z.string().nullable(),
+  /** Идентификатор и подписанный URL аватара актора для пачки (#1626). */
+  actorId: z.uuid().nullable().optional(),
+  actorAvatarUrl: z.string().nullable().optional(),
 });
 export type NotificationBatchSharedSnapshot = z.infer<typeof notificationBatchSharedSnapshotSchema>;
 

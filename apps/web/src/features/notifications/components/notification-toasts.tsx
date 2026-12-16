@@ -5,8 +5,9 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useConversations } from '../../../shared/chat/chat-queries.js';
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { PersonAvatar, PersonAvatarById } from '../../../shared/ui/person-avatar.js';
 import { NotificationKindIcon } from './notification-kind-icon.js';
+import { presentNotification } from '../model/format-notification.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
@@ -114,6 +115,14 @@ function PersonalToastCard({
   }, [dismiss, toastKey, count]);
 
   const urgent = snapshot.priority === 'urgent';
+  const view = presentNotification({
+    kind: snapshot.kind,
+    sourceType: snapshot.sourceType,
+    preview: snapshot.preview,
+    subjectTitle: snapshot.subjectTitle,
+    conversationTitle: snapshot.conversationTitle,
+    actorName: snapshot.actorName,
+  });
   // Клик — к источнику (F1, #300): у тоста только снимок события, источник
   // чата восстанавливается по conversationId (срочное — лист ознакомления).
   function open() {
@@ -155,21 +164,28 @@ function PersonalToastCard({
           dismiss(toastKey);
         }}
       >
-        {!snapshot.actorName && snapshot.kind === 'rule_disabled' ? (
+        {!snapshot.actorName ? (
           <NotificationKindIcon kind={snapshot.kind} className="size-14" />
-        ) : (
+        ) : snapshot.actorAvatarUrl ? (
           <PersonAvatar
-            name={snapshot.actorName ?? snapshot.preview ?? 'N'}
+            name={snapshot.actorName}
+            avatarUrl={snapshot.actorAvatarUrl}
             className="size-14 shrink-0"
           />
+        ) : snapshot.actorId ? (
+          <PersonAvatarById
+            userId={snapshot.actorId}
+            name={snapshot.actorName}
+            className="size-14 shrink-0"
+          />
+        ) : (
+          <PersonAvatar name={snapshot.actorName} className="size-14 shrink-0" />
         )}
         <span className="min-w-0 flex-1">
           {/* Отступ под крестик — только у строки заголовка: тело ниже
               крестика и использует всю ширину (канон попапа). */}
           <span className="flex items-center gap-1.5 pr-6">
-            <span className="truncate text-[13px] leading-4 font-semibold">
-              {snapshot.actorName ?? ui.notifications.kindTitles[snapshot.kind]}
-            </span>
+            <span className="truncate text-[13px] leading-4 font-semibold">{view.title}</span>
             {urgent && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-4xl bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger">
                 <Zap className="size-3" strokeWidth={1.75} fill="currentColor" />
@@ -182,14 +198,14 @@ function PersonalToastCard({
               </span>
             )}
           </span>
-          {snapshot.preview && (
+          {view.reason && (
             <span className="mt-1 line-clamp-2 text-[12px] leading-4 text-muted-foreground [overflow-wrap:anywhere]">
-              <MentionSnippet text={snapshot.preview} />
+              <MentionSnippet text={view.reason} />
             </span>
           )}
-          {snapshot.conversationTitle && (
+          {view.context && (
             <span className="mt-0.5 block truncate text-[12px] leading-4 text-muted-foreground">
-              {snapshot.conversationTitle}
+              {view.context}
             </span>
           )}
         </span>

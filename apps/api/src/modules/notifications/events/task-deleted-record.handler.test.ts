@@ -80,7 +80,8 @@ describe('TaskDeletedRecordNotifyHandler: конвейер task.deleted → жу
         source_type: 'task',
         source_id: '00000000-0000-4000-8000-00000000a001',
         actor_id: '00000000-0000-4000-8000-00000000c001',
-        preview: 'ПП-21 · Подготовить смету',
+        subject_title: 'Подготовить смету',
+        preview: 'Задача удалена',
       },
       {
         user_id: '00000000-0000-4000-8000-00000000a003',
@@ -174,9 +175,9 @@ describe('цепочка purge → writer при удалении задачи (
     expect(createdRows.length).toBeGreaterThan(0);
     for (const row of createdRows as Array<Record<string, unknown>>) {
       expect(row.kind).toBe('task.deleted');
-      // title из payload попал в превью — без висячего «·» на конце.
-      expect(row.preview).toBe('ПП-5 · Смета');
-      expect(String(row.preview).endsWith('· ')).toBe(false);
+      // title из payload попал в subject_title — без кода ПП-, в preview — причина.
+      expect(row.subject_title).toBe('Смета');
+      expect(row.preview).toBe('Задача удалена');
     }
     // Порядок конвейера: purge до writer — иначе purge снёс бы свежие строки.
     expect(purgeService.purgeBySource.mock.invocationCallOrder[0]).toBeLessThan(

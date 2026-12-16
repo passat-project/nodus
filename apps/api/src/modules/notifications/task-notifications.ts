@@ -1,16 +1,25 @@
-import { isFinalState, isOpenState, isReviewState, type NotificationKind } from '@nodus/contracts';
+import {
+  isFinalState,
+  isOpenState,
+  isReviewState,
+  ui,
+  type NotificationKind,
+} from '@nodus/contracts';
 
 import { companyDateTimeRu } from '../../core/time/company-time.js';
 
 /**
- * Адресаты уведомлений о задачах (#37) — чистая функция над событием task.*
+ * Адресаты уведомлений о задачах (#37, #1626) — чистая функция над событием task.*
  * (I3: notifications знает только payload события, не таблицы задач).
  * Сам себе не уведомляется; наблюдатели — без звука (их канал — чат задачи).
  * Смены состояния — по фазам контракта (ADR-0020, дополнение 2).
+ * Для 2-строчных карточек (#1626) возвращаются отдельно название задачи
+ * (`subjectTitle`, без кода «ПП-») и причина уведомления (`preview`).
  */
 export interface TaskNotice {
   userId: string;
   kind: NotificationKind;
+  subjectTitle: string;
   preview: string;
 }
 
@@ -21,14 +30,17 @@ const ids = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
 export function taskNotices(type: string, p: Payload, actorId: string | null): TaskNotice[] {
-  const title = str(p.title) ?? str(p.toStageName) ?? '';
-  // Без висячего «·»: если названия нет (например, task.deleted без title) —
-  // только номер (ревью #1545).
-  const label = title ? `ПП-${String(p.number)} · ${title}` : `ПП-${String(p.number)}`;
+  const title = str(p.title)?.trim() || str(p.toStageName)?.trim() || '';
+  const subjectTitle = title || ui.notifications.defaultTaskTitle;
   const out = new Map<string, TaskNotice>();
-  const add = (userId: string | null, kind: NotificationKind, preview: string = label) => {
-    if (userId && userId !== actorId && !out.has(userId))
-      out.set(userId, { userId, kind, preview });
+  const add = (
+    userId: string | null,
+    kind: NotificationKind,
+    preview: string = ui.notifications.reasonByKind[kind],
+  ) => {
+    if (userId && userId !== actorId && !out.has(userId)) {
+      out.set(userId, { userId, kind, subjectTitle, preview });
+    }
   };
   switch (type) {
     case 'task.created':
@@ -93,9 +105,9 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
       if (p.deadlineChanged !== true) break;
       const deadline = str(p.deadline);
       const lockReason = str(p.lockReason)?.trim();
-      const basePreview = `${label} · ${
-        deadline ? `до ${companyDateTimeRu(new Date(deadline))}` : 'срок снят'
-      }`;
+      const basePreview = deadline
+        ? `${ui.notifications.deadlineChangedPrefix} до ${companyDateTimeRu(new Date(deadline))}`
+        : 'Срок снят';
       const preview = lockReason ? `${basePreview} · ${lockReason}` : basePreview;
       add(str(p.assigneeId), 'task.deadline_changed', preview);
       add(str(p.creatorId), 'task.deadline_changed', preview);
@@ -110,10 +122,15 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
       add(str(p.assigneeId), 'task.deleted');
       for (const id of ids(p.coexecutorIds)) add(id, 'task.deleted');
       break;
-    case 'task.overdue':
-      add(str(p.assigneeId), 'action.deadline');
-      add(str(p.creatorId), 'action.deadline');
+    case 'task.overdue': {
+      const deadline = str(p.deadline);
+      const overduePreview = deadline
+        ? `${ui.notifications.reasonByKind['action.deadline']} · ${ui.notifications.deadlineWasPrefix} ${companyDateTimeRu(new Date(deadline))}`
+        : ui.notifications.reasonByKind['action.deadline'];
+      add(str(p.assigneeId), 'action.deadline', overduePreview);
+      add(str(p.creatorId), 'action.deadline', overduePreview);
       break;
+    }
     case 'task.press_requested':
       // «Все сотрудники» — анти-спам: запрос виден в «Моих задачах», без
       // персональных уведомлений на весь штат. «Уже сдал» на старте нет.
@@ -132,9 +149,11 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
         ? p.reasons.filter((reason): reason is string => typeof reason === 'string')
         : [];
       const preview =
-        reasons.length > 0 ? `${label} · Все сдали, мешает: ${reasons.join('; ')}` : label;
+        reasons.length > 0
+          ? `Все сдали, мешает: ${reasons.join('; ')}`
+          : ui.notifications.reasonByKind['task.press_blocked'];
       for (const id of ids(p.audience)) {
-        if (id) out.set(id, { userId: id, kind: 'task.press_blocked', preview });
+        if (id) out.set(id, { userId: id, kind: 'task.press_blocked', subjectTitle, preview });
       }
       break;
     }

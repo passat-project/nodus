@@ -13,7 +13,8 @@ describe('taskNotices', () => {
       ['a', 'action.assignment'],
       ['c', 'action.assignment'],
     ]);
-    expect(n[0]!.preview).toBe('ПП-7 · Справка');
+    expect(n[0]!.subjectTitle).toBe('Справка');
+    expect(n[0]!.preview).toBe('Вам назначена эта задача');
   });
 
   it('создание в начальном статусе с решающими: внешние решающие получают action.decision (#1616)', () => {
@@ -204,10 +205,25 @@ describe('taskNotices', () => {
     ).toEqual([]);
   });
 
-  it('просрочка — обоим без дублей', () => {
-    expect(
-      taskNotices('task.overdue', { number: 2, title: 'T', assigneeId: 'x', creatorId: 'x' }, null),
-    ).toHaveLength(1);
+  it('просрочка — обоим без дублей, с датой истёкшего срока без ПП-', () => {
+    const overdue = taskNotices(
+      'task.overdue',
+      {
+        number: 2,
+        title: 'T',
+        deadline: '2026-12-05T14:00:00.000Z',
+        assigneeId: 'x',
+        creatorId: 'x',
+      },
+      null,
+    );
+    expect(overdue).toHaveLength(1);
+    expect(overdue[0]).toEqual({
+      userId: 'x',
+      kind: 'action.deadline',
+      subjectTitle: 'T',
+      preview: 'Истёк срок выполнения задачи · был до 5 декабря, 17:00',
+    });
   });
 
   it('решающие нового статуса — «Ждёт вашего решения», нажавший исключён (#433)', () => {
@@ -226,8 +242,18 @@ describe('taskNotices', () => {
         'd1',
       ),
     ).toEqual([
-      { userId: 'd2', kind: 'action.decision', preview: 'ПП-7 · Заявка' },
-      { userId: 'c', kind: 'action.decision', preview: 'ПП-7 · Заявка' },
+      {
+        userId: 'd2',
+        kind: 'action.decision',
+        subjectTitle: 'Заявка',
+        preview: 'Задача ждёт вашего решения',
+      },
+      {
+        userId: 'c',
+        kind: 'action.decision',
+        subjectTitle: 'Заявка',
+        preview: 'Задача ждёт вашего решения',
+      },
     ]);
   });
 
@@ -259,8 +285,18 @@ describe('taskNotices', () => {
       participantIds: ['u1', 'u2', 'me'],
     };
     expect(taskNotices('task.press_requested', payload, 'me')).toEqual([
-      { userId: 'u1', kind: 'action.press', preview: 'ПП-8 · Сдать отчёт' },
-      { userId: 'u2', kind: 'action.press', preview: 'ПП-8 · Сдать отчёт' },
+      {
+        userId: 'u1',
+        kind: 'action.press',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Требуется сдать вашу отметку',
+      },
+      {
+        userId: 'u2',
+        kind: 'action.press',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Требуется сдать вашу отметку',
+      },
     ]);
   });
 
@@ -285,7 +321,12 @@ describe('taskNotices', () => {
       reason: 'Доработать',
     };
     expect(taskNotices('task.press_returned', payload, 'me')).toEqual([
-      { userId: 'u1', kind: 'task.press_returned', preview: 'ПП-8 · Сдать отчёт' },
+      {
+        userId: 'u1',
+        kind: 'task.press_returned',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Результат отметки возвращён на доработку',
+      },
     ]);
   });
 
@@ -301,7 +342,8 @@ describe('taskNotices', () => {
       {
         userId: 'me',
         kind: 'task.press_blocked',
-        preview: 'ПП-8 · Сдать отчёт · Все сдали, мешает: Не внесено затраченное время',
+        subjectTitle: 'Сдать отчёт',
+        preview: 'Все сдали, мешает: Не внесено затраченное время',
       },
     ]);
   });

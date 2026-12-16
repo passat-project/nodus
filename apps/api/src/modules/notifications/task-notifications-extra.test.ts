@@ -19,8 +19,18 @@ describe('taskNotices: ролевые переходы и причина зам�
         'me',
       ),
     ).toEqual([
-      { userId: 'co1', kind: 'task.stage_action', preview: 'ПП-9 · Согласовать смету' },
-      { userId: 'a', kind: 'task.stage_action', preview: 'ПП-9 · Согласовать смету' },
+      {
+        userId: 'co1',
+        kind: 'task.stage_action',
+        subjectTitle: 'Согласовать смету',
+        preview: 'Требуется ваше действие на текущей стадии',
+      },
+      {
+        userId: 'a',
+        kind: 'task.stage_action',
+        subjectTitle: 'Согласовать смету',
+        preview: 'Требуется ваше действие на текущей стадии',
+      },
     ]);
   });
 

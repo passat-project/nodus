@@ -163,7 +163,8 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
       {
         kind: 'letter.observer_added',
         letterId: 'l-1',
-        preview: 'Вх-2026/10 · Согласование сметы',
+        subjectTitle: 'Согласование сметы',
+        preview: 'Вас добавили наблюдателем к письму',
       },
     );
 

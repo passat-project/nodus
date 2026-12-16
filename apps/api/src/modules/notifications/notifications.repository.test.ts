@@ -150,3 +150,46 @@ describe('NotificationsRepository: пакетные методы (#1278)', () =>
     ]);
   });
 });
+
+describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
+  it('поиск ?q= фильтрует по preview, subject_title и conversation_title, а toDtos возвращает subjectTitle', async () => {
+    const row = {
+      id: '00000000-0000-4000-8000-000000000031',
+      seq: 77n,
+      user_id: '00000000-0000-4000-8000-000000000011',
+      priority: 'high',
+      kind: 'action.deadline',
+      source_type: 'task',
+      source_id: '00000000-0000-4000-8000-000000000041',
+      source_seq: 0n,
+      rule_id: null,
+      actor_id: null,
+      preview: 'Истёк срок · был до 14.12 18:00',
+      subject_title: 'Разработать платформу NormaCore',
+      urgent_text: null,
+      conversation_id: null,
+      conversation_title: null,
+      message_id: null,
+      thread_root_id: null,
+      created_at: new Date('2026-12-16T10:00:00.000Z'),
+      read_at: null,
+      ack_at: null,
+      repeats_stopped_at: null,
+    };
+    const $queryRaw = vi.fn(async () => [row]);
+    const repo = makeRepo({ $queryRaw });
+
+    const page = await repo.list('00000000-0000-4000-8000-000000000011', {
+      filter: 'attention',
+      q: 'NormaCore',
+      limit: 50,
+    });
+    const listSql = sqlText(($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0]);
+    expect(listSql).toMatch(/COALESCE\(subject_title, ''\) ILIKE/);
+    expect(listSql).toMatch(/COALESCE\(conversation_title, ''\) ILIKE/);
+    expect(page.rows).toHaveLength(1);
+
+    const dtos = await repo.toDtos(page.rows);
+    expect(dtos[0]?.subjectTitle).toBe('Разработать платформу NormaCore');
+  });
+});

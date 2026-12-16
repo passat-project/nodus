@@ -251,6 +251,7 @@ export function buildDeclarativePushPayload(params: {
     | 'conversation_title'
     | 'thread_root_id'
     | 'preview'
+    | 'subject_title'
     | 'urgent_text'
   > & { rule_id?: string | null };
   actorName: string | null;
@@ -278,15 +279,16 @@ export function buildDeclarativePushPayload(params: {
       ui.notifications.kindTitles[row.kind as NotificationKind] ?? ui.notifications.detailTitle;
 
     // Заголовок как в Telegram/Slack: для чатов — название беседы или имя отправителя;
-    // для задач/писем — понятный тип события (имя автора добавляется в тело, если есть).
-    title = kindTitle;
+    // для задач/писем/встреч — название объекта (subject_title) или понятный тип события.
+    const subjectTitle = row.subject_title?.trim() || null;
+    title = subjectTitle ?? kindTitle;
     if (row.conversation_id) {
       title = row.conversation_title || actorName || kindTitle;
       if (row.priority === 'urgent') {
         title = `${ui.notifications.priorityUrgent}: ${title}`;
       }
     } else if (row.priority === 'urgent') {
-      title = `${ui.notifications.priorityUrgent}: ${kindTitle}`;
+      title = `${ui.notifications.priorityUrgent}: ${subjectTitle ?? kindTitle}`;
     }
 
     if (row.kind === 'absence.rejected') {
@@ -298,6 +300,8 @@ export function buildDeclarativePushPayload(params: {
       body = text;
       if (row.conversation_id && row.conversation_title && actorName && text) {
         body = `${actorName}: ${text}`;
+      } else if (subjectTitle && actorName && text && !text.includes(actorName)) {
+        body = `${text} · ${actorName}`;
       } else if (!body) {
         body = actorName ? `${actorName} · ${kindTitle}` : kindTitle;
       }
