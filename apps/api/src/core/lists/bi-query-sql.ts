@@ -118,6 +118,12 @@ export interface ResolvedBiField {
   /** Для `multi_select`: массив JSONB для `LATERAL jsonb_array_elements_text` (C3). */
   readonly multiSelectJsonExpr?: Prisma.Sql;
   readonly scaleDivisor?: number;
+  /**
+   * Пост-агрегационный резолвер подписи для сгруппированного `keySql` (`cf.*` со ссылочными
+   * подзапросами `project`/`user`/`department`/`enum`, #1616): выполняется только на итоговых
+   * строках после `GROUP BY`, исключая N скалярных SubPlan на каждую строку таблицы.
+   */
+  readonly labelForKeyExpr?: (keySql: Prisma.Sql) => Prisma.Sql;
 }
 
 /** Кидает 422 `REPORT_QUERY_FIELD_INVALID` при любом неразрешённом поле. */
@@ -197,50 +203,67 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     }
 
     if (def.type === 'project') {
-      const hidden = [...(spec.hiddenProjectIds ?? [])];
+      // Fail-closed (I8, #1616): без явного per-actor `hiddenProjectIds` (даже `[]`)
+      // кастомное поле проекта недоступно в BI — исключает утечку секретных проектов.
+      if (spec.hiddenProjectIds === undefined) {
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, `Unknown BI field: ${field}`);
+      }
+      const hidden = [...spec.hiddenProjectIds];
       const expr =
         hidden.length > 0
           ? Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN (CASE WHEN (${textVal})::uuid = ANY(${hidden}::uuid[]) THEN '__hidden_project__' ELSE ${textVal} END) ELSE NULL END)`
           : Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN ${textVal} ELSE NULL END)`;
-      const labelExpr =
-        hidden.length > 0
-          ? Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN (CASE WHEN (${textVal})::uuid = ANY(${hidden}::uuid[]) THEN 'Скрытый проект' ELSE COALESCE((SELECT p."name" FROM "projects" p WHERE p."id" = (${textVal})::uuid), 'Удалённый проект') END) ELSE NULL END)`
-          : Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT p."name" FROM "projects" p WHERE p."id" = (${textVal})::uuid), 'Удалённый проект') ELSE NULL END)`;
-      return { key: field, label: def.name, type: 'project', expr, labelExpr, numericExpr: null };
+      const labelForKeyExpr = (keySql: Prisma.Sql) =>
+        Prisma.sql`(CASE WHEN ${keySql} = '__hidden_project__' THEN 'Скрытый проект' WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT p."name" FROM "projects" p WHERE p."id" = (${keySql})::uuid), 'Удалённый проект') ELSE NULL END)`;
+      return {
+        key: field,
+        label: def.name,
+        type: 'project',
+        expr,
+        labelExpr: labelForKeyExpr(expr),
+        labelForKeyExpr,
+        numericExpr: null,
+      };
     }
 
     if (def.type === 'user') {
-      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT u."display_name" FROM "users" u WHERE u."id" = (${textVal})::uuid), ${textVal}) ELSE NULL END)`;
+      const labelForKeyExpr = (keySql: Prisma.Sql) =>
+        Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT u."display_name" FROM "users" u WHERE u."id" = (${keySql})::uuid), ${keySql}) ELSE NULL END)`;
       return {
         key: field,
         label: def.name,
         type: 'user',
         expr: textVal,
-        labelExpr,
+        labelExpr: labelForKeyExpr(textVal),
+        labelForKeyExpr,
         numericExpr: null,
       };
     }
 
     if (def.type === 'department') {
-      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT d."name" FROM "departments" d WHERE d."id" = (${textVal})::uuid), ${textVal}) ELSE NULL END)`;
+      const labelForKeyExpr = (keySql: Prisma.Sql) =>
+        Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT d."name" FROM "departments" d WHERE d."id" = (${keySql})::uuid), ${keySql}) ELSE NULL END)`;
       return {
         key: field,
         label: def.name,
         type: 'department',
         expr: textVal,
-        labelExpr,
+        labelExpr: labelForKeyExpr(textVal),
+        labelForKeyExpr,
         numericExpr: null,
       };
     }
 
     if (def.type === 'enum') {
-      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."label" FROM "dictionary_items" di WHERE di."id" = (${textVal})::uuid), ${textVal}) ELSE ${textVal} END)`;
+      const labelForKeyExpr = (keySql: Prisma.Sql) =>
+        Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."name" FROM "dictionary_items" di WHERE di."id" = (${keySql})::uuid), ${keySql}) ELSE ${keySql} END)`;
       return {
         key: field,
         label: def.name,
         type: 'enum',
         expr: textVal,
-        labelExpr,
+        labelExpr: labelForKeyExpr(textVal),
+        labelForKeyExpr,
         numericExpr: null,
       };
     }

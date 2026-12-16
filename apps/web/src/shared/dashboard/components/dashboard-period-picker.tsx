@@ -196,24 +196,26 @@ export function DashboardPeriodPicker({
                         type="date"
                         aria-label={ui.reports.filters.from}
                         value={customRange?.from ?? ''}
-                        onChange={(e) =>
-                          selectRange(
-                            { from: e.target.value, to: customRange?.to || e.target.value },
-                            false,
-                          )
-                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val) return;
+                          const prevTo = customRange?.to;
+                          const nextTo = prevTo && prevTo >= val ? prevTo : val;
+                          selectRange({ from: val, to: nextTo }, false);
+                        }}
                         className="h-8 text-xs tabular-nums"
                       />
                       <Input
                         type="date"
                         aria-label={ui.reports.filters.to}
                         value={customRange?.to ?? ''}
-                        onChange={(e) =>
-                          selectRange(
-                            { from: customRange?.from || e.target.value, to: e.target.value },
-                            false,
-                          )
-                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val) return;
+                          const prevFrom = customRange?.from;
+                          const nextFrom = prevFrom && prevFrom <= val ? prevFrom : val;
+                          selectRange({ from: nextFrom, to: val }, false);
+                        }}
                         className="h-8 text-xs tabular-nums"
                       />
                     </div>

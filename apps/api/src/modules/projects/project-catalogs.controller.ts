@@ -141,11 +141,18 @@ export class ProjectCatalogsController {
       includeArchived: string;
     },
   ): Promise<ProjectType[]> {
-    const items = await this.types.list(query.includeArchived === 'true');
+    const [items, counts] = await Promise.all([
+      this.types.list(query.includeArchived === 'true'),
+      this.types.countVisibleByType(user),
+    ]);
+    const withCounts = items.map((item) => ({
+      ...item,
+      projectsCount: counts.get(item.id) ?? 0,
+    }));
     // Состав закреплённых вкладок типа виден в справочнике только администраторам типов;
     // рабочие карточки проектов получают уже отфильтрованные вкладки в `GET /projects/:id` (#637).
-    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return items;
-    return items.map((item) => ({ ...item, defaultTabs: [] }));
+    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return withCounts;
+    return withCounts.map((item) => ({ ...item, defaultTabs: [] }));
   }
 
   @Post('projects/types')

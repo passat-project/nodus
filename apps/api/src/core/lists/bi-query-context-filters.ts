@@ -12,6 +12,13 @@ import { BI_EXCLUDED_CF_TYPES, resolveBiField, type BiEntitySqlSpec } from './bi
 
 /** Регулярка ISO-даты `YYYY-MM-DD` (включая datetime с префиксом `YYYY-MM-DD...`). */
 const ISO_DATE_PREFIX_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
+/** Регулярка UUID для sargable-сравнений системных колонок с `::uuid` (сохраняет B-tree индексы, #1616). */
+const UUID_STR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Сравнивает системную UUID-колонку через `::uuid` (sargable) без `::text` каста. */
+function eqUuidColSql(expr: Prisma.Sql, value: string): Prisma.Sql {
+  return UUID_STR_RE.test(value) ? Prisma.sql`(${expr}) = ${value}::uuid` : Prisma.sql`false`;
+}
 
 /**
  * Разрешает SQL-выражение даты для фильтрации периода и сортировки таблицы (#1616):
@@ -68,7 +75,8 @@ export function buildBiPeriodClauseSql(
  * без `groupBy`), берёт все определения типа `project` сущности (обычно 1–2 поля, как «Проект переработки»).
  */
 function referencedProjectCfKeys(bq: BiBuilderQuery | undefined, spec: BiEntitySqlSpec): string[] {
-  if (!spec.cfDefs) return [];
+  // Fail-closed: без явно переданного per-actor `hiddenProjectIds` поля `cf.*(project)` не участвуют в фильтре (#1616).
+  if (!spec.cfDefs || spec.hiddenProjectIds === undefined) return [];
   const candidates = new Set<string>();
   if (bq?.groupBy?.field) candidates.add(bq.groupBy.field);
   if (bq?.seriesBy?.field) candidates.add(bq.seriesBy.field);
@@ -105,7 +113,7 @@ export function buildBiCrossFilterClausesSql(
   const parts: Prisma.Sql[] = [];
 
   if (filters.taskTypeId && spec.columns.typeId) {
-    parts.push(Prisma.sql`(${spec.columns.typeId.expr})::text = ${filters.taskTypeId}`);
+    parts.push(eqUuidColSql(spec.columns.typeId.expr, filters.taskTypeId));
   }
   if (filters.taskStatus && spec.columns.status) {
     parts.push(Prisma.sql`(${spec.columns.status.expr})::text = ${filters.taskStatus}`);
@@ -117,7 +125,7 @@ export function buildBiCrossFilterClausesSql(
     parts.push(Prisma.sql`(${spec.columns.direction.expr})::text = ${filters.letterDirection}`);
   }
   if (filters.letterStageId && spec.columns.stageId) {
-    parts.push(Prisma.sql`(${spec.columns.stageId.expr})::text = ${filters.letterStageId}`);
+    parts.push(eqUuidColSql(spec.columns.stageId.expr, filters.letterStageId));
   }
   if (filters.absenceType && spec.columns.type) {
     parts.push(Prisma.sql`(${spec.columns.type.expr})::text = ${filters.absenceType}`);
@@ -129,15 +137,15 @@ export function buildBiCrossFilterClausesSql(
     const preferCreator =
       spec.columns.creator && (groupField === 'creator' || seriesField === 'creator');
     if (preferCreator && spec.columns.creator) {
-      parts.push(Prisma.sql`(${spec.columns.creator.expr})::text = ${filters.userId}`);
+      parts.push(eqUuidColSql(spec.columns.creator.expr, filters.userId));
     } else if (spec.columns.userId) {
-      parts.push(Prisma.sql`(${spec.columns.userId.expr})::text = ${filters.userId}`);
+      parts.push(eqUuidColSql(spec.columns.userId.expr, filters.userId));
     } else if (spec.columns.assignee && spec.columns.creator) {
       parts.push(
-        Prisma.sql`((${spec.columns.assignee.expr})::text = ${filters.userId} OR (${spec.columns.creator.expr})::text = ${filters.userId})`,
+        Prisma.sql`(${eqUuidColSql(spec.columns.assignee.expr, filters.userId)} OR ${eqUuidColSql(spec.columns.creator.expr, filters.userId)})`,
       );
     } else if (spec.columns.assignee) {
-      parts.push(Prisma.sql`(${spec.columns.assignee.expr})::text = ${filters.userId}`);
+      parts.push(eqUuidColSql(spec.columns.assignee.expr, filters.userId));
     }
   }
 
@@ -147,7 +155,7 @@ export function buildBiCrossFilterClausesSql(
       if (filters.departmentId === 'no-department') {
         parts.push(Prisma.sql`${deptCol.expr} IS NULL`);
       } else {
-        parts.push(Prisma.sql`(${deptCol.expr})::text = ${filters.departmentId}`);
+        parts.push(eqUuidColSql(deptCol.expr, filters.departmentId));
       }
     }
   }
@@ -166,7 +174,7 @@ export function buildBiCrossFilterClausesSql(
         }
       }
       if (spec.columns.projectId) {
-        matchers.push(Prisma.sql`(${spec.columns.projectId.expr})::text = ${filters.projectId}`);
+        matchers.push(eqUuidColSql(spec.columns.projectId.expr, filters.projectId));
       }
       if (matchers.length === 1) {
         parts.push(matchers[0]!);
@@ -223,6 +231,8 @@ export function buildBiEntitySchema(spec: BiEntitySqlSpec): BiBuilderEntitySchem
 
   for (const def of spec.cfDefs?.values() ?? []) {
     if (BI_EXCLUDED_CF_TYPES.has(def.type)) continue;
+    // Fail-closed: `cf.*(project)` попадает в схему только если провайдер пробросил `hiddenProjectIds`.
+    if (def.type === 'project' && spec.hiddenProjectIds === undefined) continue;
     const isNum = def.type === 'number' || def.type === 'duration' || def.type === 'money';
     fields.push({
       key: `cf.${def.id}`,

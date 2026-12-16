@@ -291,7 +291,12 @@ function CustomFieldSlotEditor({
         variant="form"
         minDate={minDate}
         onCommit={(next, refs) => {
-          if (refs && refs.length > 0) setPickedRefs(refs);
+          // Сливаем ссылки по id, чтобы мультивыбор (`users`) не затирал ранее выбранных (#1616).
+          if (refs && refs.length > 0) {
+            setPickedRefs((prev) => [
+              ...new Map([...prev, ...refs].map((r) => [r.id, r])).values(),
+            ]);
+          }
           onChange(next);
         }}
       />

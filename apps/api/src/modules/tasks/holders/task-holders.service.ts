@@ -63,6 +63,11 @@ export class TaskHoldersService implements OnApplicationBootstrap {
     }
   }
 
+  /** Возвращает актуальных держателей действий задачи из движка маршрутов (без записи в проекцию, #1616). */
+  async awaitingIds(tx: TransactionClient, taskId: string): Promise<string[]> {
+    return this.engine.awaiting(tx, taskId, 'task');
+  }
+
   /** Пересчитать держателей задачи в транзакции вызывающего. Удалённая задача
    *  очищает свой набор; при `emit !== false` и реальном диффе шлёт `task.holders_changed`. */
   async recompute(

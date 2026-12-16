@@ -73,4 +73,40 @@ describe('DashboardPeriodPicker (#1616)', () => {
       to: `${year}-02-${String(lastDay).padStart(2, '0')}`,
     });
   });
+
+  it('игнорирует очистку поля даты и нормализует from > to без отправки HTTP 400 (#1616)', () => {
+    const onPeriodChange = vi.fn();
+    const onCustomRangeChange = vi.fn();
+
+    render(
+      <DashboardPeriodPicker
+        globalPeriod="custom"
+        customRange={{ from: '2026-12-01', to: '2026-12-10' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText(ui.home.dashboard.inspector.fieldPeriod));
+    const fromInput = screen.getByLabelText(ui.reports.filters.from);
+    const toInput = screen.getByLabelText(ui.reports.filters.to);
+
+    // Очистка инпута не отправляет пустую строку.
+    fireEvent.change(fromInput, { target: { value: '' } });
+    expect(onCustomRangeChange).not.toHaveBeenCalled();
+
+    // Ввод from > to выравнивает to = from.
+    fireEvent.change(fromInput, { target: { value: '2026-12-20' } });
+    expect(onCustomRangeChange).toHaveBeenLastCalledWith({
+      from: '2026-12-20',
+      to: '2026-12-20',
+    });
+
+    // Ввод to < from выравнивает from = to.
+    fireEvent.change(toInput, { target: { value: '2026-11-15' } });
+    expect(onCustomRangeChange).toHaveBeenLastCalledWith({
+      from: '2026-11-15',
+      to: '2026-11-15',
+    });
+  });
 });

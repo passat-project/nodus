@@ -4,6 +4,7 @@ import type { DashboardWidget } from '@nodus/contracts';
 import {
   findActiveFilterValue,
   getMetricFilterDimension,
+  normalizeCrossFilterValue,
   removeCrossFilter,
   resolveWidgetFilters,
   toggleCrossFilters,
@@ -112,5 +113,21 @@ describe('cross-filter helpers (#1201)', () => {
       projectId: 'p1',
     });
     expect(resolveWidgetFilters(banner, [fStatus, fProject])).toBeUndefined();
+  });
+
+  it('нормализует __empty__ в no-department/no-portfolio и отбрасывает __empty__/__hidden_project__ для UUID-полей (#1616)', () => {
+    expect(normalizeCrossFilterValue('departmentId', '__empty__')).toBe('no-department');
+    expect(normalizeCrossFilterValue('portfolioId', '__empty__')).toBe('no-portfolio');
+    expect(normalizeCrossFilterValue('userId', '__empty__')).toBeNull();
+    expect(normalizeCrossFilterValue('projectId', '__empty__')).toBeNull();
+    expect(normalizeCrossFilterValue('projectId', '__hidden_project__')).toBeNull();
+
+    // Клик по «Не назначен» (__empty__) на графике сотрудников не добавляет невалидный кросс-фильтр.
+    const next = toggleCrossFilters(
+      [],
+      { dimension: 'userId', value: '__empty__', label: 'Не назначен', sourceWidgetId: 'w1' },
+      false,
+    );
+    expect(next).toEqual([]);
   });
 });

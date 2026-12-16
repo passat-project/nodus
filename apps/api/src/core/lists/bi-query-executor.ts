@@ -8,6 +8,7 @@ import {
   buildBiCrossFilterClausesSql,
   buildBiPeriodClauseSql,
 } from './bi-query-context-filters.js';
+import { executeBiPivot } from './bi-query-pivot.js';
 import {
   BI_EMPTY_LABEL,
   buildDimSql,
@@ -104,66 +105,6 @@ export async function executeBiBuilderQuery(
   });
 }
 
-async function executeBiPivot(
-  tx: TransactionClient,
-  bq: BiBuilderQuery,
-  spec: BiEntitySqlSpec,
-  whereSql: Prisma.Sql,
-  generatedAt: string,
-): Promise<WidgetQueryResult> {
-  if (!bq.groupBy) return { status: 'empty', generatedAt, data: null };
-  const rowField = resolveBiField(bq.groupBy.field, spec);
-  const rowDim = buildDimSql(rowField, bq.groupBy.dateBucket);
-  const colField = bq.seriesBy ? resolveBiField(bq.seriesBy.field, spec) : null;
-  const colDim = colField ? buildDimSql(colField, bq.seriesBy?.dateBucket) : null;
-  const m0 = bq.measures[0] ?? { fn: 'count' as const };
-  const { sql: mSql } = buildMeasureSql(m0, spec);
-
-  const lateralSql = buildUnnestSql([rowField, ...(colField ? [colField] : [])]);
-  const colKeySql = colDim ? colDim.labelExpr : Prisma.sql`'Итого'`;
-
-  const rawRows = await tx.$queryRaw<{ r_label: string; c_label: string; val: number }[]>`
-    SELECT
-      COALESCE(NULLIF(btrim((${rowDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS r_label,
-      COALESCE(NULLIF(btrim((${colKeySql})::text), ''), ${BI_EMPTY_LABEL}) AS c_label,
-      ${mSql} AS val
-    FROM ${spec.fromSql} ${lateralSql}
-    WHERE ${whereSql}
-    GROUP BY 1, 2
-    ORDER BY 3 DESC
-    LIMIT 600
-  `;
-
-  if (rawRows.length === 0) return { status: 'empty', generatedAt, data: null };
-
-  const rowOrder = [...new Set(rawRows.map((r) => r.r_label))].slice(0, MAX_BUCKETS);
-  const colOrder = [...new Set(rawRows.map((r) => r.c_label))].slice(0, MAX_SERIES);
-  const lookup = new Map(rawRows.map((r) => [`${r.r_label}\u0000${r.c_label}`, roundBi2(r.val)]));
-
-  const values: (number | null)[][] = rowOrder.map((r) =>
-    colOrder.map((c) => lookup.get(`${r}\u0000${c}`) ?? 0),
-  );
-  const rowTotals = values.map((row) => roundBi2(row.reduce<number>((a, b) => a + (b ?? 0), 0)));
-  const colTotals = colOrder.map((_, cIdx) =>
-    roundBi2(values.reduce<number>((a, row) => a + (row[cIdx] ?? 0), 0)),
-  );
-  const grandTotal = roundBi2(rowTotals.reduce<number>((a, b) => a + b, 0));
-
-  return {
-    status: 'ok',
-    generatedAt,
-    data: {
-      kind: 'pivot',
-      rowLabels: rowOrder,
-      colLabels: colOrder,
-      cells: values,
-      rowTotals,
-      colTotals,
-      grandTotal,
-    },
-  };
-}
-
 async function executeBiChartOrLeaderboard(
   tx: TransactionClient,
   kind: 'chart' | 'leaderboard',
@@ -194,20 +135,57 @@ async function executeBiChartOrLeaderboard(
     const m0 = bq.measures[0] ?? { fn: 'count' as const };
     const { sql: mSql } = buildMeasureSql(m0, spec);
     const lateralSql = buildUnnestSql([grpField, serField]);
-    const rows = await tx.$queryRaw<
-      { g_key: string; g_label: string; s_label: string; val: number }[]
-    >`
-      SELECT
-        COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-        COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-        COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS s_label,
-        ${mSql} AS val
-      FROM ${spec.fromSql} ${lateralSql}
-      WHERE ${whereSql}
-      GROUP BY 1, 2, 3
-      ORDER BY 4 DESC
-      LIMIT 600
-    `;
+    const grpDeferred = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
+    const serDeferred = Boolean(serField.labelForKeyExpr && !bq.seriesBy.dateBucket);
+    const rows =
+      grpDeferred || serDeferred
+        ? await tx.$queryRaw<{ g_key: string; g_label: string; s_label: string; val: number }[]>`
+            SELECT
+              agg.g_key,
+              ${
+                grpDeferred
+                  ? Prisma.sql`COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL})`
+                  : Prisma.sql`agg.g_label`
+              } AS g_label,
+              ${
+                serDeferred
+                  ? Prisma.sql`COALESCE(NULLIF(btrim((${serField.labelForKeyExpr!(Prisma.sql`agg.s_key`)})::text), ''), ${BI_EMPTY_LABEL})`
+                  : Prisma.sql`agg.s_key`
+              } AS s_label,
+              agg.val
+            FROM (
+              SELECT
+                COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+                ${
+                  grpDeferred
+                    ? Prisma.sql`NULL::text`
+                    : Prisma.sql`COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
+                } AS g_label,
+                ${
+                  serDeferred
+                    ? Prisma.sql`COALESCE(NULLIF(btrim((${serDim.keyExpr})::text), ''), '__empty__')`
+                    : Prisma.sql`COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
+                } AS s_key,
+                ${mSql} AS val
+              FROM ${spec.fromSql} ${lateralSql}
+              WHERE ${whereSql}
+              GROUP BY 1, 2, 3
+              ORDER BY 4 DESC
+              LIMIT 600
+            ) agg
+          `
+        : await tx.$queryRaw<{ g_key: string; g_label: string; s_label: string; val: number }[]>`
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+              COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS s_label,
+              ${mSql} AS val
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1, 2, 3
+            ORDER BY 4 DESC
+            LIMIT 600
+          `;
     if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
     // Группируем категории с учётом `bq.sortBy` и хронологии `g_key` для дат.
     const catStats = new Map<string, { key: string; label: string; total: number }>();
@@ -257,17 +235,36 @@ async function executeBiChartOrLeaderboard(
     (m) => Prisma.sql`${m.sql} AS ${Prisma.raw(`"${m.alias}"`)}`,
   );
   const lateralSql = buildUnnestSql([grpField]);
-  const rows = await tx.$queryRaw<Record<string, unknown>[]>`
-    SELECT
-      COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-      COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-      ${Prisma.join(selectMeasures, ', ')}
-    FROM ${spec.fromSql} ${lateralSql}
-    WHERE ${whereSql}
-    GROUP BY 1, 2
-    ORDER BY ${orderSql}
-    LIMIT ${limit}
-  `;
+  const deferLabel = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
+  const measureAliases = builtMeasures.map((m) => Prisma.raw(`agg."${m.alias}"`));
+  const rows = deferLabel
+    ? await tx.$queryRaw<Record<string, unknown>[]>`
+        SELECT
+          agg.g_key,
+          COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+          ${Prisma.join(measureAliases, ', ')}
+        FROM (
+          SELECT
+            COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+            ${Prisma.join(selectMeasures, ', ')}
+          FROM ${spec.fromSql} ${lateralSql}
+          WHERE ${whereSql}
+          GROUP BY 1
+        ) agg
+        ORDER BY ${orderSql}
+        LIMIT ${limit}
+      `
+    : await tx.$queryRaw<Record<string, unknown>[]>`
+        SELECT
+          COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+          COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+          ${Prisma.join(selectMeasures, ', ')}
+        FROM ${spec.fromSql} ${lateralSql}
+        WHERE ${whereSql}
+        GROUP BY 1, 2
+        ORDER BY ${orderSql}
+        LIMIT ${limit}
+      `;
 
   if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
 

@@ -126,8 +126,8 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
     visibleIds: readonly string[],
     actor: AuthUser,
     query: WidgetQueryBody,
-  ): Promise<Prisma.Sql[]> {
-    if (visibleIds.length === 0) return [Prisma.sql`false`];
+  ): Promise<{ parts: Prisma.Sql[]; hiddenProjectIds?: string[] }> {
+    if (visibleIds.length === 0) return { parts: [Prisma.sql`false`] };
     const bq =
       query.kind === 'pivot' || query.kind === 'table'
         ? query.builderQuery
@@ -135,7 +135,7 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
           ? query.builderQuery
           : undefined;
     if (bq?.registryId && !visibleIds.includes(bq.registryId)) {
-      return [Prisma.sql`false`];
+      return { parts: [Prisma.sql`false`] };
     }
 
     // Единое множество реестров для SQL-фильтра и контекстного RLS (I8):
@@ -186,23 +186,26 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
 
     const scope = 'scopeContext' in query ? query.scopeContext : undefined;
     if (scope && scope.kind !== 'company') {
-      if (!this.projectReader) return [Prisma.sql`false`];
+      if (!this.projectReader)
+        return { parts: [Prisma.sql`false`], hiddenProjectIds: hiddenProjects };
       if (scope.kind === 'project') {
         const refs = scope.projectId
           ? await this.projectReader.refsFor(actor, [scope.projectId])
           : [];
-        if (refs.length === 0) return [Prisma.sql`false`];
+        if (refs.length === 0)
+          return { parts: [Prisma.sql`false`], hiddenProjectIds: hiddenProjects };
         parts.push(Prisma.sql`rr."project_id" = ${refs[0]!.id}::uuid`);
       } else if (scope.kind === 'portfolio') {
         if (!scope.portfolioId || !this.projectReader.visibleProjectIdsInPortfolio) {
-          return [Prisma.sql`false`];
+          return { parts: [Prisma.sql`false`], hiddenProjectIds: hiddenProjects };
         }
         const ids = await this.projectReader.visibleProjectIdsInPortfolio(actor, scope.portfolioId);
-        if (ids.length === 0) return [Prisma.sql`false`];
+        if (ids.length === 0)
+          return { parts: [Prisma.sql`false`], hiddenProjectIds: hiddenProjects };
         parts.push(Prisma.sql`rr."project_id" = ANY(${ids}::uuid[])`);
       }
     }
-    return parts;
+    return { parts, hiddenProjectIds: hiddenProjects };
   }
 
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
@@ -214,30 +217,38 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
     if (visibleIds.length === 0) {
       return { status: 'no_access', generatedAt: new Date().toISOString(), data: null };
     }
-    const rbacSql = await this.buildRbacSql(visibleIds, actor, query);
+    const { parts: rbacSql, hiddenProjectIds } = await this.buildRbacSql(visibleIds, actor, query);
+    const scopedSpec: BiEntitySqlSpec =
+      hiddenProjectIds !== undefined ? { ...spec, hiddenProjectIds } : spec;
     const period = 'period' in query ? query.period : '30d';
     const customRange = 'customRange' in query ? query.customRange : undefined;
     const bounds = resolvePeriodBounds(period, new Date(), customRange);
-    return executeBiBuilderQuery(this.prisma, query, spec, rbacSql, bounds);
+    return executeBiBuilderQuery(this.prisma, query, scopedSpec, rbacSql, bounds);
   }
 
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
     const { spec, visibleIds } = await this.buildSpec(actor);
     if (visibleIds.length === 0) return { title: 'Строки реестра', items: [], total: 0 };
-    const rbacSql = await this.buildRbacSql(visibleIds, actor, body.query);
-    return executeBiDrilldown(this.prisma, body, spec, rbacSql, null);
+    const { parts: rbacSql, hiddenProjectIds } = await this.buildRbacSql(
+      visibleIds,
+      actor,
+      body.query,
+    );
+    const scopedSpec: BiEntitySqlSpec =
+      hiddenProjectIds !== undefined ? { ...spec, hiddenProjectIds } : spec;
+    return executeBiDrilldown(this.prisma, body, scopedSpec, rbacSql, null);
   }
 
   async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
     const { spec, visibleIds } = await this.buildSpec(actor);
     if (visibleIds.length === 0) return [];
-    return [buildBiEntitySchema(spec)];
+    return [buildBiEntitySchema({ ...spec, hiddenProjectIds: [] })];
   }
 
   async describeRegistries(actor: AuthUser): Promise<BiBuilderRegistryOption[]> {
     const { spec, visibleIds } = await this.buildSpec(actor);
     if (visibleIds.length === 0) return [];
-    const schema = buildBiEntitySchema(spec);
+    const schema = buildBiEntitySchema({ ...spec, hiddenProjectIds: [] });
     return (spec.registries ?? []).map((reg) => ({
       id: reg.id,
       name: reg.name,

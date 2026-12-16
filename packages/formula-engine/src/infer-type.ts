@@ -239,6 +239,22 @@ function inferNode(
         }
         return whenTrue ?? whenFalse;
       }
+      if (node.fn === 'text') {
+        const [first = null, fmt = null] = types;
+        // `ТЕКСТ` принимает число или дату/дату-время (`date`, #1616) и строковый формат.
+        if (!accepts('number', first) && !accepts('date', first)) {
+          issue(
+            issues,
+            'type_mismatch',
+            `${path}.args.0`,
+            `text expects number or date, got ${first}`,
+          );
+        }
+        if (!accepts('string', fmt)) {
+          issue(issues, 'type_mismatch', `${path}.args.1`, `text expects string, got ${fmt}`);
+        }
+        return 'string';
+      }
       types.forEach((type, index) => {
         const expected = spec.args[Math.min(index, spec.args.length - 1)]!;
         if (!accepts(expected, type)) {

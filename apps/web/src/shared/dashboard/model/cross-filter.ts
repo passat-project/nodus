@@ -59,6 +59,33 @@ export function getBuilderGroupFilterDimension(
   }
 }
 
+/** Строго-UUID измерения кросс-фильтра: пустой/скрытый сентинел не может отправляться в API (`z.uuid()`). */
+const STRICT_UUID_DIMENSIONS = new Set<DashboardFilterDimension>([
+  'userId',
+  'projectId',
+  'taskTypeId',
+  'projectTypeId',
+  'letterStageId',
+]);
+
+/**
+ * Нормализует значение кросс-фильтра перед отправкой в `POST .../widgets/query` (#1616):
+ * - `'__hidden_project__'` — скрытый секретный проект, не кликается как фильтр (`null`);
+ * - `'__empty__'` — преобразуется в `'no-department'` / `'no-portfolio'` или пропускается для строго-UUID полей.
+ */
+export function normalizeCrossFilterValue(
+  dimension: DashboardFilterDimension,
+  value: string,
+): string | null {
+  if (!value || value === '__hidden_project__') return null;
+  if (value === '__empty__') {
+    if (dimension === 'departmentId') return 'no-department';
+    if (dimension === 'portfolioId') return 'no-portfolio';
+    if (STRICT_UUID_DIMENSIONS.has(dimension)) return null;
+  }
+  return value;
+}
+
 /**
  * Переключает набор активных кросс-фильтров по модели Power BI:
  * - обычный клик (`multiSelect = false`): выбирает один фильтр или снимает его повторным кликом;
@@ -69,18 +96,23 @@ export function toggleCrossFilters(
   next: ActiveCrossFilter,
   multiSelect: boolean,
 ): ActiveCrossFilter[] {
+  const normalized = normalizeCrossFilterValue(next.dimension, next.value);
+  if (normalized === null) return [...current];
+  const normalizedNext: ActiveCrossFilter =
+    normalized === next.value ? next : { ...next, value: normalized };
   const exactMatch = current.some(
-    (item) => item.dimension === next.dimension && item.value === next.value,
+    (item) => item.dimension === normalizedNext.dimension && item.value === normalizedNext.value,
   );
   if (!multiSelect) {
-    return exactMatch && current.length === 1 ? [] : [next];
+    return exactMatch && current.length === 1 ? [] : [normalizedNext];
   }
   if (exactMatch) {
     return current.filter(
-      (item) => !(item.dimension === next.dimension && item.value === next.value),
+      (item) =>
+        !(item.dimension === normalizedNext.dimension && item.value === normalizedNext.value),
     );
   }
-  return [...current.filter((item) => item.dimension !== next.dimension), next];
+  return [...current.filter((item) => item.dimension !== normalizedNext.dimension), normalizedNext];
 }
 
 /** Удаляет фильтр указанного измерения из активного набора. */
@@ -128,7 +160,9 @@ export function resolveWidgetFilters(
   for (const filter of crossFilters) {
     if (filter.sourceWidgetId === widget.id) continue;
     if (filter.dimension === 'customField') continue;
-    result[filter.dimension] = filter.value;
+    const normalized = normalizeCrossFilterValue(filter.dimension, filter.value);
+    if (normalized === null) continue;
+    result[filter.dimension] = normalized;
   }
   return Object.keys(result).length > 0 ? (result as DashboardCrossFilters) : undefined;
 }

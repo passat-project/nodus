@@ -154,4 +154,24 @@ describe('FormulaTitleService (#437)', () => {
     });
     expect(title).toBe('Договор №42');
   });
+
+  it('сохраняет UUID ссылочного поля при обращении через ref_field ({Ссылка · Поле}, #1616)', async () => {
+    const { service, context } = makeService({
+      refs: [{ kind: 'project', id: SECRET_PROJ, name: 'ЖК Солнечный' }],
+    });
+    const ast: FormulaNode = {
+      kind: 'system',
+      source: { kind: 'ref_field', field: 3 },
+      entity: 'project',
+      key: 'name',
+    };
+    await service.evaluateTitle({
+      ast,
+      hostKind: 'task',
+      hostData: baseHost({ values: { [FIELD_PROJ]: SECRET_PROJ } }),
+      actor,
+    });
+    const passedHost = context.build.mock.calls[0]?.[0]?.hostData as FormulaRecordData;
+    expect(passedHost.values[FIELD_PROJ]).toBe(SECRET_PROJ);
+  });
 });

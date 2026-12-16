@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { CustomFieldType, CustomFieldValues } from '@nodus/contracts';
-import { textOf } from '@nodus/formula-engine';
+import { extractDeps, textOf } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -49,7 +49,21 @@ export class FormulaTitleService implements FormulaTitleEvaluator {
 
   async evaluateTitle(args: FormulaTitleArgs, tx?: TransactionClient): Promise<string | null> {
     const snapshot = await this.meta.snapshot(tx);
-    const readableHost = await this.withReadableRefs(args.hostData, snapshot, args.actor, tx);
+    // Номера ссылочных полей, используемых в `ref_field` ({Ссылка · Поле}, #1616):
+    // для них в `hostData.values` нужно сохранить исходный UUID до `context.build`,
+    // иначе `resolveRefSource` не сможет загрузить целевую запись.
+    const keepUuidNumbers = new Set(
+      extractDeps(args.ast)
+        .map((dep) => dep.refField)
+        .filter((num): num is number => typeof num === 'number'),
+    );
+    const readableHost = await this.withReadableRefs(
+      args.hostData,
+      snapshot,
+      args.actor,
+      keepUuidNumbers,
+      tx,
+    );
     const context = await this.context.build(
       {
         hostKind: args.hostKind,
@@ -83,6 +97,7 @@ export class FormulaTitleService implements FormulaTitleEvaluator {
     hostData: FormulaRecordData,
     snapshot: Awaited<ReturnType<FormulaMetaService['snapshot']>>,
     actor: FormulaTitleArgs['actor'],
+    keepUuidNumbers: ReadonlySet<number>,
     tx?: TransactionClient,
   ): Promise<FormulaRecordData> {
     const definitions = [...snapshot.byId.values()].map((row) => ({
@@ -113,7 +128,7 @@ export class FormulaTitleService implements FormulaTitleEvaluator {
     const nextValues: Record<string, unknown> = { ...hostData.values };
     for (const [fieldId, raw] of Object.entries(hostData.values)) {
       const def = snapshot.byId.get(fieldId);
-      if (!def) continue;
+      if (!def || keepUuidNumbers.has(def.number)) continue;
       const kind = REF_KIND_BY_FIELD_TYPE[def.type as CustomFieldType];
       if (!kind) continue;
       if (def.type === 'users' && Array.isArray(raw)) {

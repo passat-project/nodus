@@ -115,6 +115,7 @@ export function WidgetInspectorBuilder({
                 groupBy: undefined,
                 seriesBy: undefined,
                 columns: undefined,
+                dateField: undefined,
                 where: [],
               })
             }

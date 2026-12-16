@@ -151,4 +151,38 @@ describe('TaskTypeChangeService (#378, #428)', () => {
     expect(tasks.setType).toHaveBeenCalled();
     expect(mover.apply).not.toHaveBeenCalled();
   });
+
+  it('при смене стадии прокидывает deciderIds и resolveRoleActionUserIds в StageMover (#1616)', async () => {
+    const { query, tasks, catalog, mover, eventBus, taskService } = setup();
+    const holders = {
+      recompute: vi.fn(async () => ({ added: [], removed: [] })),
+      awaitingIds: vi.fn(async () => ['u-cfo', 'u-assignee']),
+    };
+    const deciders = { idsForStage: vi.fn(async () => ['u-cfo']) };
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) };
+    const service = new TaskTypeChangeService(
+      txRunner as never,
+      query as never,
+      tasks as never,
+      catalog as never,
+      mover as never,
+      eventBus as never,
+      taskService as never,
+      { planOnCreate: async () => ({ ok: true, issue: async () => ({}) }) } as never,
+      { ensureForStage: vi.fn(async () => void 0) } as never,
+      { assertCreate: vi.fn(async () => void 0) } as never,
+      holders as never,
+      undefined,
+      undefined,
+      deciders as never,
+    );
+
+    await service.change(USER, 't1', { typeId: 'type-new', stageId: S_NEW });
+
+    expect(deciders.idsForStage).toHaveBeenCalledOnce();
+    const call = mover.apply.mock.calls[0]!;
+    expect(call[4]).toMatchObject({ cause: 'type_change', deciderIds: ['u-cfo'] });
+    const hooks = call[5] as { resolveRoleActionUserIds?: () => Promise<string[]> };
+    expect(await hooks.resolveRoleActionUserIds!()).toEqual(['u-assignee']);
+  });
 });

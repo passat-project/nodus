@@ -165,6 +165,9 @@ export interface ProjectReader {
     projects: { id: string; name: string }[];
   }>;
 
+  /** Узкий батч `projectId → typeId` без чтения `custom_fields` и `project_nodes` (#1616). */
+  projectTypesByIds?(ids: readonly string[], tx?: TransactionClient): Promise<Map<string, string>>;
+
   /** Место счёта (#630): проекты и папки (включая всех предков проектов)
    *  со значениями — одним вызовом, без N+1 по задачам/папкам. */
   numberContext(

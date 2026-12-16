@@ -15,15 +15,17 @@ import type { FormulaResolver, FormulaValue } from './types.js';
 
 /** Функции каталога V1 (#632): ленивое ЕСЛИ, логика, числа, текст, даты. */
 
+/** Максимальная длина шаблона даты `ТЕКСТ` (защита от злоупотреблений, #1616). */
+const MAX_DATE_PATTERN_LENGTH = 64;
 /** Допустимый шаблон даты для `ТЕКСТ`: токены дня/месяца/года (рус. и лат.) и разделители. */
 const DATE_TOKEN_RE = /ГГГГ|YYYY|ГГ|YY|ММ|MM|ДД|DD/g;
-const DATE_PATTERN_RE = /^(?:ГГГГ|YYYY|ГГ|YY|ММ|MM|ДД|DD|[.\-/ ,:])+$/;
+const DATE_SEPARATORS_RE = /^[.\-/ ,:]*$/;
 
-/** Проверяет, содержит ли шаблон `ТЕКСТ` хотя бы один токен даты и только допустимые символы. */
+/** Линейная O(n) проверка без backtracking: шаблон содержит ≥1 токен даты и только разделители. */
 function isDatePattern(pattern: string): boolean {
-  if (!pattern || !DATE_PATTERN_RE.test(pattern)) return false;
-  DATE_TOKEN_RE.lastIndex = 0;
-  return DATE_TOKEN_RE.test(pattern);
+  if (!pattern || pattern.length > MAX_DATE_PATTERN_LENGTH) return false;
+  const rest = pattern.replace(DATE_TOKEN_RE, '');
+  return rest.length < pattern.length && DATE_SEPARATORS_RE.test(rest);
 }
 
 /** Форматирует UTC-дату по шаблону Excel (`ДД.ММ.ГГГГ`, `DD.MM.YYYY`, `ГГГГ-ММ-ДД` и т.п.). */

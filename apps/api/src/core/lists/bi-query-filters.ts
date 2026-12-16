@@ -112,6 +112,8 @@ export function buildMeasureSql(
   }
 }
 
+const UUID_STR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Переводит массив пользовательских фильтров `ConditionPredicate[]` в параметризованный `Prisma.Sql[]`. */
 export function buildBiFilterClausesSql(
   clauses: readonly ConditionPredicate[],
@@ -123,11 +125,18 @@ export function buildBiFilterClausesSql(
       const typeCol = spec.columns.typeId ?? spec.columns.processTypeId ?? spec.columns.kindId;
       if (!typeCol) continue;
       if (clause.kind === 'type_is') {
-        parts.push(Prisma.sql`(${typeCol.expr})::text = ${clause.typeId}`);
-      } else if (clause.typeIds.length === 0) {
-        parts.push(Prisma.sql`false`);
+        parts.push(
+          UUID_STR_RE.test(clause.typeId)
+            ? Prisma.sql`(${typeCol.expr}) = ${clause.typeId}::uuid`
+            : Prisma.sql`false`,
+        );
       } else {
-        parts.push(Prisma.sql`(${typeCol.expr})::text = ANY(${clause.typeIds}::text[])`);
+        const validIds = clause.typeIds.filter((id) => UUID_STR_RE.test(id));
+        parts.push(
+          validIds.length === 0
+            ? Prisma.sql`false`
+            : Prisma.sql`(${typeCol.expr}) = ANY(${validIds}::uuid[])`,
+        );
       }
       continue;
     }
@@ -135,7 +144,11 @@ export function buildBiFilterClausesSql(
     if (clause.kind === 'stage_is') {
       const stageCol = spec.columns.stageId;
       if (stageCol) {
-        parts.push(Prisma.sql`(${stageCol.expr})::text = ${clause.stageId}`);
+        parts.push(
+          UUID_STR_RE.test(clause.stageId)
+            ? Prisma.sql`(${stageCol.expr}) = ${clause.stageId}::uuid`
+            : Prisma.sql`false`,
+        );
       }
       continue;
     }

@@ -86,12 +86,15 @@ describe('bi-query-filters', () => {
   });
 
   it('строит фильтры type_is, type_in (пустой и непустой), stage_is и текстовые сравнения', () => {
+    const tp1 = '11111111-1111-4111-8111-111111111111';
+    const tp2 = '22222222-2222-4222-8222-222222222222';
+    const st1 = '33333333-3333-4333-8333-333333333333';
     const parts = buildBiFilterClausesSql(
       [
-        { kind: 'type_is', typeId: 'tp-1' },
+        { kind: 'type_is', typeId: tp1 },
         { kind: 'type_in', typeIds: [] },
-        { kind: 'type_in', typeIds: ['tp-1', 'tp-2'] },
-        { kind: 'stage_is', stageId: 'st-1' },
+        { kind: 'type_in', typeIds: [tp1, tp2] },
+        { kind: 'stage_is', stageId: st1 },
         { kind: 'system_state', state: 'closed' },
         { kind: 'outcome', outcome: 'success' },
         { kind: 'field', field: 'title' as never, op: 'gte', value: 'A' },
@@ -100,8 +103,10 @@ describe('bi-query-filters', () => {
       SPEC,
     );
     expect(parts).toHaveLength(7);
+    expect(parts[0]?.strings.join('')).toContain('::uuid');
     expect(parts[1]?.strings.join('')).toBe('false');
     expect(parts[2]?.strings.join('')).toContain('ANY(');
+    expect(parts[2]?.strings.join('')).toContain('::uuid[]');
     expect(parts[3]?.strings.join('')).toContain('stage_id');
     expect(parts[4]?.strings.join('')).toContain('system_state');
     expect(parts[5]?.strings.join('')).toContain('outcome');

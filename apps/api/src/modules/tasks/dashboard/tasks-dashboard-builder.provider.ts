@@ -171,7 +171,8 @@ export async function describeTasksSchemas(
 ): Promise<BiBuilderEntitySchemaMeta[]> {
   const cfDefs = await loadTaskCfDefs(prisma);
   return [
-    buildBiEntitySchema(buildTasksSqlSpec(cfDefs)),
+    // Схема метаданных без SQL-запроса: `[]` включает `cf.*(project)` в список полей конструктора.
+    buildBiEntitySchema(buildTasksSqlSpec(cfDefs, [])),
     buildBiEntitySchema(buildTimeEntriesSqlSpec()),
   ];
 }

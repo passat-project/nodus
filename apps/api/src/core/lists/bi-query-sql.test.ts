@@ -179,10 +179,19 @@ describe('bi-query-sql (#1466)', () => {
     expect(dept.labelExpr.sql).toContain('FROM "departments"');
 
     const en = resolveBiField(`cf.${cfEnumId}`, extSpec);
-    expect(en.labelExpr.sql).toContain('FROM "dictionary_items"');
+    expect(en.labelExpr.sql).toContain('di."name" FROM "dictionary_items"');
+    expect(en.labelExpr.sql).not.toContain('di."label"');
+    expect(en.labelForKeyExpr).toBeDefined();
 
     const dt = resolveBiField(`cf.${cfDateId}`, extSpec);
     expect(dt.type).toBe('date');
     expect(dt.labelExpr.sql).toContain('DD.MM.YYYY');
+
+    // Fail-closed: без явно переданного hiddenProjectIds поле cf.*(project) недоступно в BI и схеме (I8).
+    const noHiddenSpec: BiEntitySqlSpec = { ...extSpec, hiddenProjectIds: undefined };
+    expect(() => resolveBiField(`cf.${cfProjId}`, noHiddenSpec)).toThrow();
+    expect(buildBiEntitySchema(noHiddenSpec).fields.some((f) => f.key === `cf.${cfProjId}`)).toBe(
+      false,
+    );
   });
 });

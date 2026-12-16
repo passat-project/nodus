@@ -109,4 +109,67 @@ describe('TaskDeciders: паритет field и мгновенная инвал�
     expect(await service.taskIdsFor('cfo-1')).toEqual([]);
     expect(repository.findCandidates).toHaveBeenCalledTimes(2);
   });
+
+  it('visibilityOf получает tx и работает fail-closed при null (незакоммиченный секретный проект, #1616)', async () => {
+    const task: DeciderTaskRow = {
+      id: 'task-secret-1',
+      workflowId: 'wf-overtime',
+      stageId: 'stage-initial',
+      systemState: 'backlog',
+      creatorId: 'author-1',
+      assigneeId: 'author-1',
+      projectId: 'proj-secret',
+      confidential: false,
+      customFields: { [FIELD_ID]: ['cfo-1'] },
+    };
+    const { recipients } = makeEnv(task);
+    const tx = { marker: 'tx-1' } as never;
+    const projectsMock = (
+      recipients as unknown as { projects: { visibilityOf: ReturnType<typeof vi.fn> } }
+    ).projects;
+    projectsMock.visibilityOf.mockResolvedValueOnce(null);
+
+    expect(await recipients.visibleReader(tx, task, 'cfo-1')).toBe(false);
+    expect(projectsMock.visibilityOf).toHaveBeenCalledWith('proj-secret', tx);
+
+    projectsMock.visibilityOf.mockResolvedValueOnce(null);
+    const filtered = await recipients.idsForStage(tx, task, {
+      id: task.stageId,
+      systemState: task.systemState,
+    });
+    expect(filtered).toEqual([]);
+  });
+
+  it('точечный сброс userA не отбрасывает кэш userB и старый inFlight не удаляет свежий промис (#1616)', async () => {
+    const task: DeciderTaskRow = {
+      id: 'task-race-1',
+      workflowId: 'wf-overtime',
+      stageId: 'stage-initial',
+      systemState: 'backlog',
+      creatorId: 'author-1',
+      assigneeId: 'author-1',
+      projectId: null,
+      confidential: false,
+      customFields: { [FIELD_ID]: ['user-a', 'user-b'] },
+    };
+    const { service, repository } = makeEnv(task);
+    let resolveFirst!: (rows: DeciderTaskRow[]) => void;
+    let resolveSecond!: (rows: DeciderTaskRow[]) => void;
+    repository.findCandidates
+      .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      .mockImplementationOnce(() => new Promise((r) => (resolveSecond = r)));
+
+    const pOld = service.taskIdsFor('user-a');
+    await Promise.resolve();
+    invalidateAllTaskDecidersCaches(['user-a']);
+    const pNew1 = service.taskIdsFor('user-a');
+    const pNew2 = service.taskIdsFor('user-a');
+    // Завершается старый промис — не должен сломать single-flight нового!
+    resolveFirst([task]);
+    await pOld;
+    const pNew3 = service.taskIdsFor('user-a');
+    resolveSecond([]);
+    expect(await Promise.all([pNew1, pNew2, pNew3])).toEqual([[], [], []]);
+    expect(repository.findCandidates).toHaveBeenCalledTimes(2);
+  });
 });

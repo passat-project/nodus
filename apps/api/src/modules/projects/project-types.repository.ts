@@ -33,7 +33,6 @@ const typeSelect = {
   schemeJson: true,
   defaultTabsJson: true,
   archivedAt: true,
-  _count: { select: { projects: true } },
 } as const;
 type Row = Prisma.ProjectTypeGetPayload<{ select: typeof typeSelect }>;
 
@@ -56,7 +55,6 @@ export class ProjectTypesRepository {
       roles: projectTypeRolesOf(row.rolesJson),
       scheme: projectSchemeOf(row.schemeJson),
       defaultTabs: parsePinnedCardTabs(row.defaultTabsJson),
-      projectsCount: row._count?.projects ?? 0,
       archivedAt: row.archivedAt?.toISOString() ?? null,
     };
   }
@@ -68,6 +66,27 @@ export class ProjectTypesRepository {
       orderBy: [{ name: 'asc' }],
     });
     return rows.map((row) => this.toDto(row));
+  }
+
+  /** Считает живые (неархивные) проекты по типам строго в пределах видимости актёра (I8, #1616). */
+  async countVisibleByType(actor: {
+    id: string;
+    permissions: readonly string[];
+  }): Promise<Map<string, number>> {
+    const canViewSecret = actor.permissions.includes('project.view_secret');
+    const grouped = await this.prisma.project.groupBy({
+      by: ['typeId'],
+      _count: { _all: true },
+      where: {
+        archivedAt: null,
+        ...(canViewSecret
+          ? {}
+          : {
+              OR: [{ visibility: 'open' }, { participants: { some: { userId: actor.id } } }],
+            }),
+      },
+    });
+    return new Map(grouped.map((row) => [row.typeId, row._count._all]));
   }
 
   /** Живые типы проектов — только id (модель связей #857: старт свежего

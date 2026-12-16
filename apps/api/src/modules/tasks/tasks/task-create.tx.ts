@@ -279,7 +279,11 @@ export async function createTaskInTx(
       ...(needsAutoTitle ? { title: resolvedTitle } : {}),
     });
   }
-  const task: CreatedTaskRow = needsAutoTitle ? { ...created, title: resolvedTitle } : created;
+  const task: CreatedTaskRow = {
+    ...created,
+    ...(fieldsUpdated ? { customFields: withNumbers as never } : {}),
+    ...(needsAutoTitle ? { title: resolvedTitle } : {}),
+  };
   let finalStage: { id: string; systemState: string; outcome: string | null } = plan.initial;
   if (!plan.targetIsInitial && plan.requested) {
     if (!deps.engine) {
@@ -303,10 +307,10 @@ export async function createTaskInTx(
   });
   // Синхронное наполнение проекции «Мои действия» (#438): следующий GET
   // счётчика и доски сразу видит созданную задачу без гонки с outbox.
-  if (deps.holders) await deps.holders.recompute(tx, task.id);
+  const holdersDiff = deps.holders ? await deps.holders.recompute(tx, task.id) : null;
   // Решающие начального статуса (#1616): если задача осталась в начальной стадии
   // (не уехала переходом `engine.execute`, который сам шлёт `task.stage_changed`),
-  // вычисляем внешних решающих для уведомления `action.decision` и WS-доставки.
+  // вычисляем внешних решающих (`action.decision`) и ролевых держателей кнопок (`task.stage_action`).
   const deciderIds =
     plan.targetIsInitial && deps.deciders
       ? (
@@ -327,7 +331,12 @@ export async function createTaskInTx(
           )
         ).slice(0, 200)
       : [];
-  // Новая задача может сразу появиться у решающих — сбрасываем TTL-кэш решающих (#1616).
+  const deciderSet = new Set(deciderIds);
+  const roleActionUserIds =
+    plan.targetIsInitial && holdersDiff
+      ? holdersDiff.added.filter((uid) => !deciderSet.has(uid)).slice(0, 200)
+      : [];
+  // Новая задача может сразу появиться у решающих — post-commit сброс TTL-кэша (#1616).
   if (deciderIds.length > 0) invalidateAllTaskDecidersCaches(deciderIds);
   const parentAudience =
     task.parentId && typeof deps.repo.parentAudienceIds === 'function'
@@ -343,6 +352,7 @@ export async function createTaskInTx(
         participants: plan.participants,
       }),
       ...(deciderIds.length > 0 ? { deciderIds } : {}),
+      ...(roleActionUserIds.length > 0 ? { roleActionUserIds } : {}),
       ...(parentAudience.length > 0 ? { parentAudience } : {}),
     },
     { actorId: plan.authorId, aggregateType: 'task', aggregateId: task.id },

@@ -159,13 +159,22 @@ export class TaskTypeChangeService {
               )
             ).slice(0, 200)
           : [];
-        await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, {
+        const deciderSet = new Set(deciderIds);
+        const stageMeta = {
           transitionId: null,
-          cause: 'type_change',
+          cause: 'type_change' as const,
           ...(deciderIds.length > 0 ? { deciderIds } : {}),
-        });
+        };
+        if (this.holders && typeof this.holders.awaitingIds === 'function') {
+          await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, stageMeta, {
+            resolveRoleActionUserIds: async () =>
+              (await this.holders!.awaitingIds(tx, taskId)).filter((uid) => !deciderSet.has(uid)),
+          });
+        } else {
+          await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, stageMeta);
+        }
       }
-      // Смена типа могла сменить маршрут и решающих — сбрасываем TTL-кэш (#1616).
+      // Смена типа могла сменить маршрут и решающих — post-commit сброс кэша (#1616).
       invalidateAllTaskDecidersCaches();
       // Смена типа могла сменить маршрут/стадию: старый раунд закрывается,
       // новый стартует по кнопке новой стадии (или не стартует — обычная).

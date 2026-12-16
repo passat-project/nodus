@@ -176,8 +176,15 @@ export async function executeBiDrilldown(
       const f = resolveBiField(bq.groupBy.field, spec);
       unnestFields.push(f);
       const dim = buildDimSql(f, bq.groupBy.dateBucket);
+      const isKeySentinel =
+        body.bucketKey === '__empty__' ||
+        body.bucketKey === '__hidden_project__' ||
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.bucketKey);
+      // При UUID/сентинел-ключе фильтруем только по keyExpr без вычисления скалярного подзапроса labelExpr в WHERE (#1616).
       clauses.push(
-        Prisma.sql`(COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${body.bucketKey} OR COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.bucketKey})`,
+        isKeySentinel
+          ? Prisma.sql`COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${body.bucketKey}`
+          : Prisma.sql`(COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${body.bucketKey} OR COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.bucketKey})`,
       );
     }
     if (body.seriesKey && bq.seriesBy) {

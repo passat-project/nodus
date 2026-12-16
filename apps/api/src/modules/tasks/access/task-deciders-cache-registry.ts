@@ -1,3 +1,4 @@
+import { runAfterCommit } from '../../../core/database/transaction-runner.js';
 import type { DeciderTaskRow } from './task-decider-facts.js';
 
 /** TTL кэша видимости решающего: фиды терпят окно, карточка — тоже (5 с). */
@@ -10,8 +11,8 @@ const MAX_CACHE_ENTRIES = 500;
 /** Реестр живых хранилищ кэша TaskDeciders (TasksModule + TasksPortsModule) для единого сброса (#1616). */
 const liveStores = new Set<WeakRef<TaskDecidersCacheStore>>();
 
-/** Сбрасывает кэш решающих и кандидатов во всех инстансах сервиса после мутации задачи. */
-export function invalidateAllTaskDecidersCaches(userIds?: readonly string[]): void {
+/** Выполняет фактический сброс всех живых хранилищ кэша решающих. */
+function flushAllStores(userIds?: readonly string[]): void {
   for (const ref of liveStores) {
     const store = ref.deref();
     if (!store) {
@@ -23,16 +24,29 @@ export function invalidateAllTaskDecidersCaches(userIds?: readonly string[]): vo
 }
 
 /**
+ * Сбрасывает кэш решающих и кандидатов во всех инстансах сервиса после мутации задачи.
+ * Внутри интерактивной транзакции откладывается до успешного `COMMIT` (исключает гонку
+ * `invalidate-before-commit → stale refill → commit`, #1616).
+ */
+export function invalidateAllTaskDecidersCaches(userIds?: readonly string[]): void {
+  const snapshot = userIds && userIds.length > 0 ? [...userIds] : undefined;
+  runAfterCommit(() => flushAllStores(snapshot));
+}
+
+/**
  * Хранилище TTL-кэшей и single-flight обещаний `TaskDeciders` (#1616, PERF-04):
- * инкапсулирует кэш `taskIdsFor`, общий кэш кандидатов и эпоху инвалидации.
+ * инкапсулирует кэш `taskIdsFor`, общий кэш кандидатов и раздельные эпохи инвалидации
+ * (globalEpoch / userEpochs / candidatesEpoch), чтобы точечный сброс одного сотрудника
+ * не отбрасывал кэш несвязанных пользователей.
  */
 export class TaskDecidersCacheStore {
   private readonly cache = new Map<string, { expiresAt: number; ids: string[] }>();
   private readonly inFlight = new Map<string, Promise<string[]>>();
   private candidatesCache: { key: string; expiresAt: number; rows: DeciderTaskRow[] } | null = null;
   private readonly candidatesInFlight = new Map<string, Promise<DeciderTaskRow[]>>();
-  /** Эпоха инвалидации: не даёт протухшему параллельному расчёту перезаписать свежий кэш. */
-  private cacheEpoch = 0;
+  private globalEpoch = 0;
+  private candidatesEpoch = 0;
+  private readonly userEpochs = new Map<string, number>();
 
   constructor() {
     liveStores.add(new WeakRef(this));
@@ -40,35 +54,39 @@ export class TaskDecidersCacheStore {
 
   /** Сброс кэша решающих и списка кандидатов (точечно по userIds или полностью). */
   invalidate(userIds?: readonly string[]): void {
-    this.cacheEpoch += 1;
+    this.candidatesEpoch += 1;
     this.candidatesCache = null;
     this.candidatesInFlight.clear();
     if (userIds && userIds.length > 0) {
       for (const userId of userIds) {
+        this.userEpochs.set(userId, (this.userEpochs.get(userId) ?? 0) + 1);
         this.cache.delete(userId);
         this.inFlight.delete(userId);
       }
+      if (this.userEpochs.size > MAX_CACHE_ENTRIES * 2) this.userEpochs.clear();
     } else {
+      this.globalEpoch += 1;
+      this.userEpochs.clear();
       this.cache.clear();
       this.inFlight.clear();
     }
   }
 
   /** Возвращает или вычисляет через single-flight список задач решающего. */
-  async getOrComputeTaskIds(
-    actorId: string,
-    compute: (startEpoch: number) => Promise<string[]>,
-  ): Promise<string[]> {
+  async getOrComputeTaskIds(actorId: string, compute: () => Promise<string[]>): Promise<string[]> {
     const cached = this.cache.get(actorId);
     if (cached && cached.expiresAt > Date.now()) return cached.ids;
     const pending = this.inFlight.get(actorId);
     if (pending) return pending;
 
-    const startEpoch = this.cacheEpoch;
-    const promise = compute(startEpoch)
-      .then((ids) => this.remember(actorId, ids, startEpoch))
+    const startGlobal = this.globalEpoch;
+    const startUser = this.userEpochs.get(actorId) ?? 0;
+    const promise = compute()
+      .then((ids) => this.remember(actorId, ids, startGlobal, startUser))
       .finally(() => {
-        this.inFlight.delete(actorId);
+        if (this.inFlight.get(actorId) === promise) {
+          this.inFlight.delete(actorId);
+        }
       });
     this.inFlight.set(actorId, promise);
     return promise;
@@ -84,21 +102,32 @@ export class TaskDecidersCacheStore {
     }
     const pending = this.candidatesInFlight.get(key);
     if (pending) return pending;
-    const startEpoch = this.cacheEpoch;
+    const startEpoch = this.candidatesEpoch;
     const promise = load()
       .then((rows) => {
-        if (this.cacheEpoch === startEpoch) {
+        if (this.candidatesEpoch === startEpoch) {
           this.candidatesCache = { key, expiresAt: Date.now() + CANDIDATES_TTL_MS, rows };
         }
         return rows;
       })
-      .finally(() => this.candidatesInFlight.delete(key));
+      .finally(() => {
+        if (this.candidatesInFlight.get(key) === promise) {
+          this.candidatesInFlight.delete(key);
+        }
+      });
     this.candidatesInFlight.set(key, promise);
     return promise;
   }
 
-  private remember(actorId: string, ids: string[], startEpoch: number): string[] {
-    if (this.cacheEpoch !== startEpoch) return ids;
+  private remember(
+    actorId: string,
+    ids: string[],
+    startGlobal: number,
+    startUser: number,
+  ): string[] {
+    if (this.globalEpoch !== startGlobal || (this.userEpochs.get(actorId) ?? 0) !== startUser) {
+      return ids;
+    }
     if (this.cache.size >= MAX_CACHE_ENTRIES) {
       const now = Date.now();
       for (const [k, entry] of this.cache) {

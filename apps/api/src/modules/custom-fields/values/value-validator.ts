@@ -275,7 +275,11 @@ export class CustomFieldValueValidator {
     ids: readonly string[],
     tx?: TransactionClient,
   ): Promise<ReadonlyMap<string, string>> {
-    if (ids.length === 0 || typeof this.projects.numberContext !== 'function') return new Map();
+    if (ids.length === 0) return new Map();
+    if (typeof this.projects.projectTypesByIds === 'function') {
+      return this.projects.projectTypesByIds(ids, tx);
+    }
+    if (typeof this.projects.numberContext !== 'function') return new Map();
     const ctx = await this.projects.numberContext(ids, [], tx);
     return new Map(ctx.projects.map((p) => [p.id, p.typeId]));
   }

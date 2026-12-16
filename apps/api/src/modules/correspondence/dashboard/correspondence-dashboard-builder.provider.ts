@@ -36,7 +36,10 @@ async function loadLetterCfDefs(prisma: PrismaService): Promise<Map<string, BiCf
 }
 
 /** SQL-спецификация сущности `letters` для No-Code BI-конструктора и Drill-down. */
-export function buildLettersSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEntitySqlSpec {
+export function buildLettersSqlSpec(
+  cfDefs: ReadonlyMap<string, BiCfDef>,
+  hiddenProjectIds?: readonly string[],
+): BiEntitySqlSpec {
   return {
     entity: 'letters',
     label: 'Корреспонденция',
@@ -113,6 +116,7 @@ export function buildLettersSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEnt
     },
     cfColumn: Prisma.sql`l."custom_fields"`,
     cfDefs,
+    ...(hiddenProjectIds !== undefined ? { hiddenProjectIds } : {}),
   };
 }
 
@@ -228,8 +232,11 @@ export async function executeLettersBuilder(
   actor: AuthUser,
   projectReader?: ProjectReader,
 ): Promise<WidgetQueryResult> {
-  const cfDefs = await loadLetterCfDefs(prisma);
-  const spec = buildLettersSqlSpec(cfDefs);
+  const [cfDefs, viewScope] = await Promise.all([
+    loadLetterCfDefs(prisma),
+    projectReader ? projectReader.viewScopeFor(actor) : Promise.resolve(null),
+  ]);
+  const spec = buildLettersSqlSpec(cfDefs, viewScope?.hiddenProjectIds);
   const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
   const scopeProjectIds = await resolveLetterScopeProjectIds(scopeContext, actor, projectReader);
   const rbacSql = buildLettersRbacSql(actor, scopeProjectIds);
@@ -246,8 +253,11 @@ export async function executeLettersDrilldown(
   actor: AuthUser,
   projectReader?: ProjectReader,
 ): Promise<DrilldownResponse> {
-  const cfDefs = await loadLetterCfDefs(prisma);
-  const spec = buildLettersSqlSpec(cfDefs);
+  const [cfDefs, viewScope] = await Promise.all([
+    loadLetterCfDefs(prisma),
+    projectReader ? projectReader.viewScopeFor(actor) : Promise.resolve(null),
+  ]);
+  const spec = buildLettersSqlSpec(cfDefs, viewScope?.hiddenProjectIds);
   const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
   const scopeProjectIds = await resolveLetterScopeProjectIds(scopeContext, actor, projectReader);
   const rbacSql = buildLettersRbacSql(actor, scopeProjectIds);
@@ -266,7 +276,7 @@ export async function describeLettersSchemas(
   prisma: PrismaService,
 ): Promise<BiBuilderEntitySchemaMeta[]> {
   const cfDefs = await loadLetterCfDefs(prisma);
-  return [buildBiEntitySchema(buildLettersSqlSpec(cfDefs))];
+  return [buildBiEntitySchema(buildLettersSqlSpec(cfDefs, []))];
 }
 
 /** Вычисляет понедельный тренд регистрации писем (`letters_trend`, лимит 10k строк). */

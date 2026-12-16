@@ -280,4 +280,14 @@ describe('округление без двоичного шума (#632)', () =>
     expect(call('roundup', 1.0000005, 0)).toBe(2);
     expect(call('rounddown', 1.999999999, 0)).toBe(1);
   });
+
+  it('ТЕКСТ с длинным невалидным шаблоном даты не подвержен ReDoS (#1616)', () => {
+    const start = performance.now();
+    const res = evaluate(
+      { kind: 'call', fn: 'text', args: [lit('2026-12-16'), lit(`${'Y'.repeat(100)}!`)] },
+      resolver({}),
+    );
+    expect(res.error?.code).toBe('type_mismatch');
+    expect(performance.now() - start).toBeLessThan(50);
+  });
 });
