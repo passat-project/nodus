@@ -13,14 +13,16 @@ const DEPARTMENTS_PREFIX = ['directory', 'departments'] as const;
  * Инвалидация кэша сотрудников, подразделений и должностей по WS-событиям каталога (#1589):
  * список активных сотрудников обновляется при появлении/изменении/увольнении людей,
  * а также при переименовании подразделений и должностей (меняются `departmentName`/`positionName`).
+ * Используется ярус `'list'` (600 мс + джиттер 0..800 мс), чтобы широковещательная рассылка
+ * в `PRESENCE_ROOM` не вызывала одновременный шторм запросов `/directory/users`.
  */
 export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
   if (!DIRECTORY_BROADCAST_SET.has(type)) return false;
-  batcher.push(usersListKey, 'feed');
+  batcher.push(usersListKey, 'list');
   if (type.startsWith('directory.department.')) {
-    batcher.push(DEPARTMENTS_PREFIX, 'feed');
+    batcher.push(DEPARTMENTS_PREFIX, 'list');
   } else if (type.startsWith('directory.position.')) {
-    batcher.push(positionsKeys.all, 'feed');
+    batcher.push(positionsKeys.all, 'list');
   }
   return true;
 }

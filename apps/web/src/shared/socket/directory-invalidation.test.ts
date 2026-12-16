@@ -23,20 +23,20 @@ describe('pushDirectoryKeys (#1589)', () => {
       const { batcher, push } = fakeBatcher();
       expect(pushDirectoryKeys(batcher, type)).toBe(true);
       expect(push).toHaveBeenCalledTimes(1);
-      expect(push).toHaveBeenCalledWith(usersListKey, 'feed');
+      expect(push).toHaveBeenCalledWith(usersListKey, 'list');
     }
   });
 
   it('при изменении подразделения или должности инвалидирует и справочник, и список сотрудников', () => {
     const dep = fakeBatcher();
     expect(pushDirectoryKeys(dep.batcher, DIRECTORY_EVENTS.DEPARTMENT_UPDATED)).toBe(true);
-    expect(dep.push).toHaveBeenCalledWith(usersListKey, 'feed');
-    expect(dep.push).toHaveBeenCalledWith(['directory', 'departments'], 'feed');
+    expect(dep.push).toHaveBeenCalledWith(usersListKey, 'list');
+    expect(dep.push).toHaveBeenCalledWith(['directory', 'departments'], 'list');
 
     const pos = fakeBatcher();
     expect(pushDirectoryKeys(pos.batcher, DIRECTORY_EVENTS.POSITION_UPDATED)).toBe(true);
-    expect(pos.push).toHaveBeenCalledWith(usersListKey, 'feed');
-    expect(pos.push).toHaveBeenCalledWith(positionsKeys.all, 'feed');
+    expect(pos.push).toHaveBeenCalledWith(usersListKey, 'list');
+    expect(pos.push).toHaveBeenCalledWith(positionsKeys.all, 'list');
   });
 
   it('игнорирует события других доменов и личные auth-события', () => {

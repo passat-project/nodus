@@ -273,8 +273,10 @@ Backspace/Delete у чипа АТОМАРНЫ (композит по реест�
 единый кэш справочника (`shared/ui/use-person-avatar-url.ts`, своего запроса не
 создаёт). Аватар БЕСЕДЫ (`shared/chat/conversations.ts::conversationAvatarUrl`):
 загруженный аватар беседы приоритетен, у личного чата — фото СОБЕСЕДНИКА из
-`membersPreview` (сервер кладёт там всех, кроме зрителя) — иначе личка навсегда
-устанавливает `CompanyChatGlyph` (`company_news` — зелёная иконка новостей,
+`membersPreview` (сервер кладёт там всех, кроме зрителя) — иначе личка
+показывала бы собственное фото или общие инициалы. Системным беседам компании
+(`systemKey !== null`) вместо загруженного аватара всегда рисуется
+`CompanyChatGlyph` (`company_news` — зелёная иконка новостей,
 `company_general` — голубая иконка общего чата). После смены/удаления своего фото мутации
 directory инвалидируют `directoryKeys.all` (карточка, справочник людей) и
 `shared/chat/avatar-cache.ts::invalidateChatAvatarCaches` — весь кэш чата: в DTO
