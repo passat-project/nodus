@@ -9,11 +9,7 @@ import {
 } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 
-import {
-  isUserActive,
-  isWindowAttentive,
-  subscribeAttention,
-} from '../attention/attention-store.js';
+import { isUserActive, subscribeAttention } from '../attention/attention-store.js';
 import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { effectiveReadSeq, findFirstUnreadId } from './unread-divider.js';
@@ -101,6 +97,8 @@ export function useUnreadDivider({
 }): {
   /** id сообщения, над которым стоит плашка; null — плашки нет. */
   dividerId: string | null;
+  /** Актуальное первое непрочитанное сообщение (для фонового автодогона без отброса к старой плашке, #1611). */
+  liveUnreadId: string | null;
   /** Снимок `myLastReadSeq` на маунте — порог якоря открытия. */
   openReadSeq: number | null;
   /** Переставить плашку на ЖИВУЮ границу — только в момент анимации
@@ -127,9 +125,11 @@ export function useUnreadDivider({
   }, [dividerId, openLiveId]);
 
   // Живая граница: обновляется постоянно, но в DOM попадает только по
-  // syncToLive, за нижним краем экрана (когда плашки ещё нет) либо в
-  // неактивном/свёрнутом состоянии окна (перенос пройденной плашки на новые
-  // непрочитанные без скачков на глазах пользователя, #1569).
+  // syncToLive, за нижним краем экрана (когда плашки ещё нет) либо при приходе
+  // новых сообщений в неактивном/свёрнутом окне, когда старой плашки не было.
+  // Уже стоящая на экране плашка НИКОГДА не исчезает и не прыгает при потере
+  // фокуса, простое или открытии модалки — снимается/переставляется только при
+  // выходе из чата (Esc/переключение) либо по стрелке «вниз» (#845, #1611).
   const currentReadSeq = effectiveReadSeq(serverReadSeq, localReadSeq);
   const liveId = useMemo(() => {
     if (unreadCount <= 0) return null;
@@ -143,40 +143,15 @@ export function useUnreadDivider({
   const [attentionTick, setAttentionTick] = useState(0);
   useEffect(() => subscribeAttention(() => setAttentionTick((n) => n + 1)), []);
   const userActive = isUserActive() && surfaceVisible && !covered;
-  const windowHiddenOrBlurred = !isWindowAttentive() || !surfaceVisible;
 
-  // Перенос плашки в неактивном/свёрнутом состоянии (#1569):
-  // пока пользователь не смотрит в активный чат (окно свёрнуто, фокус в другой
-  // программе, простой 30 с, модалка), пройденная старая плашка снимается или
-  // переставляется на первое новое непрочитанное сообщение — при возврате в
-  // окно плашка всегда указывает на актуальную границу, не залипая в прошлом.
+  // Появление плашки над новыми сообщениями в неактивном/свёрнутом окне (#1569, #1611):
+  // только когда старой плашки ещё нет (`dividerId === null`), чтобы при возврате
+  // к чату новая фоновая пачка была отмечена; уже стоящую плашку не трогаем.
   useLayoutEffect(() => {
-    if (!enabled || userActive) return;
-    const dividerRow = dividerId ? items.find((m) => m.id === dividerId) : null;
-    const dividerPassed =
-      dividerId !== null &&
-      (!dividerRow || (currentReadSeq !== null && dividerRow.seq <= currentReadSeq));
-    if (liveId !== null) {
-      if (dividerId === null || (dividerPassed && liveId !== dividerId)) {
-        seededRef.current = true;
-        setDividerId(liveId);
-      }
-      return;
-    }
-    if (dividerPassed && windowHiddenOrBlurred) {
-      seededRef.current = true;
-      setDividerId(null);
-    }
-  }, [
-    enabled,
-    userActive,
-    windowHiddenOrBlurred,
-    dividerId,
-    liveId,
-    items,
-    currentReadSeq,
-    attentionTick,
-  ]);
+    if (!enabled || userActive || dividerId !== null || liveId === null) return;
+    seededRef.current = true;
+    setDividerId(liveId);
+  }, [enabled, userActive, dividerId, liveId, attentionTick]);
 
   // Заблаговременная постановка плашки за нижним краем (Telegram
   // `createUnreadBarIfBelowVisibleArea`, #1460): пока пользователь читает
@@ -198,5 +173,5 @@ export function useUnreadDivider({
     return target;
   }, []);
 
-  return { dividerId, openReadSeq: openMeta.readSeq, syncToLive };
+  return { dividerId, liveUnreadId: liveId, openReadSeq: openMeta.readSeq, syncToLive };
 }

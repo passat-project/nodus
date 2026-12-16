@@ -2,7 +2,11 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resetAttentionForTests } from '../attention/attention-store.js';
+import {
+  markUserInteraction,
+  resetAttentionForTests,
+  setShellFocused,
+} from '../attention/attention-store.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 import { useIncomingFollow, type FollowItem } from './use-incoming-follow.js';
 
@@ -213,5 +217,84 @@ describe('useIncomingFollow — защита фонового автоскрол
     });
     expect(scrollTop).toBe(1000 - 96);
     unsub();
+  });
+
+  it('свёрнутое окно (clientHeight=0) + markUserInteraction до разворота: сохраняет отложенную дотяжку для ResizeObserver (#1611)', () => {
+    const origRO = globalThis.ResizeObserver;
+    let roCallback: ResizeObserverCallback | null = null;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      resetAttentionForTests({ focused: true, shellFocused: false, lastInputAt: 0 });
+      const viewport = document.createElement('div');
+      let scrollHeight = 1000;
+      let clientHeight = 500;
+      let scrollTop = 500;
+      Object.defineProperty(viewport, 'scrollHeight', {
+        get: () => scrollHeight,
+        configurable: true,
+      });
+      Object.defineProperty(viewport, 'clientHeight', {
+        get: () => clientHeight,
+        configurable: true,
+      });
+      Object.defineProperty(viewport, 'scrollTop', {
+        get: () => scrollTop,
+        set: (v: number) => {
+          scrollTop = v;
+        },
+        configurable: true,
+      });
+      viewport.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: clientHeight,
+          height: clientHeight,
+          left: 0,
+          right: 400,
+          width: 400,
+        }) as DOMRect;
+
+      const { rerender } = render(
+        <Probe items={[item('m1')]} viewport={viewport} backgroundFollow />,
+      );
+
+      // Пользователь был у низа (scrollTop=500, clientHeight=500), затем свернул окно в 0×0.
+      clientHeight = 0;
+      act(() => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+
+      // Пока окно свёрнуто (clientHeight = 0), пришло сообщение → дотяжка откладывается.
+      scrollHeight = 1120;
+      act(() => {
+        rerender(<Probe items={[item('m1'), item('m2')]} viewport={viewport} backgroundFollow />);
+      });
+      expect(scrollTop).toBe(500);
+
+      // Клик по попапу будит живой subscribeAttention ещё до разворота окна (clientHeight = 0).
+      act(() => {
+        setShellFocused(true);
+        markUserInteraction();
+      });
+      expect(scrollTop).toBe(500);
+
+      // Окно разворачивается (0 → 600) — ResizeObserver дотягивает ленту до дна (520).
+      clientHeight = 600;
+      act(() => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollTop).toBe(520);
+    } finally {
+      globalThis.ResizeObserver = origRO;
+    }
   });
 });

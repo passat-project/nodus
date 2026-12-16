@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react';
+import { memo, type CSSProperties, type ReactNode } from 'react';
 import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 import { Message, MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
@@ -34,6 +34,35 @@ export function stickerAttachmentOf(message: ChatMessage): MessageAttachment | u
  *  фиксированный квадрат: бокс обнимает саму картинку до пикселя без
  *  inline-зазора снизу и без пустых полей object-contain (#1182). */
 export const stickerFeedClass = 'block h-auto w-auto max-h-52 max-w-52 rounded-2xl object-contain';
+
+/** Потолок стороны стикера в ленте (rem): совпадает с `max-w-52 max-h-52` (`13rem`). */
+const STICKER_FEED_MAX_REM = 13;
+
+/**
+ * Резерв точного бокса стикера до загрузки первого байта WebM/WebP (#1611):
+ * - сохраняет пропорции и потолок `13rem × 13rem` при любом `--ui-scale` чистым CSS
+ *   (`min(Npx, K rem)` без апскейла мелких стикеров и без пустых полей `#1182`);
+ * - полностью устраняет скачок `0 → 208 px`, из-за которого при открытии чата
+ *   с непрочитанной гифкой/стикером лента оставляла плашку у низа, а стикер под сгибом.
+ */
+export function stickerFeedStyle(
+  width?: number | null,
+  height?: number | null,
+): CSSProperties | undefined {
+  if (!width || width <= 0 || !height || height <= 0) return undefined;
+  if (width >= height) {
+    const maxHeightRem = Number(((STICKER_FEED_MAX_REM * height) / width).toFixed(4));
+    return {
+      width: `min(${width}px, ${STICKER_FEED_MAX_REM}rem)`,
+      height: `min(${height}px, ${maxHeightRem}rem)`,
+    };
+  }
+  const maxWidthRem = Number(((STICKER_FEED_MAX_REM * width) / height).toFixed(4));
+  return {
+    width: `min(${width}px, ${maxWidthRem}rem)`,
+    height: `min(${height}px, ${STICKER_FEED_MAX_REM}rem)`,
+  };
+}
 
 /** Рендер одного стикера — в собственном модуле `sticker-glyph.ts` (#288:
  *  глиф нужен цитате ответа в message-headers без цикла импортов). */
@@ -112,6 +141,7 @@ export const StickerMessageView = memo(function StickerMessageView({
                     mime={attachment.mime}
                     alt={meta ? `${meta.packTitle} ${meta.emojis.join(' ')}` : undefined}
                     className={stickerFeedClass}
+                    style={stickerFeedStyle(attachment.width, attachment.height)}
                   />
                 </StickerWindowTrigger>
                 <span

@@ -131,8 +131,19 @@ function resolveMargin(
 }
 
 /**
+ * Порог видимой стрелки «вниз» примитива `MessageScroller` (8 px) и верхняя граница
+ * «слепой зоны» нижнего чипа «Просмотрено» (48 px): если цель находится в конце ленты
+ * и штатное выравнивание ведёт прямо к дну, но дно недокручено на `9..48 px` (чип
+ * «Просмотрено» скрыт за сгибом и стрелка горит), `skipIfVisible` не отменяет докрутку (#1611).
+ */
+const BOTTOM_TAIL_GAP_MIN_PX = 8;
+const BOTTOM_TAIL_GAP_MAX_PX = 48;
+
+/**
  * Плавный Telegram-прыжок к сообщению на любое расстояние (хоть через 100 000 px):
- * 1. Если цель в DOM и уже видна (`skipIfVisible`) — 0 скролла, только `onDone`.
+ * 1. Если цель в DOM и уже видна (`skipIfVisible`) — 0 скролла, только `onDone`
+ *    (исключение #1611: цель у самого конца ленты при обрезанном нижнем хвосте
+ *    `gap ∈ (8, 48]` с горящей стрелкой «вниз» — докручивается до дна).
  * 2. Если цель далеко (`> maxDistance`) или вне окна DOM — один раз без
  *    `flushSync` (через `feedWindow.reveal(..., overscanPx)`) монтирует окно
  *    вокруг цели с запасом на всю трассу подлёта (`maxDistance + экран + 500 px`),
@@ -155,8 +166,16 @@ export function fastJumpToMessage(
     });
   const existing = rowOf();
   if (existing && options.skipIfVisible && isMessageFullyVisible(existing, container)) {
-    options.onDone?.();
-    return true;
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const gapToBottom = maxScroll - container.scrollTop;
+    const clippedBottomTail =
+      gapToBottom > BOTTOM_TAIL_GAP_MIN_PX &&
+      gapToBottom <= BOTTOM_TAIL_GAP_MAX_PX &&
+      goalFor(existing) >= maxScroll - 1;
+    if (!clippedBottomTail) {
+      options.onDone?.();
+      return true;
+    }
   }
 
   const startSmooth = (): void => {

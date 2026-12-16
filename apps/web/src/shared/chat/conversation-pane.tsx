@@ -36,6 +36,7 @@ import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useLocalReadSeq } from './use-local-read-seq.js';
+import { effectiveReadSeq } from './unread-divider.js';
 import { useUnreadDivider } from './use-unread-divider.js';
 import { ConversationViewsLine } from './views-line.js';
 import { UnreadAnchor } from './use-unread-anchor.js';
@@ -244,6 +245,9 @@ function ConversationFeed({
   // якоря — после MutationObserver-прохода примитива; дальше модальный
   // autoScroll: догон включается только фактом «пользователь у низа».
   const [anchoring, setAnchoring] = useState(open.anchoring);
+  // Замораживаем на маунте рядом с `anchoring`, чтобы пересчёт `ready` в `ConversationOpen`
+  // на живой ленте не сбрасывал `userScrolledAwayRef` в `useFeedPositionMemory` (#1611).
+  const [ignoreInitialOffset] = useState(() => open.anchoring && !open.position && !open.jump);
   const releaseAnchor = useCallback(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => setAnchoring(false)));
   }, []);
@@ -264,11 +268,13 @@ function ConversationFeed({
     enabled: !anchoring,
   });
 
-  // Плашка непрочитанных (#845, #1569): в активном чате статична, а при
-  // сворачивании/неактивности пройденная плашка снимается и переставляется на
-  // первое новое непрочитанное; на клик по стрелке «вниз» — `syncToLive`.
+  // Плашка непрочитанных (#845, #1569, #1611): пока чат открыт, уже стоящая
+  // плашка всегда статична (не пропадает при потере фокуса/простое); если плашки
+  // не было и в неактивном окне пришли новые — ставится над первым новым;
+  // переставляется только при переоткрытии чата или по клику на стрелку «вниз».
   const {
     dividerId: firstUnreadId,
+    liveUnreadId,
     openReadSeq,
     syncToLive,
   } = useUnreadDivider({
@@ -389,7 +395,7 @@ function ConversationFeed({
     enabled: !anchoring,
     compensateGrowth: false,
     backgroundFollow: true,
-    unreadAnchorId: firstUnreadId,
+    unreadAnchorId: liveUnreadId,
     onAfterBackgroundScroll: handleAfterBgScroll,
     onRevealUnreadAnchor: handleRevealUnreadAnchor,
   });
@@ -404,13 +410,18 @@ function ConversationFeed({
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
     enabled: !conversation?.readOnly && !anchoring,
   });
-  // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
+  // Место чтения (#1135, #1611): пишется, когда ленту не ведёт якорь открытия;
+  // при открытии по якорю непрочитанных без ручной прокрутки либо при чтении
+  // края непрочитанных вниз место не сохраняется — повторный вход сдвинет новую плашку вверх.
   useFeedPositionMemory({
     userId: me?.id,
     scope: feedPositionScope(conversationId),
     viewportRef,
     items,
     enabled: !anchoring,
+    ignoreInitialOffset,
+    unreadCount: conversation?.unreadCount ?? 0,
+    readSeq: effectiveReadSeq(conversation?.myLastReadSeq ?? null, localReadSeq),
   });
 
   // Доступ отозван, а событие «исключили меня» потеряно при разрыве канала:
@@ -479,6 +490,7 @@ function ConversationFeed({
             itemCount={items.length}
             containerRef={viewportRef}
             feedWindow={windowApi}
+            paused={anchoring && open.jump !== null}
           />
           {/* Браузерное якорение выключено: геометрию держит окно ленты —
               ровно одна компенсация (#1133). */}

@@ -271,7 +271,7 @@ describe('useUnreadDivider', () => {
     expect(result.current.dividerId).toBeNull();
   });
 
-  it('в свёрнутом/неактивном окне пройденная плашка переносится на новые непрочитанные (#1569)', () => {
+  it('существующая плашка остаётся статичной при потере фокуса, простое и новых сообщениях (#845, #1611)', () => {
     const { result, rerender } = renderDivider({
       items: [msg(2), msg(3)],
       unreadCount: 2,
@@ -280,7 +280,7 @@ describe('useUnreadDivider', () => {
     });
     expect(result.current.dividerId).toBe('m-2');
 
-    // Пользователь активно прочитал m-2 и m-3 — плашка в покое не прыгает.
+    // Пользователь прочитал m-2 и m-3 — плашка остаётся статичной.
     rerender({
       items: [msg(2), msg(3)],
       unreadCount: 0,
@@ -289,11 +289,34 @@ describe('useUnreadDivider', () => {
     });
     expect(result.current.dividerId).toBe('m-2');
 
-    // Свернул окно (или увёл фокус) — старая пройденная плашка снимается.
+    // Увёл фокус в другое окно (или свернул) — плашка НЕ пропадает и не дёргает ленту.
     act(() => {
       setShellFocused(false);
     });
+    expect(result.current.dividerId).toBe('m-2');
+
+    // Пришли новые сообщения при открытом чате — стоящая на экране плашка всё равно не прыгает.
+    rerender({
+      items: [msg(2), msg(3), msg(4)],
+      unreadCount: 1,
+      serverReadSeq: 3,
+      localReadSeq: 3,
+    });
+    expect(result.current.dividerId).toBe('m-2');
+  });
+
+  it('если плашки не было, в свёрнутом/неактивном окне она появляется над первым новым непрочитанным (#1569)', () => {
+    const { result, rerender } = renderDivider({
+      items: [msg(2), msg(3)],
+      unreadCount: 0,
+      serverReadSeq: 3,
+      localReadSeq: 3,
+    });
     expect(result.current.dividerId).toBeNull();
+
+    act(() => {
+      setShellFocused(false);
+    });
 
     // В свёрнутом окне пришли новые сообщения m-4 и m-5 — плашка встаёт над m-4
     // и удерживается на нём при дальнейшем росте пачки.

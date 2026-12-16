@@ -24,7 +24,12 @@ import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ThreadStrip, ThreadStripEnter } from './post-thread-strip.js';
 import { PollCard } from './poll-card.js';
 import { ReactionPicker } from './reaction-picker.js';
-import { StickerGlyph, stickerAttachmentOf, stickerFeedClass } from './sticker-message.js';
+import {
+  StickerGlyph,
+  stickerAttachmentOf,
+  stickerFeedClass,
+  stickerFeedStyle,
+} from './sticker-message.js';
 import { StickerWindowTrigger } from './sticker-pack-window.js';
 import { MessageTombstone } from './tombstone.js';
 
@@ -241,6 +246,7 @@ export function PostCard({
                   mime={sticker.mime}
                   alt={sticker.sticker?.packTitle}
                   className={stickerFeedClass}
+                  style={stickerFeedStyle(sticker.width, sticker.height)}
                 />
               </StickerWindowTrigger>
             </span>
