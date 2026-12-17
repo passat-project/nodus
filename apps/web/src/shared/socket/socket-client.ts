@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { rolesKeys } from '../api/roles.js';
 import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
@@ -163,19 +164,20 @@ export function connectChatSocket(queryClient: QueryClient): void {
       }, delay);
     }
   });
-  let pendingReauth = false;
+  let pendingReauthReason: string | null = null;
   // SEC-06 / SEC-18: сервер уведомил о смене прав или ротации пароля перед разрывом —
   // пробуем прозрачный refresh и переподключение (отозванные сессии уйдут на экран входа).
-  client.on('auth:reauth', () => {
-    pendingReauth = true;
+  client.on('auth:reauth', (payload?: { reason?: unknown }) => {
+    pendingReauthReason = typeof payload?.reason === 'string' ? payload.reason : 'unknown';
   });
   client.on('disconnect', (reason) => {
     clearReconnectSync();
     status.setConnected(false);
     presenceReporter?.onDisconnect();
     wsDebugLog('disconnect:', reason);
-    if (reason === 'io server disconnect' && pendingReauth) {
-      pendingReauth = false;
+    if (reason === 'io server disconnect' && pendingReauthReason !== null) {
+      const reauthReason = pendingReauthReason;
+      pendingReauthReason = null;
       clearReauthTimer();
       // Джиттер при массовом auth:reauth (#1431): смена прав роли не бьёт залпом в /auth/refresh.
       const reauthDelay = Math.floor(Math.random() * REAUTH_JITTER_MAX_MS);
@@ -190,6 +192,16 @@ export function connectChatSocket(queryClient: QueryClient): void {
             if (refreshed) {
               authRetryAttempt = 0;
               client.connect();
+              // После смены прав роли перечитываем `/auth/me` и точечно инвалидируем
+              // роли и карточки профилей (`['directory', 'user']`), без шторма общего справочника (#1639).
+              if (reauthReason === 'role_access_changed') {
+                const refreshMe = useAuthStore.getState().refreshMe;
+                void (refreshMe ? refreshMe() : Promise.resolve()).then(() => {
+                  if (socket !== client) return;
+                  void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
+                  void queryClient.invalidateQueries({ queryKey: ['directory', 'user'] });
+                });
+              }
             } else if (useAuthStore.getState().status === 'authenticated') {
               scheduleRetry();
             }

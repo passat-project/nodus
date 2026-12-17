@@ -12,8 +12,14 @@ import type { TransactionClient } from '../database/transaction-runner.js';
  * не даёт. Потребители: auth (`identity.loader.ts`), далее #432 и #382.
  */
 export interface RoleMembershipReader {
-  /** Прямые роли ∪ роли подразделения и его предков. */
-  effectiveRoleIds(userId: string, tx?: TransactionClient): Promise<string[]>;
+  /** Прямые роли ∪ роли подразделения и его предков.
+   *  `opts.includeInactive = true` включает неактивных/приглашённых для bind-проверки
+   *  при приглашении или переводе до активации (#1639). */
+  effectiveRoleIds(
+    userId: string,
+    tx?: TransactionClient,
+    opts?: { includeInactive?: boolean },
+  ): Promise<string[]>;
 
   /** Те же роли с кодом справочника (`admin`, `employee`, …) — доступ к типу
    *  процесса сравнивается по id, а «администратор» узнаётся по коду (#432). */

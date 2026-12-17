@@ -77,7 +77,12 @@ describe('UsersService: активация сотрудника', () => {
       { fileContentUrl: vi.fn() } as never,
       guard,
       references,
-      { findParentChain: vi.fn(), findNamesByIds: vi.fn(), clearHeadAndDeputy: vi.fn() } as never,
+      {
+        findParentChain: vi.fn(),
+        findNamesByIds: vi.fn(),
+        clearHeadAndDeputy: vi.fn(),
+        lockTree: vi.fn(),
+      } as never,
       { recomputeUsers: vi.fn(), recomputeDepartments: vi.fn() } as never,
       { process: vi.fn() } as never,
       { subordinateIds: vi.fn(), managerChainOf: vi.fn() } as never,
@@ -86,6 +91,7 @@ describe('UsersService: активация сотрудника', () => {
   });
 
   it('деактивирован → статус active и событие directory.user.activated', async () => {
+    users.findCardById.mockResolvedValueOnce(cardRow({ status: 'deactivated' }));
     users.findCardById.mockResolvedValueOnce(cardRow({ status: 'deactivated' }));
     users.findCardById.mockResolvedValueOnce(cardRow({ status: 'active' }));
 

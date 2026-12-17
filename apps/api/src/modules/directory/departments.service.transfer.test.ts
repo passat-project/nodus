@@ -60,13 +60,14 @@ describe('DepartmentsService: назначение главы/зама пере�
   };
   const users = {
     findActiveIdsByDepartmentIds: vi.fn(),
+    findInvitedIdsByDepartmentIds: vi.fn(),
     findRef: vi.fn(),
     findDepartmentId: vi.fn(),
     update: vi.fn(),
   };
   const positions = { findRef: vi.fn() };
   const roles = { permissionsByIds: vi.fn(), lockForUpdate: vi.fn(), lockByCodeForUpdate: vi.fn() };
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
   const audience = { roleIdsOfDepartments: vi.fn(), departmentUserIds: vi.fn() };
   const managers = { recomputeUsers: vi.fn(), recomputeDepartments: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
@@ -77,6 +78,8 @@ describe('DepartmentsService: назначение главы/зама пере�
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockResolvedValue([]);
+    users.findInvitedIdsByDepartmentIds.mockResolvedValue([]);
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
@@ -230,6 +233,7 @@ describe('DepartmentsService: назначение главы/зама пере�
       .mockResolvedValueOnce(['role-read'])
       .mockResolvedValueOnce(['role-read']);
     roles.permissionsByIds.mockResolvedValue(new Map([['role-read', [Permission.DIRECTORY_READ]]]));
+    membership.effectivePermissions.mockResolvedValue([Permission.DIRECTORY_READ]);
 
     await service.update('dep', { headId: 'u-1' }, actor([Permission.DIRECTORY_READ]));
 

@@ -116,6 +116,15 @@ export function EmployeeActionsMenu({
   const canReset = useAuthStore(
     (state) => state.user?.permissions.includes(Permission.USER_MANAGE) ?? false,
   );
+  // Назначать и снимать «Администратора» из профиля может только действующий
+  // администратор (`core.admin` + `role.manage`) и не самому себе (`!isSelf`, #1639).
+  const canManageAdmin = useAuthStore((state) => {
+    const perms = state.user?.permissions;
+    return Boolean(
+      perms?.includes(Permission.CORE_ADMIN) && perms?.includes(Permission.ROLE_MANAGE),
+    );
+  });
+  const showAdminToggle = Boolean(adminRole) && !isSelf && canManageAdmin;
   const [link, setLink] = useState<IssuePasswordResetResponse | InvitationCreated | null>(null);
   const grant = useUpdateUser(card.id, { successMessage: ui.employees.grantAdminDone });
   const revoke = useUpdateUser(card.id, { successMessage: ui.employees.revokeAdminDone });
@@ -167,7 +176,7 @@ export function EmployeeActionsMenu({
           onOpenChange={setSheetOpen}
           card={card}
           isSelf={isSelf}
-          hasAdminRole={Boolean(adminRole)}
+          hasAdminRole={showAdminToggle}
           isAdmin={isAdmin}
           canReset={canReset}
           reissuePending={reissue.isPending}
@@ -235,7 +244,7 @@ export function EmployeeActionsMenu({
                   <UserMinus />
                   {ui.employees.deactivateEmployee}
                 </DropdownMenuItem>
-                {adminRole ? (
+                {showAdminToggle ? (
                   <>
                     <DropdownMenuSeparator />
                     {isAdmin ? (

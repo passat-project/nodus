@@ -239,7 +239,7 @@ export class DepartmentsService {
         dto.headId !== undefined ? dto.headId : locked.headId,
         nextDeputies ?? deputyIdsOf(locked),
       );
-      const beforeByIds = await this.escalationSnapshot(id, locked, dto, tx);
+      const snapshot = await this.escalationSnapshot(id, locked, dto, tx);
       const oldParentId = locked.parentId;
       const fields: Omit<UpdateDepartmentDto, 'deputyIds'> & { layoutColumn?: null } = { ...dto };
       delete (fields as { deputyIds?: unknown }).deputyIds;
@@ -272,12 +272,13 @@ export class DepartmentsService {
       if (dto.headId !== undefined || dto.deputyIds !== undefined || dto.parentId !== undefined) {
         await this.managers.recomputeDepartments([id], tx);
       }
-      if (beforeByIds !== null) {
+      if (snapshot !== null) {
         await this.guard.assertNoEscalationForUsers(
           actor,
-          [...beforeByIds.keys()],
-          beforeByIds,
+          [...snapshot.beforeByIds.keys()],
+          snapshot.beforeByIds,
           tx,
+          { includeInactive: true },
         );
       }
       await this.eventBus.emit(
@@ -286,8 +287,8 @@ export class DepartmentsService {
         { departmentId: id, changedFields: Object.keys(dto) },
         { actorId: actor.id, aggregateType: 'department', aggregateId: id },
       );
-      if (beforeByIds !== null) {
-        // Перенос меняет действующие роли сотрудников поддерева: привязки к
+      if (snapshot !== null && snapshot.activeIds.length > 0) {
+        // Перенос меняет действующие роли активных сотрудников поддерева: привязки к
         // старым management-предкам перестают действовать, к новым — начинают.
         // Аудитория уже посчитана снимком «до»; отзыв — в той же транзакции
         // (#866): выданные токены не должны жить до истечения TTL.
@@ -297,7 +298,7 @@ export class DepartmentsService {
             !(oldChain.includes(departmentId) && newParentChain.includes(departmentId)),
         );
         const roleIds = await this.audience.roleIdsOfDepartments(movedParents, tx);
-        await this.emitAccessChanged(tx, roleIds, [...beforeByIds.keys()], actor.id);
+        await this.emitAccessChanged(tx, roleIds, snapshot.activeIds, actor.id);
       }
       return toNode(updated, []);
     });
@@ -355,19 +356,24 @@ export class DepartmentsService {
     }
   }
 
-  /** Снимок «до» для bind-проверки (#490): сотрудники поддерева, если перенос
-   *  меняет позицию узла; null — роли никого не затронут (проверка не нужна). */
+  /** Снимок «до» для bind-проверки (#490, #1639): активные и приглашённые
+   *  сотрудники поддерева (для отзыва токенов — только `activeIds`). */
   private async escalationSnapshot(
     id: string,
     current: DepartmentRow,
     dto: UpdateDepartmentDto,
     tx: TransactionClient,
-  ): Promise<Map<string, string[]> | null> {
+  ): Promise<{ activeIds: string[]; beforeByIds: Map<string, string[]> } | null> {
     if (dto.parentId === undefined || dto.parentId === current.parentId) return null;
     const subtree = await this.departments.findSubtreeIds(id, tx);
-    const userIds = await this.users.findActiveIdsByDepartmentIds(subtree, tx);
-    if (userIds.length === 0) return null;
-    return this.guard.snapshotEffectiveRoles(userIds, tx);
+    const activeIds = await this.users.findActiveIdsByDepartmentIds(subtree, tx);
+    const invitedIds = await this.users.findInvitedIdsByDepartmentIds(subtree, tx);
+    const bindIds = [...activeIds, ...invitedIds];
+    if (bindIds.length === 0) return null;
+    const beforeByIds = await this.guard.snapshotEffectiveRoles(bindIds, tx, {
+      includeInactive: true,
+    });
+    return { activeIds, beforeByIds };
   }
 
   private leaderDeps(): LeadersDeps {

@@ -8,9 +8,11 @@ import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { syncOwnRead } from '../socket/read-sync.js';
+import { subscribeLocalTyping } from '../socket/typing-emitter.js';
 import { wsDebugLog } from '../socket/ws-debug.js';
 import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
+import { subscribeFeedAppendEnd } from './feed-enter-motion.js';
 import { applyReadReceipt } from './read-receipt-cache.js';
 import {
   createReadReceiptScheduler,
@@ -213,17 +215,16 @@ export function useFeedViewportRead(
     const elSeq = new Map<Element, number>();
     const visibleEls = new Set<Element>();
 
-    /** Решение по живой геометрии: низ каждой пересекающейся строки с ненулевыми
-     *  размерами против сгиба видимого контейнера (#1516). */
-    const recompute = (): void => {
+    /** Решение по живой геометрии: низ каждой пересекающейся строки против сгиба (#1516, #1638).
+     *  `scanAll` обходит все смонтированные строки (fallback, конец FLIP-анимации, ввод в композер). */
+    const recompute = (scanAll = false, immediate = false): void => {
       if (!isUserActive()) return;
       const containerRect = container.getBoundingClientRect();
-      // Скрытый контейнер (`display: none`, `width: 0`, `content-visibility: hidden`)
-      // даёт нулевой rect — 0 <= 0 + 4 не должно засчитывать строки просмотренными (#1516).
       if (containerRect.width <= 0 || containerRect.height <= 0) return;
       const foldBottom = containerRect.bottom;
       const candidates: { seq: number; bottom: number; width: number; height: number }[] = [];
-      for (const el of visibleEls) {
+      const targets = scanAll || visibleEls.size === 0 ? elSeq.keys() : visibleEls;
+      for (const el of targets) {
         const seq = elSeq.get(el);
         if (seq === undefined) continue;
         const rect = el.getBoundingClientRect();
@@ -231,9 +232,7 @@ export function useFeedViewportRead(
       }
       const max = maxSeenSeq(candidates, foldBottom);
       wsDebugLog('viewport-read observe:', conversationId, 'maxSeq:', max);
-      scheduler.observe(max);
-      // Локальный знак для границы непрочитанных (#845): тот же «видел до»,
-      // что уходит квитанцией, — только по вниманию (в фоне не копим).
+      scheduler.observe(max, immediate ? { immediate: true } : undefined);
       if (max !== null && isUserActive()) onSeenRef.current?.(max);
     };
 
@@ -267,17 +266,21 @@ export function useFeedViewportRead(
         observer.observe(el);
       }
     }
-    // Первичная квитанция при открытии беседы (#254 зомби-бейдж): IO на
-    // старте ленты может не дать entries (монтаж при неактивном рендере
-    // оболочки) — считаем геометрию видимости напрямую, не дожидаясь.
-    const initial = setTimeout(recompute, 350);
-    // Возврат активности (клик/колесо/клавиша после простоя) — дочитываем
-    // видимое сразу, не дожидаясь следующего IO.
+    // Первичная квитанция (#254 зомби-бейдж, #1638): если IO на старте не дал
+    // entries или FLIP-анимация входящего сдвинула строку, обходим все строки elSeq.
+    const initial = setTimeout(() => recompute(true), 350);
+    const unsubAppend = subscribeFeedAppendEnd(container, () => recompute(true));
+    // Набор ответа в композере беседы/треда — осознанное действие: сразу шлём квитанцию (#1638).
+    const unsubTyping = subscribeLocalTyping((cid, rootId) => {
+      if (cid === conversationId && rootId === threadRootId) recompute(true, true);
+    });
     const unsubAttention = subscribeAttention(() => {
-      if (isUserActive()) recompute();
+      if (isUserActive()) recompute(true);
     });
     return () => {
       clearTimeout(initial);
+      unsubAppend();
+      unsubTyping();
       unsubAttention();
       container.removeEventListener('scroll', onScroll);
       if (scrollFrame !== 0) cancelAnimationFrame(scrollFrame);

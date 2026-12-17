@@ -28,6 +28,11 @@ export class ReferenceGuard {
     private readonly positions: PositionsRepository,
   ) {}
 
+  /** Advisory-лок дерева оргструктуры (#1639): сериализует создание/приглашение с переносом узлов. */
+  async lockDepartmentTree(tx: TransactionClient): Promise<void> {
+    await this.departments.lockTree(tx);
+  }
+
   /** Активный сотрудник (руководитель/зам подразделения, managerId). */
   async ensureActiveUser(
     id: string | null | undefined,

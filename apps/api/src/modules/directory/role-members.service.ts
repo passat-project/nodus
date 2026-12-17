@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  Permission,
   type AuthUser,
   type Role,
   type RoleMembers,
@@ -11,6 +12,10 @@ import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../core/ports/role-membership.port.js';
 import { avatarUrlOf } from './avatar-url.js';
 import { toRoleDto } from './role-dto.js';
 import { RoleAudienceRepository } from './role-audience.repository.js';
@@ -36,6 +41,7 @@ export class RoleMembersService {
     private readonly eventBus: EventBus,
     private readonly signedUrls: SignedUrlService,
     private readonly audience: RoleAudienceRepository,
+    @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
   ) {}
 
   async listMembers(roleId: string): Promise<RoleMembers> {
@@ -54,7 +60,7 @@ export class RoleMembersService {
   }
 
   setUserMember(roleId: string, userId: string, add: boolean, actor: AuthUser): Promise<Role> {
-    return this.change(roleId, 'user', userId, add, actor);
+    return this.change(roleId.toLowerCase(), 'user', userId.toLowerCase(), add, actor);
   }
 
   setDepartmentMember(
@@ -63,7 +69,7 @@ export class RoleMembersService {
     add: boolean,
     actor: AuthUser,
   ): Promise<Role> {
-    return this.change(roleId, 'department', departmentId, add, actor);
+    return this.change(roleId.toLowerCase(), 'department', departmentId.toLowerCase(), add, actor);
   }
 
   /** Порядок проверок — §00.9-B плана #379 (тесты опираются на него). */
@@ -79,6 +85,15 @@ export class RoleMembersService {
         throw DomainException.notFound('Role not found');
       }
       const current = (await this.roles.findById(roleId, tx))!;
+      // Живые права актора из БД в транзакции (#1639): защита от устаревшего JWT при сбое Redis/outbox.
+      const actorPermissions = await this.membership.effectivePermissions(actor.id, tx);
+      if (!actorPermissions.includes(Permission.ROLE_MANAGE)) {
+        throw DomainException.forbidden('Role management permission required');
+      }
+      // Менять состав «Администратора» (добавлять и снимать) может только действующий администратор.
+      if (isLockedRole(current.row) && !actorPermissions.includes(Permission.CORE_ADMIN)) {
+        throw DomainException.forbidden('Only an active administrator can manage admin members');
+      }
 
       // «Администратор»: в составе только конкретные сотрудники (П3).
       if (add && kind === 'department' && isLockedRole(current.row)) {
@@ -99,8 +114,8 @@ export class RoleMembersService {
             ...(kind === 'user' ? { userId: targetId } : { departmentId: targetId }),
           });
         }
-        // bind: назначить роль можно, только если у актора есть все её права.
-        const missing = notHeld(actor.permissions, catalogPermissions(this.permissions(current)));
+        // bind: назначить роль можно, только если у актора есть все её права в БД.
+        const missing = notHeld(actorPermissions, catalogPermissions(this.permissions(current)));
         if (missing.length > 0) {
           throw new DomainException(
             ErrorCode.ROLE_PERMISSION_NOT_HELD,

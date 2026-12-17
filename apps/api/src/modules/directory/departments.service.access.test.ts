@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
@@ -46,10 +46,14 @@ describe('DepartmentsService: отзыв доступа при изменени�
     findSubtreeIds: vi.fn(),
     findRef: vi.fn(),
   };
-  const users = { findActiveIdsByDepartmentIds: vi.fn(), findRef: vi.fn() };
+  const users = {
+    findActiveIdsByDepartmentIds: vi.fn(),
+    findInvitedIdsByDepartmentIds: vi.fn(),
+    findRef: vi.fn(),
+  };
   const positions = { findRef: vi.fn() };
   const roles = { permissionsByIds: vi.fn(), lockForUpdate: vi.fn(), lockByCodeForUpdate: vi.fn() };
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
   const audience = { roleIdsOfDepartments: vi.fn(), departmentUserIds: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
@@ -59,6 +63,8 @@ describe('DepartmentsService: отзыв доступа при изменени�
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockResolvedValue([]);
+    users.findInvitedIdsByDepartmentIds.mockResolvedValue([]);
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
@@ -105,5 +111,31 @@ describe('DepartmentsService: отзыв доступа при изменени�
       { roleId: 'role-old', reason: 'membership', userIds: ['u-1'] },
       expect.objectContaining({ actorId: 'admin-1', aggregateType: 'role' }),
     );
+  });
+
+  it('bind (#1639): перенос подразделения с invited-сотрудником под родителя с чужой ролью → 403', async () => {
+    departments.findById.mockImplementation(async (foundId: string) =>
+      foundId === 'dep-tmp' ? row('dep-tmp', 'old-parent') : row('dep-priv', null),
+    );
+    departments.findParentChain.mockResolvedValue(['dep-priv']);
+    departments.findRef.mockResolvedValue({ id: 'dep-priv', kind: 'management', isActive: true });
+    departments.findSubtreeIds.mockResolvedValue(['dep-tmp']);
+    // В поддереве нет активных, только приглашённый (status = 'invited').
+    users.findActiveIdsByDepartmentIds.mockResolvedValue([]);
+    users.findInvitedIdsByDepartmentIds.mockResolvedValue(['u-invited']);
+    membership.effectivePermissions.mockResolvedValue([Permission.DIRECTORY_MANAGE]);
+    membership.effectiveRoleIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['role-secret']);
+    roles.permissionsByIds.mockResolvedValue(
+      new Map([['role-secret', [Permission.PROJECT_VIEW_SECRET]]]),
+    );
+    departments.update.mockResolvedValue(row('dep-tmp', 'dep-priv'));
+
+    await expect(
+      service.update('dep-tmp', { parentId: 'dep-priv' }, actor()),
+    ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_NOT_HELD });
+    expect(membership.effectiveRoleIds).toHaveBeenCalledWith('u-invited', 'tx-handle', {
+      includeInactive: true,
+    });
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });

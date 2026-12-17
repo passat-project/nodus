@@ -36,7 +36,13 @@ describe('UsersService: создание и правка сотрудника', 
     countActiveDirectMembers: vi.fn(),
   };
   /** Эффективные роли (порт): по умолчанию — без добавившихся. */
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
+  let liveActorPerms: string[] = [];
+  /** Создаёт фикстуру актора и синхронизирует его живые права в моке `membership`. */
+  const actorWith = (permissions: string[] = []) => {
+    liveActorPerms = [...permissions];
+    return actor(permissions);
+  };
   const passwords = { hash: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
@@ -51,7 +57,9 @@ describe('UsersService: создание и правка сотрудника', 
 
   beforeEach(() => {
     vi.resetAllMocks();
+    liveActorPerms = [];
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockImplementation(async () => liveActorPerms);
     roles.lockByCodeForUpdate.mockResolvedValue(null);
     users.findDepartmentId.mockResolvedValue(null);
     fields.prepareUpdate.mockResolvedValue({ next: {}, changes: [] });
@@ -86,7 +94,10 @@ describe('UsersService: создание и правка сотрудника', 
       membership.effectiveRoleIds.mockResolvedValue(['role-1']);
       roles.permissionsByIds.mockResolvedValue(new Map([['role-1', [Permission.TASK_CREATE]]]));
 
-      const card = await service.createUser(CREATE_DTO, actor([Permission.TASK_CREATE]));
+      const card = await service.createUser(
+        CREATE_DTO,
+        actorWith([Permission.ROLE_MANAGE, Permission.TASK_CREATE]),
+      );
 
       expect(passwords.hash).toHaveBeenCalledWith('Start!23456789');
       expect(users.create).toHaveBeenCalledWith(
@@ -125,7 +136,9 @@ describe('UsersService: создание и правка сотрудника', 
         },
       ]);
 
-      await expect(service.createUser(CREATE_DTO, actor())).rejects.toMatchObject({
+      await expect(
+        service.createUser(CREATE_DTO, actorWith([Permission.ROLE_MANAGE])),
+      ).rejects.toMatchObject({
         code: ErrorCode.CUSTOM_FIELD_REQUIRED,
         httpStatus: 422,
         details: {
@@ -146,16 +159,17 @@ describe('UsersService: создание и правка сотрудника', 
         changes: [],
       });
 
+      const actorArg = actorWith([Permission.ROLE_MANAGE]);
       await service.createUser(
         { ...CREATE_DTO, customFields: { 'field-required-1': 'Ведущий юрист' } },
-        actor(),
+        actorArg,
       );
 
       expect(fields.prepareUpdate).toHaveBeenCalledWith(
         {
           current: {},
           patch: { 'field-required-1': 'Ведущий юрист' },
-          actor: actor(),
+          actor: actorArg,
           target: { kind: 'employee' },
         },
         'tx-handle',
@@ -171,7 +185,9 @@ describe('UsersService: создание и правка сотрудника', 
     it('занятый email → DIRECTORY_EMAIL_TAKEN, создания нет', async () => {
       users.emailExists.mockResolvedValue(true);
 
-      await expect(service.createUser(CREATE_DTO, actor())).rejects.toMatchObject({
+      await expect(
+        service.createUser(CREATE_DTO, actorWith([Permission.ROLE_MANAGE])),
+      ).rejects.toMatchObject({
         code: ErrorCode.DIRECTORY_EMAIL_TAKEN,
       });
       expect(users.create).not.toHaveBeenCalled();
@@ -182,7 +198,9 @@ describe('UsersService: создание и правка сотрудника', 
       users.emailExists.mockResolvedValue(false);
       roles.countByIds.mockResolvedValue(0);
 
-      await expect(service.createUser(CREATE_DTO, actor())).rejects.toMatchObject({
+      await expect(
+        service.createUser(CREATE_DTO, actorWith([Permission.ROLE_MANAGE])),
+      ).rejects.toMatchObject({
         code: ErrorCode.VALIDATION_FAILED,
       });
     });
@@ -196,7 +214,7 @@ describe('UsersService: создание и правка сотрудника', 
       roles.permissionsByIds.mockResolvedValue(new Map([['role-1', [Permission.WORKFLOW_MANAGE]]]));
 
       await expect(
-        service.createUser(CREATE_DTO, actor([Permission.TASK_CREATE])),
+        service.createUser(CREATE_DTO, actorWith([Permission.ROLE_MANAGE, Permission.TASK_CREATE])),
       ).rejects.toMatchObject({
         code: ErrorCode.ROLE_PERMISSION_NOT_HELD,
         details: { permissions: [Permission.WORKFLOW_MANAGE] },
@@ -259,7 +277,11 @@ describe('UsersService: создание и правка сотрудника', 
       membership.effectiveRoleIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['role-1']);
       roles.permissionsByIds.mockResolvedValue(new Map([['role-1', [Permission.TASK_CREATE]]]));
 
-      await service.updateUser('user-1', { roleIds: ['role-1'] }, actor([Permission.TASK_CREATE]));
+      await service.updateUser(
+        'user-1',
+        { roleIds: ['role-1'] },
+        actorWith([Permission.ROLE_MANAGE, Permission.TASK_CREATE]),
+      );
 
       expect(users.setRoles).toHaveBeenCalledWith('user-1', ['role-1'], 'tx-handle');
       // bind реально посчитал права добавленной роли, а не вышел по пустому diff.
@@ -275,7 +297,11 @@ describe('UsersService: создание и правка сотрудника', 
       );
 
       await expect(
-        service.updateUser('user-1', { roleIds: ['role-1'] }, actor([Permission.TASK_CREATE])),
+        service.updateUser(
+          'user-1',
+          { roleIds: ['role-1'] },
+          actorWith([Permission.ROLE_MANAGE, Permission.TASK_CREATE]),
+        ),
       ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_NOT_HELD });
       expect(eventBus.emit).not.toHaveBeenCalled();
     });
@@ -287,7 +313,7 @@ describe('UsersService: создание и правка сотрудника', 
       roles.countByIds.mockResolvedValue(0);
       membership.effectiveRoleIds.mockResolvedValueOnce(['role-1']).mockResolvedValueOnce([]);
 
-      await service.updateUser('user-1', { roleIds: [] }, actor());
+      await service.updateUser('user-1', { roleIds: [] }, actorWith([Permission.ROLE_MANAGE]));
 
       expect(users.setRoles).toHaveBeenCalledWith('user-1', [], 'tx-handle');
       expect(roles.permissionsByIds).not.toHaveBeenCalled();
@@ -325,7 +351,11 @@ describe('UsersService: создание и правка сотрудника', 
         .mockResolvedValueOnce(['role-new']);
       roles.permissionsByIds.mockResolvedValue(new Map([['role-new', [Permission.CRM_MANAGE]]]));
 
-      await service.updateUser('user-1', { departmentId: 'dep-1' }, actor([Permission.CRM_MANAGE]));
+      await service.updateUser(
+        'user-1',
+        { departmentId: 'dep-1' },
+        actorWith([Permission.CRM_MANAGE]),
+      );
 
       expect(eventBus.emit).toHaveBeenCalledWith(
         'tx-handle',
@@ -350,7 +380,11 @@ describe('UsersService: создание и правка сотрудника', 
       roles.countActiveDirectMembers.mockResolvedValue(0);
 
       await expect(
-        service.updateUser('user-1', { roleIds: [] }, actor([Permission.CORE_ADMIN])),
+        service.updateUser(
+          'user-1',
+          { roleIds: [] },
+          actorWith([Permission.CORE_ADMIN, Permission.ROLE_MANAGE]),
+        ),
       ).rejects.toMatchObject({ code: ErrorCode.ROLE_LAST_ADMIN });
       expect(roles.lockByCodeForUpdate).toHaveBeenCalledWith('admin', 'tx-handle');
       expect(eventBus.emit).not.toHaveBeenCalled();
@@ -364,7 +398,11 @@ describe('UsersService: создание и правка сотрудника', 
       roles.lockByCodeForUpdate.mockResolvedValue('role-admin');
       roles.countActiveDirectMembers.mockResolvedValue(2);
 
-      await service.updateUser('user-1', { roleIds: [] }, actor([Permission.CORE_ADMIN]));
+      await service.updateUser(
+        'user-1',
+        { roleIds: [] },
+        actorWith([Permission.CORE_ADMIN, Permission.ROLE_MANAGE]),
+      );
 
       expect(eventBus.emit).toHaveBeenCalled();
     });

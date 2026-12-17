@@ -19,12 +19,16 @@ function record(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const actor = (permissions: string[] = []) => ({
-  id: 'admin-1',
-  email: 'a@b.by',
-  displayName: 'Админ',
-  permissions,
-});
+let currentLivePerms: string[] = [];
+const actor = (permissions: string[] = []) => {
+  currentLivePerms = [...new Set([Permission.ROLE_MANAGE, ...permissions])];
+  return {
+    id: 'admin-1',
+    email: 'a@b.by',
+    displayName: 'Админ',
+    permissions,
+  };
+};
 
 describe('RoleMembersService (#379)', () => {
   const roles = {
@@ -43,22 +47,26 @@ describe('RoleMembersService (#379)', () => {
   const eventBus = { emit: vi.fn() };
   const signedUrls = { fileContentUrl: (id: string) => `/api/v1/files/${id}/content` };
   const audience = { departmentUserIds: vi.fn() };
+  const membership = { effectivePermissions: vi.fn() };
 
   let service: RoleMembersService;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    currentLivePerms = [Permission.ROLE_MANAGE];
     roles.lockForUpdate.mockResolvedValue(true);
     roles.findById.mockResolvedValue(record());
     roles.findActiveUser.mockResolvedValue(true);
     roles.findAssignableDepartment.mockResolvedValue(true);
     audience.departmentUserIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockImplementation(async () => currentLivePerms);
     service = new RoleMembersService(
       roles as never,
       tx as never,
       eventBus as never,
       signedUrls as never,
       audience as never,
+      membership as never,
     );
   });
 
@@ -207,5 +215,29 @@ describe('RoleMembersService (#379)', () => {
       avatarUrl: '/api/v1/files/file-1/content',
     });
     expect(members.departments).toEqual([{ id: 'd1', name: 'BIM-отдел' }]);
+  });
+
+  it('устаревший JWT без живых прав в БД → 403 FORBIDDEN (#1639)', async () => {
+    const staleAdmin = {
+      id: 'former-admin',
+      email: 'f@b.by',
+      displayName: 'Бывший админ',
+      permissions: Object.values(Permission),
+    };
+    membership.effectivePermissions.mockResolvedValueOnce([]);
+
+    await expect(service.setUserMember('role-1', 'user-1', true, staleAdmin)).rejects.toMatchObject(
+      { code: ErrorCode.FORBIDDEN },
+    );
+    expect(roles.addUser).not.toHaveBeenCalled();
+  });
+
+  it('снять участника роли «Администратор» без живого core.admin нельзя → 403 FORBIDDEN (#1639)', async () => {
+    roles.findById.mockResolvedValue(record({ code: 'admin' }));
+
+    await expect(
+      service.setUserMember('role-1', 'user-1', false, actor([Permission.ROLE_MANAGE])),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(roles.removeUser).not.toHaveBeenCalled();
   });
 });

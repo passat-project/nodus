@@ -1,7 +1,7 @@
 import { Check, Copy, Lock, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { Permission, Role } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { Role } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -115,7 +115,10 @@ export function RoleColumnHeader({
                   create.mutate({
                     name: ui.access.copyName(role.name),
                     description: role.description,
-                    permissions: role.permissions,
+                    // Системное право `core.admin` принадлежит только роли «Администратор» (#1639).
+                    permissions: role.permissions.filter(
+                      (permission) => permission !== Permission.CORE_ADMIN,
+                    ),
                   })
                 }
               />

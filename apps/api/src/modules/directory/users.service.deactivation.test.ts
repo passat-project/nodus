@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
@@ -55,7 +55,7 @@ describe('UsersService: деактивация сотрудника', () => {
     lockByCodeForUpdate: vi.fn(),
     countActiveDirectMembers: vi.fn(),
   };
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
   const departmentsRepo = { clearHeadAndDeputy: vi.fn(), lockTree: vi.fn() };
   const managers = { recomputeUsers: vi.fn(), recomputeDepartments: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
@@ -66,6 +66,7 @@ describe('UsersService: деактивация сотрудника', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockResolvedValue([Permission.CORE_ADMIN]);
     roles.lockByCodeForUpdate.mockResolvedValue(null);
     departmentsRepo.clearHeadAndDeputy.mockResolvedValue([]);
     managers.recomputeDepartments.mockResolvedValue([]);

@@ -80,7 +80,7 @@ beforeEach(() => {
       id: ME,
       email: 'me@nodus.by',
       displayName: 'Я',
-      permissions: [Permission.USER_MANAGE],
+      permissions: [Permission.USER_MANAGE, Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
     },
   });
 });
@@ -161,6 +161,27 @@ describe('EmployeeActionsMenu (#923)', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: ui.employees.revokeAdmin }));
     fireEvent.click(screen.getByRole('button', { name: ui.employees.revokeAdmin }));
     expect(hooks.update.mutate).toHaveBeenCalledWith({ body: { roleIds: [EMPLOYEE_ROLE.id] } });
+  });
+
+  it('себе выдать или снять администратора нельзя — пункт скрыт на своей карточке (#1639)', () => {
+    render(<EmployeeActionsMenu card={card({ id: ME, roles: [EMPLOYEE_ROLE] })} />);
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: ui.employees.grantAdmin })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: ui.employees.revokeAdmin })).toBeNull();
+  });
+
+  it('без права администратора (core.admin + role.manage) пункт управления админкой скрыт (#1639)', () => {
+    useAuthStore.setState({
+      user: {
+        id: ME,
+        email: 'me@nodus.by',
+        displayName: 'Я',
+        permissions: [Permission.DIRECTORY_MANAGE, Permission.ROLE_MANAGE],
+      },
+    });
+    render(<EmployeeActionsMenu card={card({ roles: [EMPLOYEE_ROLE] })} />);
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: ui.employees.grantAdmin })).toBeNull();
   });
 
   it('у уволенного нет управления администратором', () => {

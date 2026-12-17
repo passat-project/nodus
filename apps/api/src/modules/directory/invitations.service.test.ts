@@ -89,6 +89,7 @@ describe('InvitationsService (админ, #101)', () => {
   };
   const eventBus = { emit: vi.fn() };
   const references = {
+    lockDepartmentTree: vi.fn(),
     ensureDepartment: vi.fn(),
     ensurePosition: vi.fn(),
     lockPositions: vi.fn(),
@@ -178,12 +179,14 @@ describe('InvitationsService (админ, #101)', () => {
         'departmentId',
         expect.anything(),
       );
+      expect(references.lockDepartmentTree).toHaveBeenCalledWith(expect.anything());
       expect(managers.recomputeUsers).toHaveBeenCalledWith(['user-1'], expect.anything());
       expect(guard.assertEffectiveRolesHeld).toHaveBeenCalledWith(
         ACTOR,
         'user-1',
         [],
         expect.anything(),
+        { includeInactive: true },
       );
       expect(invitations.createToken).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'user-1', kind: 'invite', createdBy: 'admin-1' }),

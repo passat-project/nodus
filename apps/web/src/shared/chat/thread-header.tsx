@@ -36,7 +36,10 @@ export function ThreadHeader({
 }) {
   return (
     <header
-      className={cn('flex shrink-0 items-center gap-2 border-b border-border px-3', barClass)}
+      className={cn(
+        'flex shrink-0 items-center gap-2 border-b border-border bg-card px-3',
+        barClass,
+      )}
     >
       {variant === 'drill' ? (
         <Button variant="ghost" size="icon" aria-label={ui.chat.backToFeed} onClick={onClose}>

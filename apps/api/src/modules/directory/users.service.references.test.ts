@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type AuthUser, type CreateUserDto } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser, type CreateUserDto } from '@nodus/contracts';
 
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
@@ -67,7 +67,7 @@ describe('UsersService: ссылки оргструктуры (#441)', () => {
     findRef: vi.fn(),
     findDepartmentId: vi.fn(),
   };
-  const roles = { countByIds: vi.fn() };
+  const roles = { countByIds: vi.fn(), lockByCodeForUpdate: vi.fn() };
   const departments = { findRef: vi.fn() };
   const departmentsRepo = {
     findParentChain: vi.fn(),
@@ -78,7 +78,7 @@ describe('UsersService: ссылки оргструктуры (#441)', () => {
   };
   const managers = { recomputeUsers: vi.fn(), recomputeDepartments: vi.fn() };
   const positions = { findRef: vi.fn(), lockMany: vi.fn() };
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
   const passwords = { hash: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
@@ -88,6 +88,8 @@ describe('UsersService: ссылки оргструктуры (#441)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockResolvedValue([Permission.ROLE_MANAGE]);
+    roles.lockByCodeForUpdate.mockResolvedValue(null);
     users.findDepartmentId.mockResolvedValue(null);
     const guard = new RoleAssignmentGuard(roles as never, membership as never);
     const references = new ReferenceGuard(users as never, departments as never, positions as never);

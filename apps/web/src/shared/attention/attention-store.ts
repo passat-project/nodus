@@ -31,16 +31,9 @@ export const PRESENCE_ACTIVE_WINDOW_MS = 5 * 60_000;
 const SHELL_WINDOW_CONTROL_SELECTOR = '[data-shell-window-control], [data-shell-drag-zone]';
 
 /** Одиночные модификаторы и служебные клавиши, не считающиеся чтением (#1516). */
-const IGNORED_KEYS = new Set([
-  'Alt',
-  'AltGraph',
-  'CapsLock',
-  'Control',
-  'Meta',
-  'NumLock',
-  'ScrollLock',
-  'Shift',
-]);
+const IGNORED_KEYS = new Set(
+  'Alt AltGraph CapsLock Control Meta NumLock ScrollLock Shift'.split(' '),
+);
 
 export interface AttentionSnapshot {
   /** Вкладка видима (`document.visibilityState`). */
@@ -301,6 +294,25 @@ export function markUserInteraction(): void {
   commit({}, true);
 }
 
+/**
+ * Фиксация реального набора текста в композере чата (#1638): если вкладка
+ * видима и сессия ОС не заблокирована, снимает устаревший 2-секундный простой
+ * ПК (`systemActive === false`) и рассинхрон фокуса WebView2/оболочки — иначе
+ * собеседник уже видит «печатает…», а квитанция «Просмотрено» заблокирована.
+ */
+export function markComposerInteraction(): void {
+  if (state.systemLocked) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  const patch: Partial<AttentionSnapshot> = {
+    visible: true,
+    focused: true,
+    shellVisible: true,
+    shellFocused: true,
+  };
+  if (state.systemActive === false) patch.systemActive = true;
+  commit(patch, true);
+}
+
 /** Проверяет, является ли DOM-событие осмысленным взаимодействием с контентом (#1516). */
 function isMeaningfulInput(event?: Event): boolean {
   if (!event) return true;
@@ -326,7 +338,12 @@ function isMeaningfulInput(event?: Event): boolean {
 
 function noteInput(event?: Event): void {
   if (!isMeaningfulInput(event)) return;
-  commit({}, true);
+  // Реальный осмысленный ввод внутри открытого незаблокированного окна сразу
+  // снимает устаревший флаг простоя ПК (`systemActive === false`, 2-сек поллер
+  // Tauri), не дожидаясь следующего тика поллера (#1638).
+  const patch: Partial<AttentionSnapshot> =
+    !state.systemLocked && state.systemActive === false ? { systemActive: true } : {};
+  commit(patch, true);
 }
 
 function onVisibilityChange(): void {

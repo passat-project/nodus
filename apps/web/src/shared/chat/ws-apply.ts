@@ -23,7 +23,7 @@ import {
   patchConversationReadAt,
   readerRefFromCache,
 } from './ws-apply-conversations.js';
-import { patchMessagesReadBy } from './ws-apply-read-by.js';
+import { applyBufferedReadsToMessage, patchMessagesReadBy } from './ws-apply-read-by.js';
 
 /**
  * Локальное применение chat.message_sent в кэш (раунд 3 «буря рефечей» +
@@ -51,10 +51,12 @@ export function applySentMessage(
 ): boolean {
   if (!payload.message) return false;
   const { conversationId, threadRootId } = payload;
-  const message = normalizeSentVoiceListened(payload.message);
+  const meId = useAuthStore.getState().user?.id ?? null;
+  const isDirect = cachedConversation(queryClient, conversationId)?.type === 'direct';
+  const raw = normalizeSentVoiceListened(payload.message);
+  const message = applyBufferedReadsToMessage(queryClient, conversationId, raw, meId, isDirect);
   // Корневое сообщение сразу отражаем в списке бесед (#1403, #1431), даже если сама лента не открыта.
   if (threadRootId === null || threadRootId === undefined) {
-    const meId = useAuthStore.getState().user?.id ?? null;
     patchConversationLastMessage(queryClient, conversationId, message, meId);
   }
   const listKey = chatKeys.messages(conversationId);
