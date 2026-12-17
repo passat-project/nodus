@@ -118,4 +118,37 @@ describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
     expect(full).not.toContain('текст  @Анна Ночная');
     destroy();
   });
+
+  it('пустой редактор — упоминание без ведущего пробела (#1560, ревью #1656 волна 2)', () => {
+    const { editor, destroy } = makeChatEditor('');
+    function Harness(): null {
+      useRichChatEntityMentions({ editor, focusId: 'conversation:test-1' });
+      return null;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+    editor.commands.focus('end');
+
+    insertMentionIntoComposer('conversation:test-1', {
+      id: 'author-9',
+      label: 'Анна Ночная',
+    });
+
+    let count = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === 'nodusMention') count += 1;
+      return true;
+    });
+    expect(count).toBe(1);
+    // Первым inline-узлом документа — ЧИП (не текст с ведущим пробелом);
+    // label живёт в attrs узла (textContent атома пуст).
+    const paragraph = editor.state.doc.content.firstChild;
+    const firstInline = paragraph?.content.firstChild;
+    expect(firstInline?.type.name).toBe('nodusMention');
+    expect(String(firstInline?.attrs.label ?? '')).toBe('Анна Ночная');
+    destroy();
+  });
 });
