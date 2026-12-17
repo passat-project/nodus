@@ -42,7 +42,7 @@ export function ChatMediaLightboxHost() {
   const close = useMediaLightboxStore((s) => s.close);
   // Уход из раздела закрывает лайтбокс (#1544): просмотрщик медиа не висит
   // поверх чужих вкладок. «Перейти к сообщению» ведёт в беседу того же
-  // раздела (pathname не меняет) — закрытие не срабатывает.
+  // раздела `/chat` — закрытие по смене раздела не срабатывает.
   useCloseOnSectionChange(request !== null, close);
   if (!request) return null;
   return <ActiveChatMediaLightbox request={request} onClose={close} />;

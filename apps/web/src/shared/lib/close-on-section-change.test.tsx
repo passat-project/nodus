@@ -2,7 +2,11 @@
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { useCloseOnSectionChange, useCloseWhenChanged } from './close-on-section-change.js';
+import {
+  sectionFromPathname,
+  useCloseOnSectionChange,
+  useCloseWhenChanged,
+} from './close-on-section-change.js';
 
 // Канон тестов: мок роутера с управляемым pathname (mobile-bottom-nav).
 let mockPathname = '/chat';
@@ -81,5 +85,31 @@ describe('useCloseOnSectionChange — интеграция с роутером (
     rerender();
     rerender();
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it('переключение беседы (/chat/$id), страниц БЗ (/company/kb/*) и отчётов не закрывает, а уход из раздела или в /company закрывает', () => {
+    expect(sectionFromPathname('/chat/conv-1')).toBe('/chat');
+    expect(sectionFromPathname('/company/kb/pages/p1')).toBe('/company/kb');
+    expect(sectionFromPathname('/company')).toBe('/company');
+
+    const close = vi.fn();
+    mockPathname = '/chat/conv-1';
+    const { rerender } = renderHook(() => useCloseOnSectionChange(true, close));
+    mockPathname = '/chat/conv-2';
+    rerender();
+    expect(close).not.toHaveBeenCalled();
+
+    mockPathname = '/company/kb/spaces/s1';
+    rerender();
+    expect(close).toHaveBeenCalledTimes(1);
+
+    mockPathname = '/company/kb/pages/p2';
+    rerender();
+    expect(close).toHaveBeenCalledTimes(1);
+
+    mockPathname = '/company';
+    rerender();
+    expect(close).toHaveBeenCalledTimes(2);
+    mockPathname = '/chat';
   });
 });
