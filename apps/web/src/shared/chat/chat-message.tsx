@@ -1,16 +1,12 @@
 import { memo, type ReactNode } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 
 import { jumpToForwardSource } from './forward-source-jump.js';
-import { shortPersonName, withoutPatronymic } from '../lib/format.js';
-import {
-  composerKeysForConversation,
-  insertMentionIntoComposer,
-} from './composer-insert-registry.js';
+import { withoutPatronymic } from '../lib/format.js';
+import { AuthorMentionButton } from './chat-message-author.js';
 import { personTone } from '../ui/person-tone.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
 import { BubbleOutline } from './bubble-outline.js';
@@ -313,30 +309,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 )}
               >
                 {/* Клик по имени — упомянуть автора в ответе (#1560, канон
-                    Битрикс): реестр вставки композера беседы/треда. */}
-                <button
-                  type="button"
-                  title={ui.chat.mentionAuthorHint}
-                  aria-label={`${ui.chat.mentionAuthorHint}: ${message.author.displayName}`}
-                  onClick={() => {
-                    for (const key of composerKeysForConversation(
-                      message.conversationId,
-                      message.threadRootId,
-                    )) {
-                      if (
-                        insertMentionIntoComposer(key, {
-                          id: message.author.id,
-                          label: message.author.displayName,
-                        })
-                      ) {
-                        break;
-                      }
-                    }
-                  }}
-                  className="truncate transition-opacity hover:opacity-80"
-                >
-                  {shortPersonName(message.author.displayName)}
-                </button>
+                    Битрикс): вынесено в chat-message-author (лимит I5). */}
+                <AuthorMentionButton message={message} />
                 {nameSuffix}
               </span>
             ) : null}
@@ -351,10 +325,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <ReplyHeader
                 reply={message.reply}
                 onFilled={mine}
-                onClick={() => {
-                  const reply = message.reply;
-                  if (reply) jumpToReply(reply.id);
-                }}
+                onClick={() => jumpToReply(message.reply!.id)}
               />
             ) : null}
             {/* Вложения-карточки — ВЫШЕ текста (грамматика Битрикс24):
