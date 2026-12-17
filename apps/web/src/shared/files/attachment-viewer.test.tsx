@@ -131,7 +131,20 @@ describe('AttachmentViewer: Esc закрывает только вьюер (#102
   it('Esc закрывает вьюер и preventDefault+stopPropagation — карточка под ним цела', () => {
     useViewerStore.setState({ target: target({ name: 'ролик.mp4' }) });
     renderViewer();
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeTruthy();
+    expect(dialog.dataset.slot).toBe('dialog-content');
+
+    const event = pressEscape();
+    expect(event.defaultPrevented).toBe(true);
+    expect(useViewerStore.getState().target).toBeNull();
+  });
+
+  it('вьюер изображения тоже помечен data-slot="dialog-content" для мобильной кнопки «Назад» (#1655)', () => {
+    useViewerStore.setState({ target: target({ name: 'схема.png', mime: 'image/png' }) });
+    renderViewer();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.dataset.slot).toBe('dialog-content');
 
     const event = pressEscape();
     expect(event.defaultPrevented).toBe(true);

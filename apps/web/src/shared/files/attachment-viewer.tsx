@@ -138,6 +138,7 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   return createPortal(
     <div
       className="pointer-events-none fixed inset-0 z-[80]"
+      data-slot="dialog-content"
       role="dialog"
       aria-modal="true"
       aria-label={ui.files.viewerTitle}

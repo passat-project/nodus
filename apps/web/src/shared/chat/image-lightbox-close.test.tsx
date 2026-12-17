@@ -40,6 +40,7 @@ describe('ImageLightbox — закрытие по заднику', () => {
 
     const dialog = document.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement;
     expect(dialog).not.toBeNull();
+    expect(dialog.dataset.slot).toBe('dialog-content');
     fireEvent.click(dialog);
 
     // Клик не всплывает сразу и не закрывает мгновенно (пауза двойного клика).

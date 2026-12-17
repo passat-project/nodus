@@ -164,6 +164,7 @@ export function ImageLightbox({
   return createPortal(
     <div
       ref={boxRef}
+      data-slot="dialog-content"
       role="dialog"
       aria-modal="true"
       aria-label={attachment.name}

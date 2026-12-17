@@ -189,6 +189,7 @@ export function VideoPlayerView({
 
   return createPortal(
     <div
+      data-slot="dialog-content"
       role="dialog"
       aria-modal="true"
       aria-label={name}
