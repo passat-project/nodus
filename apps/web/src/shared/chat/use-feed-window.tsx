@@ -34,7 +34,6 @@ import {
   measureBlocks,
   measureHeader,
   nextWindowRange,
-  rebaseStripHold,
   rowIn,
   stripHoldShift,
   type FeedAnchor,
@@ -259,7 +258,6 @@ export function useFeedWindow({
     const current = snapshot.current;
     const viewport = viewportRef.current;
     if (!current || !viewport) return;
-    rebaseStripHold(stripHold.current, viewport);
     const anchor = capture(current.offsets, current.header);
     snapshot.current = { ...current, anchor, scrollTop: viewport.scrollTop };
   }, [capture, trackFollow, viewportRef]);

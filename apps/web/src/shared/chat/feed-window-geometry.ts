@@ -291,15 +291,6 @@ export function stripHoldShift(hold: StripHold, viewport: HTMLElement): number |
   return bottom - hold.bottom;
 }
 
-/** Перебазировать цель на живое положение полосы (ручная прокрутка во время
- *  удержания): следующий ресайз держит её уже в новой точке. */
-export function rebaseStripHold(hold: StripHold | null, viewport: HTMLElement): void {
-  if (!hold) return;
-  const strip = threadStripIn(viewport, hold.messageId);
-  if (!strip) return;
-  hold.bottom = strip.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top;
-}
-
 /**
  * Проверить, подошёл ли экран к краю текущего окна ближе половины `overscan`:
  * если да — вернуть новый диапазон окна вокруг экрана, иначе `null`.

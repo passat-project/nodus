@@ -1098,8 +1098,7 @@ nextCursor = граница «самое старое загруженное»),
   (`use-thread-strip-hold.ts`: id открываемого/закрываемого поста на
   `DRAWER_DURATION_MS + 60` мс). Пока удержание активно и полоса видна,
   `sync()` держит нижнюю кромку `[data-thread-strip]` в точке клика
-  (`captureStripHold`/`stripHoldShift` в `feed-window-geometry.ts`; при
-  ручной прокрутке цель перебазируется в `settle()`), `pinBottom` на это
+  (`captureStripHold`/`stripHoldShift` в `feed-window-geometry.ts`), `pinBottom` на это
   время уступает; полоса вне вьюпорта или не смонтирована — удержание не
   включается, после снятия якорь снова обычный (первый видимый ряд / низ).
 - Окно — одно состояние `{ keys, range, spacers }`: блоки и их распорки
