@@ -97,9 +97,11 @@ export function inListCaches(queryClient: QueryClient, conversationId: string): 
     Paginated<ConversationListItem> | InfiniteData<Paginated<ConversationListItem>>
   >({
     predicate: (q) =>
+      // #1595: фильтрованные scoped-кэши (поиск/фильтры) не считаем списком:
+      // серверный поиск обходит фильтр видимости, пустой direct в нём есть.
       (q.queryKey[0] === 'chat' &&
         q.queryKey[1] === 'conversations' &&
-        (q.queryKey.length === 2 || q.queryKey[2] === 'scope')) ||
+        (q.queryKey.length === 2 || (q.queryKey[2] === 'scope' && q.queryKey.length === 4))) ||
       isProjectConversationsKey(q.queryKey),
   });
   for (const [, data] of lists) {

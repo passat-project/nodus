@@ -104,7 +104,39 @@ describe('message_sent в пустую личку перечитывает сп�
     invalidator.dispose();
   });
 
-  it('строка уже в кэше списка → остаётся оптимизированный путь без рефетча списка', () => {
+  it('строка только в фильтрованном scoped-поиске (сервер обходит фильтр видимости) → список инвалидируется', () => {
+    vi.useFakeTimers();
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 't',
+      user: { id: ME, email: 'me@nodus.by', displayName: 'Я', permissions: [] },
+    });
+    const client = new QueryClient();
+    const row = {
+      id: CONV,
+      type: 'direct',
+      snoozed: false,
+      lastMessage: null,
+      draft: null,
+    } as unknown as ConversationListItem;
+    // Ключ scoped с объектом фильтра (поиск) — length 5: пустой direct
+    // находится поиском, но в обычном списке его нет.
+    const searchKey = chatKeys.scoped('chats', 'Борис', false, false);
+    expect(searchKey).toHaveLength(5);
+    client.setQueryData(searchKey, {
+      pages: [{ items: [row], nextCursor: null }],
+      pageParams: [null],
+    });
+    const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
+    const invalidator = createRealtimeInvalidator(client);
+
+    invalidator.handle(messageSent(1, 'm-1'));
+    vi.advanceTimersByTime(1_500);
+    expect(invalidated(invalidateQueries)).toContain(LIST);
+    invalidator.dispose();
+  });
+
+  it('строка уже в нефильтрованном кэше списка → остаётся оптимизированный путь без рефетча списка', () => {
     vi.useFakeTimers();
     useAuthStore.setState({
       status: 'authenticated',
