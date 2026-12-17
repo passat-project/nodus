@@ -103,8 +103,9 @@ export class RolesRepository {
     return byRole;
   }
 
-  async codeExists(code: string): Promise<boolean> {
-    return (await this.prisma.role.count({ where: { code } })) > 0;
+  /** Проверяет занятость системного кода роли (внутри `tx`, чтобы не занимать второй слот пула). */
+  async codeExists(code: string, tx?: TransactionClient): Promise<boolean> {
+    return (await this.db(tx).role.count({ where: { code } })) > 0;
   }
 
   async create(

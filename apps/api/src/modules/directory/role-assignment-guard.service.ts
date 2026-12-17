@@ -27,18 +27,25 @@ export class RoleAssignmentGuard {
   ) {}
 
   /** Эффективные роли сотрудника сейчас (снимок «до» для последующей проверки). */
-  effectiveRoleIds(userId: string, tx: TransactionClient): Promise<string[]> {
-    return this.membership.effectiveRoleIds(userId, tx);
+  effectiveRoleIds(
+    userId: string,
+    tx: TransactionClient,
+    opts?: { includeInactive?: boolean },
+  ): Promise<string[]> {
+    return opts
+      ? this.membership.effectiveRoleIds(userId, tx, opts)
+      : this.membership.effectiveRoleIds(userId, tx);
   }
 
   /** Снимок эффективных ролей сотрудников до мутации (перенос подразделения). */
   async snapshotEffectiveRoles(
     userIds: readonly string[],
     tx: TransactionClient,
+    opts?: { includeInactive?: boolean },
   ): Promise<Map<string, string[]>> {
     const byUser = new Map<string, string[]>();
     for (const userId of userIds) {
-      byUser.set(userId, await this.membership.effectiveRoleIds(userId, tx));
+      byUser.set(userId, await this.effectiveRoleIds(userId, tx, opts));
     }
     return byUser;
   }
@@ -50,8 +57,11 @@ export class RoleAssignmentGuard {
     userId: string,
     beforeRoleIds: readonly string[],
     tx: TransactionClient,
+    opts?: { includeInactive?: boolean },
   ): Promise<void> {
-    const after = await this.membership.effectiveRoleIds(userId, tx);
+    const after = opts
+      ? await this.membership.effectiveRoleIds(userId, tx, opts)
+      : await this.membership.effectiveRoleIds(userId, tx);
     await this.assertRolesHeld(actor, addedRoleIds(beforeRoleIds, after), tx);
   }
 
@@ -62,10 +72,11 @@ export class RoleAssignmentGuard {
     userIds: readonly string[],
     beforeByIds: ReadonlyMap<string, string[]>,
     tx: TransactionClient,
+    opts?: { includeInactive?: boolean },
   ): Promise<void> {
     const added = new Set<string>();
     for (const userId of userIds) {
-      const after = await this.membership.effectiveRoleIds(userId, tx);
+      const after = await this.effectiveRoleIds(userId, tx, opts);
       for (const roleId of addedRoleIds(beforeByIds.get(userId) ?? [], after)) {
         added.add(roleId);
       }
@@ -73,7 +84,16 @@ export class RoleAssignmentGuard {
     await this.assertRolesHeld(actor, [...added], tx);
   }
 
-  /** bind: каждая добавляемая роль — только из прав, которые есть у актора. */
+  /** Актуальные права актора из БД внутри транзакции (fail-closed, без отката к JWT, #1639). */
+  async liveActorPermissions(actor: AuthUser, tx: TransactionClient): Promise<readonly string[]> {
+    const live = await this.membership.effectivePermissions(actor.id, tx);
+    if (!Array.isArray(live)) {
+      throw DomainException.forbidden('Unable to verify actor permissions');
+    }
+    return live;
+  }
+
+  /** bind: каждая добавляемая роль — только из прав, которые есть у актора в БД. */
   private async assertRolesHeld(
     actor: AuthUser,
     roleIds: readonly string[],
@@ -92,9 +112,10 @@ export class RoleAssignmentGuard {
     for (const roleId of [...roleIds].sort()) {
       await this.roles.lockForUpdate(roleId, tx);
     }
+    const actorPermissions = await this.liveActorPermissions(actor, tx);
     const permissionsByRole = await this.roles.permissionsByIds([...roleIds], tx);
     const missing = rolesNotHeld(
-      actor.permissions,
+      actorPermissions,
       roleIds.map((roleId) => permissionsByRole.get(roleId) ?? []),
     );
     if (missing.length > 0) {

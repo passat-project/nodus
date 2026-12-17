@@ -6,8 +6,9 @@ export function convRoom(conversationId: string): string {
   return `conv:${conversationId}`;
 }
 
+/** Персональная комната пользователя (UUID нормализуется к нижнему регистру, #1639). */
 export function userRoom(userId: string): string {
-  return `user:${userId}`;
+  return `user:${userId.toLowerCase()}`;
 }
 
 /** Общая комната presence-обновлений (все аутентифицированные сокеты). */

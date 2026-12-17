@@ -52,7 +52,9 @@ export async function transferUserToDepartment(
         departmentId.toLowerCase() === previousDepartmentId.toLowerCase();
   if (sameDepartment) return false;
 
-  const beforeRoleIds = await deps.guard.effectiveRoleIds(userId, tx);
+  // Включаем неактивных (`invited`/`deactivated`) в снимок bind (#1639):
+  // перевод приглашённого в привилегированный отдел не должен обходить bind.
+  const beforeRoleIds = await deps.guard.effectiveRoleIds(userId, tx, { includeInactive: true });
   // Роль главы/зама живёт в СВОЁМ подразделении: сотрудник ушёл — узел её
   // теряет, подчинённые переезжают к ближайшему главе выше. Снимаем ДО записи
   // сотрудника — общая дисциплина замков `departments → users` (встречный
@@ -64,8 +66,10 @@ export async function transferUserToDepartment(
   // #923: смена подразделения меняет ближайшего главу — пересчитываем
   // производного руководителя в той же транзакции (ADR-0053).
   await deps.managers.recomputeUsers([userId], tx);
-  // bind (#490): роли, добавленные подразделением, — только из прав актора.
-  await deps.guard.assertEffectiveRolesHeld(actor, userId, beforeRoleIds, tx);
+  // bind (#490, #1639): роли, добавленные подразделением (в т.ч. для `invited`), — только из прав актора.
+  await deps.guard.assertEffectiveRolesHeld(actor, userId, beforeRoleIds, tx, {
+    includeInactive: true,
+  });
   // #866/AUD-002: действующий набор ролей изменился — access-токены обесцениваются.
   await emitAccessChanged(tx, userId, beforeRoleIds, actor.id, deps);
   if (input.emitUserUpdated !== false) {

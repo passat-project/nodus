@@ -20,7 +20,12 @@ const fakeSocket = {
 vi.mock('socket.io-client', () => ({ io: () => fakeSocket }));
 vi.mock('../api/api-mock-config.js', () => ({ isDomainMocked: () => false }));
 
-const auth = { status: 'authenticated', accessToken: 't', tryRefresh: vi.fn() };
+const auth = {
+  status: 'authenticated',
+  accessToken: 't',
+  tryRefresh: vi.fn(),
+  refreshMe: vi.fn(async () => undefined),
+};
 vi.mock('../auth-store.js', () => ({ useAuthStore: { getState: () => auth } }));
 
 const { connectChatSocket, disconnectChatSocket } = await import('./socket-client.js');
@@ -33,6 +38,8 @@ async function rejectHandshake(): Promise<void> {
 }
 
 describe('socket-client: повтор хендшейка после refresh', () => {
+  let queryClient: QueryClient;
+
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     // Фиксируем random=0.5 (множитель джиттера 1.0), чтобы таймеры были детерминированы (#1431).
@@ -40,7 +47,9 @@ describe('socket-client: повтор хендшейка после refresh', ()
     handlers.clear();
     vi.clearAllMocks();
     auth.status = 'authenticated';
-    connectChatSocket(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    auth.refreshMe.mockResolvedValue(undefined);
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    connectChatSocket(queryClient);
   });
 
   afterEach(() => {
@@ -87,5 +96,35 @@ describe('socket-client: повтор хендшейка после refresh', ()
     expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1_000);
     expect(fakeSocket.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('auth:reauth (role_access_changed) вызывает refreshMe и точечно инвалидирует роли и карточки профилей (#1639)', async () => {
+    auth.tryRefresh.mockResolvedValue(true);
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    handlers.get('auth:reauth')!({ reason: 'role_access_changed' });
+    handlers.get('disconnect')!('io server disconnect');
+    vi.advanceTimersByTime(3_000);
+
+    await vi.waitFor(() => expect(auth.refreshMe).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['directory', 'user'] }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['roles'] });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['directory'] });
+  });
+
+  it('auth:reauth (password_changed) переподключается без refreshMe и без инвалидации справочника (#1639)', async () => {
+    auth.tryRefresh.mockResolvedValue(true);
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    handlers.get('auth:reauth')!({ reason: 'password_changed' });
+    handlers.get('disconnect')!('io server disconnect');
+    vi.advanceTimersByTime(3_000);
+
+    await vi.waitFor(() => expect(fakeSocket.connect).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(auth.refreshMe).not.toHaveBeenCalled();
+    expect(invalidateSpy).not.toHaveBeenCalled();
   });
 });

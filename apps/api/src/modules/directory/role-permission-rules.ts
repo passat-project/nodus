@@ -13,6 +13,15 @@ export function isLockedRole(role: Pick<Role, 'code'>): boolean {
 }
 
 /**
+ * Системное право `core.admin` принадлежит исключительно системной роли
+ * «Администратор» и не может выдаваться пользовательским ролям (в т.ч. при
+ * копировании «Администратора», #1639).
+ */
+export function isAdminExclusivePermission(permission: Permission): boolean {
+  return permission === Permission.CORE_ADMIN;
+}
+
+/**
  * Операционные права, исключённые из дефолта «Администратора» не из соображений
  * секретности (как `project.view_secret` / `correspondence.view_confidential`),
  * а чтобы не шуметь чужой очередью и счётчиками (#1485). Владелец `core.admin`

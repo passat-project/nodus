@@ -1,5 +1,5 @@
 import type { AuthUser, CustomFieldValues, UpdateUserDto, UserCard } from '@nodus/contracts';
-import { DIRECTORY_EVENTS, ErrorCode, SystemRole } from '@nodus/contracts';
+import { DIRECTORY_EVENTS, ErrorCode, Permission, SystemRole } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionRunner } from '../../core/database/transaction-runner.js';
@@ -44,17 +44,30 @@ export async function updateUserOf(
   actor: AuthUser,
   deps: UpdateUserDeps,
 ): Promise<UserCard> {
-  const before = await deps.users.findCardById(id);
+  // Канонический нижний регистр UUID (ParseUUIDPipe/z.uuid пропускают верхний):
+  // исключает рассинхрон проверок «себя»/роли и доставки WS `auth:reauth` (#1639).
+  const targetId = id.toLowerCase();
+  // #814: customFields — не колонка «как есть», а патч значений под
+  // валидацией реестра; в сырой `users.update` он не попадает (C18).
+  const { roleIds: rawRoleIds, departmentId, customFields, ...fields } = dto;
+  const roleIds = rawRoleIds?.map((roleId) => roleId.toLowerCase());
+  const before = await deps.users.findCardById(targetId);
   if (!before) {
     throw DomainException.notFound('User not found');
   }
-  if (before.status === 'invited' && dto.roleIds !== undefined) {
-    // Роль до активации не выдаётся (#101): базовую «Сотрудник» привязывает
-    // принятие приглашения, остальные права — после входа.
-    throw new DomainException(ErrorCode.CONFLICT, 'Invited user cannot receive roles');
+  if (before.status !== 'active' && roleIds !== undefined) {
+    // Роли выдаются только активному сотруднику (#101, #1639): у приглашённых и
+    // уволенных effectiveRoleIds пустой (u.status = 'active'), иначе bind и защита
+    // admin обходились бы через правку деактивированного + последующий activate.
+    throw new DomainException(
+      ErrorCode.CONFLICT,
+      before.status === 'invited'
+        ? 'Invited user cannot receive roles'
+        : 'Deactivated user cannot receive roles',
+    );
   }
-  if (dto.roleIds) {
-    await assertRolesExist(deps.roles, dto.roleIds);
+  if (roleIds) {
+    await assertRolesExist(deps.roles, roleIds);
   }
   const names = {
     lastName: dto.lastName ?? before.lastName,
@@ -66,9 +79,6 @@ export async function updateUserOf(
   // откатывала бы имя, изменённое параллельной транзакцией (#923).
   const namesProvided =
     dto.lastName !== undefined || dto.firstName !== undefined || dto.middleName !== undefined;
-  // #814: customFields — не колонка «как есть», а патч значений под
-  // валидацией реестра; в сырой `users.update` он не попадает (C18).
-  const { roleIds, departmentId, customFields, ...fields } = dto;
 
   await deps.tx.run(async (tx) => {
     // #946: перевод карточкой сериализуется advisory-локом дерева с
@@ -90,16 +100,46 @@ export async function updateUserOf(
     // Замки должностей до проверки: удаление должности ждёт коммита назначения.
     await deps.references.lockPositions([dto.positionId], tx);
     await deps.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
-    // Замок строки admin (#490): решение о «последнем администраторе» —
-    // по составу, прочитанному ПОД замком, не по снимку вне транзакции
-    // (иначе параллельная выдача роли проходит мимо защиты).
+    // Замок строки admin (#490) ДО `lockRegistry`, `users.lockForUpdate` и чтения
+    // живых прав актора (#1639): единый монотонный порядок замков
+    // `tree → department → positions → adminRole → registry → user → addedRoles`
+    // исключает AB-BA deadlock (`40P01`) и закрывает TOCTOU статуса/прав.
     let adminRoleId: string | null = null;
+    const lockedId =
+      roleIds !== undefined || departmentId !== undefined
+        ? await deps.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx)
+        : null;
     if (roleIds !== undefined) {
-      const lockedId = await deps.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx);
+      if (targetId === actor.id.toLowerCase()) {
+        throw DomainException.forbidden('Cannot modify own roles');
+      }
+      const livePermissions = await deps.guard.liveActorPermissions(actor, tx);
+      if (!livePermissions.includes(Permission.ROLE_MANAGE)) {
+        throw DomainException.forbidden('Role management permission required');
+      }
+      // Перепроверяем статус строго внутри tx под замком `admin`: закрывает гонку
+      // параллельного `deactivateUserOf`, иначе `assertEffectiveRolesHeld` получил бы
+      // пустой `effectiveRoleIds` (`u.status = 'active'`) и пропустил bind (#1639).
+      const current = await deps.users.findCardById(targetId, tx);
+      if (!current) {
+        throw DomainException.notFound('User not found');
+      }
+      if (current.status !== 'active') {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          current.status === 'invited'
+            ? 'Invited user cannot receive roles'
+            : 'Deactivated user cannot receive roles',
+        );
+      }
       if (lockedId !== null) {
-        const current = (await deps.users.findCardById(id, tx))!;
         const adminRole = adminRoleOf(current);
-        if (adminRole !== null && !roleIds.includes(adminRole.id)) {
+        const hadAdmin = adminRole !== null;
+        const willHaveAdmin = roleIds.includes(lockedId.toLowerCase());
+        if (hadAdmin !== willHaveAdmin && !livePermissions.includes(Permission.CORE_ADMIN)) {
+          throw DomainException.forbidden('Only an active administrator can manage admin role');
+        }
+        if (hadAdmin && !willHaveAdmin) {
           adminRoleId = adminRole.id;
         }
       }
@@ -113,8 +153,8 @@ export async function updateUserOf(
     let nextCustomFields: CustomFieldValues | undefined;
     if (customFields !== undefined) {
       await deps.fields.lockRegistry(tx);
-      await deps.users.lockForUpdate(id, tx);
-      const fresh = (await deps.users.findCardById(id, tx))!;
+      await deps.users.lockForUpdate(targetId, tx);
+      const fresh = (await deps.users.findCardById(targetId, tx))!;
       const prepared = await deps.fields.prepareUpdate(
         {
           current: (fresh.customFields ?? {}) as CustomFieldValues,
@@ -133,7 +173,7 @@ export async function updateUserOf(
     if (departmentId !== undefined) {
       const moved = await transferUserToDepartment(
         {
-          userId: id,
+          userId: targetId,
           departmentId,
           actor,
           changedFields: Object.keys(dto),
@@ -151,10 +191,10 @@ export async function updateUserOf(
       // Повторная установка того же подразделения — no-op для ролей и
       // событий, но производный руководитель пересчитывается (поведение
       // карточки до #946): поле могло устареть после параллельной правки.
-      if (!moved) await deps.managers.recomputeUsers([id], tx);
+      if (!moved) await deps.managers.recomputeUsers([targetId], tx);
     }
     await deps.users.update(
-      id,
+      targetId,
       {
         ...fields,
         ...(nextCustomFields !== undefined
@@ -167,12 +207,12 @@ export async function updateUserOf(
     if (roleIds) {
       // bind/отзыв — по снимку «до» ЯВНОЙ смены набора ролей: роли от
       // подразделения уже проверены и отозваны ядром перевода выше.
-      const beforeRoleIds = await deps.guard.effectiveRoleIds(id, tx);
-      await deps.users.setRoles(id, roleIds, tx);
-      await deps.guard.assertEffectiveRolesHeld(actor, id, beforeRoleIds, tx);
+      const beforeRoleIds = await deps.guard.effectiveRoleIds(targetId, tx);
+      await deps.users.setRoles(targetId, roleIds, tx);
+      await deps.guard.assertEffectiveRolesHeld(actor, targetId, beforeRoleIds, tx);
       // #923/AUD-002: состав действующих ролей изменился — access-токены
       // сотрудника обесцениваются (права из JWT не живут до TTL, #866).
-      await emitAccessChanged(tx, id, beforeRoleIds, actor.id, {
+      await emitAccessChanged(tx, targetId, beforeRoleIds, actor.id, {
         guard: deps.guard,
         eventBus: deps.eventBus,
       });
@@ -188,14 +228,14 @@ export async function updateUserOf(
     await deps.eventBus.emit(
       tx,
       DIRECTORY_EVENTS.USER_UPDATED,
-      { userId: id, changedFields: Object.keys(dto) },
-      { actorId: actor.id, aggregateType: 'user', aggregateId: id },
+      { userId: targetId, changedFields: Object.keys(dto) },
+      { actorId: actor.id, aggregateType: 'user', aggregateId: targetId },
     );
   });
   // Ответ собирается ПОСЛЕ коммита: `cardWithRefs` ходит в реестр и в
   // справочники за именами ссылок, и внутри транзакции эти чтения занимали бы
   // второе соединение пула, пока держится глобальный advisory-лок реестра
   // (очередь параллельных PATCH могла выесть весь пул — security-аудит #814).
-  const updated = (await deps.users.findCardById(id))!;
+  const updated = (await deps.users.findCardById(targetId))!;
   return cardWithRefs(toUserCard(updated, deps.avatarUrlOf), deps.fields, actor);
 }

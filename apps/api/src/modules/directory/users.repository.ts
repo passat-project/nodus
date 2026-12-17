@@ -234,15 +234,33 @@ export class UsersRepository {
     });
   }
 
-  /** Активные сотрудники управленческих подразделений (bind #490: затронутые
-   *  переносом подразделения). Порядок детерминирован. */
+  /** Активные сотрудники управленческих подразделений (bind #490 и отзыв токенов). */
   async findActiveIdsByDepartmentIds(
     departmentIds: string[],
     tx?: TransactionClient,
   ): Promise<string[]> {
+    return this.findIdsByDepartmentIdsAndStatus(departmentIds, 'active', tx);
+  }
+
+  /** Приглашённые (`status = 'invited'`) сотрудники управленческих подразделений (#1639):
+   *  участвуют в bind-проверке переноса подразделения, чтобы нельзя было обойти bind
+   *  через перенос отдела с приглашённым и публичное принятие ссылки. */
+  async findInvitedIdsByDepartmentIds(
+    departmentIds: string[],
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    return this.findIdsByDepartmentIdsAndStatus(departmentIds, 'invited', tx);
+  }
+
+  /** Вспомогательная выборка id сотрудников поддерева по статусу в детерминированном порядке. */
+  private async findIdsByDepartmentIdsAndStatus(
+    departmentIds: string[],
+    status: 'active' | 'invited',
+    tx?: TransactionClient,
+  ): Promise<string[]> {
     if (departmentIds.length === 0) return [];
     const rows = await (tx ?? this.prisma).user.findMany({
-      where: { departmentId: { in: departmentIds }, status: 'active' },
+      where: { departmentId: { in: departmentIds }, status },
       select: { id: true },
       orderBy: { id: 'asc' },
     });

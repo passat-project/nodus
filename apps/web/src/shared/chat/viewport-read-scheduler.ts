@@ -33,8 +33,9 @@ export const READ_RECEIPT_MAX_RETRIES = 5;
 export type ReadReceiptSendOutcome = boolean | 'abort';
 
 export interface ReadReceiptScheduler {
-  /** Сообщить seq самой новой видимой строки (null — ничего не видно). */
-  observe(maxVisibleSeq: number | null): void;
+  /** Сообщить seq самой новой видимой строки (null — ничего не видно).
+   *  `immediate: true` отправляет квитанцию сразу без 500 мс троттла (набор ответа в композере, #1638). */
+  observe(maxVisibleSeq: number | null, options?: { immediate?: boolean }): void;
   /** Сбросить невыдержанное накопление без отправки (потеря внимания/фокуса/поверхности). */
   cancelPending(): void;
   /** Отправить накопленное при штатной смене беседы, только если внимание активно
@@ -224,16 +225,25 @@ export function createReadReceiptScheduler(options: {
   }
 
   return {
-    observe(maxVisibleSeq) {
+    observe(maxVisibleSeq, observeOptions) {
       if (maxVisibleSeq === null || maxVisibleSeq <= 0 || !worthSending(maxVisibleSeq)) return;
       // Фон не просматривает: не копим даже «геометрически видимое».
       if (!canRead()) return;
+      const immediate = observeOptions?.immediate === true;
       if (pending !== null && maxVisibleSeq <= pending) {
+        if (immediate) {
+          firePending();
+          return;
+        }
         if (timer === null) timer = setTimeout(firePending, throttleMs);
         return;
       }
       pending = maxVisibleSeq;
       pendingSince = Date.now();
+      if (immediate) {
+        firePending();
+        return;
+      }
       if (timer === null) {
         timer = setTimeout(firePending, throttleMs);
       }

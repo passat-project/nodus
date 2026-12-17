@@ -60,6 +60,29 @@ interface ActiveAppend {
   cancel: () => void;
 }
 const activeAppends = new WeakMap<HTMLElement, ActiveAppend>();
+/** Подписчики на завершение/прерывание анимации подъёма вьюпорта (пересчёт квитанций, #1638). */
+const appendEndListeners = new WeakMap<HTMLElement, Set<() => void>>();
+
+/** Подписывается на завершение FLIP/scroll-подъёма ленты для заданного вьюпорта (#1638). */
+export function subscribeFeedAppendEnd(viewport: HTMLElement, listener: () => void): () => void {
+  let set = appendEndListeners.get(viewport);
+  if (!set) {
+    set = new Set();
+    appendEndListeners.set(viewport, set);
+  }
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) appendEndListeners.delete(viewport);
+  };
+}
+
+/** Уведомляет подписчиков вьюпорта, что трансформация `translateY` снята и геометрия осела (#1638). */
+function notifyFeedAppendEnd(viewport: HTMLElement): void {
+  const set = appendEndListeners.get(viewport);
+  if (!set) return;
+  for (const listener of [...set]) listener();
+}
 
 /** Удаляет просроченные записи из реестров, чтобы карты не росли без границ. */
 function pruneExpired(now: number): void {
@@ -307,6 +330,7 @@ export function animateFeedAppend({
     applyFlip(0);
     state.currentFlipY = 0;
     clearViewportFlags(false);
+    notifyFeedAppendEnd(viewport);
   };
   unbind = bindScrollOwner(viewport, interrupt, true);
 
@@ -348,6 +372,7 @@ export function animateFeedAppend({
       }
     }
     clearViewportFlags(true);
+    notifyFeedAppendEnd(viewport);
     onDone?.();
   };
 

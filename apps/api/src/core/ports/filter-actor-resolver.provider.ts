@@ -194,6 +194,7 @@ export class FilterActorResolverProvider implements FilterActorResolver {
         SELECT dr.role_id, d.id, 0, ARRAY[d.id]
         FROM department_roles dr
         JOIN departments d ON d.id = dr.department_id AND d.is_active = true AND d.kind = 'management'
+        JOIN roles r ON r.id = dr.role_id AND r.code <> 'admin'
         WHERE dr.role_id = ANY(${roleIds}::uuid[])
         UNION ALL
         SELECT s.role_id, c.id, s.depth + 1, s.visited || c.id

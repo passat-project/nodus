@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  Permission,
   type AuthUser,
   type CreateRoleDto,
   type Role,
@@ -14,11 +15,16 @@ import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../core/ports/role-membership.port.js';
 import { avatarUrlOf } from './avatar-url.js';
 import { toRoleDto } from './role-dto.js';
 import { RoleAudienceRepository } from './role-audience.repository.js';
 import {
   catalogPermissions,
+  isAdminExclusivePermission,
   isLockedRole,
   notHeld,
   permissionsDiff,
@@ -41,6 +47,7 @@ export class RolesService {
     private readonly eventBus: EventBus,
     private readonly signedUrls: SignedUrlService,
     private readonly audience: RoleAudienceRepository,
+    @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
   ) {}
 
   async listRoles(): Promise<Role[]> {
@@ -57,19 +64,13 @@ export class RolesService {
 
   async createRole(dto: CreateRoleDto, actor: AuthUser): Promise<Role> {
     const permissions = uniquePermissions(dto.permissions);
-    const missing = notHeld(actor.permissions, permissions);
-    if (missing.length > 0) {
-      throw new DomainException(
-        ErrorCode.ROLE_PERMISSION_NOT_HELD,
-        'Permissions are not held by actor',
-        { permissions: missing },
-      );
-    }
     const code = dto.code ?? `role-${randomBytes(4).toString('hex')}`;
-    if (await this.roles.codeExists(code)) {
-      throw DomainException.conflict('Role code already exists', { code });
-    }
     return this.tx.run(async (tx) => {
+      const actorPermissions = await this.assertRoleManageHeld(actor.id, tx);
+      this.assertCanGrant(actorPermissions, permissions);
+      if (await this.roles.codeExists(code, tx)) {
+        throw DomainException.conflict('Role code already exists', { code });
+      }
       const id = await this.roles.create({ ...dto, code, permissions }, tx);
       await this.eventBus.emit(
         tx,
@@ -91,6 +92,7 @@ export class RolesService {
       if (!(await this.roles.lockForUpdate(id, tx))) {
         throw DomainException.notFound('Role not found');
       }
+      const actorPermissions = await this.assertRoleManageHeld(actor.id, tx);
       const current = (await this.roles.findById(id, tx))!;
       const nextPermissions =
         dto.permissions === undefined ? undefined : uniquePermissions(dto.permissions);
@@ -106,14 +108,7 @@ export class RolesService {
           catalogPermissions(this.permissionStrings(current)),
           nextPermissions,
         );
-        const missing = notHeld(actor.permissions, diff.added);
-        if (missing.length > 0) {
-          throw new DomainException(
-            ErrorCode.ROLE_PERMISSION_NOT_HELD,
-            'Permissions are not held by actor',
-            { permissions: missing },
-          );
-        }
+        this.assertCanGrant(actorPermissions, diff.added);
       }
 
       await this.roles.update(
@@ -160,19 +155,13 @@ export class RolesService {
       if (!(await this.roles.lockForUpdate(roleId, tx))) {
         throw DomainException.notFound('Role not found');
       }
+      const actorPermissions = await this.assertRoleManageHeld(actor.id, tx);
       const current = (await this.roles.findById(roleId, tx))!;
       if (isLockedRole(current.row)) {
         throw this.locked(roleId, current.row.code);
       }
       if (granted) {
-        const missing = notHeld(actor.permissions, [permission]);
-        if (missing.length > 0) {
-          throw new DomainException(
-            ErrorCode.ROLE_PERMISSION_NOT_HELD,
-            'Permission is not held by actor',
-            { permissions: missing },
-          );
-        }
+        this.assertCanGrant(actorPermissions, [permission]);
       }
       const changed = granted
         ? await this.roles.addPermission(roleId, permission, tx)
@@ -203,6 +192,7 @@ export class RolesService {
       if (!(await this.roles.lockForUpdate(id, tx))) {
         throw DomainException.notFound('Role not found');
       }
+      await this.assertRoleManageHeld(actorId, tx);
       const current = (await this.roles.findById(id, tx))!;
       if (current.row.isSystem) {
         throw DomainException.conflict('System role cannot be deleted', {
@@ -256,6 +246,49 @@ export class RolesService {
         DIRECTORY_EVENTS.ROLE_PERMISSIONS_CHANGED,
         { roleId, permission, granted },
         { actorId, aggregateType: 'role', aggregateId: roleId },
+      );
+    }
+  }
+
+  /**
+   * Живая проверка `role.manage` актора по БД в транзакции (#1639):
+   * снятый администратор со старым JWT не может создавать, править, отзывать
+   * права или удалять роли даже при задержке outbox/Redis.
+   */
+  private async assertRoleManageHeld(
+    actorId: string,
+    tx: Parameters<EventBus['emit']>[0],
+  ): Promise<readonly Permission[]> {
+    const actorPermissions = await this.membership.effectivePermissions(actorId, tx);
+    if (!actorPermissions.includes(Permission.ROLE_MANAGE)) {
+      throw DomainException.forbidden('Role management permission required');
+    }
+    return actorPermissions;
+  }
+
+  /**
+   * Проверка прав актора при выдаче прав роли (#1639):
+   * проверяет удержание каждого права и запрещает назначать системное `core.admin`
+   * пользовательским ролям (в т.ч. при копировании «Администратора»).
+   */
+  private assertCanGrant(
+    actorPermissions: readonly Permission[],
+    permissions: readonly Permission[],
+  ): void {
+    const missing = notHeld(actorPermissions, permissions);
+    if (missing.length > 0) {
+      throw new DomainException(
+        ErrorCode.ROLE_PERMISSION_NOT_HELD,
+        'Permissions are not held by actor',
+        { permissions: missing },
+      );
+    }
+    const reserved = permissions.find(isAdminExclusivePermission);
+    if (reserved) {
+      throw new DomainException(
+        ErrorCode.ROLE_LOCKED,
+        'Permission is reserved for system admin role',
+        { permission: reserved, reason: 'admin_only' },
       );
     }
   }

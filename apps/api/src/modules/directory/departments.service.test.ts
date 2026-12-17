@@ -49,10 +49,14 @@ describe('DepartmentsService', () => {
     findSubtreeIds: vi.fn(),
     findRef: vi.fn(),
   };
-  const users = { findActiveIdsByDepartmentIds: vi.fn(), findRef: vi.fn() };
+  const users = {
+    findActiveIdsByDepartmentIds: vi.fn(),
+    findInvitedIdsByDepartmentIds: vi.fn(),
+    findRef: vi.fn(),
+  };
   const positions = { findRef: vi.fn() };
   const roles = { permissionsByIds: vi.fn(), lockForUpdate: vi.fn(), lockByCodeForUpdate: vi.fn() };
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
   const audience = { roleIdsOfDepartments: vi.fn(), departmentUserIds: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
@@ -62,6 +66,8 @@ describe('DepartmentsService', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockResolvedValue([]);
+    users.findInvitedIdsByDepartmentIds.mockResolvedValue([]);
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
@@ -270,6 +276,7 @@ describe('DepartmentsService', () => {
         .mockResolvedValueOnce([]) // до: снимок
         .mockResolvedValueOnce(['role-dept']); // после: перенос добавил
       roles.permissionsByIds.mockResolvedValue(new Map([['role-dept', [Permission.CRM_MANAGE]]]));
+      membership.effectivePermissions.mockResolvedValue([Permission.CRM_MANAGE]);
       departments.update.mockResolvedValue(row('dep', 'new-parent'));
 
       await service.update('dep', { parentId: 'new-parent' }, actor([Permission.CRM_MANAGE]));

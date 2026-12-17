@@ -3,6 +3,8 @@ import type { Readable } from 'node:stream';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  Permission,
+  SystemRole,
   type AuthUser,
   type CreateUserDto,
   type ListUsersQuery,
@@ -133,13 +135,17 @@ export class UsersService {
   }
 
   async createUser(dto: CreateUserDto, actor: AuthUser): Promise<UserCard> {
+    const normalizedRoleIds = dto.roleIds.map((roleId) => roleId.toLowerCase());
     if (await this.users.emailExists(dto.email)) {
       throw new DomainException(ErrorCode.DIRECTORY_EMAIL_TAKEN, 'Email already registered');
     }
-    await assertRolesExist(this.roles, dto.roleIds);
+    await assertRolesExist(this.roles, normalizedRoleIds);
     const passwordHash = await this.passwords.hash(dto.password);
 
     return this.tx.run(async (tx) => {
+      // #1639: advisory-лок дерева до проверки ссылок и bind-правила —
+      // исключает TOCTOU write-skew с параллельным переносом предка подразделения.
+      if (dto.departmentId != null) await this.departments.lockTree(tx);
       // Ссылки оргструктуры (#441): подразделения и должности — только
       // существующие объекты управленческой структуры. Внутри транзакции — без
       // окна TOCTOU между проверкой и записью. Строки должностей предварительно
@@ -148,6 +154,26 @@ export class UsersService {
       await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
       await this.references.lockPositions([dto.positionId], tx);
       await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
+      // #1639: замок `admin` берётся ДО `prepareCreateEmployeeFields` (`lockRegistry`)
+      // всегда, когда возможны роли (прямые или от подразделения): единый порядок
+      // замков `positions → adminRole → registry → user → addedRoles` исключает deadlock.
+      const lockedId =
+        normalizedRoleIds.length > 0 || dto.departmentId != null
+          ? await this.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx)
+          : null;
+      if (normalizedRoleIds.length > 0) {
+        const livePermissions = await this.guard.liveActorPermissions(actor, tx);
+        if (!livePermissions.includes(Permission.ROLE_MANAGE)) {
+          throw DomainException.forbidden('Role management permission required');
+        }
+        if (
+          lockedId !== null &&
+          normalizedRoleIds.includes(lockedId.toLowerCase()) &&
+          !livePermissions.includes(Permission.CORE_ADMIN)
+        ) {
+          throw DomainException.forbidden('Only an active administrator can assign admin role');
+        }
+      }
       // Атрибуты сотрудника (#815): валидация и проверка обязательных на прямом создании.
       const customFields = await prepareCreateEmployeeFields(
         this.fields,
@@ -171,8 +197,8 @@ export class UsersService {
       );
       // #923: руководитель — ближайший глава подразделения сотрудника.
       await this.managers.recomputeUsers([created.id], tx);
-      if (dto.roleIds.length > 0) {
-        await this.users.setRoles(created.id, dto.roleIds, tx);
+      if (normalizedRoleIds.length > 0) {
+        await this.users.setRoles(created.id, normalizedRoleIds, tx);
       }
       // bind (#490): роли нового сотрудника — явные и от подразделения —
       // только из прав актора; отказ откатывает создание целиком.
@@ -214,6 +240,7 @@ export class UsersService {
         this.eventBus,
         this.departments,
         this.managers,
+        this.guard,
         this.avatarUrlOf,
       ),
     );
@@ -233,6 +260,7 @@ export class UsersService {
         this.eventBus,
         this.departments,
         this.managers,
+        this.guard,
         this.avatarUrlOf,
       ),
     );

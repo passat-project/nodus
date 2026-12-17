@@ -78,6 +78,9 @@ export class InvitationsService {
     };
     try {
       committed = await this.tx.run(async (tx) => {
+        // #1639: advisory-лок дерева до проверки ссылок и bind-правила —
+        // исключает TOCTOU write-skew с параллельным переносом предка подразделения.
+        if (dto.departmentId != null) await this.references.lockDepartmentTree(tx);
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
@@ -113,9 +116,11 @@ export class InvitationsService {
         );
         // Руководитель производный (ADR-0053): ближайший глава подразделения.
         await this.managers.recomputeUsers([created.id], tx);
-        // bind (#490, ADR-0034): роли, эффективно полученные от подразделения,
-        // должны быть у актора — иначе приглашающий выдал бы права шире своих.
-        await this.guard.assertEffectiveRolesHeld(actor, created.id, [], tx);
+        // bind (#490, #1639, ADR-0034): роли, эффективно полученные от подразделения
+        // приглашённым (`status = 'invited'`), должны быть у актора (`includeInactive: true`).
+        await this.guard.assertEffectiveRolesHeld(actor, created.id, [], tx, {
+          includeInactive: true,
+        });
         const issued = await this.issueToken(tx, created.id, 'invite', actor.id);
         await this.eventBus.emit(
           tx,
@@ -159,10 +164,9 @@ export class InvitationsService {
     const targetId = userId.toLowerCase();
     const committed = await this.tx.run(async (tx) => {
       const user = await this.lockInvitedUser(targetId, tx);
-      // bind (#490, ADR-0034): повторная проверка эффективных ролей — если
-      // подразделению/приглашённому выдали роль шире прав актора, перевыпускать
-      // ссылку и забирать сырой токен нельзя.
-      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx);
+      // bind (#490, #1639, ADR-0034): повторная проверка ролей приглашённого (`includeInactive: true`) —
+      // если подразделению выдали роль шире прав актора, управлять приглашением и забирать токен нельзя.
+      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx, { includeInactive: true });
       await this.invitations.revokeActive(targetId, 'invite', tx);
       const issued = await this.issueToken(tx, targetId, 'invite', actor.id);
       await this.eventBus.emit(
@@ -203,10 +207,9 @@ export class InvitationsService {
     const targetId = userId.toLowerCase();
     await this.tx.run(async (tx) => {
       const user = await this.lockInvitedUser(targetId, tx);
-      // bind (#490, ADR-0034): повторная проверка эффективных ролей — если
-      // подразделению/приглашённому выдали роль шире прав актора, перевыпускать
-      // ссылку и забирать сырой токен нельзя.
-      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx);
+      // bind (#490, #1639, ADR-0034): повторная проверка ролей приглашённого (`includeInactive: true`) —
+      // если подразделению выдали роль шире прав актора, управлять приглашением и забирать токен нельзя.
+      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx, { includeInactive: true });
       await this.invitations.revokeActive(targetId, 'invite', tx);
       await this.eventBus.emit(
         tx,

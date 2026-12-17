@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Permission } from '@nodus/contracts';
 
 import { RolesService } from './roles.service.js';
 
@@ -44,6 +45,7 @@ describe('RolesService.deleteRole: отзыв доступа (#866)', () => {
       eventBus as never,
       signedUrls as never,
       audience as never,
+      { effectivePermissions: vi.fn(async () => [Permission.ROLE_MANAGE]) } as never,
     );
   });
 

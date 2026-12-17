@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io';
 
-import { registerRoomHandlers, socketConvRooms, MAX_ROOMS_PER_SOCKET } from './rooms.js';
+import { registerRoomHandlers, socketConvRooms, userRoom, MAX_ROOMS_PER_SOCKET } from './rooms.js';
 import type { MembershipStore } from './membership.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
@@ -39,6 +39,14 @@ function join(
     handlers.get('conv:join')!(payload, resolve);
   });
 }
+
+describe('userRoom (#1639)', () => {
+  it('нормализует UUID пользователя к нижнему регистру для надёжной доставки auth:reauth', () => {
+    expect(userRoom('00000000-0000-4000-8000-0000000000A1')).toBe(
+      'user:00000000-0000-4000-8000-0000000000a1',
+    );
+  });
+});
 
 describe('registerRoomHandlers (conv:join/leave)', () => {
   it('член беседы присоединяется с ok, повтор — идемпотентен', async () => {

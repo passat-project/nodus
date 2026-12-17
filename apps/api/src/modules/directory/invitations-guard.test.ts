@@ -48,6 +48,15 @@ describe('InvitationsService: защита RoleAssignmentGuard (SEC-01)', () => 
     await expect(service.reissueInvitation('user-1', ACTOR)).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
+    expect(guard.assertEffectiveRolesHeld).toHaveBeenCalledWith(
+      ACTOR,
+      'user-1',
+      [],
+      {},
+      {
+        includeInactive: true,
+      },
+    );
     expect(invitations.revokeActive).not.toHaveBeenCalled();
     expect(invitations.createToken).not.toHaveBeenCalled();
   });

@@ -1,7 +1,7 @@
 import { Plus, Search } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Role } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -10,40 +10,95 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { usePrefetchRoleMembers, useRoleMembers, useToggleRoleMember } from '../api/role-admin.js';
 import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
-import { useUsersSearch } from '../api/users-list.js';
-import { useDebouncedValue } from '../lib/use-debounced-value.js';
+import { useActiveUsersList } from '../api/users-list.js';
+import { useAuthStore } from '../auth-store.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../ui/segmented-control.js';
 import { isLockedRole } from './access-model.js';
+import { buildMemberUserGroups, type MemberUserOption } from './role-members-model.js';
 
 type Tab = 'users' | 'departments';
 
 /**
- * Состав роли (модель Битрикс24 «Сотрудники и отделы»): поповер у кнопки
- * «+» в шапке столбца. Один список с флажками — отмеченные входят в роль,
- * клик добавляет/убирает мгновенно (оптимистично). Две вкладки: сотрудники
- * (серверный поиск) и подразделения (их сотрудники получают роль целиком).
- * У «Администратора» вкладки подразделений нет: его состав — только
- * конкретные сотрудники (ADR-0034, п. 5).
+ * Состав роли (модель Битрикс24 «Сотрудники и отделы», #379, #1632): поповер у кнопки
+ * «+» в шапке столбца. Полный справочник активных сотрудников (без обрезки до 30) и
+ * подразделения; отмеченные участники всегда выводятся в самом верху списка, клик
+ * добавляет/убирает мгновенно (оптимистично). У «Администратора» вкладки подразделений
+ * нет: его состав — только конкретные сотрудники (ADR-0034, п. 5), а править его может
+ * только действующий администратор (#1639).
  */
 export function RoleMembersPopover({ role, canManage }: { role: Role; canManage: boolean }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('users');
   const [text, setText] = useState('');
-  const query = useDebouncedValue(text.trim(), 250);
-  const departmentsAllowed = !isLockedRole(role);
+  const lockedRole = isLockedRole(role);
+  const departmentsAllowed = !lockedRole;
   const activeTab: Tab = departmentsAllowed ? tab : 'users';
+  const isCoreAdmin = useAuthStore(
+    (state) => state.user?.permissions.includes(Permission.CORE_ADMIN) ?? false,
+  );
+  const canEdit = canManage && (!lockedRole || isCoreAdmin);
   const members = useRoleMembers(role.id, open);
   const prefetch = usePrefetchRoleMembers();
-  const people = useUsersSearch(query, { enabled: open && activeTab === 'users' });
+  const people = useActiveUsersList({ enabled: open && activeTab === 'users' });
   const tree = useDepartmentTreeManagement();
   const toggle = useToggleRoleMember();
 
-  const memberUsers = new Set((members.data?.users ?? []).map((user) => user.id));
-  const memberDepartments = new Set((members.data?.departments ?? []).map((dep) => dep.id));
-  const departments = flattenDepartments(tree.data ?? []).filter(
-    (dep) => dep.isActive && dep.name.toLowerCase().includes(query.toLowerCase()),
+  const memberUsersList = useMemo(() => members.data?.users ?? [], [members.data?.users]);
+  const activeUsersList = useMemo(() => people.data?.items ?? [], [people.data?.items]);
+  const memberDepartments = useMemo(
+    () => new Set((members.data?.departments ?? []).map((dep) => dep.id)),
+    [members.data?.departments],
+  );
+  const userGroups = useMemo(
+    () => buildMemberUserGroups(memberUsersList, activeUsersList, text),
+    [memberUsersList, activeUsersList, text],
+  );
+  const departmentGroups = useMemo(() => {
+    const q = text.trim().toLocaleLowerCase();
+    const visible = flattenDepartments(tree.data ?? []).filter(
+      (dep) => dep.isActive && (!q || dep.name.toLocaleLowerCase().includes(q)),
+    );
+    return {
+      selected: visible.filter((dep) => memberDepartments.has(dep.id)),
+      others: visible.filter((dep) => !memberDepartments.has(dep.id)),
+    };
+  }, [memberDepartments, text, tree.data]);
+
+  const usersLoading = members.isPending || (people.isPending && userGroups.selected.length === 0);
+  const hasUsers = userGroups.selected.length > 0 || userGroups.others.length > 0;
+  const hasDepartments = departmentGroups.selected.length > 0 || departmentGroups.others.length > 0;
+
+  const renderUserRow = (user: MemberUserOption) => (
+    <Row
+      key={user.id}
+      on={user.selected}
+      disabled={!canEdit || !members.data}
+      label={withoutPatronymic(user.displayName)}
+      hint={user.positionName ?? undefined}
+      leading={
+        <PersonAvatar
+          name={user.displayName}
+          avatarUrl={user.avatarUrl}
+          className="size-6 shrink-0"
+        />
+      }
+      onToggle={() =>
+        toggle.mutate({
+          roleId: role.id,
+          target: {
+            kind: 'user',
+            ref: {
+              id: user.id,
+              displayName: user.displayName,
+              avatarUrl: user.avatarUrl,
+            },
+          },
+          add: !user.selected,
+        })
+      }
+    />
   );
 
   return (
@@ -96,72 +151,62 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
           />
         </div>
         <div className="max-h-64 min-h-40 overflow-y-auto" data-no-scrollbar>
-          {members.isPending ? (
-            <div className="flex flex-col gap-1.5 p-1.5">
-              {Array.from({ length: 4 }, (_, index) => (
-                <Skeleton key={index} className="h-8 w-full" />
-              ))}
-            </div>
-          ) : activeTab === 'users' ? (
-            (people.data?.items ?? []).length === 0 ? (
+          {activeTab === 'users' ? (
+            usersLoading ? (
+              <LoadingSkeleton />
+            ) : !hasUsers ? (
               <Empty />
             ) : (
-              people.data!.items.map((user) => {
-                const on = memberUsers.has(user.id);
-                return (
-                  <Row
-                    key={user.id}
-                    on={on}
-                    disabled={!canManage || !members.data}
-                    label={withoutPatronymic(user.displayName)}
-                    hint={user.positionName ?? undefined}
-                    leading={
-                      <PersonAvatar
-                        name={user.displayName}
-                        avatarUrl={user.avatarUrl}
-                        className="size-6 shrink-0"
-                      />
-                    }
-                    onToggle={() =>
-                      toggle.mutate({
-                        roleId: role.id,
-                        target: {
-                          kind: 'user',
-                          ref: {
-                            id: user.id,
-                            displayName: user.displayName,
-                            avatarUrl: user.avatarUrl,
-                          },
-                        },
-                        add: !on,
-                      })
-                    }
-                  />
-                );
-              })
+              <>
+                {userGroups.selected.map(renderUserRow)}
+                {userGroups.selected.length > 0 && userGroups.others.length > 0 ? (
+                  <div className="my-1 border-t border-border/60" />
+                ) : null}
+                {userGroups.others.map(renderUserRow)}
+              </>
             )
-          ) : departments.length === 0 ? (
+          ) : members.isPending ? (
+            <LoadingSkeleton />
+          ) : !hasDepartments ? (
             <Empty />
           ) : (
-            departments.map((dep) => {
-              const on = memberDepartments.has(dep.id);
-              return (
+            <>
+              {departmentGroups.selected.map((dep) => (
                 <Row
                   key={dep.id}
-                  on={on}
-                  disabled={!canManage || !members.data}
+                  on
+                  disabled={!canEdit || !members.data}
+                  label={dep.name}
+                  indent={0}
+                  onToggle={() =>
+                    toggle.mutate({
+                      roleId: role.id,
+                      target: { kind: 'department', ref: { id: dep.id, name: dep.name } },
+                      add: false,
+                    })
+                  }
+                />
+              ))}
+              {departmentGroups.selected.length > 0 && departmentGroups.others.length > 0 ? (
+                <div className="my-1 border-t border-border/60" />
+              ) : null}
+              {departmentGroups.others.map((dep) => (
+                <Row
+                  key={dep.id}
+                  on={false}
+                  disabled={!canEdit || !members.data}
                   label={dep.name}
                   indent={dep.depth}
                   onToggle={() =>
                     toggle.mutate({
                       roleId: role.id,
                       target: { kind: 'department', ref: { id: dep.id, name: dep.name } },
-                      add: !on,
+                      add: true,
                     })
                   }
                 />
-              );
-            })
+              ))}
+            </>
           )}
         </div>
         <p className="px-1.5 pt-2 text-xs text-muted-foreground">
@@ -169,6 +214,16 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
         </p>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function LoadingSkeleton() {
+  return (
+    <div className="flex flex-col gap-1.5 p-1.5">
+      {Array.from({ length: 4 }, (_, index) => (
+        <Skeleton key={index} className="h-8 w-full" />
+      ))}
+    </div>
   );
 }
 

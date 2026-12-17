@@ -19,6 +19,8 @@ interface AuthState {
   /** Прозрачное обновление access по refresh-cookie; false — обновить не
    *  удалось (сессия мертва ИЛИ сервер недоступен — см. isSessionDead). */
   tryRefresh: () => Promise<boolean>;
+  /** Перечитать карточку `/auth/me` (актуальные права и модули после `auth:reauth`, #1639). */
+  refreshMe: () => Promise<void>;
   /** Точечное обновление карточки вошедшего (#923): правка своего профиля
    *  меняет имя в топбаре без перезагрузки. */
   updateProfile: (patch: Partial<AuthUser>) => void;
@@ -39,6 +41,36 @@ let refreshInFlight: Promise<boolean> | null = null;
 /** Дедуп параллельных bootstrap (гарды /login и оболочки, повторный
  *  beforeLoad после invalidate): один /auth/refresh + /auth/me на всех. */
 let bootstrapInFlight: Promise<void> | null = null;
+
+/** Дедуп параллельных перечитываний `/auth/me` в рамках одного `accessToken` (#1639). */
+let refreshMeInFlight: { token: string; promise: Promise<void> } | null = null;
+
+/**
+ * Извлекает актуальный массив `permissions` из payload свежевыданного access-JWT (#1639):
+ * позволяет мгновенно и без лишнего HTTP-запроса обновить права в UI сразу после
+ * `/auth/refresh` (например, при снятии роли «Администратор»). Для не-JWT строк возвращает `null`.
+ */
+export function extractJwtPermissions(token: string): string[] | null {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    const json = new TextDecoder('utf-8').decode(bytes);
+    const parsed = JSON.parse(json) as { permissions?: unknown };
+    if (
+      Array.isArray(parsed.permissions) &&
+      parsed.permissions.every((item): item is string => typeof item === 'string')
+    ) {
+      return parsed.permissions;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 /** Сессия МЕРТВА — только ответ сервера 401 (AUTH_SESSION_INVALID /
  *  UNAUTHENTICATED). Обрыв сети (ApiError status 0 / TypeError fetch), 5xx,
@@ -111,7 +143,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           }
         }
         // 'unknown' — bootstrap: cookie определяет сессию, актёра подтвердит /auth/me.
-        set({ accessToken: tokens.accessToken });
+        // Для уже авторизованной сессии сразу синхронизируем `user.permissions` из свежего
+        // JWT, чтобы снятые/выданные права применились в UI мгновенно без F5 (#1639).
+        const nextPermissions =
+          current.status === 'authenticated' && current.user
+            ? extractJwtPermissions(tokens.accessToken)
+            : null;
+        set({
+          accessToken: tokens.accessToken,
+          ...(nextPermissions && current.user
+            ? { user: { ...current.user, permissions: nextPermissions } }
+            : {}),
+        });
         return true;
       } catch (error) {
         // Анонимом делает только мёртвая сессия; при недоступном сервере
@@ -128,6 +171,37 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
     })();
     return refreshInFlight;
+  },
+
+  async refreshMe() {
+    const { status, accessToken, user } = get();
+    if (status !== 'authenticated' || !accessToken || !user) return;
+    if (refreshMeInFlight?.token === accessToken) return refreshMeInFlight.promise;
+    const actorId = user.id;
+    let entry: { token: string; promise: Promise<void> } | null = null;
+    const promise = (async () => {
+      try {
+        const fresh = await api<AuthUser>('/auth/me', { bearer: accessToken });
+        // Применяем, только если не сменились ни аккаунт, ни access-токен во вкладке
+        // (иначе медленный ответ от старого токена перезаписал бы более свежие права).
+        if (
+          get().status === 'authenticated' &&
+          get().user?.id === actorId &&
+          get().accessToken === accessToken
+        ) {
+          preloadAvatarImage(fresh.avatarUrl);
+          set({ user: fresh });
+        }
+      } catch {
+        // Ошибка фонового добора `/auth/me` не должна ломать активную сессию:
+        // актуальные `permissions` уже подхвачены из свежего access-JWT.
+      } finally {
+        if (entry && refreshMeInFlight === entry) refreshMeInFlight = null;
+      }
+    })();
+    entry = { token: accessToken, promise };
+    refreshMeInFlight = entry;
+    return promise;
   },
 
   async bootstrap() {

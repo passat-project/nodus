@@ -51,7 +51,11 @@ describe('DepartmentsService.reorder и сброс layoutColumn (#1483)', () => 
     findParentChain: vi.fn(),
     findSubtreeIds: vi.fn(),
   };
-  const users = { findActiveIdsByDepartmentIds: vi.fn(), findRef: vi.fn() };
+  const users = {
+    findActiveIdsByDepartmentIds: vi.fn(),
+    findInvitedIdsByDepartmentIds: vi.fn(),
+    findRef: vi.fn(),
+  };
   const positions = { findRef: vi.fn() };
   const roles = { permissionsByIds: vi.fn(), lockForUpdate: vi.fn(), lockByCodeForUpdate: vi.fn() };
   const membership = { effectiveRoleIds: vi.fn() };
@@ -64,6 +68,7 @@ describe('DepartmentsService.reorder и сброс layoutColumn (#1483)', () => 
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    users.findInvitedIdsByDepartmentIds.mockResolvedValue([]);
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);

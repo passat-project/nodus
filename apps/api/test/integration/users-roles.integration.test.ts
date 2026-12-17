@@ -59,16 +59,18 @@ describe('Назначение ролей сотрудникам (#490)', () => 
   beforeAll(async () => {
     chat = await setupChatFixture(['manager', 'limited', 'employee']);
     const prisma = chat.prisma;
-    // Актор мутаций сотрудников: directory.manage, но без прав других разделов.
+    // Актор мутаций сотрудников: directory.manage + role.manage, но без прав других разделов
+    // (нет task.create и нет core.admin, #490, #1639).
     const usersRole = await role('role-users-manager', [
       Permission.DIRECTORY_MANAGE,
       Permission.DIRECTORY_READ,
+      Permission.ROLE_MANAGE,
     ]);
     await prisma.userRole.create({
       data: { userId: chat.users.manager.id, roleId: usersRole.id },
     });
-    // Роль «Администратор» прогона — два права, как в #379: bind на неё
-    // требует TASK_CREATE, которого держатель directory.manage не имеет.
+    // Роль «Администратор» прогона: core.admin + права управления и TASK_CREATE,
+    // которого держатель directory.manage + role.manage не имеет.
     const admin = await prisma.role.upsert({
       where: { code: SystemRole.ADMIN },
       update: { isSystem: true },
@@ -77,6 +79,9 @@ describe('Назначение ролей сотрудникам (#490)', () => 
     });
     await prisma.rolePermission.createMany({
       data: [
+        { roleId: admin.id, permission: Permission.CORE_ADMIN },
+        { roleId: admin.id, permission: Permission.ROLE_MANAGE },
+        { roleId: admin.id, permission: Permission.DIRECTORY_MANAGE },
         { roleId: admin.id, permission: Permission.DIRECTORY_READ },
         { roleId: admin.id, permission: Permission.TASK_CREATE },
       ],
@@ -233,7 +238,7 @@ describe('Назначение ролей сотрудникам (#490)', () => 
     expect(row?.name).toBe('Переключаемое-legal');
   });
 
-  it('последний администратор: roleIds без admin → 409, деактивация → 409', async () => {
+  it('защита администратора (#490, #1639): не-админу → 403, действующий админ снимает коллегу, последний защищён', async () => {
     const saved = await chat.prisma.userRole.findMany({
       where: { roleId: adminRoleId },
       select: { userId: true },
@@ -247,31 +252,48 @@ describe('Назначение ролей сотрудникам (#490)', () => 
         ],
       });
 
-      const first = await chat.api(manager, 'PATCH', `/directory/users/${limited.id}`, {
+      // Не-админ (даже с directory.manage + role.manage) не может снять админа или уволить его (#1639).
+      const deniedRevoke = await chat.api(manager, 'PATCH', `/directory/users/${limited.id}`, {
         key: randomUUID(),
         body: { roleIds: [] },
       });
-      expect(first.status).toBe(200);
+      expect(deniedRevoke.status).toBe(403);
 
-      const lastByPatch = await chat.api(manager, 'PATCH', `/directory/users/${employee.id}`, {
-        key: randomUUID(),
-        body: { roleIds: [] },
-      });
-      expect(lastByPatch.status).toBe(409);
-      expect(((await lastByPatch.json()) as { code: string }).code).toBe(ErrorCode.ROLE_LAST_ADMIN);
-
-      const lastByDeactivate = await chat.api(
+      const deniedDeactivate = await chat.api(
         manager,
         'POST',
         `/directory/users/${employee.id}/deactivate`,
         { key: randomUUID() },
       );
-      expect(lastByDeactivate.status).toBe(409);
-      expect(((await lastByDeactivate.json()) as { code: string }).code).toBe(
-        ErrorCode.ROLE_LAST_ADMIN,
+      expect(deniedDeactivate.status).toBe(403);
+
+      // Действующий администратор (`limited`) снимает роль `admin` со второго (`employee`).
+      const activeAdmin = await mint(chat.users.limited);
+      const first = await chat.api(activeAdmin, 'PATCH', `/directory/users/${employee.id}`, {
+        key: randomUUID(),
+        body: { roleIds: [] },
+      });
+      expect(first.status).toBe(200);
+
+      // Последний администратор не может снять роль самому себе через профиль и уволить себя.
+      const selfPatch = await chat.api(activeAdmin, 'PATCH', `/directory/users/${limited.id}`, {
+        key: randomUUID(),
+        body: { roleIds: [] },
+      });
+      expect(selfPatch.status).toBe(403);
+
+      const selfDeactivate = await chat.api(
+        activeAdmin,
+        'POST',
+        `/directory/users/${limited.id}/deactivate`,
+        { key: randomUUID() },
+      );
+      expect(selfDeactivate.status).toBe(409);
+      expect(((await selfDeactivate.json()) as { code: string }).code).toBe(
+        ErrorCode.DIRECTORY_SELF_DEACTIVATE,
       );
       const status = await chat.prisma.user.findUnique({
-        where: { id: employee.id },
+        where: { id: limited.id },
         select: { status: true },
       });
       expect(status?.status).toBe('active');

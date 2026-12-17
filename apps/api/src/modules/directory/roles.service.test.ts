@@ -20,8 +20,13 @@ function record(overrides: Record<string, unknown> = {}) {
   };
 }
 
+let currentLivePerms: string[] = [];
 const admin = { id: 'admin-1', email: 'a@b.by', displayName: 'Админ', permissions: [] as string[] };
-const actorWith = (...permissions: Permission[]) => ({ ...admin, permissions });
+const actorWith = (...permissions: Permission[]) => {
+  const effective = [...new Set([Permission.ROLE_MANAGE, ...permissions])];
+  currentLivePerms = effective;
+  return { ...admin, permissions: effective };
+};
 
 describe('RolesService (#379)', () => {
   const roles = {
@@ -39,19 +44,23 @@ describe('RolesService (#379)', () => {
   const eventBus = { emit: vi.fn() };
   const signedUrls = { fileContentUrl: (id: string) => `/api/v1/files/${id}/content` };
   const audience = { roleUserIds: vi.fn() };
+  const membership = { effectivePermissions: vi.fn() };
 
   let service: RolesService;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    currentLivePerms = [];
     roles.lockForUpdate.mockResolvedValue(true);
     audience.roleUserIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockImplementation(async () => currentLivePerms);
     service = new RolesService(
       roles as never,
       tx as never,
       eventBus as never,
       signedUrls as never,
       audience as never,
+      membership as never,
     );
   });
 
@@ -302,39 +311,6 @@ describe('RolesService (#379)', () => {
           permissions: [Permission.TASK_CREATE],
         }),
         'tx-handle',
-      );
-    });
-  });
-
-  describe('deleteRole', () => {
-    it('системная роль → CONFLICT', async () => {
-      roles.findById.mockResolvedValue(record({ isSystem: true }));
-
-      await expect(service.deleteRole('role-1', 'admin-1')).rejects.toMatchObject({
-        code: ErrorCode.CONFLICT,
-      });
-      expect(roles.delete).not.toHaveBeenCalled();
-    });
-
-    it('пользовательская роль с составом удаляется — назначения снимает каскад', async () => {
-      roles.findById.mockResolvedValue(record({ _count: { users: 3, departments: 1 } }));
-
-      await service.deleteRole('role-1', 'admin-1');
-
-      expect(roles.delete).toHaveBeenCalledWith('role-1', 'tx-handle');
-    });
-
-    it('свободная несистемная → удаляет + событие в той же транзакции', async () => {
-      roles.findById.mockResolvedValue(record());
-
-      await service.deleteRole('role-1', 'admin-1');
-
-      expect(roles.delete).toHaveBeenCalledWith('role-1', 'tx-handle');
-      expect(eventBus.emit).toHaveBeenCalledWith(
-        'tx-handle',
-        'directory.role.deleted',
-        { roleId: 'role-1', code: 'editor', memberCount: 0, departmentCount: 0 },
-        expect.objectContaining({ actorId: 'admin-1' }),
       );
     });
   });

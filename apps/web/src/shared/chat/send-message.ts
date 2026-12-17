@@ -31,6 +31,7 @@ import { stableMessageKey } from './message-key.js';
 import { useMentionInviteStore } from './mention-invite-store.js';
 import { enqueueSend } from './send-queue.js';
 import { patchConversationLastMessage } from './ws-apply-conversations.js';
+import { applyBufferedReadsToMessage } from './ws-apply-read-by.js';
 
 /** Оптимистичная отправка (I4): мгновенно в кэш ленты/треда, откат при
  *  ошибке. Ответ в тред дополнительно инкрементирует счётчик корня в кэше
@@ -249,6 +250,15 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
       // с мерджем принесли серверную запись) — тогда не дублируем; запись
       // вовсе отсутствует — вставляем перед хвостом более поздних темпов.
       const key = context?.threadKey ?? chatKeys.messages(conversationId);
+      const isDirect = cachedConversation(queryClient, conversationId)?.type === 'direct';
+      // Догоняем квитанции, пришедшие по WS пока сообщение было в темпе (`seq: 0`, #1638).
+      const confirmed = applyBufferedReadsToMessage(
+        queryClient,
+        conversationId,
+        server,
+        user?.id ?? null,
+        isDirect,
+      );
       queryClient.setQueryData<Paginated<ChatMessage>>(key, (old) => {
         if (!old) return old;
         let settled = false;
@@ -256,20 +266,20 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
           if (settled) return m;
           if (m.id === context?.tempId) {
             settled = true;
-            return server;
+            return confirmed;
           }
           // Темп той же логической отправки (эхо обогнало REST) — заменяем;
           // автор сверяется (ключ уникален в рамках автора, БД).
           if (
             m.seq === 0 &&
-            m.clientMessageId === server.clientMessageId &&
-            m.author.id === server.author.id
+            m.clientMessageId === confirmed.clientMessageId &&
+            m.author.id === confirmed.author.id
           ) {
             settled = true;
-            return server;
+            return confirmed;
           }
           // Серверная версия уже применена (эхо/рефеч) — оставляем её.
-          if (m.id === server.id) {
+          if (m.id === confirmed.id) {
             settled = true;
             return m;
           }
@@ -277,14 +287,14 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         });
         if (!settled) {
           const at = items.findIndex((m) => m.seq === 0);
-          items.splice(at === -1 ? items.length : at, 0, server);
+          items.splice(at === -1 ? items.length : at, 0, confirmed);
         }
         return { ...old, items };
       });
       // Синхронно обновляем lastMessage в списке бесед (#1403), чтобы
       // пришедшая сразу после отправки квитанция chat.message_read нашла актуальный seq.
-      if (server.threadRootId === null) {
-        patchConversationLastMessage(queryClient, conversationId, server);
+      if (confirmed.threadRootId === null) {
+        patchConversationLastMessage(queryClient, conversationId, confirmed);
       }
       // Подсказка приглашения упомянутых не-участников в наблюдатели (#440).
       if (draftScope && server.mentionInvite && server.mentionInvite.users.length > 0) {
