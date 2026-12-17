@@ -72,6 +72,18 @@ export function block(id: string, rows = 1): FeedBlock {
     ),
   };
 }
+/** Блок-пост с полосой обсуждения (`[data-thread-strip]`) под рядом. */
+export function stripBlock(id: string): FeedBlock {
+  return {
+    key: id,
+    messageIds: [id],
+    node: createElement(
+      'div',
+      { 'data-message-id': id },
+      createElement('div', { 'data-thread-strip': '' }),
+    ),
+  };
+}
 export const blocksOf = (...ids: string[]): FeedBlock[] => ids.map((id) => block(id));
 /** Имена блоков `b<from>` … `b<to - 1>`. */
 export const ids = (from: number, to: number): string[] =>
@@ -98,18 +110,20 @@ interface StandProps {
   viewportRef: { current: HTMLDivElement };
   loader?: LoaderOptions;
   pinBottom?: boolean;
+  holdStripOf?: string | null;
 }
 
 /** Пустой список сообщений стенда без догрузки — стабильная ссылка. */
 const NO_ITEMS: ChatMessage[] = [];
 
-function FeedStand({ blocks, layout, viewportRef, loader, pinBottom }: StandProps) {
+function FeedStand({ blocks, layout, viewportRef, loader, pinBottom, holdStripOf }: StandProps) {
   const feedWindow = useFeedWindow({
     scope: layout.scope,
     blocks,
     gap: layout.declaredGap,
     viewportRef,
     pinBottom,
+    holdStripOf,
   });
   probe.window = feedWindow.api;
   // Хук догрузки — всегда (правило хуков): без loader-опции он выключен и
@@ -184,15 +198,21 @@ export function mountFeed(
   viewport.append(container);
   document.body.append(viewport);
   const viewportRef = { current: viewport };
+  let currentBlocks = initial;
+  let currentLoader = loader;
+  let currentHold: string | null = null;
   const draw = (blocks: FeedBlock[], next?: LoaderOptions): void => {
+    currentBlocks = blocks;
+    if (next !== undefined) currentLoader = next;
     rerender(
       withClient(
         createElement(FeedStand, {
           blocks,
           layout,
           viewportRef,
-          loader: next ?? loader,
+          loader: currentLoader,
           pinBottom,
+          holdStripOf: currentHold,
         }),
       ),
     );
@@ -206,6 +226,11 @@ export function mountFeed(
   return {
     viewport,
     renderBlocks: draw,
+    /** Включить/снять удержание полосы треда поста (как смена openThreadId). */
+    holdStrip: (messageId: string | null): void => {
+      currentHold = messageId;
+      act(() => draw(currentBlocks));
+    },
     /** Читатель докрутил: прокрутка, событие и кадр окна — внутри act. */
     scrollTo: (value: number): void => {
       act(() => {

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единая обвязка React окна ленты (#1134): состояние, ссылки, эффекты и порядок прохода геометрии; разрезание разнесло бы порядок sync/якоря */
 import {
   useCallback,
   useEffect,
@@ -28,13 +29,17 @@ import {
   anchorShift,
   applyScrollShift,
   captureAnchor,
+  captureStripHold,
   columnGapOf,
   measureBlocks,
   measureHeader,
   nextWindowRange,
+  rebaseStripHold,
   rowIn,
+  stripHoldShift,
   type FeedAnchor,
   type FeedSnapshot,
+  type StripHold,
 } from './feed-window-geometry.js';
 import {
   averageBlockHeight,
@@ -110,6 +115,7 @@ export function useFeedWindow({
   gap = 0,
   viewportRef,
   pinBottom = false,
+  holdStripOf = null,
 }: {
   /** Ключ памяти высот (беседа/тред) — измерения переживают переключение. */
   scope: string;
@@ -124,6 +130,9 @@ export function useFeedWindow({
    *  фазы: заменяет отдельный компенсатор `useIncomingFollow`, исключая
    *  двойной сдвиг при догрузке истории сверху. */
   pinBottom?: boolean;
+  /** Пост, полосу обсуждения которого держать на месте во время смены ширины
+   *  ленты (#1636): открытие/закрытие треда меняет высоту длинного поста. */
+  holdStripOf?: string | null;
 }): FeedWindowView & { api: FeedWindowApi } {
   const keys = useMemo(() => blocks.map((block) => block.key), [blocks]);
   const keyIndex = useMemo(() => new Map(keys.map((key, i) => [key, i])), [keys]);
@@ -222,6 +231,17 @@ export function useFeedWindow({
     [viewportRef],
   );
 
+  /** Нижний якорь полосы поста (#1636): держит `[data-thread-strip]` в точке
+   *  клика, пока анимируется ширина окна треда; пусто — обычный якорь. */
+  const stripHold = useRef<StripHold | null>(null);
+  const heldStripOf = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (heldStripOf.current === holdStripOf) return;
+    heldStripOf.current = holdStripOf;
+    const viewport = viewportRef.current;
+    stripHold.current = holdStripOf && viewport ? captureStripHold(viewport, holdStripOf) : null;
+  }, [holdStripOf, viewportRef]);
+
   /** Читатель у низа (экран в половине запаса от конца списка — для переноса
    *  окна; в пределах 8 px от дна — для удержания низа при росте пузырей). */
   const trackFollow = useCallback((): void => {
@@ -239,6 +259,7 @@ export function useFeedWindow({
     const current = snapshot.current;
     const viewport = viewportRef.current;
     if (!current || !viewport) return;
+    rebaseStripHold(stripHold.current, viewport);
     const anchor = capture(current.offsets, current.header);
     snapshot.current = { ...current, anchor, scrollTop: viewport.scrollTop };
   }, [capture, trackFollow, viewportRef]);
@@ -276,10 +297,14 @@ export function useFeedWindow({
         gap,
         previous?.header ?? 0,
       );
+      const heldShift =
+        !skipShift && stripHold.current ? stripHoldShift(stripHold.current, viewport) : null;
       const shift =
-        !skipShift && previous?.anchor
-          ? anchorShift(previous.anchor, current, blockEls.current, offsets)
-          : 0;
+        heldShift !== null
+          ? heldShift
+          : !skipShift && previous?.anchor
+            ? anchorShift(previous.anchor, current, blockEls.current, offsets)
+            : 0;
       const [top, bottom] = spacerPair(offsets, curRange, gap);
 
       // === WRITE-БАТЧ ===
@@ -288,7 +313,11 @@ export function useFeedWindow({
       applySpacer(bottomSpacerRef.current, bottom, gap);
 
       if (!skipShift) {
-        const ready = pinBottomRef.current && wasPinnedAtBottom && canAutoFollow.current();
+        const ready =
+          heldShift === null &&
+          pinBottomRef.current &&
+          wasPinnedAtBottom &&
+          canAutoFollow.current();
         const pin = ready && !isFeedPinSuppressed(viewport) && !isScrollAnimating(viewport);
         applyScrollShift(viewport, shift, pin, previous?.scrollTop ?? null);
       }

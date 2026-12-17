@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { captureStripHold } from './feed-window-geometry.js';
+import { FeedLayout, GAP, ROW_H } from './feed-layout.js';
+import { block, ids, mountFeed, resetFeed, stripBlock } from './feed-window.fixture.js';
+
+/** #1636: нижний якорь полосы обсуждения поста при смене ширины ленты. */
+
+const STEP = ROW_H + GAP;
+const HEADER = 20 + GAP;
+const atBlock = (index: number, screen = 0): number => HEADER + index * STEP - screen;
+
+const withStrip = () => ids(0, 120).map((id) => (id === 'b30' ? stripBlock(id) : block(id)));
+
+function mountedWithStrip(extra = 0) {
+  const layout = new FeedLayout();
+  if (extra > 0) layout.extraOf.set('b30', extra);
+  const feed = mountFeed(layout, withStrip());
+  return { layout, feed };
+}
+
+function stripBottom(layout: FeedLayout): number {
+  const strip = document.querySelector('[data-thread-strip]');
+  if (!strip) throw new Error('полоса поста не смонтирована');
+  return layout.rectOf(strip).bottom - layout.viewportTop;
+}
+
+afterEach(resetFeed);
+
+describe('useFeedWindow — удержание полосы треда (#1636)', () => {
+  it('сужение ленты: пост вырос — нижняя кромка полосы осталась в точке клика', () => {
+    const { layout, feed } = mountedWithStrip();
+    feed.scrollTo(atBlock(30, 100));
+    const before = stripBottom(layout);
+    expect(before).toBe(140);
+
+    feed.holdStrip('b30');
+    layout.extraOf.set('b30', 160);
+    feed.resize();
+
+    expect(stripBottom(layout)).toBeCloseTo(before, 1);
+    // Обычный якорь (верх первого видимого ряда) уехал бы вниз вместе с постом.
+    expect(layout.screenTop('[data-message-id="b30"]')).toBe(-60);
+    expect(layout.scrollTop).toBe(atBlock(30, 100) + 160);
+  });
+
+  it('расширение ленты: пост сжался — нижняя кромка полосы осталась на месте', () => {
+    const { layout, feed } = mountedWithStrip(160);
+    feed.scrollTo(atBlock(30, 100));
+    const before = stripBottom(layout);
+    expect(before).toBe(300);
+
+    feed.holdStrip('b30');
+    layout.extraOf.set('b30', 0);
+    feed.resize();
+
+    expect(stripBottom(layout)).toBeCloseTo(before, 1);
+    expect(layout.scrollTop).toBe(atBlock(30, 100) - 160);
+  });
+
+  it('снятие удержания возвращает обычный якорь (верх первого видимого ряда)', () => {
+    const { layout, feed } = mountedWithStrip();
+    feed.scrollTo(atBlock(30, 10));
+    feed.holdStrip('b30');
+    feed.holdStrip(null);
+
+    layout.extraOf.set('b30', 100);
+    feed.resize();
+
+    expect(layout.screenTop('[data-message-id="b30"]')).toBe(10);
+    expect(stripBottom(layout)).toBe(150);
+  });
+
+  it('не удерживает, если полоса не смонтирована или вне вьюпорта', () => {
+    const { feed } = mountedWithStrip();
+    expect(captureStripHold(feed.viewport, 'b30')).toBeNull();
+    feed.scrollTo(atBlock(30, -100));
+    expect(captureStripHold(feed.viewport, 'b30')).toBeNull();
+  });
+});

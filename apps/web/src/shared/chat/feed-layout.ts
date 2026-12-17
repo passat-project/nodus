@@ -15,6 +15,7 @@ export const ROW_H = 40;
 export const SENTINEL_H = 20;
 export const VIEWS_H = 24;
 export const GAP = 12;
+const STRIP_H = 16;
 /** Верх вьюпорта на странице (px) — над лентой шапка приложения. */
 export const VIEWPORT_TOP = 150;
 
@@ -94,6 +95,16 @@ export class FeedLayout {
 
   rectOf(element: Element): DOMRect {
     if (element === this.viewport) return rect(this.viewportTop, this.viewportHeight);
+    if (element.hasAttribute('data-thread-strip')) {
+      // Полоса-тумблер поста — нижняя кромка его блока: рост поста (extraOf)
+      // сдвигает её вниз вместе с низом блока.
+      const stripBlock = element.closest('[data-feed-block]');
+      const box = stripBlock ? this.measure().get(stripBlock as HTMLElement) : undefined;
+      if (box) {
+        const bottom = box.top + box.height - this.scrollTop + this.viewportTop;
+        return rect(bottom - STRIP_H, STRIP_H);
+      }
+    }
     const boxes = this.measure();
     const box = boxes.get(element as HTMLElement);
     if (box) return rect(box.top - this.scrollTop + this.viewportTop, box.height);
