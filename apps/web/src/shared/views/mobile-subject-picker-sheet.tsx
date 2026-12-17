@@ -52,9 +52,14 @@ export function MobileSubjectPickerSheet({
   const canSeeOrg = (permissions ?? []).includes(Permission.DIRECTORY_READ);
   const s = filtersStrings.subjectPicker;
 
+  // Догружаем справочники при открытии листа или при наличии уже выбранных токенов соответствующего типа.
+  const hasDeptToken = tokens.some((t) => t.kind === 'department' || t.kind === 'department_head');
+  const hasRoleToken = tokens.some((t) => t.kind === 'role');
   const usersQuery = useActiveUsersList({ enabled: open });
-  const deptTreeQuery = useDepartmentTreeManagement({ enabled: open && canSeeOrg });
-  const rolesQuery = useRoles({ enabled: open && canSeeOrg });
+  const deptTreeQuery = useDepartmentTreeManagement({
+    enabled: (open || hasDeptToken) && canSeeOrg,
+  });
+  const rolesQuery = useRoles({ enabled: (open || hasRoleToken) && canSeeOrg });
 
   useEffect(() => {
     if (open) setRecent(loadRecentSubjects());

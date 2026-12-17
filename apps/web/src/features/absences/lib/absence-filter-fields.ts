@@ -1,12 +1,12 @@
 import {
   ABSENCE_TYPE_ORDER,
   absenceTypeSchema,
-  isActorToken,
   listSystemFieldLabel,
   ui,
   type Absence,
   type AbsenceStatus,
   type AbsenceType,
+  type RoleMembers,
   type UserListItem,
 } from '@nodus/contracts';
 
@@ -16,9 +16,13 @@ import {
   type FilterFieldDef,
   type FilterOption,
   type FilterState,
-  type FilterValue,
 } from '../../../shared/views/list-filters.js';
 import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
+import {
+  activeDepartmentScope,
+  matchAbsenceActorField,
+  type AbsenceActorFilterContext,
+} from './absence-actor-match.js';
 import { departmentScope, type AbsenceSubject } from './timeline-rows.js';
 
 /** Поля графика по умолчанию в панели быстрого фильтра (#1319). */
@@ -67,17 +71,10 @@ function managerOptions(users: readonly UserListItem[]): FilterOption[] {
     .map((user) => ({ value: user.id, label: user.displayName, avatarUrl: user.avatarUrl }));
 }
 
-function matchUserCondition(userId: string, value: FilterValue): boolean {
-  if (typeof value === 'string') return userId === value;
-  if (!isFilterConditionValue(value)) return true;
-  if (value.op === 'empty' || value.op === 'not_empty') return true;
-  const tokens = Array.isArray(value.value) ? value.value : [];
-  const directIds = tokens
-    .filter((t): t is { kind: 'user'; id: string } => isActorToken(t) && t.kind === 'user')
-    .map((t) => t.id);
-  const hasOtherTokens = tokens.some((t) => !isActorToken(t) || t.kind !== 'user');
-  if (hasOtherTokens || directIds.length === 0) return true;
-  return value.op === 'not_in' ? !directIds.includes(userId) : directIds.includes(userId);
+/** Дополнительный контекст фильтрации субъектов графика отсутствий. */
+export interface AbsenceFilterContext {
+  meId?: string;
+  roleMembersByRoleId?: ReadonlyMap<string, RoleMembers>;
 }
 
 /**
@@ -88,6 +85,7 @@ function matchUserCondition(userId: string, value: FilterValue): boolean {
 export function absenceFilterDefs(
   users: readonly UserListItem[],
   departments: readonly DepartmentOption[],
+  context: AbsenceFilterContext = {},
 ): FilterFieldDef<AbsenceSubject>[] {
   const scopes = new Map<string, Set<string>>();
   const scopeOf = (id: string): Set<string> => {
@@ -97,6 +95,22 @@ export function absenceFilterDefs(
       scopes.set(id, scope);
     }
     return scope;
+  };
+  const activeScopes = new Map<string, Set<string>>();
+  const activeScopeOf = (id: string): Set<string> => {
+    let scope = activeScopes.get(id);
+    if (!scope) {
+      scope = activeDepartmentScope(departments, id);
+      activeScopes.set(id, scope);
+    }
+    return scope;
+  };
+  const actorCtx: AbsenceActorFilterContext = {
+    meId: context.meId,
+    departments,
+    usersById: new Map(users.map((u) => [u.id, u] as const)),
+    roleMembersByRoleId: context.roleMembersByRoleId,
+    activeScopeOf,
   };
   return [
     {
@@ -108,11 +122,7 @@ export function absenceFilterDefs(
         .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'))
         .map((u) => ({ value: u.id, label: u.displayName, avatarUrl: u.avatarUrl })),
       match: ({ user, absences }, value) =>
-        isFilterConditionValue(value) &&
-        Array.isArray(value.value) &&
-        value.value.some((t) => !isActorToken(t) || t.kind !== 'user')
-          ? absences.length > 0
-          : matchUserCondition(user.id, value),
+        matchAbsenceActorField(user.id, value, actorCtx, { hasServerMatch: absences.length > 0 }),
     },
     {
       id: 'department',
@@ -156,13 +166,7 @@ export function absenceFilterDefs(
       label: ui.employees.fieldManager,
       type: 'person',
       options: managerOptions(users),
-      match: ({ user }, value) => {
-        if (typeof value === 'string') return user.managerId === value;
-        if (!isFilterConditionValue(value)) return true;
-        if (value.op === 'empty') return !user.managerId;
-        if (value.op === 'not_empty') return Boolean(user.managerId);
-        return user.managerId ? matchUserCondition(user.managerId, value) : value.op === 'not_in';
-      },
+      match: ({ user }, value) => matchAbsenceActorField(user.managerId, value, actorCtx),
     },
     {
       id: 'absenceType',

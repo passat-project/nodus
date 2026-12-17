@@ -219,6 +219,7 @@ export function MobileFilterFieldsBody<T>({
               key={def.id}
               def={def}
               value={filters[def.id]}
+              actorLabels={workspace.actorLabels}
               onChange={(v) => setFilter(def.id, v)}
               onHide={
                 def.type === 'toggle'

@@ -131,10 +131,14 @@ function formatChipDay(raw: unknown): string {
 }
 
 /** Человекочитаемое значение активного фильтра — для чипа в строке поиска. */
-export function filterValueLabel<T>(def: FilterFieldDef<T>, value: FilterValue): string {
+export function filterValueLabel<T>(
+  def: FilterFieldDef<T>,
+  value: FilterValue,
+  actorLabels?: Readonly<Record<string, string>>,
+): string {
   if (value === undefined) return '';
   if (isFilterConditionValue(value)) {
-    return conditionValueLabel(def, value);
+    return conditionValueLabel(def, value, actorLabels);
   }
   if (typeof value === 'object') {
     if ('from' in value || 'to' in value) {
@@ -149,8 +153,31 @@ export function filterValueLabel<T>(def: FilterFieldDef<T>, value: FilterValue):
   return def.options?.find((o) => o.value === value)?.label ?? String(value);
 }
 
+/** Объединяет кэшированные подписи условия, догруженные справочники и опции поля `person`. */
+function mergeActorTokenLabels<T>(
+  def: FilterFieldDef<T>,
+  condLabels?: Readonly<Record<string, string>>,
+  actorLabels?: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> | undefined {
+  const hasActorLabels = Boolean(actorLabels && Object.keys(actorLabels).length > 0);
+  const hasPersonOptions = def.type === 'person' && Boolean(def.options && def.options.length > 0);
+  if (!hasActorLabels && !hasPersonOptions) return condLabels;
+  const merged: Record<string, string> = {};
+  if (hasPersonOptions && def.options) {
+    // Запасной словарь имён из опций поля `person` на случай, если справочники ещё не загрузились.
+    for (const opt of def.options) merged[`user:${opt.value}`] = opt.label;
+  }
+  if (condLabels) Object.assign(merged, condLabels);
+  if (actorLabels) Object.assign(merged, actorLabels);
+  return merged;
+}
+
 /** Подпись расширенного условия с оператором для чипа. */
-function conditionValueLabel<T>(def: FilterFieldDef<T>, cond: FilterConditionValue): string {
+function conditionValueLabel<T>(
+  def: FilterFieldDef<T>,
+  cond: FilterConditionValue,
+  actorLabels?: Readonly<Record<string, string>>,
+): string {
   const shortOp = filtersStrings.shortOperators[cond.op];
   if (cond.op === 'empty' || cond.op === 'not_empty') {
     return filtersStrings.operators[cond.op];
@@ -163,8 +190,11 @@ function conditionValueLabel<T>(def: FilterFieldDef<T>, cond: FilterConditionVal
     return filtersStrings.relativeDates[rel.preset];
   }
   if (Array.isArray(v)) {
+    const mergedLabels = v.some(isActorToken)
+      ? mergeActorTokenLabels(def, cond.labels, actorLabels)
+      : cond.labels;
     const names = v.map((el) => {
-      if (isActorToken(el)) return actorTokenChipText(el, cond.labels);
+      if (isActorToken(el)) return actorTokenChipText(el, mergedLabels);
       const str = String(el);
       return cond.labels?.[str] ?? def.options?.find((o) => o.value === str)?.label ?? str;
     });
@@ -178,7 +208,8 @@ function conditionValueLabel<T>(def: FilterFieldDef<T>, cond: FilterConditionVal
     return `${from} — ${to}`;
   }
   if (isActorToken(v)) {
-    const label = actorTokenChipText(v, cond.labels);
+    const mergedLabels = mergeActorTokenLabels(def, cond.labels, actorLabels);
+    const label = actorTokenChipText(v, mergedLabels);
     return cond.op === 'ne' ? `${shortOp} ${label}` : label;
   }
   const rawStr =

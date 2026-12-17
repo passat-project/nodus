@@ -154,7 +154,8 @@ export function useRoleMembers(roleId: string, enabled: boolean) {
   });
 }
 
-function fetchRoleMembers(roleId: string): Promise<RoleMembers> {
+/** Запрашивает прямой состав сотрудников и подразделений указанной роли. */
+export function fetchRoleMembers(roleId: string): Promise<RoleMembers> {
   return api<RoleMembers>(`/directory/roles/${roleId}/members`);
 }
 

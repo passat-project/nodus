@@ -249,4 +249,33 @@ describe('SubjectPicker (#1319 / #1444)', () => {
     expect(screen.getByText('Иванов Иван')).toBeDefined();
     expect(screen.queryByText('ГИПы')).toBeNull();
   });
+
+  it('с правом DIRECTORY_READ включает загрузку ролей и отделов до открытия поповера при наличии токенов', () => {
+    rolesSpy.mockClear();
+    useAuthStore.setState({
+      user: {
+        id: 'u-1',
+        email: 'a@b.by',
+        displayName: 'Иванов Иван',
+        permissions: [Permission.DIRECTORY_READ],
+      } as never,
+    });
+
+    renderPicker(
+      [
+        {
+          kind: 'department',
+          id: '00000000-0000-4000-8000-0000000000d1',
+          includeSubdepartments: false,
+        },
+        { kind: 'role', id: '00000000-0000-4000-8000-0000000000r1' },
+      ],
+      vi.fn(),
+    );
+
+    expect(rolesSpy).toHaveBeenLastCalledWith({ enabled: true });
+    expect(screen.getByRole('button', { name: 'Ответственный' }).textContent).toContain(
+      'Выбрано: 2',
+    );
+  });
 });

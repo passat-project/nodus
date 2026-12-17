@@ -19,6 +19,7 @@ import {
 import type { FilterFieldDef } from './list-filters.js';
 import { buildWorkspaceScopeKey } from './list-filters-storage.js';
 import { useFilterWorkspaceQuery } from './list-ext/saved-views-api.js';
+import { useActorTokenLabels } from './use-actor-token-labels.js';
 import { useFilterWorkspaceMutations } from './use-filter-workspace-mutations.js';
 import { useFilterWorkspaceState } from './use-filter-workspace-state.js';
 import type { FilterPreset } from './use-list-toolbar.js';
@@ -119,6 +120,9 @@ export function useFilterWorkspace<T>({
     columnsBridge,
     extBridge,
   });
+
+  // Догруженные справочные подписи для `ActorToken` в активных фильтрах без кэша `labels`.
+  const actorLabels = useActorTokenLabels(state.filters);
 
   const serverFilter = useMemo(
     () =>
@@ -225,6 +229,7 @@ export function useFilterWorkspace<T>({
     getExtSnapshot: extBridge?.getExtSnapshot,
     snapshotColumns: columnsBridge?.snapshotColumns,
     advancedEnabled,
+    actorLabels,
     isPlaceholderData: workspaceQuery.isPlaceholderData,
     isLoadingWorkspace: workspaceQuery.isPending && !workspace,
   };
@@ -239,6 +244,7 @@ type FilterWorkspaceOptionalKeys =
   | 'canCreateCompanyFilter'
   | 'getExtSnapshot'
   | 'snapshotColumns'
+  | 'actorLabels'
   | 'isPlaceholderData';
 
 /** Тип рабочего пространства фильтров; новые поля опциональны в интерфейсе для обратной совместимости тестовых моков. */

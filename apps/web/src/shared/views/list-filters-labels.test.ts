@@ -187,4 +187,48 @@ describe('list-filters: actorTokenChipText для всех видов субъе
     );
     expect(actorTokenChipText({ kind: 'role', id: 'r-12345678' })).toBe(`${s.rolePrefix} r-123456`);
   });
+
+  it('filterValueLabel использует догруженные actorLabels и def.options, когда в условии нет кэша labels', () => {
+    const s = filtersStrings.subjectPicker;
+    const userId = '12345678-0000-4000-8000-000000000001';
+    const deptId = 'db547a03-0000-4000-8000-000000000002';
+    const roleId = 'a1111111-0000-4000-8000-000000000003';
+    const personDef: FilterFieldDef<unknown> = {
+      id: 'user',
+      label: 'Сотрудник',
+      type: 'person',
+      options: [{ value: userId, label: 'Иванов Иван' }],
+      match: () => true,
+    };
+    const extraLabels = {
+      [`dept:${deptId}`]: 'Группа BIM-технологий',
+      [`head:${deptId}`]: 'Группа BIM-технологий',
+      [`role:${roleId}`]: 'ГИПы',
+    };
+    expect(
+      filterValueLabel(
+        personDef,
+        {
+          __cond: true,
+          op: 'in',
+          value: [{ kind: 'department', id: deptId, includeSubdepartments: false }],
+        },
+        extraLabels,
+      ),
+    ).toBe(`${s.departmentPrefix} Группа BIM-технологий`);
+    expect(
+      filterValueLabel(
+        personDef,
+        { __cond: true, op: 'in', value: [{ kind: 'user', id: userId }] },
+        {},
+      ),
+    ).toBe('Иванов Иван');
+    expect(
+      filterValueLabel(
+        personDef,
+        { __cond: true, op: 'in', value: [{ kind: 'role', id: roleId }] },
+        extraLabels,
+      ),
+    ).toBe(`${s.rolePrefix} ГИПы`);
+  });
 });

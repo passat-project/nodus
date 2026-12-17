@@ -54,11 +54,15 @@ export function SubjectPicker({
     mode === 'filter_actors' && (permissions ?? []).includes(Permission.DIRECTORY_READ);
   const s = filtersStrings.subjectPicker;
 
-  // Загружаем список людей при открытии или когда уже выбраны пользователи (чтобы показать их аватары в триггере).
+  // Загружаем справочники при открытии или когда уже выбраны токены, чтобы триггер сразу показывал имена и аватары.
   const hasUserToken = tokens.some((t) => t.kind === 'user');
+  const hasDeptToken = tokens.some((t) => t.kind === 'department' || t.kind === 'department_head');
+  const hasRoleToken = tokens.some((t) => t.kind === 'role');
   const usersQuery = useActiveUsersList({ enabled: open || hasUserToken });
-  const deptTreeQuery = useDepartmentTreeManagement({ enabled: open && canSeeOrg });
-  const rolesQuery = useRoles({ enabled: open && canSeeOrg });
+  const deptTreeQuery = useDepartmentTreeManagement({
+    enabled: (open || hasDeptToken) && canSeeOrg,
+  });
+  const rolesQuery = useRoles({ enabled: (open || hasRoleToken) && canSeeOrg });
 
   const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
