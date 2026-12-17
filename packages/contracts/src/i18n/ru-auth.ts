@@ -7,7 +7,8 @@ export const authStrings = {
   subtitle: 'Вход в корпоративный портал',
   email: 'Рабочая почта',
   password: 'Пароль',
-  showPassword: 'Показать пароль',
+  /** Без слова «пароль», чтобы Playwright `getByLabel('Пароль')` не конфликтовал с кнопкой (#1641). */
+  showPassword: 'Показать символы',
   submit: 'Войти',
   submitting: 'Входим…',
   fallbackError: 'Не удалось войти, попробуйте ещё раз',

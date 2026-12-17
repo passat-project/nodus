@@ -25,7 +25,7 @@ function PasswordInput({
   disabled,
   spellCheck = false,
   autoCapitalize = 'none',
-  toggleLabel = 'Показать пароль',
+  toggleLabel = 'Показать символы',
   ...props
 }: PasswordInputProps) {
   // По умолчанию пароль скрыт; состояние сбрасывается при размонтировании формы.
