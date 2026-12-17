@@ -7,17 +7,20 @@ import type { ChatMessage as ChatMessageDTO } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { ChatMessageItem } from './chat-message.js';
+import { MentionTargetProvider } from './chat-message-author.js';
+import { PostCard } from './post-card.js';
 import {
-  composerKeysForConversation,
-  insertMentionIntoComposer,
   registerComposerInsert,
   unregisterComposerInsert,
+  type MentionInsertPayload,
 } from './composer-insert-registry.js';
 
 /**
- * Клик по имени автора пузыря вставляет упоминание в композер беседы/треда
- * через реестр вставки (#1560, канон Битрикс). Провайдеры — как в
- * chat-message.test.tsx: пузырь живёт в дереве с запросами ленты.
+ * Клик по имени автора пузыря/поста вставляет упоминание в композер ХОСТА
+ * ЛЕНТЫ (#1560, канон Битрикс): целевой focusId приходит от хоста через
+ * MentionTargetProvider (ревью #1656: угадывание по полям ChatMessage
+ * исключено — корень треда, каналы, «Избранное»). Хост без провайдера —
+ * имя некликабельно (ложный интерактив и утечка в чужой композер).
  */
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -54,93 +57,127 @@ const message = (overrides: Partial<ChatMessageDTO> = {}): ChatMessageDTO => ({
   ...overrides,
 });
 
+const makeTarget = (insertMention: (payload: MentionInsertPayload) => void) => ({
+  captureSelection: vi.fn(),
+  insertEntityLink: vi.fn(),
+  insertMention,
+});
+
+const mentionButton = () =>
+  screen.getByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) });
+
 afterEach(cleanup);
 
-describe('клик по имени автора — упоминание (#1560)', () => {
-  it('вставляет упоминание в композер беседы (ключ conversation:id)', () => {
+describe('клик по имени автора — упоминание через контекст хоста (#1560, ревью #1656)', () => {
+  it('беседа: провайдер conversation:id → клик вставляет упоминание', () => {
     const insertMention = vi.fn();
-    const target = {
-      captureSelection: vi.fn(),
-      insertEntityLink: vi.fn(),
-      insertMention,
-    };
+    const target = makeTarget(insertMention);
     registerComposerInsert('conversation:conv-1', target);
     renderMessage(
       <TooltipProvider>
-        <ChatMessageItem message={message()} mine={false} showName />
+        <MentionTargetProvider focusId="conversation:conv-1">
+          <ChatMessageItem message={message()} mine={false} showName />
+        </MentionTargetProvider>
       </TooltipProvider>,
     );
-    fireEvent.click(
-      screen.getByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) }),
-    );
+    fireEvent.click(mentionButton());
     expect(insertMention).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
     unregisterComposerInsert('conversation:conv-1', target);
   });
 
-  it('в треде приоритет у композера треда (ключ thread:root)', () => {
+  it('корень треда: провайдер thread:root (у корня threadRootId null — ревью #1656 п.2)', () => {
     const feedInsert = vi.fn();
     const threadInsert = vi.fn();
-    const threadTarget = {
-      captureSelection: vi.fn(),
-      insertEntityLink: vi.fn(),
-      insertMention: threadInsert,
-    };
-    const feedTarget = {
-      captureSelection: vi.fn(),
-      insertEntityLink: vi.fn(),
-      insertMention: feedInsert,
-    };
-    const keys = composerKeysForConversation('conv-1', 'root-1');
-    expect(keys).toEqual(['thread:root-1', 'conversation:conv-1', 'feed:conv-1']);
-    registerComposerInsert('thread:root-1', threadTarget);
-    registerComposerInsert('conversation:conv-1', feedTarget);
-    expect(insertMentionIntoComposer('thread:root-1', { id: 'a', label: 'A' })).toBe(true);
-    expect(threadInsert).toHaveBeenCalled();
+    registerComposerInsert('conversation:conv-1', makeTarget(feedInsert));
+    registerComposerInsert('thread:root-1', makeTarget(threadInsert));
+    renderMessage(
+      <TooltipProvider>
+        {/* Корневой пост треда: threadRootId null, тред = root.id (контракт). */}
+        <MentionTargetProvider focusId="thread:root-1">
+          <ChatMessageItem message={message()} mine={false} showName />
+        </MentionTargetProvider>
+      </TooltipProvider>,
+    );
+    fireEvent.click(mentionButton());
+    expect(threadInsert).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
     expect(feedInsert).not.toHaveBeenCalled();
-    unregisterComposerInsert('thread:root-1', threadTarget);
-    unregisterComposerInsert('conversation:conv-1', feedTarget);
+    unregisterComposerInsert('conversation:conv-1', makeTarget(feedInsert));
+    unregisterComposerInsert('thread:root-1', makeTarget(threadInsert));
   });
 
-  it('без зарегистрированного композера клик безопасен (без исключений)', () => {
+  it('без провайдера (Избранное/окна-источники) — кнопки имени нет (ревью #1656 п.4)', () => {
+    const insertMention = vi.fn();
+    registerComposerInsert('conversation:conv-1', makeTarget(insertMention));
     renderMessage(
       <TooltipProvider>
         <ChatMessageItem message={message()} mine={false} showName />
       </TooltipProvider>,
     );
-    expect(() =>
-      fireEvent.click(
-        screen.getByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) }),
-      ),
-    ).not.toThrow();
-    expect(insertMentionIntoComposer('conversation:conv-1', { id: 'a', label: 'A' })).toBe(false);
+    expect(
+      screen.queryByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) }),
+    ).toBeNull();
+    expect(screen.getByText('Анна Ночная')).toBeTruthy();
+    expect(insertMention).not.toHaveBeenCalled();
+    unregisterComposerInsert('conversation:conv-1', makeTarget(insertMention));
   });
 
-  it('кнопка в треде уходит в композер треда, а не беседы (#1560)', () => {
-    const feedInsert = vi.fn();
-    const threadInsert = vi.fn();
-    const threadTarget = {
-      captureSelection: vi.fn(),
-      insertEntityLink: vi.fn(),
-      insertMention: threadInsert,
-    };
-    const feedTarget = {
-      captureSelection: vi.fn(),
-      insertEntityLink: vi.fn(),
-      insertMention: feedInsert,
-    };
-    registerComposerInsert('thread:root-1', threadTarget);
-    registerComposerInsert('conversation:conv-1', feedTarget);
+  it('канал: пост (PostCard) внутри провайдера feed:id → упоминание (ревью #1656 п.1)', () => {
+    const insertMention = vi.fn();
+    const target = makeTarget(insertMention);
+    registerComposerInsert('feed:conv-9', target);
     renderMessage(
       <TooltipProvider>
-        <ChatMessageItem message={message({ threadRootId: 'root-1' })} mine={false} showName />
+        <MentionTargetProvider focusId="feed:conv-9">
+          <PostCard
+            message={message()}
+            mine={false}
+            atEnd={false}
+            showName
+            repliesCount={0}
+            participants={[]}
+            lastReplyAt={null}
+            threadUnread={false}
+            threadOpen={false}
+            onToggleThread={vi.fn()}
+            reactionsHidden
+          />
+        </MentionTargetProvider>
       </TooltipProvider>,
     );
-    fireEvent.click(
-      screen.getByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) }),
+    fireEvent.click(mentionButton());
+    expect(insertMention).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
+    unregisterComposerInsert('feed:conv-9', target);
+  });
+
+  it('медиа-пузырь: имя автора кликабельно (ревью #1656 п.3)', () => {
+    const insertMention = vi.fn();
+    const target = makeTarget(insertMention);
+    registerComposerInsert('conversation:conv-1', target);
+    const media = message({
+      text: '',
+      attachments: [
+        {
+          id: 'att-1',
+          fileId: '00000000-0000-4000-8000-000000000001',
+          kind: 'image',
+          name: 'кадр.png',
+          mime: 'image/png',
+          size: 1000,
+          url: '/api/v1/files/00000000-0000-4000-8000-000000000001/content',
+          width: 800,
+          height: 600,
+        } as ChatMessageDTO['attachments'][number],
+      ],
+    });
+    renderMessage(
+      <TooltipProvider>
+        <MentionTargetProvider focusId="conversation:conv-1">
+          <ChatMessageItem message={media} mine={false} showName />
+        </MentionTargetProvider>
+      </TooltipProvider>,
     );
-    expect(threadInsert).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
-    expect(feedInsert).not.toHaveBeenCalled();
-    unregisterComposerInsert('thread:root-1', threadTarget);
-    unregisterComposerInsert('conversation:conv-1', feedTarget);
+    fireEvent.click(mentionButton());
+    expect(insertMention).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
+    unregisterComposerInsert('conversation:conv-1', target);
   });
 });
