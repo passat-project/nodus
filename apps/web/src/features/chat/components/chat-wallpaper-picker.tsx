@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, ImagePlus, Trash2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -50,22 +50,47 @@ export function ChatWallpaperPicker() {
   const clearCustomPhoto = useChatPrefs((s) => s.clearCustomPhoto);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadSeqRef = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  // Отменяем применение устаревшего результата сжатия при размонтировании.
+  useEffect(() => {
+    return () => {
+      uploadSeqRef.current += 1;
+    };
+  }, []);
+
+  const handleSelectWallpaper = (id: Parameters<typeof setWallpaper>[0]) => {
+    uploadSeqRef.current += 1;
+    setUploading(false);
+    setUploadError(null);
+    setWallpaper(id);
+  };
+
+  const handleClearCustomPhoto = () => {
+    uploadSeqRef.current += 1;
+    setUploading(false);
+    setUploadError(null);
+    clearCustomPhoto();
+  };
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const seq = ++uploadSeqRef.current;
     setUploadError(null);
     setUploading(true);
     try {
       const dataUrl = await compressCustomWallpaper(file);
+      if (seq !== uploadSeqRef.current) return;
       setCustomPhoto(dataUrl);
     } catch {
+      if (seq !== uploadSeqRef.current) return;
       setUploadError(ui.chat.wallpaperCustomError);
     } finally {
-      setUploading(false);
+      if (seq === uploadSeqRef.current) setUploading(false);
     }
   };
 
@@ -105,7 +130,7 @@ export function ChatWallpaperPicker() {
               type="button"
               variant="ghost"
               size="default"
-              onClick={clearCustomPhoto}
+              onClick={handleClearCustomPhoto}
               className="h-[28px] gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
             >
               <Trash2 className="size-[12px] shrink-0" strokeWidth={1.75} />
@@ -122,7 +147,7 @@ export function ChatWallpaperPicker() {
         <button
           type="button"
           aria-pressed={wallpaperId === 'default'}
-          onClick={() => setWallpaper('default')}
+          onClick={() => handleSelectWallpaper('default')}
           className={cn(
             'group flex flex-col gap-1.5 rounded-xl border p-1.5 text-left transition-colors',
             wallpaperId === 'default'
@@ -150,7 +175,7 @@ export function ChatWallpaperPicker() {
           aria-pressed={wallpaperId === 'custom'}
           disabled={uploading}
           onClick={() => {
-            if (customPhotoUrl) setWallpaper('custom');
+            if (customPhotoUrl) handleSelectWallpaper('custom');
             else fileInputRef.current?.click();
           }}
           className={cn(
@@ -198,7 +223,7 @@ export function ChatWallpaperPicker() {
               key={photo.id}
               type="button"
               aria-pressed={active}
-              onClick={() => setWallpaper(photo.id)}
+              onClick={() => handleSelectWallpaper(photo.id)}
               title={meta.name}
               className={cn(
                 'group flex flex-col gap-1.5 rounded-xl border p-1.5 text-left transition-colors',

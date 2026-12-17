@@ -8,8 +8,8 @@ import { Button } from '@nodus/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useDocumentTheme } from '../ui/use-document-theme.js';
 import { useOfficeSession } from './api.js';
+import { useOfficeSessionTheme } from './use-office-session-theme.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
 import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useCloseOnSectionChange } from '../lib/close-on-section-change.js';
@@ -69,14 +69,14 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   }, [target?.fileId]);
 
   const route = useViewerRoute(target, engineFailed);
-  const docTheme = useDocumentTheme();
+  const sessionTheme = useOfficeSessionTheme(mode);
   // Та же сессия, что у тела (кэш TanStack Query): версия, тема и право правки.
   const sessionQuery = useOfficeSession(
     target?.fileId ?? null,
     mode,
     route?.kind === 'office',
     null,
-    docTheme,
+    sessionTheme,
   );
 
   const closeOnEsc = useCallback(

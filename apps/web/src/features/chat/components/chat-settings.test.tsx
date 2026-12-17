@@ -82,4 +82,33 @@ describe('ChatSettings: выбор фона мессенджера и вырав
       expect(screen.getByText(ui.chat.wallpaperCustomError)).toBeTruthy();
     });
   });
+
+  it('игнорирует устаревший результат загрузки, если пользователь переключил фон во время сжатия', async () => {
+    let resolveUpload: ((value: string) => void) | undefined;
+    mockCompress.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveUpload = resolve;
+        }),
+    );
+    const { container } = render(<ChatSettings />);
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['abc'], 'slow.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // Пока картинка сжимается, пользователь выбрал готовый пейзаж.
+    fireEvent.click(
+      screen.getByRole('button', { name: ui.appearance.themes['alpine-meadow'].name }),
+    );
+    expect(useChatPrefs.getState().wallpaperId).toBe('alpine-meadow');
+
+    // Позднее завершение сжатия не должно перезаписать выбранный пейзаж.
+    resolveUpload?.('data:image/webp;base64,LATE');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(useChatPrefs.getState().wallpaperId).toBe('alpine-meadow');
+    expect(useChatPrefs.getState().customPhotoUrl).toBeNull();
+  });
 });

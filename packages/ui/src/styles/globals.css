@@ -1857,11 +1857,11 @@ html[data-keyboard-open] [data-mobile-keyboard-safe] {
 }
 
 [data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='bubble-outline'] {
-  filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.14)) drop-shadow(0 0 0.6px rgb(15 23 42 / 0.16));
+  filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.16));
 }
 
 [data-theme='dark'][data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='bubble-outline'] {
-  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.45)) drop-shadow(0 0 0.6px rgb(255 255 255 / 0.14));
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.45));
 }
 
 [data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='post-surface'] {
@@ -1877,10 +1877,16 @@ html[data-keyboard-open] [data-mobile-keyboard-safe] {
 }
 
 [data-chat-wp-kind='photo'] .chat-wallpaper [data-day-chip] > span,
-[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-marker],
-[data-chat-wp-kind='photo'] .chat-wallpaper [data-journal-row] {
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-marker] {
   background-color: color-mix(in oklch, var(--card), transparent 14%);
   backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in oklch, var(--border), var(--foreground) 8%);
+}
+
+/* Строки журнала без backdrop-filter (десятки строк в длинных лентах задач —
+   избегаем лишних GPU-проходов blur, достаточно плотной матовой подложки). */
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-journal-row] {
+  background-color: color-mix(in oklch, var(--card), transparent 10%);
   border: 1px solid color-mix(in oklch, var(--border), var(--foreground) 8%);
 }
 

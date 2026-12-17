@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { chatPrefsEnvelopeSchema, zodPersistMerge } from '../lib/persist-zod.js';
-import type { ChatWallpaperId } from './chat-wallpapers.js';
+import { isSafeCustomWallpaperUrl, type ChatWallpaperId } from './chat-wallpapers.js';
 
 /** Выравнивание сообщений ленты (вердикт владельца 14.09.2026, модель
  *  Телеграма/Битрикс24): 'one' — все сообщения с одной стороны (свои рядом
@@ -28,13 +28,34 @@ interface ChatPrefsState {
 
 export const useChatPrefs = create<ChatPrefsState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       align: 'one',
       wallpaperId: 'default',
       customPhotoUrl: null,
       setAlign: (align) => set({ align }),
       setWallpaper: (wallpaperId) => set({ wallpaperId }),
-      setCustomPhoto: (customPhotoUrl) => set({ customPhotoUrl, wallpaperId: 'custom' }),
+      setCustomPhoto: (customPhotoUrl) => {
+        if (!isSafeCustomWallpaperUrl(customPhotoUrl)) {
+          throw new Error('Недопустимый формат пользовательского фона');
+        }
+        // Сохраняем снимок до мутации: если `localStorage.setItem` бросит QuotaExceededError,
+        // откатываем состояние в памяти, чтобы не сломать последующие setWallpaper/setAlign.
+        const prev = {
+          wallpaperId: get().wallpaperId,
+          customPhotoUrl: get().customPhotoUrl,
+        };
+        try {
+          set({ customPhotoUrl, wallpaperId: 'custom' });
+        } catch (error) {
+          try {
+            set(prev);
+          } catch {
+            // Игнорируем вторичную ошибку записи при восстановлении, главное — не оставить
+            // переполняющий customPhotoUrl в памяти стора.
+          }
+          throw error;
+        }
+      },
       clearCustomPhoto: () =>
         set((state) => ({
           customPhotoUrl: null,

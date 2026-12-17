@@ -7,7 +7,7 @@ import {
   viewSortSchema,
 } from '@nodus/contracts';
 
-import { CHAT_WALLPAPER_IDS } from '../chat/chat-wallpapers.js';
+import { CHAT_WALLPAPER_IDS, isSafeCustomWallpaperUrl } from '../chat/chat-wallpapers.js';
 import { PORTAL_BACKDROP_IDS } from './portal-themes.js';
 
 /**
@@ -74,7 +74,7 @@ export const chatPrefsEnvelopeSchema = z.object({
   wallpaperId: z.enum(CHAT_WALLPAPER_IDS).catch('default'),
   customPhotoUrl: z
     .string()
-    .refine((v) => v.startsWith('data:image/'), 'Ожидается data:image/ URL')
+    .refine(isSafeCustomWallpaperUrl, 'Ожидается безопасный растровый data:image/ URL')
     .nullable()
     .catch(null),
 });
