@@ -88,8 +88,10 @@ describe('клик по имени автора — упоминание чер�
   it('корень треда: провайдер thread:root (у корня threadRootId null — ревью #1656 п.2)', () => {
     const feedInsert = vi.fn();
     const threadInsert = vi.fn();
-    registerComposerInsert('conversation:conv-1', makeTarget(feedInsert));
-    registerComposerInsert('thread:root-1', makeTarget(threadInsert));
+    const feedTarget = makeTarget(feedInsert);
+    const threadTarget = makeTarget(threadInsert);
+    registerComposerInsert('conversation:conv-1', feedTarget);
+    registerComposerInsert('thread:root-1', threadTarget);
     renderMessage(
       <TooltipProvider>
         {/* Корневой пост треда: threadRootId null, тред = root.id (контракт). */}
@@ -101,13 +103,14 @@ describe('клик по имени автора — упоминание чер�
     fireEvent.click(mentionButton());
     expect(threadInsert).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
     expect(feedInsert).not.toHaveBeenCalled();
-    unregisterComposerInsert('conversation:conv-1', makeTarget(feedInsert));
-    unregisterComposerInsert('thread:root-1', makeTarget(threadInsert));
+    unregisterComposerInsert('conversation:conv-1', feedTarget);
+    unregisterComposerInsert('thread:root-1', threadTarget);
   });
 
   it('без провайдера (Избранное/окна-источники) — кнопки имени нет (ревью #1656 п.4)', () => {
     const insertMention = vi.fn();
-    registerComposerInsert('conversation:conv-1', makeTarget(insertMention));
+    const target = makeTarget(insertMention);
+    registerComposerInsert('conversation:conv-1', target);
     renderMessage(
       <TooltipProvider>
         <ChatMessageItem message={message()} mine={false} showName />
@@ -118,7 +121,7 @@ describe('клик по имени автора — упоминание чер�
     ).toBeNull();
     expect(screen.getByText('Анна Ночная')).toBeTruthy();
     expect(insertMention).not.toHaveBeenCalled();
-    unregisterComposerInsert('conversation:conv-1', makeTarget(insertMention));
+    unregisterComposerInsert('conversation:conv-1', target);
   });
 
   it('клик по цитате ответа исполняет переход к оригиналу (строка onClick ReplyHeader)', () => {
