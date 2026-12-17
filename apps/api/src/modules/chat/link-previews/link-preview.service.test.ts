@@ -60,7 +60,7 @@ function makeService(over: Record<string, unknown> = {}) {
     rateLimiter as never,
     logger as never,
   );
-  return { svc, repo, eventBus, storage, rateLimiter };
+  return { svc, repo, eventBus, storage, rateLimiter, logger };
 }
 
 beforeEach(() => {
@@ -221,7 +221,7 @@ describe('LinkPreviewService.processJob', () => {
         siteName: 'example.com',
         image: 'https://cdn.example.com/err.png',
       });
-      const { svc, repo, eventBus, storage } = makeService({
+      const { svc, repo, eventBus, storage, logger } = makeService({
         findAlive: vi.fn(
           async () => new Map([[JOB.normalizedUrl, cacheRow('failed')]] as [string, unknown][]),
         ),
@@ -230,6 +230,11 @@ describe('LinkPreviewService.processJob', () => {
       expect(repo.upsertReady).not.toHaveBeenCalled();
       expect(storage.save).not.toHaveBeenCalled();
       expect(repo.upsertFailed).toHaveBeenCalledWith(JOB.normalizedUrl);
+      // В логи пишется только домен, без пути и query-параметров (#1643).
+      expect(logger.info).toHaveBeenCalledWith(
+        { domain: 'example.com', statusCode },
+        expect.any(String),
+      );
       expect(eventBus.emit).toHaveBeenCalledWith(
         'tx',
         'chat.link_preview_ready',

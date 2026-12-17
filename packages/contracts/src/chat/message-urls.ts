@@ -289,8 +289,10 @@ function tryParseMarkdownLink(
           pos += 2;
           continue;
         }
-        if (ch === '(') parenDepth += 1;
-        else if (ch === ')') {
+        if (ch === '(') {
+          parenDepth += 1;
+          if (parenDepth > 2) return null;
+        } else if (ch === ')') {
           if (parenDepth === 0) return null;
           parenDepth -= 1;
         }

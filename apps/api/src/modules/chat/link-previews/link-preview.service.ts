@@ -163,7 +163,7 @@ export class LinkPreviewService {
         (result.statusCode < 200 || result.statusCode >= 300)
       ) {
         this.logger.info(
-          { normalizedUrl: job.normalizedUrl, statusCode: result.statusCode },
+          { domain: urlDomain(job.normalizedUrl), statusCode: result.statusCode },
           'Превью: внешний сервер вернул неуспешный HTTP-статус',
         );
         await this.repo.upsertFailed(job.normalizedUrl);
@@ -198,7 +198,10 @@ export class LinkPreviewService {
         return;
       }
       // Сеть/таймаут/бот-блокировка — отрицательный кэш на час (заглушка).
-      this.logger.info({ normalizedUrl: job.normalizedUrl, err: error }, 'Превью: фетч не удался');
+      this.logger.info(
+        { domain: urlDomain(job.normalizedUrl), err: error },
+        'Превью: фетч не удался',
+      );
       await this.repo.upsertFailed(job.normalizedUrl);
       await this.emitReady(job, 'failed');
     }
@@ -268,7 +271,7 @@ export class LinkPreviewService {
       );
       return fileId;
     } catch (error) {
-      this.logger.info({ rawImageUrl, err: error }, 'Превью: картинка не сохранена');
+      this.logger.info({ domain, err: error }, 'Превью: картинка не сохранена');
       return null;
     }
   }
