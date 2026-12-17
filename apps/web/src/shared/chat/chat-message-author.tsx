@@ -34,7 +34,7 @@ export function AuthorMentionButton({ message }: { message: ChatMessage }): Reac
           }
         }
       }}
-      className="truncate transition-opacity hover:opacity-80"
+      className="truncate transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
     >
       {shortPersonName(message.author.displayName)}
     </button>
