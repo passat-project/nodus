@@ -91,6 +91,7 @@ async function deleteUserData(prisma: PrismaService, userIds: string[]): Promise
       where: { aggregateType: 'conversation', aggregateId: { in: ids } },
     });
   }
+  await prisma.conversationMember.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.auditLog.deleteMany({ where: { actorId: { in: userIds } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
 }

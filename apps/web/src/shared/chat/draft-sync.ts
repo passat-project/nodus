@@ -1,5 +1,7 @@
 import { api } from '../api-client.js';
+import { queryClient } from '../lib/query-client.js';
 import { useChatDrafts } from './chat-drafts.js';
+import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { toWireText } from './composer-mention-registry.js';
 import { MESSAGE_TEXT_LIMIT } from './composer-submit.js';
 
@@ -130,7 +132,13 @@ function flushAllOnLeave(): void {
   for (const conversationId of lastSent.keys()) {
     scopeKeys.add(`conversation:${conversationId}`);
   }
-  for (const scopeKey of scopeKeys) void flushDraftSync(scopeKey);
+  for (const scopeKey of scopeKeys) {
+    // #1595: сохранённый черновик поднимает беседу в списке — после успешного
+    // PUT перечитываем списки (как это делает cleanup композера при смене беседы).
+    void flushDraftSync(scopeKey).then((sent) => {
+      if (sent) invalidateConversationLists(queryClient);
+    });
+  }
 }
 
 let leaveListenersInstalled = false;

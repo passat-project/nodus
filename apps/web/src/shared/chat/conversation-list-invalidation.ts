@@ -85,8 +85,11 @@ export function warmDirectConversationCache(
 
   // #1595: пустой личный чат (без сообщений и черновика) не попадает в список
   // до первой отправки/сохранения черновика — иначе простое открытие профиля
-  // добавляло бы в список беседу, которой на сервере там нет.
-  const listVisible = ready.lastMessage !== null || ready.draft !== null;
+  // добавляло бы в список беседу, которой на сервере там нет. Предикат повторяет
+  // серверный: живое несистемное сообщение (не удалённое) либо черновик.
+  const lm = ready.lastMessage;
+  const listVisible =
+    ready.draft !== null || (lm !== null && lm.kind !== 'system' && lm.deletedAt === null);
   if (listVisible) {
     queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
       if (!old) return old;

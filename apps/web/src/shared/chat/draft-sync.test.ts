@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('../api-client.js', () => ({ api: apiMock }));
 
+import { queryClient } from '../lib/query-client.js';
 import { flushDraftSync, reconcileServerDraft } from './draft-sync.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
 
@@ -107,6 +108,7 @@ describe('draft-sync — фиксация черновика на уходе', (
   });
 
   it('скрытие вкладки (visibilitychange hidden) шлёт PUT без предварительного flush — слушатели установлены при инициализации модуля', async () => {
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     useChatDrafts.setState({
       drafts: {
         [key(9)]: { ...EMPTY_DRAFT, text: 'скрыли вкладку' },
@@ -121,6 +123,18 @@ describe('draft-sync — фиксация черновика на уходе', (
     expect(apiMock.mock.calls.map((c) => c[1].body.text)).toEqual(
       expect.arrayContaining(['скрыли вкладку', 'вторая беседа']),
     );
+    // #1595: после успешного PUT черновика списки бесед перечитываются —
+    // сохранённый черновик сразу поднимает беседу в списке.
+    await vi.waitFor(() =>
+      expect(
+        invalidateSpy.mock.calls.some(
+          ([arg]) =>
+            JSON.stringify((arg as { queryKey?: unknown })?.queryKey) ===
+            JSON.stringify(['chat', 'conversations']),
+        ),
+      ).toBe(true),
+    );
+    invalidateSpy.mockRestore();
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   });
 });

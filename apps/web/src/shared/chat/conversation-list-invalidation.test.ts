@@ -115,6 +115,7 @@ describe('warmDirectConversationCache (#1589, #1595)', () => {
       kind: 'text',
       authorId: 'u1',
       authorName: 'Анна',
+      deletedAt: null,
       createdAt: '2026-12-16T00:00:00.000Z',
     } as unknown as ConversationListItem['lastMessage']);
 
@@ -125,5 +126,35 @@ describe('warmDirectConversationCache (#1589, #1595)', () => {
         ?.items.map((c) => c.id),
     ).toEqual(['conv-existing']);
     expect(qc.getQueryData(chatKeys.messages('conv-existing'))).toBeUndefined();
+  });
+
+  it('direct с последним системным или удалённым сообщением в списки не попадает (#1595)', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.conversations(), { items: [], nextCursor: null });
+    const systemLast = {
+      id: 'm-sys',
+      seq: 1,
+      kind: 'system',
+      text: '',
+      deletedAt: null,
+      createdAt: '2026-12-16T00:00:00.000Z',
+    } as unknown as ConversationListItem['lastMessage'];
+    const deletedLast = {
+      id: 'm-del',
+      seq: 1,
+      kind: 'text',
+      text: '',
+      deletedAt: '2026-12-16T00:00:00.000Z',
+      createdAt: '2026-12-16T00:00:00.000Z',
+    } as unknown as ConversationListItem['lastMessage'];
+
+    warmDirectConversationCache(qc, makeDirect('conv-sys', systemLast));
+    warmDirectConversationCache(qc, makeDirect('conv-del', deletedLast));
+
+    expect(
+      qc
+        .getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())
+        ?.items.map((c) => c.id),
+    ).toEqual([]);
   });
 });
