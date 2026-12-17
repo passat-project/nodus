@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import logging
 import os
 import threading
 import time
@@ -16,6 +18,40 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
+
+logger = logging.getLogger("nodus_ocr")
+
+# Маркеры фатальных ошибок CUDA/cuDNN в текстах исключений ONNX Runtime (#1663).
+_CUDA_FATAL_MARKERS = (
+    "cuda failure",
+    "cudaerror",
+    "out of memory",
+    "cudnn_status",
+    "bfcarena",
+    "failed to allocate memory",
+)
+
+
+def _load_cuda_runtime() -> object | None:
+    """Загружает `libcudart` для проверки состояния CUDA после инференса (#1663).
+
+    Возвращает `None` в CPU-окружениях и на хостах без CUDA-рантайма.
+    """
+    for soname in ("libcudart.so.13", "libcudart.so.12", "libcudart.so"):
+        try:
+            lib = ctypes.CDLL(soname)
+            lib.cudaPeekAtLastError.restype = ctypes.c_int
+            lib.cudaGetLastError.restype = ctypes.c_int
+            return lib
+        except OSError:
+            continue
+    return None
+
+
+def _is_cuda_runtime_exception(exc: BaseException) -> bool:
+    """Распознаёт фатальные ошибки CUDA/VRAM в исключениях ONNX Runtime."""
+    msg = str(exc).lower()
+    return any(marker in msg for marker in _CUDA_FATAL_MARKERS)
 
 try:
     from rapid_orientation import RapidOrientation
@@ -53,15 +89,81 @@ class OcrEngine:
         self._ocr: RapidOCR | None = None
         self._ori: RapidOrientation | None = None
         self._ready = False
+        self._cuda_failed = False
+        self._cuda_error_reason: str | None = None
+        self._cudart: object | None = None
 
     @property
     def ready(self) -> bool:
-        """Возвращает True после успешной инициализации всех ONNX-сессий."""
-        return self._ready
+        """Возвращает True после успешной инициализации всех ONNX-сессий и при исправной CUDA."""
+        return self._ready and not self._cuda_failed
+
+    @property
+    def cuda_failed(self) -> bool:
+        """Возвращает True, если CUDA-контекст перешёл в состояние фатальной ошибки (OOM и т.п.)."""
+        return self._cuda_failed
+
+    def _trip_cuda_failure(self, reason: str, cause: BaseException | None = None) -> None:
+        """Фиксирует фатальный сбой CUDA, переводит /health в 503 и бросает MemoryError (#1663)."""
+        self._cuda_failed = True
+        self._ready = False
+        self._cuda_error_reason = reason
+        logger.error("Фатальный сбой CUDA OCR — воркер помечен нездоровым: %s", reason)
+        if cause is not None:
+            raise MemoryError(reason) from cause
+        raise MemoryError(reason)
+
+    def _assert_cuda_healthy(self, stage: str) -> None:
+        """Проверяет состояние CUDA-рантайма (ловит тихий sticky CUDA OOM без исключения Python)."""
+        if self.config.device != "cuda":
+            return
+        if self._cuda_failed:
+            raise MemoryError(self._cuda_error_reason or "CUDA-контекст OCR повреждён")
+        if self._cudart is None:
+            return
+        code = int(self._cudart.cudaPeekAtLastError())  # type: ignore[attr-defined]
+        if code != 0:
+            # Сбрасываем буфер последней ошибки и навсегда помечаем воркер нездоровым:
+            # на WDDM/WSL2 после cudaErrorMemoryAllocation контекст остаётся неконсистентным.
+            self._cudart.cudaGetLastError()  # type: ignore[attr-defined]
+            self._trip_cuda_failure(
+                f"Сбой CUDA при OCR ({stage}, код={code}): требуется перезапуск воркера"
+            )
+
+    def _invoke_ocr_unlocked(
+        self,
+        arr: np.ndarray,
+        *,
+        use_det: bool,
+        use_cls: bool,
+        use_rec: bool,
+    ) -> object:
+        """Выполняет вызов RapidOCR под `self._lock` с защитой от тихого CUDA OOM (#1663)."""
+        assert self._ocr is not None, "OcrEngine не инициализирован"
+        self._assert_cuda_healthy("before_infer")
+        try:
+            res = self._ocr(arr, use_det=use_det, use_cls=use_cls, use_rec=use_rec)
+        except Exception as exc:
+            if self.config.device == "cuda":
+                cuda_code = (
+                    int(self._cudart.cudaGetLastError())  # type: ignore[attr-defined]
+                    if self._cudart is not None
+                    else 0
+                )
+                if cuda_code != 0 or _is_cuda_runtime_exception(exc):
+                    self._trip_cuda_failure(
+                        f"Исключение CUDA при OCR (код={cuda_code}): {type(exc).__name__}",
+                        cause=exc,
+                    )
+            raise
+        self._assert_cuda_healthy("after_infer")
+        return res
 
     def initialize(self) -> None:
         """Загружает модели детекции, распознавания и ориентации в память."""
         with self._lock:
+            if self._cuda_failed:
+                raise MemoryError(self._cuda_error_reason or "CUDA-контекст OCR повреждён")
             if self._ready:
                 return
             if RapidOCR is None:
@@ -91,6 +193,19 @@ class OcrEngine:
                 "Rec.lang_type": rec_lang,
                 "Rec.model_type": ModelType.MOBILE,
             }
+            if use_cuda:
+                # Экономная стратегия арены и быстрый подбор алгоритма свёртки (#1663):
+                # дефолтные kNextPowerOfTwo + EXHAUSTIVE в RapidOCR выделяют гигабайтные
+                # буферы на крупных чертежах A1 и провоцируют CUDA failure 2 (OOM).
+                params["EngineConfig.onnxruntime.cuda_ep_cfg.arena_extend_strategy"] = (
+                    "kSameAsRequested"
+                )
+                params["EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search"] = "HEURISTIC"
+                if self.config.cuda_mem_limit_mb > 0:
+                    params["EngineConfig.onnxruntime.cuda_ep_cfg.gpu_mem_limit"] = (
+                        self.config.cuda_mem_limit_mb * 1024 * 1024
+                    )
+                self._cudart = _load_cuda_runtime()
             self._ocr = RapidOCR(params=params)
             self._ori = (
                 RapidOrientation()
@@ -108,13 +223,15 @@ class OcrEngine:
         assert self._ocr is not None, "OcrEngine не инициализирован"
         probe = clamp_image_size(img, self.config.prefilter_max_side)
         try:
-            res = self._ocr(np.array(probe), use_det=True, use_cls=False, use_rec=False)
+            res = self._invoke_ocr_unlocked(
+                np.array(probe), use_det=True, use_cls=False, use_rec=False
+            )
         finally:
             if probe is not img:
                 probe.close()
-        if not res or res.boxes is None:
+        if not res or getattr(res, "boxes", None) is None:
             return 0
-        return len(res.boxes)
+        return len(res.boxes)  # type: ignore[attr-defined]
 
     def _run_raw_ocr(
         self,
@@ -128,17 +245,18 @@ class OcrEngine:
         явно восстанавливаем все три флага на каждом полном запуске.
         """
         assert self._ocr is not None, "OcrEngine не инициализирован"
-        res = self._ocr(
+        res = self._invoke_ocr_unlocked(
             arr,
             use_det=True,
             use_cls=self.config.use_line_cls,
             use_rec=True,
         )
-        if not res or not res.txts:
+        if not res or not getattr(res, "txts", None):
             return [], [], []
-        boxes = res.boxes.tolist() if hasattr(res.boxes, "tolist") else list(res.boxes or [])
-        texts = [str(t) for t in res.txts]
-        scores = [float(s) for s in (res.scores or [])]
+        raw_boxes = getattr(res, "boxes", None)
+        boxes = raw_boxes.tolist() if hasattr(raw_boxes, "tolist") else list(raw_boxes or [])
+        texts = [str(t) for t in res.txts]  # type: ignore[attr-defined]
+        scores = [float(s) for s in (getattr(res, "scores", None) or [])]
         return boxes, texts, scores
 
     def _run_page_ocr(
@@ -198,10 +316,13 @@ class OcrEngine:
                 rotation=0,
                 error="Операция отменена",
             )
+        if self._cuda_failed:
+            raise MemoryError(self._cuda_error_reason or "CUDA-контекст OCR повреждён")
         if not self._ready:
             self.initialize()
 
         with self._lock:
+            self._assert_cuda_healthy("recognize_page")
             if cancel_event is not None and cancel_event.is_set():
                 return OcrPageResult(
                     page=prepared.page,

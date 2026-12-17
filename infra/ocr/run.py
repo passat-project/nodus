@@ -20,8 +20,13 @@ DEFAULT_GRACEFUL_SHUTDOWN_SEC = 30
 
 
 def build_uvicorn_kwargs(cfg: OcrServiceConfig) -> dict[str, object]:
-    """Формирует аргументы запуска `uvicorn.run` на основе валидированной конфигурации."""
-    return {
+    """Формирует аргументы запуска `uvicorn.run` на основе валидированной конфигурации.
+
+    При `workers > 1` отключает HTTP keep-alive (`Connection: close`, `timeout_keep_alive=0`),
+    чтобы клиентский пул соединений Node.js (`undici`/`fetch`) не залипал на одном
+    Uvicorn-процессе, пока остальные воркеры простаивают (#1663).
+    """
+    kwargs: dict[str, object] = {
         # Строковый путь `app:app` обязателен для Uvicorn при `workers > 1` (spawn-режим).
         "app": "app:app",
         "host": cfg.host,
@@ -29,6 +34,10 @@ def build_uvicorn_kwargs(cfg: OcrServiceConfig) -> dict[str, object]:
         "workers": cfg.workers,
         "timeout_graceful_shutdown": DEFAULT_GRACEFUL_SHUTDOWN_SEC,
     }
+    if cfg.workers > 1:
+        kwargs["timeout_keep_alive"] = 0
+        kwargs["headers"] = [("connection", "close")]
+    return kwargs
 
 
 def main() -> None:
