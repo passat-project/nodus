@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import {
   CHAT_EVENTS,
+  NO_PROJECT_SPACE_ID,
   chatBacklinksChangedPayloadSchema,
   type RealtimeEnvelope,
 } from '@nodus/contracts';
@@ -8,6 +9,11 @@ import {
 import { useAuthStore } from '../auth-store.js';
 import { backlinksKeys } from '../chat/backlinks-api.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import {
+  conversationMembershipKeys,
+  forgetRemovedConversation,
+} from '../chat/conversation-list-invalidation.js';
+import { affectedProjectSpaceIds, cachedConversation } from '../chat/conversation-rows.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCalendarKeys } from './calendar-invalidation.js';
@@ -15,6 +21,7 @@ import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { pushDirectoryKeys } from './directory-invalidation.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
+
 import { pushViewsKeys } from './views-invalidation.js';
 import { pushLetterKeys } from './letter-invalidation.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
@@ -27,8 +34,11 @@ import { pushWorkflowKeys } from './workflow-invalidation.js';
 
 /**
  * Обрабатывает событие изменения членства/роли, адресованное текущему пользователю:
- * принудительно обновляет список бесед, а при исключении гасит голосовой плеер и
- * сбрасывает кэш беседы до перезапроса (#1172).
+ * при исключении гасит голосовой плеер и точечно сбрасывает только эту беседу
+ * (#1172, #1633), при смене роли — только инвалидирует её и списки. Остальные
+ * беседы (открытый чат, окна и черновики поверх него) не трогаются.
+ * Инвалидации идут через батчер (коалесинг + джиттер): дубль события от gateway
+ * и события других участников не дают лишних волн рефетча.
  */
 export function handleAboutMeMembership(
   queryClient: QueryClient,
@@ -39,20 +49,30 @@ export function handleAboutMeMembership(
 ): boolean {
   const userId = typeof payload.userId === 'string' ? payload.userId : null;
   if (userId === null || userId !== useAuthStore.getState().user?.id) return false;
-  batcher.push(chatKeys.conversations(), 'feed', { wide: true, force: true });
-  if (conversationId) {
-    const keys = [
-      chatKeys.messages(conversationId),
-      chatKeys.pins(conversationId),
-      chatKeys.threadStates(conversationId),
-      chatKeys.members(conversationId),
-    ];
-    if (removed) {
-      useVoicePlayerStore.getState().stopIfConversation(conversationId);
-      void queryClient.resetQueries({ queryKey: chatKeys.conversations() });
-      for (const key of keys) void queryClient.resetQueries({ queryKey: key });
+  if (!conversationId) {
+    batcher.push(chatKeys.conversations(), 'feed', { force: true });
+    return true;
+  }
+  let spaceIds: string[];
+  if (removed) {
+    useVoicePlayerStore.getState().stopIfConversation(conversationId);
+    spaceIds = forgetRemovedConversation(queryClient, conversationId);
+  } else {
+    const cached = cachedConversation(queryClient, conversationId);
+    spaceIds = affectedProjectSpaceIds(queryClient, conversationId, cached);
+    for (const key of conversationMembershipKeys(queryClient, conversationId)) {
+      batcher.push(key, 'feed', { force: true });
     }
-    for (const key of keys) batcher.push(key, 'feed', { force: true });
+  }
+  batcher.push(chatKeys.conversations(), 'feed', { force: true });
+  for (const spaceId of spaceIds) {
+    const keys = [
+      chatKeys.projectSpaceSummary(spaceId),
+      chatKeys.projectConversationsPrefix(spaceId),
+      chatKeys.projectFeed(spaceId),
+      ...(spaceId !== NO_PROJECT_SPACE_ID ? [chatKeys.projectNodesSummary(spaceId)] : []),
+    ];
+    for (const key of keys) batcher.push(key, 'list', { force: true });
   }
   return true;
 }

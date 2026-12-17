@@ -20,15 +20,12 @@ import {
 export interface EchoMark {
   /** Ключ принесли ТОЛЬКО события текущего пользователя. */
   ownOnly: boolean;
-  /** Куст бесед перечитать целиком, не только списки. */
-  wide: boolean;
 }
 
 export interface PushOptions {
   /** Не считать своё: значение меняется на сервере ПОСЛЕ ответа мутации
    *  (формульная запись) — автору нужно перечитать. */
   force?: boolean;
-  wide?: boolean;
 }
 
 export interface EchoAwareBatcher extends KeyBatcher {
@@ -69,7 +66,6 @@ export function createEchoBatcher(
           marks.set(stamp, {
             // Чужой среди своих снимает гашение; свой среди чужих его не возвращает.
             ownOnly: before === undefined ? own : before.ownOnly && own,
-            wide: (before?.wide ?? false) || options.wide === true,
           });
           batcher.push(key, tier);
         },

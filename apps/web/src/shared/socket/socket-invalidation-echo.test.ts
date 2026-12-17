@@ -250,70 +250,69 @@ describe('эхо собственной мутации не повторяет �
     invalidator.dispose();
   });
 
-  it('меня исключили — кэш беседы сбрасывается сразу и куст перечитывается; сменили мою роль — перечитывается', () => {
-    vi.useFakeTimers();
+  it('меня исключили — сброшена только удалённая беседа; смена роли — только инвалидация', () => {
     useAuthStore.setState({
       status: 'authenticated',
       accessToken: 't',
       user: { id: ME, email: 'me@nodus.by', displayName: 'Я', permissions: [] },
     });
-    const { client, invalidateQueries } = rowsClient();
+    const client = new QueryClient();
+    const row = (id: string) => ({ id }) as ConversationListItem;
+    const pages = { items: [], nextCursor: null };
+    const removedKeys = [
+      chatKeys.byTask('t1'),
+      chatKeys.conversation(CONV),
+      chatKeys.conversationLookup(CONV),
+      chatKeys.messages(CONV),
+      chatKeys.pins(CONV),
+      chatKeys.threadStates(CONV),
+      chatKeys.members(CONV),
+    ];
+    const neighborKeys = [
+      chatKeys.byTask('t2'),
+      chatKeys.direct('u2'),
+      chatKeys.conversation(OTHER_CONVERSATION),
+      chatKeys.conversationLookup(OTHER_CONVERSATION),
+    ];
+    for (const key of removedKeys) {
+      client.setQueryData(key, key === chatKeys.messages(CONV) ? pages : row(CONV));
+    }
+    for (const key of neighborKeys) client.setQueryData(key, row(OTHER_CONVERSATION));
+    client.setQueryData(chatKeys.messages(OTHER_CONVERSATION), pages);
+    client.setQueryData(chatKeys.conversations(), {
+      items: [row(CONV), row(OTHER_CONVERSATION)],
+      nextCursor: null,
+    });
+    const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
+    const resetQueries = vi.spyOn(client, 'resetQueries');
     const invalidator = createRealtimeInvalidator(client);
-    // Куст — одним префиксом (без точечного набора списков), за ним — сама беседа:
-    // доступ отозван или роль сменилась, ответ сервера заменяет кэш.
-    const aboutMe = [
-      LIST,
-      key([...chatKeys.all, 'projects']),
-      ...[
-        chatKeys.messages(CONV),
-        chatKeys.pins(CONV),
-        chatKeys.threadStates(CONV),
-        chatKeys.members(CONV),
-      ].map(key),
-    ];
-    const rowKey = chatKeys.byTask('t1');
-    const feedKey = chatKeys.messages(CONV);
-    /** Строка беседы в карточке и её лента: в кэше или нет. */
-    const cached = () => [
-      client.getQueryData(rowKey) !== undefined,
-      client.getQueryData(feedKey) !== undefined,
-    ];
-    const restore = () => {
-      client.setQueryData(rowKey, { id: CONV } as ConversationListItem);
-      client.setQueryData(feedKey, { items: [], nextCursor: null });
-    };
 
     invalidator.handle(
       event('chat.member_removed', { conversationId: CONV, userId: ME }, COLLEAGUE),
     );
-    // Сразу, до перезапроса: не участнику сервер ответит отказом, а после отказа
-    // библиотека держит прежние данные — переписка оставалась бы на экране.
-    expect(cached()).toEqual([false, false]);
-    vi.advanceTimersByTime(350);
-    expect(invalidated(invalidateQueries)).toEqual(aboutMe);
-    expect(invalidateQueries.mock.calls[0]![0]).toEqual({ queryKey: chatKeys.conversations() });
+    for (const key of removedKeys) expect(client.getQueryData(key)).toBeUndefined();
+    for (const key of neighborKeys) {
+      expect(client.getQueryData(key)).toEqual(row(OTHER_CONVERSATION));
+    }
+    expect(client.getQueryData(chatKeys.messages(OTHER_CONVERSATION))).toEqual(pages);
+    const resetKeys = resetQueries.mock.calls.map((c) =>
+      key((c[0] as { queryKey: readonly unknown[] }).queryKey),
+    );
+    expect(resetKeys).not.toContain(LIST);
+    expect(resetKeys).toContain(key(chatKeys.messages(CONV)));
+    expect(resetKeys).not.toContain(key(chatKeys.messages(OTHER_CONVERSATION)));
+    invalidator.flush();
+    expect(invalidated(invalidateQueries)).toContain(key(chatKeys.unreadSummary()));
 
-    // Смена моей роли — тоже моё событие: гашение здесь недопустимо.
-    restore();
+    // Смена моей роли — данные не обнуляются, только точечная инвалидация.
+    client.setQueryData(chatKeys.messages(CONV), pages);
+    resetQueries.mockClear();
     invalidateQueries.mockClear();
     invalidator.handle(event('chat.member_role_changed', { conversationId: CONV, userId: ME }, ME));
-    // Доступ остаётся: данные на месте, перезапрос принесёт новые права.
-    expect(cached()).toEqual([true, true]);
-    vi.advanceTimersByTime(350);
-    expect(invalidated(invalidateQueries)).toEqual(aboutMe);
-
-    // Исключили ДРУГОГО: мой кэш и мой доступ не тронуты.
-    restore();
-    invalidateQueries.mockClear();
-    invalidator.handle(
-      event('chat.member_removed', { conversationId: CONV, userId: COLLEAGUE }, ME),
-    );
-    vi.advanceTimersByTime(1_500);
-    expect(cached()).toEqual([true, true]);
-    expect(invalidated(invalidateQueries)).not.toContain(key(chatKeys.messages(CONV)));
-    expect(invalidateQueries.mock.calls.some((c) => JSON.stringify(c[0]?.queryKey) === LIST)).toBe(
-      true,
-    );
+    expect(resetQueries).not.toHaveBeenCalled();
+    expect(client.getQueryData(chatKeys.messages(CONV))).toEqual(pages);
+    invalidator.flush();
+    expect(invalidated(invalidateQueries)).toContain(key(chatKeys.members(CONV)));
     invalidator.dispose();
   });
 

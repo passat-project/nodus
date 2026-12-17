@@ -14,6 +14,7 @@ import {
   affectedProjectSpaceIds,
   cachedConversation,
   conversationRowKeys,
+  isProjectConversationsKey,
 } from './conversation-rows.js';
 
 /**
@@ -68,6 +69,104 @@ export function invalidateChatConversationMutation(
 /** Ключ куста бесед (им инвалидируют батчеры и мутации) — провести точечно. */
 export function isConversationListsKey(key: readonly unknown[]): boolean {
   return JSON.stringify(key) === JSON.stringify(chatKeys.conversations());
+}
+
+/** Ключи данных одной беседы (лента с тредами, закрепы, состояния тредов,
+ *  участники, строка `conversation(id)` и одиночные строки беседы) без дублей. */
+export function conversationMembershipKeys(
+  queryClient: QueryClient,
+  conversationId: string,
+): (readonly unknown[])[] {
+  const keys = [
+    chatKeys.messages(conversationId),
+    chatKeys.pins(conversationId),
+    chatKeys.threadStates(conversationId),
+    chatKeys.members(conversationId),
+    chatKeys.conversation(conversationId),
+    ...conversationRowKeys(queryClient, conversationId),
+  ];
+  const seen = new Set<string>();
+  return keys.filter((key) => {
+    const stamp = JSON.stringify(key);
+    if (seen.has(stamp)) return false;
+    seen.add(stamp);
+    return true;
+  });
+}
+
+function withoutConversation(
+  items: ConversationListItem[],
+  conversationId: string,
+): ConversationListItem[] {
+  return items.some((item) => item.id === conversationId)
+    ? items.filter((item) => item.id !== conversationId)
+    : items;
+}
+
+/** Синхронно убирает строку исключённой беседы из кэшей списков, не трогая соседей. */
+function dropConversationFromListCaches(queryClient: QueryClient, conversationId: string): void {
+  queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
+    if (!old) return old;
+    const items = withoutConversation(old.items, conversationId);
+    return items === old.items ? old : { ...old, items };
+  });
+  const stripInfinite = (old: InfiniteData<Paginated<ConversationListItem>> | undefined) => {
+    if (!old) return old;
+    let changed = false;
+    const pages = old.pages.map((page) => {
+      const items = withoutConversation(page.items, conversationId);
+      if (items === page.items) return page;
+      changed = true;
+      return { ...page, items };
+    });
+    return changed ? { ...old, pages } : old;
+  };
+  queryClient.setQueriesData<InfiniteData<Paginated<ConversationListItem>>>(
+    { queryKey: [...chatKeys.conversations(), 'scope'] },
+    stripInfinite,
+  );
+  queryClient.setQueriesData<InfiniteData<Paginated<ConversationListItem>>>(
+    { predicate: (q) => isProjectConversationsKey(q.queryKey) },
+    stripInfinite,
+  );
+  queryClient.setQueriesData<Paginated<ConversationListItem>>(
+    { queryKey: [...chatKeys.conversations(), 'search'] },
+    (old) => {
+      if (!old) return old;
+      const items = withoutConversation(old.items, conversationId);
+      return items === old.items ? old : { ...old, items };
+    },
+  );
+}
+
+/**
+ * Меня исключили из беседы (#1633): синхронно сбрасываем ТОЛЬКО данные этой
+ * беседы и убираем её строку из списков, не обнуляя кэш остальных чатов.
+ * Сброс по префиксу куста `conversations()` обнулил бы все беседы сразу:
+ * открытый чат размонтировался бы (окно стикеров с черновиками закрылось бы),
+ * а список на миг показал бы «Выберите беседу». Инвалидацию списков, сводок и
+ * затронутых пространств проекта делает вызывающий через батчер (джиттер и
+ * коалесинг с событиями других участников). Возвращает затронутые пространства.
+ */
+export function forgetRemovedConversation(
+  queryClient: QueryClient,
+  conversationId: string,
+): string[] {
+  const cached = cachedConversation(queryClient, conversationId);
+  const spaceIds = affectedProjectSpaceIds(queryClient, conversationId, cached);
+  const keys = [
+    ...conversationMembershipKeys(queryClient, conversationId),
+    // Производные кэши беседы (опросы/окно перехода/витрина вложений) — тоже её данные.
+    // Ключи витрины задаём через chatKeys.all без импорта vault-api, чтобы не тянуть
+    // favorites-api в граф тестов с частичными моками.
+    [...chatKeys.all, 'lookup', conversationId],
+    [...chatKeys.all, 'poll-voters', conversationId],
+    [...chatKeys.all, 'vault', 'counts', conversationId],
+    [...chatKeys.all, 'vault', 'list', conversationId],
+  ];
+  for (const key of keys) void queryClient.resetQueries({ queryKey: key });
+  dropConversationFromListCaches(queryClient, conversationId);
+  return spaceIds;
 }
 
 /**
