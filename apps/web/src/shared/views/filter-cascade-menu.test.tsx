@@ -35,4 +35,23 @@ describe('FilterCascadeMenu (#1319)', () => {
     fireEvent.click(screen.getByText('Проверка'));
     expect(onSelect).toHaveBeenCalledWith('s3');
   });
+
+  it('рендерит опции без группы внизу без пустой кнопки-стрелочки и скрывает подпопап при наведении на них', () => {
+    const onSelect = vi.fn();
+    const mixed: FilterOption[] = [...stageOptions, { value: 's-arch', label: 'Архивный этап' }];
+    render(<FilterCascadeMenu groups={groupFilterOptions(mixed)} value="s3" onSelect={onSelect} />);
+
+    expect(screen.getByText('Базовая')).toBeDefined();
+    expect(screen.getByText('Согласование')).toBeDefined();
+    expect(screen.getByText('Архивный этап')).toBeDefined();
+    // Подпопап выбранной группы «Согласование» изначально открыт.
+    expect(screen.getByText('Проверка')).toBeDefined();
+
+    // Наведение на внегрупповую опцию закрывает правый подпопап, клик выбирает её.
+    fireEvent.mouseEnter(screen.getByText('Архивный этап'));
+    expect(screen.queryByText('Проверка')).toBeNull();
+
+    fireEvent.click(screen.getByText('Архивный этап'));
+    expect(onSelect).toHaveBeenCalledWith('s-arch');
+  });
 });
