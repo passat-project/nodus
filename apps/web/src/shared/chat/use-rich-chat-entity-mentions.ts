@@ -109,7 +109,14 @@ export function useRichChatEntityMentions({
       // Пробел после чипа вставляет сама команда insertMention; ПЕРЕД чипом —
       // ведущий пробел, если слева от курсора есть непробельный символ
       // («Привет,@Имя» → «Привет, @Имя», ревью #1656 п.7).
+      // Если селекция — NodeSelection на чипе (клик по чипу открывал поповер),
+      // сводим её в каретку: иначе вставка по диапазону чипа заменила бы его
+      // пробелом/упоминанием (ревью #1656, волна 2).
       insertMention: (payload: MentionInsertPayload) => {
+        const { selection } = editor.state;
+        if (selection.empty === false) {
+          editor.commands.setTextSelection(selection.to);
+        }
         const { $from } = editor.state.selection;
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
         if (textBefore.length > 0 && !/\s$/.test(textBefore)) {
