@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MessageAttachment } from '@nodus/contracts';
 
+import { ImageLightbox } from '../../shared/chat/image-lightbox.js';
 import { useMobileLayerHistory } from './mobile-layer-history.js';
 
 interface MockState {
@@ -177,5 +180,71 @@ describe('useMobileLayerHistory', () => {
     });
     expect(onKeyDown).not.toHaveBeenCalled();
     document.removeEventListener('keydown', onKeyDown);
+  });
+
+  it('регистрирует открытый ImageLightbox (без data-state="open") в истории и закрывает его по history.back()', async () => {
+    vi.useFakeTimers();
+    historyRef.current = createMockHistory('/tasks/123');
+    const onCloseSpy = vi.fn();
+    const image: MessageAttachment = {
+      id: 'img-1',
+      fileId: '00000000-0000-4000-8000-000000000001',
+      name: 'plan.png',
+      size: 1024,
+      mime: 'image/png',
+      kind: 'image',
+      url: '/demo/plan.png',
+      thumbnailUrl: '/demo/plan.png',
+      previewKind: 'image',
+      pdfUrl: null,
+      width: 1200,
+      height: 800,
+    };
+
+    function ViewerHarness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <LayerHost enabled />
+          {open ? (
+            <ImageLightbox
+              images={[image]}
+              index={0}
+              onIndex={vi.fn()}
+              onClose={() => {
+                onCloseSpy();
+                setOpen(false);
+              }}
+            />
+          ) : null}
+        </>
+      );
+    }
+
+    render(<ViewerHarness />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector(
+      '[role="dialog"][aria-modal="true"]',
+    ) as HTMLElement | null;
+    expect(dialog?.dataset.slot).toBe('dialog-content');
+    expect(dialog?.dataset.state).toBeUndefined();
+    expect(historyRef.current.push).toHaveBeenCalledTimes(1);
+    expect(historyRef.current.location.state).toEqual(
+      expect.objectContaining({ nodusOverlay: true, nodusOverlayDepth: 1 }),
+    );
+
+    await act(async () => {
+      historyRef.current.back();
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+    });
+
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(historyRef.current.depth).toBe(1);
+    expect(historyRef.current.location.href).toBe('/tasks/123');
   });
 });
