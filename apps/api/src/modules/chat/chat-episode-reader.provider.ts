@@ -181,6 +181,7 @@ export class ChatEpisodeReaderProvider implements ChatEpisodeReader {
         conversationId,
         id: { in: uniqueIds },
         threadRootId: null,
+        kind: { not: 'system' },
         deletedAt: null,
         obliterated: false,
       },
@@ -215,6 +216,7 @@ export class ChatEpisodeReaderProvider implements ChatEpisodeReader {
       where: {
         conversationId,
         threadRootId: null,
+        kind: { not: 'system' },
         deletedAt: null,
         obliterated: false,
         ...(afterSeq !== null ? { seq: { gt: BigInt(afterSeq) } } : {}),
