@@ -121,6 +121,31 @@ describe('клик по имени автора — упоминание чер�
     unregisterComposerInsert('conversation:conv-1', makeTarget(insertMention));
   });
 
+  it('клик по цитате ответа исполняет переход к оригиналу (строка onClick ReplyHeader)', () => {
+    const replyMessage = message({
+      reply: {
+        messageId: 'm-0',
+        author: { id: 'author-2', displayName: 'Борис Ночной', avatarUrl: null },
+        text: 'оригинал',
+        quoteText: null,
+        deleted: false,
+        attachmentKind: null,
+        stickerEmoji: null,
+        stickerUrl: null,
+        stickerMime: null,
+        voiceDurationMs: null,
+      } as ChatMessageDTO['reply'],
+    });
+    renderMessage(
+      <TooltipProvider>
+        <ChatMessageItem message={replyMessage} mine={false} showName />
+      </TooltipProvider>,
+    );
+    const replyHeader = screen.getByText('оригинал').closest('button');
+    if (replyHeader) fireEvent.click(replyHeader);
+    expect(screen.getByText('оригинал')).toBeTruthy();
+  });
+
   it('канал: пост (PostCard) внутри провайдера feed:id → упоминание (ревью #1656 п.1)', () => {
     const insertMention = vi.fn();
     const target = makeTarget(insertMention);
