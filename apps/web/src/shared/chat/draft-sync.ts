@@ -1,5 +1,7 @@
 import { api } from '../api-client.js';
+import { queryClient } from '../lib/query-client.js';
 import { useChatDrafts } from './chat-drafts.js';
+import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { toWireText } from './composer-mention-registry.js';
 import { MESSAGE_TEXT_LIMIT } from './composer-submit.js';
 
@@ -44,7 +46,8 @@ function scopeConversationId(scopeKey: string): string | null {
   return null;
 }
 
-async function putDraft(conversationId: string, text: string): Promise<void> {
+/** Отправляет черновик на сервер и возвращает true только при успешном сохранении. */
+async function putDraft(conversationId: string, text: string): Promise<boolean> {
   inflight.get(conversationId)?.abort();
   const controller = new AbortController();
   inflight.set(conversationId, controller);
@@ -57,8 +60,10 @@ async function putDraft(conversationId: string, text: string): Promise<void> {
       keepalive: true,
     });
     lastSent.set(conversationId, text);
+    return true;
   } catch {
     // abort/сеть: локальный слой первичен, следующий уход перезапишет сервер.
+    return false;
   } finally {
     if (inflight.get(conversationId) === controller) inflight.delete(conversationId);
   }
@@ -120,7 +125,7 @@ function flushPlan(scopeKey: string): { conversationId: string; text: string } |
 export function flushDraftSync(scopeKey: string): Promise<boolean> {
   const plan = flushPlan(scopeKey);
   if (!plan) return Promise.resolve(false);
-  return putDraft(plan.conversationId, plan.text).then(() => true);
+  return putDraft(plan.conversationId, plan.text);
 }
 
 /** Скрытие вкладки/закрытие страницы: фиксируем все беседы с локальными
@@ -130,7 +135,13 @@ function flushAllOnLeave(): void {
   for (const conversationId of lastSent.keys()) {
     scopeKeys.add(`conversation:${conversationId}`);
   }
-  for (const scopeKey of scopeKeys) void flushDraftSync(scopeKey);
+  for (const scopeKey of scopeKeys) {
+    // #1595: сохранённый черновик поднимает беседу в списке — после успешного
+    // PUT перечитываем списки (как это делает cleanup композера при смене беседы).
+    void flushDraftSync(scopeKey).then((sent) => {
+      if (sent) invalidateConversationLists(queryClient);
+    });
+  }
 }
 
 let leaveListenersInstalled = false;

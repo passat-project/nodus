@@ -9,7 +9,7 @@ import {
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
-import { conversationRowKeys } from '../chat/conversation-rows.js';
+import { conversationRowKeys, inListCaches } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { pruneRemovedReader } from '../chat/ws-apply-conversations.js';
 import {
@@ -207,16 +207,16 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
           // для чужих обновляем только лёгкую сводку непрочитанных; для отложенной (`snoozed`),
           // новой беседы, без DTO или при цитате без автора — рефетч списка (#1511).
-          const isAmbiguousReply = Boolean(msgDto?.replyToId && !msgDto.reply?.author);
           const isRootWithDto =
             Boolean(msgDto) &&
-            !isAmbiguousReply &&
+            !(msgDto?.replyToId && !msgDto.reply?.author) &&
             (payload.threadRootId === null || payload.threadRootId === undefined);
           const cached = conversationId
             ? cachedConversation(queryClient, conversationId)
             : undefined;
           if (conversationId) {
-            if (isRootWithDto && cached !== undefined && !(!own && cached.snoozed)) {
+            const listed = cached !== undefined && inListCaches(queryClient, conversationId);
+            if (isRootWithDto && listed && !(!own && cached.snoozed)) {
               if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
             } else {
               batcher.push(chatKeys.conversations(), 'list');

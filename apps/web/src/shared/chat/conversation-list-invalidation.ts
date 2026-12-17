@@ -7,7 +7,9 @@ import {
 } from '@nodus/contracts';
 
 import { invalidateNow } from '../api/task-invalidate.js';
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
+import { isNotesConversation } from './conversations.js';
 import {
   affectedProjectSpaceIds,
   cachedConversation,
@@ -83,21 +85,39 @@ export function warmDirectConversationCache(
   queryClient.setQueryData(chatKeys.conversation(ready.id), ready);
   queryClient.setQueryData(chatKeys.conversationLookup(ready.id), ready);
 
-  queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
-    if (!old) return old;
-    if (old.items.some((c) => c.id === ready.id)) return old;
-    return { ...old, items: [ready, ...old.items] };
-  });
+  // #1595: пустой личный чат (без сообщений и черновика) не попадает в список
+  // до первой отправки/сохранения черновика — иначе простое открытие профиля
+  // добавляло бы в список беседу, которой на сервере там нет. Исключения
+  // совпадают с серверным предикатом: «Избранное» (с собой), системные
+  // беседы компании и не-direct типы.
+  const meId = useAuthStore.getState().user?.id ?? null;
+  const isListException =
+    ready.type !== 'direct' ||
+    isNotesConversation(ready, meId) ||
+    ready.systemKey === 'company_general' ||
+    ready.systemKey === 'company_news';
+  const lm = ready.lastMessage;
+  const listVisible =
+    isListException ||
+    ready.draft !== null ||
+    (lm !== null && lm.kind !== 'system' && lm.deletedAt === null);
+  if (listVisible) {
+    queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
+      if (!old) return old;
+      if (old.items.some((c) => c.id === ready.id)) return old;
+      return { ...old, items: [ready, ...old.items] };
+    });
 
-  queryClient.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(
-    chatKeys.scoped('chats', undefined, false, false),
-    (old) => {
-      if (!old || old.pages.length === 0) return old;
-      if (old.pages.some((p) => p.items.some((c) => c.id === ready.id))) return old;
-      const [first, ...rest] = old.pages;
-      return { ...old, pages: [{ ...first!, items: [ready, ...first!.items] }, ...rest] };
-    },
-  );
+    queryClient.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(
+      chatKeys.scoped('chats', undefined, false, false),
+      (old) => {
+        if (!old || old.pages.length === 0) return old;
+        if (old.pages.some((p) => p.items.some((c) => c.id === ready.id))) return old;
+        const [first, ...rest] = old.pages;
+        return { ...old, pages: [{ ...first!, items: [ready, ...first!.items] }, ...rest] };
+      },
+    );
+  }
 
   if (
     ready.lastMessage === null &&

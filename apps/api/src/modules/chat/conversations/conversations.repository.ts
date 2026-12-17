@@ -8,6 +8,7 @@ import {
   buildConversationSearchSql,
   LIST_SELECT,
   LIST_SELECT_AS_READER,
+  LIST_VISIBILITY_CONDITION,
   type ConversationListCursor,
   type ConversationListRow,
 } from './conversations-list.select.js';
@@ -79,7 +80,7 @@ export class ConversationsRepository {
     const conditions: Prisma.Sql[] = [Prisma.sql`cm.user_id = ${userId}::uuid`];
     let searchExtraSelect: Prisma.Sql = Prisma.empty;
     let searchRankExpr: Prisma.Sql | null = null;
-    if (opts.searchTitle === undefined) conditions.push(Prisma.sql`cm.hidden = false`);
+    if (opts.searchTitle === undefined) conditions.push(LIST_VISIBILITY_CONDITION);
     if (opts.searchTitle !== undefined) {
       const searchSql = buildConversationSearchSql(userId, {
         searchTitle: opts.searchTitle,

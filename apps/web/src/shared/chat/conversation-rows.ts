@@ -86,6 +86,35 @@ export function cachedConversation(
   return undefined;
 }
 
+/**
+ * Есть ли беседа в кэшах СПИСКОВ (основной список, вкладки `scoped` и списки
+ * задач/писем проектов), а не только в одиночных find-or-create ключах.
+ * #1595: пустой `direct` прогревает одиночный кэш без строки в списках —
+ * WS-событие `message_sent` обязано перечитать список, если строки в нём нет.
+ */
+export function inListCaches(queryClient: QueryClient, conversationId: string): boolean {
+  const lists = queryClient.getQueriesData<
+    Paginated<ConversationListItem> | InfiniteData<Paginated<ConversationListItem>>
+  >({
+    predicate: (q) =>
+      // #1595: фильтрованные scoped-кэши (поиск/фильтры) не считаем списком:
+      // серверный поиск обходит фильтр видимости, пустой direct в нём есть.
+      (q.queryKey[0] === 'chat' &&
+        q.queryKey[1] === 'conversations' &&
+        (q.queryKey.length === 2 || (q.queryKey[2] === 'scope' && q.queryKey.length === 4))) ||
+      isProjectConversationsKey(q.queryKey),
+  });
+  for (const [, data] of lists) {
+    if (!data) continue;
+    if ('pages' in data) {
+      if (data.pages.some((page) => page.items.some((c) => c.id === conversationId))) return true;
+      continue;
+    }
+    if (data.items.some((c) => c.id === conversationId)) return true;
+  }
+  return false;
+}
+
 /** Ищет `spaceId` проектов (и `no-project`), в чьих закэшированных «Лентах» или сводках папок есть `conversationId`. */
 export function findProjectSpaceIdsByConversation(
   queryClient: QueryClient,
