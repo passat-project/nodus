@@ -89,6 +89,11 @@ export function buildChartOption({
           itemWidth: 8,
           itemHeight: 8,
           itemGap: 12,
+          // Пейджер scroll-легенды в токенах темы: библиотечные дефолты —
+          // фикс-синий, не реагирующий на переключение темы портала.
+          pageIconColor: palette.mutedForeground,
+          pageIconInactiveColor: palette.border,
+          pageTextStyle: { color: palette.mutedForeground },
           textStyle: {
             color: palette.mutedForeground,
             fontFamily: palette.fontFamily,
