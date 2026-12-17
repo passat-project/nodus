@@ -24,11 +24,8 @@ import { MarkdownWidget } from './markdown-widget.js';
 import { MediaWidget } from './media-widget.js';
 import { PivotWidget } from './pivot-widget.js';
 import { TableWidget } from './table-widget.js';
-import {
-  WidgetFrameEditToolbar,
-  WidgetFrameHeader,
-  renderWidgetStatusFallback,
-} from './widget-frame-controls.js';
+import { WidgetFrameHeader, renderWidgetStatusFallback } from './widget-frame-controls.js';
+import { WidgetFrameEditToolbar } from './widget-frame-edit-toolbar.js';
 
 interface WidgetFrameProps {
   widget: DashboardWidget;
@@ -226,16 +223,6 @@ export const WidgetFrame = memo(function WidgetFrame({
         query.isFetching && !query.isPending && 'opacity-90',
       )}
     >
-      {isEditing ? (
-        <WidgetFrameEditToolbar
-          widgetId={widget.id}
-          isSelected={isSelected}
-          onSelect={onSelect}
-          onDuplicate={onDuplicate}
-          onRemove={onRemove}
-        />
-      ) : null}
-
       <WidgetFrameHeader
         widget={widget}
         isEditing={isEditing}
@@ -246,6 +233,17 @@ export const WidgetFrame = memo(function WidgetFrame({
         hasViewMenu={hasViewMenu}
         supportsDrilldown={supportsDrilldown}
         hasExportXlsx={Boolean(runtime.exportXlsx && body)}
+        editToolbar={
+          isEditing ? (
+            <WidgetFrameEditToolbar
+              widgetId={widget.id}
+              isSelected={isSelected}
+              onSelect={onSelect}
+              onDuplicate={onDuplicate}
+              onRemove={onRemove}
+            />
+          ) : null
+        }
         onDrilldown={() => triggerDrilldown()}
         onExportPng={() => exportPngRef.current?.()}
         onExportXlsx={() =>

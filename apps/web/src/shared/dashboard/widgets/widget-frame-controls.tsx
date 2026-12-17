@@ -1,14 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
-  Copy,
   Download,
   FileSpreadsheet,
   GripVertical,
   ListFilter,
   MoreHorizontal,
   RefreshCw,
-  Settings2,
-  Trash2,
 } from 'lucide-react';
 import { ui, type DashboardWidget, type WidgetQueryResult } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -28,61 +25,7 @@ const STATUS_FALLBACK_TEXT: Record<string, string> = {
   no_access: ui.home.dashboard.noAccess,
 };
 
-/** Плавающий тулбар действий виджета в режиме редактирования (настройка, дублирование, удаление). */
-export function WidgetFrameEditToolbar({
-  widgetId,
-  isSelected,
-  onSelect,
-  onDuplicate,
-  onRemove,
-}: {
-  widgetId: string;
-  isSelected: boolean;
-  onSelect: (id: string) => void;
-  onDuplicate: (id: string) => void;
-  onRemove: (id: string) => void;
-}) {
-  return (
-    <div
-      className={cn(
-        'absolute top-1.5 right-1.5 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 backdrop-blur-xs transition-opacity',
-        isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100',
-      )}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <button
-        type="button"
-        title={ui.home.dashboard.widgetConfigure}
-        aria-label={ui.home.dashboard.widgetConfigure}
-        onClick={() => onSelect(widgetId)}
-        className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <Settings2 className="size-4" />
-      </button>
-      <button
-        type="button"
-        title={ui.home.dashboard.widgetDuplicate}
-        aria-label={ui.home.dashboard.widgetDuplicate}
-        onClick={() => onDuplicate(widgetId)}
-        className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <Copy className="size-4" />
-      </button>
-      <button
-        type="button"
-        title={ui.home.dashboard.widgetDelete}
-        aria-label={ui.home.dashboard.widgetDelete}
-        onClick={() => onRemove(widgetId)}
-        className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-danger-soft hover:text-danger"
-      >
-        <Trash2 className="size-4" />
-      </button>
-    </div>
-  );
-}
-
-/** Шапка виджета с заголовком, подзаголовком, чипами статуса и меню действий в режиме просмотра. */
+/** Шапка виджета с заголовком, подзаголовком, чипами статуса и меню/тулбаром действий. */
 export function WidgetFrameHeader({
   widget,
   isEditing,
@@ -93,6 +36,7 @@ export function WidgetFrameHeader({
   hasViewMenu,
   supportsDrilldown,
   hasExportXlsx,
+  editToolbar,
   onDrilldown,
   onExportPng,
   onExportXlsx,
@@ -106,6 +50,7 @@ export function WidgetFrameHeader({
   hasViewMenu: boolean;
   supportsDrilldown: boolean;
   hasExportXlsx: boolean;
+  editToolbar?: ReactNode;
   onDrilldown: () => void;
   onExportPng: () => void;
   onExportXlsx: () => void;
@@ -154,7 +99,9 @@ export function WidgetFrameHeader({
         </div>
       </div>
 
-      {!isEditing ? (
+      {isEditing ? (
+        editToolbar
+      ) : (
         <div className="flex shrink-0 items-center gap-1 print:hidden">
           {widget.kind === 'calendar_today' &&
           queryData?.data?.kind === 'calendar_today' &&
@@ -209,7 +156,7 @@ export function WidgetFrameHeader({
             </DropdownMenu>
           ) : null}
         </div>
-      ) : null}
+      )}
     </header>
   );
 }
