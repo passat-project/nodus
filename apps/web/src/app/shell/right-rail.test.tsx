@@ -267,4 +267,71 @@ describe('RightRail — экспресс-мессенджер (#1021, #1511, #16
       hidden: false,
     });
   });
+
+  it('при отключённом модуле chat (I10) полоса скрыта, сотрудники не рендерятся и справочник не запрашивается', () => {
+    usePresenceStore.getState().setStatus('u-new', 'online');
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 'test',
+      user: {
+        id: 'me-1',
+        email: 'me@nodus.by',
+        displayName: 'Я Сам',
+        permissions: [],
+        modules: ['tasks'],
+      },
+    });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <RightRail />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(container.querySelector('aside')?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(mockState.api).not.toHaveBeenCalled();
+  });
+
+  it('при закрытии мессенджера во время полёта POST использует актуальный stack и открывает новую карточку (#1657)', async () => {
+    const oldId = '00000000-0000-4000-8000-000000000001';
+    const nextId = '00000000-0000-4000-8000-000000000002';
+    usePresenceStore.getState().setStatus('u-race', 'online');
+    mockState.cards = `messenger:${oldId}`;
+    let resolvePost!: (value: ConversationListItem) => void;
+    mockState.api.mockImplementationOnce(
+      () =>
+        new Promise<ConversationListItem>((resolve) => {
+          resolvePost = resolve;
+        }),
+    );
+
+    const { rerender, client } = renderRail([], [activeUser('u-race', 'Игорь Гонка')]);
+    fireEvent.click(screen.getByTitle('Игорь Гонка'));
+
+    // Пока POST летит, пользователь закрыл прежнюю карточку мессенджера.
+    mockState.cards = undefined;
+    rerender(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <RightRail />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    resolvePost(directWith(nextId, 'u-race', 'Игорь Гонка'));
+    await waitFor(() => {
+      expect(mockState.navigate).toHaveBeenCalledTimes(1);
+    });
+    // Должен вызваться openCard (без replace: true), а не replaceTop поверх пустого стека.
+    const navCall = mockState.navigate.mock.calls[0]?.[0] as {
+      replace?: boolean;
+      search: (prev: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(navCall.replace).toBeUndefined();
+    expect(navCall.search({})).toMatchObject({ cards: `messenger:${nextId}` });
+  });
 });

@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Pin } from 'lucide-react';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { ui, type ConversationListItem, type PresenceStatus } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -10,6 +10,7 @@ import { usePresence } from '../../features/directory/api/presence.js';
 import { api } from '../../shared/api-client.js';
 import { isDomainMocked } from '../../shared/api/api-mock-config.js';
 import { toastApiError } from '../../shared/api/error-toast.js';
+import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useActiveUsersList } from '../../shared/api/users-list.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import {
@@ -152,8 +153,9 @@ function ChatRailRow({
  * вход в окно ассистента — роботом в топбаре (или Ctrl+J).
  */
 export function RightRail() {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   const { data } = useConversations();
-  const { data: activeUsersData } = useActiveUsersList();
+  const { data: activeUsersData } = useActiveUsersList({ enabled: chatEnabled });
   const { data: mockPresence } = usePresence();
   const wsStatuses = usePresenceStore((s) => s.statuses);
   const me = useAuthStore((s) => s.user);
@@ -161,7 +163,12 @@ export function RightRail() {
   const stack = useCardStack();
   const openCard = useOpenCard();
   const replaceTop = useReplaceTopCard();
-  const hidden = useRailHidden();
+  const hidden = useRailHidden() || !chatEnabled;
+  // Актуальный стек карточек для асинхронного открытия личного диалога (защита от stale closure).
+  const stackRef = useRef(stack);
+  useEffect(() => {
+    stackRef.current = stack;
+  }, [stack]);
   // Идентификатор сотрудника в процессе открытия личного диалога (защита от повторного клика и гонок).
   const openingUserIdRef = useRef<string | null>(null);
 
@@ -181,14 +188,15 @@ export function RightRail() {
   // карточка мессенджера уже открыта — ПОДМЕНЯЕМ беседу без ремаунта панели.
   function showChat(conversationId: string, sourceRect: SourceRect) {
     const ref = { kind: 'messenger' as const, id: conversationId };
-    const top = stack[stack.length - 1];
+    const currentStack = stackRef.current;
+    const top = currentStack[currentStack.length - 1];
     if (top?.kind === 'messenger') replaceTop(ref);
     else openCard(ref, sourceRect);
   }
 
   /** Создаёт или находит личный диалог с активным сотрудником, прогревает кэш и открывает карточку мессенджера. */
   async function openDirectUserChat(userId: string, sourceRect: SourceRect) {
-    if (openingUserIdRef.current === userId) return;
+    if (!chatEnabled || openingUserIdRef.current === userId) return;
     openingUserIdRef.current = userId;
     try {
       const created = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
@@ -224,16 +232,15 @@ export function RightRail() {
   }
 
   // Экспресс-лента: беседы (кроме задач и писем) + активные коллеги online/away без истории переписки.
-  const entries = useMemo(
-    () =>
-      buildRightRailEntries(
-        data?.items ?? [],
-        activeUsersData?.items ?? [],
-        me?.id,
-        presenceStatuses,
-      ),
-    [data?.items, activeUsersData?.items, me?.id, presenceStatuses],
-  );
+  const entries = useMemo(() => {
+    if (!chatEnabled) return [];
+    return buildRightRailEntries(
+      data?.items ?? [],
+      activeUsersData?.items ?? [],
+      me?.id,
+      presenceStatuses,
+    );
+  }, [chatEnabled, data?.items, activeUsersData?.items, me?.id, presenceStatuses]);
 
   return (
     <aside
