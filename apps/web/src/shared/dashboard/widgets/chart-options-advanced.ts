@@ -149,7 +149,7 @@ export function buildAdvancedChartOption(
           return `<div style="font-weight:600">${escapeChartHtml(yLabels[yi] ?? '')} · ${escapeChartHtml(xLabels[xi] ?? '')}</div><div>${valueFormatter.format(val)}${escapeChartHtml(unit)}</div>`;
         },
       },
-      grid: { top: 8, right: 12, bottom: 28, left: 8, outerBoundsMode: 'same' },
+      grid: { top: 8, right: 12, bottom: 28, left: 8, outerBoundsMode: 'same', containLabel: true },
       xAxis: {
         type: 'category',
         data: xLabels,
@@ -232,7 +232,7 @@ export function buildAdvancedChartOption(
         return `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>X: ${x}, Y: ${y}${escapeChartHtml(unit)}</div>`;
       },
     },
-    grid: { top: 12, right: 16, bottom: 24, left: 10, outerBoundsMode: 'same' },
+    grid: { top: 12, right: 16, bottom: 24, left: 10, outerBoundsMode: 'same', containLabel: true },
     xAxis: {
       type: 'value',
       splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },

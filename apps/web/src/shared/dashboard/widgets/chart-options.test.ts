@@ -74,4 +74,32 @@ describe('buildChartOption (#1201, #1466)', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('33%');
   });
+
+  it('подписи осей внутри границ, легенда переносится — узкие виджеты (#1538)', () => {
+    // Декартовы графики: сетка учитывает подписи осей (containLabel) — текст
+    // не заходит на рамку виджета при малой ширине.
+    for (const chartType of ['bar', 'line', 'area', 'combo'] as const) {
+      const option = buildChartOption({
+        chartType,
+        tone: 'chart-2',
+        showLegend: true,
+        points,
+        unit: ' ч',
+        canCrossFilter: true,
+        palette,
+      }) as { grid: { containLabel?: boolean } };
+      expect(option.grid.containLabel).toBe(true);
+    }
+    // Легенда — scroll-тип: на узком виджете переносится, а не вылезает.
+    const donut = buildChartOption({
+      chartType: 'donut',
+      tone: 'chart-2',
+      showLegend: true,
+      points,
+      unit: ' ч',
+      canCrossFilter: true,
+      palette,
+    }) as { legend: { type?: string } };
+    expect((donut.legend as { type?: string }).type).toBe('scroll');
+  });
 });

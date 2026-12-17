@@ -160,12 +160,14 @@ export function buildMultiSeriesChartOption(
       axisPointer: { type: 'shadow' },
     },
     legend: legendConfig(legendVisible),
+    // containLabel (#1538): подписи осей внутри границ сетки при малой ширине.
     grid: {
       top: 12,
       right: 12,
       bottom: legendVisible ? 34 : 22,
       left: 8,
       outerBoundsMode: 'same',
+      containLabel: true,
     },
     xAxis: {
       type: 'category',

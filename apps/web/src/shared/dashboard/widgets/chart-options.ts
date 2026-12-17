@@ -80,6 +80,9 @@ export function buildChartOption({
   const legendConfig = (visible: boolean) =>
     visible
       ? {
+          // scroll (#1538): на узкой диаграмме легенда переносится, а не
+          // вылезает за границы карточки.
+          type: 'scroll' as const,
           bottom: 0,
           left: 'center',
           icon: 'circle',
@@ -185,7 +188,16 @@ export function buildChartOption({
           return `<div style="font-weight:600;margin-bottom:2px">${label}</div><div>${val}${escapeChartHtml(unit)}</div>`;
         },
       },
-      grid: { top: 10, right: 14, bottom: 22, left: 8, outerBoundsMode: 'same' },
+      // containLabel (#1538): подписи осей учитываются в границах сетки и не
+      // заходят на рамку виджета при малой ширине.
+      grid: {
+        top: 10,
+        right: 14,
+        bottom: 22,
+        left: 8,
+        outerBoundsMode: 'same',
+        containLabel: true,
+      },
       xAxis: {
         type: 'category',
         boundaryGap: false,
@@ -236,7 +248,7 @@ export function buildChartOption({
     animationDuration: 260,
     stateAnimation: crispState,
     tooltip: { ...baseTooltip, trigger: 'item', formatter: formatItemTooltip },
-    grid: { top: 10, right: 12, bottom: 22, left: 8, outerBoundsMode: 'same' },
+    grid: { top: 10, right: 12, bottom: 22, left: 8, outerBoundsMode: 'same', containLabel: true },
     xAxis: {
       type: 'category',
       data: points.map((p) => p.label),
