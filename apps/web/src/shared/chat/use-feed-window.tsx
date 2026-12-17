@@ -240,6 +240,36 @@ export function useFeedWindow({
     const viewport = viewportRef.current;
     stripHold.current = holdStripOf && viewport ? captureStripHold(viewport, holdStripOf) : null;
   }, [holdStripOf, viewportRef]);
+  // Ручной ввод во время удержания (колесо/тачпад, касание, скроллбар,
+  // клавиши прокрутки) снимает удержание — читатель управляет лентой сам.
+  useEffect(() => {
+    if (!holdStripOf) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const cancel = (): void => {
+      stripHold.current = null;
+    };
+    const onPointerDown = (e: PointerEvent): void => {
+      if (e.target === viewport) cancel();
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) {
+        cancel();
+      }
+    };
+    viewport.addEventListener('wheel', cancel, { passive: true });
+    viewport.addEventListener('touchstart', cancel, { passive: true });
+    viewport.addEventListener('touchmove', cancel, { passive: true });
+    viewport.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      viewport.removeEventListener('wheel', cancel);
+      viewport.removeEventListener('touchstart', cancel);
+      viewport.removeEventListener('touchmove', cancel);
+      viewport.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [holdStripOf, viewportRef]);
 
   /** Читатель у низа (экран в половине запаса от конца списка — для переноса
    *  окна; в пределах 8 px от дна — для удержания низа при росте пузырей). */

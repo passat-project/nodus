@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { captureStripHold } from './feed-window-geometry.js';
@@ -70,6 +71,24 @@ describe('useFeedWindow — удержание полосы треда (#1636)',
 
     expect(layout.screenTop('[data-message-id="b30"]')).toBe(10);
     expect(stripBottom(layout)).toBe(150);
+  });
+
+  it('ручная прокрутка во время удержания снимает его — лента не откатывает читателя', () => {
+    const { layout, feed } = mountedWithStrip();
+    feed.scrollTo(atBlock(30, 100));
+    feed.holdStrip('b30');
+    // Читатель крутит ленту дальше, пока идёт анимация ширины треда.
+    act(() => {
+      feed.viewport.dispatchEvent(new Event('wheel', { bubbles: true }));
+    });
+    const userScroll = atBlock(30, 100) + 200;
+    feed.scrollTo(userScroll);
+    layout.extraOf.set('b30', 160);
+    feed.resize();
+    // Обычный якорь: первый видимый ряд (b32) остаётся на месте; полоса
+    // удержания его бы отменила и вернула scrollTop к точке клика.
+    expect(layout.screenTop('[data-message-id="b32"]')).toBe(4);
+    expect(layout.scrollTop).toBe(userScroll + 160);
   });
 
   it('не удерживает, если полоса не смонтирована или вне вьюпорта', () => {
