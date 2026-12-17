@@ -37,6 +37,7 @@ export function SystemLogCollapseRow({
     <div className="flex w-full min-w-0 py-0.5">
       <button
         type="button"
+        data-journal-row=""
         onClick={onToggle}
         className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
       >

@@ -1877,7 +1877,8 @@ html[data-keyboard-open] [data-mobile-keyboard-safe] {
 }
 
 [data-chat-wp-kind='photo'] .chat-wallpaper [data-day-chip] > span,
-[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-marker] {
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-marker],
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-pill] {
   background-color: color-mix(in oklch, var(--card), transparent 14%);
   backdrop-filter: blur(8px);
   border: 1px solid color-mix(in oklch, var(--border), var(--foreground) 8%);
