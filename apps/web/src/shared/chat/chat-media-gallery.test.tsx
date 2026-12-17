@@ -11,7 +11,7 @@ import { notifyGalleryMessageDeleted, useMediaLightboxStore } from './media-ligh
 
 // Хук закрытия при уходе из раздела (#1544) читает useRouterState —
 // канон тестов: мок роутера с управляемым pathname (canon mobile-bottom-nav).
-const mockPathname = '/chat';
+let mockPathname = '/chat';
 
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
@@ -74,7 +74,8 @@ function makeItem(
 }
 
 function renderLightboxHost() {
-  return render(<ChatMediaLightboxHost />);
+  const element = <ChatMediaLightboxHost />;
+  return { ...render(element), element };
 }
 
 describe('ChatMediaLightboxHost — сквозная медиа-галерея чата (#1465)', () => {
@@ -281,5 +282,27 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       sourceConversationId: 'conv-1',
       messageIds: ['msg-3'],
     });
+  });
+
+  it('уход из раздела (смена pathname) закрывает лайтбокс (#1544)', () => {
+    fetchGalleryMock.mockResolvedValueOnce({
+      items: [],
+      hasOlder: false,
+      hasNewer: false,
+      olderCursor: null,
+      newerCursor: null,
+      canForward: true,
+    });
+    useMediaLightboxStore.getState().open({
+      initialAttachmentId: 'att-1',
+      initialItems: [makeItem('att-1', 1, 'image', { caption: 'Первое фото' })],
+      context: { mode: 'conversation', conversationId: 'conv-1', kind: 'media', scope: 'all' },
+    });
+    const { rerender } = renderLightboxHost();
+    expect(screen.getByText('Первое фото')).toBeTruthy();
+    mockPathname = '/tasks';
+    rerender(<ChatMediaLightboxHost />);
+    expect(useMediaLightboxStore.getState().request).toBeNull();
+    mockPathname = '/chat';
   });
 });
