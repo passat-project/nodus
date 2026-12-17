@@ -74,4 +74,43 @@ describe('buildChartOption (#1201, #1466)', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('33%');
   });
+
+  it('подписи осей внутри границ, легенда переносится — узкие виджеты (#1538)', () => {
+    // Все декартовы графики (включая advanced heatmap/scatter): сетка учитывает
+    // подписи осей (outerBoundsContain: axisLabel) — текст не заходит на рамку
+    // виджета при малой ширине. containLabel deprecated в ECharts 6.
+    for (const chartType of ['bar', 'line', 'area', 'combo', 'scatter', 'heatmap'] as const) {
+      const option = buildChartOption({
+        chartType,
+        tone: 'chart-2',
+        showLegend: true,
+        points,
+        unit: ' ч',
+        canCrossFilter: true,
+        activeKey: 'active',
+        palette,
+      }) as {
+        grid: { outerBoundsMode?: string; outerBoundsContain?: string; containLabel?: boolean };
+      };
+      expect(option.grid.outerBoundsMode).toBe('same');
+      expect(option.grid.outerBoundsContain).toBe('axisLabel');
+      expect(option.grid.containLabel).toBeUndefined();
+    }
+    // Легенда — scroll-тип: на узком виджете переносится, а не вылезает.
+    const donut = buildChartOption({
+      chartType: 'donut',
+      tone: 'chart-2',
+      showLegend: true,
+      points,
+      unit: ' ч',
+      canCrossFilter: true,
+      activeKey: 'active',
+      palette,
+    }) as { legend: { type?: string; pageIconColor?: string } };
+    expect((donut.legend as { type?: string }).type).toBe('scroll');
+    // Пейджер scroll-легенды — в токенах темы, а не библиотечный фикс-синий.
+    expect((donut.legend as { pageIconColor?: string }).pageIconColor).toBe(
+      palette.mutedForeground,
+    );
+  });
 });
