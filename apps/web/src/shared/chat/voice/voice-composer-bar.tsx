@@ -13,8 +13,8 @@ import { VoiceWaveform } from './voice-waveform.js';
 /**
  * Однострочная панель голосового в композере (#1172/#1301, модель Telegram):
  * 1) `VoiceLiveBar` — живая запись: корзина слева, по центру полоса с пульсом,
- *    таймером и волной, пауза — круглая кнопка в воздухе над правой кнопкой,
- *    справа — отправка;
+ *    таймером и волной, справа — пауза (в строке на ПК и парящая над
+ *    отправкой на телефоне) и отправка;
  * 2) `VoiceDraftBar` — черновик на паузе/отправке: корзина слева, в полосе
  *    Play/Pause у левого края волны, время и отправка справа. Заменяет строку
  *    ввода той же высоты (`h-11 md:h-8`) без второго этажа над полем.
@@ -86,7 +86,7 @@ function VoiceDeleteButton({
   );
 }
 
-/** Живая запись: пульс, таймер, живая волна из `AnalyserNode`; пауза — в воздухе над правой кнопкой. */
+/** Живая запись: пульс, таймер, живая волна из `AnalyserNode`; пауза — в строке на ПК, над отправкой на телефоне. */
 export function VoiceLiveBar({
   durationMs,
   liveLevels,
@@ -139,24 +139,24 @@ export function VoiceLiveBar({
           ))}
         </span>
       </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={onPause}
+        disabled={uploading || !pauseEnabled}
+        aria-label={ui.chat.voiceRecordPause}
+        title={ui.chat.voiceRecordPause}
+        className="absolute right-1 bottom-[calc(100%+0.6rem)] z-20 size-8 rounded-full border border-border bg-card text-foreground hover:bg-muted md:static md:size-8 md:shrink-0 md:rounded-lg md:border-transparent md:bg-transparent md:text-muted-foreground md:hover:border-border md:hover:bg-muted/60 md:hover:text-foreground"
+      >
+        <Pause className="size-4" strokeWidth={1.75} />
+      </Button>
       <VoiceSendButton
         uploading={uploading}
         disabled={!sendEnabled}
         action={voiceAction}
         onSend={onSend}
       />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        onClick={onPause}
-        disabled={uploading || !pauseEnabled}
-        aria-label={ui.chat.voiceRecordPause}
-        title={ui.chat.voiceRecordPause}
-        className="absolute right-1 bottom-[calc(100%+0.6rem)] z-20 size-8 rounded-full bg-foreground text-background hover:bg-foreground/90 hover:text-background md:size-7"
-      >
-        <Pause className="size-4 fill-current" strokeWidth={1.75} />
-      </Button>
     </span>
   );
 }
