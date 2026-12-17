@@ -240,9 +240,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   // перекрывала карточку; мета становится строкой ПОД карточкой. У опроса
   // превью ссылок нет (вопрос — не текст-сообщение).
   const linkRow = !message.poll && linkCardVisible(message.text, message.linkPreview);
-  const contentWidth = mediaBubbleWidth(message.attachments, {
-    hasTextColumn: true,
-  });
+  const contentWidth = mediaBubbleWidth(message.attachments, { hasTextColumn: true });
+  // #1649: минимум 300dp (18.75rem) не пробивает потолок 80% ленты на узких экранах.
+  const listBubbleClass = contentWidth ? 'min-w-[min(80%,18.75rem)]' : undefined;
   return (
     <ChatMessageRow atEnd={atEnd} poll={message.poll !== null}>
       {avatarSlot === 'avatar' ? (
@@ -262,7 +262,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <Bubble
           variant={variant}
           data-urgent={message.urgent || undefined}
-          className={cn(message.urgent && 'mb-2', pollBubbleClass(message.poll))}
+          className={cn(message.urgent && 'mb-2', pollBubbleClass(message.poll), listBubbleClass)}
         >
           {/* Контурный слой (#155 р.10-11) — ПОД контентом: единая заливка
               силуэта (CSS-фон пузыря прозрачен); рамка селекта (толстая,
@@ -293,9 +293,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // Опрос: 11–17 см, но не шире ленты. Проценты считаются от
               // пузыря (w-full), а не от shrink-to-fit контента (#1121).
               message.poll && 'w-fit min-w-[min(11.5cm,100cqw)] max-w-[min(100%,17cm)]',
+              contentWidth && 'w-full',
               tail && (atEnd ? 'rounded-br-none' : 'rounded-bl-none'),
             )}
-            style={contentWidth ? { width: contentWidth, maxWidth: '100%' } : undefined}
           >
             {/* Имя автора — ВЕРХНЯЯ строка пузыря (вердикт 24.09.2026, #96):
                 только чужое и только у первого сообщения серии; цвет

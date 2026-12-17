@@ -145,6 +145,7 @@
   --color-file-pdf: var(--file-pdf);
   --color-file-doc: var(--file-doc);
   --color-file-sheet: var(--file-sheet);
+  --color-file-slide: var(--file-slide);
   --color-file-archive: var(--file-archive);
   --color-file-media: var(--file-media);
   --color-chart-1: var(--chart-1);
@@ -335,8 +336,9 @@
   --bubble-out-foreground: #26272a;
   --bubble-out-accent: #2f7a1e;
   /* Цвета типов файлов — иконки документов (референс Битрикс24, #144):
-     pdf красный, офис синий, таблицы зелёные, архивы оранжевые, медиа
-     фиолетовые; графические токены поверх любых поверхностей сообщения. */
+     pdf красный, офис синий, таблицы зелёные, презентации кораллово-оранжевые,
+     архивы янтарные, медиа фиолетовые; графические токены поверх любых
+     поверхностей сообщения. */
   --file-pdf: #d64541;
   --file-doc: #3b6fd4;
   /* Палитра rich-text форматирования (ADR-0063, #720): 7 семантических оттенков
@@ -357,6 +359,7 @@
   --rt-bg-blue: rgb(61 107 166 / 0.16);
   --rt-bg-purple: rgb(106 79 179 / 0.16);
   --file-sheet: #3f9142;
+  --file-slide: #e05a2b;
   --file-archive: #d97706;
   --file-media: #8250df;
   /* Categorical-палитра данных: Okabe-Ito (colorblind-safe) на белом холсте. */
@@ -559,6 +562,7 @@
   --file-pdf: #ff6b61;
   --file-doc: #7aa2f7;
   --file-sheet: #62b76a;
+  --file-slide: #ff8b60;
   --file-archive: #f5a054;
   --file-media: #b394f0;
   /* Categorical-палитра данных: осветлённые тона Okabe-Ito под тёмный холст. */

@@ -199,7 +199,7 @@ export function VaultLinkCard({
 /** Иконка строки по категории: FileTypeIcon знает video/audio mime. */
 export function vaultRowIcon(item: VaultDisplayItem): ReactNode {
   return item.type === 'document' || item.type === 'video' || item.type === 'audio' ? (
-    <FileTypeIcon mime={item.attachment.mime} className="size-4" />
+    <FileTypeIcon mime={item.attachment.mime} name={item.attachment.name} className="size-4" />
   ) : null;
 }
 

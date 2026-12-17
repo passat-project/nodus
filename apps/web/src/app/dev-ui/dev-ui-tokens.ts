@@ -118,7 +118,14 @@ export const TOKEN_GROUPS: readonly TokenGroup[] = [
   {
     id: 'files',
     mode: 'fill',
-    tokens: ['--file-pdf', '--file-doc', '--file-sheet', '--file-archive', '--file-media'],
+    tokens: [
+      '--file-pdf',
+      '--file-doc',
+      '--file-sheet',
+      '--file-slide',
+      '--file-archive',
+      '--file-media',
+    ],
   },
   {
     id: 'names',

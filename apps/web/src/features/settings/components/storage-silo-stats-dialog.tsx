@@ -184,7 +184,7 @@ export function StorageSiloStatsDialog({
                       onClick={() => onSelectTopFile?.(item)}
                       className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-accent/40 disabled:pointer-events-none"
                     >
-                      <FileTypeIcon mime={item.mime} className="size-5 shrink-0" />
+                      <FileTypeIcon mime={item.mime} name={item.name} className="size-5 shrink-0" />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-body-xs font-medium text-foreground">
                           {item.name}

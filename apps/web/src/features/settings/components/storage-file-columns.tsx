@@ -28,7 +28,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
-          <FileTypeIcon mime={row.mime} className="size-5 shrink-0" />
+          <FileTypeIcon mime={row.mime} name={row.name} className="size-5 shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-body-xs font-medium text-foreground" title={row.name}>

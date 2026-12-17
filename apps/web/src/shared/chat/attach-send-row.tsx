@@ -245,7 +245,7 @@ export function AttachSendRow({
         <span className="relative size-10 shrink-0">
           <span className="block size-full overflow-hidden rounded-lg border border-border">
             <span className="flex size-full items-center justify-center bg-muted">
-              <FileTypeIcon mime={item.mime} className="size-5" />
+              <FileTypeIcon mime={item.mime} name={item.fileName} className="size-5" />
             </span>
           </span>
           {busy ? <BusyOverlay uploading={uploading} progress={item.progress} /> : null}
