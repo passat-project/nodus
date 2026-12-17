@@ -7,7 +7,8 @@
 ## Состав
 
 - `pages/login-page.tsx` — форма входа (простая форма по канону: useState +
-  нативная валидация email; ошибки — из `errorMessages` по коду ApiError; ссылка
+  нативная валидация email; поле пароля `PasswordInput` с переключателем видимости;
+  ошибки — из `errorMessages` по коду ApiError; ссылка
   «Забыли пароль?» справа от «Пароль» с проверкой `GET /auth/capabilities`, #1486).
 - `pages/forgot-password-page.tsx` — самостоятельный сброс пароля по почте
   (`/forgot-password`, #1486): общий `PublicAuthShell`, нейтральный экран

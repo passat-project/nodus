@@ -7,6 +7,7 @@ export const authStrings = {
   subtitle: 'Вход в корпоративный портал',
   email: 'Рабочая почта',
   password: 'Пароль',
+  showPassword: 'Показать пароль',
   submit: 'Войти',
   submitting: 'Входим…',
   fallbackError: 'Не удалось войти, попробуйте ещё раз',

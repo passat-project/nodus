@@ -5,6 +5,7 @@ import { errorMessages, ErrorCode, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Field, FieldGroup, FieldLabel } from '@nodus/ui/components/field';
 import { Input } from '@nodus/ui/components/input';
+import { PasswordInput } from '@nodus/ui/components/password-input';
 
 import { LogoIcon } from '../../../app/shell/logo-icon.js';
 import { ShellPanel } from '../../../app/shell/shell-panel.js';
@@ -112,11 +113,11 @@ export function LoginPage() {
                   {ui.auth.forgotPasswordLink}
                 </button>
               </div>
-              <Input
+              <PasswordInput
                 id="password"
-                type="password"
                 required
                 autoComplete="current-password"
+                toggleLabel={ui.auth.showPassword}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />

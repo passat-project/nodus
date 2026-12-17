@@ -11,6 +11,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 import { Field, FieldGroup, FieldLabel } from '@nodus/ui/components/field';
 import { Input } from '@nodus/ui/components/input';
+import { PasswordInput } from '@nodus/ui/components/password-input';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -166,14 +167,14 @@ export function TokenPasswordForm({
         </Field>
         <Field data-invalid={passwordError ? true : undefined}>
           <FieldLabel htmlFor="token-password">{ui.employees.invitePagePassword}</FieldLabel>
-          <Input
+          <PasswordInput
             id="token-password"
-            type="password"
             value={password}
             aria-invalid={passwordError ? true : undefined}
             aria-describedby={
               passwordError ? 'token-password-hint token-password-error' : 'token-password-hint'
             }
+            toggleLabel={ui.auth.showPassword}
             onChange={(e) => {
               setPassword(e.target.value);
               setPasswordError(null);
@@ -193,12 +194,12 @@ export function TokenPasswordForm({
           <FieldLabel htmlFor="token-password-repeat">
             {ui.employees.invitePagePasswordRepeat}
           </FieldLabel>
-          <Input
+          <PasswordInput
             id="token-password-repeat"
-            type="password"
             value={repeat}
             aria-invalid={repeatError ? true : undefined}
             aria-describedby={repeatError ? 'token-password-repeat-error' : undefined}
+            toggleLabel={ui.auth.showPassword}
             onChange={(e) => {
               setRepeat(e.target.value);
               setRepeatError(null);

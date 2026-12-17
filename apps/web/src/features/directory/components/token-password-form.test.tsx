@@ -156,4 +156,36 @@ describe('TokenPasswordForm (#101)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.employees.invitePageContinue }));
     expect(screen.getByLabelText(ui.employees.invitePagePassword)).toBeTruthy();
   });
+
+  it('оба поля пароля имеют независимые переключатели видимости (#1641)', () => {
+    render(<TokenPasswordForm info={INFO} mode="invite" onAccept={vi.fn()} />);
+    const passwordInput = screen.getByLabelText(
+      ui.employees.invitePagePassword,
+    ) as HTMLInputElement;
+    const repeatInput = screen.getByLabelText(
+      ui.employees.invitePagePasswordRepeat,
+    ) as HTMLInputElement;
+    const toggles = screen.getAllByRole('button', { name: ui.auth.showPassword });
+
+    expect(toggles).toHaveLength(2);
+    expect(passwordInput.type).toBe('password');
+    expect(repeatInput.type).toBe('password');
+
+    // Открываем только первое поле — второе остаётся скрытым.
+    fireEvent.click(toggles[0]!);
+    expect(passwordInput.type).toBe('text');
+    expect(passwordInput.getAttribute('type')).toBe('text');
+    expect(toggles[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(repeatInput.type).toBe('password');
+    expect(toggles[1]!.getAttribute('aria-pressed')).toBe('false');
+
+    // Открываем второе поле — оба открыты, затем закрываем первое.
+    fireEvent.click(toggles[1]!);
+    expect(repeatInput.type).toBe('text');
+    expect(toggles[1]!.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(toggles[0]!);
+    expect(passwordInput.type).toBe('password');
+    expect(repeatInput.type).toBe('text');
+  });
 });
