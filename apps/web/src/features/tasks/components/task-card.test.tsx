@@ -47,11 +47,29 @@ vi.mock('../lib/task-card-type-layout.js', () => ({
     roleLabel: (key: string) => key,
   }),
 }));
+const h = vi.hoisted(() => ({ compact: false }));
+vi.mock('../../../shared/ui/entity-card/use-action-bar-width.js', () => ({
+  useCardActionBarWidth: () => ({
+    actionBarRef: vi.fn(),
+    dataPref: 340,
+    dataMin: 320,
+    compact: h.compact,
+  }),
+}));
 vi.mock('./task-card-data-panel.js', () => ({
-  TaskCardDataPanel: ({ onToggleBranch }: { onToggleBranch: () => void }) => (
-    <button type="button" onClick={onToggleBranch}>
-      ветка
-    </button>
+  TaskCardDataPanel: ({
+    onToggleBranch,
+    compact,
+  }: {
+    onToggleBranch: () => void;
+    compact?: boolean;
+  }) => (
+    <>
+      <output data-testid="task-panel-compact">{String(Boolean(compact))}</output>
+      <button type="button" onClick={onToggleBranch}>
+        ветка
+      </button>
+    </>
   ),
 }));
 vi.mock('./task-card-side-tabs.js', () => ({
@@ -71,7 +89,10 @@ vi.mock('./task-branch-drawer.js', () => ({ TaskBranchDrawer: () => <div>вет�
 vi.mock('./task-about-drawer.js', () => ({ TaskAboutDrawer: () => <div>о задаче</div> }));
 vi.mock('./task-card-skeleton.js', () => ({ TaskCardSkeleton: () => <div>скелетон</div> }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  h.compact = false;
+});
 
 describe('карточка задачи', () => {
   it('рендерит данные/вкладки и переключает ветку и «О задаче» с плавным переходом ширины (#1266)', () => {
@@ -92,6 +113,19 @@ describe('карточка задачи', () => {
       expect(screen.getByRole('button', { name: 'о задаче' })).not.toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'о задаче' }));
       expect(screen.getByText('о задаче', { selector: 'div' })).not.toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('передаёт компактный режим бара из useCardActionBarWidth в панель данных (#1539)', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    try {
+      const { rerender } = render(<TaskCard taskId="task-1" />);
+      expect(screen.getByTestId('task-panel-compact').textContent).toBe('false');
+      h.compact = true;
+      rerender(<TaskCard taskId="task-1" />);
+      expect(screen.getByTestId('task-panel-compact').textContent).toBe('true');
     } finally {
       spy.mockRestore();
     }

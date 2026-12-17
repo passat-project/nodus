@@ -16,7 +16,16 @@ vi.mock('./letter-fields-board.js', () => ({ LetterFieldsBoard: () => <div>по�
 vi.mock('./letter-attributes.js', () => ({ LetterAttributes: () => <div>атр</div> }));
 vi.mock('./letter-attached-refs.js', () => ({ LetterAttachedRefsBlock: () => <div>ссылки</div> }));
 vi.mock('./letter-files-block.js', () => ({ LetterFilesBlock: () => <div>файлы</div> }));
-vi.mock('./letter-action-bar.js', () => ({ LetterActionBar: () => <div>бар</div> }));
+vi.mock('./letter-action-bar.js', async () => {
+  const { useActionBarCompact } =
+    await import('../../../../shared/ui/entity-card/action-bar-compact.js');
+  return {
+    LetterActionBar: () => {
+      const compact = useActionBarCompact();
+      return <div data-testid="letter-bar-compact">{String(compact)}</div>;
+    },
+  };
+});
 vi.mock('../spam-confirm-dialog.js', () => ({
   SpamConfirmDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>
     open ? (
@@ -97,5 +106,33 @@ describe('хелперы переходов письма и LetterCardDataPane',
     fireEvent.click(screen.getByRole('button', { name: 'confirm-spam' }));
     expect(onConfirmSpam).toHaveBeenCalledTimes(1);
     expect(screen.getByText('invite-open')).not.toBeNull();
+  });
+
+  it('передаёт компактный режим из панели данных в контекст бара письма (#1539)', () => {
+    const { rerender } = render(
+      <LetterCardDataPane
+        letter={{ id: 'l1' } as unknown as LetterDetail}
+        branchOpen={false}
+        onToggleBranch={vi.fn()}
+        activeFileId={null}
+        onOpenAttachment={vi.fn()}
+        onInvite={vi.fn()}
+        onDeleteSpam={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('letter-bar-compact').textContent).toBe('false');
+    rerender(
+      <LetterCardDataPane
+        letter={{ id: 'l1' } as unknown as LetterDetail}
+        branchOpen={false}
+        onToggleBranch={vi.fn()}
+        activeFileId={null}
+        onOpenAttachment={vi.fn()}
+        compact
+        onInvite={vi.fn()}
+        onDeleteSpam={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('letter-bar-compact').textContent).toBe('true');
   });
 });
