@@ -6,8 +6,7 @@ import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 
 import { jumpToForwardSource } from './forward-source-jump.js';
 import { withoutPatronymic } from '../lib/format.js';
-import { AuthorMentionButton } from './chat-message-author.js';
-import { personTone } from '../ui/person-tone.js';
+import { AuthorNameRow } from './chat-message-author.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
 import { BubbleOutline } from './bubble-outline.js';
 import { useMessagePlacement } from './chat-layout.js';
@@ -301,19 +300,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {/* Имя автора — ВЕРХНЯЯ строка пузыря (вердикт 24.09.2026, #96):
                 только чужое и только у первого сообщения серии; цвет
                 ПЕРСОНАЛЬНЫЙ (#180). -mt-[3px] — оптическая компенсация (#181). */}
-            {showName ? (
-              <span
-                className={cn(
-                  '-mt-[3px] flex min-w-0 items-baseline gap-1 text-sm leading-[19px] font-semibold',
-                  personTone(message.author.id),
-                )}
-              >
-                {/* Клик по имени — упомянуть автора в ответе (#1560, канон
-                    Битрикс): вынесено в chat-message-author (лимит I5). */}
-                <AuthorMentionButton message={message} />
-                {nameSuffix}
-              </span>
-            ) : null}
+            {showName ? <AuthorNameRow message={message} nameSuffix={nameSuffix} /> : null}
             {/* Атрибуция пересылки — следующая строка пузыря (канон
                 Telegram lng_forwarded). */}
             {message.forwardedFrom ? (
@@ -325,7 +312,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <ReplyHeader
                 reply={message.reply}
                 onFilled={mine}
-                onClick={() => jumpToReply(message.reply!.id)}
+                onClick={() => {
+                  if (message.reply) jumpToReply(message.reply.id);
+                }}
               />
             ) : null}
             {/* Вложения-карточки — ВЫШЕ текста (грамматика Битрикс24):

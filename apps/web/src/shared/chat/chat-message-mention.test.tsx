@@ -114,4 +114,33 @@ describe('клик по имени автора — упоминание (#1560)
     ).not.toThrow();
     expect(insertMentionIntoComposer('conversation:conv-1', { id: 'a', label: 'A' })).toBe(false);
   });
+
+  it('кнопка в треде уходит в композер треда, а не беседы (#1560)', () => {
+    const feedInsert = vi.fn();
+    const threadInsert = vi.fn();
+    const threadTarget = {
+      captureSelection: vi.fn(),
+      insertEntityLink: vi.fn(),
+      insertMention: threadInsert,
+    };
+    const feedTarget = {
+      captureSelection: vi.fn(),
+      insertEntityLink: vi.fn(),
+      insertMention: feedInsert,
+    };
+    registerComposerInsert('thread:root-1', threadTarget);
+    registerComposerInsert('conversation:conv-1', feedTarget);
+    renderMessage(
+      <TooltipProvider>
+        <ChatMessageItem message={message({ threadRootId: 'root-1' })} mine={false} showName />
+      </TooltipProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) }),
+    );
+    expect(threadInsert).toHaveBeenCalledWith({ id: 'author-1', label: 'Анна Ночная' });
+    expect(feedInsert).not.toHaveBeenCalled();
+    unregisterComposerInsert('thread:root-1', threadTarget);
+    unregisterComposerInsert('conversation:conv-1', feedTarget);
+  });
 });
