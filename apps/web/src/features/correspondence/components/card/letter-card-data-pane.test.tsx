@@ -79,7 +79,6 @@ describe('хелперы переходов письма и LetterCardDataPane',
           onToggleBranch={onToggleBranch}
           activeFileId={null}
           onOpenAttachment={vi.fn()}
-          autoFitWidth
           onInvite={vi.fn()}
           onDeleteSpam={vi.fn()}
         />

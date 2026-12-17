@@ -19,10 +19,7 @@ import {
   splitActiveTab,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
 import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
-import {
-  resolveAutoDataWidths,
-  useActionBarWidth,
-} from '../../../shared/ui/entity-card/use-action-bar-width.js';
+import { useCardActionBarWidth } from '../../../shared/ui/entity-card/use-action-bar-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
@@ -106,12 +103,13 @@ export function TaskCard({ taskId }: { taskId: string }) {
     requestedActive: tabs.active,
   });
   const { state } = cardTabs;
-  const hasUserDataWidth = cardTabs.widths.data !== undefined;
-  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(
-    !isMobile && !hasUserDataWidth,
-  );
-  const { dataPref, dataMin } = resolveAutoDataWidths({
-    requiredActionW,
+  const {
+    actionBarRef,
+    dataPref,
+    dataMin,
+    compact: actionBarCompact,
+  } = useCardActionBarWidth({
+    enabled: !isMobile,
     rowWidth,
     userWidth: cardTabs.widths.data,
   });
@@ -130,8 +128,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   // вызывала покадровые пересчёты раскладки (#1266).
   const branchRendered =
     branchOpen &&
-    rowWidth >=
-      CARD_TAB_WIDTH.dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branch.branchW, rowWidth / 2);
+    rowWidth >= dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branch.branchW, rowWidth / 2);
   const effectiveBranchW = branchRendered ? branch.branchW : 0;
 
   const solved = useMemo(
@@ -161,7 +158,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
-    320,
+    dataMin,
     rowWidth - effectiveBranchW - (solved.panelRendered ? ABOUT_W : 0) - 280,
   );
 
@@ -245,7 +242,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
               !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
             )}
-            style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
+            style={{ width: dataW, minWidth: dataMin }}
           >
             {branchRendered ? (
               <CardBranchSplitter
@@ -264,10 +261,12 @@ export function TaskCard({ taskId }: { taskId: string }) {
               onToggleBranch={toggleBranch}
               onFileRemoved={closeFile}
               actionBarRef={actionBarRef}
+              compact={actionBarCompact}
             />
             <CardDataSplitter
               dataRef={dataRef}
               dataW={dataW}
+              min={dataMin}
               max={dataMax}
               onCommit={cardTabs.setDataWidth}
               onReset={() => cardTabs.setDataWidth(undefined)}

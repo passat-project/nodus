@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@nodus/ui/components/dialog';
 
+import { useActionBarCompact } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { useCounterpartyCard } from '../../../shared/counterparties/queries.js';
 import { useCanManageCounterparties } from '../../../shared/counterparties/use-crm-permissions.js';
@@ -28,6 +29,7 @@ export function CounterpartyBottomBar({
   counterpartyId: string;
   archived: boolean;
 }) {
+  const compact = useActionBarCompact();
   const canManage = useCanManageCounterparties();
   const setArchived = useSetCounterpartyArchived();
   const remove = useDeleteCounterparty();
@@ -48,6 +50,8 @@ export function CounterpartyBottomBar({
         <Button
           size="sm"
           variant="outline"
+          data-action-primary=""
+          title={ui.counterparties.restore}
           disabled={setArchived.isPending}
           onClick={() => setArchived.mutate({ id: counterpartyId, archived: false })}
         >
@@ -56,27 +60,45 @@ export function CounterpartyBottomBar({
         </Button>
       ) : (
         <>
-          <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+          <Button
+            size="sm"
+            variant="outline"
+            data-action-primary=""
+            title={ui.counterparties.edit}
+            onClick={() => setEditOpen(true)}
+          >
             <Pencil data-icon="inline-start" />
             {ui.counterparties.edit}
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            className="text-muted-foreground hover:text-foreground"
+            aria-label={ui.counterparties.archive}
+            title={ui.counterparties.archive}
+            className={
+              compact
+                ? 'px-2 text-muted-foreground hover:text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            }
             onClick={() => setConfirmOpen(true)}
           >
             <Archive data-icon="inline-start" />
-            {ui.counterparties.archive}
+            {compact ? null : ui.counterparties.archive}
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            className="text-muted-foreground hover:text-destructive"
+            aria-label={ui.counterparties.delete}
+            title={ui.counterparties.delete}
+            className={
+              compact
+                ? 'px-2 text-muted-foreground hover:text-destructive'
+                : 'text-muted-foreground hover:text-destructive'
+            }
             onClick={() => setDeleteOpen(true)}
           >
             <Trash2 data-icon="inline-start" />
-            {ui.counterparties.delete}
+            {compact ? null : ui.counterparties.delete}
           </Button>
         </>
       )}

@@ -10,6 +10,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
+import { useActionBarCompact } from '../../../../shared/ui/entity-card/action-bar-compact.js';
 import { letterTransitionIcon } from './letter-action-modals.js';
 
 /** Права окна письма (#463, #1453): поля окна правит нажавший кнопку пользователь. */
@@ -36,7 +37,6 @@ export function LetterTransitionButton({
   main,
   running,
   isMobile,
-  autoFitWidth,
   baseClassName,
   onClick,
 }: {
@@ -44,20 +44,22 @@ export function LetterTransitionButton({
   main: boolean;
   running: boolean;
   isMobile: boolean;
-  autoFitWidth: boolean;
   baseClassName: string;
   onClick: () => void;
 }) {
+  const compact = useActionBarCompact();
   const external = letterExternalBlockers(transition.blockedBy);
   const blocked = external.length > 0;
   const tooltipText = blocked
     ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
     : null;
   const Icon = running ? Loader2 : blocked ? Lock : letterTransitionIcon(transition);
+  const iconOnly = compact && !main;
 
   const buttonEl = (
     <button
       type="button"
+      data-action-primary={main ? '' : undefined}
       data-blocked={blocked || undefined}
       aria-busy={running || undefined}
       aria-label={transition.name}
@@ -65,20 +67,22 @@ export function LetterTransitionButton({
       onClick={onClick}
       className={cn(
         baseClassName,
+        iconOnly && 'px-2',
         blocked
           ? cn(
               'min-w-0 border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+              main && 'shrink-0',
               main && isMobile && 'h-11 flex-1 justify-center rounded-xl',
-              !main && !autoFitWidth && '@max-[580px]:hidden',
+              !main && isMobile && '@max-[580px]:hidden',
             )
           : main
             ? cn(
-                'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover',
+                'shrink-0 bg-primary text-primary-foreground hover:bg-primary-hover',
                 isMobile && 'h-11 flex-1 justify-center rounded-xl',
               )
             : cn(
                 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
-                !autoFitWidth && '@max-[580px]:hidden',
+                isMobile && '@max-[580px]:hidden',
               ),
       )}
     >
@@ -87,7 +91,17 @@ export function LetterTransitionButton({
         className={cn('size-4 shrink-0', running && 'animate-spin')}
         strokeWidth={1.75}
       />
-      <span className={cn('min-w-0 truncate', !isMobile && 'max-w-56')}>{transition.name}</span>
+      {iconOnly ? null : (
+        <span
+          className={cn(
+            'whitespace-nowrap',
+            !main && 'min-w-0 truncate',
+            !main && !isMobile && 'max-w-56',
+          )}
+        >
+          {transition.name}
+        </span>
+      )}
     </button>
   );
 

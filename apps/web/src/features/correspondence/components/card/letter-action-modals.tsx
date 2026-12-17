@@ -1,4 +1,3 @@
-import { useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -9,7 +8,6 @@ import {
   UserPlus,
   Stamp,
   X,
-  Zap,
   type LucideIcon,
 } from 'lucide-react';
 import type {
@@ -34,6 +32,7 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useActionBarCompact } from '../../../../shared/ui/entity-card/action-bar-compact.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { PressRing } from '../../../../shared/ui/press-ring.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
@@ -76,6 +75,7 @@ export function LetterPressButton({
   onPressImmediate: () => void;
   onOpenWindow: (transition: WorkflowTransition) => void;
 }) {
+  const compact = useActionBarCompact();
   const mine = round.myEntry?.state === 'pressed';
   const canPress = round.canSubmit && !mine;
   const hasPressForm = effectiveWindowSections(transition.form, {
@@ -87,6 +87,7 @@ export function LetterPressButton({
   return (
     <button
       type="button"
+      data-action-primary={main ? '' : undefined}
       disabled={!canPress || pending}
       aria-label={`${transition.name}: ${round.pressed} / ${round.total}`}
       title={`${transition.name}: ${round.pressed} / ${round.total}`}
@@ -96,6 +97,7 @@ export function LetterPressButton({
         main && canPress
           ? 'bg-primary text-primary-foreground hover:bg-primary-hover max-md:h-11 max-md:flex-1 max-md:justify-center max-md:rounded-xl'
           : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
+        compact && !main && 'px-2',
         !canPress && 'cursor-default hover:bg-transparent',
       )}
     >
@@ -104,7 +106,11 @@ export function LetterPressButton({
       ) : (
         <PressRing pressed={round.pressed} total={round.total} />
       )}
-      <span className="min-w-0 truncate md:max-w-56">{transition.name}</span>
+      {compact && !main ? null : (
+        <span className={cn('whitespace-nowrap', !main && 'min-w-0 max-w-56 truncate')}>
+          {transition.name}
+        </span>
+      )}
       <span className="font-mono text-label-sm tabular-nums opacity-80">
         {round.pressed}/{round.total}
       </span>
@@ -169,16 +175,12 @@ export function LetterActionModals({
   );
 }
 
-/** Порог ширины бара карточки (px), ниже которого вторичные кнопки уходят в меню «⋯». */
-const NARROW_BAR_PX = 580;
-
 /**
  * Меню «Ещё ⋯» нижнего бара карточки письма (#465):
- * - всегда держит редкие пункты (`menu`), приглашение в обсуждение и удаление спама;
- * - на узкой левой колонке (`< 580px`) дополнительно вмещает вторичные переходы
- *   (`visible`) и действия (`slotActions`) с полными русскими подписями.
- *   Ширина измеряется по родителю триггера при открытии, т.к. DropdownMenuContent
- *   рендерится в портале `document.body` вне `@container`.
+ * - на десктопе держит редкие пункты (`menu`), приглашение в обсуждение и
+ *   удаление спама; вторичные кнопки и действия остаются на панели компактными
+ *   иконками с подсказками (#1539), а не прячутся дубликатом в меню;
+ * - на мобильном открывает полноширинную шторку со всеми переходами/действиями.
  */
 export function LetterActionMoreMenu({
   visible,
@@ -186,7 +188,6 @@ export function LetterActionMoreMenu({
   menu,
   canInvite,
   canDeleteSpam,
-  autoFitWidth = false,
   baseClassName,
   iconOf,
   onSelectTransition,
@@ -199,8 +200,6 @@ export function LetterActionMoreMenu({
   menu: readonly WorkflowTransition[];
   canInvite: boolean;
   canDeleteSpam: boolean;
-  /** При автоподборе ширины скрывать лишний триггер `⋯`, если все кнопки уже на панели. */
-  autoFitWidth?: boolean;
   baseClassName: string;
   iconOf: (transition: WorkflowTransition) => LucideIcon;
   onSelectTransition: (transition: WorkflowTransition) => void;
@@ -209,11 +208,7 @@ export function LetterActionMoreMenu({
   onDeleteSpam: () => void;
 }) {
   const isMobile = useIsMobile();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const [isNarrow, setIsNarrow] = useState(false);
   const hasAlwaysMenu = menu.length > 0 || canDeleteSpam || canInvite;
-  const hasOverflowMenu = visible.length > 0 || slotActions.length > 0;
-  if (!hasAlwaysMenu && (!hasOverflowMenu || autoFitWidth)) return null;
 
   if (isMobile) {
     return (
@@ -231,64 +226,24 @@ export function LetterActionMoreMenu({
       />
     );
   }
-
-  const showOverflow = isNarrow && hasOverflowMenu;
+  if (!hasAlwaysMenu) return null;
 
   return (
-    <DropdownMenu
-      onOpenChange={(open) => {
-        if (open) {
-          const width = triggerRef.current?.parentElement?.clientWidth ?? 0;
-          setIsNarrow(width > 0 && width < NARROW_BAR_PX);
-        }
-      }}
-    >
-      <DropdownMenuTrigger
-        ref={triggerRef}
-        aria-label={ui.letters.pipeline.more}
-        title={ui.letters.pipeline.more}
-        className={cn(
-          baseClassName,
-          'px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground',
-          !hasAlwaysMenu && '@min-[580px]:hidden',
-        )}
-      >
-        <MoreHorizontal className="size-4" strokeWidth={1.75} />
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={ui.letters.pipeline.more}
+          title={ui.letters.pipeline.more}
+          className={cn(
+            baseClassName,
+            'px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          <MoreHorizontal className="size-4" strokeWidth={1.75} />
+        </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-max min-w-44">
-        {showOverflow
-          ? visible.map((t) => {
-              const external = letterExternalBlockers(t.blockedBy);
-              const Icon = external.length > 0 ? Lock : iconOf(t);
-              return (
-                <DropdownMenuItem
-                  key={`narrow-${t.id}`}
-                  title={t.toStageName}
-                  onSelect={() => onSelectTransition(t)}
-                >
-                  <Icon className="size-3.5" />
-                  {t.name}
-                </DropdownMenuItem>
-              );
-            })
-          : null}
-        {showOverflow
-          ? slotActions.map((action) => {
-              const external = letterExternalBlockers(action.blockedBy);
-              const Icon = external.length > 0 ? Lock : Zap;
-              return (
-                <DropdownMenuItem
-                  key={`narrow-action-${action.id}`}
-                  title={action.name}
-                  onSelect={() => onSelectAction(action)}
-                >
-                  <Icon className="size-3.5" />
-                  {action.name}
-                </DropdownMenuItem>
-              );
-            })
-          : null}
-        {showOverflow && hasAlwaysMenu ? <DropdownMenuSeparator /> : null}
         {menu.map((t) => {
           const blocked = letterExternalBlockers(t.blockedBy).length > 0;
           return (

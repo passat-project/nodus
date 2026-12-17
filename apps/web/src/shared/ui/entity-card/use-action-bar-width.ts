@@ -79,16 +79,51 @@ export function measureActionBarWidth(containerEl: HTMLElement): number {
 }
 
 /**
- * Реактивно отслеживает требуемую ширину левой панели под все кнопки нижнего бара.
- * Возвращает callback `ref` (корректно срабатывает даже после скелетона, когда
- * DOM-узел появляется не на первом рендере) и `requiredWidth`.
+ * Минимальная ширина левой панели, при которой primary-кнопка (#1539)
+ * помещается целиком: её полная ширина + горизонтальные отступы бара + запас 8 px.
+ * Primary не усекается (`shrink-0`, без truncate), поэтому offsetWidth — натуральная.
+ */
+export function measurePrimaryActionMinWidth(containerEl: HTMLElement): number {
+  const primary = containerEl.querySelector<HTMLElement>('[data-action-primary]');
+  if (!primary) return 0;
+  const containerStyle = getComputedStyle(containerEl);
+  let padding =
+    (Number.parseFloat(containerStyle.paddingLeft) || 0) +
+    (Number.parseFloat(containerStyle.paddingRight) || 0);
+  const firstChild = containerEl.firstElementChild as HTMLElement | null;
+  if (
+    firstChild !== null &&
+    containerEl.children.length === 1 &&
+    getComputedStyle(firstChild).display.includes('flex')
+  ) {
+    const rowStyle = getComputedStyle(firstChild);
+    padding +=
+      (Number.parseFloat(rowStyle.paddingLeft) || 0) +
+      (Number.parseFloat(rowStyle.paddingRight) || 0);
+  }
+  const width = primary.offsetWidth || primary.getBoundingClientRect().width;
+  if (width <= 0) return 0;
+  return Math.ceil(padding + width + 8);
+}
+
+/**
+ * Реактивно отслеживает требуемую ширину левой панели под все кнопки нижнего бара
+ * и компактный режим (#1539). Возвращает callback `ref` (корректно срабатывает
+ * даже после скелетона, когда DOM-узел появляется не на первом рендере), `requiredWidth`
+ * (полная ширина с подписями), `compactWidth` (ширина с иконками) и `primaryMinWidth`.
  */
 export function useActionBarWidth(enabled: boolean): {
   ref: (node: HTMLElement | null) => void;
   requiredWidth: number | undefined;
+  primaryMinWidth: number | undefined;
+  compactWidth: number | undefined;
+  compact: boolean;
 } {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const [requiredWidth, setRequiredWidth] = useState<number | undefined>(undefined);
+  const [primaryMinWidth, setPrimaryMinWidth] = useState<number | undefined>(undefined);
+  const [compactWidth, setCompactWidth] = useState<number | undefined>(undefined);
+  const [compact, setCompact] = useState(false);
 
   const ref = useCallback((node: HTMLElement | null) => {
     setEl(node);
@@ -97,14 +132,32 @@ export function useActionBarWidth(enabled: boolean): {
   useLayoutEffect(() => {
     if (!enabled || !el) {
       setRequiredWidth(undefined);
+      setPrimaryMinWidth(undefined);
+      setCompactWidth(undefined);
+      setCompact(false);
       return;
     }
 
-    /** Пересчитывает требуемую ширину и обновляет состояние только при изменении. */
+    /** Пересчитывает ширины и обновляет состояние только при изменении. */
     const update = () => {
-      const next = measureActionBarWidth(el);
-      const normalized = next > 0 ? next : undefined;
-      setRequiredWidth((prev) => (prev === normalized ? prev : normalized));
+      const available = el.clientWidth || el.getBoundingClientRect().width;
+      const rawPrimary = measurePrimaryActionMinWidth(el);
+      const nextPrimary = rawPrimary > 0 ? rawPrimary : undefined;
+      setPrimaryMinWidth((prev) => (prev === nextPrimary ? prev : nextPrimary));
+
+      const measured = measureActionBarWidth(el);
+      const normalized = measured > 0 ? measured : undefined;
+      if (!compact) {
+        setRequiredWidth((prev) => (prev === normalized ? prev : normalized));
+        if (normalized && available > 0 && normalized > available + 1) {
+          setCompact(true);
+        }
+        return;
+      }
+      setCompactWidth((prev) => (prev === normalized ? prev : normalized));
+      if (requiredWidth && available > 0 && available >= requiredWidth) {
+        setCompact(false);
+      }
     };
 
     update();
@@ -130,36 +183,67 @@ export function useActionBarWidth(enabled: boolean): {
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, [el, enabled]);
+  }, [el, enabled, compact, requiredWidth]);
 
-  return { ref, requiredWidth };
+  return { ref, requiredWidth, primaryMinWidth, compactWidth, compact };
 }
 
 /**
  * Вычисляет `dataPref` и `dataMin` для `solveCardWidths`:
+ * - пол под подписи: `CARD_TAB_WIDTH.dataMin`, при необходимости — ширина
+ *   primary-кнопки и компактного бара (#1539), чтобы primary никогда не резалась;
  * - если пользователь уже задал ширину вручную (`userWidth !== undefined`),
- *   используются его предпочтение и базовый минимум `CARD_TAB_WIDTH.dataMin`;
+ *   его предпочтение сохраняется, но не ниже пола;
  * - иначе левая панель защищается от сжатия на величину `requiredActionW`,
  *   но не забирает у чата его минимум (`CARD_TAB_WIDTH.chatMin`).
  */
 export function resolveAutoDataWidths({
   requiredActionW,
+  primaryMinWidth,
+  compactWidth,
   rowWidth,
   userWidth,
 }: {
   requiredActionW: number | undefined;
+  primaryMinWidth?: number | undefined;
+  compactWidth?: number | undefined;
   rowWidth: number;
   userWidth: number | undefined;
 }): { dataPref: number; dataMin: number } {
+  const floor = Math.max(CARD_TAB_WIDTH.dataMin, primaryMinWidth ?? 0, compactWidth ?? 0);
   if (userWidth !== undefined) {
-    return { dataPref: userWidth, dataMin: CARD_TAB_WIDTH.dataMin };
+    return { dataPref: Math.max(floor, userWidth), dataMin: floor };
   }
   const autoDataW = requiredActionW
-    ? Math.max(CARD_TAB_WIDTH.dataPref, requiredActionW)
-    : CARD_TAB_WIDTH.dataPref;
+    ? Math.max(CARD_TAB_WIDTH.dataPref, requiredActionW, floor)
+    : Math.max(CARD_TAB_WIDTH.dataPref, floor);
   const dataMin =
     rowWidth > 0
-      ? Math.min(autoDataW, Math.max(CARD_TAB_WIDTH.dataMin, rowWidth - CARD_TAB_WIDTH.chatMin))
+      ? Math.min(autoDataW, Math.max(floor, rowWidth - CARD_TAB_WIDTH.chatMin))
       : autoDataW;
   return { dataPref: autoDataW, dataMin };
+}
+
+/**
+ * Единая связка для левой панели карточки (#1539): измерение бара, компактный
+ * режим и расчёт `dataPref`/`dataMin` с полом под primary-кнопку.
+ */
+export function useCardActionBarWidth({
+  enabled,
+  rowWidth,
+  userWidth,
+}: {
+  enabled: boolean;
+  rowWidth: number;
+  userWidth: number | undefined;
+}) {
+  const { ref, requiredWidth, primaryMinWidth, compactWidth, compact } = useActionBarWidth(enabled);
+  const { dataPref, dataMin } = resolveAutoDataWidths({
+    requiredActionW: requiredWidth,
+    primaryMinWidth,
+    compactWidth,
+    rowWidth,
+    userWidth,
+  });
+  return { actionBarRef: ref, dataPref, dataMin, compact };
 }

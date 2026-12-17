@@ -18,10 +18,7 @@ import {
   CARD_TAB_WIDTH,
   solveCardWidths,
 } from '../../../../shared/ui/entity-card/card-tabs-width.js';
-import {
-  resolveAutoDataWidths,
-  useActionBarWidth,
-} from '../../../../shared/ui/entity-card/use-action-bar-width.js';
+import { useCardActionBarWidth } from '../../../../shared/ui/entity-card/use-action-bar-width.js';
 import {
   mergeAllGroups,
   splitActiveTab,
@@ -97,20 +94,20 @@ export function LetterCard({ letterId }: { letterId: string }) {
     onCloseFile,
   } = useLetterCardTabs(letterId, letter);
   const { state } = cardTabs;
-  const hasUserDataWidth = cardTabs.widths.data !== undefined;
-  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(
-    !isMobile && !hasUserDataWidth,
-  );
-  const { dataPref, dataMin } = resolveAutoDataWidths({
-    requiredActionW,
+  const {
+    actionBarRef,
+    dataPref,
+    dataMin,
+    compact: actionBarCompact,
+  } = useCardActionBarWidth({
+    enabled: !isMobile,
     rowWidth,
     userWidth: cardTabs.widths.data,
   });
 
   const branchRendered =
     branch.open &&
-    rowWidth >=
-      CARD_TAB_WIDTH.dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branchWidth.branchW, rowWidth / 2);
+    rowWidth >= dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branchWidth.branchW, rowWidth / 2);
   // Передаём целевую ширину ветки в solver, чтобы плавный CSS-выезд не
   // пересчитывал раскладку на каждый кадр (#1266).
   const effectiveBranchW = branchRendered ? branchWidth.branchW : 0;
@@ -143,7 +140,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
-    320,
+    dataMin,
     rowWidth - effectiveBranchW - (solved.panelRendered ? 300 : 0) - 280,
   );
 
@@ -218,7 +215,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
             !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
           )}
-          style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
+          style={{ width: dataW, minWidth: dataMin }}
         >
           {branchRendered ? (
             <CardBranchSplitter
@@ -236,13 +233,14 @@ export function LetterCard({ letterId }: { letterId: string }) {
             activeFileId={activeFileId}
             onOpenAttachment={openAttachment}
             actionBarRef={actionBarRef}
-            autoFitWidth={!hasUserDataWidth}
+            compact={actionBarCompact}
             onInvite={() => setInviteOpen(true)}
             onDeleteSpam={() => setSpamOpen(true)}
           />
           <CardDataSplitter
             dataRef={dataRef}
             dataW={dataW}
+            min={dataMin}
             max={dataMax}
             onCommit={cardTabs.setDataWidth}
             onReset={() => cardTabs.setDataWidth(undefined)}

@@ -29,6 +29,7 @@ vi.mock('../api/time-api.js', async (importOriginal) => {
   };
 });
 
+import { ActionBarCompactProvider } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { TaskTimerButton, useElapsed } from './task-time.js';
 
 const TASK_ID = 'task-1';
@@ -126,6 +127,20 @@ describe('TaskTimerButton: состояния (#1049)', () => {
 
     const { container: runningView } = renderButton('running');
     expect(runningView.querySelector('.bg-success-soft')).toBeTruthy();
+  });
+
+  it('в компактном режиме — иконки с тултипом, табло скрыто (#1539)', () => {
+    runningTimerHook.mockReturnValue({ data: timerOf('running'), dataUpdatedAt: Date.now() });
+    render(
+      <ActionBarCompactProvider compact>
+        <TaskTimerButton task={task} />
+      </ActionBarCompactProvider>,
+    );
+    const main = screen.getByRole('button', { name: ui.tasks.timer.pause });
+    expect(main.getAttribute('title')).toContain('01:02:03');
+    expect(screen.queryByText('01:02:03')).toBeNull();
+    expect(screen.getByRole('button', { name: ui.tasks.timer.stop })).toBeTruthy();
+    expect(main.className).toContain('w-9');
   });
 });
 

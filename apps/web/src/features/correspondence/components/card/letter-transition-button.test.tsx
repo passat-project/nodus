@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowTransition } from '@nodus/contracts';
 
+import { ActionBarCompactProvider } from '../../../../shared/ui/entity-card/action-bar-compact.js';
 import { letterExternalBlockers, LetterTransitionButton } from './letter-transition-button.js';
 
 /** Фабрика перехода письма для проверки разделения вводных и внешних блокеров (#1453). */
@@ -43,7 +44,6 @@ describe('LetterTransitionButton — единая модель блокеров 
         main
         running={false}
         isMobile={false}
-        autoFitWidth={false}
         baseClassName="base-btn"
         onClick={onClick}
       />,
@@ -71,7 +71,6 @@ describe('LetterTransitionButton — единая модель блокеров 
         main
         running={false}
         isMobile={false}
-        autoFitWidth={false}
         baseClassName="base-btn"
         onClick={vi.fn()}
       />,
@@ -82,5 +81,40 @@ describe('LetterTransitionButton — единая модель блокеров 
     expect(btn.querySelector('[data-slot-lock]')).toBeTruthy();
     expect(btn.className).not.toContain('opacity-50');
     expect(btn.className).toContain('bg-muted/40');
+  });
+
+  it('в компактном режиме вторичная кнопка — иконка с подсказкой, главная остаётся полной (#1539)', () => {
+    const mainTr = makeTransition({ name: 'Отправить на подпись' });
+    const secondaryTr = makeTransition({ id: 'tr-2', name: 'Вернуть автору', display: 'button' });
+    render(
+      <ActionBarCompactProvider compact>
+        <LetterTransitionButton
+          transition={secondaryTr}
+          main={false}
+          running={false}
+          isMobile={false}
+          baseClassName="base-btn"
+          onClick={vi.fn()}
+        />
+        <LetterTransitionButton
+          transition={mainTr}
+          main
+          running={false}
+          isMobile={false}
+          baseClassName="base-btn"
+          onClick={vi.fn()}
+        />
+      </ActionBarCompactProvider>,
+    );
+    const secondary = screen.getByRole('button', { name: 'Вернуть автору' });
+    expect(secondary.textContent).toBe('');
+    expect(secondary.getAttribute('title')).toContain('Вернуть автору');
+    expect(secondary.className).toContain('px-2');
+
+    const primary = screen.getByRole('button', { name: 'Отправить на подпись' });
+    expect(primary.getAttribute('data-action-primary')).toBe('');
+    expect(primary.textContent).toContain('Отправить на подпись');
+    expect(primary.className).toContain('shrink-0');
+    expect(primary.className).not.toContain('min-w-0');
   });
 });

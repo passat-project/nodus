@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useActionBarCompact } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { PressRing } from './task-press.js';
 
@@ -177,6 +178,7 @@ export function TaskPressButton({
   onPress: () => void;
   onOpenStatuses: () => void;
 }) {
+  const compact = useActionBarCompact();
   const [open, setOpen] = useState(false);
   const [byHover, setByHover] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -205,6 +207,7 @@ export function TaskPressButton({
     <div
       role="group"
       aria-label={name}
+      data-action-primary={main ? '' : undefined}
       className={cn(
         'inline-flex h-9 shrink-0 items-stretch overflow-hidden rounded-md border border-transparent text-sm font-medium transition-colors',
         tone,
@@ -259,8 +262,10 @@ export function TaskPressButton({
       >
         <span
           className={cn(
-            'max-w-36 min-w-0 truncate @max-[420px]:max-w-24',
+            'whitespace-nowrap',
+            !main && 'max-w-36 min-w-0 truncate @max-[420px]:max-w-24',
             !main && '@max-[420px]:hidden',
+            compact && !main && 'hidden',
           )}
         >
           {name}

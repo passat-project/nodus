@@ -10,6 +10,7 @@ import { ApiError } from '../../../shared/api-client.js';
 import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useSplitWidth } from '../../../shared/ui/use-split-width.js';
+import { ActionBarCompactProvider } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { useActionBarWidth } from '../../../shared/ui/entity-card/use-action-bar-width.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
@@ -93,7 +94,11 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   // выдвижных поверхностей — разделитель всегда тянется, вердикт 25.10.2026).
   const dataRef = useRef<HTMLDivElement>(null);
   const panelExpanded = usePanelExpanded();
-  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(!isMobile);
+  const {
+    ref: actionBarRef,
+    requiredWidth: requiredActionW,
+    compact: actionBarCompact,
+  } = useActionBarWidth(!isMobile);
   const split = useSplitWidth(dataRef, {
     storeKey: 'nodus-card-counterparty-split-v1',
     min: 360,
@@ -186,7 +191,9 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
             ref={actionBarRef}
             className="flex h-16 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-t border-border px-5"
           >
-            <CounterpartyBottomBar key={card.id} counterpartyId={card.id} archived={archived} />
+            <ActionBarCompactProvider compact={actionBarCompact}>
+              <CounterpartyBottomBar key={card.id} counterpartyId={card.id} archived={archived} />
+            </ActionBarCompactProvider>
           </div>
         ) : null}
 

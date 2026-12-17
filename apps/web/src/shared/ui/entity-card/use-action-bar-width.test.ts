@@ -2,7 +2,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { measureActionBarWidth, useActionBarWidth } from './use-action-bar-width.js';
+import {
+  measureActionBarWidth,
+  measurePrimaryActionMinWidth,
+  resolveAutoDataWidths,
+  useActionBarWidth,
+} from './use-action-bar-width.js';
 
 /** Назначает геометрические метрики элементу в jsdom для имитации layout. */
 function mockMetrics(
@@ -126,6 +131,59 @@ describe('measureActionBarWidth — расчёт ширины левой пан�
   });
 });
 
+describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => {
+  it('мерит ширину primary-кнопки вместе с отступами бара и запасом', () => {
+    const container = document.createElement('div');
+    container.style.paddingLeft = '20px';
+    container.style.paddingRight = '20px';
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    container.appendChild(row);
+    const primary = document.createElement('button');
+    primary.setAttribute('data-action-primary', '');
+    mockMetrics(primary, { width: 210 });
+    const secondary = document.createElement('button');
+    mockMetrics(secondary, { width: 90 });
+    row.append(primary, secondary);
+
+    // 20 + 20 (padding) + 210 (primary) + 8 (запас); вторичные не учитываются.
+    expect(measurePrimaryActionMinWidth(container)).toBe(258);
+    expect(measurePrimaryActionMinWidth(document.createElement('div'))).toBe(0);
+  });
+
+  it('держит пол панели по primary/компактному бару и в ручном, и в авто-режиме', () => {
+    expect(
+      resolveAutoDataWidths({
+        requiredActionW: 500,
+        primaryMinWidth: 380,
+        compactWidth: undefined,
+        rowWidth: 1400,
+        userWidth: 300,
+      }),
+    ).toEqual({ dataPref: 380, dataMin: 380 });
+
+    expect(
+      resolveAutoDataWidths({
+        requiredActionW: 500,
+        primaryMinWidth: 300,
+        compactWidth: 420,
+        rowWidth: 1400,
+        userWidth: 300,
+      }),
+    ).toEqual({ dataPref: 420, dataMin: 420 });
+
+    expect(
+      resolveAutoDataWidths({
+        requiredActionW: 500,
+        primaryMinWidth: 360,
+        compactWidth: undefined,
+        rowWidth: 500,
+        userWidth: undefined,
+      }),
+    ).toEqual({ dataPref: 500, dataMin: 360 });
+  });
+});
+
 describe('useActionBarWidth — хук', () => {
   it('возвращает undefined при enabled = false', () => {
     const container = document.createElement('div');
@@ -153,5 +211,63 @@ describe('useActionBarWidth — хук', () => {
       result.current.ref(container);
     });
     expect(result.current.requiredWidth).toBe(208);
+  });
+
+  it('включает compact при нехватке ширины и возвращает полную ширину при расширении (#1539)', () => {
+    const callbacks: Array<() => void> = [];
+    const prevResize = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(() => cb([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      const container = document.createElement('div');
+      container.style.paddingLeft = '20px';
+      container.style.paddingRight = '20px';
+      Object.defineProperty(container, 'offsetWidth', { value: 400, configurable: true });
+      Object.defineProperty(container, 'clientWidth', { value: 200, configurable: true });
+      const btn = document.createElement('button');
+      btn.setAttribute('data-action-primary', '');
+      mockMetrics(btn, { width: 150 });
+      container.appendChild(btn);
+
+      const { result } = renderHook(() => useActionBarWidth(true));
+      act(() => {
+        result.current.ref(container);
+      });
+      // padding 40 + кнопка 150 + запас 8 = 198 < 200 → полный режим.
+      expect(result.current.requiredWidth).toBe(198);
+      expect(result.current.compact).toBe(false);
+      expect(result.current.primaryMinWidth).toBe(198);
+
+      // Сузили контейнер: ширина бара 150+8=158? нет — оставляем ту же кнопку, но
+      // доступная ширина меньше полной (подписи не помещаются).
+      const secondary = document.createElement('button');
+      mockMetrics(secondary, { width: 80 });
+      container.appendChild(secondary);
+      Object.defineProperty(container, 'clientWidth', { value: 180, configurable: true });
+      act(() => {
+        result.current.ref(container);
+        result.current.ref(container);
+      });
+      act(() => {
+        callbacks.forEach((cb) => cb());
+      });
+      expect(result.current.compact).toBe(true);
+      expect(result.current.compactWidth).toBe(278);
+
+      // Расширили обратно — полный режим возвращается.
+      Object.defineProperty(container, 'clientWidth', { value: 400, configurable: true });
+      act(() => {
+        callbacks.forEach((cb) => cb());
+      });
+      expect(result.current.compact).toBe(false);
+    } finally {
+      globalThis.ResizeObserver = prevResize;
+    }
   });
 });
