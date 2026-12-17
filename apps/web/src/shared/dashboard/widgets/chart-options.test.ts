@@ -86,6 +86,7 @@ describe('buildChartOption (#1201, #1466)', () => {
         points,
         unit: ' ч',
         canCrossFilter: true,
+        activeKey: 'active',
         palette,
       }) as { grid: { containLabel?: boolean } };
       expect(option.grid.containLabel).toBe(true);
@@ -98,6 +99,7 @@ describe('buildChartOption (#1201, #1466)', () => {
       points,
       unit: ' ч',
       canCrossFilter: true,
+      activeKey: 'active',
       palette,
     }) as { legend: { type?: string } };
     expect((donut.legend as { type?: string }).type).toBe('scroll');
