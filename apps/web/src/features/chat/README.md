@@ -152,8 +152,11 @@ removed/role_changed → user-комната целевого).
 `MessengerBody` (внутри `ChatWorkspace`, `ProjectSpace` и их лент
 `showWallpaper={false}`, `ConversationBar`, `VoiceMiniPlayer` и шапка/вкладки
 `ProjectSpace` накладываются поверх общего фона без сдвига обоев по `Escape`
-и при переключении `Чаты ↔ Проекты`), а в
-`ChannelView` разделитель закрытого треда уходит в `w-0 overflow-hidden
+и при переключении `Чаты ↔ Проекты`), а персональный выбор фона чата
+(стандартный Nodus, 10 размытых пейзажей `/themes/*.webp` или своя картинка с
+живым предпросмотром в `ChatSettings`, #1652) персистится в `useChatPrefs`
+(`nodus-chat-prefs-v1`) и синхронизируется в `useThemeSync` через
+`data-chat-wp-kind="photo"` + `--chat-wp-photo`; в `ChannelView` разделитель закрытого треда уходит в `w-0 overflow-hidden
 opacity-0` (исключает сдвиг на 1 px в каналах вроде «Новостей компании»);
 пузыри — выделенные токены `bubble-in`/`bubble-out` поверх углубления (канон
 Telegram, #127; вложения внутри пузыря — чипы `card`); разделение зон —

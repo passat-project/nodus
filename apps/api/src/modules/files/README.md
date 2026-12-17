@@ -172,9 +172,10 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   без текста). Текст в логи/аудит/журнал прогона не пишется — только шапка
   файла в превью.
 - **ONLYOFFICE (#138)**: контейнер `documentserver` (CE 9.4, compose-профиль
-  `office`, ADR-0014). Сессия `GET /files/:id/office-session?mode=view|edit`:
+  `office`, ADR-0014). Сессия `GET /files/:id/office-session?mode=view|edit[&version=N][&theme=light|dark]`:
   право → конфиг `DocsAPI.DocEditor` целиком на сервере + JWT HS256
-  (`OFFICE_JWT_SECRET`); документ-ключ `fileId.v{version}` (алфавит DS —
+  (`OFFICE_JWT_SECRET`, опциональный `theme` маппится в `customization.uiTheme`:
+  `theme-white` / `theme-night`, #1652); документ-ключ `fileId.v{version}` (алфавит DS —
   `0-9-.a-zA-Z_=`). Callback `POST /files/:id/office-callback` (@Public,
   Bearer JWT DS): статусы 2/6 → скачивание собранного файла (origin →
   `OFFICE_INTERNAL_URL`; fail-closed против SSRF: невалидный/не-http(s) url

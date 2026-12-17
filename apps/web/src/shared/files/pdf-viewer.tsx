@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Moon, Sun } from 'lucide-react';
 import * as pdfjs from 'pdfjs-dist';
 // Воркер как ассет vite: бандлер отдаёт файл и отдаёт URL (Context7 pdfjs-dist
 // integration guide — workerSrc обязателен до первого getDocument).
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ui } from '@nodus/contracts';
 
+import { Button } from '@nodus/ui/components/button';
 import { Spinner } from '@nodus/ui/components/spinner';
 
+import { useDocumentTheme } from '../ui/use-document-theme.js';
 import { PDFJS_WASM_BASE } from './pdfjs-wasm-url.js';
+import { useViewerPrefs } from './viewer-prefs.js';
 import { ViewerZoomBar } from './viewer-zoom-bar.js';
 
 /** Тёмный показ PDF (тема портала = тёмный документ, вердикт владельца
@@ -58,6 +62,10 @@ export function PdfViewer({
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pageNumber, setPageNumber] = useState(1);
+  const isDarkTheme = useDocumentTheme() === 'dark';
+  const pdfPaperInDark = useViewerPrefs((s) => s.pdfPaperInDark);
+  const togglePdfPaperInDark = useViewerPrefs((s) => s.togglePdfPaperInDark);
+  const isLightPaper = isDarkTheme && pdfPaperInDark === 'light';
 
   useEffect(() => {
     let cancelled = false;
@@ -110,7 +118,7 @@ export function PdfViewer({
   }, [failed, doc, pageNumber]);
 
   return (
-    <div className="flex size-full flex-col">
+    <div data-pdf-paper={isLightPaper ? 'light' : undefined} className="flex size-full flex-col">
       <ViewerZoomBar
         leading={status}
         leadingTitle={fileName}
@@ -120,6 +128,28 @@ export function PdfViewer({
         onZoomIn={zoomIn}
         onZoomOut={zoomOut}
         onFullscreen={onFullscreen}
+        extraActions={
+          isDarkTheme ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="default"
+              aria-pressed={isLightPaper}
+              title={isLightPaper ? ui.files.pdfPaperToDarkTitle : ui.files.pdfPaperToLightTitle}
+              onClick={togglePdfPaperInDark}
+              className="h-[28px] gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {isLightPaper ? (
+                <Moon className="size-[14px] shrink-0" strokeWidth={1.75} />
+              ) : (
+                <Sun className="size-[14px] shrink-0" strokeWidth={1.75} />
+              )}
+              <span className="optical-center whitespace-nowrap">
+                {isLightPaper ? ui.files.pdfPaperToDark : ui.files.pdfPaperToLight}
+              </span>
+            </Button>
+          ) : undefined
+        }
       />
       <div ref={containerRef} className="min-h-0 flex-1 overflow-auto bg-muted/40 px-4 py-4">
         {failed ? (

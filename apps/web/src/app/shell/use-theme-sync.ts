@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
+import { useChatPrefs } from '../../shared/chat/chat-prefs.js';
+import { resolveChatWallpaper } from '../../shared/chat/chat-wallpapers.js';
 import {
   desktopGetUiTheme,
   desktopSetUiTheme,
@@ -20,6 +22,8 @@ import { useShellStore } from './shell-store.js';
 export function useThemeSync(): void {
   const theme = useShellStore((s) => s.theme);
   const backdrop = useShellStore((s) => s.backdrop);
+  const chatWallpaperId = useChatPrefs((s) => s.wallpaperId);
+  const chatCustomPhotoUrl = useChatPrefs((s) => s.customPhotoUrl);
   const prevThemeRef = useRef(theme);
   /** Невозвратный latch-флаг ручной смены темы: защищает даже двойной клик
    *  (`light → dark → light`) до резолва `desktopGetUiTheme()` от отката (#1505). */
@@ -88,4 +92,19 @@ export function useThemeSync(): void {
       root.style.removeProperty('--portal-backdrop-image');
     }
   }, [backdrop, theme]);
+
+  // Синхронизируем персональный фото-фон мессенджера (`data-chat-wp-kind` и
+  // `--chat-wp-photo`) на `<html>` до отрисовки; для `'default'` атрибуты
+  // снимаются и работает штатный SVG-фон `.chat-wallpaper` (ADR-0040).
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const resolved = resolveChatWallpaper(chatWallpaperId, chatCustomPhotoUrl);
+    if (resolved.kind === 'photo' && resolved.photoUrl) {
+      root.dataset.chatWpKind = 'photo';
+      root.style.setProperty('--chat-wp-photo', `url("${resolved.photoUrl}")`);
+      return;
+    }
+    delete root.dataset.chatWpKind;
+    root.style.removeProperty('--chat-wp-photo');
+  }, [chatWallpaperId, chatCustomPhotoUrl]);
 }

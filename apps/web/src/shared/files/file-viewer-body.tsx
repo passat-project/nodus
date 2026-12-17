@@ -5,6 +5,7 @@ import type { OfficeSession } from '@nodus/contracts';
 import { Spinner } from '@nodus/ui/components/spinner';
 
 import { api as apiFetch } from '../api-client.js';
+import { useDocumentTheme } from '../ui/use-document-theme.js';
 import { officeKeys, useOfficeConfig, useOfficeSession } from './api.js';
 import { DownloadCard } from './download-card.jsx';
 import { MediaViewer } from './media-viewer.jsx';
@@ -73,7 +74,14 @@ export function FileViewerBody({
   const [pdfFailed, setPdfFailed] = useState(false);
   const [sessionStale, setSessionStale] = useState(0);
   const route = useViewerRoute(target, engineFailed);
-  const sessionQuery = useOfficeSession(target.fileId, mode, route?.kind === 'office', version);
+  const docTheme = useDocumentTheme();
+  const sessionQuery = useOfficeSession(
+    target.fileId,
+    mode,
+    route?.kind === 'office',
+    version,
+    docTheme,
+  );
 
   if (!route) return <PreparingIndicator />;
 
@@ -89,14 +97,16 @@ export function FileViewerBody({
   if (route.kind === 'office') {
     if (sessionQuery.isPending) return <PreparingIndicator />;
     if (sessionQuery.isError || !session || engineFailed) return download('office_disabled');
-    // В режиме редактирования не включаем динамический `session.version` в React `key`:
-    // forcesave (Ctrl+S) инкрементирует версию на лету, но не должен перемонтировать редактор (#182, #495).
+    // В режиме редактирования не включаем динамические `session.version` и `docTheme`
+    // в React `key`: forcesave (Ctrl+S) и смена темы портала не должны перемонтировать
+    // открытый редактор (#182, #495); в режиме просмотра тема подхватывается сразу.
     const versionKey = session.mode === 'edit' ? (version ?? 'latest') : session.version;
+    const themeKey = session.mode === 'edit' ? 'edit' : docTheme;
     return (
       <OfficeViewer
         // Стабильный монтаж (#182): рефечи сессии не перемонтируют редактор —
-        // только смена архивной версии/режима, версии в view или явное onOutdated.
-        key={`${target.fileId}:${versionKey}:${session.mode}:${sessionStale}`}
+        // только смена архивной версии/режима, версии/темы в view или явное onOutdated.
+        key={`${target.fileId}:${versionKey}:${session.mode}:${themeKey}:${sessionStale}`}
         session={session}
         onOutdated={() => {
           setSessionStale((n) => n + 1);
@@ -112,10 +122,10 @@ export function FileViewerBody({
             version !== undefined && version !== null ? `&version=${version}` : '';
           try {
             return await queryClient.fetchQuery({
-              queryKey: officeKeys.session(target.fileId, mode, version),
+              queryKey: officeKeys.session(target.fileId, mode, version, docTheme),
               queryFn: () =>
                 apiFetch<OfficeSession>(
-                  `/files/${target.fileId}/office-session?mode=${mode}${versionParam}`,
+                  `/files/${target.fileId}/office-session?mode=${mode}${versionParam}&theme=${docTheme}`,
                 ),
               staleTime: 0,
             });

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { useChatPrefs } from '../../shared/chat/chat-prefs.js';
 import { useShellStore } from './shell-store.js';
 import { useThemeSync } from './use-theme-sync.js';
 
@@ -150,5 +151,25 @@ describe('useThemeSync (#1505)', () => {
     expect(root.dataset.backdrop).toBeUndefined();
     expect(root.dataset.backdropKind).toBeUndefined();
     expect(root.style.getPropertyValue('--portal-backdrop-bg')).toBe('');
+  });
+
+  it('синхронизирует персональный фото-фон мессенджера и очищает атрибуты на default (#1652)', () => {
+    renderHook(() => useThemeSync());
+    const root = document.documentElement;
+    expect(root.dataset.chatWpKind).toBeUndefined();
+
+    act(() => {
+      useChatPrefs.getState().setWallpaper('alpine-meadow');
+    });
+    expect(root.dataset.chatWpKind).toBe('photo');
+    expect(root.style.getPropertyValue('--chat-wp-photo')).toBe(
+      'url("/themes/alpine-meadow.webp")',
+    );
+
+    act(() => {
+      useChatPrefs.getState().setWallpaper('default');
+    });
+    expect(root.dataset.chatWpKind).toBeUndefined();
+    expect(root.style.getPropertyValue('--chat-wp-photo')).toBe('');
   });
 });

@@ -305,4 +305,17 @@ describe('OfficeSessionService (#138)', () => {
       code: 'NOT_FOUND',
     });
   });
+
+  it('прокидывает uiTheme в customization и JWT при переданной теме портала', async () => {
+    const { service } = makeService(makeFile());
+    const owner = makeUser(USER_ID);
+    const darkSession = await service.createSession(FILE_ID, owner, 'view', undefined, 'dark');
+    expect(darkSession.editorConfig.customization.uiTheme).toBe('theme-night');
+
+    const lightSession = await service.createSession(FILE_ID, owner, 'view', undefined, 'light');
+    expect(lightSession.editorConfig.customization.uiTheme).toBe('theme-white');
+
+    const defaultSession = await service.createSession(FILE_ID, owner, 'view');
+    expect(defaultSession.editorConfig.customization.uiTheme).toBeUndefined();
+  });
 });

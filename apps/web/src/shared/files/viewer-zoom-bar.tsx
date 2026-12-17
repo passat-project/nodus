@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Minus, Plus, Scan } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
@@ -29,6 +30,7 @@ export function ViewerZoomBar({
   onZoomOut,
   onReset,
   onFullscreen,
+  extraActions,
   className,
   controlClassName,
   leadingClassName,
@@ -44,6 +46,8 @@ export function ViewerZoomBar({
   /** «По размеру окна» — кнопка есть там, где вписывание не единственный режим. */
   onReset?: () => void;
   onFullscreen?: () => void;
+  /** Дополнительные контролы хоста (например, переключатель цвета листа PDF в тёмной теме). */
+  extraActions?: ReactNode;
   className?: string;
   /** Классы кнопок: на тёмной подложке лайтбокса свои цвета (ghost «белым»). */
   controlClassName?: string;
@@ -63,6 +67,7 @@ export function ViewerZoomBar({
         {leading}
       </span>
       <div className="flex items-center gap-1">
+        {extraActions ? <div className="mr-1.5 flex items-center">{extraActions}</div> : null}
         <Button
           type="button"
           variant="ghost"

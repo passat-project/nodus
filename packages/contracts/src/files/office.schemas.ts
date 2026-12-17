@@ -10,13 +10,23 @@ import { z } from 'zod';
 export const officeModeSchema = z.enum(['view', 'edit']);
 export type OfficeMode = z.infer<typeof officeModeSchema>;
 
-/** Query сессии: желаемый режим и опциональная архивная версия (#138, #495);
- *  edit без права контекста (или для прошлой версии) деградирует в view
- *  (право решает сервер — I8, см. OfficeSessionService). */
+/** Тема портала, передаваемая в сессию ONLYOFFICE для согласования оформления. */
+export const officeThemeSchema = z.enum(['light', 'dark']);
+export type OfficeTheme = z.infer<typeof officeThemeSchema>;
+
+/** Идентификатор современной темы интерфейса ONLYOFFICE Docs 9.x. */
+export const officeUiThemeSchema = z.enum(['theme-white', 'theme-night']);
+export type OfficeUiTheme = z.infer<typeof officeUiThemeSchema>;
+
+/** Query сессии: желаемый режим, опциональная архивная версия (#138, #495)
+ *  и тема портала; edit без права контекста (или для прошлой версии) деградирует
+ *  в view (право решает сервер — I8, см. OfficeSessionService). */
 export const officeSessionQuerySchema = z.object({
   mode: officeModeSchema.default('view'),
   /** Конкретная версия документа для просмотра истории прямо в ONLYOFFICE (#495). */
   version: z.coerce.number().int().min(1).optional(),
+  /** Тема интерфейса Nodus — маппится сервером в `customization.uiTheme`. */
+  theme: officeThemeSchema.optional(),
 });
 export type OfficeSessionQuery = z.infer<typeof officeSessionQuerySchema>;
 
@@ -57,6 +67,8 @@ export const officeEditorConfigSchema = z.object({
     feedback: z.boolean(),
     /** Вкладка «Плагины» (AI, маркетплейс и пр.) — выключена. */
     plugins: z.boolean(),
+    /** Тема интерфейса редактора ONLYOFFICE 9.x (светлая или тёмная; лист по умолчанию белый). */
+    uiTheme: officeUiThemeSchema.optional(),
   }),
 });
 export type OfficeEditorConfig = z.infer<typeof officeEditorConfigSchema>;

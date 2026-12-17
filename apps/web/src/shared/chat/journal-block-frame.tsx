@@ -53,7 +53,10 @@ export function JournalBlockFrame({
 
   return (
     <div className="flex w-full min-w-0 py-0.5">
-      <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-border bg-muted/30 px-2.5 py-1">
+      <div
+        data-journal-row=""
+        className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-border bg-muted/30 px-2.5 py-1"
+      >
         <div className="flex min-w-0 items-start gap-1.5">
           <span className="mt-[2px] inline-flex shrink-0 text-muted-foreground">{icon}</span>
           <p className="flow-root min-w-0 flex-1 text-xs leading-[1.45] wrap-anywhere text-muted-foreground">

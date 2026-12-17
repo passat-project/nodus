@@ -1,13 +1,20 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { OfficeConfig, OfficeSession, OfficeVersionList } from '@nodus/contracts';
+import type { OfficeConfig, OfficeSession, OfficeTheme, OfficeVersionList } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 
 /** Ключи запросов движка офисного просмотра (#138). */
 export const officeKeys = {
   config: ['files', 'office-config'] as const,
-  session: (fileId: string, mode: 'view' | 'edit', version?: number | null) =>
-    ['files', fileId, 'office-session', mode, version ?? 'latest'] as const,
+  session: (fileId: string, mode: 'view' | 'edit', version?: number | null, theme?: OfficeTheme) =>
+    [
+      'files',
+      fileId,
+      'office-session',
+      mode,
+      version ?? 'latest',
+      ...(theme ? [theme] : []),
+    ] as const,
   /** Список версий офисного документа (GET /files/:id/versions, #495). */
   versions: (fileId: string) => ['files', fileId, 'versions'] as const,
 };
@@ -47,12 +54,16 @@ export function useOfficeSession(
   mode: 'view' | 'edit',
   enabled: boolean,
   version?: number | null,
+  theme?: OfficeTheme,
 ): UseQueryResult<OfficeSession> {
   const versionParam = version !== undefined && version !== null ? `&version=${version}` : '';
+  const themeParam = theme ? `&theme=${theme}` : '';
   return useQuery({
-    queryKey: officeKeys.session(fileId ?? '', mode, version),
+    queryKey: officeKeys.session(fileId ?? '', mode, version, theme),
     queryFn: () =>
-      api<OfficeSession>(`/files/${fileId}/office-session?mode=${mode}${versionParam}`),
+      api<OfficeSession>(
+        `/files/${fileId}/office-session?mode=${mode}${versionParam}${themeParam}`,
+      ),
     enabled: enabled && fileId !== null,
     staleTime: 0,
     retry: false,
