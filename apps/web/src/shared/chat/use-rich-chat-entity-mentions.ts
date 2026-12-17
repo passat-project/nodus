@@ -6,6 +6,7 @@ import {
   registerComposerInsert,
   unregisterComposerInsert,
   type EntityLinkInsertPayload,
+  type MentionInsertPayload,
 } from './composer-insert-registry.js';
 import {
   entityMentionChipLabel,
@@ -103,6 +104,15 @@ export function useRichChatEntityMentions({
         } else {
           editor.chain().focus().insertContent(content).run();
         }
+      },
+      // Упоминание по клику на имя автора в пузыре (#1560): в позицию курсора.
+      insertMention: (payload: MentionInsertPayload) => {
+        editor
+          .chain()
+          .focus()
+          .insertMention({ id: payload.id, label: payload.label })
+          .insertContent(' ')
+          .run();
       },
     };
     registerComposerInsert(focusId, target);
