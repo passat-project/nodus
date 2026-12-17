@@ -1,6 +1,5 @@
 import { memo } from 'react';
-import type { LinkPreview } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { firstHttpUrlFromText, ui, type LinkPreview } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
@@ -67,12 +66,11 @@ export const LinkPreviewCard = memo(function LinkPreviewCard({
   );
 });
 
-/** Первая http(s)-ссылка текста (хвостовая пунктуация — не адрес; канон
- *  линк-экстрактора api, клиентская копия для рендера). */
+/** Первая внешняя http(s)-ссылка текста (единый Markdown-осведомлённый парсер
+ *  `@nodus/contracts` #1643 — тот же канон, что серверный `extractMessageUrls`:
+ *  корректно разворачивает `[url](url)` без склейки и игнорирует блоки кода). */
 export function firstHttpUrl(text: string): string | null {
-  const match = text.match(/https?:\/\/\S+/);
-  if (!match) return null;
-  return match[0].replace(/[.,;:!?)\]}'>"]+$/, '');
+  return firstHttpUrlFromText(text);
 }
 
 /** Кусок обычного текста либо http(s)-ссылка (автолинк #212 ревизия:

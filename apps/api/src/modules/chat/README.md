@@ -140,8 +140,9 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 `{c:tone}…{/c}`, `{bg:tone}…{/bg}` на закрытом белом списке 7 семантических тонов);
 превью ответов (`reply-snapshot`), пуш-уведомления (`notification-builders`),
 поисковый индекс (`message-search-source.provider`) и извлечение ссылок
-(`link-extractor`, без кода) очищают разметку через `@nodus/contracts`
-(`stripRichTextToPlain` / `stripCodeFromMarkdown`).
+(`link-extractor`, Markdown-ссылки `[label](url)` и автолинки без кода)
+используют общие утилиты `@nodus/contracts` (`stripRichTextToPlain` /
+`extractHttpUrlsFromText`).
 
 ## Ключевые решения (почему так)
 
@@ -578,7 +579,8 @@ SSRF-гварды (схема, порт 80/443/дефолт, без кредов
 ревалидацией, 30 КБ, 8с) + per-user лимит ~30 фетчей/час
 (`link-preview.rate-limiter.ts`); og:image → sharp-дериват ≤640px webp в
 SILO (без хотлинков); кэш `link_previews` (нормализованный URL —
-`url-normalize.ts`, общий для ключа и обогащения): ready 24ч / failed 1ч
+`url-normalize.ts`, общий для ключа и обогащения): ready 24ч (только для HTTP
+2xx; 4xx/5xx уходят в failed без показа страницы ошибки) / failed 1ч
 (заглушка из домена, главный режим отказа I11) / blocked бессрочно.
 Готовность — событие `chat.link_preview_ready` (комната беседы; payload
 несёт DTO-снимок). Чтение: DTO сообщения `linkPreview` ПЕРВОЙ ссылки

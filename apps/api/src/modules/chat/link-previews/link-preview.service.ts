@@ -155,6 +155,21 @@ export class LinkPreviewService {
         // linkpeek проверяет только литеральные IP хоста).
         fetch: ssrfGuardedFetch as typeof globalThis.fetch,
       });
+      // linkpeek не бросает исключение на HTTP 4xx/5xx — возвращённую страницу
+      // ошибки (404 «Страница не найдена», 403, 502 и т.п.) нельзя сохранять как
+      // ready на 24ч: переводим в короткий отрицательный кэш failed (#1643).
+      if (
+        typeof result.statusCode === 'number' &&
+        (result.statusCode < 200 || result.statusCode >= 300)
+      ) {
+        this.logger.info(
+          { domain: urlDomain(job.normalizedUrl), statusCode: result.statusCode },
+          'Превью: внешний сервер вернул неуспешный HTTP-статус',
+        );
+        await this.repo.upsertFailed(job.normalizedUrl);
+        await this.emitReady(job, 'failed');
+        return;
+      }
       const imageFileId = result.image
         ? await this.saveImageDerivative(result.image, job.authorId, urlDomain(job.rawUrl))
         : null;
@@ -183,7 +198,10 @@ export class LinkPreviewService {
         return;
       }
       // Сеть/таймаут/бот-блокировка — отрицательный кэш на час (заглушка).
-      this.logger.info({ normalizedUrl: job.normalizedUrl, err: error }, 'Превью: фетч не удался');
+      this.logger.info(
+        { domain: urlDomain(job.normalizedUrl), err: error },
+        'Превью: фетч не удался',
+      );
       await this.repo.upsertFailed(job.normalizedUrl);
       await this.emitReady(job, 'failed');
     }
@@ -253,7 +271,7 @@ export class LinkPreviewService {
       );
       return fileId;
     } catch (error) {
-      this.logger.info({ rawImageUrl, err: error }, 'Превью: картинка не сохранена');
+      this.logger.info({ domain, err: error }, 'Превью: картинка не сохранена');
       return null;
     }
   }

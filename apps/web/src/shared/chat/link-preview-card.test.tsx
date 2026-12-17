@@ -73,4 +73,19 @@ describe('MessageLinkPreview (#240)', () => {
     // Зазор карточки до меты времени — телегра-канон ~4–5 мм (вердикт 07.10)
     expect(screen.getByText('Заголовок').closest('a')!.className).toContain('mb-3');
   });
+
+  it('Markdown-автолинк [url](url) с экранированием — href карточки чистый (#1643)', () => {
+    const cleanUrl =
+      'https://docs.google.com/document/d/1XNphnPQXgXZcAOSA20rHG_ELiCWieZrDz4b9EZmRB-4/edit?usp=sharing';
+    const mdText = `[https://docs.google.com/document/d/1XNphnPQXgXZcAOSA20rHG\\_ELiCWieZrDz4b9EZmRB-4/edit?usp=sharing](${cleanUrl})`;
+    render(
+      <MessageLinkPreview
+        text={mdText}
+        preview={preview({ siteName: 'docs.google.com', title: 'Таблица' })}
+      />,
+    );
+    const link = screen.getByText('Таблица').closest('a')!;
+    expect(link.getAttribute('href')).toBe(cleanUrl);
+    expect(link.getAttribute('title')).toBe(cleanUrl);
+  });
 });

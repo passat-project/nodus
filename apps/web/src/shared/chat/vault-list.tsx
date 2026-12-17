@@ -1,13 +1,15 @@
 import { Download, Link2, MessagesSquare } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type {
-  FavoriteCard,
-  LinkPreview,
-  MessageAttachment,
-  VaultItem,
-  VaultItemType,
+import {
+  DEFAULT_MAX_MESSAGE_URLS,
+  extractHttpUrlsFromText,
+  ui,
+  type FavoriteCard,
+  type LinkPreview,
+  type MessageAttachment,
+  type VaultItem,
+  type VaultItemType,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 
 import { FileTypeIcon } from '../files/file-type-icon.js';
 import { formatBytes, formatDateTimeShort } from '../lib/format.js';
@@ -258,19 +260,12 @@ export function vaultCategoryEmpty(type: VaultItemType): string {
           : ui.chat.vaultLinksEmpty;
 }
 
-/** Экстрактор URL — зеркало серверного link-extractor (https?:// + срез
- *  хвостовой пунктуации): категории «Избранного» строятся из карточек звёзд
- *  (текст оригинала), а не из проекции message_links чужой беседы. */
-const URL_RE = /https?:\/\/\S+/g;
-const TRAILING = '.,;:!?)]}\'">';
+/** Экстрактор URL — единый Markdown-осведомлённый парсер `@nodus/contracts`
+ *  (#1643, паритет с серверным `link-extractor` и счётчиком `counts.link`):
+ *  категории «Избранного» строятся из карточек звёзд (текст оригинала),
+ *  а не из проекции `message_links` чужой беседы. */
 export function extractCardUrls(text: string): string[] {
-  const urls: string[] = [];
-  for (const match of text.matchAll(URL_RE)) {
-    let url = match[0];
-    while (url.length > 0 && TRAILING.includes(url[url.length - 1]!)) url = url.slice(0, -1);
-    if (url.length > 'https://'.length) urls.push(url);
-  }
-  return urls;
+  return extractHttpUrlsFromText(text, DEFAULT_MAX_MESSAGE_URLS);
 }
 
 /** Категория вложения карточки — клиентское зеркало vaultKindOf. */
