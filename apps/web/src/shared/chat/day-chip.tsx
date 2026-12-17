@@ -29,7 +29,12 @@ export function DayChip({ label, kind = 'date' }: { label: string; kind?: 'date'
       data-day-label={isDate ? label : undefined}
       className="flex justify-center"
     >
-      <span className={isDate ? DAY_PILL_CLASS : MARKER_PILL_CLASS}>{label}</span>
+      <span
+        data-day-marker={isDate ? undefined : ''}
+        className={isDate ? DAY_PILL_CLASS : MARKER_PILL_CLASS}
+      >
+        {label}
+      </span>
     </div>
   );
 }

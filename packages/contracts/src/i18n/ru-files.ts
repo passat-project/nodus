@@ -27,6 +27,11 @@ export const filesStrings = {
   pdfLoading: 'Загружаем документ…',
   pdfOpenError: 'Не удалось открыть документ',
   pdfPageOf: 'из',
+  /** Переключатель цвета листа PDF-документа в тёмной теме. */
+  pdfPaperToLight: 'Белый лист',
+  pdfPaperToLightTitle: 'Показать документ на белом листе (выбор запомнится)',
+  pdfPaperToDark: 'Тёмный лист',
+  pdfPaperToDarkTitle: 'Показать документ на тёмном листе (выбор запомнится)',
   /** Текстовая читалка (txt/log/csv/json…): сбой чтения подписанной ссылки. */
   textOpenError: 'Не удалось прочитать файл',
   /** Ария кнопок масштаба pdf.js. */

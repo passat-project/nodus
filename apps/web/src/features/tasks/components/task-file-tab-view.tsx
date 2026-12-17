@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOfficeSession, useOfficeVersions } from '../../../shared/files/api.js';
+import { useOfficeSessionTheme } from '../../../shared/files/use-office-session-theme.js';
 import { FileViewerBody, useViewerRoute } from '../../../shared/files/file-viewer-body.js';
 import type { ViewerTarget } from '../../../shared/files/viewer-store.js';
 import { formatBytes, formatDateTime } from '../../../shared/lib/format.js';
@@ -59,11 +60,13 @@ export function TaskFileTabView({
 
   const effectiveMode: 'view' | 'edit' =
     isOfficeDesktop && !isClosed && !isViewingHistorical && editing ? 'edit' : 'view';
+  const sessionTheme = useOfficeSessionTheme(effectiveMode);
   const sessionQuery = useOfficeSession(
     target.fileId,
     effectiveMode,
     isOfficeDesktop,
     isViewingHistorical ? selectedVersion : null,
+    sessionTheme,
   );
 
   const session = sessionQuery.data ?? null;

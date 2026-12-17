@@ -1,5 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { AuthUser, OfficeMode, OfficeSession, OfficeVersionList } from '@nodus/contracts';
+import type {
+  AuthUser,
+  OfficeMode,
+  OfficeSession,
+  OfficeTheme,
+  OfficeUiTheme,
+  OfficeVersionList,
+} from '@nodus/contracts';
 import { ErrorCode, fileExtension, isOfficeTextFormat, officeFormat } from '@nodus/contracts';
 
 import {
@@ -91,6 +98,7 @@ export class OfficeSessionService {
     user: AuthUser,
     mode: OfficeMode,
     requestedVersion?: number,
+    theme?: OfficeTheme,
   ): Promise<OfficeSession> {
     if (!this.config.enabled) {
       throw new DomainException(
@@ -165,6 +173,11 @@ export class OfficeSessionService {
       })}`,
       permissions: { edit: effectiveMode === 'edit', download: true, print: true },
     };
+    // Согласование темы интерфейса ONLYOFFICE Docs 9.x с темой Nodus:
+    // theme-white / theme-night оставляют сам лист документа белым по умолчанию,
+    // а при желании пользователь может включить «Тёмный документ» на вкладке «Вид».
+    const uiTheme: OfficeUiTheme | undefined =
+      theme === 'dark' ? 'theme-night' : theme === 'light' ? 'theme-white' : undefined;
     const editorConfig = {
       mode: effectiveMode,
       lang: 'ru',
@@ -178,6 +191,7 @@ export class OfficeSessionService {
         about: true,
         feedback: false,
         plugins: false,
+        ...(uiTheme ? { uiTheme } : {}),
       },
     };
     const token = await this.tokens.sign({ document, editorConfig });

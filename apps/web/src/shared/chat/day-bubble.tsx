@@ -356,7 +356,7 @@ export function DayBubble({
         >
           <Loader2 className={cn('size-3.5', showLoading && 'animate-spin')} aria-hidden="true" />
         </span>
-        <span ref={pillTextRef} className={DAY_PILL_CLASS} />
+        <span ref={pillTextRef} data-day-pill="" className={DAY_PILL_CLASS} />
       </span>
       <span
         ref={soloSpinnerRef}

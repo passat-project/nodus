@@ -107,7 +107,13 @@ describe('TaskFileTabView', () => {
     fireEvent.click(editBtn);
 
     expect(screen.getByTestId('file-viewer-body').getAttribute('data-mode')).toBe('edit');
-    expect(mockUseOfficeSession).toHaveBeenLastCalledWith(TARGET.fileId, 'edit', true, null);
+    expect(mockUseOfficeSession).toHaveBeenLastCalledWith(
+      TARGET.fileId,
+      'edit',
+      true,
+      null,
+      'light',
+    );
 
     const viewBtn = screen.getByRole('button', { name: ui.tasks.files.viewDocument });
     fireEvent.click(viewBtn);
@@ -132,7 +138,7 @@ describe('TaskFileTabView', () => {
     const v1Button = screen.getByText(`${ui.tasks.files.versionPrefix}1`).closest('button')!;
     fireEvent.click(v1Button);
 
-    expect(mockUseOfficeSession).toHaveBeenLastCalledWith(TARGET.fileId, 'view', true, 1);
+    expect(mockUseOfficeSession).toHaveBeenLastCalledWith(TARGET.fileId, 'view', true, 1, 'light');
     expect(screen.getByTestId('file-viewer-body').getAttribute('data-version')).toBe('1');
     expect(screen.queryByRole('button', { name: ui.tasks.files.editDocument })).toBeNull();
 
@@ -142,7 +148,13 @@ describe('TaskFileTabView', () => {
     });
     fireEvent.click(backBtn);
 
-    expect(mockUseOfficeSession).toHaveBeenLastCalledWith(TARGET.fileId, 'view', true, null);
+    expect(mockUseOfficeSession).toHaveBeenLastCalledWith(
+      TARGET.fileId,
+      'view',
+      true,
+      null,
+      'light',
+    );
     expect(screen.getByTestId('file-viewer-body').getAttribute('data-version')).toBe('latest');
     expect(screen.getByRole('button', { name: ui.tasks.files.editDocument })).toBeTruthy();
   });

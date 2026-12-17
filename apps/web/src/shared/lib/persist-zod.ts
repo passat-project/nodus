@@ -7,6 +7,7 @@ import {
   viewSortSchema,
 } from '@nodus/contracts';
 
+import { CHAT_WALLPAPER_IDS, isSafeCustomWallpaperUrl } from '../chat/chat-wallpapers.js';
 import { PORTAL_BACKDROP_IDS } from './portal-themes.js';
 
 /**
@@ -67,9 +68,20 @@ export const reactionUsageEnvelopeSchema = z.object({
     .catch({}),
 });
 
-/** Настройки ленты чата. */
+/** Настройки ленты чата (выравнивание сообщений и персональный фон). */
 export const chatPrefsEnvelopeSchema = z.object({
   align: z.enum(['one', 'both']).catch('one'),
+  wallpaperId: z.enum(CHAT_WALLPAPER_IDS).catch('default'),
+  customPhotoUrl: z
+    .string()
+    .refine(isSafeCustomWallpaperUrl, 'Ожидается безопасный растровый data:image/ URL')
+    .nullable()
+    .catch(null),
+});
+
+/** Настройки просмотрщика документов: цвет листа PDF в тёмной теме ('dark' по умолчанию). */
+export const viewerPrefsEnvelopeSchema = z.object({
+  pdfPaperInDark: z.enum(['dark', 'light']).catch('dark'),
 });
 
 /** Вкладки-фильтры ленты уведомлений (#189, #1511): кастомные вкладки + скрытые

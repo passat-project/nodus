@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/to
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOfficeSession } from './api.js';
+import { useOfficeSessionTheme } from './use-office-session-theme.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
 import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useCloseOnSectionChange } from '../lib/close-on-section-change.js';
@@ -68,8 +69,15 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   }, [target?.fileId]);
 
   const route = useViewerRoute(target, engineFailed);
-  // Та же сессия, что у тела (кэш TanStack Query): версия и право правки.
-  const sessionQuery = useOfficeSession(target?.fileId ?? null, mode, route?.kind === 'office');
+  const sessionTheme = useOfficeSessionTheme(mode);
+  // Та же сессия, что у тела (кэш TanStack Query): версия, тема и право правки.
+  const sessionQuery = useOfficeSession(
+    target?.fileId ?? null,
+    mode,
+    route?.kind === 'office',
+    null,
+    sessionTheme,
+  );
 
   const closeOnEsc = useCallback(
     (event: KeyboardEvent) => {

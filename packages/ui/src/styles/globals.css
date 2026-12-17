@@ -1756,6 +1756,16 @@ html[data-keyboard-open] [data-mobile-keyboard-safe] {
   filter: invert(0.92) hue-rotate(180deg);
 }
 
+/* Персональный выбор «Белый лист» в тёмной теме (PdfViewer): возвращает
+   оригинальную белую бумагу для писем и PDF, не меняя тёмный интерфейс вокруг. */
+[data-theme='dark'] [data-pdf-paper='light'] [data-pdf-page] {
+  background-color: #ffffff;
+}
+
+[data-theme='dark'] [data-pdf-paper='light'] [data-pdf-page] canvas {
+  filter: none;
+}
+
 /* Фон зоны чата (#849, ADR-0040 — исключение из канона плоскости):
    мягкий градиент + плотная хаотичная россыпь отдельных иконок. Слой живёт
    под лентой и полосой композера: background-image на корне панели чата
@@ -1799,6 +1809,122 @@ html[data-keyboard-open] [data-mobile-keyboard-safe] {
     );
   background-size:
     960px 960px,
+    cover,
+    cover,
+    cover,
+    cover,
+    cover;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+}
+
+/* Персональный фото-фон зоны чата (природа или своя картинка):
+   при data-chat-wp-kind='photo' на <html> поверх размытой картинки (::before)
+   кладётся мягкая адаптивная вуаль (::after), а пузыри, чипы дат и строки
+   журнала получают лёгкую элевацию/подложку для гарантированной читаемости
+   в светлой и тёмной темах. overflow: clip обрезает размытые края фото без
+   поломки position: sticky (липкие аватары и плавающая дата). */
+[data-chat-wp-kind='photo'] .chat-wallpaper {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background-image: none;
+}
+
+[data-chat-wp-kind='photo'] .chat-wallpaper::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-image: var(--chat-wp-photo);
+  background-size: cover;
+  background-position: center;
+  filter: blur(6px);
+  transform: scale(1.08);
+}
+
+[data-chat-wp-kind='photo'] .chat-wallpaper::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(155deg, rgb(247 245 242 / 0.46) 0%, rgb(242 239 235 / 0.4) 100%);
+}
+
+[data-theme='dark'][data-chat-wp-kind='photo'] .chat-wallpaper::after {
+  background: linear-gradient(155deg, rgb(10 12 18 / 0.48) 0%, rgb(12 14 22 / 0.42) 100%);
+}
+
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='bubble-outline'] {
+  filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.16));
+}
+
+[data-theme='dark'][data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='bubble-outline'] {
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.45));
+}
+
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='post-surface'] {
+  box-shadow:
+    0 1px 3px rgb(15 23 42 / 0.14),
+    0 0 0 1px rgb(15 23 42 / 0.08);
+}
+
+[data-theme='dark'][data-chat-wp-kind='photo'] .chat-wallpaper [data-slot='post-surface'] {
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / 0.45),
+    0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-chip] > span,
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-marker],
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-day-pill] {
+  background-color: color-mix(in oklch, var(--card), transparent 14%);
+  backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in oklch, var(--border), var(--foreground) 8%);
+}
+
+/* Строки журнала без backdrop-filter (десятки строк в длинных лентах задач —
+   избегаем лишних GPU-проходов blur, достаточно плотной матовой подложки). */
+[data-chat-wp-kind='photo'] .chat-wallpaper [data-journal-row] {
+  background-color: color-mix(in oklch, var(--card), transparent 10%);
+  border: 1px solid color-mix(in oklch, var(--border), var(--foreground) 8%);
+}
+
+/* Статичное превью штатного фона Nodus для карточки «Стандартный» в настройках:
+   всегда показывает оригинальный SVG-фон текущей темы, даже когда активны фото-обои. */
+.chat-wallpaper-default-preview {
+  background-image:
+    url('../assets/chat-wallpaper-light.svg'),
+    radial-gradient(240px 160px at 12% -8%, var(--chat-wallpaper-wash), transparent 62%),
+    linear-gradient(
+      158deg,
+      var(--chat-wallpaper-paper-from) 0%,
+      var(--chat-wallpaper-paper-mid) 52%,
+      var(--chat-wallpaper-paper-to) 100%
+    );
+  background-size:
+    340px 340px,
+    cover,
+    cover;
+  background-repeat: repeat, no-repeat, no-repeat;
+}
+
+[data-theme='dark'] .chat-wallpaper-default-preview {
+  background-image:
+    url('../assets/chat-wallpaper-dark.svg'),
+    linear-gradient(180deg, transparent 55%, var(--chat-wallpaper-scrim) 100%),
+    radial-gradient(240px 180px at 10% -12%, var(--chat-wallpaper-violet), transparent 65%),
+    radial-gradient(220px 160px at 96% 18%, var(--chat-wallpaper-rose), transparent 62%),
+    radial-gradient(240px 180px at 42% 112%, var(--chat-wallpaper-orange), transparent 66%),
+    linear-gradient(
+      158deg,
+      var(--chat-wallpaper-base-from) 0%,
+      var(--chat-wallpaper-base-mid) 52%,
+      var(--chat-wallpaper-base-to) 100%
+    );
+  background-size:
+    340px 340px,
     cover,
     cover,
     cover,
