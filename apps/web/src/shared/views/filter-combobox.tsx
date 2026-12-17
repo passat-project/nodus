@@ -50,7 +50,9 @@ export function FilterCombobox({
   const q = text.trim().toLowerCase();
   const filtered = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
   const groups = groupFilterOptions(options);
-  const useCascade = !q && groups.length >= 2 && groups.every((g) => g.name.length > 0);
+  /** Именованные группы; наличие опций без `group` (архивные/скрытые стадии) не отключает каскад. */
+  const namedGroups = groups.filter((g) => g.name.length > 0);
+  const useCascade = !q && namedGroups.length >= 2;
 
   function choose(v: string | undefined) {
     onChange(v);
@@ -144,7 +146,7 @@ export function FilterCombobox({
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
         className={cn(
-          'w-(--radix-popover-anchor-width)',
+          'w-(--radix-popover-trigger-width)',
           useCascade
             ? 'overflow-visible p-0'
             : 'max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1',

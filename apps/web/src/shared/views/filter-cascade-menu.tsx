@@ -1,5 +1,5 @@
 import { Check, ChevronRight } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -37,21 +37,49 @@ export function FilterCascadeMenu({
   value: string | undefined;
   onSelect: (next: string | undefined) => void;
 }) {
-  const selectedGroupName = useMemo(
-    () => groups.find((g) => g.items.some((item) => item.value === value))?.name ?? null,
-    [groups, value],
+  /** Именованные группы (типы задач/проектов/писем) для левого списка каскада. */
+  const namedGroups = useMemo(() => groups.filter((g) => g.name.length > 0), [groups]);
+  /** Внегрупповые опции (например, стадии архивных/скрытых типов из `extraStages`), не ломающие каскад. */
+  const ungroupedItems = useMemo(
+    () => groups.filter((g) => g.name.length === 0).flatMap((g) => g.items),
+    [groups],
   );
-  const [hoveredGroup, setHoveredGroup] = useState<string | null>(selectedGroupName);
+  /** Имя группы, содержащей текущее выбранное значение, для первичного раскрытия подпопапа. */
+  const selectedGroupName = useMemo(
+    () => namedGroups.find((g) => g.items.some((item) => item.value === value))?.name ?? null,
+    [namedGroups, value],
+  );
+  /** `undefined` — пользователь ещё не наводил на строку (держим `selectedGroupName`); `null` — явный уход с групп. */
+  const [hoveredGroup, setHoveredGroup] = useState<string | null | undefined>(undefined);
   const [submenuTop, setSubmenuTop] = useState(0);
+  /** Открывать ли подпопап влево (`right-full`), если справа у края экрана не хватает места. */
+  const [flipLeft, setFlipLeft] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const activeGroupName = hoveredGroup ?? selectedGroupName;
+  const activeGroupName = hoveredGroup === undefined ? selectedGroupName : hoveredGroup;
   const activeBucket = useMemo(
-    () => (activeGroupName ? groups.find((g) => g.name === activeGroupName) : undefined),
-    [activeGroupName, groups],
+    () => (activeGroupName ? namedGroups.find((g) => g.name === activeGroupName) : undefined),
+    [activeGroupName, namedGroups],
   );
 
+  /** Пересчитывает сторону открытия подпопапа, чтобы он не уходил за край viewport. */
+  const updateSide = () => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    // `w-56` при `1rem = 20px` (ui-scale) занимает ~280px + отступ 16px.
+    const fitsRight = window.innerWidth - rect.right >= 296;
+    const fitsLeft = rect.left >= 296;
+    setFlipLeft(!fitsRight && fitsLeft);
+  };
+
+  useLayoutEffect(() => {
+    if (activeBucket) updateSide();
+  }, [activeBucket]);
+
+  /** Активирует подпопап группы и позиционирует его ровно напротив строки типа. */
   const activateGroup = (name: string, el: HTMLElement | null) => {
     setHoveredGroup(name);
+    updateSide();
     if (el && listRef.current) {
       // Ставим правый подпопап ровно напротив наведённой строки (с учётом прокрутки списка типов).
       const top = Math.max(0, el.offsetTop - listRef.current.scrollTop - 4);
@@ -60,7 +88,7 @@ export function FilterCascadeMenu({
   };
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <div
         ref={listRef}
         className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1"
@@ -75,7 +103,7 @@ export function FilterCascadeMenu({
             <span className="min-w-0 flex-1 truncate">{ui.filters.any}</span>
           </button>
         ) : null}
-        {groups.map((bucket) => {
+        {namedGroups.map((bucket) => {
           const isOpen = activeGroupName === bucket.name;
           const hasSelected = bucket.items.some((item) => item.value === value);
           return (
@@ -96,11 +124,33 @@ export function FilterCascadeMenu({
             </button>
           );
         })}
+        {ungroupedItems.length > 0 ? (
+          <div className="mt-1 border-t border-border/60 pt-1">
+            {ungroupedItems.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onMouseEnter={() => setHoveredGroup(null)}
+                onFocus={() => setHoveredGroup(null)}
+                onClick={() => onSelect(opt.value)}
+                className={cn(entityPickerRowClass(opt.value === value))}
+              >
+                <span className="min-w-0 flex-1 truncate">{opt.shortLabel ?? opt.label}</span>
+                {opt.value === value ? (
+                  <Check className="size-3.5 shrink-0" strokeWidth={1.75} />
+                ) : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
-      {/* Всплывающий правый подпопап ровно напротив стрелочки наведённого типа (pl-1 — hover-мост) */}
+      {/* Всплывающий подпопап ровно напротив стрелочки наведённого типа (pl-1/pr-1 — hover-мост) */}
       {activeBucket ? (
-        <div className="absolute left-full z-50 pl-1" style={{ top: `${submenuTop}px` }}>
+        <div
+          className={cn('absolute z-50', flipLeft ? 'right-full pr-1' : 'left-full pl-1')}
+          style={{ top: `${submenuTop}px` }}
+        >
           <div
             role="listbox"
             aria-label={activeBucket.name}
