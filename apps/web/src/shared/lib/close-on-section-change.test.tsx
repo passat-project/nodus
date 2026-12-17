@@ -2,12 +2,20 @@
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { useCloseWhenChanged } from './close-on-section-change.js';
+import { useCloseOnSectionChange, useCloseWhenChanged } from './close-on-section-change.js';
+
+// Канон тестов: мок роутера с управляемым pathname (mobile-bottom-nav).
+let mockPathname = '/chat';
+
+vi.mock('@tanstack/react-router', () => ({
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: mockPathname } }),
+}));
 
 /**
  * Глобальные оверлеи оболочки закрываются при уходе из раздела (#1544):
- * смена pathname (значения) закрывает открытый оверлей, смена подсекции
- * (то же значение) — нет; закрытый оверлей close не получает.
+ * смена pathname закрывает открытый оверлей, смена подсекции (то же
+ * значение) — нет; закрытый оверлей close не получает.
  */
 describe('useCloseWhenChanged (#1544)', () => {
   it('смена значения закрывает открытый оверлей', () => {
@@ -54,5 +62,24 @@ describe('useCloseWhenChanged (#1544)', () => {
     rerender({ value: '/tasks', active: true });
     rerender({ value: '/home', active: true });
     expect(close).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('useCloseOnSectionChange — интеграция с роутером (#1544)', () => {
+  it('уход из раздела (pathname сменился) закрывает оверлей', () => {
+    const close = vi.fn();
+    const { rerender } = renderHook(() => useCloseOnSectionChange(true, close));
+    mockPathname = '/tasks';
+    rerender();
+    expect(close).toHaveBeenCalledTimes(1);
+    mockPathname = '/chat';
+  });
+
+  it('смена подсекции на том же pathname не закрывает', () => {
+    const close = vi.fn();
+    const { rerender } = renderHook(() => useCloseOnSectionChange(true, close));
+    rerender();
+    rerender();
+    expect(close).not.toHaveBeenCalled();
   });
 });

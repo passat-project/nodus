@@ -9,6 +9,15 @@ import { useForwardDialog } from './dialog-stores.js';
 import { useJumpStore } from './jump-store.js';
 import { notifyGalleryMessageDeleted, useMediaLightboxStore } from './media-lightbox-store.js';
 
+// Хук закрытия при уходе из раздела (#1544) читает useRouterState —
+// канон тестов: мок роутера с управляемым pathname (canon mobile-bottom-nav).
+const mockPathname = '/chat';
+
+vi.mock('@tanstack/react-router', () => ({
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: mockPathname } }),
+}));
+
 /**
  * Сквозная медиа-галерея чата (#1465, модель Telegram):
  * - мгновенное открытие на локальном кадре + догрузка окна `around` и краёв `older`/`newer`;
@@ -64,6 +73,10 @@ function makeItem(
   };
 }
 
+function renderLightboxHost() {
+  return render(<ChatMediaLightboxHost />);
+}
+
 describe('ChatMediaLightboxHost — сквозная медиа-галерея чата (#1465)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -103,7 +116,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       onNavigate,
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
 
     // Мгновенный показ без ожидания сети + нет счётчика N/M.
     expect(screen.getByText('Второе фото')).toBeTruthy();
@@ -161,7 +174,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       onNavigate,
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
     // Наведение мыши раскрывает меню «⋮» (модель Telegram), а мгновенный клик не закрывает его.
     const menuBtn = screen.getByRole('button', { name: ui.chat.mediaActions });
     fireEvent.mouseEnter(menuBtn.parentElement!);
@@ -201,7 +214,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       context: { mode: 'static', items: [first, second], canForward: true },
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
     expect(screen.getByText('Кадр 1')).toBeTruthy();
 
     act(() => notifyGalleryMessageDeleted('msg-1'));
@@ -248,7 +261,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       context: { mode: 'conversation', conversationId: 'conv-1', kind: 'media', scope: 'all' },
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
     await waitFor(() => expect(fetchGalleryMock).toHaveBeenCalledTimes(3));
 
     // Навигация влево и вправо по подгруженным краям.

@@ -8,6 +8,15 @@ import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { AttachmentViewer } from './attachment-viewer.js';
 import { useViewerStore, type ViewerTarget } from './viewer-store.js';
 
+// Хук закрытия при уходе из раздела (#1544) читает useRouterState —
+// канон тестов: мок роутера с управляемым pathname (canon mobile-bottom-nav).
+const mockPathname = '/chat';
+
+vi.mock('@tanstack/react-router', () => ({
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: mockPathname } }),
+}));
+
 // Офисный конфиг/сессия — вне скоупа теста: движок выключен, реестр
 // отдаёт медиа/документ локально (без сети).
 vi.mock('./api.js', () => ({
@@ -39,7 +48,6 @@ function renderViewer() {
     </QueryClientProvider>,
   );
 }
-
 afterEach(() => {
   cleanup();
   useViewerStore.setState({ target: null, returnFocus: null });
