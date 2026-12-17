@@ -156,9 +156,13 @@ export function forgetRemovedConversation(
   const spaceIds = affectedProjectSpaceIds(queryClient, conversationId, cached);
   const keys = [
     ...conversationMembershipKeys(queryClient, conversationId),
-    // Производные кэши беседы (опросы/окно перехода) — тоже её данные.
+    // Производные кэши беседы (опросы/окно перехода/витрина вложений) — тоже её данные.
+    // Ключи витрины задаём через chatKeys.all без импорта vault-api, чтобы не тянуть
+    // favorites-api в граф тестов с частичными моками.
     [...chatKeys.all, 'lookup', conversationId],
     [...chatKeys.all, 'poll-voters', conversationId],
+    [...chatKeys.all, 'vault', 'counts', conversationId],
+    [...chatKeys.all, 'vault', 'list', conversationId],
   ];
   for (const key of keys) void queryClient.resetQueries({ queryKey: key });
   dropConversationFromListCaches(queryClient, conversationId);

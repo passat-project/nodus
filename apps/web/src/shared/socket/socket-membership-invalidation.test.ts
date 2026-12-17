@@ -6,6 +6,7 @@ import type { ConversationListItem, RealtimeEnvelope } from '@nodus/contracts';
 import { resetRecentInvalidations } from '../api/task-invalidate.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { vaultKeys } from '../chat/vault-api.js';
 import { createRealtimeInvalidator } from './socket-invalidation.js';
 
 /**
@@ -74,6 +75,16 @@ describe('WS исключение из беседы (#1633)', () => {
     client.setQueryData(chatKeys.members(CONV), []);
     client.setQueryData(chatKeys.lookup(CONV, ['m1']), { items: [] });
     client.setQueryData([...chatKeys.all, 'poll-voters', CONV, 'm1'], { items: [] });
+    client.setQueryData(vaultKeys.counts(CONV), {
+      media: 1,
+      files: 1,
+      audio: 0,
+      links: 0,
+    });
+    client.setQueryData(vaultKeys.list(CONV, 'document', null), {
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [null],
+    });
     client.setQueryData(chatKeys.conversations(), {
       items: [removed, row(NEIGHBOR)],
       nextCursor: null,
@@ -98,6 +109,16 @@ describe('WS исключение из беседы (#1633)', () => {
     ];
     for (const queryKey of neighborKeys) client.setQueryData(queryKey, row(NEIGHBOR));
     client.setQueryData(chatKeys.messages(NEIGHBOR), pages);
+    client.setQueryData(vaultKeys.counts(NEIGHBOR), {
+      media: 2,
+      files: 0,
+      audio: 0,
+      links: 0,
+    });
+    client.setQueryData(vaultKeys.list(NEIGHBOR, 'document', null), {
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [null],
+    });
 
     const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
     const resetQueries = vi.spyOn(client, 'resetQueries');
@@ -117,6 +138,8 @@ describe('WS исключение из беседы (#1633)', () => {
       chatKeys.members(CONV),
       chatKeys.lookup(CONV, ['m1']),
       [...chatKeys.all, 'poll-voters', CONV, 'm1'],
+      vaultKeys.counts(CONV),
+      vaultKeys.list(CONV, 'document', null),
     ]) {
       expect(client.getQueryData(queryKey)).toBeUndefined();
     }
@@ -150,6 +173,16 @@ describe('WS исключение из беседы (#1633)', () => {
       expect(client.getQueryData(queryKey)).toEqual(row(NEIGHBOR));
     }
     expect(client.getQueryData(chatKeys.messages(NEIGHBOR))).toEqual(pages);
+    expect(client.getQueryData(vaultKeys.counts(NEIGHBOR))).toEqual({
+      media: 2,
+      files: 0,
+      audio: 0,
+      links: 0,
+    });
+    expect(client.getQueryData(vaultKeys.list(NEIGHBOR, 'document', null))).toEqual({
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [null],
+    });
 
     const resetKeys = resetQueries.mock.calls.map((c) =>
       key((c[0] as { queryKey: readonly unknown[] }).queryKey),
