@@ -76,9 +76,10 @@ describe('buildChartOption (#1201, #1466)', () => {
   });
 
   it('подписи осей внутри границ, легенда переносится — узкие виджеты (#1538)', () => {
-    // Декартовы графики: сетка учитывает подписи осей (containLabel) — текст
-    // не заходит на рамку виджета при малой ширине.
-    for (const chartType of ['bar', 'line', 'area', 'combo'] as const) {
+    // Все декартовы графики (включая advanced heatmap/scatter): сетка учитывает
+    // подписи осей (outerBoundsContain: axisLabel) — текст не заходит на рамку
+    // виджета при малой ширине. containLabel deprecated в ECharts 6.
+    for (const chartType of ['bar', 'line', 'area', 'combo', 'scatter', 'heatmap'] as const) {
       const option = buildChartOption({
         chartType,
         tone: 'chart-2',
@@ -88,8 +89,12 @@ describe('buildChartOption (#1201, #1466)', () => {
         canCrossFilter: true,
         activeKey: 'active',
         palette,
-      }) as { grid: { containLabel?: boolean } };
-      expect(option.grid.containLabel).toBe(true);
+      }) as {
+        grid: { outerBoundsMode?: string; outerBoundsContain?: string; containLabel?: boolean };
+      };
+      expect(option.grid.outerBoundsMode).toBe('same');
+      expect(option.grid.outerBoundsContain).toBe('axisLabel');
+      expect(option.grid.containLabel).toBeUndefined();
     }
     // Легенда — scroll-тип: на узком виджете переносится, а не вылезает.
     const donut = buildChartOption({
@@ -101,7 +106,11 @@ describe('buildChartOption (#1201, #1466)', () => {
       canCrossFilter: true,
       activeKey: 'active',
       palette,
-    }) as { legend: { type?: string } };
+    }) as { legend: { type?: string; pageIconColor?: string } };
     expect((donut.legend as { type?: string }).type).toBe('scroll');
+    // Пейджер scroll-легенды — в токенах темы, а не библиотечный фикс-синий.
+    expect((donut.legend as { pageIconColor?: string }).pageIconColor).toBe(
+      palette.mutedForeground,
+    );
   });
 });

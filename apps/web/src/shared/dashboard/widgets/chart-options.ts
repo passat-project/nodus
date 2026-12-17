@@ -193,15 +193,16 @@ export function buildChartOption({
           return `<div style="font-weight:600;margin-bottom:2px">${label}</div><div>${val}${escapeChartHtml(unit)}</div>`;
         },
       },
-      // containLabel (#1538): подписи осей учитываются в границах сетки и не
-      // заходят на рамку виджета при малой ширине.
+      // outerBoundsContain (#1538): подписи осей учитываются в границах сетки
+      // и не заходят на рамку виджета при малой ширине (канон ECharts 6;
+      // containLabel deprecated и перекрывается outerBoundsMode).
       grid: {
         top: 10,
         right: 14,
         bottom: 22,
         left: 8,
         outerBoundsMode: 'same',
-        containLabel: true,
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: 'category',
@@ -253,7 +254,14 @@ export function buildChartOption({
     animationDuration: 260,
     stateAnimation: crispState,
     tooltip: { ...baseTooltip, trigger: 'item', formatter: formatItemTooltip },
-    grid: { top: 10, right: 12, bottom: 22, left: 8, outerBoundsMode: 'same', containLabel: true },
+    grid: {
+      top: 10,
+      right: 12,
+      bottom: 22,
+      left: 8,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
     xAxis: {
       type: 'category',
       data: points.map((p) => p.label),
