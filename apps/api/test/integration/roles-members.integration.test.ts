@@ -130,10 +130,19 @@ describe('Роли: состав (#379)', () => {
       select: { userId: true },
     });
     try {
+      // Гарантируем `core.admin` и `role.manage` на системной роли «Администратор» (#1639):
+      // управлять её составом может только действующий администратор.
+      await f.prisma.rolePermission.createMany({
+        data: [
+          { roleId: f.adminRoleId, permission: Permission.CORE_ADMIN },
+          { roleId: f.adminRoleId, permission: Permission.ROLE_MANAGE },
+        ],
+        skipDuplicates: true,
+      });
       await f.prisma.userRole.deleteMany({ where: { roleId: f.adminRoleId } });
       await f.prisma.userRole.createMany({
         data: [
-          { roleId: f.adminRoleId, userId: f.users.limited.id },
+          { roleId: f.adminRoleId, userId: f.users.manager.id },
           { roleId: f.adminRoleId, userId: f.users.employee.id },
         ],
       });
@@ -141,15 +150,16 @@ describe('Роли: состав (#379)', () => {
       const first = await f.api(
         f.users.manager,
         'DELETE',
-        membersUrl(f.adminRoleId, 'users', f.users.limited.id),
+        membersUrl(f.adminRoleId, 'users', f.users.employee.id),
         { key: randomUUID() },
       );
       expect(first.status).toBe(200);
 
+      // Последний действующий админ (`manager`) не может снять роль даже с самого себя → 409.
       const last = await f.api(
         f.users.manager,
         'DELETE',
-        membersUrl(f.adminRoleId, 'users', f.users.employee.id),
+        membersUrl(f.adminRoleId, 'users', f.users.manager.id),
         { key: randomUUID() },
       );
       expect(last.status).toBe(409);
@@ -160,7 +170,7 @@ describe('Роли: состав (#379)', () => {
         data: saved.map((row) => ({ roleId: f.adminRoleId, userId: row.userId })),
         skipDuplicates: true,
       });
-      await clearRevocation(f.adminRoleId, f.users.limited.id, f.users.employee.id);
+      await clearRevocation(f.adminRoleId, f.users.manager.id, f.users.employee.id);
     }
   });
 
@@ -199,18 +209,45 @@ describe('Роли: состав (#379)', () => {
     expect(await f.prisma.departmentRole.count({ where: { roleId } })).toBe(0);
   });
 
-  it('19. подразделение в роли «Администратор» → 409 ROLE_LOCKED (reason departments)', async () => {
-    const response = await f.api(
+  it('19. подразделение в роли «Администратор» → 403 не-админу и 409 ROLE_LOCKED действующему админу', async () => {
+    // Не-админ с `role.manage` не может менять состав «Администратора» (#1639).
+    const denied = await f.api(
       f.users.manager,
       'PUT',
       membersUrl(f.adminRoleId, 'departments', neighbor),
       { key: randomUUID() },
     );
+    expect(denied.status).toBe(403);
 
-    expect(response.status).toBe(409);
-    const body = (await response.json()) as { code: string; details: { reason: string } };
-    expect(body.code).toBe(ErrorCode.ROLE_LOCKED);
-    expect(body.details.reason).toBe('departments');
+    // Действующий администратор получает 409 ROLE_LOCKED (reason departments).
+    await f.prisma.rolePermission.createMany({
+      data: [
+        { roleId: f.adminRoleId, permission: Permission.CORE_ADMIN },
+        { roleId: f.adminRoleId, permission: Permission.ROLE_MANAGE },
+      ],
+      skipDuplicates: true,
+    });
+    await f.prisma.userRole.createMany({
+      data: [{ roleId: f.adminRoleId, userId: f.users.manager.id }],
+      skipDuplicates: true,
+    });
+    try {
+      const response = await f.api(
+        f.users.manager,
+        'PUT',
+        membersUrl(f.adminRoleId, 'departments', neighbor),
+        { key: randomUUID() },
+      );
+
+      expect(response.status).toBe(409);
+      const body = (await response.json()) as { code: string; details: { reason: string } };
+      expect(body.code).toBe(ErrorCode.ROLE_LOCKED);
+      expect(body.details.reason).toBe('departments');
+    } finally {
+      await f.prisma.userRole.deleteMany({
+        where: { roleId: f.adminRoleId, userId: f.users.manager.id },
+      });
+    }
   });
 
   it('20. юридическое подразделение и несуществующий сотрудник → 400', async () => {
