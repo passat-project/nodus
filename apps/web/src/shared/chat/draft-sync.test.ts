@@ -137,6 +137,19 @@ describe('draft-sync — фиксация черновика на уходе', (
     invalidateSpy.mockRestore();
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   });
+
+  it('ошибка PUT черновика возвращает false и не вызывает ложную инвалидацию списков', async () => {
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    apiMock.mockRejectedValueOnce(new Error('network error'));
+    useChatDrafts.getState().setText(key(12), 'не дошло');
+
+    await expect(flushDraftSync(key(12))).resolves.toBe(false);
+    // При повторном уходе дедуп не блокирует повторную попытку, т.к. lastSent не обновился.
+    apiMock.mockResolvedValueOnce(undefined);
+    await expect(flushDraftSync(key(12))).resolves.toBe(true);
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    invalidateSpy.mockRestore();
+  });
 });
 
 describe('draft-sync — реконсилейшн серверного черновика (#132 «залипший Огонёк»)', () => {

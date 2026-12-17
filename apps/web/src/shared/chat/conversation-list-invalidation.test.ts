@@ -1,7 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { EMPTY_UNREAD_BUCKETS, type ConversationListItem } from '@nodus/contracts';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { warmDirectConversationCache } from './conversation-list-invalidation.js';
 
@@ -45,6 +46,10 @@ function makeDirect(
 }
 
 describe('warmDirectConversationCache (#1589, #1595)', () => {
+  afterEach(() => {
+    useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
+  });
+
   it('пустой direct (0 сообщений и черновика) прогревает карточку и ленту, но не добавляет в списки', () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.conversations(), { items: [], nextCursor: null });
@@ -156,5 +161,35 @@ describe('warmDirectConversationCache (#1589, #1595)', () => {
         .getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())
         ?.items.map((c) => c.id),
     ).toEqual([]);
+  });
+
+  it('пустое «Избранное» и системные чаты компании попадают в списки сразу (#1595)', () => {
+    const meId = '00000000-0000-4000-8000-0000000000a1';
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 't',
+      user: { id: meId, email: 'me@nodus.by', displayName: 'Я', permissions: [] },
+    });
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.conversations(), { items: [], nextCursor: null });
+
+    const notes: ConversationListItem = {
+      ...makeDirect('conv-notes'),
+      membersCount: 1,
+      membersPreview: [{ id: meId, displayName: 'Я', avatarUrl: null }],
+    };
+    const companyGeneral: ConversationListItem = {
+      ...makeDirect('conv-company'),
+      systemKey: 'company_general',
+    };
+
+    warmDirectConversationCache(qc, notes);
+    warmDirectConversationCache(qc, companyGeneral);
+
+    expect(
+      qc
+        .getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())
+        ?.items.map((c) => c.id),
+    ).toEqual(['conv-company', 'conv-notes']);
   });
 });

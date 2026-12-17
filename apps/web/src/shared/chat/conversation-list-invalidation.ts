@@ -7,7 +7,9 @@ import {
 } from '@nodus/contracts';
 
 import { invalidateNow } from '../api/task-invalidate.js';
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
+import { isNotesConversation } from './conversations.js';
 import {
   affectedProjectSpaceIds,
   cachedConversation,
@@ -85,11 +87,20 @@ export function warmDirectConversationCache(
 
   // #1595: пустой личный чат (без сообщений и черновика) не попадает в список
   // до первой отправки/сохранения черновика — иначе простое открытие профиля
-  // добавляло бы в список беседу, которой на сервере там нет. Предикат повторяет
-  // серверный: живое несистемное сообщение (не удалённое) либо черновик.
+  // добавляло бы в список беседу, которой на сервере там нет. Исключения
+  // совпадают с серверным предикатом: «Избранное» (с собой), системные
+  // беседы компании и не-direct типы.
+  const meId = useAuthStore.getState().user?.id ?? null;
+  const isListException =
+    ready.type !== 'direct' ||
+    isNotesConversation(ready, meId) ||
+    ready.systemKey === 'company_general' ||
+    ready.systemKey === 'company_news';
   const lm = ready.lastMessage;
   const listVisible =
-    ready.draft !== null || (lm !== null && lm.kind !== 'system' && lm.deletedAt === null);
+    isListException ||
+    ready.draft !== null ||
+    (lm !== null && lm.kind !== 'system' && lm.deletedAt === null);
   if (listVisible) {
     queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
       if (!old) return old;
