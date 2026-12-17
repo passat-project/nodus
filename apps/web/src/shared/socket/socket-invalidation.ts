@@ -82,13 +82,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
       // правка коллеги по тому же ключу в эти же 2 секунды проходит. Событие без
       // автора (старый gateway, системный таймер) не гасим.
       if (mark?.ownOnly && wasInvalidatedRecently(key)) return;
-      // Куст бесед — списками; целиком — когда меняется сам куст (из меня
-      // исключили, у меня сменилась роль): устареть обязаны и одиночные строки.
+      // Куст бесед — точечно списками (`invalidateConversationLists`), без
+      // префикса `conversations()`: одиночные строки соседей не трогаются.
       if (isConversationListsKey(key)) {
-        if (mark?.wide) {
-          void queryClient.invalidateQueries({ queryKey: key });
-          void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
-        } else invalidateConversationLists(queryClient);
+        invalidateConversationLists(queryClient);
         return;
       }
       void queryClient.invalidateQueries({ queryKey: key });
