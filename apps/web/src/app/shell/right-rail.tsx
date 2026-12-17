@@ -1,19 +1,38 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Pin } from 'lucide-react';
-import { useMemo } from 'react';
-import { ui, type ConversationListItem } from '@nodus/contracts';
+import { useEffect, useMemo, useRef } from 'react';
+import { ui, type ConversationListItem, type PresenceStatus } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useConversations } from '../../features/chat/api/chat-api.js';
-import { conversationTitle, isNotesConversation } from '../../features/chat/lib/conversations.js';
+import { isNotesConversation } from '../../features/chat/lib/conversations.js';
+import { usePresence } from '../../features/directory/api/presence.js';
+import { api } from '../../shared/api-client.js';
+import { isDomainMocked } from '../../shared/api/api-mock-config.js';
+import { toastApiError } from '../../shared/api/error-toast.js';
+import { useModuleEnabled } from '../../shared/api/module-available.js';
+import { useActiveUsersList } from '../../shared/api/users-list.js';
 import { useAuthStore } from '../../shared/auth-store.js';
-import { conversationAvatarUrl, directPeer } from '../../shared/chat/conversations.js';
+import {
+  invalidateConversationLists,
+  warmDirectConversationCache,
+} from '../../shared/chat/conversation-list-invalidation.js';
+import { conversationAvatarUrl } from '../../shared/chat/conversations.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
-import { UserPresenceDot } from '../../shared/socket/presence-dot.js';
+import { PresenceDot } from '../../shared/socket/presence-dot.js';
+import { usePresenceStore } from '../../shared/socket/presence-store.js';
 import { CompanyChatGlyph } from '../../shared/ui/company-chat-glyph.js';
 import { NotesGlyph } from '../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../shared/ui/person-avatar.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
 import { useRailHidden } from './rail-visibility.js';
+import {
+  buildRightRailEntries,
+  entryPresenceStatus,
+  railEntryTitle,
+  type PresenceStatusMap,
+  type RightRailEntry,
+} from './right-rail-sort.js';
 import type { SourceRect } from './slider-panel.js';
 import { useCardStack, useOpenCard, useReplaceTopCard } from './use-card-stack.js';
 
@@ -26,60 +45,42 @@ import { useCardStack, useOpenCard, useReplaceTopCard } from './use-card-stack.j
  *  вместе с ней). */
 export const EDGE_W_COLLAPSED = uiPx(40);
 
-/** Приоритетная сортировка экспресс-рейки (#1511):
- *  «Избранное» всегда сверху → закреплённые → срочные → важные (красные) →
- *  обычные (серые) → тихие (точка) → прочитанные; внутри яруса — по активности. */
-function sortRightRail(
-  conversations: ConversationListItem[],
-  meId: string | null | undefined,
-): ConversationListItem[] {
-  const tierOf = (c: ConversationListItem): number => {
-    if (isNotesConversation(c, meId)) return 0;
-    if (c.pinned) return 1;
-    if (!c.snoozed && (c.unread?.urgent ?? 0) > 0) return 2;
-    if (!c.snoozed && (c.unread?.important ?? 0) > 0) return 3;
-    if (!c.snoozed && (c.unread?.normal ?? 0) > 0) return 4;
-    if (!c.snoozed && (c.unread?.quiet ?? 0) > 0) return 5;
-    return 6;
-  };
-  const activityAt = (c: ConversationListItem): string | null =>
-    c.lastActivityAt ?? c.lastMessage?.createdAt ?? null;
-  return [...conversations].sort((a, b) => {
-    const diff = tierOf(a) - tierOf(b);
-    if (diff !== 0) return diff;
-    const ta = activityAt(a);
-    const tb = activityAt(b);
-    if (ta === null && tb === null) return 0;
-    if (ta === null) return 1;
-    if (tb === null) return -1;
-    return tb.localeCompare(ta);
-  });
-}
-
-/** Маркеры типа беседы на аватарках полосы УБРАНЫ (вердикт владельца
- *  15.09.2026: «закрывают почти 30 процентов аватарки»); тип читается
- *  названием и аватаркой, как в экспресс-панели Битрикс24. */
+/** Строка экспресс-панели (существующая беседа или активный сотрудник без личной беседы).
+ *  Маркеры типа беседы на аватарках полосы УБРАНЫ (вердикт владельца 15.09.2026):
+ *  тип читается названием и аватаркой, как в экспресс-панели Битрикс24. */
 function ChatRailRow({
-  conversation,
+  entry,
   meId,
-  onOpen,
+  presenceStatus,
+  onSelect,
 }: {
-  conversation: ConversationListItem;
+  entry: RightRailEntry;
   meId: string | null | undefined;
-  onOpen: (conversationId: string, sourceRect: SourceRect) => void;
+  presenceStatus: PresenceStatus | null;
+  onSelect: (entry: RightRailEntry, sourceRect: SourceRect) => void;
 }) {
-  const notes = isNotesConversation(conversation, meId);
-  const showUnread = !conversation.snoozed && hasAnyUnread(conversation.unread);
-  const hasUrgent = showUnread && (conversation.unread?.urgent ?? 0) > 0;
-  const peer = conversation.type === 'direct' && !notes ? directPeer(conversation, meId) : null;
+  const title = railEntryTitle(entry, meId);
+  const conversation = entry.kind === 'conversation' ? entry.conversation : null;
+  const notes = conversation ? isNotesConversation(conversation, meId) : false;
+  const showUnread = conversation
+    ? !conversation.snoozed && hasAnyUnread(conversation.unread)
+    : false;
+  const hasUrgent = showUnread && (conversation?.unread?.urgent ?? 0) > 0;
+
   const avatar = notes ? (
     <NotesGlyph className="size-7" />
-  ) : conversation.systemKey && !conversation.avatarUrl ? (
+  ) : conversation?.systemKey && !conversation.avatarUrl ? (
     <CompanyChatGlyph systemKey={conversation.systemKey} className="size-7" />
   ) : (
     <PersonAvatar
-      name={conversationTitle(conversation, meId)}
-      avatarUrl={conversationAvatarUrl(conversation, meId)}
+      name={title}
+      avatarUrl={
+        conversation
+          ? conversationAvatarUrl(conversation, meId)
+          : entry.kind === 'user'
+            ? entry.user.avatarUrl
+            : null
+      }
       className="size-7"
       // Подсказку уже несёт строка — второй title на аватарке не нужен.
       title=""
@@ -89,10 +90,10 @@ function ChatRailRow({
   return (
     <button
       type="button"
-      onClick={(event) => onOpen(conversation.id, event.currentTarget.getBoundingClientRect())}
+      onClick={(event) => onSelect(entry, event.currentTarget.getBoundingClientRect())}
       // Подсказка на всей строке (#728): в свёрнутой полосе названия не видно,
       // и владелец просил, чтобы при наведении читались имя и фамилия.
-      title={conversationTitle(conversation, meId)}
+      title={title}
       className="flex h-10 w-full shrink-0 items-center justify-center rounded-md text-left hover:bg-accent"
     >
       <span className="relative inline-flex shrink-0 items-center justify-center">
@@ -111,7 +112,7 @@ function ChatRailRow({
           avatar
         )}
         {/* Закреплённый чат: мини-скрепка в левом верхнем углу (не пересекается со счётчиком и онлайном). */}
-        {conversation.pinned && !notes ? (
+        {conversation?.pinned && !notes ? (
           <span
             aria-label={ui.chat.convMenuPin}
             className="absolute -top-1 -left-1 inline-flex size-3.5 items-center justify-center rounded-full bg-background text-muted-foreground"
@@ -122,23 +123,26 @@ function ChatRailRow({
         {/* Разведение углов по модели Битрикс24 (#1225, #1511):
             срочные — только жирный фиолетово-индиго градиентный ободок без счётчика;
             остальные — 3 уровня (красный / плотный серый / тихая точка). */}
-        {!hasUrgent && showUnread ? (
+        {!hasUrgent && showUnread && conversation ? (
           <PriorityCountBadge
             unread={conversation.unread}
             size="xs"
             className="absolute -top-1 -right-1 ring-[1.5px] ring-background"
           />
         ) : null}
-        {peer ? <UserPresenceDot userId={peer.id} size="sm" ring="background" /> : null}
+        {presenceStatus ? (
+          <PresenceDot status={presenceStatus} size="sm" ring="background" />
+        ) : null}
       </span>
     </button>
   );
 }
 
 /**
- * Служебная полоса = ЭКСПРЕСС-МЕССЕНДЖЕР (вердикт владельца 15.09.2026, #1511):
- * ВСЕ беседы мессенджера КРОМЕ чатов задач и писем, порядок — `sortRightRail`
- * («Избранное» → закреплённые → срочные → красные → серые → тихие → прочитанные),
+ * Служебная полоса = ЭКСПРЕСС-МЕССЕНДЖЕР (вердикт владельца 15.09.2026, #1511, #1657):
+ * ВСЕ беседы мессенджера КРОМЕ чатов задач и писем + активные сотрудники (`online` / `away`)
+ * без созданного личного диалога. Порядок — `buildRightRailEntries`
+ * («Избранное» → закреплённые → срочные → красные → серые → тихие → онлайн → отошёл → остальные),
  * непрочитанные — 4-уровневый индикатор на аватарке (вращающийся ободок для срочных). Клик —
  * ПОЛНОЭКРАННАЯ карточка мессенджера поверх текущего стека (подменяет открытую).
  * На самом модуле мессенджер (/chat) полоса скрыта — правило `useRailHidden`.
@@ -149,28 +153,94 @@ function ChatRailRow({
  * вход в окно ассистента — роботом в топбаре (или Ctrl+J).
  */
 export function RightRail() {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   const { data } = useConversations();
+  const { data: activeUsersData } = useActiveUsersList({ enabled: chatEnabled });
+  const { data: mockPresence } = usePresence();
+  const wsStatuses = usePresenceStore((s) => s.statuses);
   const me = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
   const stack = useCardStack();
   const openCard = useOpenCard();
   const replaceTop = useReplaceTopCard();
-  const hidden = useRailHidden();
+  const hidden = useRailHidden() || !chatEnabled;
+  // Актуальный стек карточек для асинхронного открытия личного диалога (защита от stale closure).
+  const stackRef = useRef(stack);
+  useEffect(() => {
+    stackRef.current = stack;
+  }, [stack]);
+  // Идентификатор сотрудника в процессе открытия личного диалога (защита от повторного клика и гонок).
+  const openingUserIdRef = useRef<string | null>(null);
+
+  // Живые статусы из WS-стора (или из REST-моков при включённом моке справочника).
+  const presenceStatuses = useMemo<PresenceStatusMap>(() => {
+    if (!isDomainMocked('directory') || !mockPresence) return wsStatuses;
+    const map: PresenceStatusMap = {};
+    for (const item of mockPresence) {
+      if (item.status === 'online' || item.status === 'away') {
+        map[item.user.id] = item.status;
+      }
+    }
+    return map;
+  }, [mockPresence, wsStatuses]);
 
   // Клик по беседе — ПОЛНОЭКРАННАЯ карточка мессенджера поверх текущего стека:
   // карточка мессенджера уже открыта — ПОДМЕНЯЕМ беседу без ремаунта панели.
   function showChat(conversationId: string, sourceRect: SourceRect) {
     const ref = { kind: 'messenger' as const, id: conversationId };
-    const top = stack[stack.length - 1];
+    const currentStack = stackRef.current;
+    const top = currentStack[currentStack.length - 1];
     if (top?.kind === 'messenger') replaceTop(ref);
     else openCard(ref, sourceRect);
   }
 
-  // Экспресс-лента: все беседы КРОМЕ чатов задач и писем; «Избранное» → закрепы → приоритет уведомлений (#1511).
-  const chats = useMemo(() => {
-    const items = data?.items ?? [];
-    const railChats = items.filter((c) => c.type !== 'task' && c.type !== 'letter');
-    return sortRightRail(railChats, me?.id);
-  }, [data?.items, me?.id]);
+  /** Создаёт или находит личный диалог с активным сотрудником, прогревает кэш и открывает карточку мессенджера. */
+  async function openDirectUserChat(userId: string, sourceRect: SourceRect) {
+    if (!chatEnabled || openingUserIdRef.current === userId) return;
+    openingUserIdRef.current = userId;
+    try {
+      const created = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
+        method: 'POST',
+      });
+      let ready = created;
+      if (created.hidden) {
+        await api(`/chat/conversations/${created.id}`, {
+          method: 'PATCH',
+          body: { hidden: false },
+        });
+        ready = { ...created, hidden: false };
+        void invalidateConversationLists(queryClient);
+      }
+      warmDirectConversationCache(queryClient, ready);
+      if (openingUserIdRef.current !== userId) return;
+      showChat(ready.id, sourceRect);
+    } catch (error) {
+      if (openingUserIdRef.current === userId) toastApiError(error);
+    } finally {
+      if (openingUserIdRef.current === userId) openingUserIdRef.current = null;
+    }
+  }
+
+  /** Обработчик клика по строке экспресс-панели. */
+  function handleSelect(entry: RightRailEntry, sourceRect: SourceRect) {
+    if (entry.kind === 'conversation') {
+      openingUserIdRef.current = null;
+      showChat(entry.conversation.id, sourceRect);
+      return;
+    }
+    void openDirectUserChat(entry.user.id, sourceRect);
+  }
+
+  // Экспресс-лента: беседы (кроме задач и писем) + активные коллеги online/away без истории переписки.
+  const entries = useMemo(() => {
+    if (!chatEnabled) return [];
+    return buildRightRailEntries(
+      data?.items ?? [],
+      activeUsersData?.items ?? [],
+      me?.id,
+      presenceStatuses,
+    );
+  }, [chatEnabled, data?.items, activeUsersData?.items, me?.id, presenceStatuses]);
 
   return (
     <aside
@@ -190,14 +260,21 @@ export function RightRail() {
         data-no-scrollbar
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pt-1 pb-1"
       >
-        {chats.map((conversation) => (
-          <ChatRailRow
-            key={conversation.id}
-            conversation={conversation}
-            meId={me?.id}
-            onOpen={showChat}
-          />
-        ))}
+        {entries.map((entry) => {
+          const isDirectOrUser = entry.kind === 'user' || entry.peerId !== null;
+          const presenceStatus = isDirectOrUser
+            ? entryPresenceStatus(entry, presenceStatuses)
+            : null;
+          return (
+            <ChatRailRow
+              key={entry.kind === 'conversation' ? entry.conversation.id : `user:${entry.user.id}`}
+              entry={entry}
+              meId={me?.id}
+              presenceStatus={presenceStatus}
+              onSelect={handleSelect}
+            />
+          );
+        })}
       </div>
     </aside>
   );
