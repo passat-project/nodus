@@ -26,20 +26,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
+# Сначала ставим requirements.txt, затем фиксируем нужный вариант ONNX Runtime (#1654):
+# зависимости `rapidocr` / `rapid-orientation` тянут CPU-пакет `onnxruntime`, который при
+# установке поверх `onnxruntime-gpu` перезатирает `CUDAExecutionProvider`. Для CUDA 13
+# доставляем runtime-библиотеки cuBLAS/cuRAND/cuDNN и регистрируем их через ldconfig.
 RUN pip install --upgrade pip \
+    && pip install -r /app/requirements.txt \
     && if [ "$OCR_RUNTIME" = "cuda" ]; then \
-         pip install "onnxruntime-gpu==1.32.0"; \
+         pip uninstall -y onnxruntime || true; \
+         pip install --no-deps "onnxruntime-gpu==1.32.0"; \
+         pip install \
+           "nvidia-cublas==13.3.0.5" \
+           "nvidia-cuda-runtime==13.3.29" \
+           "nvidia-curand==10.4.5.76" \
+           "nvidia-cudnn-cu13==9.29.0.40"; \
+         find /usr/local/lib/python3.12/site-packages/nvidia -type d -name lib > /etc/ld.so.conf.d/nvidia-cuda.conf; \
+         ldconfig; \
+         python -c "import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers(), ort.get_available_providers()"; \
        else \
          pip install "onnxruntime==1.32.0"; \
-       fi \
-    && pip install -r /app/requirements.txt
+       fi
 
 COPY config.py tiling.py engine.py http_helpers.py app.py run.py /app/
 
 # Предзагружаем все ONNX-веса (det server + mobile, rec cyrillic + eslav, doc_ori),
 # чтобы переключение OCR_DET_MODEL / OCR_REC_LANG через env работало 100% офлайн.
-RUN OCR_DET_MODEL=server OCR_REC_LANG=cyrillic python -c "from engine import preload_models; preload_models()" \
-    && OCR_DET_MODEL=mobile OCR_REC_LANG=eslav python -c "from engine import preload_models; preload_models()"
+# Во время сборки GPU недоступен — явно фиксируем OCR_DEVICE=cpu для скачивания весов.
+RUN OCR_DEVICE=cpu OCR_DET_MODEL=server OCR_REC_LANG=cyrillic python -c "from engine import preload_models; preload_models()" \
+    && OCR_DEVICE=cpu OCR_DET_MODEL=mobile OCR_REC_LANG=eslav python -c "from engine import preload_models; preload_models()"
 
 # Запуск от непривилегированного пользователя (security best practice).
 RUN useradd --create-home --shell /usr/sbin/nologin nodus \

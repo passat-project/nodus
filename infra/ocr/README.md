@@ -40,3 +40,13 @@
 - после разбора очереди обязательно возвращайте дефолт (`OCR_WORKERS=1`, `OCR_CONCURRENCY=1`, `4.0` CPU / `4g` RAM).
 
 Пошаговая процедура переключения и отката без потери очереди BullMQ — в [docs/runbooks/ocr-boost.md](../../docs/runbooks/ocr-boost.md).
+
+## Сборка GPU-образа (`OCR_RUNTIME=cuda`, #1654)
+
+По умолчанию образ собирается под CPU (`OCR_RUNTIME=cpu`, дефолт для прода). Для узлов с видеокартой NVIDIA (драйвер с поддержкой CUDA 13+, `nvidia-container-toolkit`) образ собирается с аргументом `OCR_RUNTIME=cuda`:
+
+```bash
+docker build --build-arg OCR_RUNTIME=cuda -t nodus-ocr:cuda infra/ocr
+```
+
+На этапе сборки удаляется транзитивный CPU-пакет `onnxruntime`, ставится чистый `onnxruntime-gpu==1.32.0` с runtime-библиотеками CUDA 13 / cuDNN 9 (`ldconfig`) и выполняется smoke-проверка наличия `CUDAExecutionProvider`. В рантайме включайте `OCR_DEVICE=cuda` и следите за VRAM (рекомендуется `OCR_WORKERS=1` при совместной работе с `nodus_embed` на одной 16 ГБ карте).

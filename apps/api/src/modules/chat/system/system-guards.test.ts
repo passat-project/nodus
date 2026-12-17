@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { isIndexableRawMessage } from '../chat-episode-reader.helpers.js';
+import { isIndexableRawMessage, mapRawEpisodeMessage } from '../chat-episode-reader.helpers.js';
+import { ChatEpisodeReaderProvider } from '../chat-episode-reader.provider.js';
 import { FavoritesService } from '../favorites/favorites.service.js';
 import { MessageActionsService } from '../messages/message-actions.service.js';
 import { MessagePinsService } from '../messages/message-pins.service.js';
@@ -169,13 +170,13 @@ describe('Серверные гварды, уведомления и ИИ-пои
   });
 
   it('исключает kind=system из векторных эпизодов ИИ и поисковой проекции', () => {
-    expect(
-      isIndexableRawMessage({
-        ...systemRow,
-        textFormat: 'plain',
-        attachments: [],
-      } as never),
-    ).toBe(false);
+    const rawSystem = {
+      ...systemRow,
+      textFormat: 'plain',
+      attachments: [],
+    } as never;
+    expect(isIndexableRawMessage(rawSystem)).toBe(false);
+    expect(mapRawEpisodeMessage(rawSystem, new Map())).toBeNull();
 
     const docs = mapMessageRowToSearchDocuments(
       {
@@ -193,5 +194,64 @@ describe('Серверные гварды, уведомления и ИИ-пои
       },
     );
     expect(docs).toEqual([expect.objectContaining({ id: 'm-sys', deleted: true })]);
+  });
+
+  it('loadMainFeedBatch и loadMainMessagesByIds исключают kind=system в запросе и маппинге (#1654)', async () => {
+    const rawSystem = { ...systemRow, textFormat: 'plain', attachments: [] };
+    const rawText = {
+      ...systemRow,
+      id: 'm-txt',
+      seq: 2n,
+      kind: 'text',
+      text: 'Отправили смету ГИПу',
+      textFormat: 'plain',
+      attachments: [],
+    };
+    const prisma = {
+      conversation: {
+        findUnique: vi.fn(async () => ({
+          type: 'group',
+          title: 'Отдел ГИП',
+          taskId: null,
+          letterId: null,
+        })),
+      },
+      message: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([rawSystem, rawText])
+          .mockResolvedValueOnce([rawSystem, rawText]),
+      },
+    };
+    const users = { findRefs: vi.fn(async () => [{ id: 'u1', displayName: 'Иванов Иван' }]) };
+    const taskChat = {
+      confidentialTaskIds: vi.fn(async () => new Set<string>()),
+      deletedTaskIds: vi.fn(async () => new Set<string>()),
+    };
+    const letterChat = {
+      textDeniedLetterIds: vi.fn(async () => new Set<string>()),
+      deletedLetterIds: vi.fn(async () => new Set<string>()),
+    };
+    const provider = new ChatEpisodeReaderProvider(
+      prisma as never,
+      users as never,
+      taskChat as never,
+      letterChat as never,
+    );
+
+    const batch = await provider.loadMainFeedBatch('c1', null, 2);
+    expect(batch.messages.map((m) => m.id)).toEqual(['m-txt']);
+    expect(batch.nextAfterSeq).toBe(2);
+    expect(prisma.message.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ where: expect.objectContaining({ kind: { not: 'system' } }) }),
+    );
+
+    const byIds = await provider.loadMainMessagesByIds('c1', ['m-sys', 'm-txt']);
+    expect(byIds.map((m) => m.id)).toEqual(['m-txt']);
+    expect(prisma.message.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ where: expect.objectContaining({ kind: { not: 'system' } }) }),
+    );
   });
 });

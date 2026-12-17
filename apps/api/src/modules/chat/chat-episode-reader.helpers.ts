@@ -161,11 +161,14 @@ export function collectPivotCluster(
   return [...leftCluster, ...rightCluster];
 }
 
-/** Преобразует строку БД в `ChatEpisodeMessage` (чистит markdown/mention-токены и не включает `voice.ogg`). */
+/** Преобразует строку БД в `ChatEpisodeMessage` (исключает `kind='system'`, чистит markdown/mention-токены и не включает `voice.ogg`). */
 export function mapRawEpisodeMessage(
   row: RawEpisodeMessage,
   authorNames: ReadonlyMap<string, string>,
 ): ChatEpisodeMessage | null {
+  // Системные логи (`kind='system'`) исключены из `search_documents` (#733, #1654):
+  // отсекаем их и при прямом маппинге батчей, чтобы бэкфилл не откатывался по `Search projection lag`.
+  if (row.kind === 'system') return null;
   const cleanText = extractPlainEpisodeText(row).trim();
   const transcripts = row.attachments
     .map((attachment) => attachment.transcriptText)
