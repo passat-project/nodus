@@ -501,3 +501,44 @@ describe('Стикер — цитата ответа (#288)', () => {
     expect(body.contains(reactionsWrap)).toBe(false);
   });
 });
+
+describe('ChatMessageItem — адаптивная ширина чипа вложения (#1649)', () => {
+  it('ставит на BubbleContent minWidth вместо жёсткого width и рендерит презентацию с w-fit чипом', () => {
+    const pptx = {
+      id: 'att-pptx',
+      fileId: '00000000-0000-4000-8000-000000000077',
+      name: 'Презентация проекта 2026.pptx',
+      size: 1_500_000,
+      mime: 'application/octet-stream',
+      kind: 'file' as const,
+      url: '/api/v1/files/x/content',
+      thumbnailUrl: null,
+      previewKind: 'office' as const,
+      pdfUrl: null,
+      width: null,
+      height: null,
+    };
+    const { container } = renderMessage(
+      <ChatMessageItem
+        message={message({
+          attachments: [pptx],
+          text: 'Подробное сообщение с длинным названием презентации.',
+        })}
+        mine={false}
+      />,
+    );
+    const bubble = container.querySelector('[data-slot="bubble"]') as HTMLElement;
+    expect(bubble.className).toContain('min-w-[min(80%,18.75rem)]');
+    const bubbleContent = container.querySelector('[data-slot="bubble-content"]') as HTMLElement;
+    expect(bubbleContent.style.width).toBe('');
+    expect(bubbleContent.className).toContain('w-full');
+
+    const chip = container.querySelector('[data-slot="attachment"]') as HTMLElement;
+    expect(chip.className).toContain('w-fit');
+    expect(chip.className).toContain('max-w-full');
+    expect(chip.className).toContain('flex-nowrap');
+    expect(chip.parentElement?.className).toContain('w-0');
+    expect(chip.parentElement?.className).toContain('min-w-full');
+    expect(chip.querySelector('svg')?.getAttribute('class') ?? '').toContain('text-file-slide');
+  });
+});

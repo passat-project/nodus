@@ -42,7 +42,7 @@ export function StorageFileDetailsDialog({
       {/* Префикс sm: обязателен — перебивает дефолтный sm:max-w-sm базового DialogContent. */}
       <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
         <div className="flex min-w-0 items-center gap-2.5 pr-8">
-          <FileTypeIcon mime={file.mime} className="size-6 shrink-0" />
+          <FileTypeIcon mime={file.mime} name={file.name} className="size-6 shrink-0" />
           <DialogTitle className="min-w-0 truncate">{file.name}</DialogTitle>
         </div>
 

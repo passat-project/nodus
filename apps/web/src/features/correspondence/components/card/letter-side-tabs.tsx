@@ -206,7 +206,7 @@ export function LetterSideTabs({
             {
               id: fileTabId(fileId),
               label: file.name,
-              icon: <FileTypeIcon mime={file.mime} className="size-3.5" />,
+              icon: <FileTypeIcon mime={file.mime} name={file.name} className="size-3.5" />,
               title: file.name,
               closable: true,
             },

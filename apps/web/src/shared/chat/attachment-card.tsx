@@ -19,18 +19,20 @@ import { VideoPlayGlyph } from './video-play-glyph.js';
 
 /**
  * Карточка вложения НА поверхности сообщения (#144, вердикт «как в Битриксе»
- * + #150): flat-карточка на тоне пузыря, РАСТЯНУТА на колонку содержимого
- * (`w-full`) — ширину колонки задаёт блок вложений (`mediaBubbleWidth`),
- * а НЕ текст сообщения (вердикт владельца 29.09: «ширина всего пузыря
- * задаётся карточкой вложения, текст не управляет шириной», механика
- * Telegram-документов: captionw = _maxw − padding). Кнопка скачивания — у
- * САМОГО правого края карточки (= край пузыря), переносов строк нет
- * (`flex-nowrap`). Изображение в карточном списке — с квадратной миниатюрой
- * (механика Telegram для микса «фото+файлы»). Клик: файл → просмотрщик
- * (#138), изображение → лайтбокс (onOpenImage). Скачивание — отдельной
- * кнопкой справа (не качаем всё подряд — боль владельца из спеки #138);
- * при url=null слот зарезервирован невидимой проставкой — карточка не
- * меняет ширину.
+ * + #150, #1649): flat-карточка на тоне пузыря, ширина по содержимому
+ * (`w-fit max-w-full`) — не меньше `min-w-40` из примитива и не шире колонки
+ * пузыря/поста (`MessageAttachments` с `w-0 min-w-full` тянется на ширину
+ * пузыря, но не раздувает узкий пузырь без текста сверх `CARD_LIST_W`).
+ * Кнопка скачивания всегда справа от чипа файла (`flex-nowrap`), не улетает
+ * к дальнему краю широкого пузыря при коротких названиях, на десктопе
+ * скрыта до наведения/фокуса на область файла (`group-hover/attachment` /
+ * `group-focus-within/attachment`, слот зарезервирован — чип не прыгает;
+ * на мобильных видна всегда). Изображение в
+ * карточном списке — с квадратной миниатюрой (механика Telegram для микса
+ * «фото+файлы»). Клик: файл → просмотрщик (#138), изображение → лайтбокс
+ * (onOpenImage). Скачивание — отдельной кнопкой справа (не качаем всё подряд
+ * — боль владельца из спеки #138); при url=null слот зарезервирован
+ * невидимой проставкой — карточка не меняет ширину.
  */
 export function AttachmentCard({
   attachment,
@@ -54,7 +56,7 @@ export function AttachmentCard({
     return (
       <Attachment
         surface="flat"
-        className="w-full cursor-default items-center gap-2 opacity-75"
+        className="w-fit max-w-full flex-nowrap cursor-default items-center gap-2 opacity-75"
         aria-label={attachment.name}
       >
         <AttachmentMedia className="w-6 text-muted-foreground">
@@ -97,9 +99,9 @@ export function AttachmentCard({
   return (
     <Attachment
       surface="flat"
-      /* w-full на колонку вложений (#150): кнопка скачивания прижата к
-         правому краю пузыря, как в Битриксе. */
-      className="w-full cursor-pointer items-center gap-2"
+      /* w-fit max-w-full flex-nowrap (#1649): чип тянется по названию в пределах
+         ширины пузыря/поста, а кнопка скачивания остаётся справа у самого файла. */
+      className="w-fit max-w-full flex-nowrap cursor-pointer items-center gap-2"
       role="button"
       tabIndex={0}
       aria-label={attachment.name}
@@ -137,7 +139,7 @@ export function AttachmentCard({
                 className="size-full object-cover"
               />
             ) : (
-              <FileTypeIcon mime={attachment.mime} className="size-6" />
+              <FileTypeIcon mime={attachment.mime} name={attachment.name} className="size-6" />
             )}
             {/* Play — по центру миниатюры, глиф с точным центрированием
                 (#250, уточнение владельца 25.11.2026: на 14 px ручной сдвиг
@@ -149,13 +151,12 @@ export function AttachmentCard({
             </span>
           </span>
         ) : (
-          <FileTypeIcon mime={attachment.mime} className="size-6" />
+          <FileTypeIcon mime={attachment.mime} name={attachment.name} className="size-6" />
         )}
       </AttachmentMedia>
       <AttachmentContent>
-        {/* Без ch-капа: ширину имени ограничивает колонка вложений
-            (`mediaBubbleWidth`, CARD_LIST_W ~48ch имени) — truncate
-            достраивает остаток. */}
+        {/* Ширину ограничивает колонка пузыря/поста: в узком пузыре длинное имя
+            обрезается, в широком помещается целиком (#1649). */}
         <AttachmentTitle title={attachment.name}>{attachment.name}</AttachmentTitle>
         <AttachmentDescription className={`tabular-nums ${surface.stripText}`}>
           {formatBytes(attachment.size)}
@@ -163,7 +164,7 @@ export function AttachmentCard({
       </AttachmentContent>
       {!isImage ? (
         attachment.url ? (
-          <AttachmentActions>
+          <AttachmentActions className="pointer-events-none opacity-0 transition-opacity group-hover/attachment:pointer-events-auto group-hover/attachment:opacity-100 group-focus-within/attachment:pointer-events-auto group-focus-within/attachment:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
             <AttachmentAction
               asChild
               aria-label={ui.chat.download}

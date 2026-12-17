@@ -102,6 +102,8 @@ export function PostCard({
   // рёбра картинки — «пляшущие» дуги AA у скруглений (#187 раунд 5 п.7).
   const rawWidth = media ? mediaBubbleWidth(message.attachments, { hasTextColumn: true }) : null;
   const postWidth = rawWidth === null ? null : snapDevicePx(rawWidth);
+  const hasListAttachments =
+    !media && !sticker && layout.mode === 'list' && layout.items.length > 0;
   // Соло-медиа пост: реакции — ЧИПАМИ ПОД карточкой (раунд 5 п.6, как у
   // сообщений чата), НЕ создают нижний бар внутри карточки.
   const soloMedia = imageOnly && media;
@@ -174,6 +176,7 @@ export function PostCard({
         className={cn(
           surface.fill,
           'relative w-fit max-w-full rounded-xl text-left transition-colors group/msg group/bubble',
+          hasListAttachments && 'min-w-full',
           atEnd && 'ml-auto',
           // Медиа-пост — БЕЗ рамки вообще (раунд 4: даже прозрачный бордер
           // давал 1px-полосу фона вдоль картинки — background-clip:border-box
@@ -259,12 +262,7 @@ export function PostCard({
               {imageOnly ? <MediaTimeChip message={message} mine={mine} /> : null}
             </MediaArea>
           ) : message.attachments.length > 0 ? (
-            <span
-              className={cn('block max-w-full px-2.5 pt-2.5', showName && 'pt-[2px]')}
-              style={{
-                width: mediaBubbleWidth(message.attachments, { hasTextColumn: true }) ?? undefined,
-              }}
-            >
+            <span className={cn('block w-full max-w-full px-2.5 pt-2.5', showName && 'pt-[2px]')}>
               <MessageAttachments message={message} mine={mine} />
             </span>
           ) : null}

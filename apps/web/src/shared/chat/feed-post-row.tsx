@@ -3,10 +3,12 @@ import { MessageScrollerItem } from '@nodus/ui/components/message-scroller';
 import type { ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { attachmentsLayout } from './attachments.js';
 import { MessageMenu } from './message-menu.js';
 import { stableMessageKey } from './message-key.js';
 import { MessageRow } from './message-row.js';
 import { PostCard } from './post-card.js';
+import { stickerAttachmentOf } from './sticker-message.js';
 import { SystemMessageRow } from './system-message-row.js';
 
 /**
@@ -68,6 +70,13 @@ export const FeedPostRow = memo(function FeedPostRow({
   const deleted = Boolean(message.deletedAt);
   const threadOpen = openThreadId === message.id;
   const toggleThread = () => (threadOpen ? onCloseThread() : onOpenThread(message.id));
+  const layout = attachmentsLayout(message.attachments);
+  const hasListAttachments =
+    !deleted &&
+    !message.poll &&
+    !stickerAttachmentOf(message) &&
+    layout.mode === 'list' &&
+    layout.items.length > 0;
 
   return (
     <MessageScrollerItem messageId={message.id} style={style}>
@@ -75,7 +84,9 @@ export const FeedPostRow = memo(function FeedPostRow({
         {/* Потолок ширины поста задан прямо на flex-элементе MessageRow (#1295):
             процент внутри max-w-[min(100%,42rem)] на вложенном PostCard
             игнорировался при intrinsic-расчёте MessageRow, из-за чего при atEnd
-            и ширине ленты > 42rem пост отрывался от правого края к центру. */}
+            и ширине ленты > 42rem пост отрывался от правого края к центру.
+            Для постов с файлами (#1649) здесь же задаётся min-w-[min(100%,18.75rem)],
+            чтобы процент вычислялся от ширины ленты и не ломал узкие экраны. */}
         <MessageRow
           messageId={message.id}
           selectionKey={message.clientMessageId}
@@ -83,7 +94,10 @@ export const FeedPostRow = memo(function FeedPostRow({
           selectable={selectionActive && !deleted}
           selected={selected}
           onToggle={onToggle}
-          className="max-w-[min(100%,42rem)]"
+          className={cn(
+            'max-w-[min(100%,42rem)]',
+            hasListAttachments && 'min-w-[min(100%,18.75rem)]',
+          )}
         >
           {deleted ? (
             <PostCard

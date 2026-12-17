@@ -101,7 +101,7 @@ export function TaskCardSideTabs({
     ...tabs.files.map((file) => ({
       id: fileTabId(file.fileId),
       label: file.name,
-      icon: <FileTypeIcon mime={file.mime} className="size-3.5 shrink-0" />,
+      icon: <FileTypeIcon mime={file.mime} name={file.name} className="size-3.5 shrink-0" />,
       title: file.name,
       closable: true,
     })),

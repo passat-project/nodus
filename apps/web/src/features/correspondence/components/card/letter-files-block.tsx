@@ -172,7 +172,7 @@ export function LetterFilesBlock({
                 className={cn('w-full sm:w-64', activeId === file.id && 'border-port/60')}
               >
                 <AttachmentMedia>
-                  <FileTypeIcon mime={file.mime} />
+                  <FileTypeIcon mime={file.mime} name={file.name} />
                 </AttachmentMedia>
                 <AttachmentContent>
                   <AttachmentTitle title={file.name}>{file.name}</AttachmentTitle>
