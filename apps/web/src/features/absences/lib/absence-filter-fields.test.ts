@@ -126,23 +126,154 @@ describe('absence-filter-fields: расширенные условия и все
     expect(absenceSubjectSearchText(subNoDept)).toContain('Отдел');
   });
 
-  it('поле user: плоский id, empty/not_empty, токены user и не-user', () => {
-    const def = defOf('user');
+  it('поле user: плоский id, empty/not_empty, токены user, me, department, department_head и role (вкл. без отсутствий)', () => {
+    const dCo = '00000000-0000-4000-8000-0000000000d0';
+    const dBim = '00000000-0000-4000-8000-0000000000d1';
+    const dGr = '00000000-0000-4000-8000-0000000000d2';
+    const dArch = '00000000-0000-4000-8000-0000000000d3';
+    const dArchChild = '00000000-0000-4000-8000-0000000000d4';
+    const rBim = '00000000-0000-4000-8000-0000000000a1';
     const u1Uuid = '00000000-0000-4000-8000-000000000001';
-    const subUuid = { ...subjects[0]!, user: { ...subjects[0]!.user, id: u1Uuid } };
-    expect(def.match(subjects[0]!, 'u1')).toBe(true);
-    expect(def.match(subjects[1]!, 'u1')).toBe(false);
-    expect(def.match(subjects[0]!, { __cond: true, op: 'empty' })).toBe(true);
+    const u2Uuid = '00000000-0000-4000-8000-000000000002';
+    const u3Uuid = '00000000-0000-4000-8000-000000000003';
+    const u4Uuid = '00000000-0000-4000-8000-000000000004';
+    const u5Uuid = '00000000-0000-4000-8000-000000000005';
+    const u6Uuid = '00000000-0000-4000-8000-000000000006';
+
+    const u1x = user(u1Uuid, 'Анна Белая', dBim, null);
+    const u2x = user(u2Uuid, 'Олег Серый', dGr, u1Uuid);
+    const u3x = user(u3Uuid, 'Иван Чёрный', dCo, u1Uuid);
+    const u4x = user(u4Uuid, 'Мария Зелёная', dBim, u1Uuid);
+    const u5x = user(u5Uuid, 'Пётр Синий', dGr, u1Uuid);
+    const u6x = user(u6Uuid, 'Архивный Коллега', dArchChild, null);
+    const depts: DepartmentOption[] = [
+      { id: dCo, name: 'Компания', depth: 0, isActive: true, headId: null, deputyIds: [] },
+      { id: dBim, name: 'BIM', depth: 1, isActive: true, headId: u1Uuid, deputyIds: [] },
+      { id: dGr, name: 'Группа', depth: 2, isActive: true, headId: null, deputyIds: [] },
+      { id: dArch, name: 'Архивный', depth: 1, isActive: false, headId: null, deputyIds: [] },
+      {
+        id: dArchChild,
+        name: 'Архивный подотдел',
+        depth: 2,
+        isActive: true,
+        headId: null,
+        deputyIds: [],
+      },
+    ];
+    const allUsers = [u1x, u2x, u3x, u4x, u5x, u6x];
+    const roleMembers = new Map([
+      [
+        rBim,
+        {
+          users: [{ id: u3Uuid, displayName: 'Иван Чёрный', avatarUrl: null }],
+          departments: [{ id: dBim, name: 'BIM' }],
+        },
+      ],
+    ]);
+    const richDefs = absenceFilterDefs(allUsers, depts, {
+      meId: u1Uuid,
+      roleMembersByRoleId: roleMembers,
+    });
+    const def = richDefs.find((d) => d.id === 'user')!;
+    const mgr = richDefs.find((d) => d.id === 'manager')!;
+    const richSubjects = buildSubjects(allUsers, [absence('a1', u1Uuid)]);
+    const subU1 = richSubjects[0]!; // u1: dBim, есть отсутствие
+    const subU3 = richSubjects[2]!; // u3: dCo, нет отсутствий
+    const subU4 = richSubjects[3]!; // u4: dBim, нет отсутствий
+    const subU5 = richSubjects[4]!; // u5: dGr (подотдел dBim), нет отсутствий
+    const subU6 = richSubjects[5]!; // u6: dArchChild (под неактивным dArch), нет отсутствий
+
+    expect(def.match(subU1, u1Uuid)).toBe(true);
+    expect(def.match(richSubjects[1]!, u1Uuid)).toBe(false);
+    expect(def.match(subU1, { __cond: true, op: 'empty' })).toBe(false);
+    expect(def.match(subU1, { __cond: true, op: 'not_empty' })).toBe(true);
     expect(
-      def.match(subUuid, { __cond: true, op: 'in', value: [{ kind: 'user', id: u1Uuid }] }),
+      def.match(subU1, { __cond: true, op: 'in', value: [{ kind: 'user', id: u1Uuid }] }),
     ).toBe(true);
     expect(
-      def.match(subUuid, { __cond: true, op: 'not_in', value: [{ kind: 'user', id: u1Uuid }] }),
+      def.match(subU1, { __cond: true, op: 'not_in', value: [{ kind: 'user', id: u1Uuid }] }),
     ).toBe(false);
-    expect(def.match(subjects[2]!, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(
-      false,
-    );
-    expect(def.match(subjects[0]!, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(true);
+
+    // «Я» сопоставляется с `meId`, даже если у пользователя нет отсутствий.
+    const defsNoAbsenceMe = absenceFilterDefs(allUsers, depts, { meId: u4Uuid });
+    expect(
+      defsNoAbsenceMe
+        .find((d) => d.id === 'user')!
+        .match(subU4, { __cond: true, op: 'in', value: [{ kind: 'me' }] }),
+    ).toBe(true);
+    expect(def.match(subU3, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(false);
+
+    // Отдел без подотделов: включает всех активных сотрудников отдела, включая тех, у кого нет отсутствий (u4).
+    const deptOnly = {
+      __cond: true as const,
+      op: 'in' as const,
+      value: [{ kind: 'department' as const, id: dBim, includeSubdepartments: false }],
+    };
+    expect(def.match(subU1, deptOnly)).toBe(true);
+    expect(def.match(subU4, deptOnly)).toBe(true);
+    expect(def.match(subU5, deptOnly)).toBe(false);
+    expect(def.match(subU3, deptOnly)).toBe(false);
+
+    // Отдел с подотделами: включает также u5 из подотдела `dGr`, но не включает поддерево неактивного `dArch`.
+    const deptSubs = {
+      __cond: true as const,
+      op: 'in' as const,
+      value: [{ kind: 'department' as const, id: dBim, includeSubdepartments: true }],
+    };
+    expect(def.match(subU1, deptSubs)).toBe(true);
+    expect(def.match(subU4, deptSubs)).toBe(true);
+    expect(def.match(subU5, deptSubs)).toBe(true);
+    expect(
+      def.match(subU6, {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'department', id: dCo, includeSubdepartments: true }],
+      }),
+    ).toBe(false);
+    expect(
+      def.match(subU6, {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'department', id: dArch, includeSubdepartments: true }],
+      }),
+    ).toBe(false);
+
+    // Оператор `not_in` с отделом исключает участников отдела, а остальных (вкл. без отсутствий) оставляет.
+    const deptNotIn = {
+      __cond: true as const,
+      op: 'not_in' as const,
+      value: [{ kind: 'department' as const, id: dBim, includeSubdepartments: false }],
+    };
+    expect(def.match(subU4, deptNotIn)).toBe(false);
+    expect(def.match(subU3, deptNotIn)).toBe(true);
+
+    // Руководитель отдела и роль (прямые + через отдел роли), даже без отсутствий.
+    expect(
+      def.match(subU1, { __cond: true, op: 'in', value: [{ kind: 'department_head', id: dBim }] }),
+    ).toBe(true);
+    expect(
+      def.match(subU4, { __cond: true, op: 'in', value: [{ kind: 'department_head', id: dBim }] }),
+    ).toBe(false);
+    const roleFilter = {
+      __cond: true as const,
+      op: 'in' as const,
+      value: [{ kind: 'role' as const, id: rBim }],
+    };
+    expect(def.match(subU3, roleFilter)).toBe(true);
+    expect(def.match(subU4, roleFilter)).toBe(true);
+    expect(def.match(subU5, roleFilter)).toBe(true);
+
+    // Поле `manager` поддерживает `me` и `department`.
+    expect(mgr.match(subU4, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(true);
+    expect(mgr.match(subU3, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(true);
+    expect(mgr.match(subU1, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(false);
+    expect(
+      mgr.match(subU4, {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'department', id: dBim, includeSubdepartments: false }],
+      }),
+    ).toBe(true);
   });
 
   it('поле department: empty/not_empty, eq/ne, удалённый отдел в справочнике', () => {

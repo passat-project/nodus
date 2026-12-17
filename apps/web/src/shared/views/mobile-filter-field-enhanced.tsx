@@ -82,6 +82,7 @@ function MobilePickerTriggerRow({
 export function MobileFilterFieldEnhanced<T>({
   def,
   value,
+  actorLabels,
   onChange,
   onHide,
   onOpenSelect,
@@ -89,6 +90,8 @@ export function MobileFilterFieldEnhanced<T>({
 }: {
   def: FilterFieldDef<T>;
   value: FilterValue;
+  /** Догруженные подписи `ActorToken` (из `workspace.actorLabels`). */
+  actorLabels?: Readonly<Record<string, string>>;
   onChange: (v: FilterValue) => void;
   onHide?: () => void;
   onOpenSelect: (op?: FilterOp) => void;
@@ -152,12 +155,16 @@ export function MobileFilterFieldEnhanced<T>({
     const cond = toActorCondition(value);
     const op = resolveFieldOp(value, def.simpleOnly, draftOp, 'in', 'not_in');
     const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
+    const mergedLabels =
+      actorLabels && Object.keys(actorLabels).length > 0
+        ? { ...cond.labels, ...actorLabels }
+        : cond.labels;
     const summary =
       tokens.length === 0
         ? filtersStrings.subjectPicker.placeholder
         : tokens.length === 1
-          ? actorTokenChipText(tokens[0]!, cond.labels)
-          : `${actorTokenChipText(tokens[0]!, cond.labels)} +${tokens.length - 1}`;
+          ? actorTokenChipText(tokens[0]!, mergedLabels)
+          : `${actorTokenChipText(tokens[0]!, mergedLabels)} +${tokens.length - 1}`;
 
     return (
       <div className="flex flex-col gap-1.5 py-1.5">

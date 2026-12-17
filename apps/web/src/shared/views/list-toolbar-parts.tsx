@@ -205,7 +205,7 @@ export function ListToolbarSearchField<T>({
           const chipText =
             def.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
               ? filtersStrings.panel.builtinRecent14dChip
-              : `${def.label}: ${filterValueLabel(def, rawVal)}`;
+              : `${def.label}: ${filterValueLabel(def, rawVal, workspace?.actorLabels)}`;
           return (
             <span
               key={def.id}

@@ -1,18 +1,23 @@
+import { useQueries } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import {
+  Permission,
   ui,
   type Absence,
   type AbsenceType,
   type AbsenceViewerScope,
+  type RoleMembers,
   type UserListItem,
 } from '@nodus/contracts';
 
 import { useDepartmentsList } from '../../../shared/api/departments-list.js';
+import { fetchRoleMembers, roleMembersKey } from '../../../shared/api/role-admin.js';
 import { useUsersList } from '../../../shared/api/users-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { applyListFilters, type FilterState } from '../../../shared/views/list-filters.js';
 import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { useAbsenceScope, useAbsencesWindow } from '../api/absences-api.js';
+import { collectActiveRoleIds } from './absence-actor-match.js';
 import {
   ABSENCE_DEFAULT_VISIBLE_FIELDS,
   ABSENCE_EXCLUDE_FROM_SERVER_TREE,
@@ -88,15 +93,40 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     [me?.id, scopeQuery.data],
   );
 
-  const effectiveFilterDefs = useMemo(
-    () => absenceFilterDefs(visibleUsers, departments),
-    [visibleUsers, departments],
-  );
-
   // В режиме «График отпусков» фильтр другой причины (из localStorage) не должен давать пустые строки.
   const effectiveFilters = useMemo<FilterState>(
     () => (view.plan ? { ...toolbar.filters, absenceType: undefined } : toolbar.filters),
     [toolbar.filters, view.plan],
+  );
+
+  // Если в фильтрах «Сотрудник» или «Руководитель» выбраны роли — догружаем их состав для точного клиентского отбора строк.
+  const canSeeOrg = (me?.permissions ?? []).includes(Permission.DIRECTORY_READ);
+  const activeRoleIds = useMemo(() => collectActiveRoleIds(effectiveFilters), [effectiveFilters]);
+  const roleQueries = useQueries({
+    queries: canSeeOrg
+      ? activeRoleIds.map((roleId) => ({
+          queryKey: roleMembersKey(roleId),
+          queryFn: () => fetchRoleMembers(roleId),
+          staleTime: 30_000,
+        }))
+      : [],
+  });
+  const roleMembersByRoleId = useMemo(() => {
+    const map = new Map<string, RoleMembers>();
+    activeRoleIds.forEach((roleId, idx) => {
+      const data = roleQueries[idx]?.data;
+      if (data) map.set(roleId, data);
+    });
+    return map;
+  }, [activeRoleIds, roleQueries]);
+
+  const effectiveFilterDefs = useMemo(
+    () =>
+      absenceFilterDefs(visibleUsers, departments, {
+        meId: me?.id,
+        roleMembersByRoleId,
+      }),
+    [departments, me?.id, roleMembersByRoleId, visibleUsers],
   );
 
   const groups = useMemo(() => {

@@ -11,13 +11,15 @@ const TODAY = '2026-12-10';
 const timeline = buildTimeline('month', TODAY);
 const view = { scale: 'month', anchor: TODAY, plan: false } as const;
 
+const DEPT_1_UUID = '00000000-0000-4000-8000-0000000000d1';
+
 const users = [
   {
     id: 'u1',
     displayName: 'Воронич Алина',
     avatarUrl: null,
     status: 'active',
-    departmentId: 'd1',
+    departmentId: DEPT_1_UUID,
     position: null,
   },
   {
@@ -29,11 +31,19 @@ const users = [
     position: null,
   },
   {
+    id: 'u5',
+    displayName: 'Без Отсутствий В Отделе',
+    avatarUrl: null,
+    status: 'active',
+    departmentId: DEPT_1_UUID,
+    position: null,
+  },
+  {
     id: 'u3',
     displayName: 'Уволенный Сотрудник',
     avatarUrl: null,
     status: 'inactive',
-    departmentId: 'd1',
+    departmentId: DEPT_1_UUID,
     position: null,
   },
   {
@@ -41,7 +51,7 @@ const users = [
     displayName: 'Уволенный Без Записей',
     avatarUrl: null,
     status: 'inactive',
-    departmentId: 'd1',
+    departmentId: DEPT_1_UUID,
     position: null,
   },
 ] as unknown as UserListItem[];
@@ -65,13 +75,15 @@ const absence = (patch: Partial<Absence> = {}): Absence =>
     ...patch,
   }) as Absence;
 
+const h = vi.hoisted(() => ({ filters: {} as Record<string, unknown> }));
+
 const scope: AbsenceManageScope = { all: true, subordinateIds: [], canApprove: false };
 
 vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   useFilterWorkspace: () => ({
     query: '',
     setQuery: vi.fn(),
-    filters: {},
+    filters: h.filters,
     setFilter: vi.fn(),
     setFilters: vi.fn(),
     resetAll: vi.fn(),
@@ -115,7 +127,7 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
 vi.mock('../../../shared/api/departments-list.js', () => ({
   useDepartmentsList: () => [
     {
-      id: 'd1',
+      id: DEPT_1_UUID,
       name: 'BIM',
       depth: 0,
       isActive: true,
@@ -167,18 +179,34 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={client}>{children}</QueryClientProvider>
 );
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  h.filters = {};
+});
 
 describe('доска отсутствий (#1097)', () => {
   it('группирует по подразделениям, считает дорожки, права и показывает уволенных с отсутствиями', () => {
     const { result } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
     expect(result.current.groups.length).toBeGreaterThan(0);
-    const group = result.current.groups.find((item) => item.id === 'd1');
-    expect(group?.rows.map((row) => row.user.id)).toEqual(['u1', 'u3']);
-    expect(group?.rows[0]?.laneCount).toBe(2);
+    const group = result.current.groups.find((item) => item.id === DEPT_1_UUID);
+    expect(group?.rows.map((row) => row.user.id)).toEqual(['u5', 'u1', 'u3']);
+    expect(group?.rows[1]?.laneCount).toBe(2);
     expect(result.current.scope.all).toBe(true);
     expect(result.current.isLoading).toBe(false);
     expect(result.current.isError).toBe(false);
+  });
+
+  it('фильтр «Сотрудник» с отделом показывает всех активных сотрудников отдела, включая без отсутствий', () => {
+    h.filters = {
+      user: {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'department', id: DEPT_1_UUID, includeSubdepartments: false }],
+      },
+    };
+    const { result } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
+    const group = result.current.groups.find((item) => item.id === DEPT_1_UUID);
+    expect(group?.rows.map((row) => row.user.id)).toEqual(['u5', 'u1']);
   });
 
   it('фильтр по причине сужает строки', () => {

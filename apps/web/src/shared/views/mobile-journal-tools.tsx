@@ -81,7 +81,7 @@ export function MobileJournalTools<T>({
             const chipText =
               d.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
                 ? filtersStrings.panel.builtinRecent14dChip
-                : `${d.label}: ${filterValueLabel(d, rawVal)}`;
+                : `${d.label}: ${filterValueLabel(d, rawVal, workspace?.actorLabels)}`;
             return (
               <button
                 key={d.id}
