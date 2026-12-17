@@ -66,6 +66,27 @@ export interface ConversationListRow {
   search_match?: 'direct' | 'member' | null;
 }
 
+/**
+ * Условие видимости беседы в обычном списке (#1595): пустой личный чат (без
+ * живого несистемного сообщения и активного черновика) не показываем — его
+ * создаёт простое открытие профиля. Исключения: «Избранное» (с собой),
+ * системные беседы компании, группы/каналы/задачи/письма. В поиске не
+ * применяется (люди находятся по имени собеседника).
+ */
+export const LIST_VISIBILITY_CONDITION = Prisma.sql`cm.hidden = false AND (
+  c.type <> 'direct'
+  OR c.user_min = c.user_max
+  OR c.system_key IN ('company_general', 'company_news')
+  OR d.conversation_id IS NOT NULL
+  OR EXISTS (
+    SELECT 1 FROM messages vm
+    WHERE vm.conversation_id = c.id
+      AND vm.kind <> 'system'
+      AND vm.deleted_at IS NULL
+      AND NOT vm.obliterated
+  )
+)`;
+
 /** Курсор списка бесед: keyset по `(last_activity_at NULLS LAST, id)`. */
 export interface ConversationListCursor {
   at: string | null;

@@ -8,6 +8,7 @@ import {
   buildConversationSearchSql,
   LIST_SELECT,
   LIST_SELECT_AS_READER,
+  LIST_VISIBILITY_CONDITION,
   type ConversationListCursor,
   type ConversationListRow,
 } from './conversations-list.select.js';
@@ -79,28 +80,7 @@ export class ConversationsRepository {
     const conditions: Prisma.Sql[] = [Prisma.sql`cm.user_id = ${userId}::uuid`];
     let searchExtraSelect: Prisma.Sql = Prisma.empty;
     let searchRankExpr: Prisma.Sql | null = null;
-    // #1595: пустой личный чат (без живых несистемных сообщений и черновика)
-    // не всплывает в списке — его создаёт простое открытие профиля. Исключения:
-    // «Избранное» (с собой), системные беседы компании, группы/каналы/задачи/письма;
-    // в поиске фильтр не применяется (люди находятся по имени собеседника).
-    if (opts.searchTitle === undefined) {
-      conditions.push(
-        Prisma.sql`cm.hidden = false`,
-        Prisma.sql`(
-          c.type <> 'direct'
-          OR c.user_min = c.user_max
-          OR c.system_key IN ('company_general', 'company_news')
-          OR d.conversation_id IS NOT NULL
-          OR EXISTS (
-            SELECT 1 FROM messages vm
-            WHERE vm.conversation_id = c.id
-              AND vm.kind <> 'system'
-              AND vm.deleted_at IS NULL
-              AND NOT vm.obliterated
-          )
-        )`,
-      );
-    }
+    if (opts.searchTitle === undefined) conditions.push(LIST_VISIBILITY_CONDITION);
     if (opts.searchTitle !== undefined) {
       const searchSql = buildConversationSearchSql(userId, {
         searchTitle: opts.searchTitle,
