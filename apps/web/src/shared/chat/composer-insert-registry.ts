@@ -61,16 +61,3 @@ export function insertMentionIntoComposer(focusId: string, payload: MentionInser
   target.insertMention(payload);
   return true;
 }
-
-/** Ключи реестра композера беседы в порядке приоритета: тред → беседа →
- *  лента канала (канон ключей `composer-focus.ts`). */
-export function composerKeysForConversation(
-  conversationId: string,
-  threadRootId?: string | null,
-): string[] {
-  const keys: string[] = [];
-  if (threadRootId) keys.push(`thread:${threadRootId}`);
-  keys.push(`conversation:${conversationId}`);
-  keys.push(`feed:${conversationId}`);
-  return keys;
-}

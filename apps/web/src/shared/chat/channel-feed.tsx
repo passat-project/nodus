@@ -9,6 +9,7 @@ import { useChannelBlocks } from './channel-blocks.js';
 import { ChannelFeedScroller } from './channel-feed-scroller.js';
 import { ChatComposer } from './chat-composer.js';
 import { EmployeeCardNavProvider } from './employee-card-nav.js';
+import { MentionTargetProvider } from './chat-message-author.js';
 import { useChatAlignment } from './chat-layout.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -285,77 +286,79 @@ export function ChannelFeed({
 
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type ?? 'project_channel'}>
-      <div
-        className={cn(
-          'flex h-full min-w-0 flex-1 flex-col',
-          showWallpaper && 'chat-wallpaper bg-chat-zone',
-        )}
-      >
-        {/* Пин-бар НА МЕСТЕ и в селекте: батч-команды — узкий островок
-            композера (вердикт 24.09 — верх ленты не двигается). */}
-        <PinBar conversationId={conversationId} onOpenThread={onOpenThread} />
-        <FeedDropzone
-          className="relative flex min-h-0 flex-1 flex-col"
-          onFiles={(files) => addFiles(scope, files)}
+      <MentionTargetProvider focusId={scope}>
+        <div
+          className={cn(
+            'flex h-full min-w-0 flex-1 flex-col',
+            showWallpaper && 'chat-wallpaper bg-chat-zone',
+          )}
         >
-          {/* Штатный прыжок примитива «в конец» при первых данных не выключается
+          {/* Пин-бар НА МЕСТЕ и в селекте: батч-команды — узкий островок
+            композера (вердикт 24.09 — верх ленты не двигается). */}
+          <PinBar conversationId={conversationId} onOpenThread={onOpenThread} />
+          <FeedDropzone
+            className="relative flex min-h-0 flex-1 flex-col"
+            onFiles={(files) => addFiles(scope, files)}
+          >
+            {/* Штатный прыжок примитива «в конец» при первых данных не выключается
               (у примитива нет «без дефолта»: undefined — это 'end'). С запомненным
               местом (#1135) его применяют эффекты самого примитива — после
               эффектов всех его детей; восстановление места исполняет проход
               геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
               коммитом до отрисовки (как в conversation-pane). */}
-          {/* `autoScroll={false}` (#1516): живой автодогон ведут `useIncomingFollow`,
+            {/* `autoScroll={false}` (#1516): живой автодогон ведут `useIncomingFollow`,
               `useFeedWindow({ pinBottom })` и `ScrollEndResponder` с учётом внимания;
               встроенный `autoScroll` примитива телепортировал бы ленту вниз после простоя. */}
-          <MessageScrollerProvider autoScroll={false}>
-            {position ? (
-              <FeedPositionAnchor
-                position={position}
-                items={roots}
-                isLoading={isLoading}
+            <MessageScrollerProvider autoScroll={false}>
+              {position ? (
+                <FeedPositionAnchor
+                  position={position}
+                  items={roots}
+                  isLoading={isLoading}
+                  viewportRef={viewportRef}
+                  feedWindow={windowApi}
+                  onRestored={releaseAnchor}
+                />
+              ) : null}
+              <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
+              <ChannelFeedScroller
+                conversationId={conversationId}
+                conversation={conversation}
                 viewportRef={viewportRef}
-                feedWindow={windowApi}
-                onRestored={releaseAnchor}
+                isLoading={isLoading}
+                roots={roots}
+                selectionActive={selection.selectionActive}
+                boxActive={box.active}
+                topSentinel={topSentinel}
+                galleryScope={galleryScope}
+                feedWindow={feedWindow}
+                blocks={blocks}
+                loadingOlder={loadingOlder}
+                hasMore={hasMore}
+                firstUnreadId={firstUnreadId}
+                windowApi={windowApi}
+                unreadThreadNav={unreadThreadNav}
               />
-            ) : null}
-            <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
-            <ChannelFeedScroller
-              conversationId={conversationId}
-              conversation={conversation}
-              viewportRef={viewportRef}
-              isLoading={isLoading}
-              roots={roots}
-              selectionActive={selection.selectionActive}
-              boxActive={box.active}
-              topSentinel={topSentinel}
-              galleryScope={galleryScope}
-              feedWindow={feedWindow}
-              blocks={blocks}
-              loadingOlder={loadingOlder}
-              hasMore={hasMore}
-              firstUnreadId={firstUnreadId}
-              windowApi={windowApi}
-              unreadThreadNav={unreadThreadNav}
-            />
-          </MessageScrollerProvider>
-        </FeedDropzone>
-        {/* Композер ленты ВСЕГДА смонтирован (р.8): с правами — полный ввод,
+            </MessageScrollerProvider>
+          </FeedDropzone>
+          {/* Композер ленты ВСЕГДА смонтирован (р.8): с правами — полный ввод,
           без прав — строка-заглушка ВНУТРИ островка (disabledPlaceholder) —
           выход из мультиселекта морфится в заглушку той же анимацией, а не
           мгновенной подменой; в селекте — узкий батч-островок (р.6). Гейт
           «нет права post» — только UX (I8: сервер проверяет матрицу сам). */}
-        <ChatComposer
-          placeholder={ui.chat.newPostPlaceholder}
-          focusId={scope}
-          conversationId={conversationId}
-          projectId={conversation?.project?.id}
-          attachmentsEnabled
-          onEditLast={handleEditLast}
-          selection={selectionComposerProps(conversationId, selection)}
-          disabledPlaceholder={!canPostNow ? ui.chat.composerNoPostRights : null}
-          onSubmit={handleSubmit}
-        />
-      </div>
+          <ChatComposer
+            placeholder={ui.chat.newPostPlaceholder}
+            focusId={scope}
+            conversationId={conversationId}
+            projectId={conversation?.project?.id}
+            attachmentsEnabled
+            onEditLast={handleEditLast}
+            selection={selectionComposerProps(conversationId, selection)}
+            disabledPlaceholder={!canPostNow ? ui.chat.composerNoPostRights : null}
+            onSubmit={handleSubmit}
+          />
+        </div>
+      </MentionTargetProvider>
     </EmployeeCardNavProvider>
   );
 }

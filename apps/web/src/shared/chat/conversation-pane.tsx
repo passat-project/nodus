@@ -21,6 +21,7 @@ import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
 import { EmployeeCardNavProvider } from './employee-card-nav.js';
+import { MentionTargetProvider } from './chat-message-author.js';
 import { useConversationBlocks } from './conversation-blocks.js';
 import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -181,21 +182,23 @@ function ConversationBody({
 
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type}>
-      <ConversationOpen
-        conversationId={conversationId}
-        conversation={conversation}
-        feed={(open) => (
-          <ConversationFeed
-            open={open}
-            conversationId={conversationId}
-            conversation={conversation}
-            showAuthor={showAuthor}
-            composerPlaceholder={composerPlaceholder}
-            emptyLabel={emptyLabel}
-            composerClassName={composerClassName}
-          />
-        )}
-      />
+      <MentionTargetProvider focusId={`conversation:${conversationId}`}>
+        <ConversationOpen
+          conversationId={conversationId}
+          conversation={conversation}
+          feed={(open) => (
+            <ConversationFeed
+              open={open}
+              conversationId={conversationId}
+              conversation={conversation}
+              showAuthor={showAuthor}
+              composerPlaceholder={composerPlaceholder}
+              emptyLabel={emptyLabel}
+              composerClassName={composerClassName}
+            />
+          )}
+        />
+      </MentionTargetProvider>
     </EmployeeCardNavProvider>
   );
 }
