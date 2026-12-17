@@ -148,21 +148,22 @@ export function useActorTokenLabels(filters: FilterState): Readonly<Record<strin
         queryFn,
         staleTime,
       })),
+      combine: (items) => items.map((r) => r.data),
     },
     qc ?? FALLBACK_QUERY_CLIENT,
   );
 
   const usersData = useMemo(() => {
     const idx = queryPlan.findIndex((item) => item.slot === 'users');
-    return idx >= 0 ? (results[idx]?.data as Paginated<UserListItem> | undefined) : undefined;
+    return idx >= 0 ? (results[idx] as Paginated<UserListItem> | undefined) : undefined;
   }, [queryPlan, results]);
   const deptsData = useMemo(() => {
     const idx = queryPlan.findIndex((item) => item.slot === 'depts');
-    return idx >= 0 ? (results[idx]?.data as DepartmentNode[] | undefined) : undefined;
+    return idx >= 0 ? (results[idx] as DepartmentNode[] | undefined) : undefined;
   }, [queryPlan, results]);
   const rolesData = useMemo(() => {
     const idx = queryPlan.findIndex((item) => item.slot === 'roles');
-    return idx >= 0 ? (results[idx]?.data as Role[] | undefined) : undefined;
+    return idx >= 0 ? (results[idx] as Role[] | undefined) : undefined;
   }, [queryPlan, results]);
 
   return useMemo(() => {

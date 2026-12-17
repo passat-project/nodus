@@ -35,6 +35,8 @@ import { vacationDays, type VacationDays } from './vacation-days.js';
 
 const NO_USERS: UserListItem[] = [];
 const NO_ABSENCES: Absence[] = [];
+/** Стабильная пустая карта состава ролей для предотвращения лишних пересчётов на каждом рендере. */
+const EMPTY_ROLE_MEMBERS: ReadonlyMap<string, RoleMembers> = new Map();
 
 /**
  * Данные графика отсутствий и всё, что из них выводится (#1097): сотрудники
@@ -102,7 +104,7 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
   // Если в фильтрах «Сотрудник» или «Руководитель» выбраны роли — догружаем их состав для точного клиентского отбора строк.
   const canSeeOrg = (me?.permissions ?? []).includes(Permission.DIRECTORY_READ);
   const activeRoleIds = useMemo(() => collectActiveRoleIds(effectiveFilters), [effectiveFilters]);
-  const roleQueries = useQueries({
+  const roleDataList = useQueries({
     queries: canSeeOrg
       ? activeRoleIds.map((roleId) => ({
           queryKey: roleMembersKey(roleId),
@@ -110,15 +112,17 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
           staleTime: 30_000,
         }))
       : [],
+    combine: (results) => results.map((r) => r.data),
   });
   const roleMembersByRoleId = useMemo(() => {
+    if (!canSeeOrg || activeRoleIds.length === 0) return EMPTY_ROLE_MEMBERS;
     const map = new Map<string, RoleMembers>();
     activeRoleIds.forEach((roleId, idx) => {
-      const data = roleQueries[idx]?.data;
+      const data = roleDataList[idx];
       if (data) map.set(roleId, data);
     });
-    return map;
-  }, [activeRoleIds, roleQueries]);
+    return map.size > 0 ? map : EMPTY_ROLE_MEMBERS;
+  }, [activeRoleIds, canSeeOrg, roleDataList]);
 
   const effectiveFilterDefs = useMemo(
     () =>

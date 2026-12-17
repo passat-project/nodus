@@ -91,24 +91,46 @@ describe('useActorTokenLabels', () => {
     });
   });
 
-  it('не запрашивает справочники оргструктуры без DIRECTORY_READ и при уже заполненных labels', () => {
+  it('не запрашивает справочники оргструктуры без DIRECTORY_READ', () => {
     useAuthStore.setState({
       user: { id: 'u-me', email: 'a@b.by', displayName: 'Я', permissions: [] } as never,
     });
-    const filters: FilterState = {
+    const deptId = 'db547a03-0000-4000-8000-000000000001';
+    const filtersWithoutRead: FilterState = {
       user: {
         __cond: true,
         op: 'in',
-        value: [
-          {
-            kind: 'department',
-            id: 'db547a03-0000-4000-8000-000000000001',
-            includeSubdepartments: false,
-          },
-        ],
+        value: [{ kind: 'department', id: deptId, includeSubdepartments: false }],
       },
     };
-    const { result } = renderHook(() => useActorTokenLabels(filters), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useActorTokenLabels(filtersWithoutRead), {
+      wrapper: makeWrapper(),
+    });
+    expect(result.current).toEqual({});
+    expect(mocks.api).not.toHaveBeenCalled();
+  });
+
+  it('не запрашивает справочники оргструктуры с DIRECTORY_READ, если labels уже заполнены', () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-me',
+        email: 'a@b.by',
+        displayName: 'Я',
+        permissions: [Permission.DIRECTORY_READ],
+      } as never,
+    });
+    const deptId = 'db547a03-0000-4000-8000-000000000001';
+    const filtersWithLabels: FilterState = {
+      user: {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'department', id: deptId, includeSubdepartments: false }],
+        labels: { [`dept:${deptId}`]: 'Группа BIM-технологий' },
+      },
+    };
+    const { result } = renderHook(() => useActorTokenLabels(filtersWithLabels), {
+      wrapper: makeWrapper(),
+    });
     expect(result.current).toEqual({});
     expect(mocks.api).not.toHaveBeenCalled();
   });
