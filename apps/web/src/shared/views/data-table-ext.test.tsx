@@ -106,8 +106,8 @@ describe('DataTable ext: группы и итоги (#435)', () => {
     const { container } = render(extTable());
     const sheet = container.querySelector('[data-table-sheet]');
     expect(sheet).not.toBeNull();
-    expect(sheet!.className).toContain('w-max');
-    expect(sheet!.className).toContain('min-w-full');
+    expect(sheet!.classList.contains('w-max')).toBe(true);
+    expect(sheet!.classList.contains('min-w-full')).toBe(true);
 
     const rows = [
       container.querySelector('[role="columnheader"]')?.closest('[role="row"]'),
@@ -118,8 +118,9 @@ describe('DataTable ext: группы и итоги (#435)', () => {
     for (const row of rows) {
       expect(row).not.toBeNull();
       expect(sheet!.contains(row!)).toBe(true);
-      expect(row!.className).toContain('w-full');
-      expect(row!.className).not.toContain('w-max');
+      expect(row!.classList.contains('w-full')).toBe(true);
+      expect(row!.classList.contains('min-w-full')).toBe(false);
+      expect(row!.classList.contains('w-max')).toBe(false);
     }
   });
 });
