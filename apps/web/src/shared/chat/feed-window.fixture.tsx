@@ -110,20 +110,20 @@ interface StandProps {
   viewportRef: { current: HTMLDivElement };
   loader?: LoaderOptions;
   pinBottom?: boolean;
-  holdStripOf?: string | null;
+  holdStrip?: { messageId: string; epoch: number } | null;
 }
 
 /** Пустой список сообщений стенда без догрузки — стабильная ссылка. */
 const NO_ITEMS: ChatMessage[] = [];
 
-function FeedStand({ blocks, layout, viewportRef, loader, pinBottom, holdStripOf }: StandProps) {
+function FeedStand({ blocks, layout, viewportRef, loader, pinBottom, holdStrip }: StandProps) {
   const feedWindow = useFeedWindow({
     scope: layout.scope,
     blocks,
     gap: layout.declaredGap,
     viewportRef,
     pinBottom,
-    holdStripOf,
+    holdStrip,
   });
   probe.window = feedWindow.api;
   // Хук догрузки — всегда (правило хуков): без loader-опции он выключен и
@@ -200,7 +200,8 @@ export function mountFeed(
   const viewportRef = { current: viewport };
   let currentBlocks = initial;
   let currentLoader = loader;
-  let currentHold: string | null = null;
+  let currentHold: { messageId: string; epoch: number } | null = null;
+  let holdEpoch = 0;
   const draw = (blocks: FeedBlock[], next?: LoaderOptions): void => {
     currentBlocks = blocks;
     if (next !== undefined) currentLoader = next;
@@ -212,7 +213,7 @@ export function mountFeed(
           viewportRef,
           loader: currentLoader,
           pinBottom,
-          holdStripOf: currentHold,
+          holdStrip: currentHold,
         }),
       ),
     );
@@ -228,7 +229,8 @@ export function mountFeed(
     renderBlocks: draw,
     /** Включить/снять удержание полосы треда поста (как смена openThreadId). */
     holdStrip: (messageId: string | null): void => {
-      currentHold = messageId;
+      holdEpoch += 1;
+      currentHold = messageId ? { messageId, epoch: holdEpoch } : null;
       act(() => draw(currentBlocks));
     },
     /** Читатель докрутил: прокрутка, событие и кадр окна — внутри act. */

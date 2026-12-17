@@ -91,6 +91,26 @@ describe('useFeedWindow — удержание полосы треда (#1636)',
     expect(layout.scrollTop).toBe(userScroll + 160);
   });
 
+  it('повторный захват той же полосы после ручной отмены снова удерживает', () => {
+    const { layout, feed } = mountedWithStrip();
+    feed.scrollTo(atBlock(30, 100));
+    feed.holdStrip('b30');
+    act(() => {
+      feed.viewport.dispatchEvent(new Event('wheel', { bubbles: true }));
+    });
+    feed.scrollTo(atBlock(30, 100) - 50);
+    const before = stripBottom(layout);
+    expect(before).toBe(190);
+
+    // Закрытие того же треда до истечения 300 мс — новая эпоха, новый захват.
+    feed.holdStrip('b30');
+    layout.extraOf.set('b30', 160);
+    feed.resize();
+
+    expect(stripBottom(layout)).toBeCloseTo(before, 1);
+    expect(layout.scrollTop).toBe(atBlock(30, 100) - 50 + 160);
+  });
+
   it('не удерживает, если полоса не смонтирована или вне вьюпорта', () => {
     const { feed } = mountedWithStrip();
     expect(captureStripHold(feed.viewport, 'b30')).toBeNull();

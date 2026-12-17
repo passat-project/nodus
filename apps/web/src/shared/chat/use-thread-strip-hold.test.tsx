@@ -18,11 +18,11 @@ describe('useThreadStripHold (#1636)', () => {
     );
     expect(result.current).toBeNull();
     rerender({ id: 'm1' });
-    expect(result.current).toBe('m1');
+    expect(result.current?.messageId).toBe('m1');
     act(() => {
       vi.advanceTimersByTime(299);
     });
-    expect(result.current).toBe('m1');
+    expect(result.current?.messageId).toBe('m1');
     act(() => {
       vi.advanceTimersByTime(1);
     });
@@ -38,7 +38,7 @@ describe('useThreadStripHold (#1636)', () => {
     // Лента сразу смонтирована с открытым тредом — не удерживаем.
     expect(result.current).toBeNull();
     rerender({ id: null });
-    expect(result.current).toBe('m1');
+    expect(result.current?.messageId).toBe('m1');
     act(() => {
       vi.advanceTimersByTime(300);
     });
@@ -52,7 +52,7 @@ describe('useThreadStripHold (#1636)', () => {
       { initialProps: { id: 'm1' as string | null } },
     );
     rerender({ id: 'm2' });
-    expect(result.current).toBe('m2');
+    expect(result.current?.messageId).toBe('m2');
     act(() => {
       vi.advanceTimersByTime(300);
     });
@@ -66,20 +66,37 @@ describe('useThreadStripHold (#1636)', () => {
       { initialProps: { id: null as string | null } },
     );
     rerender({ id: 'm1' });
-    expect(result.current).toBe('m1');
+    expect(result.current?.messageId).toBe('m1');
     act(() => {
       vi.advanceTimersByTime(200);
     });
     rerender({ id: null });
-    expect(result.current).toBe('m1');
+    expect(result.current?.messageId).toBe('m1');
     act(() => {
       vi.advanceTimersByTime(200);
     });
-    expect(result.current).toBe('m1');
+    expect(result.current?.messageId).toBe('m1');
     act(() => {
       vi.advanceTimersByTime(100);
     });
     expect(result.current).toBeNull();
+  });
+
+  it('быстрое закрытие того же поста — новая эпоха захвата', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string | null }) => useThreadStripHold(id, 300),
+      { initialProps: { id: null as string | null } },
+    );
+    rerender({ id: 'm1' });
+    const first = result.current;
+    expect(first?.messageId).toBe('m1');
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    rerender({ id: null });
+    expect(result.current?.messageId).toBe('m1');
+    expect(result.current?.epoch).toBeGreaterThan(first!.epoch);
   });
 
   it('таймер по умолчанию — длительность перехода плюс запас', () => {

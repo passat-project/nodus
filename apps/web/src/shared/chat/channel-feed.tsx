@@ -195,13 +195,13 @@ export function ChannelFeed({
   });
   // Смена открытого треда меняет ширину ленты (#1636): пока анимируется
   // панель, окно держит полосу обсуждения поста в точке клика.
-  const holdStripOf = useThreadStripHold(openThreadId);
+  const holdStrip = useThreadStripHold(openThreadId);
   const feedWindow = useFeedWindow({
     scope,
     blocks,
     viewportRef,
     pinBottom: !anchoring,
-    holdStripOf,
+    holdStrip,
   });
   const windowApi = feedWindow.api;
   windowApiRef.current = windowApi;

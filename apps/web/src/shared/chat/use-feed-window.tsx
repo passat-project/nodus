@@ -114,7 +114,7 @@ export function useFeedWindow({
   gap = 0,
   viewportRef,
   pinBottom = false,
-  holdStripOf = null,
+  holdStrip = null,
 }: {
   /** Ключ памяти высот (беседа/тред) — измерения переживают переключение. */
   scope: string;
@@ -129,9 +129,9 @@ export function useFeedWindow({
    *  фазы: заменяет отдельный компенсатор `useIncomingFollow`, исключая
    *  двойной сдвиг при догрузке истории сверху. */
   pinBottom?: boolean;
-  /** Пост, полосу обсуждения которого держать на месте во время смены ширины
-   *  ленты (#1636): открытие/закрытие треда меняет высоту длинного поста. */
-  holdStripOf?: string | null;
+  /** Запрос удержания полосы поста (#1636): открытие/закрытие треда меняет
+   *  высоту длинного поста на время анимации ширины ленты. */
+  holdStrip?: { messageId: string; epoch: number } | null;
 }): FeedWindowView & { api: FeedWindowApi } {
   const keys = useMemo(() => blocks.map((block) => block.key), [blocks]);
   const keyIndex = useMemo(() => new Map(keys.map((key, i) => [key, i])), [keys]);
@@ -233,17 +233,19 @@ export function useFeedWindow({
   /** Нижний якорь полосы поста (#1636): держит `[data-thread-strip]` в точке
    *  клика, пока анимируется ширина окна треда; пусто — обычный якорь. */
   const stripHold = useRef<StripHold | null>(null);
-  const heldStripOf = useRef<string | null>(null);
+  const heldStripKey = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (heldStripOf.current === holdStripOf) return;
-    heldStripOf.current = holdStripOf;
+    const key = holdStrip ? `${holdStrip.epoch}:${holdStrip.messageId}` : null;
+    if (heldStripKey.current === key) return;
+    heldStripKey.current = key;
     const viewport = viewportRef.current;
-    stripHold.current = holdStripOf && viewport ? captureStripHold(viewport, holdStripOf) : null;
-  }, [holdStripOf, viewportRef]);
+    stripHold.current =
+      holdStrip && viewport ? captureStripHold(viewport, holdStrip.messageId) : null;
+  }, [holdStrip, viewportRef]);
   // Ручной ввод во время удержания (колесо/тачпад, касание, скроллбар,
   // клавиши прокрутки) снимает удержание — читатель управляет лентой сам.
   useEffect(() => {
-    if (!holdStripOf) return;
+    if (!holdStrip) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const cancel = (): void => {
@@ -269,7 +271,7 @@ export function useFeedWindow({
       viewport.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [holdStripOf, viewportRef]);
+  }, [holdStrip, viewportRef]);
 
   /** Читатель у низа (экран в половине запаса от конца списка — для переноса
    *  окна; в пределах 8 px от дна — для удержания низа при росте пузырей). */
