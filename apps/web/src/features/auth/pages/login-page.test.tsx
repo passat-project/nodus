@@ -83,4 +83,22 @@ describe('LoginPage — «Забыли пароль?» (#1486, В2)', () => {
     expect(hooks.navigate).toHaveBeenCalledWith({ to: '/forgot-password' });
     expect(screen.queryByRole('status')).toBeNull();
   });
+
+  it('кнопка-глазик переключает видимость пароля по клику (#1641)', () => {
+    render(<LoginPage />);
+    // Нечёткий поиск по «Пароль» должен находить только поле ввода, а не кнопку-глазик.
+    const input = screen.getByLabelText(ui.auth.password, { exact: false }) as HTMLInputElement;
+    const toggle = screen.getByRole('button', { name: ui.auth.showPassword });
+
+    expect(input.type).toBe('password');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(toggle);
+    expect(input.type).toBe('text');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(toggle);
+    expect(input.type).toBe('password');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  });
 });
