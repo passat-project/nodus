@@ -83,21 +83,27 @@ export function warmDirectConversationCache(
   queryClient.setQueryData(chatKeys.conversation(ready.id), ready);
   queryClient.setQueryData(chatKeys.conversationLookup(ready.id), ready);
 
-  queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
-    if (!old) return old;
-    if (old.items.some((c) => c.id === ready.id)) return old;
-    return { ...old, items: [ready, ...old.items] };
-  });
+  // #1595: пустой личный чат (без сообщений и черновика) не попадает в список
+  // до первой отправки/сохранения черновика — иначе простое открытие профиля
+  // добавляло бы в список беседу, которой на сервере там нет.
+  const listVisible = ready.lastMessage !== null || ready.draft !== null;
+  if (listVisible) {
+    queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
+      if (!old) return old;
+      if (old.items.some((c) => c.id === ready.id)) return old;
+      return { ...old, items: [ready, ...old.items] };
+    });
 
-  queryClient.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(
-    chatKeys.scoped('chats', undefined, false, false),
-    (old) => {
-      if (!old || old.pages.length === 0) return old;
-      if (old.pages.some((p) => p.items.some((c) => c.id === ready.id))) return old;
-      const [first, ...rest] = old.pages;
-      return { ...old, pages: [{ ...first!, items: [ready, ...first!.items] }, ...rest] };
-    },
-  );
+    queryClient.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(
+      chatKeys.scoped('chats', undefined, false, false),
+      (old) => {
+        if (!old || old.pages.length === 0) return old;
+        if (old.pages.some((p) => p.items.some((c) => c.id === ready.id))) return old;
+        const [first, ...rest] = old.pages;
+        return { ...old, pages: [{ ...first!, items: [ready, ...first!.items] }, ...rest] };
+      },
+    );
+  }
 
   if (
     ready.lastMessage === null &&

@@ -70,6 +70,29 @@ describe('ConversationsRepository — поиск бесед по сущност�
     expect(empty.sql).not.toContain('c.letter_id = ANY');
   });
 
+  it('в обычном списке скрывает пустой direct, но не применяет фильтр в поиске (#1595)', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const repository = new ConversationsRepository({ $queryRaw: queryRaw } as never);
+
+    await repository.listForUser('me-1', { limit: 10 });
+    const sql = queryRaw.mock.calls[0]?.[0] as unknown as { sql: string };
+    expect(sql.sql).toContain('cm.hidden = false');
+    expect(sql.sql).toContain("c.type <> 'direct'");
+    expect(sql.sql).toContain('c.user_min = c.user_max');
+    expect(sql.sql).toContain("c.system_key IN ('company_general', 'company_news')");
+    expect(sql.sql).toContain('d.conversation_id IS NOT NULL');
+    expect(sql.sql).toContain('FROM messages vm');
+    expect(sql.sql).toContain("vm.kind <> 'system'");
+    expect(sql.sql).toContain('vm.deleted_at IS NULL');
+    expect(sql.sql).toContain('NOT vm.obliterated');
+
+    queryRaw.mockClear();
+    await repository.listForUser('me-1', { limit: 10, searchTitle: 'Борис' });
+    const searchSql = queryRaw.mock.calls[0]?.[0] as unknown as { sql: string };
+    expect(searchSql.sql).not.toContain('cm.hidden = false');
+    expect(searchSql.sql).not.toContain('FROM messages vm');
+  });
+
   it('разделяет поиск на direct и member, сортирует direct выше и исключает зрителя из чужих бесед (#1196)', async () => {
     const queryRaw = vi.fn().mockResolvedValue([]);
     const repository = new ConversationsRepository({ $queryRaw: queryRaw } as never);
