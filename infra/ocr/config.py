@@ -67,6 +67,7 @@ class OcrServiceConfig:
     workers: int
     device: str
     cuda_mem_limit_mb: int
+    cuda_exit_on_failure: bool
     tile_enabled: bool
     tile_threshold: int
     tile_size: int
@@ -119,6 +120,9 @@ def load_config() -> OcrServiceConfig:
         device=device,
         # Мягкий потолок VRAM для CUDA-арены ONNX Runtime в МБ (0 = без явного лимита, #1663).
         cuda_mem_limit_mb=_int_env("OCR_CUDA_MEM_LIMIT_MB", 0, 0, 65_536),
+        # Завершать воркер с exit code 1 после фатального сбоя CUDA, чтобы Docker/Uvicorn
+        # немедленно поднял свежий CUDA-контекст вместо «зомби-503» (#1667).
+        cuda_exit_on_failure=_bool_env("OCR_CUDA_EXIT_ON_FAILURE", True),
         # Тайлинг по умолчанию выключен: `det_server` с `limit_side_len=2048` читает
         # A4/A3/A2/A1 за 1 проход без разрезания слов на стыках; включается флагом при желании.
         tile_enabled=_bool_env("OCR_TILE_ENABLED", False),

@@ -1036,7 +1036,10 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         upload = UploadFile(file=io.BytesIO(buf.getvalue()), filename="scan.png")
-        with patch.object(ocr_app, "engine", eng):
+        with (
+            patch.object(ocr_app, "engine", eng),
+            patch.object(ocr_app, "_schedule_cuda_restart_if_needed", return_value=True) as sched_mock,
+        ):
             health_resp = asyncio.run(ocr_app.health())
             self.assertEqual(health_resp.status_code, 503)
             self.assertEqual(json.loads(health_resp.body.decode("utf-8"))["status"], "unhealthy")
@@ -1044,6 +1047,7 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx_500:
                 asyncio.run(ocr_app.ocr_image(file=upload))
             self.assertEqual(ctx_500.exception.status_code, 500)
+            self.assertEqual(sched_mock.call_count, 1)
 
     def test_cuda_runtime_exception_is_escalated_to_memory_error(self) -> None:
         """Исключение ONNX Runtime с текстом CUDA failure переводится в MemoryError и помечает движок нездоровым."""
@@ -1063,6 +1067,167 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
             eng.recognize_page(PreparedPage(page=1, image=img))
         self.assertTrue(eng.cuda_failed)
         self.assertFalse(eng.ready)
+
+    def test_cuda_auto_restart_schedules_exit_once_and_respects_env_flag(self) -> None:
+        """При cuda_failed=True и OCR_CUDA_EXIT_ON_FAILURE=true таймер выхода планируется ровно один раз (#1667)."""
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(load_config().cuda_exit_on_failure)
+        with patch.dict(os.environ, {"OCR_CUDA_EXIT_ON_FAILURE": "false"}, clear=True):
+            self.assertFalse(load_config().cuda_exit_on_failure)
+
+        timers_created: list[tuple[float, object]] = []
+
+        class FakeTimer:
+            def __init__(self, interval: float, fn: object) -> None:
+                self.interval = interval
+                self.fn = fn
+                self.daemon = False
+                self.started = False
+
+            def start(self) -> None:
+                self.started = True
+                timers_created.append((self.interval, self.fn))
+
+        fake_eng_ok = SimpleNamespace(cuda_failed=False)
+        fake_eng_bad = SimpleNamespace(cuda_failed=True)
+        cfg_on = SimpleNamespace(cuda_exit_on_failure=True)
+        cfg_off = SimpleNamespace(cuda_exit_on_failure=False)
+
+        prev_scheduled = ocr_app._cuda_restart_scheduled
+        try:
+            ocr_app._cuda_restart_scheduled = False
+            with (
+                patch.object(ocr_app, "engine", fake_eng_ok),
+                patch.object(ocr_app, "config", cfg_on),
+                patch("app.threading.Timer", FakeTimer),
+            ):
+                self.assertFalse(ocr_app._schedule_cuda_restart_if_needed())
+            self.assertEqual(len(timers_created), 0)
+
+            with (
+                patch.object(ocr_app, "engine", fake_eng_bad),
+                patch.object(ocr_app, "config", cfg_off),
+                patch("app.threading.Timer", FakeTimer),
+            ):
+                self.assertFalse(ocr_app._schedule_cuda_restart_if_needed())
+            self.assertEqual(len(timers_created), 0)
+
+            with (
+                patch.object(ocr_app, "engine", fake_eng_bad),
+                patch.object(ocr_app, "config", cfg_on),
+                patch("app.threading.Timer", FakeTimer),
+            ):
+                self.assertTrue(ocr_app._schedule_cuda_restart_if_needed())
+                # Повторный вызов идемпотентен — второй таймер не создаётся.
+                self.assertFalse(ocr_app._schedule_cuda_restart_if_needed())
+            self.assertEqual(len(timers_created), 1)
+            self.assertEqual(timers_created[0][0], ocr_app.CUDA_RESTART_DELAY_SEC)
+            self.assertIs(timers_created[0][1], ocr_app._exit_after_cuda_failure)
+        finally:
+            ocr_app._cuda_restart_scheduled = prev_scheduled
+
+    def test_pdf_pages_cleans_tempfile_before_scheduling_cuda_restart(self) -> None:
+        """В /v1/ocr/pdf-pages при сбое CUDA сначала удаляется temp-файл, затем планируется рестарт (#1667)."""
+        events: list[str] = []
+        orig_remove = ocr_app._remove_temp_file
+
+        def track_remove(path: str | None) -> None:
+            events.append("remove_temp")
+            orig_remove(path)
+
+        def track_schedule() -> bool:
+            events.append("schedule_restart")
+            return True
+
+        # Имитируем живой переход из cuda_failed=False в True внутри recognize_page:
+        # сначала удаляется temp-файл, затем планируется перезапуск воркера.
+        class _TrippingEngine:
+            def __init__(self) -> None:
+                self.cuda_failed = False
+
+            def recognize_page(self, *_a: object, **_kw: object) -> object:
+                self.cuda_failed = True
+                raise MemoryError("CUDA 999")
+
+        fake_eng = _TrippingEngine()
+        upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="scan.pdf")
+        fake_prep = PreparedPage(page=1, image=Image.new("RGB", (64, 64), color="white"))
+
+        class _SinglePageIter:
+            def __init__(self) -> None:
+                self._done = False
+
+            def __iter__(self) -> _SinglePageIter:
+                return self
+
+            def __next__(self) -> tuple[int, PreparedPage, None]:
+                if self._done:
+                    raise StopIteration
+                self._done = True
+                return (1, fake_prep, None)
+
+            def close(self) -> None:
+                pass
+
+        with (
+            patch.object(ocr_app, "engine", fake_eng),
+            patch.object(ocr_app, "iter_pdf_pages", return_value=(1, _SinglePageIter())),
+            patch.object(ocr_app, "_remove_temp_file", side_effect=track_remove),
+            patch.object(ocr_app, "_schedule_cuda_restart_if_needed", side_effect=track_schedule),
+        ):
+            with self.assertRaises(HTTPException) as ctx_500:
+                asyncio.run(ocr_app.ocr_pdf_pages(file=upload, pages="1", dpi=None))
+        self.assertEqual(ctx_500.exception.status_code, 500)
+        self.assertEqual(events, ["remove_temp", "schedule_restart"])
+
+    def test_endpoints_reject_before_spooling_temp_file_when_cuda_failed(self) -> None:
+        """При уже сломанной CUDA все POST-эндпоинты отклоняют запрос ДО записи temp-файла (#1667)."""
+        fake_eng = SimpleNamespace(cuda_failed=True)
+        upload_img = UploadFile(file=io.BytesIO(b"fake"), filename="a.png")
+        upload_pdf = UploadFile(file=io.BytesIO(b"%PDF-1.7\n"), filename="a.pdf")
+        upload_info = UploadFile(file=io.BytesIO(b"%PDF-1.7\n"), filename="b.pdf")
+
+        with (
+            patch.object(ocr_app, "engine", fake_eng),
+            patch.object(ocr_app, "_spool_bounded_upload") as spool_mock,
+            patch.object(ocr_app, "_schedule_cuda_restart_if_needed", return_value=False),
+        ):
+            with self.assertRaises(HTTPException) as ctx_img:
+                asyncio.run(ocr_app.ocr_image(file=upload_img))
+            self.assertEqual(ctx_img.exception.status_code, 500)
+
+            with self.assertRaises(HTTPException) as ctx_pdf:
+                asyncio.run(ocr_app.ocr_pdf_pages(file=upload_pdf, pages="1", dpi=None))
+            self.assertEqual(ctx_pdf.exception.status_code, 500)
+
+            with self.assertRaises(HTTPException) as ctx_info:
+                asyncio.run(ocr_app.ocr_pdf_info(file=upload_info))
+            self.assertEqual(ctx_info.exception.status_code, 503)
+
+            self.assertEqual(spool_mock.call_count, 0)
+
+    def test_exit_after_cuda_failure_unlinks_active_temp_files_before_os_exit(self) -> None:
+        """Перед os._exit(1) гарантированно удаляются все активные temp-файлы текущего процесса (#1667)."""
+        upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\nsecret-doc"), filename="doc.pdf")
+        tmp_path, _head = asyncio.run(ocr_app._spool_bounded_upload(upload, max_bytes=4096, suffix=".pdf"))
+        self.assertTrue(os.path.exists(tmp_path))
+
+        exit_codes: list[int] = []
+        file_existed_at_exit: list[bool] = []
+
+        def fake_os_exit(code: int) -> None:
+            file_existed_at_exit.append(os.path.exists(tmp_path))
+            exit_codes.append(code)
+
+        with (
+            patch("app.logging.shutdown"),
+            patch("app.os._exit", side_effect=fake_os_exit),
+        ):
+            ocr_app._exit_after_cuda_failure()
+
+        self.assertEqual(exit_codes, [1])
+        self.assertEqual(file_existed_at_exit, [False])
+        self.assertFalse(os.path.exists(tmp_path))
 
 
 if __name__ == "__main__":

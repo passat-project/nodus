@@ -27,6 +27,10 @@ T = TypeVar("T")
 
 # Запас сверх лимита файла на multipart-границы и служебные поля формы (1 МБ).
 MULTIPART_OVERHEAD_BYTES = 1_048_576
+# Реестр активных временных файлов текущего процесса для гарантированной очистки
+# перед экстренным `os._exit(1)` при фатальном сбое CUDA (#1667).
+_active_temp_files_lock = threading.Lock()
+_active_temp_files: set[str] = set()
 
 
 def verify_auth_header(
@@ -98,13 +102,34 @@ class ContentLengthLimitMiddleware:
 
 
 def remove_temp_file(path: str | None) -> None:
-    """Безопасно удаляет временный файл с диска, подавляя уже отсутствующий путь."""
+    """Безопасно удаляет временный файл с диска и снимает его с учёта текущего процесса."""
     if not path:
         return
+    with _active_temp_files_lock:
+        _active_temp_files.discard(path)
     try:
         os.unlink(path)
     except OSError:
         pass
+
+
+def cleanup_active_temp_files() -> int:
+    """Удаляет все незакрытые временные файлы текущего процесса перед `os._exit(1)` (#1667).
+
+    Затрагивает только пути, созданные текущим воркером; параллельные процессы
+    (`OCR_WORKERS > 1`) имеют собственные реестры и не затрагиваются.
+    """
+    with _active_temp_files_lock:
+        paths = list(_active_temp_files)
+        _active_temp_files.clear()
+    removed = 0
+    for path in paths:
+        try:
+            os.unlink(path)
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def has_pdf_header(head: bytes) -> bool:
@@ -179,6 +204,8 @@ async def spool_bounded_upload(
     отмене или ошибке внутри `upload.close()`.
     """
     fd, tmp_path = tempfile.mkstemp(prefix="nodus-ocr-", suffix=suffix)
+    with _active_temp_files_lock:
+        _active_temp_files.add(tmp_path)
     chunk_size = 1024 * 1024
     head_limit = 1024
     total = 0

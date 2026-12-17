@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager, closing
@@ -34,6 +35,7 @@ from engine import OcrCancelledError, OcrEngine, OcrPageResult
 from http_helpers import (
     MULTIPART_OVERHEAD_BYTES,
     ContentLengthLimitMiddleware as _ContentLengthLimitMiddleware,
+    cleanup_active_temp_files as _cleanup_active_temp_files,
     has_pdf_header as _has_pdf_header,
     is_input_format_error as _is_input_format_error,
     remove_temp_file as _remove_temp_file,
@@ -68,6 +70,47 @@ ocr_semaphore = asyncio.Semaphore(1)
 # Отдельный лёгкий семафор для `/v1/ocr/pdf-info`: не ждёт долгий OCR и
 # ограничивает число одновременных чтений заголовков PDF.
 pdf_info_semaphore = asyncio.Semaphore(4)
+# Задержка перед выходом воркера после фатального сбоя CUDA (#1667): даёт Uvicorn
+# успеть отправить клиенту чистый ответ HTTP 500 и очистить временные файлы.
+CUDA_RESTART_DELAY_SEC = 0.5
+_cuda_restart_lock = threading.Lock()
+_cuda_restart_scheduled = False
+
+
+def _exit_after_cuda_failure() -> None:
+    """Удаляет активные temp-файлы процесса, сбрасывает логи и завершает процесс с кодом 1 (#1667)."""
+    try:
+        _cleanup_active_temp_files()
+        logging.shutdown()
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(1)
+
+
+def _schedule_cuda_restart_if_needed() -> bool:
+    """Однократно планирует завершение процесса при фатальном сбое CUDA (#1667).
+
+    Вызывается в `finally:` после удаления temp-файла, когда HTTP 500 уже готов к отправке.
+    Docker (`restart: unless-stopped` / `on-failure`) или мастер Uvicorn (`workers > 1`)
+    немедленно поднимает свежий процесс с чистым CUDA-контекстом.
+    """
+    global _cuda_restart_scheduled
+    if not engine.cuda_failed or not config.cuda_exit_on_failure:
+        return False
+    with _cuda_restart_lock:
+        if _cuda_restart_scheduled:
+            return False
+        _cuda_restart_scheduled = True
+    logger.critical(
+        "Фатальный сбой CUDA в nodus_ocr (pid=%d): завершаю процесс через %.1fс для автоперезапуска",
+        os.getpid(),
+        CUDA_RESTART_DELAY_SEC,
+    )
+    timer = threading.Timer(CUDA_RESTART_DELAY_SEC, _exit_after_cuda_failure)
+    timer.daemon = True
+    timer.start()
+    return True
 
 
 class PageOcrPayload(BaseModel):
@@ -167,9 +210,14 @@ async def ocr_image(
     на 640px-копии и сразу возвращают `skipped=True`, если найдено < 2 текстовых боксов.
     """
     started = time.perf_counter()
+    if engine.cuda_failed:
+        _schedule_cuda_restart_if_needed()
+        raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
     await ocr_semaphore.acquire()
     tmp_path: str | None = None
     try:
+        if engine.cuda_failed:
+            raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
         tmp_path, _head = await _spool_bounded_upload(file, config.max_upload_bytes, suffix=".img")
         cancel_event = threading.Event()
 
@@ -228,6 +276,7 @@ async def ocr_image(
     finally:
         _remove_temp_file(tmp_path)
         ocr_semaphore.release()
+        _schedule_cuda_restart_if_needed()
 
     elapsed_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
     all_skipped = bool(results) and all(item.skipped for item in results)
@@ -253,9 +302,14 @@ async def ocr_pdf_pages(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     effective_dpi = config.pdf_dpi if dpi is None else max(100, min(400, dpi))
+    if engine.cuda_failed:
+        _schedule_cuda_restart_if_needed()
+        raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
     await ocr_semaphore.acquire()
     tmp_path: str | None = None
     try:
+        if engine.cuda_failed:
+            raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
         tmp_path, head = await _spool_bounded_upload(file, config.max_upload_bytes, suffix=".pdf")
         if not _has_pdf_header(head):
             raise HTTPException(status_code=422, detail="Файл не является корректным PDF")
@@ -320,6 +374,7 @@ async def ocr_pdf_pages(
     finally:
         _remove_temp_file(tmp_path)
         ocr_semaphore.release()
+        _schedule_cuda_restart_if_needed()
 
     elapsed_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
     return OcrResponse(
@@ -338,9 +393,13 @@ async def ocr_pdf_pages(
 )
 async def ocr_pdf_info(file: UploadFile = File(...)) -> PdfInfoResponse:
     """Быстро подсчитывает число страниц PDF через pypdfium2 без рендера и OCR-семафора."""
+    if engine.cuda_failed:
+        raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
     await pdf_info_semaphore.acquire()
     tmp_path: str | None = None
     try:
+        if engine.cuda_failed:
+            raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
         tmp_path, head = await _spool_bounded_upload(file, config.max_upload_bytes, suffix=".pdf")
         if not _has_pdf_header(head):
             raise HTTPException(status_code=422, detail="Файл не является корректным PDF")
