@@ -124,11 +124,12 @@ describe('клик по имени автора — упоминание чер�
   it('клик по цитате ответа исполняет переход к оригиналу (строка onClick ReplyHeader)', () => {
     const replyMessage = message({
       reply: {
-        messageId: 'm-0',
+        id: 'reply-1',
         author: { id: 'author-2', displayName: 'Борис Ночной', avatarUrl: null },
         text: 'оригинал',
         quoteText: null,
         deleted: false,
+        obliterated: false,
         attachmentKind: null,
         stickerEmoji: null,
         stickerUrl: null,
