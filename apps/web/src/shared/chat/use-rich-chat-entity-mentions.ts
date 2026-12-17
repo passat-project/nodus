@@ -106,13 +106,9 @@ export function useRichChatEntityMentions({
         }
       },
       // Упоминание по клику на имя автора в пузыре (#1560): в позицию курсора.
+      // Пробел после чипа уже вставляет команда insertMention (rich-text-extensions).
       insertMention: (payload: MentionInsertPayload) => {
-        editor
-          .chain()
-          .focus()
-          .insertMention({ id: payload.id, label: payload.label })
-          .insertContent(' ')
-          .run();
+        editor.chain().focus().insertMention({ id: payload.id, label: payload.label }).run();
       },
     };
     registerComposerInsert(focusId, target);
