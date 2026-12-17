@@ -96,4 +96,30 @@ describe('extractHttpUrlsFromText (#1643)', () => {
     expect(firstHttpUrlFromText('')).toBeNull();
     expect(firstHttpUrlFromText('обычный текст example.com без схемы')).toBeNull();
   });
+
+  it('линейное время O(n) на adversarial-строках 4000 символов (защита от DoS event loop)', () => {
+    const payloads = [
+      'https://a' + ')'.repeat(3991),
+      'https://a' + ']'.repeat(3991),
+      '['.repeat(4000),
+      '['.repeat(2000) + ']'.repeat(2000),
+      '[a]('.repeat(1000),
+      '[a]('.repeat(999) + ')',
+      '[a](b ('.repeat(570),
+      '[a](b ('.repeat(500) + ')',
+      '[a](('.repeat(500) + ')',
+      '[a](b "'.repeat(500),
+      '[a](https://'.repeat(330) + ' "x")',
+      '[a](<'.repeat(800),
+    ];
+    const started = performance.now();
+    for (const payload of payloads) {
+      for (let i = 0; i < 100; i += 1) {
+        extractHttpUrlsFromText(payload);
+      }
+    }
+    const elapsedMs = performance.now() - started;
+    // 1000 вызовов по 4000 символов в O(n) должны укладываться далеко ниже 500 мс (раньше было >10 с).
+    expect(elapsedMs).toBeLessThan(500);
+  });
 });
