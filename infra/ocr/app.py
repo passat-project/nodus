@@ -142,9 +142,10 @@ app.add_middleware(
 
 @app.get("/health")
 async def health() -> JSONResponse:
-    """Проверка здоровья контейнера для Docker healthcheck: 503 пока ONNX-модели не готовы (#1264)."""
+    """Проверка здоровья контейнера для Docker healthcheck: 503 пока модели не готовы или при сбое CUDA (#1264, #1663)."""
+    status = "unhealthy" if engine.cuda_failed else ("ok" if engine.ready else "starting")
     payload = {
-        "status": "ok" if engine.ready else "starting",
+        "status": status,
         "ready": engine.ready,
         "device": config.device,
         "detModel": config.det_model,

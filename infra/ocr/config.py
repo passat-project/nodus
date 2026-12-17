@@ -66,6 +66,7 @@ class OcrServiceConfig:
     omp_threads: int
     workers: int
     device: str
+    cuda_mem_limit_mb: int
     tile_enabled: bool
     tile_threshold: int
     tile_size: int
@@ -116,6 +117,8 @@ def load_config() -> OcrServiceConfig:
         # диапазон 1..4 (временный разгон при массовых бэкфиллах / миграциях).
         workers=_int_env("OCR_WORKERS", 1, 1, 4),
         device=device,
+        # Мягкий потолок VRAM для CUDA-арены ONNX Runtime в МБ (0 = без явного лимита, #1663).
+        cuda_mem_limit_mb=_int_env("OCR_CUDA_MEM_LIMIT_MB", 0, 0, 65_536),
         # Тайлинг по умолчанию выключен: `det_server` с `limit_side_len=2048` читает
         # A4/A3/A2/A1 за 1 проход без разрезания слов на стыках; включается флагом при желании.
         tile_enabled=_bool_env("OCR_TILE_ENABLED", False),

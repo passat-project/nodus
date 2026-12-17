@@ -917,5 +917,153 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
         self.assertEqual(start["status"], 413)
 
 
+class CudaSafetyAndWorkersTests(unittest.TestCase):
+    """Тесты защиты от тихого CUDA OOM и отключения keep-alive при OCR_WORKERS > 1 (#1663)."""
+
+    def test_uvicorn_kwargs_disables_keep_alive_only_for_multiple_workers(self) -> None:
+        """При OCR_WORKERS > 1 выставляются Connection: close и timeout_keep_alive=0; при 1 — нет."""
+        with patch.dict(os.environ, {"OCR_WORKERS": "1"}, clear=True):
+            kwargs_single = ocr_run.build_uvicorn_kwargs(load_config())
+        self.assertNotIn("timeout_keep_alive", kwargs_single)
+        self.assertNotIn("headers", kwargs_single)
+
+        with patch.dict(os.environ, {"OCR_WORKERS": "4"}, clear=True):
+            kwargs_multi = ocr_run.build_uvicorn_kwargs(load_config())
+        self.assertEqual(kwargs_multi["timeout_keep_alive"], 0)
+        self.assertEqual(kwargs_multi["headers"], [("connection", "close")])
+
+    def test_cuda_config_sets_safe_arena_heuristic_and_optional_mem_limit(self) -> None:
+        """В режиме OCR_DEVICE=cuda передаются kSameAsRequested, HEURISTIC и опциональный gpu_mem_limit."""
+        captured_params: list[dict[str, object]] = []
+
+        def fake_rapid_ocr(*, params: dict[str, object]) -> object:
+            captured_params.append(params)
+            return SimpleNamespace()
+
+        fake_enum = SimpleNamespace(ONNXRUNTIME="ort", PPOCRV5="v5", CH="ch", SERVER="srv", MOBILE="mob", CYRILLIC="cyr", ESLAV="esl")
+        with (
+            patch("engine.RapidOCR", side_effect=fake_rapid_ocr),
+            patch("engine.RapidOrientation", None),
+            patch("engine.EngineType", fake_enum),
+            patch("engine.OCRVersion", fake_enum),
+            patch("engine.LangDet", fake_enum),
+            patch("engine.LangRec", fake_enum),
+            patch("engine.ModelType", fake_enum),
+            patch("engine._load_cuda_runtime", return_value=None),
+        ):
+            with patch.dict(
+                os.environ,
+                {"OCR_DEVICE": "cuda", "OCR_CUDA_MEM_LIMIT_MB": "8192"},
+                clear=True,
+            ):
+                eng_limited = OcrEngine(load_config())
+                eng_limited.initialize()
+
+            with patch.dict(os.environ, {"OCR_DEVICE": "cuda"}, clear=True):
+                eng_unlimited = OcrEngine(load_config())
+                eng_unlimited.initialize()
+
+            with patch.dict(os.environ, {"OCR_DEVICE": "cpu"}, clear=True):
+                eng_cpu = OcrEngine(load_config())
+                eng_cpu.initialize()
+
+        self.assertEqual(
+            captured_params[0]["EngineConfig.onnxruntime.cuda_ep_cfg.arena_extend_strategy"],
+            "kSameAsRequested",
+        )
+        self.assertEqual(
+            captured_params[0]["EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search"],
+            "HEURISTIC",
+        )
+        self.assertEqual(
+            captured_params[0]["EngineConfig.onnxruntime.cuda_ep_cfg.gpu_mem_limit"],
+            8192 * 1024 * 1024,
+        )
+        self.assertNotIn("EngineConfig.onnxruntime.cuda_ep_cfg.gpu_mem_limit", captured_params[1])
+        self.assertNotIn(
+            "EngineConfig.onnxruntime.cuda_ep_cfg.arena_extend_strategy", captured_params[2]
+        )
+
+    def test_silent_cuda_oom_raises_memory_error_and_turns_health_into_503(self) -> None:
+        """Если ONNX/CUDA тихо вернул пустой результат при cudaPeekAtLastError()==2, бросаем MemoryError -> 500."""
+
+        class FakeCudart:
+            def __init__(self) -> None:
+                self.code = 0
+                self.cleared = 0
+
+            def cudaPeekAtLastError(self) -> int:
+                return self.code
+
+            def cudaGetLastError(self) -> int:
+                prev = self.code
+                self.code = 0
+                self.cleared += 1
+                return prev
+
+        cudart = FakeCudart()
+        ocr_calls = 0
+
+        def silent_oom_ocr(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            nonlocal ocr_calls
+            ocr_calls += 1
+            # Имитация тихого C++ CUDA failure 2: out of memory без Python-исключения.
+            cudart.code = 2
+            return SimpleNamespace(boxes=None, txts=None, scores=None)
+
+        with patch.dict(os.environ, {"OCR_DEVICE": "cuda"}, clear=True):
+            eng = OcrEngine(load_config())
+        eng._ocr = silent_oom_ocr  # type: ignore[assignment]
+        eng._ori = None
+        eng._ready = True
+        eng._cudart = cudart
+
+        img = Image.new("RGB", (200, 120), color="white")
+        with self.assertRaises(MemoryError):
+            eng.recognize_page(PreparedPage(page=1, image=img))
+
+        self.assertTrue(eng.cuda_failed)
+        self.assertFalse(eng.ready)
+        self.assertEqual(cudart.cleared, 1)
+        self.assertEqual(ocr_calls, 1)
+
+        # Повторный вызов на повреждённом контексте сразу падает без обращения к self._ocr.
+        with self.assertRaises(MemoryError):
+            eng.recognize_page(PreparedPage(page=2, image=img))
+        self.assertEqual(ocr_calls, 1)
+
+        # Эндпоинт /health возвращает 503 unhealthy, а /v1/ocr/image возвращает 500 (не 200 OK с "").
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        upload = UploadFile(file=io.BytesIO(buf.getvalue()), filename="scan.png")
+        with patch.object(ocr_app, "engine", eng):
+            health_resp = asyncio.run(ocr_app.health())
+            self.assertEqual(health_resp.status_code, 503)
+            self.assertEqual(json.loads(health_resp.body.decode("utf-8"))["status"], "unhealthy")
+
+            with self.assertRaises(HTTPException) as ctx_500:
+                asyncio.run(ocr_app.ocr_image(file=upload))
+            self.assertEqual(ctx_500.exception.status_code, 500)
+
+    def test_cuda_runtime_exception_is_escalated_to_memory_error(self) -> None:
+        """Исключение ONNX Runtime с текстом CUDA failure переводится в MemoryError и помечает движок нездоровым."""
+
+        def failing_ocr(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            raise RuntimeError("CUDA failure 2: out of memory in BFCArena")
+
+        with patch.dict(os.environ, {"OCR_DEVICE": "cuda"}, clear=True):
+            eng = OcrEngine(load_config())
+        eng._ocr = failing_ocr  # type: ignore[assignment]
+        eng._ori = None
+        eng._ready = True
+        eng._cudart = None
+
+        img = Image.new("RGB", (200, 120), color="white")
+        with self.assertRaises(MemoryError):
+            eng.recognize_page(PreparedPage(page=1, image=img))
+        self.assertTrue(eng.cuda_failed)
+        self.assertFalse(eng.ready)
+
+
 if __name__ == "__main__":
     unittest.main()
