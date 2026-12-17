@@ -11,6 +11,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useOfficeSession } from './api.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
 import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
+import { useCloseOnSectionChange } from '../lib/close-on-section-change.js';
 import { useViewerStore } from './viewer-store.js';
 import { VideoPlayerView } from './video-player-view.js';
 import { shellPanelHeight } from '../desktop/desktop-bridge.js';
@@ -45,6 +46,9 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [engineFailed, setEngineFailed] = useState(false);
+  // Уход из раздела закрывает вьюер (#1544): окно просмотра не должно висеть
+  // поверх чужих вкладок — открытие вложения повторяется одним кликом.
+  useCloseOnSectionChange(target !== null, close);
 
   // Свежесть файловых запросов (#182): после сохранения/закрытия версии
   // подхватываются без F5 — инвалидация обоих режимов сессии цели.

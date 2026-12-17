@@ -9,6 +9,15 @@ import { useForwardDialog } from './dialog-stores.js';
 import { useJumpStore } from './jump-store.js';
 import { notifyGalleryMessageDeleted, useMediaLightboxStore } from './media-lightbox-store.js';
 
+// Хук закрытия при уходе из раздела (#1544) читает useRouterState —
+// канон тестов: мок роутера с управляемым pathname (canon mobile-bottom-nav).
+let mockPathname = '/chat';
+
+vi.mock('@tanstack/react-router', () => ({
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: mockPathname } }),
+}));
+
 /**
  * Сквозная медиа-галерея чата (#1465, модель Telegram):
  * - мгновенное открытие на локальном кадре + догрузка окна `around` и краёв `older`/`newer`;
@@ -64,6 +73,11 @@ function makeItem(
   };
 }
 
+function renderLightboxHost() {
+  const element = <ChatMediaLightboxHost />;
+  return { ...render(element), element };
+}
+
 describe('ChatMediaLightboxHost — сквозная медиа-галерея чата (#1465)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -103,7 +117,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       onNavigate,
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
 
     // Мгновенный показ без ожидания сети + нет счётчика N/M.
     expect(screen.getByText('Второе фото')).toBeTruthy();
@@ -161,7 +175,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       onNavigate,
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
     // Наведение мыши раскрывает меню «⋮» (модель Telegram), а мгновенный клик не закрывает его.
     const menuBtn = screen.getByRole('button', { name: ui.chat.mediaActions });
     fireEvent.mouseEnter(menuBtn.parentElement!);
@@ -201,7 +215,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       context: { mode: 'static', items: [first, second], canForward: true },
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
     expect(screen.getByText('Кадр 1')).toBeTruthy();
 
     act(() => notifyGalleryMessageDeleted('msg-1'));
@@ -248,7 +262,7 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       context: { mode: 'conversation', conversationId: 'conv-1', kind: 'media', scope: 'all' },
     });
 
-    render(<ChatMediaLightboxHost />);
+    renderLightboxHost();
     await waitFor(() => expect(fetchGalleryMock).toHaveBeenCalledTimes(3));
 
     // Навигация влево и вправо по подгруженным краям.
@@ -268,5 +282,27 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
       sourceConversationId: 'conv-1',
       messageIds: ['msg-3'],
     });
+  });
+
+  it('уход из раздела (смена pathname) закрывает лайтбокс (#1544)', () => {
+    fetchGalleryMock.mockResolvedValueOnce({
+      items: [],
+      hasOlder: false,
+      hasNewer: false,
+      olderCursor: null,
+      newerCursor: null,
+      canForward: true,
+    });
+    useMediaLightboxStore.getState().open({
+      initialAttachmentId: 'att-1',
+      initialItems: [makeItem('att-1', 1, 'image', { caption: 'Первое фото' })],
+      context: { mode: 'conversation', conversationId: 'conv-1', kind: 'media', scope: 'all' },
+    });
+    const { rerender } = renderLightboxHost();
+    expect(screen.getByText('Первое фото')).toBeTruthy();
+    mockPathname = '/tasks';
+    rerender(<ChatMediaLightboxHost />);
+    expect(useMediaLightboxStore.getState().request).toBeNull();
+    mockPathname = '/chat';
   });
 });

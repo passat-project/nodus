@@ -4,6 +4,7 @@ import type { GalleryMediaItem } from '@nodus/contracts';
 import { useForwardDialog } from './dialog-stores.js';
 import { galleryItemsFromNotesEntries } from './gallery-api.js';
 import { ImageLightbox } from './image-lightbox.js';
+import { useCloseOnSectionChange } from '../lib/close-on-section-change.js';
 import { useJumpStore } from './jump-store.js';
 import type { NotesEntry } from './notes-flow.js';
 import {
@@ -39,6 +40,10 @@ export function StaticMessagesGalleryProvider({
 export function ChatMediaLightboxHost() {
   const request = useMediaLightboxStore((s) => s.request);
   const close = useMediaLightboxStore((s) => s.close);
+  // Уход из раздела закрывает лайтбокс (#1544): просмотрщик медиа не висит
+  // поверх чужих вкладок. «Перейти к сообщению» ведёт в беседу того же
+  // раздела `/chat` — закрытие по смене раздела не срабатывает.
+  useCloseOnSectionChange(request !== null, close);
   if (!request) return null;
   return <ActiveChatMediaLightbox request={request} onClose={close} />;
 }
