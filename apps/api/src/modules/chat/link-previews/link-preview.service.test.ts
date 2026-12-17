@@ -211,6 +211,34 @@ describe('LinkPreviewService.processJob', () => {
     expect(eventBus.emit).toHaveBeenCalled();
   });
 
+  it.each([404, 403, 500, 503])(
+    'HTTP %d от внешнего сервера — НЕ сохраняется как ready, уходит в failed (#1643)',
+    async (statusCode) => {
+      previewMock.mockResolvedValue({
+        statusCode,
+        title: 'Старонка не знойдзена',
+        description: 'Error page',
+        siteName: 'example.com',
+        image: 'https://cdn.example.com/err.png',
+      });
+      const { svc, repo, eventBus, storage } = makeService({
+        findAlive: vi.fn(
+          async () => new Map([[JOB.normalizedUrl, cacheRow('failed')]] as [string, unknown][]),
+        ),
+      });
+      await svc.processJob(JOB);
+      expect(repo.upsertReady).not.toHaveBeenCalled();
+      expect(storage.save).not.toHaveBeenCalled();
+      expect(repo.upsertFailed).toHaveBeenCalledWith(JOB.normalizedUrl);
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'tx',
+        'chat.link_preview_ready',
+        expect.objectContaining({ preview: expect.objectContaining({ status: 'failed' }) }),
+        expect.anything(),
+      );
+    },
+  );
+
   it('битая картинка не роняет превью — карточка без imageFileId', async () => {
     previewMock.mockResolvedValue({
       title: 'T',

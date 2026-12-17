@@ -1,11 +1,12 @@
 import { HttpResponse, http } from 'msw';
-import type {
-  ConversationVaultPage,
-  FavoriteSources,
-  VaultCounts,
-  VaultItem,
-  VaultLinkItem,
-  VaultItemType,
+import {
+  extractHttpUrlsFromText,
+  type ConversationVaultPage,
+  type FavoriteSources,
+  type VaultCounts,
+  type VaultItem,
+  type VaultLinkItem,
+  type VaultItemType,
 } from '@nodus/contracts';
 
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
@@ -20,18 +21,9 @@ import { favoriteMocks, toCard } from './favorite-handlers.js';
  * opaque base64url {s: seq, o: position}, как cursor.util живого API.
  */
 
-const URL_RE = /https?:\/\/\S+/g;
-const TRAILING = '.,;:!?)]}\'">';
-
-/** Эквивалент серверного extractMessageUrls (без капа — демо-объёмы). */
+/** Эквивалент серверного extractMessageUrls (единый парсер `@nodus/contracts`, #1643). */
 function extractUrls(text: string): string[] {
-  const urls: string[] = [];
-  for (const match of text.matchAll(URL_RE)) {
-    let url = match[0];
-    while (url.length > 0 && TRAILING.includes(url[url.length - 1]!)) url = url.slice(0, -1);
-    if (url.length > 'https://'.length) urls.push(url);
-  }
-  return urls;
+  return extractHttpUrlsFromText(text, Number.MAX_SAFE_INTEGER);
 }
 
 function encodeCursor(payload: { s: number; o: number }): string {

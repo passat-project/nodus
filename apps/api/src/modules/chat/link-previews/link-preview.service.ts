@@ -155,6 +155,21 @@ export class LinkPreviewService {
         // linkpeek проверяет только литеральные IP хоста).
         fetch: ssrfGuardedFetch as typeof globalThis.fetch,
       });
+      // linkpeek не бросает исключение на HTTP 4xx/5xx — возвращённую страницу
+      // ошибки (404 «Страница не найдена», 403, 502 и т.п.) нельзя сохранять как
+      // ready на 24ч: переводим в короткий отрицательный кэш failed (#1643).
+      if (
+        typeof result.statusCode === 'number' &&
+        (result.statusCode < 200 || result.statusCode >= 300)
+      ) {
+        this.logger.info(
+          { normalizedUrl: job.normalizedUrl, statusCode: result.statusCode },
+          'Превью: внешний сервер вернул неуспешный HTTP-статус',
+        );
+        await this.repo.upsertFailed(job.normalizedUrl);
+        await this.emitReady(job, 'failed');
+        return;
+      }
       const imageFileId = result.image
         ? await this.saveImageDerivative(result.image, job.authorId, urlDomain(job.rawUrl))
         : null;

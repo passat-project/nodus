@@ -52,4 +52,12 @@ describe('extractMessageUrls', () => {
       'Смотри [сайт](https://ok.example.com) и `https://inline.example.com`\n```\nhttps://block.example.com\n```';
     expect(extractMessageUrls(text)).toEqual(['https://ok.example.com']);
   });
+
+  it('извлекает чистый URL из Markdown-автолинка [url](url) с экранированием (#1643)', () => {
+    const text =
+      '[https://docs.google.com/document/d/abc\\_def/edit?usp=sharing](https://docs.google.com/document/d/abc_def/edit?usp=sharing)';
+    expect(extractMessageUrls(text)).toEqual([
+      'https://docs.google.com/document/d/abc_def/edit?usp=sharing',
+    ]);
+  });
 });
