@@ -5,7 +5,6 @@ import { extractCardUrls, favoriteVaultItems } from './vault-list.js';
 
 function makeCard(text: string): FavoriteCard {
   return {
-    id: '00000000-0000-4000-8000-0000000000f1',
     messageId: '00000000-0000-4000-8000-0000000000m1',
     conversationId: '00000000-0000-4000-8000-0000000000c1',
     conversationTitle: 'Тест',
@@ -13,18 +12,19 @@ function makeCard(text: string): FavoriteCard {
     threadRootId: null,
     author: {
       id: '00000000-0000-4000-8000-0000000000a1',
-      firstName: 'Иван',
-      lastName: 'Иванов',
-      middleName: null,
+      displayName: 'Иван Иванов',
       avatarUrl: null,
     },
     text,
     textFormat: 'markdown',
     attachments: [],
-    createdAt: '2026-12-17T11:00:00.000Z',
-    favoritedAt: '2026-12-17T11:05:00.000Z',
+    editedAt: null,
     deletedAt: null,
+    urgent: false,
     obliterated: false,
+    createdAt: '2026-12-17T11:00:00.000Z',
+    labels: [],
+    favoritedAt: '2026-12-17T11:05:00.000Z',
   };
 }
 
