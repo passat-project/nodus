@@ -82,6 +82,8 @@
    (проверка владельцем живым взглядом: Ctrl+K).
 6. Включение Web Push на телефоны (#1283, однократно на сервер — по умолчанию выключено, `WEB_PUSH_ENABLED=false`):
    сгенерировать пару VAPID-ключей (`docker exec nodus_api npx web-push generate-vapid-keys`), добавить в `/srv/nodus/.env` переменные `WEB_PUSH_ENABLED=true`, `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_VAPID_SUBJECT`, `WEB_PUSH_PUBLIC_ORIGIN=https://<домен>` и перезапустить `api`. Подробная инструкция и проверка портов — в `docs/runbooks/company-server-setup.md` (раздел «Web Push уведомления на телефоны»), памятка для сотрудников — `docs/runbooks/mobile-pwa-install-guide.md`.
+7. Экспорт S.M.A.R.T. физических дисков для вкладки «Хранилище» (#1609, однократно на сервер):
+   проверить на хосте активность таймера `systemctl is-active nodus-disks-health.timer` и наличие файла `/srv/nodus/status/disks-health.json` (каталог `/srv/nodus/status` монтируется в `nodus_api` как `/run/nodus-status:ro`, поэтому без таймера кнопка ресурса дисков в интерфейсе не появляется). Если таймер не настроен — создать и запустить `nodus-disks-health.service` и `nodus-disks-health.timer` по `docs/runbooks/host-monitoring.md` (раздел «Экспорт S.M.A.R.T. физических дисков»).
 
 Миграции БД применяет api при старте (`prisma migrate deploy` в CMD образа) —
 отдельной команды нет.
