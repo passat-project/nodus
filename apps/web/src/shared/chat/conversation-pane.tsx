@@ -187,9 +187,7 @@ function ConversationBody({
           readOnly без canJoin — заглушка, реестр не регистрируется → span. */}
       <MentionTargetProvider
         focusId={
-          conversation?.readOnly && !conversation.canJoin
-            ? null
-            : `conversation:${conversationId}`
+          conversation?.readOnly && !conversation.canJoin ? null : `conversation:${conversationId}`
         }
       >
         <ConversationOpen
