@@ -5,7 +5,7 @@ import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
-import { useJumpStore } from './jump-store.js';
+import { openCardViaBridge } from '../lib/card-bridge.js';
 import { PostCard } from './post-card.js';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -16,8 +16,13 @@ const renderCard = (node: React.ReactElement) =>
     </QueryClientProvider>,
   );
 
-/** Атрибуция пересылки в карточке поста канала (#1072): корневые копии несут
- *  ту же пометку «Переслано от», что пузыри чата, — с переходом к оригиналу. */
+vi.mock('../lib/card-bridge.js', () => ({
+  openCardViaBridge: vi.fn(),
+}));
+
+/** Атрибуция пересылки в карточке поста канала (#1072 → #1560): корневые
+ *  копии несут ту же пометку «Переслано от», что пузыри чата; клик по имени
+ *  источника — КАРТОЧКА СОТРУДНИКА (канон Telegram, ревью #1656). */
 
 const message = (overrides: Partial<ChatMessage> = {}): ChatMessage => ({
   id: 'p1',
@@ -58,9 +63,12 @@ const base = {
   onToggleThread: vi.fn(),
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.mocked(openCardViaBridge).mockClear();
+});
 
-describe('PostCard — атрибуция пересылки (#1072)', () => {
+describe('PostCard — атрибуция пересылки (#1072 → #1560)', () => {
   const forwarded = message({
     forwardedFrom: {
       author: { id: 'src-author', displayName: 'Анна Смирнова', avatarUrl: null },
@@ -81,16 +89,16 @@ describe('PostCard — атрибуция пересылки (#1072)', () => {
     );
   });
 
-  it('клик по имени источника — прыжок к оригиналу (jump-store)', () => {
+  it('клик по имени источника — карточка сотрудника (мост карточек, #1560)', () => {
     const { container } = renderCard(<PostCard {...base} message={forwarded} />);
     const card = container.querySelector('[data-slot="post-surface"]') as HTMLElement;
     const source = [...card.querySelectorAll('button')].find((b) =>
       b.textContent!.includes('Анна Смирнова'),
     ) as HTMLElement;
     fireEvent.click(source);
-    expect(useJumpStore.getState().target).toMatchObject({
-      conversationId: 'conv-src',
-      messageId: 'src-msg',
-    });
+    expect(vi.mocked(openCardViaBridge)).toHaveBeenCalledWith(
+      { kind: 'employee', id: 'src-author' },
+      expect.objectContaining({ width: expect.any(Number) }),
+    );
   });
 });
