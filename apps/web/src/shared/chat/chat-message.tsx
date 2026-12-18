@@ -4,13 +4,11 @@ import { cn } from '@nodus/ui/lib/utils';
 import { MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 
-import { jumpToForwardSource } from './forward-source-jump.js';
-import { shortPersonName, withoutPatronymic } from '../lib/format.js';
-import { personTone } from '../ui/person-tone.js';
+import { withoutPatronymic } from '../lib/format.js';
+import { AuthorNameRow } from './chat-message-author.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
 import { BubbleOutline } from './bubble-outline.js';
 import { useMessagePlacement } from './chat-layout.js';
-import { useChatHostNavigation } from './chat-host.js';
 import { ChatMessageRow } from './chat-message-row.js';
 import { useJumpStore } from './jump-store.js';
 import { ForwardedHeader, ReplyHeader } from './message-headers.js';
@@ -110,10 +108,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   showDate?: boolean;
 }) {
   const { avatarSlot, atEnd } = useMessagePlacement(mine, requestedSlot, alignProp);
-  // Хозяин чата (вердикт 25.09): мессенджер навигирует внутренне, у чатов
-  // карточек сущностей контекста нет — их переход к чужой беседе идёт
-  // карточкой мессенджера (слайдер поверх сущности).
-  const host = useChatHostNavigation();
 
   // Чужой пузырь — вариант card: БЕЗ рамки, контур ступенью тона поверх зоны
   // (вердикт владельца 14.09.2026, рефы Битрикс24; рамка + SVG-обводка хвоста
@@ -194,12 +188,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     useJumpStore.getState().request(message.conversationId, replyId, message.threadRootId);
   }
 
-  /** Клик по «Переслано от» — к оригиналу: общий механизм для пузыря чата и
-   *  карточки поста канала (forward-source-jump.ts, вердикт 25.09). */
-  function jumpForwardSource() {
-    jumpToForwardSource(message, host);
-  }
-
   // Медиа (single/gallery) — АРХИТЕКТУРА «ЧАСТЕЙ» (раунд 3 п.3/п.4):
   // отдельные блоки шапки/низа, между ними картинка; за картинкой фона нет —
   // швам неоткуда взяться. Вся композиция — MediaMessage.
@@ -225,7 +213,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             showName={showName}
             finSide={finSide}
             onJumpToReply={jumpToReply}
-            onJumpToForwardSource={jumpForwardSource}
             reactionsRow={reactionsRow}
             receiptsHidden={receiptsHidden}
           >
@@ -300,22 +287,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {/* Имя автора — ВЕРХНЯЯ строка пузыря (вердикт 24.09.2026, #96):
                 только чужое и только у первого сообщения серии; цвет
                 ПЕРСОНАЛЬНЫЙ (#180). -mt-[3px] — оптическая компенсация (#181). */}
-            {showName ? (
-              <span
-                className={cn(
-                  '-mt-[3px] flex min-w-0 items-baseline gap-1 text-sm leading-[19px] font-semibold',
-                  personTone(message.author.id),
-                )}
-              >
-                <span className="truncate">{shortPersonName(message.author.displayName)}</span>
-                {nameSuffix}
-              </span>
-            ) : null}
+            {showName ? <AuthorNameRow message={message} nameSuffix={nameSuffix} /> : null}
             {/* Атрибуция пересылки — следующая строка пузыря (канон
                 Telegram lng_forwarded). */}
-            {message.forwardedFrom ? (
-              <ForwardedHeader from={message.forwardedFrom} onClick={jumpForwardSource} />
-            ) : null}
+            {message.forwardedFrom ? <ForwardedHeader from={message.forwardedFrom} /> : null}
             {/* Цитата ответа (A2): замороженный снапшот — клик ведёт к
                 оригиналу (актуальная версия + «изменено» там же). */}
             {message.reply ? (
@@ -323,8 +298,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 reply={message.reply}
                 onFilled={mine}
                 onClick={() => {
-                  const reply = message.reply;
-                  if (reply) jumpToReply(reply.id);
+                  if (message.reply) jumpToReply(message.reply.id);
                 }}
               />
             ) : null}

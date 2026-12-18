@@ -21,6 +21,7 @@ import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
 import { EmployeeCardNavProvider } from './employee-card-nav.js';
+import { MentionTargetProvider } from './chat-message-author.js';
 import { useConversationBlocks } from './conversation-blocks.js';
 import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -59,7 +60,7 @@ import { useConversationHost } from './use-conversation-host.js';
  * MessageScroller + композер. Серии одного автора (message-groups), дата-чипы,
  * контекстное меню по правому клику (MessageMenu). Обвязка линии A (#87):
  * сверху — полоса селекта (активен) или лента закрепов (пин-бар); drop-зона
- * файлов на ленте; jump-резидент (цитаты/закрепы/«Переслано от»); черновики
+ * файлов на ленте; jump-резидент (цитаты/закрепы); черновики
  * и вложения композера — в drafts-сторе per scope.
  *
  * Раунд 3: тело КЕИТСЯ по conversationId (свежий MessageScroller на каждую
@@ -181,21 +182,30 @@ function ConversationBody({
 
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type}>
-      <ConversationOpen
-        conversationId={conversationId}
-        conversation={conversation}
-        feed={(open) => (
-          <ConversationFeed
-            open={open}
-            conversationId={conversationId}
-            conversation={conversation}
-            showAuthor={showAuthor}
-            composerPlaceholder={composerPlaceholder}
-            emptyLabel={emptyLabel}
-            composerClassName={composerClassName}
-          />
-        )}
-      />
+      {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
+          композер (disabledPlaceholder=null, canAutoJoin :309) — таргет жив;
+          readOnly без canJoin — заглушка, реестр не регистрируется → span. */}
+      <MentionTargetProvider
+        focusId={
+          conversation?.readOnly && !conversation.canJoin ? null : `conversation:${conversationId}`
+        }
+      >
+        <ConversationOpen
+          conversationId={conversationId}
+          conversation={conversation}
+          feed={(open) => (
+            <ConversationFeed
+              open={open}
+              conversationId={conversationId}
+              conversation={conversation}
+              showAuthor={showAuthor}
+              composerPlaceholder={composerPlaceholder}
+              emptyLabel={emptyLabel}
+              composerClassName={composerClassName}
+            />
+          )}
+        />
+      </MentionTargetProvider>
     </EmployeeCardNavProvider>
   );
 }
