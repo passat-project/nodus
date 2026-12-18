@@ -53,7 +53,6 @@ export function MediaMessage({
   showName,
   finSide,
   onJumpToReply,
-  onJumpToForwardSource,
   reactionsRow,
   receiptsHidden = false,
   children,
@@ -64,7 +63,6 @@ export function MediaMessage({
   /** Сторона хвостовика у нижней части (последнее сообщение серии). */
   finSide: 'left' | 'right' | null;
   onJumpToReply: (replyId: string) => void;
-  onJumpToForwardSource: () => void;
   /** Замена ряда реакций (карточки избранного: личные метки вместо публичных
    *  чипов — #215; в обычных чатах не передаётся). */
   reactionsRow?: ReactNode;
@@ -121,9 +119,7 @@ export function MediaMessage({
                 )}
               />
             ) : null}
-            {message.forwardedFrom ? (
-              <ForwardedHeader from={message.forwardedFrom} onClick={onJumpToForwardSource} />
-            ) : null}
+            {message.forwardedFrom ? <ForwardedHeader from={message.forwardedFrom} /> : null}
             {reply ? (
               <ReplyHeader reply={reply} onFilled={mine} onClick={() => onJumpToReply(reply.id)} />
             ) : null}
