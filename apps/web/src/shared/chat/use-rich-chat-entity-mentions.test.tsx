@@ -7,7 +7,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
 import { insertMentionIntoComposer } from './composer-insert-registry.js';
 import { useRichChatEntityMentions } from './use-rich-chat-entity-mentions.js';
-
 // focus() чейна дёргает scrollIntoView и меряет Range-прямоугольники —
 // jsdom не реализует ни то, ни другое.
 beforeAll(() => {
@@ -116,6 +115,52 @@ describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
     );
     expect(full).toContain('текст @Анна Ночная');
     expect(full).not.toContain('текст  @Анна Ночная');
+    destroy();
+  });
+
+  it('NodeSelection на чипе сводится в каретку — чип сохраняется (#1560, ревью #1656)', async () => {
+    const { editor, destroy } = makeChatEditor('');
+    function Harness(): null {
+      useRichChatEntityMentions({ editor, focusId: 'conversation:test-1' });
+      return null;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+    editor.commands.focus('end');
+
+    // Первый чип (Анна).
+    insertMentionIntoComposer('conversation:test-1', { id: 'author-1', label: 'Анна Ночная' });
+
+    // NodeSelection НА чипе Анны (клик по чипу открывал поповер склонения).
+    let chipFrom = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'nodusMention') {
+        chipFrom = pos;
+        return false;
+      }
+      return true;
+    });
+    const { NodeSelection } = await import('@tiptap/pm/state');
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chipFrom)),
+    );
+    expect(editor.state.selection.empty).toBe(false);
+    // Клик по имени второго автора при NodeSelection — оба чипа сохраняются.
+    insertMentionIntoComposer('conversation:test-1', { id: 'author-2', label: 'Борис Ночной' });
+
+    let anna = 0;
+    let boris = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name !== 'nodusMention') return true;
+      if (node.attrs.label === 'Анна Ночная') anna += 1;
+      if (node.attrs.label === 'Борис Ночной') boris += 1;
+      return true;
+    });
+    expect(anna).toBe(1);
+    expect(boris).toBe(1);
     destroy();
   });
 
