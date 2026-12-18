@@ -286,7 +286,9 @@ export function ChannelFeed({
 
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type ?? 'project_channel'}>
-      <MentionTargetProvider focusId={scope}>
+      {/* Без права поста композер — заглушка (реестр не регистрируется):
+          кнопка имени поста деградирует в span (ложный no-op исключён). */}
+      <MentionTargetProvider focusId={canPostNow ? scope : null}>
         <div
           className={cn(
             'flex h-full min-w-0 flex-1 flex-col',

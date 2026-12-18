@@ -182,7 +182,11 @@ function ConversationBody({
 
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type}>
-      <MentionTargetProvider focusId={`conversation:${conversationId}`}>
+      {/* Без права поста композер — заглушка (реестр не регистрируется):
+          кнопка имени деградирует в span, чтобы не ловить тихий no-op. */}
+      <MentionTargetProvider
+        focusId={conversation?.readOnly ? null : `conversation:${conversationId}`}
+      >
         <ConversationOpen
           conversationId={conversationId}
           conversation={conversation}
