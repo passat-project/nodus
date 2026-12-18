@@ -60,7 +60,7 @@ import { useConversationHost } from './use-conversation-host.js';
  * MessageScroller + композер. Серии одного автора (message-groups), дата-чипы,
  * контекстное меню по правому клику (MessageMenu). Обвязка линии A (#87):
  * сверху — полоса селекта (активен) или лента закрепов (пин-бар); drop-зона
- * файлов на ленте; jump-резидент (цитаты/закрепы/«Переслано от»); черновики
+ * файлов на ленте; jump-резидент (цитаты/закрепы); черновики
  * и вложения композера — в drafts-сторе per scope.
  *
  * Раунд 3: тело КЕИТСЯ по conversationId (свежий MessageScroller на каждую
@@ -182,10 +182,15 @@ function ConversationBody({
 
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type}>
-      {/* Без права поста композер — заглушка (реестр не регистрируется):
-          кнопка имени деградирует в span, чтобы не ловить тихий no-op. */}
+      {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
+          композер (disabledPlaceholder=null, canAutoJoin :309) — таргет жив;
+          readOnly без canJoin — заглушка, реестр не регистрируется → span. */}
       <MentionTargetProvider
-        focusId={conversation?.readOnly ? null : `conversation:${conversationId}`}
+        focusId={
+          conversation?.readOnly && !conversation.canJoin
+            ? null
+            : `conversation:${conversationId}`
+        }
       >
         <ConversationOpen
           conversationId={conversationId}
