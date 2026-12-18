@@ -37,6 +37,7 @@ export function DataTableHeader({
   headerChecked,
   hasActions,
   style,
+  inSheet = false,
   afterLeading,
   headerPaddingLeft,
   showSelection = true,
@@ -55,6 +56,9 @@ export function DataTableHeader({
   hasActions: boolean;
   /** gridTemplateColumns — общий трек с строками (ведущая + px-колонки). */
   style: { gridTemplateColumns: string };
+  /** Внутри «листа» DataTable: ширину диктует лист (`w-full`), а не собственный
+   *  `w-max min-w-full` (у TaskList/StructureTab строки вне листа — там max). */
+  inSheet?: boolean;
   /** Слот между ведущей колонкой и полями (спейсер колонки графа дерева). */
   afterLeading?: ReactNode;
   /** Доп. левый отступ подписи заголовка по id колонки (например, ширина
@@ -245,7 +249,10 @@ export function DataTableHeader({
     <div
       ref={headerRef}
       role="row"
-      className="sticky top-0 z-10 grid h-10 w-max min-w-full items-center gap-3 border-b border-border bg-card px-4"
+      className={cn(
+        'sticky top-0 z-10 grid h-10 items-center gap-3 border-b border-border bg-card px-4',
+        inSheet ? 'w-full' : 'w-max min-w-full',
+      )}
       style={style}
     >
       {/* Транзишены разъезда соседних колонок — только в живом drag;

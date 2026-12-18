@@ -101,6 +101,28 @@ describe('DataTable ext: группы и итоги (#435)', () => {
     const totalsRow = screen.getByText('Итог').closest('[role="row"]');
     expect(totalsRow?.textContent).toContain('300');
   });
+
+  it('шапка, группы, строки и итоги — внутри одного «листа» w-full (#1634)', () => {
+    const { container } = render(extTable());
+    const sheet = container.querySelector('[data-table-sheet]');
+    expect(sheet).not.toBeNull();
+    expect(sheet!.classList.contains('w-max')).toBe(true);
+    expect(sheet!.classList.contains('min-w-full')).toBe(true);
+
+    const rows = [
+      container.querySelector('[role="columnheader"]')?.closest('[role="row"]'),
+      screen.getByText('Сметный').closest('[role="row"]'),
+      screen.getByText('Первая').closest('[role="row"]'),
+      screen.getByText('Итог').closest('[role="row"]'),
+    ];
+    for (const row of rows) {
+      expect(row).not.toBeNull();
+      expect(sheet!.contains(row!)).toBe(true);
+      expect(row!.classList.contains('w-full')).toBe(true);
+      expect(row!.classList.contains('min-w-full')).toBe(false);
+      expect(row!.classList.contains('w-max')).toBe(false);
+    }
+  });
 });
 
 describe('DataTable ext: серверная сортировка (#435)', () => {

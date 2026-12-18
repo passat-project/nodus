@@ -87,7 +87,7 @@ function DataTableRowInner<T>({
         }
       }}
       className={cn(
-        'grid h-12 w-max min-w-full cursor-pointer items-stretch gap-3 border-b border-border/60 px-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_3rem] last:border-b-0 hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring',
+        'grid h-12 w-full cursor-pointer items-stretch gap-3 border-b border-border/60 px-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_3rem] last:border-b-0 hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring',
         isSelected && 'bg-accent/50',
       )}
       style={{ gridTemplateColumns }}
@@ -179,8 +179,10 @@ export interface DataTableExt<T> {
  *   СЧИТАЮТСЯ по содержимому и рабочей зоне (#937, `use-fitted-columns`):
  *   скрыл колонку — оставшиеся подстроились под свой текст и заняли ширину
  *   зоны; колонки, которым ширину задали ручкой/двойным кликом, не трогаются;
- * — единый grid на хедер и строки, w-max min-w-full: переполнение —
- *   горизонтальный скролл;
+ * — единый «лист» `w-max min-w-full` внутри скролл-контейнера: его ширина =
+ *   max(сумма колонок, окно); шапка, группы, строки и итоги — `w-full` от
+ *   листа (свой `w-max min-w-full` на flex-строках дал бы ширину окна и
+ *   обрыв при горизонтальной прокрутке). Переполнение — горизонтальный скролл;
  * — ресайз ручкой на грани хедера (min под контент, max 640, 1:1 за курсором
  *   без сдвига соседних колонок), dblclick — Excel-автоподбор по контенту и
  *   заголовку (`useTableColumnLayout` → `measureColumnContent`, батч
@@ -400,68 +402,75 @@ export function DataTable<T>({
         className="h-full overflow-auto"
         {...edge.handlers}
       >
-        <DataTableHeader
-          fields={layoutFields}
-          sort={serverSorted ? (ext?.serverSort ?? undefined) : sort}
-          headerChecked={headerChecked}
-          hasActions={actions !== undefined}
-          showSelection={selectable}
-          style={{ gridTemplateColumns }}
-          onToggleAll={toggleAll}
-          onResizeStart={onResizeStart}
-          onResize={onResize}
-          onResizeEnd={onResizeEnd}
-          onAutoFit={onAutoFit}
-          onCycleSort={
-            serverSorted
-              ? (fieldId) => {
-                  if (ext?.onServerSortCycle) ext.onServerSortCycle(fieldId);
-                }
-              : cycleSort
-          }
-          isSortable={
-            serverSorted
-              ? (field: { id: string }) =>
-                  ext?.isServerSortable ? ext.isServerSortable(field) : false
-              : undefined
-          }
-          onReorder={commitOrder}
-        />
-        {groups
-          ? groups.map((group) => {
-              const isCollapsed = collapsedGroups.isCollapsed(group.key);
-              const fieldLabels = Object.fromEntries(defs.map((def) => [def.id, def.label]));
-              return (
-                <section key={group.key === null ? '\u0000' : `${typeof group.key}:${group.key}`}>
-                  <GroupHeaderRow
-                    label={
-                      group.key === null
-                        ? ext!.groups!.labelOf(null) || ui.lists.panel.groupWithoutValue
-                        : ext!.groups!.labelOf(group.key)
-                    }
-                    group={group.bucket}
-                    totalsDefs={ext?.totals?.defs ?? []}
-                    fieldLabels={fieldLabels}
-                    collapsed={isCollapsed}
-                    onToggle={() => collapsedGroups.toggle(group.key)}
-                  />
-                  {isCollapsed ? null : group.rows.map(renderRow)}
-                </section>
-              );
-            })
-          : sortedRows.map(renderRow)}
-        {hasNextPage ? (
-          <div ref={sentinelRef} className="flex justify-center py-3">
-            {isFetchingNextPage ? <Skeleton className="h-8 w-48" /> : <span className="h-1" />}
-          </div>
-        ) : null}
-        {ext?.totals ? (
-          <TotalsRow
-            totals={ext.totals.values}
-            totalsDefs={ext.totals.defs}
-            fieldLabels={Object.fromEntries(defs.map((def) => [def.id, def.label]))}
+        {/* Внутренний «лист»: единственный носитель `w-max min-w-full` — ширина
+            = max(ширина колонок, окно). Дочерние строки (grid и flex) получают
+            `w-full` и не считают ширину сами; свой `min-w-full` на flex-строке
+            = 100% окна (обрыв фона/границы итогов при прокрутке вправо). */}
+        <div data-table-sheet="" className="w-max min-w-full">
+          <DataTableHeader
+            inSheet
+            fields={layoutFields}
+            sort={serverSorted ? (ext?.serverSort ?? undefined) : sort}
+            headerChecked={headerChecked}
+            hasActions={actions !== undefined}
+            showSelection={selectable}
+            style={{ gridTemplateColumns }}
+            onToggleAll={toggleAll}
+            onResizeStart={onResizeStart}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
+            onAutoFit={onAutoFit}
+            onCycleSort={
+              serverSorted
+                ? (fieldId) => {
+                    if (ext?.onServerSortCycle) ext.onServerSortCycle(fieldId);
+                  }
+                : cycleSort
+            }
+            isSortable={
+              serverSorted
+                ? (field: { id: string }) =>
+                    ext?.isServerSortable ? ext.isServerSortable(field) : false
+                : undefined
+            }
+            onReorder={commitOrder}
           />
-        ) : null}
+          {groups
+            ? groups.map((group) => {
+                const isCollapsed = collapsedGroups.isCollapsed(group.key);
+                const fieldLabels = Object.fromEntries(defs.map((def) => [def.id, def.label]));
+                return (
+                  <section key={group.key === null ? '\u0000' : `${typeof group.key}:${group.key}`}>
+                    <GroupHeaderRow
+                      label={
+                        group.key === null
+                          ? ext!.groups!.labelOf(null) || ui.lists.panel.groupWithoutValue
+                          : ext!.groups!.labelOf(group.key)
+                      }
+                      group={group.bucket}
+                      totalsDefs={ext?.totals?.defs ?? []}
+                      fieldLabels={fieldLabels}
+                      collapsed={isCollapsed}
+                      onToggle={() => collapsedGroups.toggle(group.key)}
+                    />
+                    {isCollapsed ? null : group.rows.map(renderRow)}
+                  </section>
+                );
+              })
+            : sortedRows.map(renderRow)}
+          {hasNextPage ? (
+            <div ref={sentinelRef} className="flex justify-center py-3">
+              {isFetchingNextPage ? <Skeleton className="h-8 w-48" /> : <span className="h-1" />}
+            </div>
+          ) : null}
+          {ext?.totals ? (
+            <TotalsRow
+              totals={ext.totals.values}
+              totalsDefs={ext.totals.defs}
+              fieldLabels={Object.fromEntries(defs.map((def) => [def.id, def.label]))}
+            />
+          ) : null}
+        </div>
       </div>
       <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
     </div>
