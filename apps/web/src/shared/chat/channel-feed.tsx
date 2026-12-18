@@ -18,6 +18,7 @@ import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
 import { useFeedEnterMotion } from './use-feed-enter-motion.js';
 import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
+import { useThreadStripHold } from './use-thread-strip-hold.js';
 import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
 import type { FeedPosition } from './feed-position-store.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
@@ -192,7 +193,16 @@ export function ChannelFeed({
     enabled: !anchoring,
     onAfterAppend: () => windowApiRef.current?.afterScroll(),
   });
-  const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: !anchoring });
+  // Смена открытого треда меняет ширину ленты (#1636): пока анимируется
+  // панель, окно держит полосу обсуждения поста в точке клика.
+  const holdStrip = useThreadStripHold(openThreadId);
+  const feedWindow = useFeedWindow({
+    scope,
+    blocks,
+    viewportRef,
+    pinBottom: !anchoring,
+    holdStrip,
+  });
   const windowApi = feedWindow.api;
   windowApiRef.current = windowApi;
   useJumpResponder({

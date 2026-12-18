@@ -257,6 +257,40 @@ export function anchorShift(
   return (offsets[index] ?? 0) + inner - anchor.blockOffset - anchor.inner;
 }
 
+/** Нижний якорь полосы обсуждения поста (#1636): пока открывается/закрывается
+ *  тред и меняется ширина ленты, полоса остаётся в точке клика. */
+export interface StripHold {
+  messageId: string;
+  /** Нижняя кромка полосы от верхнего края вьюпорта на момент захвата, px. */
+  bottom: number;
+}
+
+/** Полоса-тумблер треда (`[data-thread-strip]`) в строке сообщения; null —
+ *  строка не смонтирована. */
+export function threadStripIn(root: ParentNode, messageId: string): HTMLElement | null {
+  return rowIn(root, messageId)?.querySelector<HTMLElement>('[data-thread-strip]') ?? null;
+}
+
+/** Захватить полосу для удержания: null — полосы нет в DOM или она вне
+ *  вьюпорта (тред открыт/закрыт не с полосы — держать нечего, обычный якорь). */
+export function captureStripHold(viewport: HTMLElement, messageId: string): StripHold | null {
+  const strip = threadStripIn(viewport, messageId);
+  if (!strip) return null;
+  const viewportRect = viewport.getBoundingClientRect();
+  const rect = strip.getBoundingClientRect();
+  if (rect.bottom <= viewportRect.top || rect.top >= viewportRect.bottom) return null;
+  return { messageId, bottom: rect.bottom - viewportRect.top };
+}
+
+/** Сдвиг прокрутки, удерживающий нижнюю кромку полосы на месте захвата;
+ *  null — полосы больше нет в DOM (падать на обычный якорь). */
+export function stripHoldShift(hold: StripHold, viewport: HTMLElement): number | null {
+  const strip = threadStripIn(viewport, hold.messageId);
+  if (!strip) return null;
+  const bottom = strip.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top;
+  return bottom - hold.bottom;
+}
+
 /**
  * Проверить, подошёл ли экран к краю текущего окна ближе половины `overscan`:
  * если да — вернуть новый диапазон окна вокруг экрана, иначе `null`.
