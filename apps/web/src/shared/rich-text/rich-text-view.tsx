@@ -1,4 +1,4 @@
-import { Children, memo, useCallback, useMemo, type ReactNode } from 'react';
+import { Children, lazy, memo, Suspense, useCallback, useMemo, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -7,8 +7,12 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../lib/card-bridge.js';
 import { remarkNodusRichText } from './remark-nodus-rich-text.js';
-import { RichTextTable } from './rich-text-table.js';
 import './rich-text.css';
+
+/** Ленивая обёртка таблиц: не раздувает стартовый чанк для сообщений без таблиц. */
+const LazyRichTextTable = lazy(() =>
+  import('./rich-text-table.js').then((m) => ({ default: m.RichTextTable })),
+);
 
 /**
  * Строгая схема санитайзера rehype-sanitize (ADR-0063, #720):
@@ -224,7 +228,17 @@ export const RichTextView = memo(function RichTextView({
         </pre>
       ),
       table: ({ children }: { children?: ReactNode }) => (
-        <RichTextTable isChat={isChat}>{children}</RichTextTable>
+        <Suspense
+          fallback={
+            <div className={cn('rt-table-frame my-1.5 overflow-x-auto', !isChat && 'my-2.5')}>
+              <table className="rt-table w-max min-w-full border-collapse text-[13px]">
+                {children}
+              </table>
+            </div>
+          }
+        >
+          <LazyRichTextTable isChat={isChat}>{children}</LazyRichTextTable>
+        </Suspense>
       ),
       th: ({ children }: { children?: ReactNode }) => <th className="rt-table-th">{children}</th>,
       td: ({ children }: { children?: ReactNode }) => <td className="rt-table-td">{children}</td>,
