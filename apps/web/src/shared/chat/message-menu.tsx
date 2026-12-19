@@ -22,7 +22,11 @@ import { MessageReplyProvider, type MessageReplyAction } from './message-reply.j
 import { usePinToggle } from './pin-mutations.js';
 import { usePollWithdraw } from './poll-mutations.js';
 import { quoteIntoThreadScope } from './quote-thread.js';
-import { selectionFragmentIn } from './selection-fragment.js';
+import {
+  captureMessageSelection,
+  EMPTY_CAPTURED_SELECTION,
+  type CapturedMessageSelection,
+} from './selection-fragment.js';
 import { useSelectionStore } from './selection-store.js';
 import { useCanModerateMessages } from './use-can-moderate.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
@@ -104,7 +108,9 @@ export function MessageMenu({
   const canModerate = useCanModerateMessages(conversationId);
   const selectionActive = useSelectionStore((s) => s.scope === scope && s.ids.length > 0);
   const selectedIds = useSelectionStore((s) => (s.scope === scope ? s.ids : EMPTY_IDS));
-  const [fragment, setFragment] = useState<string | null>(null);
+  /** Захваченное при открытии меню выделение: отдельно для цитаты и копирования. */
+  const [capturedSelection, setCapturedSelection] =
+    useState<CapturedMessageSelection>(EMPTY_CAPTURED_SELECTION);
   /** #273: меню управляемое — closeFirst-пункт закрывает его ЯВНО, а не
    *  через неявный handleSelect Radix. */
   const [menuOpen, setMenuOpen] = useState(false);
@@ -123,15 +129,11 @@ export function MessageMenu({
       onReply: () => setReply(null),
     });
 
+  /** Захватывает текущее выделение внутри сообщения для цитаты (#1021) и копирования (#1697). */
   function captureSelection() {
     setMenuNow(Date.now());
-    const selection = window.getSelection();
     const trigger = triggerRef.current;
-    if (!selection || selection.isCollapsed || !trigger) return setFragment(null);
-    const { anchorNode: anchor, focusNode: focus } = selection;
-    const inside = Boolean(anchor && focus && trigger.contains(anchor) && trigger.contains(focus));
-    // Фрагмент — ТОЛЬКО текст сообщения (#1021): заезд выделения на имя, мету или чип файла игнорируется.
-    setFragment(inside ? selectionFragmentIn(trigger) : null);
+    setCapturedSelection(trigger ? captureMessageSelection(trigger) : EMPTY_CAPTURED_SELECTION);
   }
 
   function setReply(quoteText?: string | null) {
@@ -195,7 +197,7 @@ export function MessageMenu({
     : buildMessageItems({
         message,
         mine,
-        fragment,
+        fragment: capturedSelection.quote,
         replyMode,
         isFavorite,
         canModerate,
@@ -209,23 +211,26 @@ export function MessageMenu({
               ? onOpenThread?.(message.threadRootId ?? message.id)
               : setReply(null),
           quoteFragment: () => {
+            const quoteText = capturedSelection.quote;
             // #1139: в канале цитата уходит в тред поста, а не в ленту (#1027).
             if (replyMode === 'thread') {
               const { threadRootId, scope: threadScope } = quoteIntoThreadScope(
                 message,
-                fragment ?? '',
+                quoteText ?? '',
               );
               onOpenThread?.(threadRootId);
               focusComposerWhenFree(threadScope);
-              if (fragment) window.getSelection()?.removeAllRanges();
+              if (quoteText) window.getSelection()?.removeAllRanges();
               return;
             }
-            setReply(fragment);
+            setReply(quoteText);
           },
           copy: () => {
+            // Если выделена часть сообщения — копируем её (#1697), иначе весь текст.
+            const textToCopy = capturedSelection.copy ?? stripMentionTokens(message.text);
             navigator.clipboard
               // Упоминания — отображаемым текстом без разметки (#176).
-              .writeText(stripMentionTokens(message.text))
+              .writeText(textToCopy)
               .then(() => toast.success(ui.chat.copied))
               .catch(() => toast.error(ui.common.copyError));
             // «Вечный курсор» (баг #91): меню гасило фокус композера — возвращаем
@@ -337,6 +342,7 @@ export function MessageMenu({
             // (его слушатель — фаза бабблинга этого же span), нативное меню
             // браузера не глушим.
             if (!(event.target as HTMLElement | null)?.closest?.(MESSAGE_SURFACE_SELECTOR)) {
+              setCapturedSelection(EMPTY_CAPTURED_SELECTION);
               event.stopPropagation();
               return;
             }

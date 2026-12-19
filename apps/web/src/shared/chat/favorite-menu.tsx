@@ -16,6 +16,7 @@ import { useForwardDialog } from './dialog-stores.js';
 import { useRemoveFavorite } from './favorites-api.js';
 import { useJumpStore } from './jump-store.js';
 import { closeMenuThenRun } from './menu-close.js';
+import { captureMessageSelection } from './selection-fragment.js';
 import { useSelectionStore } from './selection-store.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
 
@@ -52,6 +53,8 @@ export function FavoriteMenu({
   /** #273: меню управляемое — closeFirst-пункт закрывает его ЯВНО, а не
    *  через неявный handleSelect Radix. */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Выделенный фрагмент карточки, захваченный при открытии контекстного меню (#1697). */
+  const [copiedFragment, setCopiedFragment] = useState<string | null>(null);
   const triggerRef = useRef<HTMLSpanElement>(null);
   const inSourceWindow = scope !== undefined;
   const hasSelection = useSelectionStore(
@@ -86,9 +89,13 @@ export function FavoriteMenu({
               '[data-slot="bubble-content"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]',
             );
             if (!onSurface) {
+              setCopiedFragment(null);
               event.stopPropagation();
               return;
             }
+            setCopiedFragment(
+              triggerRef.current ? captureMessageSelection(triggerRef.current).copy : null,
+            );
           }}
           data-chat-message={card.messageId}
           data-favorite-card={card.messageId}
@@ -143,9 +150,11 @@ export function FavoriteMenu({
             ) : null}
             <ContextMenuItem
               onClick={() => {
+                // Если выделена часть карточки — копируем её (#1697), иначе весь текст.
+                const textToCopy = copiedFragment ?? stripMentionTokens(card.text);
                 navigator.clipboard
                   // Упоминания — отображаемым текстом без разметки (#176).
-                  .writeText(stripMentionTokens(card.text))
+                  .writeText(textToCopy)
                   .then(() => toast.success(ui.chat.copied))
                   .catch(() => toast.error(ui.common.copyError));
               }}

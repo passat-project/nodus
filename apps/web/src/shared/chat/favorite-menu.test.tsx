@@ -133,3 +133,44 @@ describe('FavoriteMenu: окно-источник «Избранного» (#237
     expect(useSelectionStore.getState().scope).toBeNull();
   });
 });
+
+describe('FavoriteMenu: копирование выделенной части карточки (#1697)', () => {
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it('копирует только выделенный фрагмент карточки, а без выделения — весь текст', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <FavoriteMenu card={card({ text: 'первая часть вторая часть' })}>
+          <span data-slot="bubble-content">
+            <span data-slot="message-text">первая часть вторая часть</span>
+          </span>
+        </FavoriteMenu>
+      </QueryClientProvider>,
+    );
+
+    const textEl = container.querySelector('[data-slot="message-text"]')!;
+    const range = document.createRange();
+    range.setStart(textEl.firstChild!, 13);
+    range.setEnd(textEl.firstChild!, 25);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    fireEvent.contextMenu(textEl, { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('вторая часть'));
+
+    selection.removeAllRanges();
+    fireEvent.contextMenu(textEl, { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('первая часть вторая часть'));
+  });
+});

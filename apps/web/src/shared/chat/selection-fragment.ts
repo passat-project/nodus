@@ -11,7 +11,23 @@
  * что выделение целиком внутри СВОЕГО контейнера.
  */
 
+/** Селектор хоста основного текста сообщения внутри контейнера. */
 const TEXT_HOST_SELECTOR = '[data-slot="message-text"]';
+
+/** Результат захвата выделения внутри контейнера сообщения. */
+export interface CapturedMessageSelection {
+  /** Фрагмент строго из текста сообщения для «Цитировать фрагмент» (#1021). */
+  quote: string | null;
+  /** Текст для «Копировать»: чистый срез текста сообщения, а при выделении
+   *  вне основного текста (цитата, имя файла, мета) — сам выделенный текст (#1697). */
+  copy: string | null;
+}
+
+/** Пустой результат захвата выделения (используется для сброса состояния). */
+export const EMPTY_CAPTURED_SELECTION: CapturedMessageSelection = {
+  quote: null,
+  copy: null,
+};
 
 /** Пересечение выделения с границами элемента (null — пересечения нет).
  *  Позиция концов — через `compareDocumentPosition`/`contains`: у jsdom
@@ -43,6 +59,21 @@ function clipRangeToHost(range: Range, host: Element): Range | null {
   return clipped.collapsed ? null : clipped;
 }
 
+/** Извлекает текст пересечения выделения с хостом основного текста сообщения.
+ *  Когда оба конца внутри хоста, берём `selection.toString()` — в браузерах он
+ *  лучше сохраняет переносы строк между абзацами, списками и `<br>`. */
+function readHostFragment(selection: Selection, host: Element): string | null {
+  const range = selection.getRangeAt(0);
+  if (host.contains(range.startContainer) && host.contains(range.endContainer)) {
+    const text = selection.toString().trim();
+    return text.length > 0 ? text : null;
+  }
+  const clipped = clipRangeToHost(range, host);
+  if (!clipped) return null;
+  const fragment = clipped.toString().trim();
+  return fragment.length > 0 ? fragment : null;
+}
+
 /** Текст выделения, ограниченный текстом сообщения; null — текста в
  *  выделении нет (или выделение пустое). */
 export function selectionFragmentIn(container: Element): string | null {
@@ -50,8 +81,28 @@ export function selectionFragmentIn(container: Element): string | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const host = container.querySelector(TEXT_HOST_SELECTOR);
   if (!host) return null;
-  const clipped = clipRangeToHost(selection.getRangeAt(0), host);
-  if (!clipped) return null;
-  const fragment = clipped.toString().trim();
-  return fragment.length > 0 ? fragment : null;
+  return readHostFragment(selection, host);
+}
+
+/** Захват выделения внутри контейнера сообщения для цитирования и копирования.
+ *  Оба конца выделения обязаны находиться внутри `container`; выделение в другом
+ *  сообщении игнорируется. */
+export function captureMessageSelection(container: Element): CapturedMessageSelection {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+    return EMPTY_CAPTURED_SELECTION;
+  }
+  const { anchorNode: anchor, focusNode: focus } = selection;
+  if (!anchor || !focus || !container.contains(anchor) || !container.contains(focus)) {
+    return EMPTY_CAPTURED_SELECTION;
+  }
+  const host = container.querySelector(TEXT_HOST_SELECTOR);
+  const hostFragment = host ? readHostFragment(selection, host) : null;
+  if (hostFragment) {
+    return { quote: hostFragment, copy: hostFragment };
+  }
+  // Выделение целиком во вложенном блоке вне основного текста (цитата, имя файла,
+  // мета): цитату не порождаем (#1021), но «Копировать» кладёт выделенный текст (#1697).
+  const raw = selection.toString().trim();
+  return { quote: null, copy: raw.length > 0 ? raw : null };
 }
