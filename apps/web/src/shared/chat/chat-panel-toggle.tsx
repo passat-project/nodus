@@ -1,6 +1,15 @@
+import { useCallback, useState } from 'react';
 import { Info } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+
+/** Состояние раскрытия правой панели беседы (вынесено из `chat-side-panel.tsx` ради I5 ≤ 300 строк). */
+export function useChatSidePanel() {
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((v) => !v), []);
+  const close = useCallback(() => setOpen(false), []);
+  return { open, toggle, close };
+}
 
 /**
  * Кнопка тоггла панели беседы и вложений — кружок `Info` (#1199: визуально

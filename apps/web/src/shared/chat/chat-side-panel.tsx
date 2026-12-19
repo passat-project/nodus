@@ -1,5 +1,5 @@
 import { ArrowLeft, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -34,19 +34,6 @@ export const CHAT_PANEL_W = uiPx(300);
  *  малая») и соответствующий минимум всей колонки чата. */
 export const MIN_FEED_WITH_PANEL = uiPx(360);
 export const MIN_COLUMN_WITH_PANEL = MIN_FEED_WITH_PANEL + CHAT_PANEL_W;
-
-/**
- * Состояние панели беседы: обёртка монтируется СРАЗУ и ПОСТОЯННО (w-0), а
- * контент — лениво на первом открытии и далее остаётся (приём обёртки
- * панели «О задаче»: первый тоггл не платит маунтом панели и данных в
- * кадрах анимации — рывка нет, баг-вердикт владельца 15.09.2026).
- */
-export function useChatSidePanel() {
-  const [open, setOpen] = useState(false);
-  const toggle = useCallback(() => setOpen((v) => !v), []);
-  const close = useCallback(() => setOpen(false), []);
-  return { open, toggle, close };
-}
 
 /**
  * ЗАКОН (вердикт владельца 2026-09-11): где чат — там правая панель с
@@ -406,4 +393,4 @@ export function ChatSidePanel({
   );
 }
 
-export { ChatPanelToggle } from './chat-panel-toggle.js';
+export { ChatPanelToggle, useChatSidePanel } from './chat-panel-toggle.js';
