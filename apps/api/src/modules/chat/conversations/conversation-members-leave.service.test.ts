@@ -86,7 +86,7 @@ describe('ConversationMembersService.leave (#1687)', () => {
     await s.service.leave(OWNER, CONV);
 
     expect(s.memberships.listNextOwnerCandidates).toHaveBeenCalledWith(CONV, OWNER, TX);
-    expect(s.userProfiles.filterActiveUserIds).toHaveBeenCalledWith([ADMIN]);
+    expect(s.userProfiles.filterActiveUserIds).toHaveBeenCalledWith([ADMIN], TX);
     expect(s.memberships.updateMemberRole).toHaveBeenCalledWith(CONV, ADMIN, 'owner', TX);
     expect(s.eventBus.emit).toHaveBeenCalledWith(
       TX,

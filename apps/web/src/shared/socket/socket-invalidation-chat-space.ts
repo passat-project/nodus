@@ -90,7 +90,14 @@ export function pushConversationLifecycle(
 ): void {
   batcher.push(chatKeys.conversations(), 'list');
   if (conversationId) {
-    if (includeMembersKey) batcher.push(chatKeys.members(conversationId), 'feed');
+    if (includeMembersKey) {
+      batcher.push(chatKeys.members(conversationId), 'feed');
+      // При повторном добавлении в группу/канал снимаем терминальный `null` lookup (#1687).
+      const lookupKey = chatKeys.conversationLookup(conversationId);
+      if (queryClient.getQueryData(lookupKey) === null) {
+        queryClient.removeQueries({ queryKey: lookupKey, exact: true });
+      }
+    }
     batcher.push(chatKeys.conversation(conversationId), 'feed');
     for (const key of conversationRowKeys(queryClient, conversationId)) {
       batcher.push(key, 'feed');

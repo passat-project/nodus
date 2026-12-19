@@ -88,6 +88,14 @@ export class ConversationDeleteService {
     });
 
     await this.writeDetailedAudit(actorId, snapshot);
+    if (snapshot.avatarFileId && this.storage?.trashAvatar) {
+      try {
+        await this.storage.trashAvatar(snapshot.avatarFileId, actorId);
+      } catch (error) {
+        const errName = error instanceof Error ? error.name : 'unknown';
+        this.logger.warn(`Avatar trash skipped for conversation ${snapshot.id} (${errName})`);
+      }
+    }
     await this.trashOrphanFiles(snapshot.id, snapshot.fileIds, actorId);
   }
 
@@ -172,12 +180,12 @@ export class ConversationDeleteService {
         await this.storage.trash(safeToTrash, {
           deletedBy,
           reason: 'chat_conversation_deleted',
-          beforeMutate: async (_tx, lockedIds) => {
-            const freshOrphans = await this.attachmentsRepo!.findUnusedFileIds(lockedIds);
+          beforeMutate: async (tx, lockedIds) => {
+            const freshOrphans = await this.attachmentsRepo!.findUnusedFileIds(lockedIds, tx);
             if (freshOrphans.length !== lockedIds.length) {
               throw new Error('chat_file_reattached');
             }
-            const freshUsages = await this.usageRegistry!.inspectFileIds(lockedIds);
+            const freshUsages = await this.usageRegistry!.inspectFileIds(lockedIds, tx);
             if (freshUsages.size > 0) {
               throw new Error('cross_module_file_reattached');
             }

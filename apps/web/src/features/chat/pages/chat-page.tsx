@@ -177,7 +177,7 @@ export function ChatPage() {
   const goToListReplace = () =>
     void navigate({
       to: '/chat',
-      search: (p) => ({ ...p, thread: undefined, project: undefined }),
+      search: (p) => ({ ...p, thread: undefined, project: undefined, message: undefined }),
       replace: true,
     });
 

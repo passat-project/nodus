@@ -160,18 +160,22 @@ export class ConversationMembersService {
     memberUserId: string,
     body: { role: 'admin' | 'member' },
   ): Promise<ConversationMember> {
-    await requireConversationAction(this.repo, conversationId, userId, 'manageSettings', [
-      'group',
-      'project_channel',
-    ]);
-    const target = await this.repo.findMembership(conversationId, memberUserId);
-    if (!target) throw DomainException.notFound('Member not found');
-    if (target.role === 'owner') {
-      throw DomainException.forbidden('Owner role cannot be changed');
-    }
-    if (target.role !== body.role) {
-      await this.txRunner.run(async (tx) => {
-        await this.writes.lockConversation(conversationId, tx);
+    const target = await this.txRunner.run(async (tx) => {
+      await this.writes.lockConversation(conversationId, tx);
+      await requireConversationAction(
+        this.repo,
+        conversationId,
+        userId,
+        'manageSettings',
+        ['group', 'project_channel'],
+        tx,
+      );
+      const current = await this.repo.findMembership(conversationId, memberUserId, tx);
+      if (!current) throw DomainException.notFound('Member not found');
+      if (current.role === 'owner') {
+        throw DomainException.forbidden('Owner role cannot be changed');
+      }
+      if (current.role !== body.role) {
         const updated = await this.memberships.updateMemberRole(
           conversationId,
           memberUserId,
@@ -185,8 +189,9 @@ export class ConversationMembersService {
           { conversationId, userId: memberUserId, role: body.role, actorId: userId },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
-      });
-    }
+      }
+      return current;
+    });
     const updated = await this.toMembers([
       { userId: memberUserId, role: body.role, joinedAt: target.joinedAt },
     ]);
@@ -203,25 +208,29 @@ export class ConversationMembersService {
    * уходит черновик исключённого (user-FK нет — чистим явно).
    */
   async remove(userId: string, conversationId: string, memberUserId: string): Promise<void> {
-    await requireConversationAction(this.repo, conversationId, userId, 'removeMembers', [
-      'group',
-      'project_channel',
-    ]);
-    const target = await this.repo.findMembership(conversationId, memberUserId);
-    if (!target) throw DomainException.notFound('Member not found');
-    if (target.role === 'owner') {
-      throw DomainException.forbidden('Owner cannot be removed');
-    }
-    const actor = await this.repo.findMembership(conversationId, userId);
-    if (
-      actor &&
-      (CONVERSATION_ROLE_RANK[actor.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0) <=
-        (CONVERSATION_ROLE_RANK[target.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0)
-    ) {
-      throw DomainException.forbidden('Actor rank must exceed target rank');
-    }
     await this.txRunner.run(async (tx) => {
       await this.writes.lockConversation(conversationId, tx);
+      await requireConversationAction(
+        this.repo,
+        conversationId,
+        userId,
+        'removeMembers',
+        ['group', 'project_channel'],
+        tx,
+      );
+      const target = await this.repo.findMembership(conversationId, memberUserId, tx);
+      if (!target) throw DomainException.notFound('Member not found');
+      if (target.role === 'owner') {
+        throw DomainException.forbidden('Owner cannot be removed');
+      }
+      const actor = await this.repo.findMembership(conversationId, userId, tx);
+      if (
+        actor &&
+        (CONVERSATION_ROLE_RANK[actor.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0) <=
+          (CONVERSATION_ROLE_RANK[target.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0)
+      ) {
+        throw DomainException.forbidden('Actor rank must exceed target rank');
+      }
       if (!(await this.memberships.removeMember(conversationId, memberUserId, tx))) {
         throw DomainException.notFound('Member not found');
       }
@@ -277,10 +286,7 @@ export class ConversationMembersService {
           tx,
         );
         if (candidates.length > 0) {
-          const activeSet =
-            typeof this.userProfiles.filterActiveUserIds === 'function'
-              ? new Set(await this.userProfiles.filterActiveUserIds(candidates))
-              : new Set(candidates);
+          const activeSet = new Set(await this.userProfiles.filterActiveUserIds(candidates, tx));
           const nextOwnerId = candidates.find((id) => activeSet.has(id));
           if (nextOwnerId) {
             const promoted = await this.memberships.updateMemberRole(

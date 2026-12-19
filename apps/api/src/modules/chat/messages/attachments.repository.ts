@@ -222,10 +222,10 @@ export class AttachmentsRepository {
    * живое сообщение и ни один черновой слот трея (`message_id IS NULL`). Используется
    * после удаления/правки сообщения для очистки осиротевших `file_text_*` (#1264, ADR-0050).
    */
-  async findUnusedFileIds(fileIds: readonly string[]): Promise<string[]> {
+  async findUnusedFileIds(fileIds: readonly string[], tx?: TransactionClient): Promise<string[]> {
     const unique = [...new Set(fileIds)];
     if (unique.length === 0) return [];
-    const active = await this.prisma.$queryRaw<{ file_id: string }[]>(Prisma.sql`
+    const active = await (tx ?? this.prisma).$queryRaw<{ file_id: string }[]>(Prisma.sql`
       SELECT DISTINCT ma.file_id
       FROM message_attachments ma
       LEFT JOIN messages m ON m.id = ma.message_id

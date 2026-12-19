@@ -397,11 +397,12 @@ export async function routeEnvelope(
   io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
     // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms);
-    // если payload несёт memberIds (например, BACKLINKS_CHANGED после удаления, #1688) — берём их.
-    const targetIds =
-      Array.isArray(payload.memberIds) && payload.memberIds.length > 0
-        ? memberIdsOf(payload.memberIds)
-        : await store.memberIds(conversationId);
+    // BACKLINKS_CHANGED после удаления несёт `memberIds` (#1688), т.к. таблица уже пуста.
+    const hasExplicitMembers =
+      envelope.type === CHAT_EVENTS.BACKLINKS_CHANGED && Array.isArray(payload.memberIds);
+    const targetIds = hasExplicitMembers
+      ? memberIdsOf(payload.memberIds)
+      : await store.memberIds(conversationId);
     const rooms = [...new Set(targetIds)].map(userRoom);
     if (rooms.length > 0) {
       const target = io.to(rooms.length === 1 ? rooms[0]! : rooms);

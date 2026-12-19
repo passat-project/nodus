@@ -15,6 +15,7 @@ export interface ConversationDeletionSnapshot {
   systemKey: string | null;
   userMin: string | null;
   userMax: string | null;
+  avatarFileId: string | null;
   memberIds: string[];
   fileIds: string[];
   backlinkTargets: Array<{ entityKind: EntityMentionKind; entityId: string }>;
@@ -257,12 +258,11 @@ export class ConversationsWriteRepository {
       FROM message_entity_mentions mem
       INNER JOIN messages m ON m.id = mem.message_id
       WHERE m.conversation_id = ${conversationId}::uuid
+      ORDER BY mem.entity_kind, mem.entity_id
       LIMIT 500
     `);
 
-    const fileIdSet = new Set<string>();
-    if (conv.avatarFileId) fileIdSet.add(conv.avatarFileId);
-    for (const row of attachmentRows) fileIdSet.add(row.fileId);
+    const fileIds = [...new Set(attachmentRows.map((row) => row.fileId))];
 
     return {
       id: conv.id,
@@ -272,8 +272,9 @@ export class ConversationsWriteRepository {
       systemKey: conv.systemKey,
       userMin: conv.userMin,
       userMax: conv.userMax,
+      avatarFileId: conv.avatarFileId,
       memberIds: memberRows.map((row) => row.userId),
-      fileIds: [...fileIdSet],
+      fileIds,
       backlinkTargets: backlinkRows,
     };
   }

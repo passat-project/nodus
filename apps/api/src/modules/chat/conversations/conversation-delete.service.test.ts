@@ -23,6 +23,7 @@ function makeSnapshot(
     systemKey: null,
     userMin: ADMIN,
     userMax: PEER,
+    avatarFileId: null,
     memberIds: [ADMIN, PEER],
     fileIds: [FILE_ORPHAN, FILE_SHARED],
     backlinkTargets: [{ entityKind: 'task', entityId: ENTITY }],
@@ -47,7 +48,10 @@ function makeService() {
   const attachmentsRepo = {
     findUnusedFileIds: vi.fn(async (ids: readonly string[]) => [...ids]),
   };
-  const storage = { trash: vi.fn(async () => undefined) };
+  const storage = {
+    trash: vi.fn(async () => undefined),
+    trashAvatar: vi.fn(async () => undefined),
+  };
   const usageRegistry = {
     inspectFileIds: vi.fn(async () => new Map([[FILE_SHARED, [{ module: 'tasks' }]]])),
   };
@@ -106,11 +110,18 @@ describe('ConversationDeleteService (#1688)', () => {
 
   it('разрешает удаление group и ручного project_channel (projectId = null)', async () => {
     const s = makeService();
+    const avatarId = '00000000-0000-4000-8000-0000000000a1';
     s.writer.collectDeletionSnapshot.mockResolvedValueOnce(
-      makeSnapshot({ type: 'group', title: 'Бот уведомлений', backlinkTargets: [] }),
+      makeSnapshot({
+        type: 'group',
+        title: 'Бот уведомлений',
+        avatarFileId: avatarId,
+        backlinkTargets: [],
+      }),
     );
     await s.service.deleteByAdmin(ADMIN, CONV);
     expect(s.writer.deleteConversationCascade).toHaveBeenCalledTimes(1);
+    expect(s.storage.trashAvatar).toHaveBeenCalledWith(avatarId, ADMIN);
 
     s.writer.collectDeletionSnapshot.mockResolvedValueOnce(
       makeSnapshot({ type: 'project_channel', projectId: null, backlinkTargets: [] }),

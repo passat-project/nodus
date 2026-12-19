@@ -1,6 +1,7 @@
 import { ErrorCode, type ConversationMemberRole } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { can, parsePermissions, type ConversationAction } from '../permissions.js';
 import type { ConversationsRepository } from './conversations.repository.js';
 
@@ -18,10 +19,11 @@ export async function requireConversationAction(
   userId: string,
   action: ConversationAction,
   restrictTypes?: Array<'group' | 'project_channel'>,
+  tx?: TransactionClient,
 ): Promise<void> {
-  const membership = await repo.findMembership(conversationId, userId);
+  const membership = await repo.findMembership(conversationId, userId, tx);
   if (!membership) throw DomainException.notFound('Conversation not found');
-  const conv = await repo.findTypeAndPermissions(conversationId);
+  const conv = await repo.findTypeAndPermissions(conversationId, tx);
   if (!conv) throw DomainException.notFound('Conversation not found');
   if (restrictTypes && !restrictTypes.includes(conv.type as 'group' | 'project_channel')) {
     throw new DomainException(

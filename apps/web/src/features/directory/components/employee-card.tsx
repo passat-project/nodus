@@ -117,7 +117,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // молча создавать диалог. Запрос уходит только после первого открытия
   // вкладки «Чат» (до этого данные не нужны ни ленте, ни панели беседы).
   const directQuery = useDirectConversation(userId, {
-    enabled: card?.status !== 'invited' && visited.includes('chat'),
+    enabled: !dormant && card?.status !== 'invited' && visited.includes('chat'),
   });
   const panel = useChatSidePanel();
   // Панель беседы видна ТОЛЬКО на вкладке чата: уход на журнал её прячет,

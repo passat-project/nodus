@@ -171,7 +171,13 @@ export function forgetRemovedConversation(
   ];
   for (const key of singleRowKeys) {
     void queryClient.cancelQueries({ queryKey: key });
-    queryClient.removeQueries({ queryKey: key });
+    // Для `direct` ставим терминальный `null` (#1688), чтобы повторный рендер
+    // `EmployeeCard` не вызывал `POST /direct/:userId` и не пересоздавал чат.
+    if (key[2] === 'direct') {
+      queryClient.setQueryData(key, null);
+    } else {
+      queryClient.removeQueries({ queryKey: key });
+    }
   }
   for (const key of resetOnlyKeys) void queryClient.resetQueries({ queryKey: key });
   const lookupKey = chatKeys.conversationLookup(conversationId);
