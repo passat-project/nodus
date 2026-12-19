@@ -94,8 +94,9 @@ export function baseFilter(
 /** Точная нога: полное совпадение title/номера/рег. номера/шифра или префикс.
  *  `lower(doc.title) LIKE lower(...)` совпадает с expression-индексом
  *  `search_documents_title_prefix_idx (lower(title) text_pattern_ops)` (#1264);
- *  `regNumber`/`code` — равенство по выражению (btree P0); `lower()` здесь
- *  нельзя — выражение индекса перестанет совпадать (perf-замер P4).
+ *  точные равенства `regNumber`/`code` — btree-индексы P0, а регистронезависимый
+ *  префиксный `LIKE` закрыт частичными `text_pattern_ops`-индексами с явным
+ *  `IS NOT NULL` (#1695), чтобы на 1M+ строк `BitmapOr` не деградировал в Seq Scan.
  *  `ESCAPE '\\'` в шаблонной строке TS даёт SQL `ESCAPE '\'`. */
 export function exactCondition(
   p: Pick<SearchSqlParams, 'q' | 'likePrefix' | 'digits'>,
@@ -105,9 +106,9 @@ export function exactCondition(
     OR lower(doc.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
     ${p.digits ? Prisma.sql`OR (doc.source_type = 'task' AND doc.payload->>'number' = ${p.digits})` : Prisma.empty}
     OR doc.payload->>'regNumber' = ${p.q}
-    OR lower(doc.payload->>'regNumber') LIKE lower(${p.likePrefix}) ESCAPE '\\'
+    OR (doc.payload->>'regNumber' IS NOT NULL AND lower(doc.payload->>'regNumber') LIKE lower(${p.likePrefix}) ESCAPE '\\')
     OR doc.payload->>'code' = ${p.q}
-    OR lower(doc.payload->>'code') LIKE lower(${p.likePrefix}) ESCAPE '\\'
+    OR (doc.payload->>'code' IS NOT NULL AND lower(doc.payload->>'code') LIKE lower(${p.likePrefix}) ESCAPE '\\')
   )`;
 }
 

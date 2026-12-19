@@ -43,6 +43,23 @@ describe('точная нога поиска (#952)', () => {
     });
     expect(sql.values).toContain('лист\\_1%');
   });
+
+  // Регресс #1695: без явного IS NOT NULL планировщик не всегда доказывает
+  // совместимость с частичными индексами `search_documents_*_lower_prefix_idx`
+  // и уходит в Parallel Seq Scan по миллиону строк `search_documents`.
+  it('ограничивает префиксный LIKE по regNumber и code условием IS NOT NULL (#1695)', () => {
+    const sql = exactCondition({
+      q: 'ПР-12',
+      likePrefix: `${escapeLikePattern('ПР-12')}%`,
+      digits: '12',
+    }).sql;
+    expect(sql).toContain(
+      `doc.payload->>'regNumber' IS NOT NULL AND lower(doc.payload->>'regNumber') LIKE lower(`,
+    );
+    expect(sql).toContain(
+      `doc.payload->>'code' IS NOT NULL AND lower(doc.payload->>'code') LIKE lower(`,
+    );
+  });
 });
 
 describe('фильтр беседы (#956)', () => {
