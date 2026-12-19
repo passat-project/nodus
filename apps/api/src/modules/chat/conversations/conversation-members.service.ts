@@ -279,7 +279,7 @@ export class ConversationMembersService {
         if (candidates.length > 0) {
           const activeSet =
             typeof this.userProfiles.filterActiveUserIds === 'function'
-              ? await this.userProfiles.filterActiveUserIds(candidates)
+              ? new Set(await this.userProfiles.filterActiveUserIds(candidates))
               : new Set(candidates);
           const nextOwnerId = candidates.find((id) => activeSet.has(id));
           if (nextOwnerId) {

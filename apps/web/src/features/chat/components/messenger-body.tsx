@@ -8,9 +8,9 @@ import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placehol
 import {
   useActiveConversation,
   useChatUnreadSummary,
-  useRemovedConversationRedirect,
   useScopedConversations,
 } from '../../../shared/chat/chat-queries.js';
+import { useRemovedConversationRedirect } from '../../../shared/chat/use-removed-conversation-redirect.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
 import { ConversationOpenResponder } from '../../../shared/chat/conversation-open-responder.js';
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
@@ -143,14 +143,15 @@ export function MessengerBody({
     onSelectConversation,
   });
 
+  const effectiveConversationId = conversationId || undefined;
   const active = useActiveConversation(
-    conversationId,
+    effectiveConversationId,
     tabItems,
     data?.items,
     data !== undefined || isError,
   );
   useExternalMessengerTab(active, onTabChange);
-  useRemovedConversationRedirect(conversationId, active, onConversationRemoved);
+  useRemovedConversationRedirect(effectiveConversationId, active, onConversationRemoved);
 
   const { activeProject, targetSpaceId, selectProject, clearSelection, clearSnapshotOnly } =
     useMessengerProjectSelection({

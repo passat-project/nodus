@@ -22,7 +22,7 @@ import {
   routeStickerEvent,
   toAnonymizedDirectoryBroadcast,
 } from './route-directory-events.ts';
-import { routeConversationDeleted } from './route-conversation-deleted.ts';
+import { routeConversationDeleted, routeMemberRemoved } from './route-conversation-deleted.ts';
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
@@ -31,7 +31,7 @@ import {
   routeTaskEvent,
   stripServiceAudience as withoutAudience,
 } from './route-task-event.ts';
-import { convRoom, PRESENCE_ROOM, revokeConvRoom, userRoom } from './rooms.ts';
+import { convRoom, PRESENCE_ROOM, userRoom } from './rooms.ts';
 
 /** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
 export const USER_DEACTIVATED_EVENT = DIRECTORY_EVENTS.USER_DEACTIVATED;
@@ -344,17 +344,7 @@ export async function routeEnvelope(
     return;
   }
   if (envelope.type === 'chat.member_removed') {
-    // #186: исключённый (payload.userId) теряет беседу из списка — его
-    // user-комната; остальные участники рефечат счётчик и панель в conv-комнате.
-    if (conversationId) {
-      store.invalidateConversation?.(conversationId);
-      io.to(convRoom(conversationId)).emit(envelope.type, envelope);
-    }
-    if (typeof payload.userId === 'string') {
-      io.to(userRoom(payload.userId)).emit(envelope.type, envelope);
-      // Событие доставлено — выводим его сокеты из комнаты беседы (#252).
-      if (conversationId) await revokeConvRoom(io, payload.userId, conversationId);
-    }
+    await routeMemberRemoved(io, store, envelope, conversationId, payload.userId);
     return;
   }
   if (envelope.type === 'chat.member_role_changed') {

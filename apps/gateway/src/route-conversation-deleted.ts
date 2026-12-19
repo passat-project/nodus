@@ -2,15 +2,12 @@ import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
 import type { MembershipStore } from './membership.ts';
-import { convRoom, userRoom } from './rooms.ts';
+import { convRoom, revokeConvRoom, userRoom } from './rooms.ts';
 
 /**
- * Рассылка `chat.conversation_deleted` (#1688):
- * - инвалидирует кэш членства;
- * - шлёт событие в `conv:<id>` и одним батчем в `user:<id>` с `.except(conv:<id>)`
- *   (без дублей открытым клиентам);
- * - выводит все сокеты из `conv:<id>` одним проходом `fetchSockets()` (без
- *   head-of-line blocking при 170–200 участниках).
+ * Рассылка `chat.conversation_deleted` (#1688): инвалидирует кэш, оповещает
+ * `conv:<id>` и одним батчем `user:<id>` с `.except(conv:<id>)`, выводит все
+ * сокеты из комнаты одним проходом `fetchSockets()`.
  */
 export async function routeConversationDeleted(
   io: Server,
@@ -37,5 +34,23 @@ export async function routeConversationDeleted(
       (socket.data as { convRooms?: Set<string> }).convRooms?.delete(cRoom);
       socket.leave(cRoom);
     }
+  }
+}
+
+/** Рассылка `chat.member_removed` (#186, #1687): исключённый/вышедший теряет беседу и комнату. */
+export async function routeMemberRemoved(
+  io: Server,
+  store: MembershipStore,
+  envelope: RealtimeEnvelope,
+  conversationId: string | null,
+  userId: unknown,
+): Promise<void> {
+  if (conversationId) {
+    store.invalidateConversation?.(conversationId);
+    io.to(convRoom(conversationId)).emit(envelope.type, envelope);
+  }
+  if (typeof userId === 'string') {
+    io.to(userRoom(userId)).emit(envelope.type, envelope);
+    if (conversationId) await revokeConvRoom(io, userId, conversationId);
   }
 }

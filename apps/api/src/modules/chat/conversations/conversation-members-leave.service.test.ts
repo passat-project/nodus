@@ -50,7 +50,7 @@ function makeLeaveService(
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(TX)) };
   const eventBus = { emit: vi.fn(async () => undefined) };
   const userProfiles = {
-    filterActiveUserIds: vi.fn(async (ids: string[]) => new Set(ids)),
+    filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
   };
   const service = new ConversationMembersService(
     repo as never,
@@ -111,7 +111,7 @@ describe('ConversationMembersService.leave (#1687)', () => {
 
   it('не передаёт роль owner уволенному (неактивному) кандидату (#1687)', async () => {
     const s = makeLeaveService({ actorRole: 'owner', nextOwner: { userId: ADMIN } });
-    s.userProfiles.filterActiveUserIds.mockResolvedValueOnce(new Set());
+    s.userProfiles.filterActiveUserIds.mockResolvedValueOnce([]);
     await s.service.leave(OWNER, CONV);
     expect(s.memberships.updateMemberRole).not.toHaveBeenCalled();
     expect(s.memberships.removeMember).toHaveBeenCalledWith(CONV, OWNER, TX);

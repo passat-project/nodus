@@ -279,20 +279,17 @@ export function ChatPage() {
           }
           void navigate({
             to: '/chat',
-            search: (prev) => ({ ...prev, thread: undefined, project: undefined }),
+            search: (p) => ({ ...p, thread: undefined, project: undefined }),
             replace: true,
           });
           return;
         }
-        void navigate({
-          to: '/chat',
-          search: (prev) => ({ ...prev, thread: undefined }),
-        });
+        void navigate({ to: '/chat', search: (p) => ({ ...p, thread: undefined }) });
       }}
       onConversationRemoved={() =>
         void navigate({
           to: '/chat',
-          search: (prev) => ({ ...prev, thread: undefined, project: undefined }),
+          search: (p) => ({ ...p, thread: undefined, project: undefined }),
           replace: true,
         })
       }

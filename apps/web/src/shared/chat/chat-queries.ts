@@ -300,28 +300,6 @@ export function useActiveConversation(
   );
 }
 
-/**
- * Реакция на выход или полное удаление открытой беседы из ПКМ-меню списка,
- * другой вкладки или через WS (#1687, #1688): `forgetRemovedConversation` кладёт
- * явный `null` в `conversationLookup(id)`.
- */
-export function useRemovedConversationRedirect(
-  conversationId: string | undefined,
-  active: ConversationListItem | null | undefined,
-  onConversationRemoved: (() => void) | undefined,
-): void {
-  const queryClient = useQueryClient();
-  const removedLookupHit =
-    conversationId && !active
-      ? queryClient.getQueryData(chatKeys.conversationLookup(conversationId))
-      : undefined;
-  useEffect(() => {
-    if (conversationId && !active && removedLookupHit === null) {
-      onConversationRemoved?.();
-    }
-  }, [conversationId, active, removedLookupHit, onConversationRemoved]);
-}
-
 /** Чат задачи (#252) — обычная беседа мессенджера: find-or-create на
  *  стороне API (не участник задачи — 404), карточка рисует ConversationPane. */
 export function useTaskConversation(taskId: string) {

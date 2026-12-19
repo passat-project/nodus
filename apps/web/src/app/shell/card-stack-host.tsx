@@ -260,7 +260,7 @@ function MessengerEntry({ id, source, onClose, dormant }: EntryProps) {
         }}
         onBackToList={onClose}
         onConversationRemoved={() => {
-          setConversationId(undefined);
+          setConversationId('');
           setThreadRootId(null);
         }}
         threadRootId={threadRootId}
