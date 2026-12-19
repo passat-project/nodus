@@ -332,11 +332,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           pushConversationCreated(batcher, queryClient, payload);
           return;
         case 'chat.conversation_updated':
-          // #186, #1585: название/аватар/статус/перенос — у всех участников и в затронутых пространствах проектов.
           pushConversationLifecycle(batcher, queryClient, conversationId, false, payload);
           return;
         case 'chat.member_added':
-          pushConversationLifecycle(batcher, queryClient, conversationId, true, payload);
+          pushConversationLifecycle(batcher, queryClient, conversationId, true, payload, true);
           return;
         case 'chat.member_removed':
         case 'chat.member_role_changed': {

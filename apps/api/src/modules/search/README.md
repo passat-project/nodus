@@ -99,7 +99,7 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 
 Обработчики outbox: `task.created/updated/assigned/participants_changed/type_changed/deleted`
 (`task.type_changed` обновляет `payload.typeId` для фильтрации ограниченных типов, #437),
-`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`,
+`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`, `chat.conversation_deleted` (полная очистка документов, чанков и `search_chat_backfill_state` удалённой беседы, #1688),
 `correspondence.letter_received/registered/stage_changed/sent/updated/participants_changed/relations_changed/deleted`,
 `file.text_extracted` (переиндексация писем, сообщений чата и статей БЗ после фонового OCR, #1246, #1250),
 `file.text_purged` (синхронное удаление векторных чанков `search_chunks` по `fileIds` и переиндексация связанных сообщений при очистке кэша текста конфиденциальных вложений, ADR-0050, #1264), `project.created/updated`,

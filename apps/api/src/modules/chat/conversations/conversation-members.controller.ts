@@ -100,6 +100,20 @@ export class ConversationMembersController {
     return this.members.updateRole(user.id, id, userId, dto);
   }
 
+  @Post(':id/leave')
+  @HttpCode(204)
+  @Audit({ action: 'chat.member_leave', entity: 'conversation' })
+  @ApiOperation({ summary: 'Самостоятельный выход участника из группового чата или канала' })
+  @ApiNoContentResponse({ description: 'Участник покинул беседу' })
+  @ApiErrors(400, 401, 404)
+  @ApiIdempotencyKey()
+  async leave(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+  ): Promise<void> {
+    await this.members.leave(user.id, id);
+  }
+
   @Delete(':id/members/:userId')
   @HttpCode(204)
   @Audit({ action: 'chat.member_remove', entity: 'conversation' })

@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { BellOff, BellRing, Clock, EyeOff, Pin, PinOff } from 'lucide-react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { BellOff, BellRing, Clock, EyeOff, LogOut, Pin, PinOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -10,10 +10,18 @@ import {
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
 
+import { canLeaveConversation } from '../../../shared/chat/conversations.js';
 import { useLongPress } from '../../../shared/lib/use-long-press.js';
 import { useIsTouchOrMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { useUpdateConversation } from '../api/chat-api.js';
+
+/** Ленивая загрузка диалога выхода из чата, чтобы не раздувать стартовый бандл. */
+const LeaveConversationDialog = lazy(() =>
+  import('../../../shared/chat/chat-confirm-dialogs.js').then((m) => ({
+    default: m.LeaveConversationDialog,
+  })),
+);
 
 /**
  * Контекстное меню беседы (ПКМ по строке списка, реф Битрикс24, вердикт
@@ -32,6 +40,10 @@ export function ConversationMenu({
   const update = useUpdateConversation();
   const isTouchOrMobile = useIsTouchOrMobile();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const canLeave = canLeaveConversation(conversation);
+  const leaveLabel =
+    conversation.type === 'project_channel' ? ui.chat.leaveChannel : ui.chat.leaveChat;
 
   const longPress = useLongPress(() => setSheetOpen(true), {
     enabled: isTouchOrMobile,
@@ -86,6 +98,12 @@ export function ConversationMenu({
             <EyeOff className="size-4" strokeWidth={1.75} />
             {ui.chat.convMenuHide}
           </ContextMenuItem>
+          {canLeave ? (
+            <ContextMenuItem variant="destructive" onClick={() => setLeaveOpen(true)}>
+              <LogOut className="size-4" strokeWidth={1.75} />
+              {leaveLabel}
+            </ContextMenuItem>
+          ) : null}
         </ContextMenuContent>
       </ContextMenu>
       {isTouchOrMobile ? (
@@ -147,8 +165,30 @@ export function ConversationMenu({
               <EyeOff className="size-5 shrink-0" strokeWidth={1.75} />
               <span>{ui.chat.convMenuHide}</span>
             </button>
+            {canLeave ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetOpen(false);
+                  setLeaveOpen(true);
+                }}
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-danger active:bg-accent"
+              >
+                <LogOut className="size-5 shrink-0" strokeWidth={1.75} />
+                <span>{leaveLabel}</span>
+              </button>
+            ) : null}
           </div>
         </AdaptiveSheet>
+      ) : null}
+      {canLeave && leaveOpen ? (
+        <Suspense fallback={null}>
+          <LeaveConversationDialog
+            conversation={conversation}
+            open={leaveOpen}
+            onOpenChange={setLeaveOpen}
+          />
+        </Suspense>
       ) : null}
     </>
   );

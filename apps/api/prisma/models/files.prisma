@@ -60,7 +60,8 @@ model FileObject {
   /// Кто отправил файл в 30-дневную корзину (#1238); null — системная уборка.
   deletedBy     String?   @map("deleted_by") @db.Uuid
   /// Причина удаления в корзину (#1238): admin_cleanup | chat_message_deleted |
-  /// attachment_detached | avatar_replaced | export_expired | link_preview_expired.
+  /// chat_conversation_deleted | attachment_detached | avatar_replaced |
+  /// export_expired | link_preview_expired.
   deletedReason String?   @map("deleted_reason")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 

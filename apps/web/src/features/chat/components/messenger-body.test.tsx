@@ -36,6 +36,9 @@ vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useActiveConversation: () => conversation,
   useChatUnreadSummary: () => ({ data: undefined }),
 }));
+vi.mock('../../../shared/chat/use-removed-conversation-redirect.js', () => ({
+  useRemovedConversationRedirect: () => undefined,
+}));
 vi.mock('../../../shared/api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: [] } }),
   useActiveUsersList: () => ({

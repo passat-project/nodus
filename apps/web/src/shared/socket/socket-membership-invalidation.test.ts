@@ -122,6 +122,7 @@ describe('WS исключение из беседы (#1633)', () => {
 
     const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
     const resetQueries = vi.spyOn(client, 'resetQueries');
+    const removeQueries = vi.spyOn(client, 'removeQueries');
     const invalidator = createRealtimeInvalidator(client);
     invalidator.handle(
       event('chat.member_removed', { conversationId: CONV, userId: ME }, COLLEAGUE),
@@ -130,7 +131,6 @@ describe('WS исключение из беседы (#1633)', () => {
     for (const queryKey of [
       chatKeys.byTask('t1'),
       chatKeys.conversation(CONV),
-      chatKeys.conversationLookup(CONV),
       chatKeys.messages(CONV),
       chatKeys.thread(CONV, 'root'),
       chatKeys.pins(CONV),
@@ -143,6 +143,8 @@ describe('WS исключение из беседы (#1633)', () => {
     ]) {
       expect(client.getQueryData(queryKey)).toBeUndefined();
     }
+    // Для `conversationLookup` кладём явный `null` (#1687, #1688), чтобы не запускать 5-страничный скан.
+    expect(client.getQueryData(chatKeys.conversationLookup(CONV))).toBeNull();
     const idsOf = (items: readonly ConversationListItem[]) => items.map((item) => item.id);
     expect(
       idsOf(
@@ -193,12 +195,17 @@ describe('WS исключение из беседы (#1633)', () => {
       chatKeys.pins(CONV),
       chatKeys.threadStates(CONV),
       chatKeys.members(CONV),
-      chatKeys.conversation(CONV),
-      chatKeys.byTask('t1'),
-      chatKeys.conversationLookup(CONV),
     ]) {
       expect(resetKeys).toContain(key(queryKey));
     }
+    // Одиночные строки find-or-create снимаются через `removeQueries`, а `lookup` —
+    // явным `null` (#1687, #1688), чтобы не пересоздать удалённый `direct` и не сканировать 5 страниц.
+    const removedKeys = removeQueries.mock.calls.map((c) =>
+      key((c[0] as { queryKey: readonly unknown[] }).queryKey),
+    );
+    expect(removedKeys).toContain(key(chatKeys.conversation(CONV)));
+    expect(removedKeys).toContain(key(chatKeys.byTask('t1')));
+    expect(resetKeys).not.toContain(key(chatKeys.conversationLookup(CONV)));
     for (const queryKey of [...neighborKeys, chatKeys.messages(NEIGHBOR)]) {
       expect(resetKeys).not.toContain(key(queryKey));
     }

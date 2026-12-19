@@ -154,17 +154,35 @@ export function forgetRemovedConversation(
 ): string[] {
   const cached = cachedConversation(queryClient, conversationId);
   const spaceIds = affectedProjectSpaceIds(queryClient, conversationId, cached);
-  const keys = [
-    ...conversationMembershipKeys(queryClient, conversationId),
-    // Производные кэши беседы (опросы/окно перехода/витрина вложений) — тоже её данные.
-    // Ключи витрины задаём через chatKeys.all без импорта vault-api, чтобы не тянуть
-    // favorites-api в граф тестов с частичными моками.
+  // Для одиночных строк find-or-create (`byTask`, `byLetter`, `byProject*`)
+  // используем `cancelQueries` + `removeQueries`; для `direct` ставим явный
+  // терминальный `null`, чтобы повторный рендер `EmployeeCard` не пересоздавал
+  // только что удалённый личный чат (#1688). Для `lookup` ставим `null`, чтобы
+  // `useActiveConversation` не запускал повторный 5-страничный скан.
+  const membershipKeys = conversationMembershipKeys(queryClient, conversationId);
+  const singleRowKeys = conversationRowKeys(queryClient, conversationId);
+  const singleRowStamps = new Set(singleRowKeys.map((k) => JSON.stringify(k)));
+  const resetOnlyKeys = [
+    ...membershipKeys.filter((k) => !singleRowStamps.has(JSON.stringify(k))),
     [...chatKeys.all, 'lookup', conversationId],
     [...chatKeys.all, 'poll-voters', conversationId],
     [...chatKeys.all, 'vault', 'counts', conversationId],
     [...chatKeys.all, 'vault', 'list', conversationId],
   ];
-  for (const key of keys) void queryClient.resetQueries({ queryKey: key });
+  for (const key of singleRowKeys) {
+    void queryClient.cancelQueries({ queryKey: key });
+    // Для `direct` ставим терминальный `null` (#1688), чтобы повторный рендер
+    // `EmployeeCard` не вызывал `POST /direct/:userId` и не пересоздавал чат.
+    if (key[2] === 'direct') {
+      queryClient.setQueryData(key, null);
+    } else {
+      queryClient.removeQueries({ queryKey: key });
+    }
+  }
+  for (const key of resetOnlyKeys) void queryClient.resetQueries({ queryKey: key });
+  const lookupKey = chatKeys.conversationLookup(conversationId);
+  void queryClient.cancelQueries({ queryKey: lookupKey });
+  queryClient.setQueryData(lookupKey, null);
   dropConversationFromListCaches(queryClient, conversationId);
   return spaceIds;
 }
@@ -184,12 +202,19 @@ export function warmDirectConversationCache(
   queryClient.setQueryData(chatKeys.conversation(ready.id), ready);
   queryClient.setQueryData(chatKeys.conversationLookup(ready.id), ready);
 
+  const meId = useAuthStore.getState().user?.id ?? null;
+  if (meId !== null && ready.type === 'direct' && !isNotesConversation(ready, meId)) {
+    const peer = ready.membersPreview.find((m) => m.id !== meId);
+    if (peer) {
+      queryClient.setQueryData(chatKeys.direct(peer.id), ready);
+    }
+  }
+
   // #1595: пустой личный чат (без сообщений и черновика) не попадает в список
   // до первой отправки/сохранения черновика — иначе простое открытие профиля
   // добавляло бы в список беседу, которой на сервере там нет. Исключения
   // совпадают с серверным предикатом: «Избранное» (с собой), системные
   // беседы компании и не-direct типы.
-  const meId = useAuthStore.getState().user?.id ?? null;
   const isListException =
     ready.type !== 'direct' ||
     isNotesConversation(ready, meId) ||

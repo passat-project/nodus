@@ -37,6 +37,7 @@ export const DOMAIN_EVENTS = [
   'chat.thread_created',
   'chat.conversation_created',
   'chat.conversation_updated',
+  CHAT_EVENTS.CONVERSATION_DELETED,
   'chat.member_added',
   'chat.member_removed',
   'chat.member_role_changed',

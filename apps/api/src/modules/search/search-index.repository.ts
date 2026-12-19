@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import { buildDeleteByConversationDirectSql } from './chunks/search-chunks-chat.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
 
@@ -129,6 +130,51 @@ export class SearchIndexRepository {
           `);
         }
         return removedIds;
+      },
+      { timeout: 30_000 },
+    );
+  }
+
+  /**
+   * Полная очистка поисковых документов, векторных чанков и состояния бэкфилла
+   * для удалённой администратором беседы (#1688): зеркально `removeBySpace` —
+   * сначала лочит и удаляет `search_documents` (`FOR UPDATE`), затем в свежих
+   * операторах транзакции сносит чанки по partial-индексу и возвращённым ID
+   * (закрывает гонку `FOR SHARE` с параллельным `syncSourceChunks`).
+   */
+  async removeByConversation(conversationId: string): Promise<number> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
+          Prisma.sql`
+            WITH doomed AS (
+              SELECT source_type, source_id
+              FROM search_documents
+              WHERE conversation_id = ${conversationId}::uuid
+              ORDER BY source_type ASC, source_id ASC
+              FOR UPDATE
+            )
+            DELETE FROM search_documents d
+            USING doomed
+            WHERE d.source_type = doomed.source_type AND d.source_id = doomed.source_id
+            RETURNING d.source_type, d.source_id
+          `,
+        );
+        await tx.$executeRaw(buildDeleteByConversationDirectSql(conversationId));
+        const messageIds = rows
+          .filter((row) => row.source_type === 'message')
+          .map((row) => row.source_id);
+        if (messageIds.length > 0) {
+          await tx.$executeRaw(Prisma.sql`
+            DELETE FROM search_chunks
+            WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
+          `);
+        }
+        await tx.$executeRaw(Prisma.sql`
+          DELETE FROM search_chat_backfill_state
+          WHERE conversation_id = ${conversationId}::uuid
+        `);
+        return rows.length;
       },
       { timeout: 30_000 },
     );

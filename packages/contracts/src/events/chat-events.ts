@@ -16,6 +16,7 @@ import { voiceTranscriptStatusSchema } from '../chat/chat-attachment.schemas.js'
 export const CHAT_EVENTS = {
   CONVERSATION_CREATED: 'chat.conversation_created',
   CONVERSATION_UPDATED: 'chat.conversation_updated',
+  CONVERSATION_DELETED: 'chat.conversation_deleted',
   MEMBER_ADDED: 'chat.member_added',
   MEMBER_REMOVED: 'chat.member_removed',
   MEMBER_ROLE_CHANGED: 'chat.member_role_changed',
@@ -156,20 +157,34 @@ export const chatMemberAddedPayloadSchema = z.object({
 });
 export type ChatMemberAddedPayload = z.infer<typeof chatMemberAddedPayloadSchema>;
 
-/** Участник исключён из беседы (#186, право removeMembers): удалённому
- *  беседа исчезает из списка, остальным — рефеч счётчика и панели. */
+/** Беседа полностью удалена администратором (#1688): gateway рассылает
+ *  событие всем прежним участникам, сбрасывает кэш и выводит сокеты из комнаты. */
+export const chatConversationDeletedPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  type: conversationTypeSchema,
+  /** Все участники беседы на момент удаления (для адресного оповещения в user-комнаты). */
+  memberIds: z.array(z.uuid()),
+  /** Администратор, выполнивший удаление. */
+  actorId: z.uuid(),
+});
+export type ChatConversationDeletedPayload = z.infer<typeof chatConversationDeletedPayloadSchema>;
+
+/** Участник исключён из беседы (#186, право removeMembers) или вышел сам (#1687):
+ *  удалённому/вышедшему беседа исчезает из списка, остальным — рефеч счётчика и панели. */
 export const chatMemberRemovedPayloadSchema = z.object({
   conversationId: z.uuid(),
   userId: z.uuid(),
   actorId: z.uuid(),
+  /** true — участник покинул беседу самостоятельно; false/отсутствует — исключён. */
+  left: z.boolean().optional(),
 });
 export type ChatMemberRemovedPayload = z.infer<typeof chatMemberRemovedPayloadSchema>;
 
-/** Роль участника сменилась (модератор ⇄ участник, #186, право manageSettings). */
+/** Роль участника сменилась (модератор ⇄ участник, #186, либо автопередача владельца при выходе, #1687). */
 export const chatMemberRoleChangedPayloadSchema = z.object({
   conversationId: z.uuid(),
   userId: z.uuid(),
-  role: z.enum(['admin', 'member']),
+  role: z.enum(['owner', 'admin', 'member']),
   actorId: z.uuid(),
 });
 export type ChatMemberRoleChangedPayload = z.infer<typeof chatMemberRoleChangedPayloadSchema>;
@@ -417,6 +432,8 @@ export type ChatProjectActivityPayload = z.infer<typeof chatProjectActivityPaylo
  *  участникам `conversationId` (не-участники личных/закрытых бесед событие не получают). */
 export const chatBacklinksChangedPayloadSchema = z.object({
   conversationId: z.uuid(),
+  /** Прежний состав участников (передаётся после удаления беседы, когда таблица уже пуста, #1688). */
+  memberIds: z.array(z.uuid()).optional(),
   targets: z.array(
     z.object({
       entityKind: entityMentionKindSchema,

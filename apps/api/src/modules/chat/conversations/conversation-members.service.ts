@@ -1,3 +1,8 @@
+/**
+ * Сервис состава беседы (I5: превышает ориентир 300 строк, так как держит все
+ * транзакционные операции под `lockConversation` — add/updateRole/remove/leave —
+ * рядом с общим резолвером активных участников и передачей роли `owner`).
+ */
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
@@ -160,26 +165,38 @@ export class ConversationMembersService {
     memberUserId: string,
     body: { role: 'admin' | 'member' },
   ): Promise<ConversationMember> {
-    await requireConversationAction(this.repo, conversationId, userId, 'manageSettings', [
-      'group',
-      'project_channel',
-    ]);
-    const target = await this.repo.findMembership(conversationId, memberUserId);
-    if (!target) throw DomainException.notFound('Member not found');
-    if (target.role === 'owner') {
-      throw DomainException.forbidden('Owner role cannot be changed');
-    }
-    if (target.role !== body.role) {
-      await this.txRunner.run(async (tx) => {
-        await this.memberships.updateMemberRole(conversationId, memberUserId, body.role, tx);
+    const target = await this.txRunner.run(async (tx) => {
+      await this.writes.lockConversation(conversationId, tx);
+      await requireConversationAction(
+        this.repo,
+        conversationId,
+        userId,
+        'manageSettings',
+        ['group', 'project_channel'],
+        tx,
+      );
+      const current = await this.repo.findMembership(conversationId, memberUserId, tx);
+      if (!current) throw DomainException.notFound('Member not found');
+      if (current.role === 'owner') {
+        throw DomainException.forbidden('Owner role cannot be changed');
+      }
+      if (current.role !== body.role) {
+        const updated = await this.memberships.updateMemberRole(
+          conversationId,
+          memberUserId,
+          body.role,
+          tx,
+        );
+        if (!updated) throw DomainException.notFound('Member not found');
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.MEMBER_ROLE_CHANGED,
           { conversationId, userId: memberUserId, role: body.role, actorId: userId },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
-      });
-    }
+      }
+      return current;
+    });
     const updated = await this.toMembers([
       { userId: memberUserId, role: body.role, joinedAt: target.joinedAt },
     ]);
@@ -196,24 +213,29 @@ export class ConversationMembersService {
    * уходит черновик исключённого (user-FK нет — чистим явно).
    */
   async remove(userId: string, conversationId: string, memberUserId: string): Promise<void> {
-    await requireConversationAction(this.repo, conversationId, userId, 'removeMembers', [
-      'group',
-      'project_channel',
-    ]);
-    const target = await this.repo.findMembership(conversationId, memberUserId);
-    if (!target) throw DomainException.notFound('Member not found');
-    if (target.role === 'owner') {
-      throw DomainException.forbidden('Owner cannot be removed');
-    }
-    const actor = await this.repo.findMembership(conversationId, userId);
-    if (
-      actor &&
-      (CONVERSATION_ROLE_RANK[actor.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0) <=
-        (CONVERSATION_ROLE_RANK[target.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0)
-    ) {
-      throw DomainException.forbidden('Actor rank must exceed target rank');
-    }
     await this.txRunner.run(async (tx) => {
+      await this.writes.lockConversation(conversationId, tx);
+      await requireConversationAction(
+        this.repo,
+        conversationId,
+        userId,
+        'removeMembers',
+        ['group', 'project_channel'],
+        tx,
+      );
+      const target = await this.repo.findMembership(conversationId, memberUserId, tx);
+      if (!target) throw DomainException.notFound('Member not found');
+      if (target.role === 'owner') {
+        throw DomainException.forbidden('Owner cannot be removed');
+      }
+      const actor = await this.repo.findMembership(conversationId, userId, tx);
+      if (
+        actor &&
+        (CONVERSATION_ROLE_RANK[actor.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0) <=
+          (CONVERSATION_ROLE_RANK[target.role as keyof typeof CONVERSATION_ROLE_RANK] ?? 0)
+      ) {
+        throw DomainException.forbidden('Actor rank must exceed target rank');
+      }
       if (!(await this.memberships.removeMember(conversationId, memberUserId, tx))) {
         throw DomainException.notFound('Member not found');
       }
@@ -221,6 +243,83 @@ export class ConversationMembersService {
         tx,
         CHAT_EVENTS.MEMBER_REMOVED,
         { conversationId, userId: memberUserId, actorId: userId },
+        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+      );
+    });
+  }
+
+  /**
+   * Самостоятельный выход участника из беседы (#1687): разрешён любому участнику
+   * (включая `admin` и `owner`) в обычной группе (`group` без `systemKey`) или
+   * ручном канале (`project_channel` без `projectId` и `systemKey`).
+   *
+   * В транзакции под `lockConversation`:
+   * - перепроверяет членство и тип (не-член → `404`, системные/сущностные/direct → `400`);
+   * - если уходит `owner`, автоматически передаёт роль `owner` старшему оставшемуся
+   *   участнику (`admin` → старейший `member`) с событием `chat.member_role_changed`;
+   * - удаляет строку участия, черновик, подписки и квитанции тредов в глобальном
+   *   порядке блокировок и эмитит `chat.member_removed` с `left: true`.
+   */
+  async leave(userId: string, conversationId: string): Promise<void> {
+    await this.txRunner.run(async (tx) => {
+      await this.writes.lockConversation(conversationId, tx);
+
+      const actor = await this.repo.findMembership(conversationId, userId, tx);
+      if (!actor) throw DomainException.notFound('Conversation not found');
+
+      const conv = await this.repo.findTypeAndPermissions(conversationId, tx);
+      if (!conv) throw DomainException.notFound('Conversation not found');
+
+      const isStandaloneChannel = conv.type === 'project_channel' && conv.projectId === null;
+      if (conv.type !== 'group' && !isStandaloneChannel) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          `Cannot leave conversation of type ${conv.type}`,
+        );
+      }
+      if (conv.systemKey) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Cannot leave system company conversation',
+        );
+      }
+
+      if (actor.role === 'owner') {
+        const candidates = await this.memberships.listNextOwnerCandidates(
+          conversationId,
+          userId,
+          tx,
+        );
+        if (candidates.length > 0) {
+          const activeSet = new Set(await this.userProfiles.filterActiveUserIds(candidates, tx));
+          const nextOwnerId = candidates.find((id) => activeSet.has(id));
+          if (nextOwnerId) {
+            const promoted = await this.memberships.updateMemberRole(
+              conversationId,
+              nextOwnerId,
+              'owner',
+              tx,
+            );
+            if (promoted) {
+              await this.eventBus.emit(
+                tx,
+                CHAT_EVENTS.MEMBER_ROLE_CHANGED,
+                { conversationId, userId: nextOwnerId, role: 'owner', actorId: userId },
+                { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+              );
+            }
+          }
+        }
+      }
+
+      if (!(await this.memberships.removeMember(conversationId, userId, tx))) {
+        throw DomainException.notFound('Conversation not found');
+      }
+
+      await this.eventBus.emit(
+        tx,
+        CHAT_EVENTS.MEMBER_REMOVED,
+        { conversationId, userId, actorId: userId, left: true },
         { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
       );
     });

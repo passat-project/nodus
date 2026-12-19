@@ -76,8 +76,15 @@ export function formatSystemBlockText(
     }
     case 'chat_member_removed':
       return block.userName ? `${s.chat.memberRemoved}: ${block.userName}` : s.chat.memberRemoved;
+    case 'chat_member_left':
+      return s.chat.memberLeft;
     case 'chat_member_role_changed': {
-      const prefix = block.role === 'admin' ? s.chat.rolePromoted : s.chat.roleDemoted;
+      const prefix =
+        block.role === 'owner'
+          ? s.chat.roleOwnerAssigned
+          : block.role === 'admin'
+            ? s.chat.rolePromoted
+            : s.chat.roleDemoted;
       return block.userName ? `${prefix}: ${block.userName}` : prefix;
     }
     case 'chat_renamed':

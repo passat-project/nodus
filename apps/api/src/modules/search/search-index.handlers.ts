@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+/**
+ * Подписчики доменных событий для обновления поискового индекса (I5: превышает
+ * ориентир 300 строк как единый плоский реестр лёгких хендлеров по доменам).
+ */
+import { Injectable, Optional } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
@@ -11,6 +15,7 @@ import {
   type SearchSourceType,
 } from '@nodus/contracts';
 
+import { SearchIndexRepository } from './search-index.repository.js';
 import { SearchIndexService } from './search-index.service.js';
 
 /**
@@ -24,7 +29,10 @@ import { SearchIndexService } from './search-index.service.js';
  */
 @Injectable()
 export class SearchIndexRunner {
-  constructor(private readonly index: SearchIndexService) {}
+  constructor(
+    private readonly index: SearchIndexService,
+    @Optional() private readonly repository?: SearchIndexRepository,
+  ) {}
 
   async run(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const payload = event.payload;
@@ -50,6 +58,14 @@ export class SearchIndexRunner {
         ) {
           await this.index.indexMessagesByTask(taskId);
         }
+        return;
+      }
+
+      // Полное удаление беседы администратором (#1688): сносим чанки, документы и состояние бэкфилла.
+      case CHAT_EVENTS.CONVERSATION_DELETED: {
+        const conversationId = text(payload['conversationId']);
+        if (!conversationId) return;
+        await this.repository?.removeByConversation(conversationId);
         return;
       }
 

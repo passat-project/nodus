@@ -337,4 +337,13 @@ export class MeetingsRepository {
       take: 5000,
     });
   }
+
+  /** Сбрасывает ссылку на удалённую администратором беседу у всех встреч серии (#1688). */
+  async clearConversationId(conversationId: string, tx?: TransactionClient): Promise<number> {
+    const result = await this.db(tx).calendarEvent.updateMany({
+      where: { conversationId },
+      data: { conversationId: null },
+    });
+    return result.count;
+  }
 }

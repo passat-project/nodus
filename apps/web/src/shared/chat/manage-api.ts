@@ -5,7 +5,14 @@ import { toast } from 'sonner';
 
 import { ApiError, api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
-import { invalidateChatConversationMutation } from './conversation-list-invalidation.js';
+import {
+  forgetRemovedConversation,
+  invalidateChatConversationMutation,
+  invalidateConversationLists,
+  invalidateProjectSpaceAll,
+} from './conversation-list-invalidation.js';
+import { favoriteKeys } from './favorites-api.js';
+import { useVoicePlayerStore } from './voice/voice-player-store.js';
 import { isProjectConversationsKey } from './conversation-rows.js';
 import { updateConversationCaches } from './ws-apply-conversations.js';
 import { uploadAvatar } from './avatar-upload.js';
@@ -166,6 +173,57 @@ export function useRemoveMember(conversationId: string) {
     onSettled: () => {
       invalidateChatConversationMutation(queryClient, conversationId);
       void queryClient.invalidateQueries({ queryKey: chatKeys.members(conversationId) });
+    },
+  });
+}
+
+/**
+ * Самостоятельный выход из группового чата или канала (#1687).
+ * После ответа сервера останавливает голосовой плеер, синхронно убирает беседу
+ * из локального кэша и обновляет списки и сводку непрочитанных.
+ */
+export function useLeaveConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { id: string; isChannel?: boolean }) =>
+      api<void>(`/chat/conversations/${id}/leave`, {
+        method: 'POST',
+      }),
+    onSuccess: (_data, { id, isChannel }) => {
+      useVoicePlayerStore.getState().stopIfConversation(id);
+      const spaceIds = forgetRemovedConversation(queryClient, id);
+      invalidateConversationLists(queryClient);
+      for (const spaceId of spaceIds) invalidateProjectSpaceAll(queryClient, spaceId);
+      toast.success(isChannel ? ui.chat.leaveChannelSuccess : ui.chat.leaveChatSuccess);
+    },
+    onError: () => {
+      toast.error(ui.common.saveError);
+    },
+  });
+}
+
+/**
+ * Полное удаление беседы администратором портала (#1688, право `core.admin`).
+ * После ответа сервера чистит кэш беседы (без пересоздания `direct`), точечно
+ * обновляет списки, затронутые пространства и «Избранное».
+ */
+export function useDeleteConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { id: string; isChannel?: boolean }) =>
+      api<void>(`/chat/conversations/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (_data, { id, isChannel }) => {
+      useVoicePlayerStore.getState().stopIfConversation(id);
+      const spaceIds = forgetRemovedConversation(queryClient, id);
+      invalidateConversationLists(queryClient);
+      for (const spaceId of spaceIds) invalidateProjectSpaceAll(queryClient, spaceId);
+      void queryClient.invalidateQueries({ queryKey: favoriteKeys.all });
+      toast.success(isChannel ? ui.chat.adminDeleteChannelSuccess : ui.chat.adminDeleteSuccess);
+    },
+    onError: () => {
+      toast.error(ui.common.saveError);
     },
   });
 }

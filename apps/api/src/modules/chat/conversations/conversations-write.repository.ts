@@ -3,8 +3,23 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { ConversationPermissions } from '@nodus/contracts';
+import type { ConversationPermissions, EntityMentionKind } from '@nodus/contracts';
 import { mergePermissions } from '../permissions.js';
+
+/** Снимок данных беседы перед полным удалением администратором (#1688). */
+export interface ConversationDeletionSnapshot {
+  id: string;
+  type: string;
+  title: string | null;
+  projectId: string | null;
+  systemKey: string | null;
+  userMin: string | null;
+  userMax: string | null;
+  avatarFileId: string | null;
+  memberIds: string[];
+  fileIds: string[];
+  backlinkTargets: Array<{ entityKind: EntityMentionKind; entityId: string }>;
+}
 
 /**
  * Запись агрегата Conversation: создание (find-or-create direct с
@@ -188,5 +203,98 @@ export class ConversationsWriteRepository {
         AND type = 'group'
         AND last_message_at IS NULL
     `);
+  }
+
+  /**
+   * Собирает метаданные, список участников, ссылки на файлы (аватар + корневые
+   * вложения; превью `thumb_file_id` уходят каскадом по `derived_from`, чтобы не
+   * задеть пересланные копии в других чатах) и цели обратных ссылок (с лимитом)
+   * ДО каскадного удаления беседы администратором (#1688).
+   */
+  async collectDeletionSnapshot(
+    conversationId: string,
+    tx: TransactionClient,
+  ): Promise<ConversationDeletionSnapshot | null> {
+    const convRows = await tx.$queryRaw<
+      Array<{
+        id: string;
+        type: string;
+        title: string | null;
+        projectId: string | null;
+        systemKey: string | null;
+        userMin: string | null;
+        userMax: string | null;
+        avatarFileId: string | null;
+      }>
+    >(Prisma.sql`
+      SELECT id, type, title,
+             project_id AS "projectId",
+             system_key AS "systemKey",
+             user_min AS "userMin",
+             user_max AS "userMax",
+             avatar_file_id AS "avatarFileId"
+      FROM conversations
+      WHERE id = ${conversationId}::uuid
+      LIMIT 1
+    `);
+    const conv = convRows[0];
+    if (!conv) return null;
+
+    const memberRows = await tx.$queryRaw<Array<{ userId: string }>>(Prisma.sql`
+      SELECT user_id AS "userId"
+      FROM conversation_members
+      WHERE conversation_id = ${conversationId}::uuid
+    `);
+    const attachmentRows = await tx.$queryRaw<Array<{ fileId: string }>>(Prisma.sql`
+      SELECT DISTINCT ma.file_id AS "fileId"
+      FROM message_attachments ma
+      INNER JOIN messages m ON m.id = ma.message_id
+      WHERE m.conversation_id = ${conversationId}::uuid
+    `);
+    const backlinkRows = await tx.$queryRaw<
+      Array<{ entityKind: EntityMentionKind; entityId: string }>
+    >(Prisma.sql`
+      SELECT DISTINCT mem.entity_kind AS "entityKind", mem.entity_id AS "entityId"
+      FROM message_entity_mentions mem
+      INNER JOIN messages m ON m.id = mem.message_id
+      WHERE m.conversation_id = ${conversationId}::uuid
+      ORDER BY mem.entity_kind, mem.entity_id
+      LIMIT 500
+    `);
+
+    const fileIds = [...new Set(attachmentRows.map((row) => row.fileId))];
+
+    return {
+      id: conv.id,
+      type: conv.type,
+      title: conv.title,
+      projectId: conv.projectId,
+      systemKey: conv.systemKey,
+      userMin: conv.userMin,
+      userMax: conv.userMax,
+      avatarFileId: conv.avatarFileId,
+      memberIds: memberRows.map((row) => row.userId),
+      fileIds,
+      backlinkTargets: backlinkRows,
+    };
+  }
+
+  /**
+   * Полностью удаляет беседу в БД (#1688): перед `DELETE FROM conversations`
+   * сбрасывает самоссылки `messages.reply_to_id` и `thread_root_id`, так как
+   * на них стоит `ON DELETE RESTRICT` и прямой каскад упадёт с ошибкой FK `23503`.
+   */
+  async deleteConversationCascade(conversationId: string, tx: TransactionClient): Promise<boolean> {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE messages
+      SET reply_to_id = NULL, thread_root_id = NULL
+      WHERE conversation_id = ${conversationId}::uuid
+        AND (reply_to_id IS NOT NULL OR thread_root_id IS NOT NULL)
+    `);
+    const count = await tx.$executeRaw(Prisma.sql`
+      DELETE FROM conversations
+      WHERE id = ${conversationId}::uuid
+    `);
+    return count > 0;
   }
 }

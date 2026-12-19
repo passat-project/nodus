@@ -262,7 +262,6 @@ describe('эхо собственной мутации не повторяет �
     const removedKeys = [
       chatKeys.byTask('t1'),
       chatKeys.conversation(CONV),
-      chatKeys.conversationLookup(CONV),
       chatKeys.messages(CONV),
       chatKeys.pins(CONV),
       chatKeys.threadStates(CONV),
@@ -277,6 +276,7 @@ describe('эхо собственной мутации не повторяет �
     for (const key of removedKeys) {
       client.setQueryData(key, key === chatKeys.messages(CONV) ? pages : row(CONV));
     }
+    client.setQueryData(chatKeys.conversationLookup(CONV), row(CONV));
     for (const key of neighborKeys) client.setQueryData(key, row(OTHER_CONVERSATION));
     client.setQueryData(chatKeys.messages(OTHER_CONVERSATION), pages);
     client.setQueryData(chatKeys.conversations(), {
@@ -291,6 +291,7 @@ describe('эхо собственной мутации не повторяет �
       event('chat.member_removed', { conversationId: CONV, userId: ME }, COLLEAGUE),
     );
     for (const key of removedKeys) expect(client.getQueryData(key)).toBeUndefined();
+    expect(client.getQueryData(chatKeys.conversationLookup(CONV))).toBeNull();
     for (const key of neighborKeys) {
       expect(client.getQueryData(key)).toEqual(row(OTHER_CONVERSATION));
     }

@@ -190,6 +190,8 @@ describe('DOMAIN_EVENTS: ловушка «событие роутера без �
       invalidateQueries: (arg: { queryKey: unknown[] }) => keys.push(arg.queryKey),
       // Удаление письма (спам, #463) выбрасывает деталь из кэша.
       removeQueries: () => undefined,
+      resetQueries: () => undefined,
+      cancelQueries: () => undefined,
       getQueryData: () => undefined,
       setQueriesData: () => undefined,
       setQueryData: () => undefined,

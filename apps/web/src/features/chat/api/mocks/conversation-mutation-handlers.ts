@@ -9,6 +9,7 @@ import {
 
 import { http, HttpResponse } from 'msw';
 
+import { isNotesConversation } from '../../../../shared/chat/conversations.js';
 import { demoConversations } from '../../../../shared/mocks/data/chat.js';
 import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
@@ -118,6 +119,54 @@ export const conversationMutationHandlers = [
     const before = conversation.membersPreview.length;
     conversation.membersPreview = conversation.membersPreview.filter((m) => m.id !== params.userId);
     conversation.membersCount -= before - conversation.membersPreview.length;
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  /** Самостоятельный выход из группового чата или ручного канала (#1687). */
+  http.post('/api/v1/chat/conversations/:id/leave', ({ params }) => {
+    const idx = demoConversations.findIndex((c) => c.id === params.id);
+    if (idx === -1)
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
+        { status: 404 },
+      );
+    const conversation = demoConversations[idx]!;
+    const restricted = notGroupChannel(conversation);
+    if (restricted) return restricted;
+    if (conversation.systemKey) {
+      return HttpResponse.json(
+        { code: ErrorCode.VALIDATION_FAILED, message: 'Cannot leave system conversation' },
+        { status: 400 },
+      );
+    }
+    demoConversations.splice(idx, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  /** Полное удаление беседы администратором (#1688). */
+  http.delete('/api/v1/chat/conversations/:id', ({ params }) => {
+    const idx = demoConversations.findIndex((c) => c.id === params.id);
+    if (idx === -1)
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
+        { status: 404 },
+      );
+    const conversation = demoConversations[idx]!;
+    if (
+      conversation.systemKey ||
+      isNotesConversation(conversation, getMockActor().id) ||
+      conversation.type === 'task' ||
+      conversation.type === 'letter' ||
+      conversation.type === 'project_chat' ||
+      conversation.type === 'project_node' ||
+      (conversation.type === 'project_channel' && conversation.project !== null)
+    ) {
+      return HttpResponse.json(
+        { code: ErrorCode.VALIDATION_FAILED, message: 'Conversation cannot be deleted' },
+        { status: 400 },
+      );
+    }
+    demoConversations.splice(idx, 1);
     return new HttpResponse(null, { status: 204 });
   }),
 

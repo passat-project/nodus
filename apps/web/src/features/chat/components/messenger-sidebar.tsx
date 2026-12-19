@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import {
   ui,
   type ChatUnreadSummary,
@@ -9,13 +9,18 @@ import {
 
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { ResizableLeftPane } from '../../../shared/ui/resizable-left-pane.js';
-import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dialog.js';
+import type { CreateConversationKind } from './chat-create-dialog.js';
 import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { ConversationList } from './conversation-list.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { MessengerSearchInput, useOutsideDismiss } from './messenger-search-input.js';
 import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ProjectList } from './project-space/project-list.js';
+
+/** Ленивая загрузка диалога создания чата/канала, чтобы не раздувать стартовый бандл. */
+const ChatCreateDialog = lazy(() =>
+  import('./chat-create-dialog.js').then((m) => ({ default: m.ChatCreateDialog })),
+);
 
 /** Ключ сохранения ширины левой панели мессенджера (единый для вкладок «Чаты» и «Проекты»). */
 export const MESSENGER_SIDEBAR_STORAGE_KEY = 'nodus-messenger-sidebar-width-v1';
@@ -150,14 +155,16 @@ export function MessengerSidebar({
       ) : null}
 
       {createKind ? (
-        <ChatCreateDialog
-          kind={createKind}
-          onCreated={(newId) => {
-            onCreateKindChange(null);
-            onSelectConversation(newId);
-          }}
-          onClose={() => onCreateKindChange(null)}
-        />
+        <Suspense fallback={null}>
+          <ChatCreateDialog
+            kind={createKind}
+            onCreated={(newId) => {
+              onCreateKindChange(null);
+              onSelectConversation(newId);
+            }}
+            onClose={() => onCreateKindChange(null)}
+          />
+        </Suspense>
       ) : null}
 
       {!(isMobile && onTabChange) ? (

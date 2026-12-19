@@ -22,6 +22,7 @@ import {
   routeStickerEvent,
   toAnonymizedDirectoryBroadcast,
 } from './route-directory-events.ts';
+import { routeConversationDeleted, routeMemberRemoved } from './route-conversation-deleted.ts';
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
@@ -30,7 +31,7 @@ import {
   routeTaskEvent,
   stripServiceAudience as withoutAudience,
 } from './route-task-event.ts';
-import { convRoom, PRESENCE_ROOM, revokeConvRoom, userRoom } from './rooms.ts';
+import { convRoom, PRESENCE_ROOM, userRoom } from './rooms.ts';
 
 /** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
 export const USER_DEACTIVATED_EVENT = DIRECTORY_EVENTS.USER_DEACTIVATED;
@@ -324,6 +325,16 @@ export async function routeEnvelope(
     emitToUsers(io, envelope, memberIdsOf(payload.memberIds));
     return;
   }
+  if (envelope.type === CHAT_EVENTS.CONVERSATION_DELETED) {
+    await routeConversationDeleted(
+      io,
+      store,
+      envelope,
+      conversationId,
+      memberIdsOf(payload.memberIds),
+    );
+    return;
+  }
   if (envelope.type === 'chat.member_added') {
     if (conversationId) {
       store.invalidateConversation?.(conversationId);
@@ -333,17 +344,7 @@ export async function routeEnvelope(
     return;
   }
   if (envelope.type === 'chat.member_removed') {
-    // #186: исключённый (payload.userId) теряет беседу из списка — его
-    // user-комната; остальные участники рефечат счётчик и панель в conv-комнате.
-    if (conversationId) {
-      store.invalidateConversation?.(conversationId);
-      io.to(convRoom(conversationId)).emit(envelope.type, envelope);
-    }
-    if (typeof payload.userId === 'string') {
-      io.to(userRoom(payload.userId)).emit(envelope.type, envelope);
-      // Событие доставлено — выводим его сокеты из комнаты беседы (#252).
-      if (conversationId) await revokeConvRoom(io, payload.userId, conversationId);
-    }
+    await routeMemberRemoved(io, store, envelope, conversationId, payload.userId);
     return;
   }
   if (envelope.type === 'chat.member_role_changed') {
@@ -395,9 +396,14 @@ export async function routeEnvelope(
   const cRoom = convRoom(conversationId);
   io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
-    // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms)
-    // вместо N отдельных сериализаций пакета на каждого участника.
-    const rooms = [...new Set(await store.memberIds(conversationId))].map(userRoom);
+    // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms);
+    // BACKLINKS_CHANGED после удаления несёт `memberIds` (#1688), т.к. таблица уже пуста.
+    const hasExplicitMembers =
+      envelope.type === CHAT_EVENTS.BACKLINKS_CHANGED && Array.isArray(payload.memberIds);
+    const targetIds = hasExplicitMembers
+      ? memberIdsOf(payload.memberIds)
+      : await store.memberIds(conversationId);
+    const rooms = [...new Set(targetIds)].map(userRoom);
     if (rooms.length > 0) {
       const target = io.to(rooms.length === 1 ? rooms[0]! : rooms);
       const emitter = typeof target.except === 'function' ? target.except(cRoom) : target;

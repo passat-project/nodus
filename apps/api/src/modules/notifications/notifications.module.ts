@@ -11,6 +11,7 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { DispatchBatchWebPushHandler } from './events/dispatch-batch-web-push.handler.js';
 import { DispatchHandler } from './events/dispatch.handler.js';
+import { ChatConversationDeletedNotifyHandler } from './events/chat-conversation-deleted.handler.js';
 import { ChatMemberRemovedNotifyHandler } from './events/chat-member-removed.handler.js';
 import { LetterDeletedNotifyHandler } from './events/letter-deleted.handler.js';
 import { MessageDeletedHandler } from './events/message-deleted.handler.js';
@@ -121,6 +122,8 @@ import { WebPushWorker } from './web-push.worker.js';
     MessageSentHandler,
     MessageEditedHandler,
     MessageDeletedHandler,
+    // Беседа удалена администратором (#1688): чистим её уведомления у всех участников.
+    ChatConversationDeletedNotifyHandler,
     // Исключён из беседы (AUD-011): её уведомления у выбывшего удаляются.
     ChatMemberRemovedNotifyHandler,
     // Письмо удалено (AUD-011): уведомления письма удаляются у всех получателей.

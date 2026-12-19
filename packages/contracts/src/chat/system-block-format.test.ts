@@ -27,8 +27,12 @@ describe('formatSystemBlockText (#733)', () => {
     expect(fmt({ event: 'chat_members_added', userNames: [] }, 'Фолбэк')).toBe('Фолбэк');
     expect(fmt({ event: 'chat_member_removed', userName: 'Пётр' })).toBe('Исключил из чата: Пётр');
     expect(fmt({ event: 'chat_member_removed' })).toBe('Исключил из чата');
+    expect(fmt({ event: 'chat_member_left' })).toBe('Покинул чат');
     expect(fmt({ event: 'chat_member_role_changed', userName: 'Анна', role: 'admin' })).toBe(
       'Назначил модератором: Анна',
+    );
+    expect(fmt({ event: 'chat_member_role_changed', userName: 'Анна', role: 'owner' })).toBe(
+      'Новый владелец чата: Анна',
     );
     expect(fmt({ event: 'chat_member_role_changed', role: 'member' })).toBe('Снял роль модератора');
     expect(fmt({ event: 'chat_renamed', title: 'Объект 42' })).toBe(

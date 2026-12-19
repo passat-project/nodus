@@ -10,6 +10,7 @@ import {
   useChatUnreadSummary,
   useScopedConversations,
 } from '../../../shared/chat/chat-queries.js';
+import { useRemovedConversationRedirect } from '../../../shared/chat/use-removed-conversation-redirect.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
 import { ConversationOpenResponder } from '../../../shared/chat/conversation-open-responder.js';
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
@@ -45,6 +46,7 @@ export function MessengerBody({
   onSelectConversation,
   onOpenConversation,
   onBackToList,
+  onConversationRemoved,
   threadRootId,
   onOpenThread,
   onCloseThread,
@@ -59,6 +61,8 @@ export function MessengerBody({
   onSelectConversation: (conversationId: string, type?: string) => void;
   onOpenConversation?: (conversationId: string, threadRootId: string | null) => void;
   onBackToList?: () => void;
+  /** Вызывается при выходе/удалении открытой беседы (возврат к списку с `replace: true`, #1687/#1688). */
+  onConversationRemoved?: () => void;
   threadRootId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
@@ -139,13 +143,15 @@ export function MessengerBody({
     onSelectConversation,
   });
 
+  const effectiveConversationId = conversationId || undefined;
   const active = useActiveConversation(
-    conversationId,
+    effectiveConversationId,
     tabItems,
     data?.items,
     data !== undefined || isError,
   );
   useExternalMessengerTab(active, onTabChange);
+  useRemovedConversationRedirect(effectiveConversationId, active, onConversationRemoved);
 
   const { activeProject, targetSpaceId, selectProject, clearSelection, clearSnapshotOnly } =
     useMessengerProjectSelection({
@@ -247,9 +253,8 @@ export function MessengerBody({
             onDismissSearch={() => setSearchFocused(false)}
             onToggleUnreadOnly={() =>
               setUnreadOnly((v) => {
-                const next = !v;
-                if (next) setSearchFocused(false);
-                return next;
+                if (!v) setSearchFocused(false);
+                return !v;
               })
             }
             onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
@@ -309,6 +314,7 @@ export function MessengerBody({
                 onOpenThread={onOpenThread}
                 onCloseThread={onCloseThread}
                 onBackToList={onBackToList}
+                onConversationRemoved={onConversationRemoved}
                 showWallpaper={false}
               />
             ) : (

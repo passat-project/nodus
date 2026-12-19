@@ -271,7 +271,11 @@ export function useActiveConversation(
   const lookupKey = chatKeys.conversationLookup(conversationId ?? '');
   const cachedResult = queryClient.getQueryData<ConversationListItem | null>(lookupKey);
   const cachedError = queryClient.getQueryState(lookupKey)?.status === 'error';
-  const terminal = settledId === conversationId && (cachedResult !== undefined || cachedError);
+  // Явный `null` в кэше lookup выставляется после выхода/удаления беседы (#1687, #1688):
+  // повторный 5-страничный скан страниц не запускаем независимо от `settledId`.
+  const terminal =
+    cachedResult === null ||
+    (settledId === conversationId && (cachedResult !== undefined || cachedError));
   const lookup = useConversationLookup(
     conversationId ?? '',
     Boolean(conversationId) && listReady && !inLoaded && !terminal,
@@ -399,11 +403,14 @@ export { cachedConversation } from './conversation-rows.js';
  *  открытие профиля не создаёт диалог молча, find-or-create уходит только
  *  при первом показе вкладки «Чат». */
 export function useDirectConversation(userId: string, options: { enabled?: boolean } = {}) {
-  return useQuery({
-    queryKey: chatKeys.direct(userId),
+  const queryClient = useQueryClient();
+  const queryKey = chatKeys.direct(userId);
+  const removed = queryClient.getQueryData(queryKey) === null;
+  return useQuery<ConversationListItem | null>({
+    queryKey,
     queryFn: () =>
       api<ConversationListItem>(`/chat/conversations/direct/${userId}`, { method: 'POST' }),
-    enabled: userId.length > 0 && (options.enabled ?? true),
+    enabled: userId.length > 0 && !removed && (options.enabled ?? true),
     // 404 — уволенный без истории переписки (#343): ответ окончательный.
     retry: (failureCount, error) =>
       !(error instanceof ApiError && error.status === 404) && failureCount < 1,

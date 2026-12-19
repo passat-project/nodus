@@ -14,6 +14,7 @@ import {
   forgetRemovedConversation,
 } from '../chat/conversation-list-invalidation.js';
 import { affectedProjectSpaceIds, cachedConversation } from '../chat/conversation-rows.js';
+import { favoriteKeys } from '../chat/favorites-api.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCalendarKeys } from './calendar-invalidation.js';
@@ -75,6 +76,37 @@ export function handleAboutMeMembership(
     for (const key of keys) batcher.push(key, 'list', { force: true });
   }
   return true;
+}
+
+/**
+ * Обрабатывает полное удаление беседы администратором (#1688):
+ * гасит голосовой плеер, синхронно убирает беседу из локальных кэшей и
+ * инвалидирует списки, сводку непрочитанных и «Избранное» (каскад закладок).
+ */
+export function handleConversationDeleted(
+  queryClient: QueryClient,
+  batcher: EchoAwareBatcher,
+  conversationId: string | null,
+): void {
+  if (!conversationId) {
+    batcher.push(chatKeys.conversations(), 'list', { force: true });
+    return;
+  }
+  useVoicePlayerStore.getState().stopIfConversation(conversationId);
+  const spaceIds = forgetRemovedConversation(queryClient, conversationId);
+  // Ярус `list` (окно + джиттер 800 мс) защищает API от одновременного залпа до 200 клиентов.
+  // `unreadSummary()` уже входит в `invalidateConversationLists` — второй push не нужен.
+  batcher.push(chatKeys.conversations(), 'list', { force: true });
+  batcher.push(favoriteKeys.all, 'list', { force: true });
+  for (const spaceId of spaceIds) {
+    const keys = [
+      chatKeys.projectSpaceSummary(spaceId),
+      chatKeys.projectConversationsPrefix(spaceId),
+      chatKeys.projectFeed(spaceId),
+      ...(spaceId !== NO_PROJECT_SPACE_ID ? [chatKeys.projectNodesSummary(spaceId)] : []),
+    ];
+    for (const key of keys) batcher.push(key, 'list', { force: true });
+  }
 }
 
 /**

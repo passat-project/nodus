@@ -38,6 +38,7 @@ export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
 
 /** Подписчик событий сообщений чата для актуализации поисковой проекции. */
 export const SearchIndexMessageHandler = handlerFor('SearchIndexMessageHandler', [
+  CHAT_EVENTS.CONVERSATION_DELETED,
   CHAT_EVENTS.MESSAGE_SENT,
   CHAT_EVENTS.MESSAGE_EDITED,
   CHAT_EVENTS.MESSAGE_DELETED,

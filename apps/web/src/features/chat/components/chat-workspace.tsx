@@ -37,6 +37,7 @@ export function ChatWorkspace({
   onOpenThread,
   onCloseThread,
   onBackToList,
+  onConversationRemoved,
   showWallpaper = true,
 }: {
   conversation: ConversationListItem;
@@ -45,6 +46,8 @@ export function ChatWorkspace({
   onCloseThread: () => void;
   /** Возврат к списку бесед в мобильном master-detail режиме (#1283). */
   onBackToList?: () => void;
+  /** Уход с открытой беседы после выхода или админского удаления (#1687, #1688). */
+  onConversationRemoved?: () => void;
   /** Отключается в мессенджере, где фон лежит на общем правом контейнере (без скачка при Esc). */
   showWallpaper?: boolean;
 }) {
@@ -177,6 +180,8 @@ export function ChatWorkspace({
         onOpenSearch={() => setSearchView(true)}
         onAddMembers={() => setAddMembersOpen(true)}
         onOpenNotesSource={setNotesSource}
+        showChatActions
+        onConversationRemoved={onConversationRemoved ?? onBackToList}
       />
       {addMembersOpen ? (
         <AddMembersDialog conversation={conversation} onClose={() => setAddMembersOpen(false)} />

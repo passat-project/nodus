@@ -52,4 +52,31 @@ describe('ConversationMenu — «Скрыть» (#1092)', () => {
       }),
     );
   });
+
+  it('для группы показывает «Покинуть чат» и НЕ показывает «Удалить чат полностью» (#1687, #1688)', async () => {
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ConversationMenu
+          conversation={
+            {
+              id: 'c-group',
+              type: 'group',
+              systemKey: null,
+              pinned: false,
+              muted: false,
+              snoozed: false,
+              membersPreview: [],
+              myRole: 'member',
+            } as unknown as ConversationListItem
+          }
+        >
+          <div>группа</div>
+        </ConversationMenu>
+      </QueryClientProvider>,
+    );
+    fireEvent.contextMenu(screen.getByText('группа'));
+    expect(await screen.findByText(ui.chat.leaveChat)).toBeTruthy();
+    expect(screen.queryByText(ui.chat.adminDeleteChat)).toBeNull();
+  });
 });

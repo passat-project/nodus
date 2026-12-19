@@ -174,6 +174,13 @@ export function ChatPage() {
       nodusOverlay?: boolean;
     } | null;
 
+  const goToListReplace = () =>
+    void navigate({
+      to: '/chat',
+      search: (p) => ({ ...p, thread: undefined, project: undefined, message: undefined }),
+      replace: true,
+    });
+
   return (
     <MessengerBody
       tab={tab}
@@ -202,10 +209,7 @@ export function ChatPage() {
                     project: projectId,
                     thread: undefined,
                   }),
-                  state: (prev) => ({
-                    ...cleanChatLayerState(prev),
-                    nodusMobileProject: true,
-                  }),
+                  state: (prev) => ({ ...cleanChatLayerState(prev), nodusMobileProject: true }),
                 });
                 return;
               }
@@ -280,18 +284,12 @@ export function ChatPage() {
             popWithProjectDrill(state);
             return;
           }
-          void navigate({
-            to: '/chat',
-            search: (prev) => ({ ...prev, thread: undefined, project: undefined }),
-            replace: true,
-          });
+          goToListReplace();
           return;
         }
-        void navigate({
-          to: '/chat',
-          search: (prev) => ({ ...prev, thread: undefined }),
-        });
+        void navigate({ to: '/chat', search: (p) => ({ ...p, thread: undefined }) });
       }}
+      onConversationRemoved={goToListReplace}
       onTabChange={(nextTab) => {
         const mobile = isMobileViewport();
         void navigate({

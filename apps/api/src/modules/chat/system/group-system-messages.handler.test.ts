@@ -97,6 +97,40 @@ describe('GroupSystemMessagesHandler (#313, #733)', () => {
     );
 
     await handler.handle(
+      makeEvent(CHAT_EVENTS.MEMBER_REMOVED, {
+        conversationId: 'conv-1',
+        userId: 'u2',
+        actorId: 'u2',
+        left: true,
+      }),
+    );
+    expect(systemMessages.post).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        actorId: 'u2',
+        block: { kind: 'system', event: 'chat_member_left' },
+      }),
+    );
+
+    await handler.handle(
+      makeEvent(CHAT_EVENTS.MEMBER_ROLE_CHANGED, {
+        conversationId: 'conv-1',
+        userId: 'u2',
+        role: 'owner',
+        actorId: 'u-old-owner',
+      }),
+    );
+    expect(systemMessages.post).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        actorId: '00000000-0000-0000-0000-000000000000',
+        block: expect.objectContaining({
+          event: 'chat_member_role_changed',
+          role: 'owner',
+          systemActor: true,
+        }),
+      }),
+    );
+
+    await handler.handle(
       makeEvent(CHAT_EVENTS.CONVERSATION_UPDATED, {
         conversationId: 'conv-1',
         title: 'Рабочая группа КР',

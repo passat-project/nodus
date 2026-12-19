@@ -23,6 +23,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
 import {
+  ErrorCode,
   chatUnreadSummarySchema,
   conversationDraftSchema,
   conversationInfoBodySchema,
@@ -55,7 +56,6 @@ import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { ErrorCode } from '@nodus/contracts';
 import { ConversationsService } from './conversations.service.js';
 
 const uuidSchema = z.uuid();
