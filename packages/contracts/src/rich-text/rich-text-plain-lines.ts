@@ -69,13 +69,15 @@ function stripPairedInlineMark(line: string, mark: string): string {
   return out;
 }
 
-/** Превращает Markdown-ссылки `[текст](url)` в `текст` за линейное время O(N) (без ReDoS).
- *  Для каждого `](` берётся ближайшая слева `[`, а `[`/`]` внутри `label` запрещены,
- *  поэтому пометки вида `[П-1]` или `[прим.]` перед ссылкой никогда не склеиваются с ней. */
+/** Превращает Markdown-ссылки `[текст](url)` в `текст` за строго линейное время O(N) (без ReDoS).
+ *  Индекс последней `[` обновляется одним монотонным указателем `scan` слева от `](`,
+ *  а `[`/`]` внутри `label` запрещены, поэтому пометки вида `[П-1]` перед ссылкой не склеиваются. */
 function unwrapMarkdownLinks(line: string): string {
   if (!line.includes('](')) return line;
   let out = '';
   let i = 0;
+  let scan = 0;
+  let lastOpen = -1;
   while (i < line.length) {
     const mid = line.indexOf('](', i);
     if (mid === -1) {
@@ -87,12 +89,20 @@ function unwrapMarkdownLinks(line: string): string {
       out += line.slice(i);
       break;
     }
-    const open = mid > i ? line.lastIndexOf('[', mid - 1) : -1;
-    if (open < i) {
+    if (scan < i) {
+      scan = i;
+      lastOpen = -1;
+    }
+    while (scan < mid) {
+      if (line[scan] === '[') lastOpen = scan;
+      scan += 1;
+    }
+    if (lastOpen < i) {
       out += line.slice(i, mid + 2);
       i = mid + 2;
       continue;
     }
+    const open = lastOpen;
     const label = line.slice(open + 1, mid);
     const url = line.slice(mid + 2, close).trim();
     if (
@@ -106,10 +116,12 @@ function unwrapMarkdownLinks(line: string): string {
       // Для неразвёрнутой ссылки вида `[](url)` оставляем URL (кроме внутренних file-токенов).
       out += label.trim().length > 0 ? label : url.startsWith('nodus-file://') ? '' : url;
       i = close + 1;
+      lastOpen = -1;
       continue;
     }
     out += line.slice(i, mid + 2);
     i = mid + 2;
+    lastOpen = -1;
   }
   return out;
 }
