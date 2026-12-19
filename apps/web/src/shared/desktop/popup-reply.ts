@@ -12,6 +12,7 @@ import { cachedConversation } from '../chat/chat-queries.js';
 import { applyReadReceipt } from '../chat/read-receipt-cache.js';
 import { enqueueSend } from '../chat/send-queue.js';
 import { isEntityId } from '../lib/entity-id.js';
+import { syncOwnRead } from '../socket/read-sync.js';
 import { takePopupTarget, type PopupTarget } from './popup-targets.js';
 
 /** Префикс id попапа правки (journal-popup): дедуп стека отдельно от оригинала. */
@@ -48,28 +49,53 @@ export async function sendPopupReply(
     onFailure(event.conversationId, threadRootId);
     return;
   }
-  markRepliedRead(queryClient, target, sent.seq);
+  markRepliedRead(queryClient, target, threadRootId, sent.seq);
 }
 
 /**
- * Ответ из попапа = прочитано (#1078): квитанция до сообщения, на которое
- * ответили (seq из реестра; неизвестен — seq самого ответа), в ОБЛАСТИ этого
- * сообщения — ответ треда квитируется с `threadRootId` (гаснет и точка
- * «есть новые» на посте). Пришедшее позже отвеченного остаётся
- * непрочитанным. Действие явное — модель внимания (#770) его не гейтит;
- * квитанция фоновая: сбой догонит лента при открытии беседы.
+ * Ответ из попапа = прочитано (#1078, #1677):
+ * - ответ на **сообщение внутри треда** (`target.threadRootId !== null`) квитирует
+ *   именно этот тред и не трогает общий `ownReadWatermark` канала (чтобы не гасить
+ *   непрочитанный пост ленты или другой тред);
+ * - ответ на **корневой пост канала** (`target.threadRootId === null`, а отправка
+ *   ушла в `effectiveThreadRootId = messageId`) квитирует сам корневой пост в ленте
+ *   канала (сам ответ уже поднял `thread_participants.last_read_seq` на сервере) и
+ *   обновляет `threadStates`.
  */
-function markRepliedRead(queryClient: QueryClient, target: PopupTarget, replySeq: number): void {
+function markRepliedRead(
+  queryClient: QueryClient,
+  target: PopupTarget,
+  effectiveThreadRootId: string | null,
+  replySeq: number,
+): void {
   const upToSeq = target.seq ?? replySeq;
-  const { conversationId, threadRootId } = target;
+  const { conversationId } = target;
+  // Квитанция идёт в область самого сообщения-причины (лента для корневого поста, тред для ответа в треде).
+  const readThreadRootId = target.threadRootId;
+  const convType = target.conversationType ?? cachedConversation(queryClient, conversationId)?.type;
+  const isChannelThreadRead =
+    Boolean(readThreadRootId) && (!convType || convType === 'project_channel');
   void api<ReadConversationResult>(`/chat/conversations/${conversationId}/read`, {
     method: 'POST',
-    body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
+    body: { upToSeq, ...(readThreadRootId ? { threadRootId: readThreadRootId } : {}) },
   })
     // Число непрочитанного — из ответа сервера (#1127), не слепой ноль.
-    .then((receipt) => applyReadReceipt(queryClient, conversationId, receipt))
+    .then((receipt) => {
+      // Не двигаем общий watermark всей беседы по квитанции треда канала (#1677).
+      if (!isChannelThreadRead) {
+        const readAtMs = receipt.readAt ? Date.parse(receipt.readAt) : undefined;
+        syncOwnRead(
+          conversationId,
+          receipt.upToSeq,
+          readAtMs !== undefined && !Number.isNaN(readAtMs) ? readAtMs : undefined,
+        );
+      }
+      return applyReadReceipt(queryClient, conversationId, receipt, {
+        threadRootId: readThreadRootId,
+      });
+    })
     .then(() => {
-      if (threadRootId) {
+      if (effectiveThreadRootId || readThreadRootId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       }
     })
@@ -111,7 +137,7 @@ export async function resolvePopupTarget(event: PopupReplyEvent): Promise<PopupT
  *  иначе (личная, группа, чат задачи/письма, тип неизвестен) — лента. */
 export function replyThreadRootId(queryClient: QueryClient, target: PopupTarget): string | null {
   if (target.threadRootId) return target.threadRootId;
-  const channel =
-    cachedConversation(queryClient, target.conversationId)?.type === 'project_channel';
-  return channel && target.messageId ? target.messageId : null;
+  const type =
+    target.conversationType ?? cachedConversation(queryClient, target.conversationId)?.type;
+  return type === 'project_channel' && target.messageId ? target.messageId : null;
 }

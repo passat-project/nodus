@@ -263,13 +263,7 @@ function nextReactions(
  *  вызывающий (socket-invalidation).
  *  Ref читателя — из membersPreview беседы в кэше списка; нет кэша/ref —
  *  false: вызывающий инвалидирует по-старому. */
-export function applyReadEvent(
-  queryClient: QueryClient,
-  payload: Pick<
-    ChatMessageReadPayload,
-    'conversationId' | 'userId' | 'upToSeq' | 'readAt' | 'threadRootId' | 'unreadCount' | 'lastSeq'
-  >,
-): boolean {
+export function applyReadEvent(queryClient: QueryClient, payload: ChatMessageReadPayload): boolean {
   const me = useAuthStore.getState().user;
   const meId = me?.id ?? null;
   const conversation = cachedConversation(queryClient, payload.conversationId);

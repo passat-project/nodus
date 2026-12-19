@@ -49,7 +49,8 @@ export interface ListProjectFeedParams {
   cursor?: { at: string; id: string };
 }
 
-/** Предикат «важное сообщение (`high`)» для расчёта 4 бакетов внутри «Ленты». */
+/** Предикат «важное сообщение (`high`)» для расчёта 4 бакетов внутри «Ленты» (#1677):
+ *  только `@упоминания` / `@all` и прямые ответы (`reply`) на сообщения пользователя. */
 const feedImportantSql = (userId: string): Prisma.Sql => Prisma.sql`(
   (um.mentioned_user_ids IS NOT NULL AND (
     um.mentioned_user_ids @> to_jsonb(${userId}::text)
@@ -58,7 +59,6 @@ const feedImportantSql = (userId: string): Prisma.Sql => Prisma.sql`(
   OR (um.reply_to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM messages rm WHERE rm.id = um.reply_to_id AND rm.author_id = ${userId}::uuid
   ))
-  OR (c.type = 'project_channel' AND um.thread_root_id IS NOT NULL)
 )`;
 
 /**

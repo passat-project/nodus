@@ -104,7 +104,9 @@ export const ACTIVITY_EXPR = (userId: string): Prisma.Sql => Prisma.sql`
     ELSE c.last_message_at
   END`;
 
-/** Условие «важное сообщение (`high`)» внутри `UNREAD_BUCKETS_LATERAL` (#456, Р4). */
+/** Условие «важное сообщение (`high`)» внутри `UNREAD_BUCKETS_LATERAL` (#456, Р4, #1677):
+ *  личка, `@упоминания` / `@all` и прямые ответы (`reply`) на сообщения пользователя.
+ *  Обычные ответы в наблюдаемых тредах канала без упоминания/реплая считаются `normal`. */
 const IMPORTANT_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
   c.type = 'direct'
   OR (um.mentioned_user_ids IS NOT NULL AND (
@@ -114,15 +116,14 @@ const IMPORTANT_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
   OR (um.reply_to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM messages rm WHERE rm.id = um.reply_to_id AND rm.author_id = ${userId}::uuid
   ))
-  OR (c.type = 'project_channel' AND um.thread_root_id IS NOT NULL)
 )`;
 
 /**
  * Единый `LATERAL` для 4 бакетов непрочитанных (#456, Р4) одним range-сканом
  * `(conversation_id, seq)`:
  * - `unread_urgent`: срочные с молнией (`um.urgent = true`, пробивают Mute и `following=false`);
- * - `unread_important`: личка, `@упоминания`, прямые ответы, наблюдаемые треды Канала (если `!muted`);
- * - `unread_normal`: обычные `text`/`poll` в незамьюченных беседах с `following = true`;
+ * - `unread_important`: личка, `@упоминания` и прямые ответы на мои сообщения (если `!muted`);
+ * - `unread_normal`: обычные `text`/`poll` (и ответы в наблюдаемых тредах Канала без упоминания/реплая) в незамьюченных беседах с `following = true`;
  * - `unread_quiet`: замьюченные (кроме `urgent`) и системные блоки переходов (`following = true`).
  * При `cm.snoozed = true` все 4 бакета равны `0`.
  */

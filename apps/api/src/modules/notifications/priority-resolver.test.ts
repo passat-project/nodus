@@ -51,7 +51,7 @@ describe('KIND_PRIORITY', () => {
     expect(KIND_PRIORITY['urgent.message']).toBe('urgent');
     expect(KIND_PRIORITY['chat.direct_message']).toBe('high');
     expect(KIND_PRIORITY['chat.mention']).toBe('high');
-    expect(KIND_PRIORITY['chat.thread_reply']).toBe('high');
+    expect(KIND_PRIORITY['chat.thread_reply']).toBe('medium');
     expect(KIND_PRIORITY['chat.group_message']).toBe('medium');
     expect(KIND_PRIORITY['chat.channel_post']).toBe('medium');
     expect(KIND_PRIORITY['chat.message_edited']).toBe('medium');
@@ -111,11 +111,11 @@ describe('resolveMessageNotifications', () => {
     expect(one(list, BOB)).toEqual({ userId: BOB, priority: 'medium', kind: 'chat.group_message' });
   });
 
-  it('ряд 5: ответ в треде — high ТОЛЬКО наблюдателям трэда (B8, #300)', () => {
+  it('ряд 5: ответ в треде — medium ТОЛЬКО наблюдателям трэда (#300, #1677)', () => {
     const list = resolveMessageNotifications(
       input({ threadRootId: THREAD_ROOT, threadWatcherIds: [BOB] }),
     );
-    expect(one(list, BOB)).toEqual({ userId: BOB, priority: 'high', kind: 'chat.thread_reply' });
+    expect(one(list, BOB)).toEqual({ userId: BOB, priority: 'medium', kind: 'chat.thread_reply' });
     // Не-наблюдатель не получает уведомления вовсе (канон раунда 3).
     expect(list.some((n) => n.userId === ALICE)).toBe(false);
   });
@@ -183,6 +183,21 @@ describe('resolveMessageNotifications', () => {
     );
     expect(one(list, ALICE).kind).toBe('chat.mention');
     expect(one(list, BOB).kind).toBe('chat.thread_reply');
+  });
+
+  it('#1677: ответ в треде direct сохраняет высокий приоритет chat.direct_message', () => {
+    const list = resolveMessageNotifications(
+      input({
+        conversationType: 'direct',
+        threadRootId: THREAD_ROOT,
+        threadWatcherIds: [ALICE],
+      }),
+    );
+    expect(one(list, ALICE)).toEqual({
+      userId: ALICE,
+      priority: 'high',
+      kind: 'chat.direct_message',
+    });
   });
 
   it('muted-упоминание — low: журнал честен, приоритет понижен', () => {

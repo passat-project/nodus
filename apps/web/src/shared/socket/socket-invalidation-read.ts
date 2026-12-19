@@ -42,13 +42,18 @@ export function dispatchMessageReadInvalidation({
   if (own) {
     applyReadEvent(queryClient, payload as never);
     if (conversationId && typeof payload.upToSeq === 'number') {
-      const parsedReadAt =
-        typeof payload.readAt === 'string' ? Date.parse(payload.readAt) : Number.NaN;
-      syncOwnRead(
-        conversationId,
-        payload.upToSeq,
-        Number.isNaN(parsedReadAt) ? undefined : parsedReadAt,
-      );
+      const convType = cachedConversation(queryClient, conversationId)?.type;
+      const isChannelThread =
+        Boolean(payload.threadRootId) && (!convType || convType === 'project_channel');
+      if (!isChannelThread) {
+        const parsedReadAt =
+          typeof payload.readAt === 'string' ? Date.parse(payload.readAt) : Number.NaN;
+        syncOwnRead(
+          conversationId,
+          payload.upToSeq,
+          Number.isNaN(parsedReadAt) ? undefined : parsedReadAt,
+        );
+      }
       push(batcher, conversationId, 'states');
       if (
         !cachedConversation(queryClient, conversationId) &&

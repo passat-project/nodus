@@ -41,7 +41,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'chat.direct_message': 'high',
   'chat.group_message': 'medium',
   'chat.mention': 'high',
-  'chat.thread_reply': 'high',
+  // Обычный ответ в наблюдаемом треде — рабочий (medium), а не красный (#1677);
+  // личное `@упоминание` внутри треда по-прежнему даёт `chat.mention` (high).
+  'chat.thread_reply': 'medium',
   'chat.channel_post': 'medium',
   // Осознанная правка с колокольчиком (#1624): видима серым счётчиком и попапом
   // на ПК, но явно исключена из Web Push на телефон.
@@ -129,8 +131,9 @@ function kindFor(
 ): NotificationKind {
   if (input.urgent) return 'urgent.message';
   if (mentioned.has(userId)) return 'chat.mention';
-  if (threadWatchers.has(userId)) return 'chat.thread_reply';
+  // Личный чат всегда сохраняет высокий приоритет — даже в треде (#1677).
   if (input.conversationType === 'direct') return 'chat.direct_message';
+  if (threadWatchers.has(userId)) return 'chat.thread_reply';
   if (input.conversationType === 'project_channel') return 'chat.channel_post';
   return 'chat.group_message';
 }

@@ -4,12 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   api: vi.fn(),
   settle: vi.fn(),
+  syncOwnRead: vi.fn(),
   conversationType: undefined as string | undefined,
 }));
 
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
 vi.mock('../chat/read-receipt-cache.js', () => ({
   applyReadReceipt: (...args: unknown[]) => h.settle(...args),
+}));
+vi.mock('../socket/read-sync.js', () => ({
+  syncOwnRead: (...args: unknown[]) => h.syncOwnRead(...args),
 }));
 vi.mock('../chat/chat-queries.js', () => ({
   cachedConversation: (_client: unknown, id: string) =>
@@ -148,11 +152,13 @@ describe('sendPopupReply — ответ гасит непрочитанност�
   afterEach(() => {
     h.api.mockReset();
     h.settle.mockReset();
+    h.syncOwnRead.mockReset();
     h.conversationType = undefined;
     resetPopupTargets();
   });
 
   it('ответ в обсуждении квитирует тред до отвеченного сообщения', async () => {
+    h.conversationType = 'group';
     rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: ROOT, messageId: MSG, seq: 7 });
     const receipt = { upToSeq: 7, lastSeq: 7, unreadCount: 0 };
     h.api.mockImplementation(async (path: string) =>
@@ -168,18 +174,67 @@ describe('sendPopupReply — ответ гасит непрочитанност�
     const [path, init] = readCall()!;
     expect(path).toBe(`/chat/conversations/${CONV}/read`);
     expect(init?.body).toEqual({ upToSeq: 7, threadRootId: ROOT });
-    // В кэш ложится остаток из ответа сервера (#1127), не слепой ноль.
-    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt));
+    // В кэш ложится остаток из ответа сервера (#1127) с областью треда и syncOwnRead (#1677).
+    await vi.waitFor(() => {
+      expect(h.syncOwnRead).toHaveBeenCalledWith(CONV, 7, undefined);
+      expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt, { threadRootId: ROOT });
+    });
   });
 
-  it('пост канала: ответ ушёл в обсуждение, квитанция — ленты до поста', async () => {
-    h.conversationType = 'project_channel';
-    rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 12 });
+  it('пост канала: ответ уходит в обсуждение, квитанция — в ленту поста с threadStates (#1677)', async () => {
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    rememberPopupTarget(MSG, {
+      conversationId: CONV,
+      conversationType: 'project_channel',
+      threadRootId: null,
+      messageId: MSG,
+      seq: 12,
+    });
+    const receipt = { upToSeq: 12, lastSeq: 50, unreadCount: 0 };
+    h.api.mockImplementation(async (path: string) =>
+      path.includes('/lookup')
+        ? { items: [] }
+        : path.endsWith('/read')
+          ? receipt
+          : { id: 'sent', seq: 50 },
+    );
 
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
 
     expect(sendCall()![1]?.body).toMatchObject({ threadRootId: MSG });
     expect(readCall()![1]?.body).toEqual({ upToSeq: 12 });
+    await vi.waitFor(() => {
+      expect(h.syncOwnRead).toHaveBeenCalledWith(CONV, 12, undefined);
+      expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt, { threadRootId: null });
+      expect(invalidate).toHaveBeenCalled();
+    });
+    invalidate.mockRestore();
+  });
+
+  it('ответ внутри треда канала не двигает общий syncOwnRead (#1677)', async () => {
+    rememberPopupTarget(MSG, {
+      conversationId: CONV,
+      conversationType: 'project_channel',
+      threadRootId: ROOT,
+      messageId: MSG,
+      seq: 18,
+    });
+    const receipt = { upToSeq: 18, lastSeq: 50, unreadCount: 1 };
+    h.api.mockImplementation(async (path: string) =>
+      path.includes('/lookup')
+        ? { items: [] }
+        : path.endsWith('/read')
+          ? receipt
+          : { id: 'sent', seq: 50 },
+    );
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+
+    expect(readCall()![1]?.body).toEqual({ upToSeq: 18, threadRootId: ROOT });
+    await vi.waitFor(() => {
+      expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt, { threadRootId: ROOT });
+    });
+    expect(h.syncOwnRead).not.toHaveBeenCalled();
   });
 
   it('seq отвеченного неизвестен (попап из журнала) — квитанция до самого ответа', async () => {

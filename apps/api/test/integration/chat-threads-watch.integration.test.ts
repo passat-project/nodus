@@ -109,7 +109,7 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: трэды — наблюда�
     const states = await statesOf(carol);
     expect(states.find((s) => s.threadRootId === root.id)).toMatchObject({
       watched: true,
-      unreadCount: 2, // оба ответа выше её watermark трэда (0)
+      unreadCount: 0, // старые ответы до подписки «Следить» не вспыхивают непрочитанными (#1677)
     });
 
     const off = await fx.api(

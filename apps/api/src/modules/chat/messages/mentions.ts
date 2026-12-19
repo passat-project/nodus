@@ -156,17 +156,30 @@ export async function resolveMentionNonMembers(
 }
 
 /** Упомянутые — наблюдатели трэда этого сообщения (для корневого — его
- *  будущего треда); автора упоминание не добавляет (он и так участник). */
+ *  будущего треда); автора упоминание не добавляет (он и так участник).
+ *  Если передан `initialLastReadSeqOverride`, используется он (например, хвост
+ *  существующего треда при правке корня или старого ответа, #1677); иначе при
+ *  передаче `messageSeq` новая строка получает стартовый watermark `seq - 1`,
+ *  чтобы само сообщение с `@упоминанием` было непрочитанным, а более старые ответы
+ *  в треде не вспыхивали разом. */
 export async function addMentionWatchers(
   threadParticipants: ThreadParticipantsRepository,
   tx: TransactionClient,
   threadRootId: string,
   mentionedIds: string[],
   authorId: string,
+  messageSeq?: bigint,
+  initialLastReadSeqOverride?: bigint,
 ): Promise<void> {
+  const initialLastReadSeq =
+    initialLastReadSeqOverride !== undefined
+      ? initialLastReadSeqOverride
+      : messageSeq !== undefined && messageSeq > 0n
+        ? messageSeq - 1n
+        : undefined;
   for (const mentionedId of mentionedIds) {
     if (mentionedId === authorId) continue;
-    await threadParticipants.upsert(threadRootId, mentionedId, 'mentioned', tx);
+    await threadParticipants.upsert(threadRootId, mentionedId, 'mentioned', tx, initialLastReadSeq);
   }
 }
 

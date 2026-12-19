@@ -77,6 +77,7 @@ export async function applyMessageEditMutation(
     vault: Pick<VaultWriteRepository, 'applyMessageEdited'>;
     backlinks?: Pick<BacklinksWriteRepository, 'applyEdited'>;
     lifecycle: Pick<MessagesLifecycleRepository, 'updateEditText'>;
+    messages?: Pick<MessagesRepository, 'findMaxThreadSeq'>;
     threadParticipants: ThreadParticipantsRepository;
     eventBus: Pick<EventBus, 'emit'>;
   },
@@ -127,13 +128,26 @@ export async function applyMessageEditMutation(
       : body.textFormat !== undefined
         ? await deps.lifecycle.updateEditText(...editArgs, body.textFormat)
         : await deps.lifecycle.updateEditText(...editArgs);
-  if (message.text !== body.text) {
+  if (message.text !== body.text && mentionMatches.length > 0) {
+    const rootId = message.threadRootId ?? messageId;
+    const maxThreadSeq =
+      typeof deps.messages?.findMaxThreadSeq === 'function'
+        ? await deps.messages.findMaxThreadSeq(conversationId, rootId, tx)
+        : null;
+    // При правке корневого поста или не-последнего ответа ставим watermark на текущий хвост треда,
+    // чтобы не подсветить непрочитанными старые ответы после редактируемого сообщения (#1677).
+    const watermarkOverride =
+      maxThreadSeq !== null && (message.threadRootId === null || updated.seq < maxThreadSeq)
+        ? maxThreadSeq
+        : undefined;
     await addMentionWatchers(
       deps.threadParticipants,
       tx,
-      message.threadRootId ?? messageId,
+      rootId,
       mentionMatches,
       userId,
+      updated.seq,
+      watermarkOverride,
     );
   }
   await emitMessageEditedEvent(deps.eventBus, tx, {

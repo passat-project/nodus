@@ -177,7 +177,34 @@ describe('notifyDesktopMessage', () => {
     );
     await flush();
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
-      expect.objectContaining({ threadRootId: THREAD_ROOT }),
+      expect.objectContaining({ threadRootId: THREAD_ROOT, priority: 'medium' }),
+    );
+  });
+
+  it('#1677: прямой reply на моё сообщение в трэде — priority high', async () => {
+    setShellVisibleFromShell(false);
+    notifyDesktopMessage(
+      messagePayload({
+        threadRootId: THREAD_ROOT,
+        message: {
+          ...messagePayload().message,
+          threadRootId: THREAD_ROOT,
+          reply: {
+            id: '00000000-0000-4000-8000-000000000099',
+            author: { id: ME, displayName: 'Я', avatarUrl: null },
+            text: 'Мой прошлый ответ',
+            quoteText: null,
+            attachmentKind: null,
+            deleted: false,
+            obliterated: false,
+          },
+        },
+      }),
+      queryClientWith({}, { states: [THREAD_ROOT] }),
+    );
+    await flush();
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ threadRootId: THREAD_ROOT, priority: 'high' }),
     );
   });
 

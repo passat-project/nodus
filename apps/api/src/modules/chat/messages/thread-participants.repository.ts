@@ -18,16 +18,21 @@ export class ThreadParticipantsRepository {
   }
 
   /** Участник треда (уведомления — только им; заполняется с первого ответа).
-   *  source: author | replier | watcher (кнопка «Следить») | mentioned (@). */
+   *  source: author | replier | watcher (кнопка «Следить») | mentioned (@).
+   *  `initialLastReadSeq` задаёт стартовый watermark только при создании новой строки
+   *  (`ON CONFLICT DO NOTHING` не трогает существующего наблюдателя, #1677). */
   async upsert(
     threadRootId: string,
     userId: string,
     source: 'author' | 'replier' | 'watcher' | 'mentioned',
     tx: TransactionClient,
+    initialLastReadSeq?: bigint,
   ): Promise<void> {
+    const startSeq =
+      initialLastReadSeq !== undefined && initialLastReadSeq > 0n ? initialLastReadSeq : 0n;
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO thread_participants (thread_root_id, user_id, source)
-      VALUES (${threadRootId}::uuid, ${userId}::uuid, ${source})
+      INSERT INTO thread_participants (thread_root_id, user_id, source, last_read_seq)
+      VALUES (${threadRootId}::uuid, ${userId}::uuid, ${source}, ${startSeq.toString()}::bigint)
       ON CONFLICT DO NOTHING
     `);
   }
