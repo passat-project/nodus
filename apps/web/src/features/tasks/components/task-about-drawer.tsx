@@ -7,9 +7,11 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { BacklinksWindow } from '../../../shared/chat/backlinks-window.js';
+import { ChatFavoritesWindow } from '../../../shared/chat/chat-favorites-window.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ChatProfilePane } from '../../../shared/chat/chat-profile-pane.js';
 import { ConversationMembersPanel } from '../../../shared/chat/conversation-members.js';
+import { useConversationFavoritesCount } from '../../../shared/chat/vault-api.js';
 import { VaultWindow } from '../../../shared/chat/vault-window.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { useTaskHistory } from '../api/task-history-query.js';
@@ -64,8 +66,10 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
     [task.attachments],
   );
   const [vaultType, setVaultType] = useState<VaultItemType | null>(null);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
+  const favoritesCount = useConversationFavoritesCount(conversationId);
   const historyQuery = useTaskHistory(task.id);
   // Нажатия действий — строки журнала (#633, аудит Б3). Порядок серверный:
   // свежие первыми, курсор «Показать ещё» — старые.
@@ -147,7 +151,9 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
                 conversation={conversation}
                 backlinkTarget={{ kind: 'task', id: task.id }}
                 extraVaultCounts={extraCounts}
+                favoritesCount={favoritesCount}
                 onOpenVaultType={setVaultType}
+                onOpenFavorites={() => setFavoritesOpen(true)}
                 onOpenBacklinks={() => setBacklinksOpen(true)}
                 onOpenMembers={() => setMembersOpen(true)}
               />
@@ -157,7 +163,9 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
               <ChatProfilePane
                 backlinkTarget={{ kind: 'task', id: task.id }}
                 extraVaultCounts={extraCounts}
+                favoritesCount={favoritesCount}
                 onOpenVaultType={setVaultType}
+                onOpenFavorites={() => setFavoritesOpen(true)}
                 onOpenBacklinks={() => setBacklinksOpen(true)}
               />
             </div>
@@ -212,6 +220,14 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
           extraItems={extraItems}
           type={vaultType}
           onClose={() => setVaultType(null)}
+        />
+      ) : null}
+      {conversationId ? (
+        <ChatFavoritesWindow
+          conversationId={conversationId}
+          open={favoritesOpen}
+          onClose={() => setFavoritesOpen(false)}
+          headerClass={onClose ? 'h-10' : 'h-11'}
         />
       ) : null}
       <BacklinksWindow

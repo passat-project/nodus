@@ -7,6 +7,7 @@ import {
   Link2,
   LogOut,
   Music,
+  Star,
   Trash2,
   Users,
   Video,
@@ -58,7 +59,9 @@ export function ChatProfilePane({
   conversation,
   backlinkTarget,
   extraVaultCounts,
+  favoritesCount = 0,
   onOpenVaultType,
+  onOpenFavorites,
   onOpenBacklinks,
   onOpenMembers,
   showChatActions = false,
@@ -75,7 +78,11 @@ export function ChatProfilePane({
   backlinkTarget?: BacklinkTarget | null;
   /** Дополнительные счётчики категорий из самой сущности (например, файлы карточки задачи #495). */
   extraVaultCounts?: Partial<VaultCounts>;
+  /** Число личных закладок текущего пользователя в этой беседе (скрыто при 0). */
+  favoritesCount?: number;
   onOpenVaultType?: (type: VaultItemType) => void;
+  /** Открыть окно «Избранное» текущей беседы поверх правой панели. */
+  onOpenFavorites?: () => void;
   /** Открыть окно «Обратные ссылки» (#1395). */
   onOpenBacklinks?: () => void;
   /** Показывать действия выхода и админского удаления (только в мессенджере, не в карточках сущностей). */
@@ -208,6 +215,21 @@ export function ChatProfilePane({
             <span className="flex-1 truncate text-sm">{ui.chat.entityMentions.backlinksTitle}</span>
             <span className="font-mono text-label-sm tabular-nums text-muted-foreground">
               {backlinksCount}
+            </span>
+          </button>
+        ) : null}
+        {/* Личное «Избранное» текущей беседы (скрыто при 0, как остальные категории). */}
+        {conversationId && onOpenFavorites && favoritesCount > 0 ? (
+          <button
+            type="button"
+            onClick={onOpenFavorites}
+            title={ui.chat.vaultOpenCategory}
+            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent"
+          >
+            <Star className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span className="flex-1 truncate text-sm">{ui.chat.favoritesTab}</span>
+            <span className="font-mono text-label-sm tabular-nums text-muted-foreground">
+              {favoritesCount}
             </span>
           </button>
         ) : null}

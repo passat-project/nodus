@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FavoriteCard } from '@nodus/contracts';
+
+const h = vi.hoisted(() => ({
+  cards: [] as FavoriteCard[],
+  jump: vi.fn(),
+  removeMutate: vi.fn(),
+  updateMutate: vi.fn(),
+  openConversation: vi.fn(),
+  notesId: 'c-notes' as string | null,
+}));
+
+vi.mock('./favorites-api.js', () => ({
+  useFavorites: () => ({
+    data: { pages: [{ items: h.cards, nextCursor: null }] },
+    isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+  }),
+  useNotesConversationId: () => h.notesId,
+  useRemoveFavorite: () => ({ mutate: h.removeMutate, isPending: false }),
+  useUpdateFavorite: () => ({ mutate: h.updateMutate, isPending: false }),
+}));
+
+vi.mock('./use-vault-jump.js', () => ({
+  useVaultJump: () => h.jump,
+}));
+
+vi.mock('./chat-host.js', () => ({
+  useChatHostNavigation: () => ({ openConversation: h.openConversation }),
+}));
+
+vi.mock('../ui/use-frame-ready.js', () => ({
+  useFrameReady: () => true,
+}));
+
+vi.mock('../views/use-infinite-sentinel.js', () => ({
+  useInfiniteSentinel: vi.fn(),
+}));
+
+import { ChatFavoritesWindow } from './chat-favorites-window.js';
+
+function makeCard(overrides: Partial<FavoriteCard> & { messageId: string }): FavoriteCard {
+  return {
+    conversationId: 'c-direct',
+    conversationTitle: 'Анна Петрова',
+    conversationType: 'direct',
+    threadRootId: null,
+    author: {
+      id: 'u-1',
+      displayName: 'Петрова Анна Сергеевна',
+      avatarUrl: null,
+    },
+    text: 'Договорились сдать раздел КР в пятницу',
+    textFormat: 'plain',
+    attachments: [],
+    editedAt: null,
+    deletedAt: null,
+    urgent: false,
+    obliterated: false,
+    createdAt: '2026-12-18T10:15:00.000Z',
+    labels: [],
+    favoritedAt: '2026-12-18T10:20:00.000Z',
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  h.cards = [
+    makeCard({
+      messageId: 'm-1',
+      text: 'Смета по фундаменту утверждена',
+      labels: ['⭐', '✅'],
+      createdAt: '2026-12-18T12:00:00.000Z',
+    }),
+    makeCard({
+      messageId: 'm-2',
+      text: 'Реквизиты подрядчика для договора',
+      labels: ['💡'],
+      threadRootId: 'm-root',
+      createdAt: '2026-12-17T09:30:00.000Z',
+    }),
+  ];
+  h.jump.mockClear();
+  h.removeMutate.mockClear();
+  h.updateMutate.mockClear();
+  h.openConversation.mockClear();
+});
+
+afterEach(cleanup);
+
+describe('ChatFavoritesWindow', () => {
+  it('показывает карточки беседы, фильтрует по метке и прыгает к сообщению', () => {
+    render(<ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} />);
+
+    expect(screen.getByText('Смета по фундаменту утверждена')).toBeTruthy();
+    expect(screen.getByText('Реквизиты подрядчика для договора')).toBeTruthy();
+    expect(screen.getByText('в обсуждении')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '💡 (1)' }));
+    expect(screen.queryByText('Смета по фундаменту утверждена')).toBeNull();
+    expect(screen.getByText('Реквизиты подрядчика для договора')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('Реквизиты подрядчика для договора'));
+    expect(h.jump).toHaveBeenCalledWith('c-direct', 'm-2', 'm-root');
+  });
+
+  it('снимает звезду и открывает общий чат «Избранное»', () => {
+    render(<ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} />);
+
+    const unfavoriteButtons = screen.getAllByRole('button', { name: 'Убрать из избранного' });
+    fireEvent.click(unfavoriteButtons[0]!);
+    expect(h.removeMutate).toHaveBeenCalledWith('m-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть в «Избранном»' }));
+    expect(h.openConversation).toHaveBeenCalledWith('c-notes', null);
+  });
+
+  it('показывает пустое состояние, когда закладок нет', () => {
+    h.cards = [];
+    render(<ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} />);
+    expect(screen.getByText('В этом чате пока нет избранного')).toBeTruthy();
+  });
+});

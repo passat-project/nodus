@@ -103,6 +103,15 @@ export function useFavoriteSources(enabled = true) {
   });
 }
 
+/** Точный серверный счётчик личных закладок в конкретной беседе (#1691). */
+export function useConversationFavoritesCount(conversationId?: string | null, enabled = true) {
+  const sources = useFavoriteSources(enabled && Boolean(conversationId));
+  if (!conversationId) return 0;
+  return (
+    sources.data?.sources.find((source) => source.conversationId === conversationId)?.count ?? 0
+  );
+}
+
 /** Плоский список элементов секции (склейка страниц). */
 export function vaultItems(query: ReturnType<typeof useConversationVault>): VaultItem[] {
   return (query.data?.pages ?? []).flatMap((page) => page.items);
