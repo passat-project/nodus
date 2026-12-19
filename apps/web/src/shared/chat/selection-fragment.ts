@@ -11,6 +11,8 @@
  * что выделение целиком внутри СВОЕГО контейнера.
  */
 
+import { sanitizeClipboardHtml, wrapWithInlineAncestors } from './message-clipboard.js';
+
 /** Селектор хоста основного текста сообщения внутри контейнера. */
 const TEXT_HOST_SELECTOR = '[data-slot="message-text"]';
 
@@ -21,12 +23,15 @@ export interface CapturedMessageSelection {
   /** Текст для «Копировать»: чистый срез текста сообщения, а при выделении
    *  вне основного текста (цитата, имя файла, мета) — сам выделенный текст (#1697). */
   copy: string | null;
+  /** Безопасный HTML выделенного фрагмента для сохранения форматирования при вставке (#1699). */
+  copyHtml: string | null;
 }
 
 /** Пустой результат захвата выделения (используется для сброса состояния). */
 export const EMPTY_CAPTURED_SELECTION: CapturedMessageSelection = {
   quote: null,
   copy: null,
+  copyHtml: null,
 };
 
 /** Пересечение выделения с границами элемента (null — пересечения нет).
@@ -59,19 +64,27 @@ function clipRangeToHost(range: Range, host: Element): Range | null {
   return clipped.collapsed ? null : clipped;
 }
 
-/** Извлекает текст пересечения выделения с хостом основного текста сообщения.
- *  Когда оба конца внутри хоста, берём `selection.toString()` — в браузерах он
- *  лучше сохраняет переносы строк между абзацами, списками и `<br>`. */
-function readHostFragment(selection: Selection, host: Element): string | null {
+/** Извлекает текст (и безопасный HTML при `withHtml`) пересечения выделения
+ *  с хостом основного текста сообщения. Когда оба конца внутри хоста, берём
+ *  `selection.toString()` — в браузерах он лучше сохраняет переносы строк. */
+function readHostFragment(
+  selection: Selection,
+  host: Element,
+): { text: string; html: string | null } | null {
   const range = selection.getRangeAt(0);
-  if (host.contains(range.startContainer) && host.contains(range.endContainer)) {
-    const text = selection.toString().trim();
-    return text.length > 0 ? text : null;
-  }
-  const clipped = clipRangeToHost(range, host);
-  if (!clipped) return null;
-  const fragment = clipped.toString().trim();
-  return fragment.length > 0 ? fragment : null;
+  const bothInside = host.contains(range.startContainer) && host.contains(range.endContainer);
+  const targetRange = bothInside ? range : clipRangeToHost(range, host);
+  if (!targetRange) return null;
+  const raw = bothInside ? selection.toString() : targetRange.toString();
+  const text = raw.trim();
+  if (text.length === 0) return null;
+  const wrapped = wrapWithInlineAncestors(
+    targetRange.cloneContents(),
+    targetRange.commonAncestorContainer,
+    host,
+  );
+  const html = sanitizeClipboardHtml(wrapped);
+  return { text, html };
 }
 
 /** Текст выделения, ограниченный текстом сообщения; null — текста в
@@ -81,7 +94,7 @@ export function selectionFragmentIn(container: Element): string | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const host = container.querySelector(TEXT_HOST_SELECTOR);
   if (!host) return null;
-  return readHostFragment(selection, host);
+  return readHostFragment(selection, host)?.text ?? null;
 }
 
 /** Захват выделения внутри контейнера сообщения для цитирования и копирования.
@@ -99,10 +112,10 @@ export function captureMessageSelection(container: Element): CapturedMessageSele
   const host = container.querySelector(TEXT_HOST_SELECTOR);
   const hostFragment = host ? readHostFragment(selection, host) : null;
   if (hostFragment) {
-    return { quote: hostFragment, copy: hostFragment };
+    return { quote: hostFragment.text, copy: hostFragment.text, copyHtml: hostFragment.html };
   }
   // Выделение целиком во вложенном блоке вне основного текста (цитата, имя файла,
   // мета): цитату не порождаем (#1021), но «Копировать» кладёт выделенный текст (#1697).
   const raw = selection.toString().trim();
-  return { quote: null, copy: raw.length > 0 ? raw : null };
+  return { quote: null, copy: raw.length > 0 ? raw : null, copyHtml: null };
 }

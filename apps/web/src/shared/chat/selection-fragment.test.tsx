@@ -109,38 +109,45 @@ describe('selectionFragmentIn — цитата срезается до текс�
 });
 
 describe('captureMessageSelection — захват для цитирования и копирования (#1697)', () => {
-  it('выделение внутри текста сообщения заполняет и quote, и copy', () => {
+  it('выделение внутри текста сообщения заполняет quote, copy и copyHtml', () => {
     const host = renderMessage();
     const text = host.querySelector('[data-slot="message-text"]')!;
     selectRange(rangeOf(text, 6, text, 15));
     expect(captureMessageSelection(host)).toEqual({
       quote: 'сообщения',
       copy: 'сообщения',
+      copyHtml: 'сообщения',
     });
   });
 
-  it('заезд с имени автора или на чип файла: и quote, и copy срезаются до текста сообщения', () => {
+  it('заезд с имени автора или на чип файла: quote, copy и copyHtml срезаются до текста сообщения', () => {
     const host = renderMessage();
     const author = host.querySelector('[data-slot="author"]')!;
     const text = host.querySelector('[data-slot="message-text"]')!;
     selectRange(rangeOf(author, 0, text, 5));
-    expect(captureMessageSelection(host)).toEqual({ quote: 'текст', copy: 'текст' });
+    expect(captureMessageSelection(host)).toEqual({
+      quote: 'текст',
+      copy: 'текст',
+      copyHtml: 'текст',
+    });
 
     const file = host.querySelector('[data-slot="attachment-file"]')!;
     selectRange(rangeOf(text, 6, file, 10));
     expect(captureMessageSelection(host)).toEqual({
       quote: 'сообщения целиком',
       copy: 'сообщения целиком',
+      copyHtml: 'сообщения целиком',
     });
   });
 
-  it('выделение только на чипе файла: quote = null, copy = выделенный текст', () => {
+  it('выделение только на чипе файла: quote = null, copy = выделенный текст, copyHtml = null', () => {
     const host = renderMessage();
     const file = host.querySelector('[data-slot="attachment-file"]')!;
     selectRange(rangeOf(file, 0, file, 9));
     expect(captureMessageSelection(host)).toEqual({
       quote: null,
       copy: 'отчёт.pdf',
+      copyHtml: null,
     });
   });
 

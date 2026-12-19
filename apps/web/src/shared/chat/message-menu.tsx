@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { ContextMenu, ContextMenuTrigger } from '@nodus/ui/components/context-menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -17,6 +17,7 @@ import { focusComposerWhenFree } from './composer-focus.js';
 import { useDeleteDialog, useForwardDialog, useUnpinDialog } from './dialog-stores.js';
 import { useAddFavorites, useFavoriteIds, useRemoveFavorite } from './favorites-api.js';
 import { closeMenuThenRun } from './menu-close.js';
+import { copyPayloadFromMessage, writeClipboardPayload } from './message-clipboard.js';
 import { buildMessageItems, buildSelectionItems, type MenuItem } from './message-menu-items.js';
 import { MessageReplyProvider, type MessageReplyAction } from './message-reply.js';
 import { usePinToggle } from './pin-mutations.js';
@@ -226,11 +227,15 @@ export function MessageMenu({
             setReply(quoteText);
           },
           copy: () => {
-            // Если выделена часть сообщения — копируем её (#1697), иначе весь текст.
-            const textToCopy = capturedSelection.copy ?? stripMentionTokens(message.text);
-            navigator.clipboard
-              // Упоминания — отображаемым текстом без разметки (#176).
-              .writeText(textToCopy)
+            // Фрагмент выделения (#1697) или чистое целое сообщение без сырого Markdown (#1699).
+            const payload =
+              capturedSelection.copy !== null
+                ? {
+                    plain: capturedSelection.copy,
+                    html: message.textFormat === 'markdown' ? capturedSelection.copyHtml : null,
+                  }
+                : copyPayloadFromMessage(triggerRef.current, message);
+            void writeClipboardPayload(payload)
               .then(() => toast.success(ui.chat.copied))
               .catch(() => toast.error(ui.common.copyError));
             // «Вечный курсор» (баг #91): меню гасило фокус композера — возвращаем

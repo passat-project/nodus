@@ -3,6 +3,7 @@ import { extractPlainTextFromMarkdown } from '../kb/markdown-sections.js';
 import { stripRichTextExtensions } from './rich-text-strip-ext.js';
 
 export { stripRichTextExtensions } from './rich-text-strip-ext.js';
+export { stripRichTextKeepLines } from './rich-text-plain-lines.js';
 
 /** Снимает токены `@[label](user:id)` до неподвижной точки (защита от склейки нового токена). */
 function stripMentionsFixedPoint(text: string): string {
