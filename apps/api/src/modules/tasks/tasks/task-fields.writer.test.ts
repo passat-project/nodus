@@ -324,11 +324,14 @@ describe('TaskFieldsWriter: фактическая смена срока (#996)'
       string,
       Record<string, unknown>,
     ];
-    expect(call[2]).toMatchObject({ overdueNotifiedAt: null });
+    expect(call[2]).toMatchObject({ overdueNotifiedAt: null, deadlineSoonNotifiedAt: null });
   });
   it('смена ответственного снимает флаг просрочки — новый получит уведомление (#1166)', async () => {
     const kit = kitWith(new Date(DEADLINE), new Date(DEADLINE));
     await apply(kit.writer, { assigneeId: 'carol' });
-    expect(kit.repo.updateFields.mock.calls.at(-1)![2]).toMatchObject({ overdueNotifiedAt: null });
+    expect(kit.repo.updateFields.mock.calls.at(-1)![2]).toMatchObject({
+      overdueNotifiedAt: null,
+      deadlineSoonNotifiedAt: null,
+    });
   });
 });

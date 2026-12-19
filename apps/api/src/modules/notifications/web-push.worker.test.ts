@@ -71,6 +71,18 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
     expect(await worker.process('edit-1', 0)).toBe('skipped');
     expect(chatMembership.memberState).not.toHaveBeenCalled();
 
+    // 1b. task.deadline_soon не уходит в Web Push (телефон — помощник для мессенджера, #1676).
+    repo.findRaw.mockResolvedValueOnce({
+      id: 'soon-1',
+      kind: 'task.deadline_soon',
+      priority: 'medium',
+      read_at: null,
+      conversation_id: null,
+      user_id: 'u1',
+    });
+    expect(await worker.process('soon-1', 0)).toBe('skipped');
+    expect(chatMembership.memberState).not.toHaveBeenCalled();
+
     // 2. Беседа snoozed для обычного сообщения → пропуск; для urgent → доставляется.
     repo.findRaw.mockResolvedValueOnce({
       id: 'snooze-1',

@@ -160,6 +160,17 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     });
     await withPush.handle(makeEvent({ priority: 'medium', kind: 'chat.message_edited' }, 0));
     expect(webPushQueue.enqueue).not.toHaveBeenCalled();
+
+    // Предупреждение «скоро срок» (`task.deadline_soon`, priority=medium) на телефон НЕ уходит (#1676).
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'medium',
+      kind: 'task.deadline_soon',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPush.handle(makeEvent({ priority: 'medium', kind: 'task.deadline_soon' }, 0));
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
   });
 
   it('#1439: не ставит задачу в WebPushQueue без активной подписки или при выключенном Web Push', async () => {

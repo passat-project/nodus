@@ -60,7 +60,7 @@ export async function lockAffectedProjects(
 }
 
 /** Все роли участников проекта для фильтрации WS-аудитории секретного проекта. */
-const ALL_PROJECT_ROLES = ['manager', 'assistant', 'participant', 'observer'] as const;
+export const ALL_PROJECT_ROLES = ['manager', 'assistant', 'participant', 'observer'] as const;
 
 /**
  * Ограничивает аудиторию событий задачи (`task.updated`, `task.assigned`) участниками
@@ -74,7 +74,7 @@ export async function filterSecretProjectAudience(
   projects: ProjectReader,
   projectId: string | null | undefined,
   audience: readonly string[],
-  tx: TransactionClient,
+  tx?: TransactionClient,
   extraAllowedIds: readonly string[] = [],
 ): Promise<string[]> {
   if (!projectId || audience.length === 0) return [...audience];

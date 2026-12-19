@@ -178,14 +178,11 @@ export class TaskFieldsWriter {
     // Значения атрибутов читаются и пишутся под замком строки: параллельные
     // PATCH сливаются по ключам, а не перетирают карту целиком (#431).
     let fieldChanges: RegistryFieldChange[] = [];
-    if (patch.title !== undefined) data.title = patch.title;
-    if (patch.description !== undefined) data.description = patch.description;
     if (patch.priority !== undefined) data.priority = patch.priority as TaskFieldsPatch['priority'];
-    if (patch.plannedMinutes !== undefined) data.plannedMinutes = patch.plannedMinutes;
-    if (patch.parentId !== undefined) data.parentId = patch.parentId;
-    if (patch.projectId !== undefined) data.projectId = patch.projectId;
-    if (patch.nodeId !== undefined) data.nodeId = patch.nodeId;
-    if (nodeReset) data.nodeId = null;
+    for (const k of ['title', 'description', 'plannedMinutes', 'parentId', 'projectId'] as const) {
+      if (patch[k] !== undefined) Object.assign(data, { [k]: patch[k] });
+    }
+    if (patch.nodeId !== undefined || nodeReset) data.nodeId = nodeReset ? null : patch.nodeId;
     if (patch.deadline !== undefined) {
       const next = patch.deadline ? new Date(patch.deadline) : null;
       // #1031: флаг однократного уведомления перевзводится только реальной
@@ -193,18 +190,22 @@ export class TaskFieldsWriter {
       // иначе сканер просрочки пришлёт то же уведомление повторно.
       deadlineChanged = (before.deadline?.toISOString() ?? null) !== (next?.toISOString() ?? null);
       data.deadline = next;
-      if (deadlineChanged) data.overdueNotifiedAt = null;
+      if (deadlineChanged)
+        Object.assign(data, { overdueNotifiedAt: null, deadlineSoonNotifiedAt: null });
     }
     const newAssigneeId =
-      patch.assigneeId !== undefined && patch.assigneeId !== row.assigneeId
+      patch.assigneeId !== undefined && patch.assigneeId !== before.assigneeId
         ? patch.assigneeId
         : undefined;
     const reassigned = newAssigneeId !== undefined;
     if (newAssigneeId !== undefined) {
-      data.assigneeId = newAssigneeId;
-      // #1166: новый ответственный должен получить уведомление о просрочке
-      // сам — флаг прежнего адресата снимаем (срок не менялся).
-      data.overdueNotifiedAt = null;
+      // #1166, #1676: новый ответственный должен сам получить напоминание и просрочку —
+      // флаги прежнего адресата снимаем (срок не менялся).
+      Object.assign(data, {
+        assigneeId: newAssigneeId,
+        overdueNotifiedAt: null,
+        deadlineSoonNotifiedAt: null,
+      });
       // Новый ответственный перестаёт быть соисполнителем/наблюдателем.
       await this.participantsRepo.remove(tx, row.id, newAssigneeId);
     }

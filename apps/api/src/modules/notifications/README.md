@@ -69,8 +69,10 @@ NotificationPriority>` не даст собрать код без строки.
   `notification.dispatch_batch`, #1278/#1283) предварительно отсеивают получателей без
   активных подписок одним индексным батч-запросом (`WebPushRepository.findSubscribedUserIds`,
   #1439) и ставят в BullMQ-очередь `notification-web-push` (`WebPushQueue` → `WebPushWorker`)
-  только реальных подписчиков, не блокируя `EventDispatcher`. `chat.message_edited` на
-  телефон через Web Push не отправляется (#1624). Перед постановкой `WebPushQueue` одним
+  только реальных подписчиков, не блокируя `EventDispatcher`. `chat.message_edited`
+  (#1624) и `task.deadline_soon` (#1676 — телефон используется как помощник для
+  оперативного мессенджера, а не замена десктоп-приложению) на телефон через Web Push
+  не отправляются (единый список `WEB_PUSH_EXCLUDED_KINDS` в `@nodus/contracts`). Перед постановкой `WebPushQueue` одним
   `MGET` проверяет активный ПК-presence в Redis (`nodus:presence:online:<userId>`, fail-open,
   таймаут 150 мс) и задаёт индивидуальный grace period в `addBulk`: `urgent` — `3 с` (`online`) /
   `0 с` (`offline`); не-`urgent` — `30 с` (`online`) / `3 с` (`offline` + чат) / `0 с` (`offline` +

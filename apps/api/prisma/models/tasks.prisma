@@ -63,8 +63,10 @@ model Task {
   /// Момент первого входа в зону «результат выдан» (сбрасывается выходом в невыданную стадию, #557).
   resultIssuedAt    DateTime? @map("result_issued_at") @db.Timestamptz()
   /// Однократное уведомление о просрочке; сбрасывается сменой срока.
-  overdueNotifiedAt DateTime? @map("overdue_notified_at") @db.Timestamptz()
-  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz()
+  overdueNotifiedAt      DateTime? @map("overdue_notified_at") @db.Timestamptz()
+  /// Однократное напоминание за 1 рабочий день до срока (#1676); сбрасывается сменой срока/ответственного.
+  deadlineSoonNotifiedAt DateTime? @map("deadline_soon_notified_at") @db.Timestamptz()
+  deletedAt              DateTime? @map("deleted_at") @db.Timestamptz()
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -108,6 +110,7 @@ model Task {
   /// Partial-индекс `tasks_live_updated_id_desc_idx (updated_at DESC, id DESC) WHERE deleted_at IS NULL`,
   /// триграммный индекс `tasks_title_trgm_idx` (`GIN (title gin_trgm_ops)`, #1431) и
   /// partial-индекс `tasks_closed_completed_at_idx (completed_at DESC) WHERE system_state = 'closed' AND deleted_at IS NULL` (#1319)
+  /// и partial-индекс `tasks_deadline_soon_scan_idx (deadline, id) WHERE deleted_at IS NULL AND deadline IS NOT NULL AND deadline_soon_notified_at IS NULL AND overdue_notified_at IS NULL AND system_state NOT IN ('done', 'closed')` (#1676)
   /// созданы ручными SQL-миграциями.
   @@map("tasks")
 }

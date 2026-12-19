@@ -1,5 +1,10 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { NOTIFICATION_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
+import {
+  isWebPushExcludedKind,
+  NOTIFICATION_EVENTS,
+  type DomainEvent,
+  type DomainEventHandler,
+} from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { WebPushQueue, type WebPushEnqueueItem } from '../web-push.queue.js';
@@ -38,7 +43,8 @@ interface DispatchBatchPayload {
  * Подписчик `notification.dispatch_batch` для доставки Web Push (#1283, #1624, ADR-0064):
  * при `> 1` получателе (групповые чаты, задачи с соисполнителями, массовые письма)
  * писатели эмитят пакетное событие `dispatch_batch` вместо одиночных `dispatch_requested`.
- * Хендлер отбирает не-`low`, не-`silent` и не-`chat.message_edited` уведомления,
+ * Хендлер отбирает не-`low`, не-`silent` и не входящие в `WEB_PUSH_EXCLUDED_KINDS`
+ * (`chat.message_edited`, `task.deadline_soon`) уведомления,
  * одним индексным батч-запросом (`findSubscribedUserIds`) отсеивает пользователей без
  * активных push-подписок и ставит реальных получателей с метаданными для `delay`.
  */
@@ -68,7 +74,7 @@ export class DispatchBatchWebPushHandler implements DomainEventHandler<DispatchB
           r.notificationId &&
           r.priority !== 'low' &&
           r.silent !== true &&
-          r.kind !== 'chat.message_edited'
+          !isWebPushExcludedKind(r.kind)
         ) {
           candidates.push({
             notificationId: r.notificationId,
@@ -85,7 +91,7 @@ export class DispatchBatchWebPushHandler implements DomainEventHandler<DispatchB
           snap?.notificationId &&
           snap.priority !== 'low' &&
           snap.silent !== true &&
-          snap.kind !== 'chat.message_edited'
+          !isWebPushExcludedKind(snap.kind)
         ) {
           candidates.push({
             notificationId: snap.notificationId,

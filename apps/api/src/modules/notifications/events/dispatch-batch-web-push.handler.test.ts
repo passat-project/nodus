@@ -15,7 +15,7 @@ describe('DispatchBatchWebPushHandler (групповые и массовые We
     handler = new DispatchBatchWebPushHandler(featureFlags as never, webPushQueue as never);
   });
 
-  it('ставит в очередь не-low, не-silent и не-chat.message_edited из компактного формата { shared, recipients }', async () => {
+  it('ставит в очередь не-low, не-silent и не входящие в WEB_PUSH_EXCLUDED_KINDS из компактного формата { shared, recipients }', async () => {
     await handler.handle({
       id: 'ev-1',
       type: NOTIFICATION_EVENTS.DISPATCH_BATCH,
@@ -25,6 +25,7 @@ describe('DispatchBatchWebPushHandler (групповые и массовые We
           { notificationId: 'n-urgent', priority: 'urgent', kind: 'urgent.message' },
           { notificationId: 'n-high', priority: 'high', kind: 'chat.mention' },
           { notificationId: 'n-edit', priority: 'medium', kind: 'chat.message_edited' },
+          { notificationId: 'n-soon', priority: 'medium', kind: 'task.deadline_soon' },
           { notificationId: 'n-low', priority: 'low' },
           { notificationId: 'n-dnd', priority: 'high', silent: true },
         ],

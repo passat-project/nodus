@@ -222,6 +222,9 @@ export function pushTaskKeys(
   type: string,
   payload: Record<string, unknown>,
 ): void {
+  // Напоминание «скоро срок» (#1676) не меняет ни поля задачи, ни счётчики:
+  // уведомление и системная строка приходят своими событиями — без WS-шторма рефетчей.
+  if (type === TASK_EVENTS.DEADLINE_SOON) return;
   const taskId = typeof payload.taskId === 'string' ? payload.taskId : null;
   // Вложения карточки задачи (#495): обновляем только карточку и историю (не дёргаем доску/список).
   // При удалении/корзине также перегидрируем ленту чата задачи, чтобы системная строка

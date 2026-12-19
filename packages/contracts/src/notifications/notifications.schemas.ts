@@ -61,6 +61,10 @@ export const notificationKindSchema = z.enum([
   /** Срок задачи фактически изменён (поставлен/перенесён/снят) —
    *  постановщику, ответственному и соисполнителям (#996). */
   'task.deadline_changed',
+  /** Напоминание о скором сроке задачи (за 1 рабочий день, #1676) —
+   *  исполнителю и соисполнителям; в колокольчик и чат задачи, БЕЗ Web Push
+   *  на телефон (телефон — помощник для мессенджера, не замена десктопу). */
+  'task.deadline_soon',
   /** Сотрудника вручную добавили наблюдателем в задачу (#440). */
   'task.observer_added',
   /** Сотрудника вручную добавили наблюдателем в письмо (#440). */
@@ -117,6 +121,26 @@ export const notificationKindSchema = z.enum([
   'absence.reminder_employee',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
+
+/**
+ * Типы уведомлений, которые НИКОГДА не отправляются в Web Push на телефон:
+ * - `chat.message_edited` (#1624): осознанная правка не будит телефон;
+ * - `task.deadline_soon` (#1676): телефон используется как помощник для
+ *   оперативного мессенджера, а не замена десктоп-приложению — заранее о сроке
+ *   задачи предупреждаем спокойно в колокольчике и чате задачи без пуша на телефон.
+ *
+ * Единая точка правды для `DispatchHandler`, `DispatchBatchWebPushHandler`,
+ * `WebPushWorker` и `WebPushService`.
+ */
+export const WEB_PUSH_EXCLUDED_KINDS: ReadonlySet<string> = new Set<NotificationKind>([
+  'chat.message_edited',
+  'task.deadline_soon',
+]);
+
+/** Проверяет, запрещён ли тип уведомления для отправки через Web Push на телефон. */
+export function isWebPushExcludedKind(kind: string | null | undefined): boolean {
+  return typeof kind === 'string' && WEB_PUSH_EXCLUDED_KINDS.has(kind);
+}
 
 export const notificationSourceSchema = z.enum([
   'conversation',

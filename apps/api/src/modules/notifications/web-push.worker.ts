@@ -10,6 +10,7 @@ import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
 import { isWorkersDisabled } from '../../core/redis/bullmq-helpers.js';
+import { isWebPushExcludedKind } from '@nodus/contracts';
 import { createRedisClient } from '../../core/redis/redis-connection.js';
 import {
   CHAT_MEMBERSHIP_READER,
@@ -21,7 +22,7 @@ import { WebPushService } from './web-push.service.js';
 
 /**
  * In-process BullMQ-воркер доставки Web Push (#1283, #1624, ADR-0064):
- * - читает актуальную строку уведомления из БД (пропускает прочитанные/удалённые/`low`/`chat.message_edited`);
+ * - читает актуальную строку уведомления из БД (пропускает прочитанные/удалённые/`low`/исключённые в `WEB_PUSH_EXCLUDED_KINDS`);
  * - для чатовых уведомлений перепроверяет `memberState` (`snoozed`, `muted`, `lastReadSeq`/`lastReadAt`),
  *   закрывая гонку outbox `chat.message_read` после grace period;
  * - запускается только при активном `WEB_PUSH_ENABLED=true` и включённых воркерах (I11).
@@ -70,7 +71,7 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
   /** Обрабатывает одну задачу доставки; публичный для unit-тестов без Redis. */
   async process(notificationId: string, attempt: number): Promise<'skipped' | 'processed'> {
     const row = await this.repo.findRaw(notificationId);
-    if (!row || row.read_at || row.priority === 'low' || row.kind === 'chat.message_edited') {
+    if (!row || row.read_at || row.priority === 'low' || isWebPushExcludedKind(row.kind)) {
       return 'skipped';
     }
     // Точечная перепроверка состояния участника беседы после grace period (#1624):

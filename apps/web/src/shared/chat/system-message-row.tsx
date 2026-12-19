@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   BadgeCheck,
+  CalendarClock,
   CornerDownRight,
   Image,
   Info,
@@ -40,6 +41,10 @@ function systemEventIcon(block: SystemBlock | null): ReactNode {
     return <Info className={baseClass} strokeWidth={1.75} aria-hidden />;
   }
   switch (block.event) {
+    case 'task_deadline_soon':
+      return (
+        <CalendarClock className={cn(baseClass, 'text-warning')} strokeWidth={1.75} aria-hidden />
+      );
     case 'task_overdue':
       return (
         <AlertTriangle className={cn(baseClass, 'text-warning')} strokeWidth={1.75} aria-hidden />

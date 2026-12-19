@@ -14,11 +14,13 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
 
@@ -37,6 +39,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
     @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
     @Optional() private readonly attachments?: TaskAttachmentsRepository,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async roster(taskId: string): Promise<TaskChatRoster | null> {
@@ -49,9 +52,15 @@ export class TaskChatReaderProvider implements TaskChatReader {
     for (const p of task.participants) {
       if (!members.has(p.userId)) members.set(p.userId, p.role === 'observer');
     }
+    let userIds = [...members.keys()];
+    // Внешние наблюдатели, оставшиеся после переноса задачи в секретный проект,
+    // не должны попадать в беседу задачи и видеть системные строки (#1676).
+    if (this.projects && task.projectId) {
+      userIds = await filterSecretProjectAudience(this.projects, task.projectId, userIds);
+    }
     return {
       creatorId: task.creatorId,
-      members: [...members].map(([userId, muted]) => ({ userId, muted })),
+      members: userIds.map((userId) => ({ userId, muted: members.get(userId) ?? false })),
     };
   }
 

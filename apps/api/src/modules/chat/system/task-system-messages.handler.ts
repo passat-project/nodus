@@ -8,6 +8,7 @@ import {
   type TaskAssignedPayload,
   type TaskAttachmentAddedPayload,
   type TaskAttachmentRemovedPayload,
+  type TaskDeadlineSoonPayload,
   type TaskOverduePayload,
   type TaskParticipantsChangedPayload,
   type TaskStageChangedPayload,
@@ -44,9 +45,10 @@ const TASK_RESULT_SET_PAYLOAD = (raw: Record<string, unknown>) => ({
  * Обработчик системных сообщений чата задачи (`type = 'task'`, #733):
  * смена статуса без причины/итога, смена ответственного, участники,
  * значимые поля и кастомные атрибуты (в т.ч. с причиной замка),
+ * однократное напоминание за 1 рабочий день (`task_deadline_soon`, #1676),
  * однократная просрочка, ручная отметка результата и смена типа.
  *
- * НЕ пишет: «создал задачу», «почти просрочена», чек-лист, учёт времени,
+ * НЕ пишет: «создал задачу», чек-лист, учёт времени,
  * связи подзадач, формульные пересчёты (`formulaWrite`), миграцию маршрута
  * (`workflow_migration`) и тихое добавление наблюдателей (`silent`).
  */
@@ -57,6 +59,7 @@ export class TaskSystemMessagesHandler {
     TASK_EVENTS.ASSIGNED,
     TASK_EVENTS.PARTICIPANTS_CHANGED,
     TASK_EVENTS.UPDATED,
+    TASK_EVENTS.DEADLINE_SOON,
     TASK_EVENTS.OVERDUE,
     TASK_EVENTS.RESULT_SET,
     TASK_EVENTS.TYPE_CHANGED,
@@ -91,6 +94,9 @@ export class TaskSystemMessagesHandler {
         return;
       case TASK_EVENTS.UPDATED:
         await this.onUpdated(taskId, event as DomainEvent<TaskUpdatedPayload>);
+        return;
+      case TASK_EVENTS.DEADLINE_SOON:
+        await this.onDeadlineSoon(taskId, event as DomainEvent<TaskDeadlineSoonPayload>);
         return;
       case TASK_EVENTS.OVERDUE:
         await this.onOverdue(taskId, event as DomainEvent<TaskOverduePayload>);
@@ -239,6 +245,26 @@ export class TaskSystemMessagesHandler {
         entity: 'task',
         items: items.slice(0, 12),
         ...(p.lockReason ? { lockReason: p.lockReason } : {}),
+      },
+    });
+  }
+
+  /** Однократное системное напоминание в чате задачи за 1 рабочий день до срока (#1676). */
+  private async onDeadlineSoon(
+    taskId: string,
+    event: DomainEvent<TaskDeadlineSoonPayload>,
+  ): Promise<void> {
+    const conversationId = await this.taskChat.sync(taskId, null);
+    if (!conversationId) return;
+    await this.systemMessages.post({
+      conversationId,
+      eventId: event.id,
+      actorId: null,
+      block: {
+        kind: 'system',
+        event: 'task_deadline_soon',
+        systemActor: true,
+        deadline: event.payload.deadline,
       },
     });
   }

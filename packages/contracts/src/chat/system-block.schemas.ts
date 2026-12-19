@@ -27,6 +27,7 @@ export const systemEventTypeSchema = z.enum([
   'fields_changed',
   'assignee_changed',
   'participants_changed',
+  'task_deadline_soon',
   'task_overdue',
   'task_result_set',
   'task_files_changed',
@@ -129,7 +130,7 @@ export const systemBlockSchema = z.object({
   fromName: z.string().max(120).nullable().optional(),
   /** Новое имя ответственного (`assignee_changed`). */
   toName: z.string().max(120).optional(),
-  /** ISO-дата истекшего крайнего срока (`task_overdue`). */
+  /** ISO-дата крайнего срока (`task_overdue` и `task_deadline_soon`). */
   deadline: z.iso.datetime().optional(),
   /** Регистрационный номер письма (`letter_lifecycle`). */
   regNumber: z.string().max(80).nullable().optional(),
@@ -166,6 +167,7 @@ export function isSystemActorMessage(
   if (block.systemActor === true) return true;
   if (
     block.event === 'legacy' ||
+    block.event === 'task_deadline_soon' ||
     block.event === 'task_overdue' ||
     block.event === 'company_member_joined'
   ) {

@@ -77,4 +77,12 @@ describe('pushTaskKeys: обновление доски board:my_overdue без 
     });
     expect(kanbanKeys(title.keys)).toEqual([]);
   });
+
+  it('task.deadline_soon не вызывает инвалидаций задач/досок (без WS-шторма, #1676)', () => {
+    const { batcher, keys } = recordingBatcher();
+    pushTaskKeys(batcher, createClient(), TASK_EVENTS.DEADLINE_SOON, {
+      taskId: 't-soon',
+    });
+    expect(keys).toEqual([]);
+  });
 });
