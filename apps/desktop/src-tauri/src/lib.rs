@@ -29,6 +29,7 @@ mod tray_menu;
 mod ui_watchdog;
 mod unc_paths;
 mod updates;
+mod window_activation;
 
 use std::sync::Mutex;
 
@@ -79,7 +80,7 @@ pub fn run() {
             } else if autostart::is_background_autostart_argv(&argv) {
                 log::info!("второй инстанс автозапуска проигнорирован: оболочка уже работает");
             } else {
-                show_main(app);
+                show_main_for(app, "single_instance");
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
@@ -183,7 +184,12 @@ pub fn run() {
             // Закрытие главного окна = скрыть в трей (соединение и состояние живут).
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
+                let was_minimized = window.is_minimized().unwrap_or(false);
+                let was_maximized = window.is_maximized().unwrap_or(false);
                 let _ = window.hide();
+                log::info!(
+                    "main скрыт в трей (was_minimized={was_minimized} was_maximized={was_maximized})"
+                );
                 bridge::push_to_portal(
                     window.app_handle(),
                     "shell-visibility",
@@ -418,25 +424,17 @@ pub(crate) fn display_name(app: &AppHandle) -> String {
         .unwrap_or_else(|| "Nodus".into())
 }
 
-/// Показать главное окно (из трея/deep link'а) и уведомить портал о видимости.
+/// Показать главное окно с диагностической меткой причины (#1698):
+/// атомарно на главном потоке отменяет сторожа фокуса попапов, выводит окно
+/// из трея/свёрнутого состояния с сохранением `MAXIMIZED`, переводит его в
+/// системный foreground и уведомляет портал.
+pub(crate) fn show_main_for(app: &AppHandle, reason: &'static str) {
+    window_activation::show_main(app, reason);
+}
+
+/// Показать главное окно (совместимая обёртка без явной причины).
 pub fn show_main(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.unminimize();
-        // `set_focus()` поднимает ОКНО, но tao делает его no-op, когда окно уже
-        // foreground (tao-0.37.1 `window.rs:139-150`) — клавиатуру в этом
-        // случае возвращает только SetFocus в главный webview (#709, focus.rs).
-        let _ = win.set_focus();
-        focus::focus_main(app);
-        // При скрытии в трей Windows снимает кнопку окна с панели задач вместе с
-        // оверлеем; сразу после show/unminimize восстанавливаем кэшированный бейдж (#1425).
-        badge::reapply(app);
-    }
-    bridge::push_to_portal(
-        app,
-        "shell-visibility",
-        &serde_json::json!({ "visible": true }),
-    );
+    show_main_for(app, "show_main");
 }
 
 /// Безусловная синхронизация видимости и фокуса главного окна при `shell_ready`
@@ -470,7 +468,7 @@ pub fn sync_shell_attention(app: &AppHandle) {
 /// Отправить модели внимания портала фокус главного окна (#770, ADR-0038):
 /// только переходы (Focused/Resized приходят сериями), свёрнутое окно — не
 /// фокус (WebView2 может сохранять `document.hasFocus` в minimize).
-fn emit_shell_focus(app: &AppHandle, focused: bool) {
+pub(crate) fn emit_shell_focus(app: &AppHandle, focused: bool) {
     let state = app.state::<ShellState>();
     let mut inner = state.inner.lock().expect("shell state");
     if inner.shell_focused == Some(focused) {

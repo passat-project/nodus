@@ -714,8 +714,9 @@ fn create_window(app: &AppHandle) {
         (f64::from(x) / scale, f64::from(y) / scale)
     });
     let height = state().height.clamp(MIN_H, MAX_H);
-    // Запоминаем активное окно до создания WebView2, чтобы сторож фокуса не
-    // выдернул `main` на передний план при работе в другой программе (#1516).
+    // Запоминаем эпоху сторожей И активное окно до создания WebView2 (#1516, #1698):
+    // при клике по попапу за время сборки плашки устаревший сторож не стартует.
+    let guard_epoch = crate::focus::current_guard_epoch();
     let pre_theft = {
         let fg = unsafe { GetForegroundWindow().0 as isize };
         (fg != 0).then_some(fg)
@@ -769,8 +770,13 @@ fn create_window(app: &AppHandle) {
             start_hit_poller(state().hwnd);
             crate::bridge::apply_ui_theme(&win);
             log::info!("timer-widget: окно создано (показ после popup_ready)");
-            crate::focus::reclaim_with_pre_theft(app, "создание плашки таймера", pre_theft);
-            crate::focus::arm_guard(app, "сторож после создания плашки", pre_theft);
+            crate::focus::reclaim_with_pre_theft_for_epoch(
+                app,
+                "создание плашки таймера",
+                pre_theft,
+                Some(guard_epoch),
+            );
+            crate::focus::arm_guard(app, "сторож после создания плашки", pre_theft, guard_epoch);
             reposition(app);
             // Страховка ready-gate (#305): вебвью не поднялся — считать
             // готовым принудительно, таймер важнее одного некрасивого кадра.
@@ -1125,7 +1131,7 @@ pub fn timer_widget_action(
         }
     }
     if action == "open-task" {
-        crate::show_main(&app);
+        crate::show_main_for(&app, "timer_widget");
     }
     bridge::push_to_portal(&app, "timer-widget-action", &payload);
     Ok(())

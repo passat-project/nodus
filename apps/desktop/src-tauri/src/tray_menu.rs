@@ -50,7 +50,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => crate::show_main(app),
+            "open" => crate::show_main_for(app, "tray_menu"),
             "autostart" => toggle_autostart(app),
             "update" => {
                 let app = app.clone();
@@ -96,7 +96,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                crate::show_main(tray.app_handle());
+                crate::show_main_for(tray.app_handle(), "tray_click");
             }
         })
         .build(app)?;
