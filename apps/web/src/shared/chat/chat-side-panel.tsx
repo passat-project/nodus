@@ -11,7 +11,7 @@ import { isNotesConversation } from './conversations.js';
 import { ConversationMembersPanel } from './conversation-members.js';
 import { backlinkTargetFromConversation, type BacklinkTarget } from './backlinks-api.js';
 import { BacklinksWindow } from './backlinks-window.js';
-import { ChatFavoritesWindow } from './chat-favorites-window.js';
+import { ChatFavoritesWindowLazy } from './chat-favorites-window-lazy.js';
 import { ChatProfilePane } from './chat-profile-pane.js';
 import { useFavorites } from './favorites-api.js';
 import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
@@ -378,7 +378,7 @@ export function ChatSidePanel({
           />
         ) : null}
         {conversationId && !isNotes ? (
-          <ChatFavoritesWindow
+          <ChatFavoritesWindowLazy
             conversationId={conversationId}
             open={favoritesOpen}
             onClose={() => setFavoritesOpen(false)}

@@ -31,8 +31,8 @@ vi.mock('../../../shared/chat/chat-profile-pane.js', () => ({
     </button>
   ),
 }));
-vi.mock('../../../shared/chat/chat-favorites-window.js', () => ({
-  ChatFavoritesWindow: ({
+vi.mock('../../../shared/chat/chat-favorites-window-lazy.js', () => ({
+  ChatFavoritesWindowLazy: ({
     open,
     onJump,
   }: {
