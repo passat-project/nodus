@@ -9,6 +9,8 @@ const CONV = '00000000-0000-4000-8000-000000000001';
 const CHANNEL = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const THREAD = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
+type RowOverrides = Partial<Omit<ConversationListItem, 'lastMessage'>> & { lastSeq?: number };
+
 const b = (normal: number) => ({ urgent: 0, important: 0, normal, quiet: 0 });
 const summary = (n: number) => ({ chats: b(n), projects: b(0), total: b(n) });
 const receipt = (unreadCount: number, upToSeq: number): ReadConversationResult => ({
@@ -16,44 +18,23 @@ const receipt = (unreadCount: number, upToSeq: number): ReadConversationResult =
   lastSeq: upToSeq,
   unreadCount,
   unread: b(unreadCount),
-  readAt: null,
 });
 
-function row(id: string, over: Partial<ConversationListItem> = {}): ConversationListItem {
-  const lastSeq = (over as { lastSeq?: number }).lastSeq ?? 20;
+/** Минимальная строка списка бесед для проверки квитанций треда и сводки. */
+function row(id: string, extra: RowOverrides = {}): ConversationListItem {
+  const unreadCount = extra.unreadCount ?? 0;
   return {
     id,
     type: 'project_channel',
-    title: 'Канал',
-    avatarUrl: null,
-    myRole: 'member',
-    permissions: { post: 'admins', pin: 'admins', addMembers: 'admins', deleteOthers: 'admins' },
-    draft: null,
-    visibility: 'open',
-    description: null,
     project: null,
-    task: null,
-    letter: null,
-    membersPreview: [],
-    membersCount: 2,
-    lastMessage: {
-      id: `m-${id}`,
-      seq: lastSeq,
-      authorId: 'peer',
-      authorName: 'Коллега',
-      text: 'пост',
-      kind: 'text',
-      createdAt: '2026-10-01T10:00:00.000Z',
-    },
-    lastActivityAt: '2026-10-01T10:00:00.000Z',
-    unreadCount: 0,
-    unread: b(0),
+    unreadCount,
+    unread: extra.unread ?? b(unreadCount),
     myLastReadSeq: 5,
-    pinned: false,
-    muted: false,
     snoozed: false,
-    ...over,
-  };
+    lastMessage: { seq: extra.lastSeq ?? 20 },
+    ...extra,
+    ...(extra.lastSeq !== undefined ? { lastMessage: { seq: extra.lastSeq } } : {}),
+  } as ConversationListItem;
 }
 
 function clientWithList(item: ConversationListItem): QueryClient {
@@ -70,7 +51,7 @@ function listRow(client: QueryClient, id: string): ConversationListItem | undefi
 
 describe('applyReadReceipt / applyOwnReadEvent — треды канала и unreadSummary (#1677)', () => {
   it('квитанция треда канала не перезаписывает myLastReadSeq ленты и инвалидирует unreadSummary при нулевой дельте', async () => {
-    const client = clientWithList(row(CHANNEL, { lastSeq: 5 } as Partial<ConversationListItem>));
+    const client = clientWithList(row(CHANNEL, { lastSeq: 5 }));
     // В сводке уже есть красный счётчик из ответа в треде, а в списке ещё 0 (ответ в тред не патчил список).
     client.setQueryData(chatKeys.unreadSummary(), {
       chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
@@ -86,7 +67,7 @@ describe('applyReadReceipt / applyOwnReadEvent — треды канала и un
   });
 
   it('WS-событие чтения треда канала не поднимает myLastReadSeq ленты и инвалидирует unreadSummary', () => {
-    const client = clientWithList(row(CHANNEL, { lastSeq: 5 } as Partial<ConversationListItem>));
+    const client = clientWithList(row(CHANNEL, { lastSeq: 5 }));
     client.setQueryData(chatKeys.unreadSummary(), {
       chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
       projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
