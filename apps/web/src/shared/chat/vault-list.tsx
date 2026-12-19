@@ -107,8 +107,10 @@ export function VaultRow({
 }
 
 /** Карточка ссылки (реф Битрикс24 «Ссылки из сообщений»): домен сверху,
- *  адрес строкой, автор · дата; клик — внешнее открытие, hover — прыжок
- *  к источнику. Превью сайта появится с OG-карточками (#212). */
+ *  адрес строкой, автор · дата; клик по ссылке — внешнее открытие, hover-кнопка
+ *  «Показать в чате» вынесена соседом вне `<a>`, чтобы capture-перехватчик ссылок
+ *  в десктоп-оболочке не открывал URL вместо прыжка к сообщению.
+ *  Превью сайта появится с OG-карточками (#212). */
 export function VaultLinkCard({
   url,
   preview,
@@ -141,58 +143,49 @@ export function VaultLinkCard({
   }
   const ready = preview?.status === 'ready';
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="group flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-accent"
-    >
-      {ready && preview.imageUrl ? (
-        <img
-          src={preview.imageUrl}
-          alt={preview.title ?? domain}
-          loading="lazy"
-          className="h-10 w-10 shrink-0 rounded-md object-cover"
-        />
-      ) : (
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted/60">
-          <Link2 className="size-4 text-muted-foreground" strokeWidth={1.75} />
+    <div className="group flex w-full items-center gap-1 rounded-lg p-1.5 transition-colors hover:bg-accent">
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      >
+        {ready && preview.imageUrl ? (
+          <img
+            src={preview.imageUrl}
+            alt={preview.title ?? domain}
+            loading="lazy"
+            className="h-10 w-10 shrink-0 rounded-md object-cover"
+          />
+        ) : (
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted/60">
+            <Link2 className="size-4 text-muted-foreground" strokeWidth={1.75} />
+          </span>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs text-muted-foreground">{domain}</span>
+          {/* Адрес — токен ссылок проекта (text-info): primary в тёмной теме
+              почти белый, акцент терялся (визуальный гейт #211 раунд 2).
+              Готовое превью — заголовок вместо адреса (#212, спека витрины). */}
+          <span className="block truncate text-sm text-info">
+            {ready && preview.title ? preview.title : url}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground tabular-nums">
+            {withThreadMark(`${author} · ${formatDateTimeShort(createdAt)}`, threadRootId)}
+          </span>
         </span>
-      )}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs text-muted-foreground">{domain}</span>
-        {/* Адрес — токен ссылок проекта (text-info): primary в тёмной теме
-            почти белый, акцент терялся (визуальный гейт #211 раунд 2).
-            Готовое превью — заголовок вместо адреса (#212, спека витрины). */}
-        <span className="block truncate text-sm text-info">
-          {ready && preview.title ? preview.title : url}
-        </span>
-        <span className="block truncate text-xs text-muted-foreground tabular-nums">
-          {withThreadMark(`${author} · ${formatDateTimeShort(createdAt)}`, threadRootId)}
-        </span>
-      </span>
-      <span
-        role="button"
-        tabIndex={0}
+      </a>
+      {/* Кнопка-сосед вне `<a>`: валидная разметка и защита от capture-перехвата ссылок в десктопе. */}
+      <button
+        type="button"
         aria-label={ui.chat.showInChat}
         title={ui.chat.showInChat}
-        onClick={(event) => {
-          event.stopPropagation();
-          event.preventDefault();
-          jump();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.stopPropagation();
-            event.preventDefault();
-            jump();
-          }
-        }}
+        onClick={jump}
         className="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
       >
         <MessagesSquare className="size-3.5" strokeWidth={1.75} />
-      </span>
-    </a>
+      </button>
+    </div>
   );
 }
 
