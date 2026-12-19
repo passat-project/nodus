@@ -20,6 +20,7 @@ describe('MessageActionsService.forward — @упоминание в комме�
         authorId: 'other',
         threadRootId: null,
       }),
+      findExistingByKeys: vi.fn(async () => []),
       findForwardSources: vi.fn().mockResolvedValue([
         {
           id: 'src-1',
@@ -33,9 +34,14 @@ describe('MessageActionsService.forward — @упоминание в комме�
           obliterated: false,
         },
       ]),
-      findByClientMessagePrefix: vi.fn().mockResolvedValue([]),
+      allocateSeqs: vi.fn(async () => [10n, 11n]),
+      copyAttachments: vi.fn(),
+      touchLastMessageAt: vi.fn(),
       countThreadReplies: vi.fn().mockResolvedValue(1),
-      insertMessage: vi.fn().mockImplementation(async () => ({
+      countAllThreadReplies: vi.fn().mockResolvedValue(1),
+      attachmentsFor: vi.fn(async () => []),
+      insertMessage: vi.fn().mockImplementation(async (draft: Record<string, unknown>) => ({
+        ...draft,
         id: `m-${nextSeq}`,
         seq: nextSeq++,
         authorId: ME,
@@ -64,6 +70,7 @@ describe('MessageActionsService.forward — @упоминание в комме�
       messages as never,
       messages as never,
       conversations as never,
+      conversations as never,
       { toDtos: vi.fn(async (rows: unknown[]) => rows), toFreshDto: vi.fn() } as never,
       { run: vi.fn((cb: (tx: string) => unknown) => cb(TX)) } as never,
       { emit: vi.fn() } as never,
@@ -73,7 +80,6 @@ describe('MessageActionsService.forward — @упоминание в комме�
       } as never,
       threadParticipants as never,
       { applyForwardCopies: vi.fn() } as never,
-      undefined,
       { canPost: vi.fn().mockResolvedValue(true) } as never,
     );
     const body: ForwardMessagesBody = {
