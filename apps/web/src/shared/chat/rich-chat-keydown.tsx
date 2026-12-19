@@ -9,6 +9,7 @@ import { useChatDrafts } from './chat-drafts.js';
 import { detectEntityMentionQuery, detectMentionQuery } from './composer-mentions.js';
 import { useForwardPending } from './forward-pending.js';
 import { isNewlineShortcut, isSendShortcut } from './send-keys.js';
+import { hasSelectionAncestor } from './rich-chat-table-paste.js';
 
 export interface MentionEditTarget {
   pos: number;
@@ -147,23 +148,20 @@ export function handleRichChatKeyDown(
   ctx: RichChatKeyContext,
 ): boolean {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+  const { $from } = view.state.selection;
+  const inTable = hasSelectionAncestor($from, ['tableCell', 'tableHeader']);
 
-  // Внутри ячейки таблицы Enter переносит строку, а Ctrl+Enter / Cmd+Enter отправляет сообщение.
+  // Внутри ячейки таблицы Ctrl+Enter / Cmd+Enter отправляет сообщение, а Enter переносит строку.
   if (
+    inTable &&
     event.key === 'Enter' &&
     (event.ctrlKey || event.metaKey) &&
     !event.shiftKey &&
     !event.altKey
   ) {
-    const { $from } = view.state.selection;
-    for (let d = $from.depth; d > 0; d -= 1) {
-      const nodeName = $from.node(d).type.name;
-      if (nodeName === 'tableCell' || nodeName === 'tableHeader') {
-        event.preventDefault();
-        ctx.onSubmit();
-        return true;
-      }
-    }
+    event.preventDefault();
+    ctx.onSubmit();
+    return true;
   }
 
   if (isNewlineShortcut(event)) {
@@ -223,16 +221,8 @@ export function handleRichChatKeyDown(
   }
 
   if (isSendShortcut(event)) {
-    const { $from } = view.state.selection;
     const inCode = $from.parent.type.name === 'codeBlock';
-    let inList = false;
-    let inTable = false;
-    for (let d = $from.depth; d > 0; d -= 1) {
-      const nodeName = $from.node(d).type.name;
-      if (nodeName === 'listItem') inList = true;
-      if (nodeName === 'tableCell' || nodeName === 'tableHeader') inTable = true;
-      if (inList && inTable) break;
-    }
+    const inList = hasSelectionAncestor($from, ['listItem']);
     if (!inCode && !inList && !inTable) {
       event.preventDefault();
       ctx.onSubmit();

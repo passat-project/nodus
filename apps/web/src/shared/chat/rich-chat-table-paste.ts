@@ -120,3 +120,14 @@ export function hasTableNode(node: unknown): boolean {
   }
   return false;
 }
+
+/** Проверяет, находится ли курсор внутри ячейки таблицы (`tableCell` / `tableHeader`) или указанного узла. */
+export function hasSelectionAncestor(
+  $from: { depth: number; node: (depth: number) => { type: { name: string } } },
+  names: readonly string[],
+): boolean {
+  for (let d = $from.depth; d > 0; d -= 1) {
+    if (names.includes($from.node(d).type.name)) return true;
+  }
+  return false;
+}
