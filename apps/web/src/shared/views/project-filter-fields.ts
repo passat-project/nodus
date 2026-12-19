@@ -189,7 +189,7 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         match: () => true,
       },
       {
-        // Скрытое служебное поле для быстрого переключателя и пресета «Требует внимания» (#1416).
+        // Скрытое служебное поле для быстрого переключателя и пресета «Требует действия» (#1416).
         id: 'actionRequired',
         label: ui.projects.presetAttention,
         type: 'select' as const,

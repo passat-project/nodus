@@ -34,7 +34,7 @@ describe('LettersCounterToggles (#1416)', () => {
       outgoingBuckets: { urgent: 0, important: 0, normal: 0, quiet: 0 },
     });
     render(<LettersCounterToggles box="incoming" filters={{}} onSetPreset={onSetPreset} />);
-    fireEvent.click(screen.getByRole('button', { name: /Требует внимания/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Требует действия/ }));
     expect(onSetPreset).toHaveBeenCalledWith('action_required');
     fireEvent.click(screen.getByRole('button', { name: /Просрочено/ }));
     expect(onSetPreset).toHaveBeenCalledWith('overdue');

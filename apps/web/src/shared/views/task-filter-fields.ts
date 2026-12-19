@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
 import { filtersStrings, isOpenState, listSystemFieldLabel, ui } from '@nodus/contracts';
 
+import { useAliveProcessTypes } from '../api/process-types-api.js';
 import { useProjectsList } from '../api/projects-list.js';
 import { useTaskStages } from '../api/task-stages.js';
 import { useActiveUsersList } from '../api/users-list.js';
@@ -28,7 +29,6 @@ export const TASK_EXCLUDE_FROM_SERVER_TREE: ReadonlySet<string> = new Set([
   'scope',
   'role',
   'overdue',
-  'type',
   'portfolio',
 ]);
 
@@ -105,6 +105,7 @@ export function useTaskFilterDefs({
   deciderVisible?: boolean;
 } = {}): FilterFieldDef<TaskListItem>[] {
   const { data: stages } = useTaskStages();
+  const { data: processTypes } = useAliveProcessTypes();
   const { data: users } = useActiveUsersList();
   const { data: projects } = useProjectsList({ enabled: projectVisible });
   const meId = useAuthStore((s) => s.user?.id);
@@ -252,7 +253,7 @@ export function useTaskFilterDefs({
         match: (t, v) => v !== 'yes' || isTaskOverdue(t, Date.now()),
       },
       {
-        // Серверный охват «Все доступные» (#438) и «Требует внимания» (#1416):
+        // Серверный охват «Все доступные» (#438) и «Требует действия» (#1416):
         // включается пресетом или быстрым переключателем в шапке.
         id: 'scope',
         label: ui.tasks.scopeField,
@@ -266,13 +267,12 @@ export function useTaskFilterDefs({
         match: () => true,
       },
       {
-        // Выбранный тип задачи (#438): живёт на кнопке `TaskTypePicker` слева
-        // от поиска (как «Портфели» в проектах), чип скрыт через `hiddenChips`.
+        // Тип задачи (#438, #1689): доступен в кнопке `TaskTypePicker` слева от поиска
+        // и в быстром/расширенном фильтрах (`И / ИЛИ`, `≠`, `один из`).
         id: 'type',
         label: ui.tasks.fieldType,
         type: 'select',
-        hidden: true,
-        options: [],
+        options: (processTypes ?? []).map((t) => ({ value: t.id, label: t.name })),
         match: (t, v) => t.type.id === v,
       },
     ];
@@ -303,6 +303,7 @@ export function useTaskFilterDefs({
     return [...defs, ...customDefs];
   }, [
     stages,
+    processTypes,
     users,
     projects,
     meId,

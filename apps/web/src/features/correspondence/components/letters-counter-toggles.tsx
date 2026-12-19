@@ -7,8 +7,8 @@ import type { FilterState } from '../../../shared/views/list-filters.js';
 
 /**
  * Взаимоисключающие быстрые переключатели в шапке журналов писем (#1416):
- * - Входящие: «Требует внимания» (`preset=action_required`) и «Просрочено» (`preset=overdue`);
- * - Исходящие: «Требует внимания» (`preset=action_required`);
+ * - Входящие: «Требует действия» (`preset=action_required`) и «Просрочено» (`preset=overdue`);
+ * - Исходящие: «Требует действия» (`preset=action_required`);
  * - Новые: вся вкладка и есть очередь канцелярии, переключатели не нужны.
  */
 export function LettersCounterToggles({
