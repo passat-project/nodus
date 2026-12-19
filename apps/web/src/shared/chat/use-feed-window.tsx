@@ -36,6 +36,7 @@ import {
   type FeedAnchor,
   type FeedSnapshot,
 } from './feed-window-geometry.js';
+import { resolveStripHoldShift, useFeedStripHold } from './use-feed-strip-hold.js';
 import {
   averageBlockHeight,
   FEED_OVERSCAN_MIN_PX,
@@ -45,7 +46,7 @@ import {
 } from './feed-window-heights.js';
 import { createFeedNavigation, type PendingReveal } from './feed-window-navigation.js';
 import { isFeedPinSuppressed, isScrollAnimating } from './scroll-owner.js';
-import { useFeedResizeObserver } from './use-feed-window-observer.js';
+import { useFeedResizeObserver, useFeedScrollObserver } from './use-feed-window-observer.js';
 import type { FeedBlock, FeedList, FeedWindowApi } from './feed-window-types.js';
 
 export type { FeedBlock, FeedSeriesMeta, FeedWindowApi } from './feed-window-types.js';
@@ -110,6 +111,7 @@ export function useFeedWindow({
   gap = 0,
   viewportRef,
   pinBottom = false,
+  holdStrip = null,
 }: {
   /** Ключ памяти высот (беседа/тред) — измерения переживают переключение. */
   scope: string;
@@ -124,6 +126,9 @@ export function useFeedWindow({
    *  фазы: заменяет отдельный компенсатор `useIncomingFollow`, исключая
    *  двойной сдвиг при догрузке истории сверху. */
   pinBottom?: boolean;
+  /** Запрос удержания полосы поста (#1636): открытие/закрытие треда меняет
+   *  высоту длинного поста на время анимации ширины ленты. */
+  holdStrip?: { messageId: string; epoch: number } | null;
 }): FeedWindowView & { api: FeedWindowApi } {
   const keys = useMemo(() => blocks.map((block) => block.key), [blocks]);
   const keyIndex = useMemo(() => new Map(keys.map((key, i) => [key, i])), [keys]);
@@ -222,6 +227,10 @@ export function useFeedWindow({
     [viewportRef],
   );
 
+  /** Нижний якорь полосы поста (#1636): держит `[data-thread-strip]` в точке
+   *  клика, пока анимируется ширина окна треда; пусто — обычный якорь. */
+  const stripHold = useFeedStripHold(viewportRef, holdStrip);
+
   /** Читатель у низа (экран в половине запаса от конца списка — для переноса
    *  окна; в пределах 8 px от дна — для удержания низа при росте пузырей). */
   const trackFollow = useCallback((): void => {
@@ -276,10 +285,13 @@ export function useFeedWindow({
         gap,
         previous?.header ?? 0,
       );
+      const heldShift = skipShift ? null : resolveStripHoldShift(stripHold, viewport);
       const shift =
-        !skipShift && previous?.anchor
-          ? anchorShift(previous.anchor, current, blockEls.current, offsets)
-          : 0;
+        heldShift !== null
+          ? heldShift
+          : !skipShift && previous?.anchor
+            ? anchorShift(previous.anchor, current, blockEls.current, offsets)
+            : 0;
       const [top, bottom] = spacerPair(offsets, curRange, gap);
 
       // === WRITE-БАТЧ ===
@@ -288,16 +300,24 @@ export function useFeedWindow({
       applySpacer(bottomSpacerRef.current, bottom, gap);
 
       if (!skipShift) {
-        const ready = pinBottomRef.current && wasPinnedAtBottom && canAutoFollow.current();
+        const ready =
+          heldShift === null &&
+          pinBottomRef.current &&
+          wasPinnedAtBottom &&
+          canAutoFollow.current();
         const pin = ready && !isFeedPinSuppressed(viewport) && !isScrollAnimating(viewport);
-        applyScrollShift(viewport, shift, pin, previous?.scrollTop ?? null);
+        // `stripHoldShift` меряет дельту в живых координатах вьюпорта (уже после
+        // браузерного усечения scrollTop) — передавать `previous.scrollTop` нельзя,
+        // иначе при shift < 0 у низа ленты ложно сработает `clampedByBrowser`.
+        const previousScrollTop = heldShift !== null ? null : (previous?.scrollTop ?? null);
+        applyScrollShift(viewport, shift, pin, previousScrollTop);
       }
 
       trackFollow();
       const anchor = capture(offsets, header);
       snapshot.current = { offsets, header, anchor, scrollTop: viewport.scrollTop };
     },
-    [canAutoFollow, capture, scope, trackFollow, viewportRef],
+    [canAutoFollow, capture, scope, stripHold, trackFollow, viewportRef],
   );
 
   /** Окно по цели: прыжок, место чтения, дотяжка перелёта (feed-window-navigation.ts). */
@@ -400,32 +420,9 @@ export function useFeedWindow({
   }, [moveWindow, sync, viewportRef]);
   useFeedResizeObserver({ keys, range, blockEls, onResize });
 
-  // Прокрутка: якорь — под живым краем экрана (первый видимый ряд мог
-  // смениться); экран подошёл к краю окна — окно переставляется СИНХРОННО в
-  // том же кадре, до отрисовки (иначе мелькает распорка). Пока прокрутку ведёт
-  // наша короткая плавная анимация (Telegram-перелёт по уже смонтированному
-  // окну — `isScrollAnimating`), окно НЕ дёргаем: перелёт идёт в чистых 60 fps,
-  // а по завершении (или перехвате читателем) вызывается `afterScroll`.
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    let frame = 0;
-    const onScroll = (): void => {
-      if (isScrollAnimating(viewport)) return;
-      settle();
-      if (frame !== 0) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (isScrollAnimating(viewport)) return;
-        afterScroll();
-      });
-    };
-    viewport.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      viewport.removeEventListener('scroll', onScroll);
-      if (frame !== 0) cancelAnimationFrame(frame);
-    };
-  }, [afterScroll, settle, viewportRef]);
+  // Прокрутка: якорь — под живым краем экрана; окно переставляется раз в кадр
+  // (вне плавных перелётов `isScrollAnimating`).
+  useFeedScrollObserver({ viewportRef, settle, afterScroll });
 
   return {
     range,
