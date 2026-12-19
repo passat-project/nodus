@@ -158,6 +158,7 @@ describe('sendPopupReply — ответ гасит непрочитанност�
   });
 
   it('ответ в обсуждении квитирует тред до отвеченного сообщения', async () => {
+    h.conversationType = 'group';
     rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: ROOT, messageId: MSG, seq: 7 });
     const receipt = { upToSeq: 7, lastSeq: 7, unreadCount: 0 };
     h.api.mockImplementation(async (path: string) =>

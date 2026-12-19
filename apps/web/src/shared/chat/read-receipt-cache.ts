@@ -295,12 +295,14 @@ export function applyOwnReadEvent(
 
   if (counted && unread !== undefined) {
     const isChannelThread = counted.type === 'project_channel' && Boolean(threadRootId);
+    const echoSuppressed = isRecentReceiptEcho(queryClient, conversationId, upToSeq, threadRootId);
     adjustSummary(
       queryClient,
       counted,
       unread,
       !isChannelThread && upToSeq > (counted.myLastReadSeq ?? 0),
       threadRootId,
+      echoSuppressed,
     );
   } else if (!isRecentReceiptEcho(queryClient, conversationId, upToSeq, threadRootId)) {
     // Без сноса find-or-create ключей `by-project`/`by-task`/`by-letter` (#1051) и без дубля собственного эха.

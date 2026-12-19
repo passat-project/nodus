@@ -152,4 +152,30 @@ describe('applyReadReceipt / applyOwnReadEvent — треды канала и un
       expect.objectContaining({ queryKey: chatKeys.conversations(), exact: true }),
     );
   });
+
+  it('не дублирует инвалидацию unreadSummary на собственное WS-эхо и пустую сводку (#1677)', async () => {
+    const client = clientWithList(row(CHANNEL, { lastSeq: 5 }));
+    client.setQueryData(chatKeys.unreadSummary(), summary(0));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    // Пустая сводка при нулевой дельте — никаких лишних запросов.
+    await applyReadReceipt(client, CHANNEL, receipt(0, 18), { threadRootId: THREAD });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+
+    // Даже при ненулевой сводке повторное собственное WS-эхо в окне 3 с подавляется.
+    client.setQueryData(chatKeys.unreadSummary(), {
+      chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    });
+    applyOwnReadEvent(client, {
+      conversationId: CHANNEL,
+      upToSeq: 18,
+      lastSeq: 18,
+      threadRootId: THREAD,
+      unreadCount: 0,
+      unread: b(0),
+    });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+  });
 });

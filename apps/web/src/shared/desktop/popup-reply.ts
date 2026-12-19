@@ -73,7 +73,8 @@ function markRepliedRead(
   // Квитанция идёт в область самого сообщения-причины (лента для корневого поста, тред для ответа в треде).
   const readThreadRootId = target.threadRootId;
   const convType = target.conversationType ?? cachedConversation(queryClient, conversationId)?.type;
-  const isChannelThreadRead = convType === 'project_channel' && Boolean(readThreadRootId);
+  const isChannelThreadRead =
+    Boolean(readThreadRootId) && (!convType || convType === 'project_channel');
   void api<ReadConversationResult>(`/chat/conversations/${conversationId}/read`, {
     method: 'POST',
     body: { upToSeq, ...(readThreadRootId ? { threadRootId: readThreadRootId } : {}) },

@@ -42,9 +42,9 @@ export function dispatchMessageReadInvalidation({
   if (own) {
     applyReadEvent(queryClient, payload as never);
     if (conversationId && typeof payload.upToSeq === 'number') {
+      const convType = cachedConversation(queryClient, conversationId)?.type;
       const isChannelThread =
-        Boolean(payload.threadRootId) &&
-        cachedConversation(queryClient, conversationId)?.type === 'project_channel';
+        Boolean(payload.threadRootId) && (!convType || convType === 'project_channel');
       if (!isChannelThread) {
         const parsedReadAt =
           typeof payload.readAt === 'string' ? Date.parse(payload.readAt) : Number.NaN;

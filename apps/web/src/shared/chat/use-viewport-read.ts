@@ -102,10 +102,10 @@ function useReadReceiptScheduler(
           // планировщик запоминает остаток для догона правок. Также гасим
           // висящие попапы/тосты до прочитанного seq (#1460).
           .then((receipt) => {
+            const convType = cachedConversation(queryClient, conversationId)?.type;
             const isChannelThread =
-              Boolean(threadRootId) &&
-              cachedConversation(queryClient, conversationId)?.type === 'project_channel';
-            // Не двигаем общий watermark всей беседы по квитанции треда канала (#1677).
+              Boolean(threadRootId) && (!convType || convType === 'project_channel');
+            // Не двигаем общий watermark всей беседы по квитанции треда канала или при холодном кэше (#1677).
             if (!isChannelThread) {
               const readAtMs = receipt.readAt ? Date.parse(receipt.readAt) : undefined;
               syncOwnRead(

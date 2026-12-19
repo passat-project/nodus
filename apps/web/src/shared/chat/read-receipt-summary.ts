@@ -38,6 +38,7 @@ export function adjustSummary(
   after: UnreadBuckets,
   movedForward = false,
   threadRootId?: string | null,
+  suppressEchoInvalidation = false,
 ): void {
   const prev = before.unread;
   const changed =
@@ -68,16 +69,21 @@ export function adjustSummary(
   const bucketHasUnread =
     summaryData !== undefined &&
     totalUnreadBuckets(inChats ? summaryData.chats : summaryData.projects) > 0;
+  // Не дублируем инвалидации на собственное WS-эхо (suppressEchoInvalidation) и на уже пустой сводке (#1677).
+  const needsChannelThreadRefresh =
+    isChannelThread && !suppressEchoInvalidation && (summaryData === undefined || bucketHasUnread);
   // Кэш списка для ответов в треде канала обновляется отложенно (без патча в ws-apply),
   // поэтому локальная дельта может не совпадать со сводкой — перечитываем сводку с сервера.
   if (
     !before.snoozed &&
-    (isChannelThread || (!changed && (movedForward || Boolean(threadRootId)) && bucketHasUnread))
+    !suppressEchoInvalidation &&
+    (needsChannelThreadRefresh ||
+      (!changed && (movedForward || Boolean(threadRootId)) && bucketHasUnread))
   ) {
     void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
   }
 
-  if (inProjects && (changed || movedForward || isChannelThread)) {
+  if (inProjects && (changed || movedForward || needsChannelThreadRefresh)) {
     void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
     for (const spaceId of affectedProjectSpaceIds(queryClient, before.id, before)) {
       invalidateProjectSpaceDerived(queryClient, spaceId);
