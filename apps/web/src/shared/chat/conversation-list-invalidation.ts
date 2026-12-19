@@ -154,9 +154,9 @@ export function forgetRemovedConversation(
 ): string[] {
   const cached = cachedConversation(queryClient, conversationId);
   const spaceIds = affectedProjectSpaceIds(queryClient, conversationId, cached);
-  // Для одиночных строк find-or-create (`direct`, `byTask`, `byLetter`, `byProject*`)
-  // используем `cancelQueries` + `removeQueries` (а НЕ `resetQueries`), иначе активный
-  // dormant-компонент немедленно дёрнет `POST /direct/:peerId` и заново создаст
+  // Для одиночных строк find-or-create (`byTask`, `byLetter`, `byProject*`)
+  // используем `cancelQueries` + `removeQueries`; для `direct` ставим явный
+  // терминальный `null`, чтобы повторный рендер `EmployeeCard` не пересоздавал
   // только что удалённый личный чат (#1688). Для `lookup` ставим `null`, чтобы
   // `useActiveConversation` не запускал повторный 5-страничный скан.
   const membershipKeys = conversationMembershipKeys(queryClient, conversationId);
@@ -203,7 +203,7 @@ export function warmDirectConversationCache(
   queryClient.setQueryData(chatKeys.conversationLookup(ready.id), ready);
 
   const meId = useAuthStore.getState().user?.id ?? null;
-  if (ready.type === 'direct' && !isNotesConversation(ready, meId)) {
+  if (meId !== null && ready.type === 'direct' && !isNotesConversation(ready, meId)) {
     const peer = ready.membersPreview.find((m) => m.id !== meId);
     if (peer) {
       queryClient.setQueryData(chatKeys.direct(peer.id), ready);

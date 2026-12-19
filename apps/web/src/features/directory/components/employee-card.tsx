@@ -226,7 +226,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
               <Button
                 variant="ghost"
                 onClick={() =>
-                  queryClient.removeQueries({ queryKey: chatKeys.direct(userId), exact: true })
+                  void queryClient.resetQueries({ queryKey: chatKeys.direct(userId), exact: true })
                 }
               >
                 {ui.chat.newMessage}

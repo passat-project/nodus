@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   loading: false,
   directEnabled: [] as boolean[],
   directData: undefined as { id: string } | null | undefined,
+  resetQueries: vi.fn(),
 }));
 
 const CARD = {
@@ -61,7 +62,7 @@ vi.mock('../../../shared/api/user-relations.js', () => ({
 }));
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
-  useQueryClient: () => ({ removeQueries: vi.fn() }),
+  useQueryClient: () => ({ resetQueries: state.resetQueries }),
 }));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useDirectConversation: (_userId: string, options?: { enabled?: boolean }) => {
@@ -241,11 +242,16 @@ describe('EmployeeCard — анатомия #750', () => {
     expect(screen.getByRole('tab', { name: /^Задачи/ }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('после удаления direct-чата (data === null) показывает кнопку «Написать сообщение» вместо скелетона (#1688)', () => {
+  it('после удаления direct-чата (data === null) показывает кнопку «Написать сообщение» и сбрасывает запрос через resetQueries (#1688)', () => {
     state.directData = null;
+    state.resetQueries.mockClear();
     try {
       render(<EmployeeCard userId={OTHER} />);
-      expect(screen.getByRole('button', { name: /Написать сообщение/ })).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Написать сообщение/ }));
+      expect(state.resetQueries).toHaveBeenCalledWith({
+        queryKey: ['chat', 'conversations', 'direct', OTHER],
+        exact: true,
+      });
     } finally {
       state.directData = undefined;
     }
