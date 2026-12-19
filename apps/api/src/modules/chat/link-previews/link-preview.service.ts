@@ -145,6 +145,7 @@ export class LinkPreviewService {
         siteName: urlDomain(job.rawUrl),
         imageFileId: null,
       });
+      await this.trashPrevImage(result?.previousImageFileId ?? null, null);
       if (!result || result.changed) await this.emitReady(job);
       return;
     }
@@ -221,12 +222,14 @@ export class LinkPreviewService {
     }
   }
 
+  /** Фиксирует бессрочный SSRF-блок, отправляет прежнюю картинку в корзину и рассылает статус. */
   private async markBlockedAndTrashPrev(job: LinkPreviewJob): Promise<void> {
     const prevImageFileId = await this.repo.upsertBlocked(job.normalizedUrl);
     await this.trashPrevImage(prevImageFileId ?? null, null);
     await this.emitReady(job);
   }
 
+  /** Отправляет прежнюю картинку превью в корзину, если она заменилась или сброшена. */
   private async trashPrevImage(
     prevFileId: string | null,
     nextFileId: string | null,

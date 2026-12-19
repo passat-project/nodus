@@ -214,27 +214,42 @@ describe('LinkPreviewRepository SQL-инварианты SWR (#1675)', () => {
     const repo = new LinkPreviewRepository(prisma as never);
 
     await repo.findForDisplay(['https://example.com/']);
+    const findSql = queries.splice(0).join('\n');
+    expect(findSql).toContain("status = 'ready'");
+    expect(findSql).toContain('isExpired');
+
     await repo.findExpiredImageFileIds();
+    const findExpiredSql = queries.splice(0).join('\n');
+    expect(findExpiredSql).toContain("status <> 'ready'");
+
     await repo.clearExpiredImageFileIds();
+    const clearExpiredSql = queries.splice(0).join('\n');
+    expect(clearExpiredSql).toContain("status <> 'ready'");
+    expect(clearExpiredSql).toContain('FOR UPDATE');
+
     await repo.upsertFailed('https://example.com/');
+    const upsertFailedSql = queries.splice(0).join('\n');
+    expect(upsertFailedSql).toContain('ON CONFLICT (normalized_url) DO NOTHING');
+    expect(upsertFailedSql).toContain('FOR UPDATE');
+    expect(upsertFailedSql).toContain("status IN ('ready', 'blocked')");
+    expect(upsertFailedSql).toContain('GREATEST(COALESCE(expires_at, now())');
+
     await repo.upsertBlocked('https://example.com/');
+    const upsertBlockedSql = queries.splice(0).join('\n');
+    expect(upsertBlockedSql).toContain('ON CONFLICT (normalized_url) DO NOTHING');
+    expect(upsertBlockedSql).toContain('FOR UPDATE');
+    expect(upsertBlockedSql).toContain('image_file_id = NULL');
+
     const saved = await repo.upsertReady('https://example.com/', {
       title: 'T',
       description: null,
       siteName: 'example.com',
       imageFileId: null,
     });
-
+    const upsertReadySql = queries.splice(0).join('\n');
     expect(saved).toEqual({ previousImageFileId: null, changed: true });
-    const joined = queries.join('\n');
-    expect(joined).toContain("status = 'ready'");
-    expect(joined).toContain('isExpired');
-    expect(joined).toContain("status <> 'ready'");
-    expect(joined).toContain("status IN ('ready', 'blocked')");
-    expect(joined).toContain('GREATEST(COALESCE(expires_at, now())');
-    expect(joined).toContain('image_file_id = NULL');
-    expect(joined).toContain('FOR UPDATE');
-    expect(joined).toContain('ON CONFLICT (normalized_url) DO NOTHING');
+    expect(upsertReadySql).toContain('ON CONFLICT (normalized_url) DO NOTHING');
+    expect(upsertReadySql).toContain('FOR UPDATE');
     expect(prisma.$transaction).toHaveBeenCalledTimes(3);
   });
 });
