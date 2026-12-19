@@ -1,4 +1,5 @@
 import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
+import type { Content } from '@tiptap/react';
 
 /**
  * Умная вставка таблиц (`Ctrl+V`) в композер чата:
@@ -158,10 +159,10 @@ export function hasSelectionAncestor(
 
 /** Минимальный контракт редактора для безопасной вставки таблиц из буфера обмена. */
 interface TablePasteEditorLike {
-  markdown?: { parse: (md: string) => { content?: unknown } };
+  markdown?: { parse: (md: string) => { content?: Content[] } };
   chain: () => {
     focus: () => {
-      insertContent: (content: unknown) => { run: () => boolean };
+      insertContent: (content: Content) => { run: () => boolean };
     };
   };
 }
