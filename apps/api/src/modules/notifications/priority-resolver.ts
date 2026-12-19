@@ -131,8 +131,9 @@ function kindFor(
 ): NotificationKind {
   if (input.urgent) return 'urgent.message';
   if (mentioned.has(userId)) return 'chat.mention';
-  if (threadWatchers.has(userId)) return 'chat.thread_reply';
+  // Личный чат всегда сохраняет высокий приоритет — даже в треде (#1677).
   if (input.conversationType === 'direct') return 'chat.direct_message';
+  if (threadWatchers.has(userId)) return 'chat.thread_reply';
   if (input.conversationType === 'project_channel') return 'chat.channel_post';
   return 'chat.group_message';
 }

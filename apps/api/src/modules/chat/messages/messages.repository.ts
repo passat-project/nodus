@@ -193,7 +193,8 @@ export class MessagesRepository {
   }
 
   /** Максимальный seq ответов конкретного треда (0n, если ответов ещё нет) —
-   *  кламп квитанции `POST /read` по области треда (#1516). */
+   *  кламп квитанции `POST /read` по области треда (#1516) и стартовый watermark
+   *  наблюдателя (#1677). Удалённые строки намеренно включены для монотонности watermark. */
   async findMaxThreadSeq(
     conversationId: string,
     threadRootId: string,

@@ -134,6 +134,12 @@ describe('addMentionWatchers', () => {
     expect(upsert).toHaveBeenCalledWith('root', UUID_A, 'mentioned', 'tx', 9n);
   });
 
+  it('при передаче initialLastReadSeqOverride использует его вместо seq - 1 (#1677)', async () => {
+    const upsert = vi.fn(async () => undefined);
+    await addMentionWatchers({ upsert } as never, 'tx' as never, 'root', [UUID_A], AUTHOR, 5n, 25n);
+    expect(upsert).toHaveBeenCalledWith('root', UUID_A, 'mentioned', 'tx', 25n);
+  });
+
   it('«Все» (#224): разворачивается во всех активных участников кроме автора', async () => {
     const d = deps([UUID_A, UUID_B], [UUID_A, UUID_B]);
     const ids = await resolveMentionTargets(

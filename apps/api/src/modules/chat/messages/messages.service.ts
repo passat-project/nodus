@@ -534,6 +534,7 @@ export class MessagesService {
           vault: this.vault,
           backlinks: this.backlinks,
           lifecycle: this.lifecycle,
+          messages: this.repo,
           threadParticipants: this.threadParticipants,
           eventBus: this.eventBus,
         };

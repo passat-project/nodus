@@ -180,7 +180,7 @@ describe('sendPopupReply — ответ гасит непрочитанност�
     });
   });
 
-  it('пост канала: ответ и квитанция оба уходят в обсуждение поста, включая холодный кэш (#1677)', async () => {
+  it('пост канала: ответ уходит в обсуждение, квитанция — в ленту поста с threadStates (#1677)', async () => {
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     rememberPopupTarget(MSG, {
       conversationId: CONV,
@@ -201,12 +201,39 @@ describe('sendPopupReply — ответ гасит непрочитанност�
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
 
     expect(sendCall()![1]?.body).toMatchObject({ threadRootId: MSG });
-    expect(readCall()![1]?.body).toEqual({ upToSeq: 12, threadRootId: MSG });
+    expect(readCall()![1]?.body).toEqual({ upToSeq: 12 });
     await vi.waitFor(() => {
-      expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt, { threadRootId: MSG });
+      expect(h.syncOwnRead).toHaveBeenCalledWith(CONV, 12, undefined);
+      expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt, { threadRootId: null });
       expect(invalidate).toHaveBeenCalled();
     });
     invalidate.mockRestore();
+  });
+
+  it('ответ внутри треда канала не двигает общий syncOwnRead (#1677)', async () => {
+    rememberPopupTarget(MSG, {
+      conversationId: CONV,
+      conversationType: 'project_channel',
+      threadRootId: ROOT,
+      messageId: MSG,
+      seq: 18,
+    });
+    const receipt = { upToSeq: 18, lastSeq: 50, unreadCount: 1 };
+    h.api.mockImplementation(async (path: string) =>
+      path.includes('/lookup')
+        ? { items: [] }
+        : path.endsWith('/read')
+          ? receipt
+          : { id: 'sent', seq: 50 },
+    );
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+
+    expect(readCall()![1]?.body).toEqual({ upToSeq: 18, threadRootId: ROOT });
+    await vi.waitFor(() => {
+      expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt, { threadRootId: ROOT });
+    });
+    expect(h.syncOwnRead).not.toHaveBeenCalled();
   });
 
   it('seq отвеченного неизвестен (попап из журнала) — квитанция до самого ответа', async () => {

@@ -71,13 +71,13 @@ export function adjustSummary(
   // Кэш списка для ответов в треде канала обновляется отложенно (без патча в ws-apply),
   // поэтому локальная дельта может не совпадать со сводкой — перечитываем сводку с сервера.
   if (
-    isChannelThread ||
-    (!changed && !before.snoozed && (movedForward || Boolean(threadRootId)) && bucketHasUnread)
+    !before.snoozed &&
+    (isChannelThread || (!changed && (movedForward || Boolean(threadRootId)) && bucketHasUnread))
   ) {
     void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
   }
 
-  if (inProjects && (changed || movedForward)) {
+  if (inProjects && (changed || movedForward || isChannelThread)) {
     void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
     for (const spaceId of affectedProjectSpaceIds(queryClient, before.id, before)) {
       invalidateProjectSpaceDerived(queryClient, spaceId);

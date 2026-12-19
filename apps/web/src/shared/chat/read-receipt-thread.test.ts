@@ -106,4 +106,50 @@ describe('applyReadReceipt / applyOwnReadEvent — треды канала и un
     expect(summaryFn).toHaveBeenCalledTimes(1);
     unsubscribe();
   });
+
+  it('проектный канал с нулевой дельтой треда инвалидирует projectsLists и пространство проекта (#1677)', async () => {
+    const PROJECT_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const client = clientWithList(
+      row(CHANNEL, {
+        project: { id: PROJECT_ID, name: 'Проект' } as ConversationListItem['project'],
+        lastSeq: 5,
+      }),
+    );
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await applyReadReceipt(client, CHANNEL, receipt(0, 18), { threadRootId: THREAD });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.projectsLists() });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+  });
+
+  it('snoozed-канал при чтении треда не инвалидирует unreadSummary (#1677)', async () => {
+    const client = clientWithList(row(CHANNEL, { snoozed: true, lastSeq: 5 }));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await applyReadReceipt(client, CHANNEL, receipt(0, 18), { threadRootId: THREAD });
+
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+  });
+
+  it('чтение треда не подавляет WS-эхо прочтения ленты канала (#1677)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await applyReadReceipt(client, CHANNEL, receipt(0, 18), { threadRootId: THREAD });
+    invalidate.mockClear();
+
+    applyOwnReadEvent(client, {
+      conversationId: CHANNEL,
+      upToSeq: 10,
+      lastSeq: 10,
+      threadRootId: null,
+      unreadCount: 0,
+      unread: b(0),
+    });
+
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.conversations(), exact: true }),
+    );
+  });
 });

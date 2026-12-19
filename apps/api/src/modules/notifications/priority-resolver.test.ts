@@ -185,6 +185,21 @@ describe('resolveMessageNotifications', () => {
     expect(one(list, BOB).kind).toBe('chat.thread_reply');
   });
 
+  it('#1677: ответ в треде direct сохраняет высокий приоритет chat.direct_message', () => {
+    const list = resolveMessageNotifications(
+      input({
+        conversationType: 'direct',
+        threadRootId: THREAD_ROOT,
+        threadWatcherIds: [ALICE],
+      }),
+    );
+    expect(one(list, ALICE)).toEqual({
+      userId: ALICE,
+      priority: 'high',
+      kind: 'chat.direct_message',
+    });
+  });
+
   it('muted-упоминание — low: журнал честен, приоритет понижен', () => {
     const list = resolveMessageNotifications(
       input({

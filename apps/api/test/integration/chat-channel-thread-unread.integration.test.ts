@@ -87,6 +87,20 @@ describe.skipIf(!process.env.DATABASE_URL)(
         ).json(),
       );
       expect(channelAfterPlain.unread).toEqual({ urgent: 0, important: 0, normal: 1, quiet: 0 });
+      // Прямая проверка `feedImportantSql` в «Ленте» проекта (#1677).
+      const feedAfterPlain = (await (
+        await env.fx.api(env.bob, 'GET', `/chat/projects/${projectId}/feed?limit=20`)
+      ).json()) as {
+        items: {
+          id: string;
+          kind: string;
+          unread: { urgent: number; important: number; normal: number; quiet: number };
+        }[];
+      };
+      const plainFeedCard = feedAfterPlain.items.find(
+        (item) => item.kind === 'channel_post' && item.id === post.id,
+      );
+      expect(plainFeedCard?.unread).toEqual({ urgent: 0, important: 0, normal: 1, quiet: 0 });
 
       // Прямой reply на сообщение Боба → important=1, normal=1.
       const directReplyRes = await env.fx.api(

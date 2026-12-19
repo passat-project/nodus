@@ -21,10 +21,15 @@ const recentReceiptsByClient = new WeakMap<
   Map<string, { upToSeq: number; at: number }>
 >();
 
+function receiptScopeKey(conversationId: string, threadRootId?: string | null): string {
+  return `${conversationId}:${threadRootId ?? 'feed'}`;
+}
+
 function recordRecentReceipt(
   queryClient: QueryClient,
   conversationId: string,
   upToSeq: number,
+  threadRootId?: string | null,
 ): void {
   let map = recentReceiptsByClient.get(queryClient);
   if (!map) {
@@ -32,7 +37,7 @@ function recordRecentReceipt(
     recentReceiptsByClient.set(queryClient, map);
   }
   const now = Date.now();
-  map.set(conversationId, { upToSeq, at: now });
+  map.set(receiptScopeKey(conversationId, threadRootId), { upToSeq, at: now });
   if (map.size > 64) {
     for (const [id, entry] of map) {
       if (now - entry.at > RECENT_RECEIPT_MS) map.delete(id);
@@ -44,12 +49,14 @@ function isRecentReceiptEcho(
   queryClient: QueryClient,
   conversationId: string,
   upToSeq: number,
+  threadRootId?: string | null,
 ): boolean {
   const map = recentReceiptsByClient.get(queryClient);
-  const entry = map?.get(conversationId);
+  const key = receiptScopeKey(conversationId, threadRootId);
+  const entry = map?.get(key);
   if (!entry) return false;
   if (Date.now() - entry.at > RECENT_RECEIPT_MS) {
-    map?.delete(conversationId);
+    map?.delete(key);
     return false;
   }
   return entry.upToSeq >= upToSeq;
@@ -148,7 +155,7 @@ export async function applyReadReceipt(
   receipt: ReadConversationResult,
   options?: { threadRootId?: string | null },
 ): Promise<void> {
-  recordRecentReceipt(queryClient, conversationId, receipt.upToSeq);
+  recordRecentReceipt(queryClient, conversationId, receipt.upToSeq, options?.threadRootId);
   const me = useAuthStore.getState().user;
   const conversation = cachedConversation(queryClient, conversationId);
   // В групповых беседах сразу добавляем текущего пользователя в `readBy`
@@ -295,7 +302,7 @@ export function applyOwnReadEvent(
       !isChannelThread && upToSeq > (counted.myLastReadSeq ?? 0),
       threadRootId,
     );
-  } else if (!isRecentReceiptEcho(queryClient, conversationId, upToSeq)) {
+  } else if (!isRecentReceiptEcho(queryClient, conversationId, upToSeq, threadRootId)) {
     // Без сноса find-or-create ключей `by-project`/`by-task`/`by-letter` (#1051) и без дубля собственного эха.
     invalidateConversationLists(queryClient);
     invalidateProjectSpaceReadFallback(queryClient, conversationId);

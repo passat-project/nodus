@@ -257,13 +257,15 @@ export class MessageActionsService {
         }
         await this.threadParticipants.upsert(threadRootId, userId, 'replier', tx);
         // Упомянутые в комментарии — наблюдатели трэда (#239, как отправка).
+        // `buildForwardDrafts` кладёт сопроводительный комментарий первым (`fwd === null`).
+        const commentIdx = drafts.findIndex((d) => d.fwd === null);
         await addMentionWatchers(
           this.threadParticipants,
           tx,
           threadRootId,
           commentMentions,
           userId,
-          created[created.length - 1]?.seq,
+          commentIdx >= 0 ? created[commentIdx]?.seq : undefined,
         );
         if (priorThreadReplies === 0) {
           await this.eventBus.emit(
