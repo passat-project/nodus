@@ -155,3 +155,46 @@ export function hasSelectionAncestor(
   }
   return false;
 }
+
+/** Минимальный контракт редактора для безопасной вставки таблиц из буфера обмена. */
+interface TablePasteEditorLike {
+  markdown?: { parse: (md: string) => { content?: unknown } };
+  chain: () => {
+    focus: () => {
+      insertContent: (content: unknown) => { run: () => boolean };
+    };
+  };
+}
+
+/**
+ * Обрабатывает вставку таблиц (`Ctrl+V`): отсекает сверхкрупные HTML-таблицы,
+ * разбирает GFM Markdown / TSV через `editor.markdown.parse` с `try/catch`.
+ * Возвращает `true`, если событие обработано и вставка выполнена.
+ */
+export function tryHandleTablePaste(
+  editor: TablePasteEditorLike | null,
+  event: { preventDefault: () => void },
+  plain: string,
+  html: string,
+): boolean {
+  if (!editor) return false;
+  if (isOversizedHtmlTable(html)) {
+    event.preventDefault();
+    const safePlain = plain.slice(0, MESSAGE_TEXT_MAX_LENGTH);
+    if (safePlain) editor.chain().focus().insertContent({ type: 'text', text: safePlain }).run();
+    return true;
+  }
+  const tableMarkdown = resolveTablePasteMarkdown(plain, html);
+  if (!tableMarkdown || !editor.markdown) return false;
+  try {
+    const parsed = editor.markdown.parse(tableMarkdown);
+    if (hasTableNode(parsed) && Array.isArray(parsed.content) && parsed.content.length > 0) {
+      event.preventDefault();
+      editor.chain().focus().insertContent(parsed.content).run();
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}

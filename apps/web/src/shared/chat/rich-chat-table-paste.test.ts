@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   containsMarkdownTable,
@@ -6,6 +6,7 @@ import {
   hasTableNode,
   isOversizedHtmlTable,
   resolveTablePasteMarkdown,
+  tryHandleTablePaste,
 } from './rich-chat-table-paste.js';
 
 describe('containsMarkdownTable', () => {
@@ -96,5 +97,42 @@ describe('hasTableNode', () => {
     );
     expect(hasTableNode({ type: 'doc', content: [{ type: 'paragraph' }] })).toBe(false);
     expect(hasTableNode(null)).toBe(false);
+  });
+});
+
+describe('tryHandleTablePaste', () => {
+  it('вставляет распознанную таблицу, перехватывает oversized HTML и переживает исключение parse', () => {
+    const insertContent = vi.fn().mockReturnValue({ run: () => true });
+    const preventDefault = vi.fn();
+    const editor = {
+      markdown: { parse: () => ({ content: [{ type: 'table' }] }) },
+      chain: () => ({ focus: () => ({ insertContent }) }),
+    };
+    expect(
+      tryHandleTablePaste(editor, { preventDefault }, '| A | B |\n| --- | --- |\n| 1 | 2 |', ''),
+    ).toBe(true);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(insertContent).toHaveBeenCalledWith([{ type: 'table' }]);
+
+    const htmlHuge = `<table>${'<tr><td>x</td></tr>'.repeat(201)}</table>`;
+    expect(tryHandleTablePaste(editor, { preventDefault }, 'fallback', htmlHuge)).toBe(true);
+    expect(insertContent).toHaveBeenCalledWith({ type: 'text', text: 'fallback' });
+
+    const brokenEditor = {
+      markdown: {
+        parse: () => {
+          throw new RangeError('boom');
+        },
+      },
+      chain: () => ({ focus: () => ({ insertContent }) }),
+    };
+    expect(
+      tryHandleTablePaste(
+        brokenEditor,
+        { preventDefault },
+        '| A | B |\n| --- | --- |\n| 1 | 2 |',
+        '',
+      ),
+    ).toBe(false);
   });
 });
