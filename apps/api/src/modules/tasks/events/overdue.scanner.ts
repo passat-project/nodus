@@ -146,14 +146,27 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     for (let i = 0; i < due.length; i += CHUNK_SIZE) {
       const chunk = due.slice(i, i + CHUNK_SIZE);
       notified += await this.txRunner.run(async (tx) => {
-        const projectCache = new Map<string, 'open' | Set<string>>();
-        let count = 0;
+        const claimedIds: string[] = [];
+        const claimedFallback = new Map<string, (typeof chunk)[number]>();
         for (const task of chunk) {
           const claimed =
             typeof this.tasks.claimOverdueNotified === 'function'
               ? await this.tasks.claimOverdueNotified(tx, task, now)
               : (await this.tasks.markOverdueNotified(tx, task.id, now), true);
           if (!claimed) continue;
+          claimedIds.push(task.id);
+          claimedFallback.set(task.id, task);
+        }
+        if (claimedIds.length === 0) return 0;
+        // Одним батчем перечитываем актуальные projectId/title/creatorId/participants (#1676 TOCTOU).
+        const freshTasks =
+          typeof this.tasks.findByIdsWithParticipants === 'function'
+            ? await this.tasks.findByIdsWithParticipants(tx, claimedIds)
+            : [...claimedFallback.values()];
+        const projectCache = new Map<string, 'open' | Set<string>>();
+        let count = 0;
+        for (const task of freshTasks) {
+          if (!task.deadline) continue;
           const audience = await this.filterAudienceCached(
             projectCache,
             task.projectId,
@@ -168,7 +181,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
               number: task.number,
               audience,
               title: task.title,
-              deadline: task.deadline!.toISOString(),
+              deadline: task.deadline.toISOString(),
               creatorId: task.creatorId,
               assigneeId: task.assigneeId,
             },
@@ -192,11 +205,23 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     for (let i = 0; i < soon.length; i += CHUNK_SIZE) {
       const chunk = soon.slice(i, i + CHUNK_SIZE);
       notified += await this.txRunner.run(async (tx) => {
-        const projectCache = new Map<string, 'open' | Set<string>>();
-        let count = 0;
+        const claimedIds: string[] = [];
+        const claimedFallback = new Map<string, (typeof chunk)[number]>();
         for (const task of chunk) {
           const claimed = await this.tasks.claimDeadlineSoonNotified(tx, task, now);
           if (!claimed) continue;
+          claimedIds.push(task.id);
+          claimedFallback.set(task.id, task);
+        }
+        if (claimedIds.length === 0) return 0;
+        const freshTasks =
+          typeof this.tasks.findByIdsWithParticipants === 'function'
+            ? await this.tasks.findByIdsWithParticipants(tx, claimedIds)
+            : [...claimedFallback.values()];
+        const projectCache = new Map<string, 'open' | Set<string>>();
+        let count = 0;
+        for (const task of freshTasks) {
+          if (!task.deadline) continue;
           const audience = await this.filterAudienceCached(
             projectCache,
             task.projectId,
@@ -215,7 +240,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
               number: task.number,
               audience,
               title: task.title,
-              deadline: task.deadline!.toISOString(),
+              deadline: task.deadline.toISOString(),
               creatorId: task.creatorId,
               assigneeId: task.assigneeId,
               coexecutorIds,

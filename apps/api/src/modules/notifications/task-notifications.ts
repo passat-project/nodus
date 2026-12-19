@@ -125,21 +125,36 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
     case 'task.deadline_soon': {
       // Напоминание за 1 рабочий день (#1676): исполнителю и соисполнителям,
       // без постановщика и наблюдателей; без Web Push на телефон (WEB_PUSH_EXCLUDED_KINDS).
+      // Defence-in-depth для секретных проектов: при наличии audience не выходим за её пределы.
+      const allowed = Array.isArray(p.audience) ? new Set(ids(p.audience)) : null;
       const deadline = str(p.deadline);
       const soonPreview = deadline
         ? `${ui.notifications.reasonByKind['task.deadline_soon']} · ${ui.notifications.deadlineSoonPrefix} ${companyDateTimeRu(new Date(deadline))}`
         : ui.notifications.reasonByKind['task.deadline_soon'];
-      add(str(p.assigneeId), 'task.deadline_soon', soonPreview);
-      for (const id of ids(p.coexecutorIds)) add(id, 'task.deadline_soon', soonPreview);
+      const assigneeId = str(p.assigneeId);
+      if (assigneeId && (!allowed || allowed.has(assigneeId))) {
+        add(assigneeId, 'task.deadline_soon', soonPreview);
+      }
+      for (const id of ids(p.coexecutorIds)) {
+        if (!allowed || allowed.has(id)) add(id, 'task.deadline_soon', soonPreview);
+      }
       break;
     }
     case 'task.overdue': {
+      // Defence-in-depth для секретных проектов (#1676): при наличии audience не выходим за её пределы.
+      const allowed = Array.isArray(p.audience) ? new Set(ids(p.audience)) : null;
       const deadline = str(p.deadline);
       const overduePreview = deadline
         ? `${ui.notifications.reasonByKind['action.deadline']} · ${ui.notifications.deadlineWasPrefix} ${companyDateTimeRu(new Date(deadline))}`
         : ui.notifications.reasonByKind['action.deadline'];
-      add(str(p.assigneeId), 'action.deadline', overduePreview);
-      add(str(p.creatorId), 'action.deadline', overduePreview);
+      const assigneeId = str(p.assigneeId);
+      const creatorId = str(p.creatorId);
+      if (assigneeId && (!allowed || allowed.has(assigneeId))) {
+        add(assigneeId, 'action.deadline', overduePreview);
+      }
+      if (creatorId && (!allowed || allowed.has(creatorId))) {
+        add(creatorId, 'action.deadline', overduePreview);
+      }
       break;
     }
     case 'task.press_requested':

@@ -323,6 +323,16 @@ export class TasksRepository {
     return res.count === 1;
   }
 
+  /** Перечитывает актуальные строки с участниками внутри транзакции чанка сканера (#1676):
+   *  гарантирует свежие `projectId`, `creatorId`, `title` и `participants` после `claim*`. */
+  findByIdsWithParticipants(tx: TransactionClient, ids: readonly string[]) {
+    if (ids.length === 0) return Promise.resolve([]);
+    return tx.task.findMany({
+      where: { id: { in: [...ids] }, deletedAt: null },
+      include: { participants: true },
+    });
+  }
+
   /** Живые открытые задачи фазы open со сроком в окне `(now, soonEnd]` без
    *  напоминания «скоро срок» (частичный индекс `tasks_deadline_soon_scan_idx`, #1676). */
   findDeadlineSoonToNotify(tx: TransactionClient, now: Date, soonEnd: Date, limit: number) {

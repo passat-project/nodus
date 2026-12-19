@@ -252,6 +252,21 @@ describe('taskNotices', () => {
         preview: 'Срок выполнения задачи истекает в ближайший рабочий день · до 21 декабря, 17:00',
       },
     ]);
+
+    // Defence-in-depth для секретного проекта: получатель вне audience отсекается.
+    const filtered = taskNotices(
+      'task.deadline_soon',
+      {
+        title: 'Секретная',
+        deadline: '2026-12-21T14:00:00.000Z',
+        audience: ['co1'],
+        creatorId: 'cr',
+        assigneeId: 'as',
+        coexecutorIds: ['co1'],
+      },
+      null,
+    );
+    expect(filtered.map((n) => n.userId)).toEqual(['co1']);
   });
 
   it('решающие нового статуса — «Ждёт вашего решения», нажавший исключён (#433)', () => {

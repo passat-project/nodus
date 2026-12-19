@@ -2,7 +2,7 @@
 ALTER TABLE "tasks" ADD COLUMN "deadline_soon_notified_at" TIMESTAMPTZ;
 
 -- Горячий путь сканера приближающегося срока: живые открытые задачи со сроком без напоминания.
-CREATE INDEX "tasks_deadline_soon_scan_idx" ON "tasks"("deadline")
+CREATE INDEX "tasks_deadline_soon_scan_idx" ON "tasks"("deadline", "id")
   WHERE "deleted_at" IS NULL
     AND "deadline" IS NOT NULL
     AND "deadline_soon_notified_at" IS NULL
