@@ -100,5 +100,10 @@ describe('NotesSourceWindow (#1678)', () => {
 
     rerender(<NotesSourceWindow conversationId="notes-1" source="dm-2" onClose={vi.fn()} />);
     expect(screen.getByText('Ковалёв Дмитрий')).toBeTruthy();
+
+    rerender(<NotesSourceWindow conversationId="notes-1" source="notes" onClose={vi.fn()} />);
+    expect(mockSources).toHaveBeenLastCalledWith(false);
+    rerender(<NotesSourceWindow conversationId="notes-1" source={null} onClose={vi.fn()} />);
+    expect(mockSources).toHaveBeenLastCalledWith(false);
   });
 });

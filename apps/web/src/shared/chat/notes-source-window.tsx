@@ -70,9 +70,9 @@ export function NotesSourceWindow({
   const meId = useAuthStore((s) => s.user?.id ?? null);
   const listQuery = useConversations();
   const shown = openedRef.current;
-  // Запрос источников включаем только при открытом окне, чтобы скрытая
-  // постоянно смонтированная обёртка не создавала лишних фоновых рефетчей.
-  const sourcesQuery = useFavoriteSources(shown !== null);
+  // Запрос источников включаем только пока окно открыто на реальном чате
+  // (не на псевдоисточнике `'notes'` и не после закрытия ради анимации).
+  const sourcesQuery = useFavoriteSources(source !== null && source !== 'notes');
   const title = useMemo(() => {
     if (shown === null) return '';
     if (shown === 'notes') return ui.chat.notesFilterNotes;

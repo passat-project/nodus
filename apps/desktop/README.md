@@ -167,9 +167,12 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
 двойной клик → развернуть/восстановить.
 
 - Кнопки окна — команды моста (`window_minimize`, `window_toggle_maximize`,
-  `window_close`, `window_start_dragging`, `window_is_maximized`): закрытие
-  идёт штатным CloseRequested → скрытие в трей. Права `allow-window-controls`
-  выданы и локальному shell-ui, и runtime-capability портала.
+  `window_close`, `window_start_dragging`, `window_is_maximized`,
+  `window_focus`): закрытие идёт штатным CloseRequested → скрытие в трей,
+  `window_focus` (`window.nodusDesktop.windowFocus()`, #1681) явно активирует
+  видимое главное окно по пользовательскому жесту (например, внешний дроп
+  файла с другого монитора). Права `allow-window-controls` выданы и
+  локальному shell-ui, и runtime-capability портала.
 - Win11 Snap Layouts — `tauri-plugin-snap-layout` (Hyph-M): невидимый
   Win32-оверлей HTMAXBUTTON над кнопкой максимизации, клик обрабатывает
   нативно (наш onClick — путь Win10, где плагин no-op; двойной путь
