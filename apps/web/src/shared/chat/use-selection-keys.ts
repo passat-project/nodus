@@ -1,22 +1,27 @@
 import type { ChatMessage } from '@nodus/contracts';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import { stripMentionTokens, stripRichTextKeepLines, ui } from '@nodus/contracts';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 
 import { withoutPatronymic } from '../lib/format.js';
 import { useDeleteDialog } from './dialog-stores.js';
+import { writeClipboardPayload } from './message-clipboard.js';
 import { confirmedIdsOf } from './selection-confirmed.js';
 import { useSelectionStore } from './selection-store.js';
 
 /** Скопировать выделенные как текст (канон tdesktop «Copy Selected as Text»,
  *  Ctrl+C): строки «Автор: текст» в порядке ленты; упоминания — отображаемым
- *  текстом без разметки (#176). */
+ *  текстом, для markdown-сообщений снимается разметка и слэши с сохранением
+ *  переносов строк (#176, #1699). */
 export function copyMessagesAsText(messages: ChatMessage[]): void {
   const text = messages
-    .map((m) => `${withoutPatronymic(m.author.displayName)}: ${stripMentionTokens(m.text)}`)
+    .map((m) => {
+      const body =
+        m.textFormat === 'markdown' ? stripRichTextKeepLines(m.text) : stripMentionTokens(m.text);
+      return `${withoutPatronymic(m.author.displayName)}: ${body}`;
+    })
     .join('\n');
-  navigator.clipboard
-    .writeText(text)
+  void writeClipboardPayload({ plain: text, html: null })
     .then(() => toast.success(ui.chat.copied))
     .catch(() => toast.error(ui.common.copyError));
 }

@@ -1,7 +1,7 @@
 import { ArrowUpRight, CheckSquare, Copy, Forward, Star, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, FavoriteCard } from '@nodus/contracts';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -16,6 +16,12 @@ import { useForwardDialog } from './dialog-stores.js';
 import { useRemoveFavorite } from './favorites-api.js';
 import { useJumpStore } from './jump-store.js';
 import { closeMenuThenRun } from './menu-close.js';
+import { copyPayloadFromMessage, writeClipboardPayload } from './message-clipboard.js';
+import {
+  captureMessageSelection,
+  EMPTY_CAPTURED_SELECTION,
+  type CapturedMessageSelection,
+} from './selection-fragment.js';
 import { useSelectionStore } from './selection-store.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
 
@@ -52,6 +58,9 @@ export function FavoriteMenu({
   /** #273: меню управляемое — closeFirst-пункт закрывает его ЯВНО, а не
    *  через неявный handleSelect Radix. */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Выделенный фрагмент карточки, захваченный при открытии контекстного меню (#1697, #1699). */
+  const [copiedSelection, setCopiedSelection] =
+    useState<CapturedMessageSelection>(EMPTY_CAPTURED_SELECTION);
   const triggerRef = useRef<HTMLSpanElement>(null);
   const inSourceWindow = scope !== undefined;
   const hasSelection = useSelectionStore(
@@ -86,9 +95,15 @@ export function FavoriteMenu({
               '[data-slot="bubble-content"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]',
             );
             if (!onSurface) {
+              setCopiedSelection(EMPTY_CAPTURED_SELECTION);
               event.stopPropagation();
               return;
             }
+            setCopiedSelection(
+              triggerRef.current
+                ? captureMessageSelection(triggerRef.current)
+                : EMPTY_CAPTURED_SELECTION,
+            );
           }}
           data-chat-message={card.messageId}
           data-favorite-card={card.messageId}
@@ -143,9 +158,15 @@ export function FavoriteMenu({
             ) : null}
             <ContextMenuItem
               onClick={() => {
-                navigator.clipboard
-                  // Упоминания — отображаемым текстом без разметки (#176).
-                  .writeText(stripMentionTokens(card.text))
+                // Фрагмент выделения (#1697) или чистая карточка без сырого Markdown (#1699).
+                const payload =
+                  copiedSelection.copy !== null
+                    ? {
+                        plain: copiedSelection.copy,
+                        html: card.textFormat === 'markdown' ? copiedSelection.copyHtml : null,
+                      }
+                    : copyPayloadFromMessage(triggerRef.current, card);
+                void writeClipboardPayload(payload)
                   .then(() => toast.success(ui.chat.copied))
                   .catch(() => toast.error(ui.common.copyError));
               }}

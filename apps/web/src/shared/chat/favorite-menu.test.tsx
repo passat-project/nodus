@@ -133,3 +133,91 @@ describe('FavoriteMenu: окно-источник «Избранного» (#237
     expect(useSelectionStore.getState().scope).toBeNull();
   });
 });
+
+describe('FavoriteMenu: копирование выделенной части карточки (#1697)', () => {
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it('копирует только выделенный фрагмент карточки, а без выделения — весь текст', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <FavoriteMenu card={card({ text: 'первая часть вторая часть' })}>
+          <span data-slot="bubble-content">
+            <span data-slot="message-text">первая часть вторая часть</span>
+          </span>
+        </FavoriteMenu>
+      </QueryClientProvider>,
+    );
+
+    const textEl = container.querySelector('[data-slot="message-text"]')!;
+    const range = document.createRange();
+    range.setStart(textEl.firstChild!, 13);
+    range.setEnd(textEl.firstChild!, 25);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    fireEvent.contextMenu(textEl, { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('вторая часть'));
+
+    selection.removeAllRanges();
+    fireEvent.contextMenu(textEl, { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('первая часть вторая часть'));
+  });
+
+  it('для markdown-карточки копирует чистый текст и безопасный HTML без ** и \\ (#1699)', async () => {
+    const write = vi.fn(async () => undefined);
+    const items: Array<{ data: Record<string, Blob> }> = [];
+    class FakeClipboardItem {
+      data: Record<string, Blob>;
+      constructor(data: Record<string, Blob>) {
+        this.data = data;
+        items.push(this);
+      }
+    }
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { write, writeText: vi.fn(async () => undefined) },
+    });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <FavoriteMenu card={card({ text: '**Важно**: \\- 150 мм', textFormat: 'markdown' })}>
+            <span data-slot="bubble-content">
+              <span data-slot="message-text">
+                <p>
+                  <strong>Важно</strong>: - 150 мм
+                </p>
+              </span>
+            </span>
+          </FavoriteMenu>
+        </QueryClientProvider>,
+      );
+
+      const textEl = container.querySelector('[data-slot="message-text"]')!;
+      window.getSelection()?.removeAllRanges();
+      fireEvent.contextMenu(textEl, { button: 2, clientX: 10, clientY: 10 });
+      fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+      const readBlob = (blob: Blob) =>
+        typeof blob.text === 'function' ? blob.text() : new Response(blob).text();
+      expect(await readBlob(items[0]!.data['text/plain']!)).toBe('Важно: - 150 мм');
+      expect(await readBlob(items[0]!.data['text/html']!)).toBe(
+        '<p><strong>Важно</strong>: - 150 мм</p>',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

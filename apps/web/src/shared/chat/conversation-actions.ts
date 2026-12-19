@@ -8,7 +8,12 @@ import type {
   TaskResultCreateBody,
   ThreadWatchResult,
 } from '@nodus/contracts';
-import { NO_PROJECT_SPACE_ID, stripMentionTokens, ui } from '@nodus/contracts';
+import {
+  NO_PROJECT_SPACE_ID,
+  stripMentionTokens,
+  stripRichTextKeepLines,
+  ui,
+} from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
@@ -111,8 +116,15 @@ async function projectIdOfConversation(
  */
 export function useMessageToTask() {
   const queryClient = useQueryClient();
-  return async (message: Pick<ChatMessage, 'id' | 'text' | 'conversationId' | 'threadRootId'>) => {
-    const text = stripMentionTokens(message.text).trim();
+  return async (
+    message: Pick<ChatMessage, 'id' | 'text' | 'conversationId' | 'threadRootId'> &
+      Partial<Pick<ChatMessage, 'textFormat'>>,
+  ) => {
+    const text =
+      message.textFormat === 'markdown'
+        ? stripRichTextKeepLines(message.text)
+        : stripMentionTokens(message.text).trim();
+    // Название задачи всегда однострочный plain-текст без Markdown и экранирующих слэшей (#1699).
     const firstLine = text.split('\n')[0]?.trim() ?? '';
     const conversation = cachedConversation(queryClient, message.conversationId);
     const projectId = await projectIdOfConversation(queryClient, conversation);
@@ -142,15 +154,20 @@ export function useMarkMessageAsResult() {
       message,
     }: {
       taskId: string;
-      message: Pick<ChatMessage, 'id' | 'text'>;
-    }) =>
-      api<TaskResult>(`/tasks/${taskId}/results`, {
+      message: Pick<ChatMessage, 'id' | 'text'> & Partial<Pick<ChatMessage, 'textFormat'>>;
+    }) => {
+      const cleanText =
+        message.textFormat === 'markdown'
+          ? stripRichTextKeepLines(message.text)
+          : stripMentionTokens(message.text).trim();
+      return api<TaskResult>(`/tasks/${taskId}/results`, {
         method: 'POST',
         body: {
-          text: stripMentionTokens(message.text).trim().slice(0, 5000),
+          text: cleanText.slice(0, 5000),
           messageIds: [message.id],
         } satisfies TaskResultCreateBody,
-      }),
+      });
+    },
     onSuccess: () => toast.success(ui.chat.markResultDone),
     onError: () => toast.error(ui.common.saveError),
     onSettled: (_data, _error, vars) => {
