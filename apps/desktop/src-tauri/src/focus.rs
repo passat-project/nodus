@@ -44,11 +44,10 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
-    IsHungAppWindow, SetForegroundWindow, GA_ROOT, GUITHREADINFO,
+    SetForegroundWindow, GA_ROOT, GUITHREADINFO,
 };
 
 use crate::activity;
@@ -69,6 +68,27 @@ const GUARD_TICKS: u32 = 50;
 static RECLAIM_COUNT: AtomicU32 = AtomicU32::new(0);
 static RECLAIM_START_MS: AtomicU64 = AtomicU64::new(0);
 static LIMIT_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Монотонный номер поколения сторожей фокуса (#1698): инкрементируется при
+/// любом явном подъёме главного окна (`show_main`, `popup_open`, `window_focus`)
+/// и при входе попапа в режим ответа. Активные потоки `focus-guard` с устаревшей
+/// эпохой немедленно завершаются, чтобы сторож с `pre_theft = Some(FOREIGN)`
+/// не увёл foreground обратно в чужое приложение после клика по попапу.
+static FOCUS_GUARD_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Отменить все активные фоновые сторожа фокуса попапов (#1698) и вернуть новую эпоху.
+pub(crate) fn cancel_guards() -> u64 {
+    FOCUS_GUARD_EPOCH.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+/// Текущее поколение сторожей фокуса.
+fn current_guard_epoch() -> u64 {
+    FOCUS_GUARD_EPOCH.load(Ordering::Acquire)
+}
+
+/// Проверка, что захваченная сторожем эпоха всё ещё актуальна.
+fn is_guard_epoch_current(epoch: u64) -> bool {
+    current_guard_epoch() == epoch
+}
 
 /// Снимок фокуса потока главного окна. `focus_root` — top-level предок окна с
 /// клавиатурой (`GetAncestor(GA_ROOT)`), т.е. «чей это попап/портал».
@@ -108,6 +128,11 @@ pub(crate) enum FocusTarget {
 
 fn hwnd(value: isize) -> HWND {
     HWND(value as *mut std::ffi::c_void)
+}
+
+/// Имя Win32-класса окна по HWND (для диагностических логов без PII, #1698).
+pub(crate) fn window_class(value: isize) -> String {
+    class_name(value)
 }
 
 fn class_name(value: isize) -> String {
@@ -235,13 +260,21 @@ fn allow_reclaim() -> bool {
     false
 }
 
+/// Истинный критерий активации окна и клавиатурного фокуса (#1698):
+/// `GetGUIThreadInfo().hwndFocus` может стать равным `target` локально внутри
+/// очереди потока даже при отказе `SetForegroundWindow` (foreground остался у
+/// чужой программы). Поэтому успех требует совпадения обоих полей.
+pub(crate) fn is_foreground_and_focused(snap: &FocusSnapshot, target: isize) -> bool {
+    target != 0 && snap.foreground == target && snap.focus_root == target
+}
+
 /// Поставить клавиатуру в окно и ПРОВЕРИТЬ результат по состоянию.
 /// ТОЛЬКО с главного потока.
 ///
 /// `SetFocus` возвращает NULL и при успехе, если прежний фокус был вне очереди
 /// потока (кросс-процессный `Chrome_WidgetWin_1` — ровно наш случай), а
 /// windows-rs заворачивает NULL в `Err` — судить по возврату нельзя, поэтому
-/// смотрим `GetGUIThreadInfo` после вызова.
+/// смотрим `GetGUIThreadInfo` и `GetForegroundWindow` после вызова.
 fn set_keyboard_focus(main: isize, target: isize) -> Result<(), String> {
     // Foreground мог уйти в попап: поднимаем и окно (наш процесс и так
     // foreground-процесс — ограничение SetForegroundWindow не мешает); когда
@@ -251,9 +284,11 @@ fn set_keyboard_focus(main: isize, target: isize) -> Result<(), String> {
     }
     let _ = unsafe { SetFocus(Some(hwnd(target))) };
     match snapshot(main) {
-        Some(snap) if snap.focus_root == target => Ok(()),
+        Some(snap) if is_foreground_and_focused(&snap, target) => Ok(()),
         Some(snap) => Err(format!(
-            "фокус не встал: focus_root=0x{:x} ({})",
+            "фокус/foreground не встал: fg=0x{:x} ({}) focus_root=0x{:x} ({})",
+            snap.foreground,
+            class_name(snap.foreground),
             snap.focus_root,
             class_name(snap.focus_root)
         )),
@@ -310,61 +345,12 @@ pub(crate) fn focus_main(app: &AppHandle) {
     }
 }
 
-/// Явно активировать главное окно после внешнего пользовательского жеста
+/// Явно активировать видимое главное окно после внешнего пользовательского жеста
 /// (например, перетаскивания файла из Проводника/Total Commander с другого
-/// монитора, #1681). Сначала пробует штатный `SetForegroundWindow` + `SetFocus`;
-/// если Windows оставила foreground у чужого процесса (OLE D&D часто не
-/// переводит активацию), кратковременно привязывает очередь ввода к текущему
-/// foreground-потоку (`AttachThreadInput`) и сразу отвязывает.
+/// монитора, #1681). Делегирует в единый каскадный механизм `window_activation`,
+/// не поднимая скрытые/свёрнутые окна.
 pub(crate) fn focus_main_from_user_gesture(app: &AppHandle) {
-    let app = app.clone();
-    if let Err(e) = app.clone().run_on_main_thread(move || {
-        focus_main_from_user_gesture_now(&app);
-    }) {
-        log::warn!("активация главного окна не поставлена в очередь: {e}");
-    }
-}
-
-/// Синхронная часть `focus_main_from_user_gesture`. ТОЛЬКО с главного потока.
-fn focus_main_from_user_gesture_now(app: &AppHandle) -> bool {
-    let Some(main) = app.get_webview_window("main") else {
-        return false;
-    };
-    if !main.is_visible().unwrap_or(false) || main.is_minimized().unwrap_or(false) {
-        return false;
-    }
-    let Ok(handle) = main.hwnd() else {
-        return false;
-    };
-    let main_hwnd = handle.0 as isize;
-    if set_keyboard_focus(main_hwnd, main_hwnd).is_ok() {
-        return true;
-    }
-    // Если окно всё ещё не foreground (например, OLE drop из Total Commander /
-    // Проводника на втором мониторе), привязываем очереди ввода на время вызова.
-    // Зависшее чужое окно не привязываем, чтобы не повесить главный поток Tauri.
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() || IsHungAppWindow(fg).as_bool() {
-            log::warn!("активация окна после внешнего дропа пропущена: foreground пуст или завис");
-            return false;
-        }
-        let fg_tid = GetWindowThreadProcessId(fg, None);
-        let cur_tid = GetCurrentThreadId();
-        if fg_tid == 0 || fg_tid == cur_tid || !AttachThreadInput(cur_tid, fg_tid, true).as_bool() {
-            log::warn!("активация окна после внешнего дропа не удалась: attach недоступен");
-            return false;
-        }
-        let result = set_keyboard_focus(main_hwnd, main_hwnd);
-        let _ = AttachThreadInput(cur_tid, fg_tid, false);
-        match result {
-            Ok(()) => true,
-            Err(e) => {
-                log::warn!("активация окна после внешнего дропа не удалась: {e}");
-                false
-            }
-        }
-    }
+    crate::window_activation::activate_visible_main(app, "window_focus");
 }
 
 /// Проверка и, если надо, возврат фокуса. ТОЛЬКО с главного потока.
@@ -425,6 +411,29 @@ pub(crate) fn reclaim_now(app: &AppHandle, reason: &'static str, pre_theft: Opti
     }
 }
 
+/// Проверка фокуса с фонового потока с известным прежним foreground (#709, #1516)
+/// и опциональной проверкой эпохи сторожа (#1698): если за время постановки в очередь
+/// главного потока пользователь успел кликнуть по попапу и поднять `main`, устаревшая
+/// задача сторожа тихо отбрасывается.
+fn reclaim_with_pre_theft_for_epoch(
+    app: &AppHandle,
+    reason: &'static str,
+    pre_theft: Option<isize>,
+    expected_epoch: Option<u64>,
+) {
+    let app = app.clone();
+    if let Err(e) = app.clone().run_on_main_thread(move || {
+        if let Some(expected) = expected_epoch {
+            if !is_guard_epoch_current(expected) {
+                return;
+            }
+        }
+        reclaim_now(&app, reason, pre_theft);
+    }) {
+        log::warn!("проверка фокуса не поставлена в очередь: {e}");
+    }
+}
+
 /// Проверка фокуса с фонового потока с известным прежним foreground (#709, #1516):
 /// если попап украл фокус у чужой программы с задержкой (на первом кадре WebView2),
 /// `pre_theft` вернёт фокус ей, а не вытащит главное окно Nodus на передний план.
@@ -433,12 +442,7 @@ pub(crate) fn reclaim_with_pre_theft(
     reason: &'static str,
     pre_theft: Option<isize>,
 ) {
-    let app = app.clone();
-    if let Err(e) = app.clone().run_on_main_thread(move || {
-        reclaim_now(&app, reason, pre_theft);
-    }) {
-        log::warn!("проверка фокуса не поставлена в очередь: {e}");
-    }
+    reclaim_with_pre_theft_for_epoch(app, reason, pre_theft, None);
 }
 
 /// Проверка фокуса с фонового потока без прежнего foreground.
@@ -450,14 +454,20 @@ pub(crate) fn reclaim(app: &AppHandle, reason: &'static str) {
 /// (контроллер WebView2, первый кадр, навигация мини-UI) — одной проверки
 /// в момент `show()` не хватает (#709). Передача `pre_theft` не даёт сторожу
 /// активировать `main`, если пользователь в этот момент был в чужом приложении (#1516).
+/// При явном подъёме `main` (`cancel_guards`, #1698) эпоха сдвигается и сторож
+/// немедленно завершается, чтобы не откатывать foreground обратно в чужую программу.
 pub(crate) fn arm_guard(app: &AppHandle, reason: &'static str, pre_theft: Option<isize>) {
     let app = app.clone();
+    let epoch = current_guard_epoch();
     let spawned = std::thread::Builder::new()
         .name("focus-guard".into())
         .spawn(move || {
             for _ in 0..GUARD_TICKS {
                 std::thread::sleep(Duration::from_millis(GUARD_TICK_MS));
-                reclaim_with_pre_theft(&app, reason, pre_theft);
+                if !is_guard_epoch_current(epoch) {
+                    return;
+                }
+                reclaim_with_pre_theft_for_epoch(&app, reason, pre_theft, Some(epoch));
             }
         });
     if let Err(e) = spawned {
@@ -608,5 +618,57 @@ mod tests {
         }
         assert!(!allow_reclaim(), "сверх лимита — приостановка");
         assert!(!allow_reclaim(), "приостановка держится до конца окна");
+    }
+
+    /// Отмена сторожей фокуса (#1698): после явного подъёма `main` старая эпоха
+    /// сторожа устаревает, а новая становится актуальной.
+    #[test]
+    fn отмена_сторожей_инвалидирует_прежнюю_эпоху() {
+        let before = current_guard_epoch();
+        assert!(is_guard_epoch_current(before));
+        let next = cancel_guards();
+        assert!(next > before);
+        assert!(
+            !is_guard_epoch_current(before),
+            "сторож прежней эпохи должен остановиться после cancel_guards"
+        );
+        assert!(is_guard_epoch_current(next));
+    }
+
+    /// Проверка foreground + клавиатурного фокуса (#1698): локальный focus_root
+    /// внутри потока при чужом foreground не считается успешной активацией.
+    #[test]
+    fn активация_требует_и_foreground_и_focus_root() {
+        let foreign_fg = FocusSnapshot {
+            foreground: FOREIGN,
+            active: MAIN,
+            focus: MAIN,
+            focus_root: MAIN,
+            focus_class: "Chrome_WidgetWin_1".into(),
+        };
+        assert!(
+            !is_foreground_and_focused(&foreign_fg, MAIN),
+            "чужой foreground при локальном focus_root — НЕ успех"
+        );
+        let lost_focus = FocusSnapshot {
+            foreground: MAIN,
+            active: MAIN,
+            focus: 0,
+            focus_root: 0,
+            focus_class: String::new(),
+        };
+        assert!(
+            !is_foreground_and_focused(&lost_focus, MAIN),
+            "потерянный клавиатурный фокус при нашем foreground — НЕ успех"
+        );
+        let ok = FocusSnapshot {
+            foreground: MAIN,
+            active: MAIN,
+            focus: 0x999,
+            focus_root: MAIN,
+            focus_class: "Chrome_WidgetWin_1".into(),
+        };
+        assert!(is_foreground_and_focused(&ok, MAIN));
+        assert!(!is_foreground_and_focused(&ok, 0));
     }
 }

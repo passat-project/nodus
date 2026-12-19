@@ -55,6 +55,8 @@ export function PopupView() {
   const cardRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const reportedHeight = useRef(0);
+  /** Защита от двойного клика по карточке, пока `popup_open` закрывает окно (#1698). */
+  const openingRef = useRef(false);
 
   // Прозрачное окно + запрет скролла: впритык-геометрия на дробном DPI даёт
   // субпиксельное переполнение — глушим на корне (фидбек 08.10). `clip`, а не
@@ -205,27 +207,27 @@ export function PopupView() {
   }
 
   function openTarget() {
-    if (!data) return;
+    if (!data || openingRef.current) return;
+    openingRef.current = true;
     // Письмо (#618), задача или проект (#1416): свои цели карточек;
     // трэд (попап об ответе в трэде, #300) — портал раскроет окно трэда.
-    if (data.letterId) {
-      void invoke('popup_open', { letterId: data.letterId }).then(close);
-      return;
-    }
-    if (data.taskId) {
-      void invoke('popup_open', { taskId: data.taskId }).then(close);
-      return;
-    }
-    if (data.projectId) {
-      void invoke('popup_open', { projectId: data.projectId }).then(close);
-      return;
-    }
-    void invoke('popup_open', {
-      conversationId: data.conversationId,
-      threadRootId: data.threadRootId ?? null,
-      // Сообщение-причина клика (#1072): портал прыгает к нему.
-      messageId: data.id ?? null,
-    }).then(close);
+    const args = data.letterId
+      ? { letterId: data.letterId }
+      : data.taskId
+        ? { taskId: data.taskId }
+        : data.projectId
+          ? { projectId: data.projectId }
+          : {
+              conversationId: data.conversationId,
+              threadRootId: data.threadRootId ?? null,
+              // Сообщение-причина клика (#1072): портал прыгает к нему.
+              messageId: data.id ?? null,
+            };
+    // Окно закрывает сама команда `popup_open` на Rust-стороне: повторный
+    // `popup_close` из `.then(close)` создавал гонку с `restore_focus` (#1698).
+    void invoke('popup_open', args).catch(() => {
+      openingRef.current = false;
+    });
   }
 
   if (!data) {

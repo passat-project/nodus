@@ -1125,7 +1125,7 @@ pub fn timer_widget_action(
         }
     }
     if action == "open-task" {
-        crate::show_main(&app);
+        crate::show_main_for(&app, "timer_widget");
     }
     bridge::push_to_portal(&app, "timer-widget-action", &payload);
     Ok(())

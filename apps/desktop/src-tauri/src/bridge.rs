@@ -714,10 +714,10 @@ pub fn route_deep_link(app: &AppHandle, raw: &str) {
     };
     if !portal::is_ready(app) {
         portal::set_pending_deep_link(app, raw.to_string());
-        crate::show_main(app);
+        crate::show_main_for(app, "deep_link_pending");
         return;
     }
-    crate::show_main(app);
+    crate::show_main_for(app, "deep_link");
     match link {
         crate::deep_link::PortalLink::Conversation(conversation_id) => push_to_portal(
             app,

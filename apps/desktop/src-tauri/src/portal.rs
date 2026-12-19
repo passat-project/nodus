@@ -408,7 +408,7 @@ pub fn change_server_from_tray(app: AppHandle) {
         }
         ChangeServerPlan::ManualIdle(last) => {
             let _ = finish_manual_idle(&app, last);
-            crate::show_main(&app);
+            crate::show_main_for(&app, "change_server");
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.eval("location.reload()");
             }

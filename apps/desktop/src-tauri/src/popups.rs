@@ -242,6 +242,16 @@ impl PopupStack {
     pub(crate) fn is_still_active(&self, label: &str) -> bool {
         self.active.iter().any(|p| p.label == label)
     }
+
+    /// Подготовка попапа к открытию источника (`popup_open`, #1698): снимает
+    /// режим ответа и обнуляет `activated_from`, чтобы последующее закрытие
+    /// попапа или `dismiss_for_target` не попытались вернуть foreground чужой программе.
+    pub(crate) fn prepare_open(&mut self, label: &str) {
+        if let Some(p) = self.active.iter_mut().find(|p| p.label == label) {
+            p.replying = false;
+            p.activated_from = None;
+        }
+    }
     /// Дедуп повторов (#880): попап с этим id уже висит или в очереди —
     /// второе окно не создаём (повтор срочного лишь мигает таскбаром).
     pub(crate) fn contains_id(&self, id: &str) -> bool {
@@ -680,6 +690,14 @@ fn restore_focus(app: &AppHandle, win: &WebviewWindow, previous: Option<isize>) 
         }
         crate::focus::focus_main(app);
     } else {
+        let fg = foreground_hwnd();
+        log::info!(
+            "restore_focus: возврат foreground в чужое окно 0x{:x} ({}) после закрытия попапа {} (прежний fg=0x{:x})",
+            target,
+            crate::focus::window_class(target),
+            win.label(),
+            fg
+        );
         unsafe {
             let _ = SetForegroundWindow(HWND(target as *mut std::ffi::c_void));
         }
@@ -956,6 +974,11 @@ pub fn popup_set_expanded(app: AppHandle, window: WebviewWindow, expanded: bool)
     let _ = window.eval("window.__popupFade&&window.__popupFade('reset')");
     // `focusable` — единственный механизм, который tao удерживает сам:
     // ручной WS_EX_NOACTIVATE стирается apply_diff при show()/смене флагов.
+    if expanded {
+        // Пользователь сам открыл поле ответа — отменяем фоновые сторожа показа,
+        // чтобы они не утащили фокус обратно в чужую программу на переходном кадре (#1698).
+        crate::focus::cancel_guards();
+    }
     let _ = window.set_focusable(expanded);
     if expanded {
         let _ = window.set_focus();
@@ -1015,6 +1038,12 @@ pub fn popup_open(
     // у id попапа (у правок префикс «edit:» + uuid).
     let bad_message = message_id.as_deref().is_some_and(|m| m.len() > 200);
     if bad_message || bad_thread {
+        log::warn!(
+            "popup_open отклонён: label={} bad_thread={} bad_message={}",
+            window.label(),
+            bad_thread,
+            bad_message
+        );
         return Err("invalid_payload".into());
     }
     enum OpenTarget<'a> {
@@ -1035,9 +1064,33 @@ pub fn popup_open(
         (None, Some(l), None, None) if bridge::is_valid_conversation(l) => OpenTarget::Letter(l),
         (None, None, Some(t), None) if bridge::is_valid_conversation(t) => OpenTarget::Task(t),
         (None, None, None, Some(p)) if bridge::is_valid_conversation(p) => OpenTarget::Project(p),
-        _ => return Err("invalid_payload".into()),
+        _ => {
+            log::warn!(
+                "popup_open отклонён: label={} invalid_target",
+                window.label()
+            );
+            return Err("invalid_payload".into());
+        }
     };
-    crate::show_main(&app);
+    let target_kind = match target {
+        OpenTarget::Conversation(_) => "conversation",
+        OpenTarget::Letter(_) => "letter",
+        OpenTarget::Task(_) => "task",
+        OpenTarget::Project(_) => "project",
+    };
+    let fg_before = foreground_hwnd();
+    log::info!(
+        "popup_open: label={} target={} fg_before=0x{:x}({})",
+        window.label(),
+        target_kind,
+        fg_before,
+        crate::focus::window_class(fg_before)
+    );
+    // Очищаем `activated_from`/`replying` и отменяем активные сторожа фокуса ДО
+    // подъёма `main` (#1698), чтобы закрытие попапа не вернуло foreground чужой программе.
+    stack(&app).prepare_open(window.label());
+    crate::focus::cancel_guards();
+    crate::show_main_for(&app, "popup_open");
     match target {
         OpenTarget::Letter(id) => {
             bridge::push_to_portal(&app, "open-letter", &serde_json::json!({ "letterId": id }))
@@ -1056,7 +1109,12 @@ pub fn popup_open(
             &serde_json::json!({ "conversationId": id, "threadRootId": thread_root_id, "messageId": message_id }),
         ),
     }
-    let _ = window.close();
+    if let Err(e) = window.close() {
+        log::warn!(
+            "popup_open: закрытие попапа {} не удалось: {e}",
+            window.label()
+        );
+    }
     Ok(())
 }
 
@@ -1303,5 +1361,24 @@ mod tests {
         let pj = payload_to_json(&p, "dark", 1);
         assert_eq!(pj["projectId"], "proj-7");
         assert!(pj["taskId"].is_null());
+    }
+
+    /// Подготовка к открытию источника (#1698): снимает режим ответа и
+    /// `activated_from` только у кликнутого попапа, не трогая соседние.
+    #[test]
+    fn prepare_open_сбрасывает_replying_и_activated_from() {
+        let mut s = PopupStack::default();
+        occupy(&mut s, 2);
+        s.active[0].replying = true;
+        s.active[0].activated_from = Some(0x555);
+        s.active[1].replying = true;
+        s.active[1].activated_from = Some(0x666);
+
+        s.prepare_open("popup-0");
+
+        assert!(!s.active[0].replying);
+        assert_eq!(s.active[0].activated_from, None);
+        assert!(s.active[1].replying);
+        assert_eq!(s.active[1].activated_from, Some(0x666));
     }
 }
