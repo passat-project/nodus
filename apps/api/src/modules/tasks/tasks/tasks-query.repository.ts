@@ -251,7 +251,7 @@ export class TasksQueryRepository {
   findLiveRoster(taskId: string) {
     return this.prisma.task.findFirst({
       where: { id: taskId, deletedAt: null },
-      select: { creatorId: true, assigneeId: true, participants: true },
+      select: { creatorId: true, assigneeId: true, projectId: true, participants: true },
     });
   }
 

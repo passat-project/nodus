@@ -317,8 +317,28 @@ export class TasksRepository {
     });
   }
 
-  async markDeadlineSoonNotified(tx: TransactionClient, id: string, at: Date): Promise<void> {
-    await tx.task.update({ where: { id }, data: { deadlineSoonNotifiedAt: at } });
+  /** Атомарный захват задачи на отправку `task.deadline_soon` (#1676):
+   *  исключает TOCTOU при параллельном переносе срока, смене ответственного,
+   *  сдаче «На утверждении» или перекрытии двух проходов сканера. */
+  async claimDeadlineSoonNotified(
+    tx: TransactionClient,
+    task: { id: string; deadline: Date | null; assigneeId: string },
+    at: Date,
+  ): Promise<boolean> {
+    if (!task.deadline) return false;
+    const res = await tx.task.updateMany({
+      where: {
+        id: task.id,
+        deletedAt: null,
+        deadlineSoonNotifiedAt: null,
+        overdueNotifiedAt: null,
+        deadline: task.deadline,
+        assigneeId: task.assigneeId,
+        systemState: { in: statesOfPhase('open') },
+      },
+      data: { deadlineSoonNotifiedAt: at },
+    });
+    return res.count === 1;
   }
 
   /** Ключ порядка для позиции index в колонке глобальной оси (без самой задачи, #1448). */

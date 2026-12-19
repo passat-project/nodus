@@ -46,7 +46,6 @@ export function taskListSelect(_viewerId?: string) {
     completedAt: true,
     resultIssuedAt: true,
     overdueNotifiedAt: true,
-    deadlineSoonNotifiedAt: true,
     deletedAt: true,
     createdAt: true,
     updatedAt: true,

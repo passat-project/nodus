@@ -1,4 +1,10 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
@@ -9,12 +15,16 @@ import { COUNTER_THRESHOLDS, TASK_EVENTS, workdayDeadlineCutoff } from '@nodus/c
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export const OVERDUE_QUEUE = 'task-overdue';
 const PREFIX = 'nodus';
 const BATCH = 200;
+/** Размер одной короткой транзакции сканера (защита от 10-секундного таймаута и цикла откатов, #1676). */
+const CHUNK_SIZE = 25;
 
 /**
  * Сканер сроков и просрочки (мини-спека #37, #1676): каждые 5 минут —
@@ -40,6 +50,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     private readonly eventBus: EventBus,
     private readonly tasks: TasksRepository,
     private readonly logger: PinoLogger,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {
     this.logger.setContext(OverdueScanner.name);
     const url = process.env.REDIS_URL;
@@ -75,58 +86,95 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Один проход (public для тестов): число уведомлённых о просрочке и скором сроке задач. */
+  /** Один проход (public для тестов): раздельные короткие транзакции для просрочки и напоминаний (#1676). */
   async runOnce(now = new Date()): Promise<number> {
     const { endUtc: soonEnd } = workdayDeadlineCutoff(
       now,
       COUNTER_THRESHOLDS.TASK_DEADLINE_SOON_HOURS,
     );
-    return this.txRunner.run(async (tx) => {
-      const due = await this.tasks.findOverdueToNotify(tx, now, BATCH);
-      for (const task of due) {
-        await this.tasks.markOverdueNotified(tx, task.id, now);
-        await this.eventBus.emit(
-          tx,
-          TASK_EVENTS.OVERDUE,
-          {
-            taskId: task.id,
-            number: task.number,
-            audience: audienceIds(task),
-            title: task.title,
-            deadline: task.deadline!.toISOString(),
-            creatorId: task.creatorId,
-            assigneeId: task.assigneeId,
-          },
-          { actorId: null, aggregateType: 'task', aggregateId: task.id },
-        );
-      }
-      const soon =
-        typeof this.tasks.findDeadlineSoonToNotify === 'function'
-          ? await this.tasks.findDeadlineSoonToNotify(tx, now, soonEnd, BATCH)
-          : [];
-      for (const task of soon) {
-        await this.tasks.markDeadlineSoonNotified(tx, task.id, now);
-        const coexecutorIds = task.participants
-          .filter((p) => p.role === 'coexecutor')
-          .map((p) => p.userId);
-        await this.eventBus.emit(
-          tx,
-          TASK_EVENTS.DEADLINE_SOON,
-          {
-            taskId: task.id,
-            number: task.number,
-            audience: audienceIds(task),
-            title: task.title,
-            deadline: task.deadline!.toISOString(),
-            creatorId: task.creatorId,
-            assigneeId: task.assigneeId,
-            coexecutorIds,
-          },
-          { actorId: null, aggregateType: 'task', aggregateId: task.id },
-        );
-      }
-      return due.length + soon.length;
-    });
+    const overdueCount = await this.processOverdue(now);
+    const soonCount = await this.processDeadlineSoon(now, soonEnd);
+    return overdueCount + soonCount;
+  }
+
+  /** Выбирает и уведомляет просроченные задачи отдельными короткими транзакциями. */
+  private async processOverdue(now: Date): Promise<number> {
+    const due = await this.txRunner.run((tx) => this.tasks.findOverdueToNotify(tx, now, BATCH));
+    let notified = 0;
+    for (let i = 0; i < due.length; i += CHUNK_SIZE) {
+      const chunk = due.slice(i, i + CHUNK_SIZE);
+      notified += await this.txRunner.run(async (tx) => {
+        let count = 0;
+        for (const task of chunk) {
+          await this.tasks.markOverdueNotified(tx, task.id, now);
+          const rawAudience = audienceIds(task);
+          const audience = this.projects
+            ? await filterSecretProjectAudience(this.projects, task.projectId, rawAudience, tx)
+            : rawAudience;
+          await this.eventBus.emit(
+            tx,
+            TASK_EVENTS.OVERDUE,
+            {
+              taskId: task.id,
+              number: task.number,
+              audience,
+              title: task.title,
+              deadline: task.deadline!.toISOString(),
+              creatorId: task.creatorId,
+              assigneeId: task.assigneeId,
+            },
+            { actorId: null, aggregateType: 'task', aggregateId: task.id },
+          );
+          count += 1;
+        }
+        return count;
+      });
+    }
+    return notified;
+  }
+
+  /** Выбирает и атомарно захватывает задачи в окне 1 рабочего дня отдельными короткими транзакциями (#1676). */
+  private async processDeadlineSoon(now: Date, soonEnd: Date): Promise<number> {
+    if (typeof this.tasks.findDeadlineSoonToNotify !== 'function') return 0;
+    const soon = await this.txRunner.run((tx) =>
+      this.tasks.findDeadlineSoonToNotify(tx, now, soonEnd, BATCH),
+    );
+    let notified = 0;
+    for (let i = 0; i < soon.length; i += CHUNK_SIZE) {
+      const chunk = soon.slice(i, i + CHUNK_SIZE);
+      notified += await this.txRunner.run(async (tx) => {
+        let count = 0;
+        for (const task of chunk) {
+          const claimed = await this.tasks.claimDeadlineSoonNotified(tx, task, now);
+          if (!claimed) continue;
+          const rawAudience = audienceIds(task);
+          const audience = this.projects
+            ? await filterSecretProjectAudience(this.projects, task.projectId, rawAudience, tx)
+            : rawAudience;
+          const coexecutorIds = task.participants
+            .filter((p) => p.role === 'coexecutor')
+            .map((p) => p.userId);
+          await this.eventBus.emit(
+            tx,
+            TASK_EVENTS.DEADLINE_SOON,
+            {
+              taskId: task.id,
+              number: task.number,
+              audience,
+              title: task.title,
+              deadline: task.deadline!.toISOString(),
+              creatorId: task.creatorId,
+              assigneeId: task.assigneeId,
+              coexecutorIds,
+            },
+            { actorId: null, aggregateType: 'task', aggregateId: task.id },
+          );
+          count += 1;
+        }
+        return count;
+      });
+    }
+    return notified;
   }
 
   async onModuleDestroy(): Promise<void> {
