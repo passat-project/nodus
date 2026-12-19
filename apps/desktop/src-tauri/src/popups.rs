@@ -493,8 +493,10 @@ pub(crate) fn build_popup_window(
     height: f64,
     position: Option<(f64, f64)>,
 ) -> Option<WebviewWindow> {
-    // Захватываем активное окно ДО создания WebView2, чтобы сторож фокуса
-    // при поздней краже вернул фокус чужой программе, а не поднял `main` (#1516).
+    // Захватываем эпоху сторожей И активное окно ДО создания WebView2 (#1516, #1698):
+    // если за время сборки WebView2 пользователь кликнет по другому попапу и поднимет
+    // `main`, устаревшая эпоха не позволит новому сторожу вернуть foreground чужой программе.
+    let guard_epoch = crate::focus::current_guard_epoch();
     let pre_theft = {
         let fg = foreground_hwnd();
         (fg != 0).then_some(fg)
@@ -542,8 +544,13 @@ pub(crate) fn build_popup_window(
             p.hwnd = handle.0 as isize;
         }
     }
-    crate::focus::reclaim_with_pre_theft(app, "создание попапа", pre_theft);
-    crate::focus::arm_guard(app, "сторож после создания", pre_theft);
+    crate::focus::reclaim_with_pre_theft_for_epoch(
+        app,
+        "создание попапа",
+        pre_theft,
+        Some(guard_epoch),
+    );
+    crate::focus::arm_guard(app, "сторож после создания", pre_theft, guard_epoch);
     Some(win)
 }
 
@@ -615,6 +622,7 @@ pub(crate) fn show_without_activation(win: &WebviewWindow, label: &str) {
     let _ = app.run_on_main_thread(move || {
         let Ok(hwnd) = win.hwnd() else { return };
         let popup = HWND(hwnd.0);
+        let guard_epoch = crate::focus::current_guard_epoch();
         let previous = unsafe { GetForegroundWindow() };
         let _ = win.show();
         // Потеря ex-style — аварийный ремонт; клавиатурный слой проверяем
@@ -634,8 +642,15 @@ pub(crate) fn show_without_activation(win: &WebviewWindow, label: &str) {
         // «откуда украли клавиатуру» (поле ответа, портал или чужое приложение),
         // иначе возврат/сторож выдернули бы фокус в `main` (#709, #1516).
         let pre_theft = (!previous.0.is_null()).then_some(previous.0 as isize);
-        crate::focus::reclaim_now(win.app_handle(), "показ попапа", pre_theft);
-        crate::focus::arm_guard(win.app_handle(), "сторож после показа", pre_theft);
+        if crate::focus::is_guard_epoch_current(guard_epoch) {
+            crate::focus::reclaim_now(win.app_handle(), "показ попапа", pre_theft);
+            crate::focus::arm_guard(
+                win.app_handle(),
+                "сторож после показа",
+                pre_theft,
+                guard_epoch,
+            );
+        }
     });
 }
 

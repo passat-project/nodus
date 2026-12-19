@@ -47,7 +47,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
-    SetForegroundWindow, GA_ROOT, GUITHREADINFO,
+    IsIconic, IsWindowVisible, SetForegroundWindow, GA_ROOT, GUITHREADINFO,
 };
 
 use crate::activity;
@@ -80,13 +80,13 @@ pub(crate) fn cancel_guards() -> u64 {
     FOCUS_GUARD_EPOCH.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-/// Текущее поколение сторожей фокуса.
-fn current_guard_epoch() -> u64 {
+/// Текущее поколение сторожей фокуса (захватывается одновременно с `pre_theft`, #1698).
+pub(crate) fn current_guard_epoch() -> u64 {
     FOCUS_GUARD_EPOCH.load(Ordering::Acquire)
 }
 
 /// Проверка, что захваченная сторожем эпоха всё ещё актуальна.
-fn is_guard_epoch_current(epoch: u64) -> bool {
+pub(crate) fn is_guard_epoch_current(epoch: u64) -> bool {
     current_guard_epoch() == epoch
 }
 
@@ -315,16 +315,19 @@ fn restore_foreground(main: isize, target: isize) -> Result<(), String> {
 }
 
 /// Вернуть клавиатуру в главный webview. ТОЛЬКО с главного потока.
+/// Видимость и свёрнутость читаются напрямую через Win32 (`IsWindowVisible`/`IsIconic`),
+/// чтобы залипший в `tao 0.38.0` флаг `WindowFlags::MINIMIZED` не блокировал возврат (#1698).
 pub(crate) fn focus_main_now(app: &AppHandle) -> bool {
     let Some(main) = app.get_webview_window("main") else {
         return false;
     };
-    if !main.is_visible().unwrap_or(false) || main.is_minimized().unwrap_or(false) {
-        return false;
-    }
     let Ok(handle) = main.hwnd() else {
         return false;
     };
+    let win_hwnd = HWND(handle.0);
+    if !unsafe { IsWindowVisible(win_hwnd) }.as_bool() || unsafe { IsIconic(win_hwnd) }.as_bool() {
+        return false;
+    }
     let main_hwnd = handle.0 as isize;
     match set_keyboard_focus(main_hwnd, main_hwnd) {
         Ok(()) => true,
@@ -412,15 +415,20 @@ pub(crate) fn reclaim_now(app: &AppHandle, reason: &'static str, pre_theft: Opti
 }
 
 /// Проверка фокуса с фонового потока с известным прежним foreground (#709, #1516)
-/// и опциональной проверкой эпохи сторожа (#1698): если за время постановки в очередь
-/// главного потока пользователь успел кликнуть по попапу и поднять `main`, устаревшая
-/// задача сторожа тихо отбрасывается.
-fn reclaim_with_pre_theft_for_epoch(
+/// и опциональной проверкой эпохи сторожа (#1698): если за время сборки WebView2
+/// или постановки в очередь главного потока пользователь успел кликнуть по попапу
+/// и поднять `main`, устаревшая задача тихо отбрасывается.
+pub(crate) fn reclaim_with_pre_theft_for_epoch(
     app: &AppHandle,
     reason: &'static str,
     pre_theft: Option<isize>,
     expected_epoch: Option<u64>,
 ) {
+    if let Some(expected) = expected_epoch {
+        if !is_guard_epoch_current(expected) {
+            return;
+        }
+    }
     let app = app.clone();
     if let Err(e) = app.clone().run_on_main_thread(move || {
         if let Some(expected) = expected_epoch {
@@ -434,31 +442,28 @@ fn reclaim_with_pre_theft_for_epoch(
     }
 }
 
-/// Проверка фокуса с фонового потока с известным прежним foreground (#709, #1516):
-/// если попап украл фокус у чужой программы с задержкой (на первом кадре WebView2),
-/// `pre_theft` вернёт фокус ей, а не вытащит главное окно Nodus на передний план.
-pub(crate) fn reclaim_with_pre_theft(
-    app: &AppHandle,
-    reason: &'static str,
-    pre_theft: Option<isize>,
-) {
-    reclaim_with_pre_theft_for_epoch(app, reason, pre_theft, None);
-}
-
 /// Проверка фокуса с фонового потока без прежнего foreground.
 pub(crate) fn reclaim(app: &AppHandle, reason: &'static str) {
-    reclaim_with_pre_theft(app, reason, None);
+    reclaim_with_pre_theft_for_epoch(app, reason, None, None);
 }
 
 /// Сторож на 2 с после создания/показа попапа: кража фокуса асинхронна
 /// (контроллер WebView2, первый кадр, навигация мини-UI) — одной проверки
 /// в момент `show()` не хватает (#709). Передача `pre_theft` не даёт сторожу
 /// активировать `main`, если пользователь в этот момент был в чужом приложении (#1516).
-/// При явном подъёме `main` (`cancel_guards`, #1698) эпоха сдвигается и сторож
-/// немедленно завершается, чтобы не откатывать foreground обратно в чужую программу.
-pub(crate) fn arm_guard(app: &AppHandle, reason: &'static str, pre_theft: Option<isize>) {
+/// `epoch` ОБЯЗАН захватываться одновременно со снимком `pre_theft` ДО сборки
+/// WebView2/показа окна (#1698), иначе сторож подхватит новую эпоху после клика
+/// по другому попапу и уведёт foreground обратно в чужое приложение.
+pub(crate) fn arm_guard(
+    app: &AppHandle,
+    reason: &'static str,
+    pre_theft: Option<isize>,
+    epoch: u64,
+) {
+    if !is_guard_epoch_current(epoch) {
+        return;
+    }
     let app = app.clone();
-    let epoch = current_guard_epoch();
     let spawned = std::thread::Builder::new()
         .name("focus-guard".into())
         .spawn(move || {

@@ -237,7 +237,7 @@ fn reveal_main_window_now(win: &WebviewWindow) -> RevealDiagnostics {
     }
 
     // Когда `IsIconic == false`, `tao::Window::set_minimized(false)` сбрасывает
-    // возможный залипший флаг `WindowFlags::MINIMIZED` in-place и выходит без `ShowWindow`.
+    // возможный залипший флаг `WindowFlags::MINIMIZED` in-place и пропускает `SW_RESTORE`.
     let _ = win.unminimize();
 
     RevealDiagnostics {
