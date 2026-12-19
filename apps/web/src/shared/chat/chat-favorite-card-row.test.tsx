@@ -27,6 +27,7 @@ function makeAttachment(
     url: 'https://example.com/plan.pdf',
     thumbnailUrl: null,
     previewKind: 'pdf',
+    pdfUrl: null,
     width: null,
     height: null,
     ...overrides,
