@@ -93,8 +93,20 @@ describe('dashboard.schemas (#1201)', () => {
               period: 'inherit',
               icon: 'tasks',
               tone: 'chart-1',
-              linkTo: '/employees-extra',
+              linkTo: '/employees#top',
               layout: { x: 6, y: 0, w: 3, h: 2 },
+            },
+            {
+              id: 'kpi-extra',
+              kind: 'kpi',
+              title: 'Смежный путь',
+              source: 'tasks',
+              metric: 'tasks_active',
+              period: 'inherit',
+              icon: 'tasks',
+              tone: 'chart-1',
+              linkTo: '/employees-extra',
+              layout: { x: 9, y: 0, w: 3, h: 2 },
             },
           ],
         },
@@ -104,7 +116,8 @@ describe('dashboard.schemas (#1201)', () => {
     const widgets = getDashboardWidgets(normalized);
     expect(widgets[0]).toMatchObject({ id: 'kpi-employees', linkTo: '/company' });
     expect(widgets[1]).toMatchObject({ id: 'kpi-dept', linkTo: '/company?view=structure' });
-    expect(widgets[2]).toMatchObject({ id: 'kpi-other', linkTo: '/employees-extra' });
+    expect(widgets[2]).toMatchObject({ id: 'kpi-other', linkTo: '/company#top' });
+    expect(widgets[3]).toMatchObject({ id: 'kpi-extra', linkTo: '/employees-extra' });
   });
 
   it('валидирует медиа-виджет (адвент-календарь URL и файл) и все 4 системных шаблона', () => {
