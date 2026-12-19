@@ -9,6 +9,7 @@ import {
 
 import { http, HttpResponse } from 'msw';
 
+import { isNotesConversation } from '../../../../shared/chat/conversations.js';
 import { demoConversations } from '../../../../shared/mocks/data/chat.js';
 import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
@@ -153,6 +154,7 @@ export const conversationMutationHandlers = [
     const conversation = demoConversations[idx]!;
     if (
       conversation.systemKey ||
+      isNotesConversation(conversation, getMockActor().id) ||
       conversation.type === 'task' ||
       conversation.type === 'letter' ||
       conversation.type === 'project_chat' ||

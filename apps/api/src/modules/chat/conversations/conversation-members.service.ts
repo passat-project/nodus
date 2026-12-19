@@ -1,3 +1,8 @@
+/**
+ * Сервис состава беседы (I5: превышает ориентир 300 строк, так как держит все
+ * транзакционные операции под `lockConversation` — add/updateRole/remove/leave —
+ * рядом с общим резолвером активных участников и передачей роли `owner`).
+ */
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
