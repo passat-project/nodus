@@ -1,5 +1,5 @@
 import { Paperclip } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -12,7 +12,6 @@ import {
 } from '@nodus/ui/components/dialog';
 
 import { plural } from '../lib/format.js';
-import { desktopWindowFocus } from '../desktop/desktop-bridge-window.js';
 import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
 import { attachPreviewImages, hasAttachPreview } from './attach-preview.js';
 import { AttachSendRow } from './attach-send-row.js';
@@ -26,6 +25,7 @@ import { ComposerBanner } from './composer-banner.js';
 import { FileDropOverlay, useFileDrop } from './feed-dropzone.js';
 import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
 import { scopeConversationOf, scopeEditNotifyAllowed } from './scope-conversations.js';
+import { useAttachCaptionFocus } from './use-attach-caption-focus.js';
 import { useAttachSend } from './use-attach-send.js';
 
 /**
@@ -83,48 +83,7 @@ export function AttachSendDialogHost() {
   const mentionOpenRef = useRef(false);
   const [captionEditor, setCaptionEditor] = useState<Editor | null>(null);
   const [toolbarOpen, setToolbarOpen] = useState(false);
-  // Супер-курсор окна (#241, #1681): как только Tiptap-редактор подписи готов,
-  // ставим DOM-фокус и каретку в конец уже переехавшего текста синхронно.
-  // Если окно ОС ещё неактивно (внешний дроп из Проводника/Total Commander с
-  // другого монитора), запрашиваем системный фокус один раз и дожимаем
-  // каретку при первом возврате `focus` — последующие уходы пользователя в
-  // другие окна не перехватываем.
-  useEffect(() => {
-    if (!captionEditor || captionEditor.isDestroyed || renameActiveRef.current) return;
-    const placeCaret = () => {
-      if (captionEditor.isDestroyed || renameActiveRef.current) return;
-      const active = document.activeElement as HTMLElement | null;
-      if (
-        active &&
-        active !== captionEditor.view.dom &&
-        active.closest('textarea, input, [contenteditable="true"]')
-      ) {
-        return;
-      }
-      captionEditor.view.dom.focus({ preventScroll: true });
-      if (captionEditor.state.selection.empty) {
-        captionEditor.commands.setTextSelection(captionEditor.state.doc.content.size);
-      }
-    };
-    placeCaret();
-    if (typeof document === 'undefined' || document.hasFocus()) return;
-    window.focus();
-    desktopWindowFocus();
-    const onWindowFocus = () => {
-      placeCaret();
-      window.removeEventListener('focus', onWindowFocus);
-    };
-    window.addEventListener('focus', onWindowFocus);
-    // Снимаем одноразовую подписку, если браузер проигнорировал window.focus():
-    // поздний ручной клик в середину текста не должен переносить каретку в конец.
-    const expiry = window.setTimeout(() => {
-      window.removeEventListener('focus', onWindowFocus);
-    }, 500);
-    return () => {
-      window.clearTimeout(expiry);
-      window.removeEventListener('focus', onWindowFocus);
-    };
-  }, [captionEditor]);
+  useAttachCaptionFocus(captionEditor, renameActiveRef);
   const fileRef = useRef<HTMLInputElement>(null);
   const { items, shownReply, editMode, sending, sendHint, limit, canSend, cancelAll, send } =
     useAttachSend({
