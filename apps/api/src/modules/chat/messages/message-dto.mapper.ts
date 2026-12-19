@@ -164,25 +164,25 @@ export class MessageDtoMapper {
     const threadCountByRoot = new Map(threadCounts.map((t) => [t.rootId, t.count]));
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
-    const firstUrls = rows.map((row) =>
-      row.deletedAt !== null || row.kind === 'poll' || row.kind === 'system'
+    const firstUrls = rows.map((r) =>
+      r.deletedAt || r.kind === 'poll' || r.kind === 'system'
         ? null
-        : (extractMessageUrls(row.text)[0] ?? null),
+        : (extractMessageUrls(r.text)[0] ?? null),
     );
-    const warmupTargets = rows.flatMap((row, index) => {
-      const rawUrl = firstUrls[index];
-      if (!rawUrl) return [];
-      return [
-        {
-          conversationId: row.conversationId,
-          messageId: row.id,
-          rawUrl,
-          authorId: row.authorId,
-        },
-      ];
-    });
+    const warmupTargets = rows.flatMap((r, i) =>
+      firstUrls[i]
+        ? [
+            {
+              conversationId: r.conversationId,
+              messageId: r.id,
+              rawUrl: firstUrls[i]!,
+              authorId: r.authorId,
+            },
+          ]
+        : [],
+    );
     const previews = await this.linkPreviews.previewsForUrls(
-      firstUrls.filter((url): url is string => url !== null),
+      warmupTargets.map((t) => t.rawUrl),
       warmupTargets,
     );
 
@@ -314,9 +314,7 @@ export class MessageDtoMapper {
       // Общий broadcast-DTO события chat.message_sent не привязан к зрителю:
       // отдаём listened: false (клиент нормализует для автора по author.id === meId, #1172).
       attachments: ctx.attachments.map((a) =>
-        toAttachmentDto(a, this.signedUrls, {
-          listened: false,
-        }),
+        toAttachmentDto(a, this.signedUrls, { listened: false }),
       ),
       editedAt: null,
       editNotifiedAt: null,
