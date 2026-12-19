@@ -174,6 +174,13 @@ export function ChatPage() {
       nodusOverlay?: boolean;
     } | null;
 
+  const goToListReplace = () =>
+    void navigate({
+      to: '/chat',
+      search: (p) => ({ ...p, thread: undefined, project: undefined }),
+      replace: true,
+    });
+
   return (
     <MessengerBody
       tab={tab}
@@ -277,22 +284,12 @@ export function ChatPage() {
             popWithProjectDrill(state);
             return;
           }
-          void navigate({
-            to: '/chat',
-            search: (p) => ({ ...p, thread: undefined, project: undefined }),
-            replace: true,
-          });
+          goToListReplace();
           return;
         }
         void navigate({ to: '/chat', search: (p) => ({ ...p, thread: undefined }) });
       }}
-      onConversationRemoved={() =>
-        void navigate({
-          to: '/chat',
-          search: (p) => ({ ...p, thread: undefined, project: undefined }),
-          replace: true,
-        })
-      }
+      onConversationRemoved={goToListReplace}
       onTabChange={(nextTab) => {
         const mobile = isMobileViewport();
         void navigate({
