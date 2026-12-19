@@ -436,9 +436,9 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
   (`popup_open`, #1698) сбрасывает `replying`/`activated_from`, отменяет сторожа
   фокуса (`focus::cancel_guards`) и атомарно поднимает главное окно на главном
   потоке (`window_activation.rs`: сохранение `MAXIMIZED` через `WINDOWPLACEMENT`,
-  синхронизация флагов `tao`, каскад `Direct → AttachThreadInput → TopmostPulse →
-tao::set_focus` с проверкой `GetForegroundWindow() == main` и гашением мигания
-  панели задач). Ручной `WS_EX_NOACTIVATE` не использовать: `win.show()` стирает
+  синхронизация флагов `tao`, каскад
+  `Direct → AttachThreadInput → TopmostPulse → tao::set_focus` с проверкой
+  `GetForegroundWindow() == main` и гашением мигания панели задач). Ручной `WS_EX_NOACTIVATE` не использовать: `win.show()` стирает
   его при пересборке ex-style (gotcha «Десктоп»).
 - Тема — тема приложения (не Windows), строки — i18n `ui.desktop`.
 
