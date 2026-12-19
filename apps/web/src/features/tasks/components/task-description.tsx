@@ -90,8 +90,12 @@ export function TaskDescription({ task }: { task: TaskDetail }) {
           role="button"
           tabIndex={0}
           title={ui.tasks.descriptionEdit}
-          onClick={() => setDraft(task.description)}
+          onClick={(e) => {
+            if (!e.currentTarget.contains(e.target as Node)) return;
+            setDraft(task.description);
+          }}
           onKeyDown={(e) => {
+            if (!e.currentTarget.contains(e.target as Node)) return;
             if (e.key === 'Enter') setDraft(task.description);
           }}
           className="-mx-2 cursor-text rounded-md px-2 py-1 text-foreground/90 transition-colors hover:bg-accent/40"

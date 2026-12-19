@@ -15,8 +15,8 @@ export interface ScrollOverflow {
  * Excel/Calc Formula Injection (SEC-13): символы запуска формулы, в т.ч. после
  * ведущих пробелов/табов/переводов строк и в полноширинной форме.
  */
-const ALWAYS_FORMULA_START_RE = /^[\t\r\n ]*[=@|＝＠]/u;
-const SIGN_FORMULA_START_RE = /^[\t\r\n ]*[+\-＋－]/u;
+const ALWAYS_FORMULA_START_RE = /^\s*[=@|＝＠｜]/u;
+const SIGN_FORMULA_START_RE = /^\s*[+\-＋－]/u;
 /** Безопасные значения со знаком: международный телефон (`+375 (29) 111-22-33`) или простое число (`-42`, `-3,14`). */
 const SAFE_PHONE_RE = /^\s*\+[\d\s()-]{6,22}\s*$/u;
 const SAFE_NUMBER_RE = /^\s*-?\d+(?:[.,]\d+)?\s*$/u;

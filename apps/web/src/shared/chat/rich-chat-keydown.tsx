@@ -250,6 +250,7 @@ export function handleRichChatKeyDown(
     !event.ctrlKey &&
     !event.metaKey &&
     !event.altKey &&
+    !inTable &&
     view.state.doc.textContent.length === 0 &&
     !ctx.hasEdit &&
     !ctx.hasReply &&

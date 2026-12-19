@@ -42,6 +42,8 @@ export function RichTextTableDialog({
         showCloseButton={false}
         mobileSheet={false}
         aria-describedby={undefined}
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
         className="flex max-h-[88vh] w-[min(96vw,78rem)] max-w-none flex-col gap-0 overflow-hidden bg-card p-0 sm:max-w-[min(96vw,78rem)]"
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">

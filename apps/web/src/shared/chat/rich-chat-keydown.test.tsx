@@ -138,6 +138,16 @@ describe('handleRichChatKeyDown — клавиатура визуального 
       expect(serialized).toContain('ФИО');
       expect(serialized).toContain('Иванов');
       expect(serialized).toContain('|');
+
+      // Пустая таблица по ArrowUp не запускает редактирование последнего сообщения.
+      editor.commands.setContent('| | |\n| --- | --- |\n| | |', { contentType: 'markdown' });
+      let emptyCellPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (emptyCellPos === -1 && node.type.name === 'tableCell') emptyCellPos = pos + 2;
+      });
+      editor.commands.setTextSelection(emptyCellPos);
+      expect(handleRichChatKeyDown(editor.view, keyEvt('ArrowUp'), ctx)).toBe(false);
+      expect(ctx.onEditLast).not.toHaveBeenCalled();
     } finally {
       destroy();
     }

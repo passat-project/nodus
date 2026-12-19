@@ -4,6 +4,7 @@ import {
   containsMarkdownTable,
   convertTsvToMarkdownTable,
   hasTableNode,
+  isOversizedHtmlTable,
   resolveTablePasteMarkdown,
 } from './rich-chat-table-paste.js';
 
@@ -78,10 +79,18 @@ describe('resolveTablePasteMarkdown', () => {
     expect(resolveTablePasteMarkdown('A\tB\n1\t2', '')).toBe('| A | B |\n| --- | --- |\n| 1 | 2 |');
     expect(resolveTablePasteMarkdown('Обычное сообщение', '')).toBeNull();
   });
+
+  it('отклоняет аномально глубокие цитаты и слишком большие HTML-таблицы', () => {
+    const deepQuotes = `${'> '.repeat(20)}\n| A | B |\n| --- | --- |`;
+    expect(resolveTablePasteMarkdown(deepQuotes, '')).toBeNull();
+    expect(isOversizedHtmlTable('<table><tr><td>ok</td></tr></table>')).toBe(false);
+    const hugeHtml = `<table>${'<tr><td>x</td></tr>'.repeat(201)}</table>`;
+    expect(isOversizedHtmlTable(hugeHtml)).toBe(true);
+  });
 });
 
 describe('hasTableNode', () => {
-  it('находит вложенный узел table в JSONContent', () => {
+  it('находит вложенный узел table в JSONContent итеративно', () => {
     expect(hasTableNode({ type: 'doc', content: [{ type: 'paragraph' }, { type: 'table' }] })).toBe(
       true,
     );

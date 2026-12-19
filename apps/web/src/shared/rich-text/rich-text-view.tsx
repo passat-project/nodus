@@ -230,7 +230,10 @@ export const RichTextView = memo(function RichTextView({
       table: ({ children }: { children?: ReactNode }) => (
         <Suspense
           fallback={
-            <div className={cn('rt-table-frame my-1.5 overflow-x-auto', !isChat && 'my-2.5')}>
+            <div
+              data-slot="rt-table"
+              className={cn('rt-table-frame my-1.5 overflow-x-auto', !isChat && 'my-2.5')}
+            >
               <table className="rt-table w-max min-w-full border-collapse text-[13px]">
                 {children}
               </table>

@@ -97,26 +97,50 @@ export function convertTsvToMarkdownTable(text: string): string | null {
   return [formatRow(rows[0]!), separator, ...rows.slice(1).map(formatRow)].join('\n');
 }
 
+/** Верхняя граница размера HTML-таблицы перед передачей в Tiptap DOMParser. */
+const MAX_HTML_TABLE_CHARS = MESSAGE_TEXT_MAX_LENGTH * 8;
+const HTML_TR_RE = /<tr[\s>]/giu;
+/** Отсечка строк с > 12 ведущими `>` подряд (защита `marked` от DoS/переполнения стека). */
+const DEEP_QUOTE_RE = /^(?:[ \t]*>){13,}/mu;
+
+/** Проверяет, безопасен ли размер HTML-таблицы для синхронного разбора ProseMirror. */
+export function isOversizedHtmlTable(html: string): boolean {
+  if (!html || !HTML_TABLE_RE.test(html)) return false;
+  if (html.length > MAX_HTML_TABLE_CHARS) return true;
+  let trCount = 0;
+  HTML_TR_RE.lastIndex = 0;
+  while (HTML_TR_RE.exec(html) !== null) {
+    trCount += 1;
+    if (trCount > MAX_TSV_ROWS) return true;
+  }
+  return false;
+}
+
 /**
  * Решает, нужно ли перехватить вставку для распознавания таблицы из `text/plain`.
  * - Если в `text/html` уже есть `<table>`, возвращает `null` (его разберёт сам Tiptap).
- * - Если `text/plain` содержит Markdown-таблицу — возвращает исходный Markdown (сохраняет окружающий текст).
+ * - Если `text/plain` содержит Markdown-таблицу — возвращает исходный Markdown (при безопасной вложенности `>`).
  * - Если `text/plain` похож на TSV — возвращает сконвертированную Markdown-таблицу.
  */
 export function resolveTablePasteMarkdown(plain: string, html: string): string | null {
   if (html && HTML_TABLE_RE.test(html)) return null;
   if (!plain || plain.length > MAX_TABLE_PASTE_CHARS) return null;
+  if (DEEP_QUOTE_RE.test(plain)) return null;
   if (containsMarkdownTable(plain)) return plain;
   return convertTsvToMarkdownTable(plain);
 }
 
-/** Проверяет, содержит ли дерево JSONContent (результат `editor.markdown.parse`) хотя бы один узел `table`. */
-export function hasTableNode(node: unknown): boolean {
-  if (!node || typeof node !== 'object') return false;
-  const candidate = node as { type?: unknown; content?: unknown };
-  if (candidate.type === 'table') return true;
-  if (Array.isArray(candidate.content)) {
-    return candidate.content.some((child) => hasTableNode(child));
+/** Итеративно проверяет, содержит ли дерево JSONContent (результат `editor.markdown.parse`) узел `table`. */
+export function hasTableNode(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    const candidate = node as { type?: unknown; content?: unknown };
+    if (candidate.type === 'table') return true;
+    if (Array.isArray(candidate.content)) {
+      for (const child of candidate.content) stack.push(child);
+    }
   }
   return false;
 }

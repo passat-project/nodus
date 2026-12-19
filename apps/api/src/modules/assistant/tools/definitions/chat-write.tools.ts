@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
+import {
+  MESSAGE_TEXT_MAX_LENGTH,
+  type ChatMessage,
+  type ConversationListItem,
+} from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
 import { asArray, asRecord, asTyped, clip, str } from '../projections.js';
@@ -49,7 +53,7 @@ export const chatTaskConversationTool = defineTool({
 
 const sendInput = z.object({
   conversationId: z.uuid(),
-  text: z.string().trim().min(1).max(4000),
+  text: z.string().trim().min(1).max(MESSAGE_TEXT_MAX_LENGTH),
 });
 
 export const chatSendTool = defineTool({
@@ -113,7 +117,7 @@ export const chatSendTool = defineTool({
 
 const directInput = z.object({
   userId: z.uuid(),
-  text: z.string().trim().min(1).max(4000),
+  text: z.string().trim().min(1).max(MESSAGE_TEXT_MAX_LENGTH),
 });
 
 /**

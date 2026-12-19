@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { spreadsheetSafeCell } from './rich-text-table-utils.js';
+import { copyTableToClipboard, spreadsheetSafeCell } from './rich-text-table-utils.js';
 import { RichTextTable } from './rich-text-table.js';
 
 afterEach(() => {
@@ -46,6 +46,46 @@ describe('spreadsheetSafeCell', () => {
     expect(spreadsheetSafeCell('+CMD|calc')).toBe("'+CMD|calc");
     expect(spreadsheetSafeCell('+375 (29) 111-22-33')).toBe('+375 (29) 111-22-33');
     expect(spreadsheetSafeCell('-42,5')).toBe('-42,5');
+  });
+
+  it('пишет HTML и TSV через ClipboardItem с экранированием и mso-number-format', async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const OriginalClipboardItem = globalThis.ClipboardItem;
+    const captured: Record<string, Blob>[] = [];
+    class MockClipboardItem {
+      constructor(data: Record<string, Blob>) {
+        captured.push(data);
+      }
+    }
+    Object.defineProperty(globalThis, 'ClipboardItem', {
+      value: MockClipboardItem,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { write },
+      configurable: true,
+    });
+    try {
+      const table = document.createElement('table');
+      table.innerHTML =
+        '<thead><tr><th>Имя</th></tr></thead><tbody><tr><td>=CMD|&lt;x&gt;</td></tr></tbody>';
+      expect(await copyTableToClipboard(table)).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+      const htmlBlob = captured[0]?.['text/html'];
+      const textBlob = captured[0]?.['text/plain'];
+      expect(htmlBlob).toBeTruthy();
+      expect(textBlob).toBeTruthy();
+      const htmlText = await htmlBlob!.text();
+      const plainText = await textBlob!.text();
+      expect(htmlText).toContain('mso-number-format');
+      expect(htmlText).toContain("'&#61;CMD|&lt;x&gt;".replace('&#61;', '='));
+      expect(plainText).toBe("Имя\n'=CMD|<x>");
+    } finally {
+      Object.defineProperty(globalThis, 'ClipboardItem', {
+        value: OriginalClipboardItem,
+        configurable: true,
+      });
+    }
   });
 });
 

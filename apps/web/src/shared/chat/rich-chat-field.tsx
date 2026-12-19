@@ -1,3 +1,4 @@
+import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
@@ -13,7 +14,11 @@ import {
 } from './composer-mention-autocomplete.js';
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
-import { hasTableNode, resolveTablePasteMarkdown } from './rich-chat-table-paste.js';
+import {
+  hasTableNode,
+  isOversizedHtmlTable,
+  resolveTablePasteMarkdown,
+} from './rich-chat-table-paste.js';
 import {
   EMPTY_RICH_CHAT_MENTION_STATE,
   useRichChatEffects,
@@ -123,16 +128,33 @@ export function RichChatField({
         }
         const plain = event.clipboardData?.getData('text/plain') ?? '';
         const html = event.clipboardData?.getData('text/html') ?? '';
+        const currentEditor = editorRef.current;
+        // Сверхкрупную HTML-таблицу не передаём синхронно в ProseMirror DOMParser (защита от зависания).
+        if (isOversizedHtmlTable(html) && currentEditor) {
+          event.preventDefault();
+          const safePlain = plain.slice(0, MESSAGE_TEXT_MAX_LENGTH);
+          if (safePlain)
+            currentEditor.chain().focus().insertContent({ type: 'text', text: safePlain }).run();
+          return true;
+        }
         // Умная вставка таблиц из Markdown-текста (например, ответ ИИ-агента) и TSV.
         // HTML-таблицы (`<table>`) разбирает штатный Tiptap (`Table` extension).
         const tableMarkdown = resolveTablePasteMarkdown(plain, html);
-        const currentEditor = editorRef.current;
         if (tableMarkdown && currentEditor?.markdown) {
-          const parsed = currentEditor.markdown.parse(tableMarkdown);
-          if (hasTableNode(parsed) && Array.isArray(parsed.content) && parsed.content.length > 0) {
-            event.preventDefault();
-            currentEditor.chain().focus().insertContent(parsed.content).run();
-            return true;
+          try {
+            const parsed = currentEditor.markdown.parse(tableMarkdown);
+            if (
+              hasTableNode(parsed) &&
+              Array.isArray(parsed.content) &&
+              parsed.content.length > 0
+            ) {
+              event.preventDefault();
+              currentEditor.chain().focus().insertContent(parsed.content).run();
+              return true;
+            }
+          } catch {
+            // При аномальном вводе/ошибке парсера откатываемся на обычную вставку текста.
+            return false;
           }
         }
         // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
