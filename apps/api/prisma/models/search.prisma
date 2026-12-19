@@ -6,7 +6,10 @@
 /// expression-GIN (миграция `20261201120000_search_core`), поэтому Prisma его
 /// не описывает. Запрос обязан использовать ту же функцию — иначе индекс не
 /// применится. Точные ноги (номер/рег. номер/шифр) — выраженные btree по
-/// `payload->>'…'`, их Prisma тоже не описывает. Partial-индекс `search_documents_msg_conv_idx`
+/// `payload->>'…'`, их Prisma тоже не описывает. Частичные `text_pattern_ops`-индексы
+/// `search_documents_reg_number_lower_prefix_idx` и `search_documents_code_lower_prefix_idx`
+/// (`WHERE ... IS NOT NULL`) созданы в `20270104100000_search_exact_prefix_indexes` (#1695).
+/// Partial-индекс `search_documents_msg_conv_idx`
 /// для быстрого отбора бесед в `search:embed-backfill` создан в `20261208120000_search_chunks_chat_episodes` (#1269).
 /// Заморожено после P0 (#952 §8).
 model SearchDocument {

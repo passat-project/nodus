@@ -58,10 +58,12 @@ Ctrl+K (без рабочего листа — вердикт владельца
   (SQL-функция `search_tsv` инлайнится — индекс на вызове функции planner не
   видит; миграция `20261201130000_search_tsv_index_fix`), триграммы `pg_trgm`
   по `title` (только оператор `<%`, порог — `SET LOCAL` в запросе), btree по
-  точным ключам `payload->>'number' | 'regNumber' | 'code'`, btree
-  `lower(title) text_pattern_ops` (равенство/префикс точной ноги), GIN по
+  точным ключам `payload->>'number' | 'regNumber' | 'code'`, частичным btree
+  `lower(payload->>'regNumber' | 'code') text_pattern_ops WHERE ... IS NOT NULL` (#1695),
+  btree `lower(title) text_pattern_ops` (равенство/префикс точной ноги), GIN по
   `participant_ids`, btree под скан и pre-filter. Миграции
-  `20261201120000_search_core` + `20261201130000_search_tsv_index_fix`.
+  `20261201120000_search_core` + `20261201130000_search_tsv_index_fix` +
+  `20270104100000_search_exact_prefix_indexes`.
 - Золотая матрица видимости и `EXPLAIN`-гейт живут в `test/integration/search.integration.test.ts`
   и `test/integration/search-semantic.integration.test.ts`.
 
