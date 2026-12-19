@@ -1,7 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 
 import { focusComposerWhenFree, focusConversationComposerWhenFree } from './composer-focus.js';
-import { AttachSendDialogHost } from './attach-send-dialog.js';
 import { ChatMediaLightboxHost } from './chat-media-lightbox-host.js';
 import { DeleteDialogHost } from './delete-dialog.js';
 import {
@@ -18,6 +17,11 @@ import { PollCreateDialogHost } from './poll-create-dialog.js';
 import { SelectionQuoteBubble } from './selection-quote-bubble.js';
 import { UnpinDialogHost } from './unpin-dialog.js';
 
+/** Ленивое окно отправки вложений: не грузится в стартовый чанк до прикрепления файла. */
+const LazyAttachSendDialogHost = lazy(() =>
+  import('./attach-send-dialog.js').then((m) => ({ default: m.AttachSendDialogHost })),
+);
+
 /**
  * Единая точка монтирования глобальных диалогов чата (#87): пересылка и
  * подтверждение удаления живут в app-shell рядом с Toaster — инициаторы
@@ -28,12 +32,17 @@ import { UnpinDialogHost } from './unpin-dialog.js';
  */
 export function ChatDialogHosts() {
   useComposerRestoreAfterDialogs();
+  const attachScope = useAttachSendDialog((s) => s.scope);
   return (
     <>
       <ForwardDialogHost />
       <DeleteDialogHost />
       <UnpinDialogHost />
-      <AttachSendDialogHost />
+      {attachScope ? (
+        <Suspense fallback={null}>
+          <LazyAttachSendDialogHost />
+        </Suspense>
+      ) : null}
       <PollCreateDialogHost />
       <EntityLinkPickerDialogHost />
       <ChatMediaLightboxHost />
