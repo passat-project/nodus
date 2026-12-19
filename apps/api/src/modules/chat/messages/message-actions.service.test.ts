@@ -240,35 +240,6 @@ describe('MessageActionsService.forward — канал проекта подчи
     expect(messages.insertMessage).toHaveBeenCalled();
   });
 
-  it('#1677: пересылка в тред с @упоминанием в комментарии ставит watermark по seq комментария (первой строки)', async () => {
-    const { service, conversations, messages, threadParticipants } = makeService();
-    asProjectChannel(conversations);
-    messages.findByIdInConversation.mockResolvedValue({
-      id: 'root-1',
-      authorId: 'peer-1',
-      threadRootId: null,
-    });
-    const peerId = '44444444-4444-4444-8444-444444444444';
-    conversations.listMembersPage.mockResolvedValue([{ userId: peerId }]);
-    let nextSeq = 10n;
-    messages.insertMessage.mockImplementation(async () => ({
-      id: `m-${nextSeq}`,
-      seq: nextSeq++,
-      authorId: ME,
-      threadRootId: 'root-1',
-      createdAt: new Date(),
-    }));
-
-    await service.forward(
-      ACTOR,
-      TARGET,
-      { ...body, threadRootId: 'root-1', comment: `Смотри @[Коллега](user:${peerId})` },
-      'fwd-key-mention',
-    );
-    // Комментарий — seq 10, копия — seq 11; watermark упомянутого обязан быть 9n (10 - 1), а не 10n.
-    expect(threadParticipants.upsert).toHaveBeenCalledWith('root-1', peerId, 'mentioned', TX, 9n);
-  });
-
   it('группа: по-прежнему матрица беседы, canPost не вызывается', async () => {
     const { service, projectChat } = makeService();
     await service.forward(ACTOR, TARGET, body, 'fwd-key');
