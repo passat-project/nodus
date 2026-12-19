@@ -44,6 +44,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
@@ -306,6 +307,62 @@ pub(crate) fn focus_main(app: &AppHandle) {
         focus_main_now(&app);
     }) {
         log::warn!("возврат фокуса не поставлен в очередь: {e}");
+    }
+}
+
+/// Явно активировать главное окно после внешнего пользовательского жеста
+/// (например, перетаскивания файла из Проводника/Total Commander с другого
+/// монитора, #1681). Сначала пробует штатный `SetForegroundWindow` + `SetFocus`;
+/// если Windows оставила foreground у чужого процесса (OLE D&D часто не
+/// переводит активацию), кратковременно привязывает очередь ввода к текущему
+/// foreground-потоку (`AttachThreadInput`) и сразу отвязывает.
+pub(crate) fn focus_main_from_user_gesture(app: &AppHandle) {
+    let app = app.clone();
+    if let Err(e) = app.clone().run_on_main_thread(move || {
+        focus_main_from_user_gesture_now(&app);
+    }) {
+        log::warn!("активация главного окна не поставлена в очередь: {e}");
+    }
+}
+
+/// Синхронная часть `focus_main_from_user_gesture`. ТОЛЬКО с главного потока.
+fn focus_main_from_user_gesture_now(app: &AppHandle) -> bool {
+    let Some(main) = app.get_webview_window("main") else {
+        return false;
+    };
+    if !main.is_visible().unwrap_or(false) || main.is_minimized().unwrap_or(false) {
+        return false;
+    }
+    let Ok(handle) = main.hwnd() else {
+        return false;
+    };
+    let main_hwnd = handle.0 as isize;
+    if set_keyboard_focus(main_hwnd, main_hwnd).is_ok() {
+        return true;
+    }
+    // Если окно всё ещё не foreground (например, OLE drop из Total Commander /
+    // Проводника на втором мониторе), привязываем очереди ввода на время вызова.
+    unsafe {
+        let fg = GetForegroundWindow();
+        let fg_tid = if fg.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg, None)
+        };
+        let cur_tid = GetCurrentThreadId();
+        let attached =
+            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+        let result = set_keyboard_focus(main_hwnd, main_hwnd);
+        if attached {
+            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        }
+        match result {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("активация окна после внешнего дропа не удалась: {e}");
+                false
+            }
+        }
     }
 }
 

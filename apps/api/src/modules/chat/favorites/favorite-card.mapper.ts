@@ -96,9 +96,11 @@ export class FavoriteCardMapper {
     return rows.map((row) => {
       const message = row.message;
       const tombstone = message.deletedAt !== null;
-      const directMembersRow = directMembers.get(row.conversation.id);
-      const other = directMembersRow?.find((m) => m.userId !== viewerId) ?? null;
-      const directName = other ? (refs.get(other.userId)?.displayName ?? null) : null;
+      const directName = this.pickDirectName(
+        directMembers.get(row.conversation.id),
+        viewerId,
+        refs,
+      );
       return {
         messageId: row.messageId,
         conversationId: row.conversation.id,
@@ -129,6 +131,44 @@ export class FavoriteCardMapper {
         favoritedAt: row.createdAt.toISOString(),
       };
     });
+  }
+
+  /**
+   * Имена собеседников для списка direct-бесед (#1678): единый резолв для
+   * карточек избранного и правой панели источников (`GET /chat/favorites/sources`).
+   * Беседы с самим собой («Избранное») в карту не попадают.
+   */
+  async resolveDirectNames(directIds: string[], viewerId: string): Promise<Map<string, string>> {
+    const uniqueIds = [...new Set(directIds)];
+    if (uniqueIds.length === 0) return new Map();
+    const members = await this.conversations.listMembers(uniqueIds);
+    const grouped = new Map<string, { userId: string }[]>();
+    const peerIds = new Set<string>();
+    for (const m of members) {
+      const list = grouped.get(m.conversationId) ?? [];
+      list.push({ userId: m.userId });
+      grouped.set(m.conversationId, list);
+      if (m.userId !== viewerId) peerIds.add(m.userId);
+    }
+    if (peerIds.size === 0) return new Map();
+    const refs = new Map<string, UserRef>();
+    for (const ref of await this.userProfiles.findRefs([...peerIds])) refs.set(ref.id, ref);
+    const names = new Map<string, string>();
+    for (const id of uniqueIds) {
+      const name = this.pickDirectName(grouped.get(id), viewerId, refs);
+      if (name) names.set(id, name);
+    }
+    return names;
+  }
+
+  /** Выбирает имя первого собеседника, отличного от смотрящего. */
+  private pickDirectName(
+    members: { userId: string }[] | undefined,
+    viewerId: string,
+    refs: Map<string, UserRef>,
+  ): string | null {
+    const other = members?.find((m) => m.userId !== viewerId) ?? null;
+    return other ? (refs.get(other.userId)?.displayName ?? null) : null;
   }
 
   /** Участники direct-бесед карточек — имя собеседника для подписи источника. */

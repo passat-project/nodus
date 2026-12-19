@@ -62,11 +62,43 @@ export const dashboardDocumentSchema = z.union([
 export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
 
 /**
+ * Переписывает устаревшие внутренние маршруты виджетов, сохранённых в БД до
+ * переезда разделов (#1680: `/employees` → `/company`, с сохранением query/hash).
+ */
+function migrateLegacyWidgetLink(linkTo: string): string {
+  if (linkTo === '/employees') return '/company';
+  if (
+    linkTo.startsWith('/employees?') ||
+    linkTo.startsWith('/employees#') ||
+    linkTo === '/employees/'
+  ) {
+    return `/company${linkTo.slice('/employees'.length)}`;
+  }
+  return linkTo;
+}
+
+/** Применяет миграцию устаревших ссылок ко всем виджетам страницы без мутации входа. */
+function migratePageWidgets(widgets: DashboardWidget[]): DashboardWidget[] {
+  let changed = false;
+  const next = widgets.map((widget) => {
+    if (!('linkTo' in widget) || typeof widget.linkTo !== 'string') return widget;
+    const migrated = migrateLegacyWidgetLink(widget.linkTo);
+    if (migrated === widget.linkTo) return widget;
+    changed = true;
+    return { ...widget, linkTo: migrated };
+  });
+  return changed ? next : widgets;
+}
+
+/**
  * Прозрачно приводит документ v1 или v2 к каноническому `DashboardDocumentV2`
- * без потери данных и без destructive-миграций БД (C5).
+ * без потери данных и без destructive-миграций БД (C5), а также переписывает
+ * устаревшие ссылки разделов (#1680).
  */
 export function normalizeDashboardDocument(doc: DashboardDocument): DashboardDocumentV2 {
   if (doc.schemaVersion === 2) {
+    const pages =
+      doc.pages.length > 0 ? doc.pages : [{ id: 'main', title: 'Основная', widgets: [] }];
     return {
       schemaVersion: 2,
       layoutSettings: { widthMode: doc.layoutSettings?.widthMode ?? 'standard' },
@@ -75,7 +107,7 @@ export function normalizeDashboardDocument(doc: DashboardDocument): DashboardDoc
         ...(doc.defaults.customRange ? { customRange: doc.defaults.customRange } : {}),
       },
       globalFilters: doc.globalFilters ?? [],
-      pages: doc.pages.length > 0 ? doc.pages : [{ id: 'main', title: 'Основная', widgets: [] }],
+      pages: pages.map((page) => ({ ...page, widgets: migratePageWidgets(page.widgets) })),
     };
   }
   return {
@@ -83,7 +115,7 @@ export function normalizeDashboardDocument(doc: DashboardDocument): DashboardDoc
     layoutSettings: { widthMode: 'standard' },
     defaults: { period: doc.defaults.period },
     globalFilters: [],
-    pages: [{ id: 'main', title: 'Основная', widgets: doc.widgets }],
+    pages: [{ id: 'main', title: 'Основная', widgets: migratePageWidgets(doc.widgets) }],
   };
 }
 

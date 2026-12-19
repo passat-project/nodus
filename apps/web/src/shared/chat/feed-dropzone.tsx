@@ -3,6 +3,8 @@ import { useRef, useState, type DOMAttributes, type DragEvent, type ReactNode } 
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { desktopWindowFocus } from '../desktop/desktop-bridge-window.js';
+
 /**
  * Drop-зона файлов (A1, #87): перетаскивание файлов на область чата —
  * оверлей «Отпустите, чтобы прикрепить» (Discord/Telegram-канон). Guard от
@@ -68,7 +70,16 @@ export function useFileDrop(
         depth.current = 0;
         setActive(false);
         const files = Array.from(event.dataTransfer?.files ?? []);
-        if (files.length > 0) onFiles(files);
+        if (files.length > 0) {
+          // Внешний OLE drop (Проводник / Total Commander, особенно с другого
+          // монитора) в Windows часто не переводит foreground-фокус на окно:
+          // поднимаем окно синхронно в обработчике жеста (#1681).
+          if (typeof document !== 'undefined' && !document.hasFocus()) {
+            window.focus();
+            desktopWindowFocus();
+          }
+          onFiles(files);
+        }
       },
     },
   };

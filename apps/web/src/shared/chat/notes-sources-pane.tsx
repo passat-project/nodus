@@ -3,8 +3,10 @@ import type { VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
+import { useAuthStore } from '../auth-store.js';
 import { useConversations } from './chat-queries.js';
 import { ConversationAvatar } from './conversation-avatar.js';
+import { conversationTitle } from './conversations.js';
 import type { NotesSourceId } from './notes-flow.js';
 import { useFavoriteSources } from './vault-api.js';
 import { NotesGlyph } from '../ui/notes-glyph.js';
@@ -29,6 +31,7 @@ export function NotesSourcesPane({
   onOpenSource: (source: NotesSourceId) => void;
   onOpenVaultType: (type: VaultItemType) => void;
 }) {
+  const meId = useAuthStore((s) => s.user?.id ?? null);
   const sources = useFavoriteSources();
   const { data: conversations } = useConversations();
   const byId = new Map((conversations?.items ?? []).map((c) => [c.id, c]));
@@ -104,8 +107,14 @@ export function NotesSourcesPane({
 
         {list.map((source) => {
           const conversation = byId.get(source.conversationId);
+          // Используем единый расчёт заголовка беседы (direct берёт имя из
+          // `membersPreview`, а не сырое `conversation.title = null`, #1678);
+          // для бесед вне первой страницы подхватываем `source.title` с сервера.
+          const resolvedConversationTitle = conversation
+            ? conversationTitle(conversation, meId).trim()
+            : '';
           const title =
-            conversation?.title ??
+            (resolvedConversationTitle || null) ??
             source.title ??
             (source.conversationType === 'task'
               ? ui.chat.taskChat
@@ -121,7 +130,7 @@ export function NotesSourcesPane({
               className="group flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-accent"
             >
               {conversation ? (
-                <ConversationAvatar conversation={conversation} className="size-9" />
+                <ConversationAvatar conversation={conversation} meId={meId} className="size-9" />
               ) : (
                 <PersonAvatar name={title} className="size-9" />
               )}

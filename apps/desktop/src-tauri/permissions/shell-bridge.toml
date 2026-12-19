@@ -77,7 +77,7 @@ commands.allow = ["shell_ready"]
 [[permission]]
 identifier = "allow-window-controls"
 description = "Кнопки окна безрамочной оболочки: свернуть, развернуть/восстановить, закрыть (в трей), перетаскивание за панель, состояние maximized."
-commands.allow = ["window_minimize", "window_toggle_maximize", "window_close", "window_start_dragging", "window_is_maximized"]
+commands.allow = ["window_minimize", "window_toggle_maximize", "window_close", "window_start_dragging", "window_is_maximized", "window_focus"]
 
 [[permission]]
 identifier = "allow-copy-text"

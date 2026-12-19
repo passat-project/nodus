@@ -12,6 +12,7 @@ import {
 } from '@nodus/ui/components/dialog';
 
 import { plural } from '../lib/format.js';
+import { desktopWindowFocus } from '../desktop/desktop-bridge-window.js';
 import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
 import { attachPreviewImages, hasAttachPreview } from './attach-preview.js';
 import { AttachSendRow } from './attach-send-row.js';
@@ -82,13 +83,41 @@ export function AttachSendDialogHost() {
   const mentionOpenRef = useRef(false);
   const [captionEditor, setCaptionEditor] = useState<Editor | null>(null);
   const [toolbarOpen, setToolbarOpen] = useState(false);
-  // Супер-курсор окна (#241): как только Tiptap-редактор подписи готов,
+  // Супер-курсор окна (#241, #1681): как только Tiptap-редактор подписи готов,
   // ставим DOM-фокус и каретку в конец уже переехавшего текста синхронно.
+  // Если окно ОС ещё неактивно (внешний дроп из Проводника/Total Commander с
+  // другого монитора), запрашиваем системный фокус один раз и дожимаем
+  // каретку при первом возврате `focus` — последующие уходы пользователя в
+  // другие окна не перехватываем.
   useEffect(() => {
-    if (captionEditor && !captionEditor.isDestroyed && !renameActiveRef.current) {
+    if (!captionEditor || captionEditor.isDestroyed || renameActiveRef.current) return;
+    const placeCaret = () => {
+      if (captionEditor.isDestroyed || renameActiveRef.current) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        active !== captionEditor.view.dom &&
+        active.closest('textarea, input, [contenteditable="true"]')
+      ) {
+        return;
+      }
       captionEditor.view.dom.focus({ preventScroll: true });
-      captionEditor.commands.setTextSelection(captionEditor.state.doc.content.size);
-    }
+      if (captionEditor.state.selection.empty) {
+        captionEditor.commands.setTextSelection(captionEditor.state.doc.content.size);
+      }
+    };
+    placeCaret();
+    if (typeof document === 'undefined' || document.hasFocus()) return;
+    window.focus();
+    desktopWindowFocus();
+    const onWindowFocus = () => {
+      placeCaret();
+      window.removeEventListener('focus', onWindowFocus);
+    };
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      window.removeEventListener('focus', onWindowFocus);
+    };
   }, [captionEditor]);
   const fileRef = useRef<HTMLInputElement>(null);
   const { items, shownReply, editMode, sending, sendHint, limit, canSend, cancelAll, send } =

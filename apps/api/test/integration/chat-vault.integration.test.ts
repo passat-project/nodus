@@ -270,6 +270,25 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       const sources = favoriteSourcesSchema.parse(await res.json()) as FavoriteSources;
       const fromConv = sources.sources.find((s) => s.conversationId === conv);
       expect(fromConv).toMatchObject({ count: 2, conversationType: 'group' });
+
+      // Direct-чат (#1678): title в источниках — имя собеседника, а не null/UUID.
+      const dmRes = await fx.api(alice, 'POST', `/chat/conversations/direct/${bob.id}`);
+      expect(dmRes.status).toBeLessThan(300);
+      const dmId = ((await dmRes.json()) as { id: string }).id;
+      const dmMsg = await send(bob, dmId, { text: 'Личное в избранное' });
+      const starDm = await fx.api(alice, 'POST', '/chat/favorites', {
+        body: { messageIds: [dmMsg] },
+      });
+      expect(starDm.status).toBe(200);
+      const withDm = favoriteSourcesSchema.parse(
+        await (await fx.api(alice, 'GET', '/chat/favorites/sources')).json(),
+      ) as FavoriteSources;
+      const fromDm = withDm.sources.find((s) => s.conversationId === dmId);
+      expect(fromDm).toMatchObject({
+        count: 1,
+        conversationType: 'direct',
+        title: bob.displayName,
+      });
       // Категории считают ЗВЁЗДЫ (карточки), не беседу «Избранное».
       expect(sources.counts).toEqual({
         image: 0,

@@ -51,6 +51,62 @@ describe('dashboard.schemas (#1201)', () => {
     expect(v2.pages[0]?.widgets).toHaveLength(1);
   });
 
+  it('normalizeDashboardDocument мигрирует устаревшую ссылку /employees → /company (#1680)', () => {
+    const v2Doc = dashboardDocumentSchema.parse({
+      schemaVersion: 2,
+      defaults: { period: '30d' },
+      pages: [
+        {
+          id: 'main',
+          title: 'Основная',
+          widgets: [
+            {
+              id: 'kpi-employees',
+              kind: 'kpi',
+              title: 'Сотрудников в штате',
+              source: 'directory',
+              metric: 'employees_active',
+              period: 'inherit',
+              icon: 'users',
+              tone: 'chart-2',
+              linkTo: '/employees',
+              layout: { x: 0, y: 0, w: 3, h: 2 },
+            },
+            {
+              id: 'kpi-dept',
+              kind: 'kpi',
+              title: 'Отдел',
+              source: 'directory',
+              metric: 'employees_active',
+              period: 'inherit',
+              icon: 'users',
+              tone: 'chart-2',
+              linkTo: '/employees?view=structure',
+              layout: { x: 3, y: 0, w: 3, h: 2 },
+            },
+            {
+              id: 'kpi-other',
+              kind: 'kpi',
+              title: 'Другой раздел',
+              source: 'tasks',
+              metric: 'tasks_active',
+              period: 'inherit',
+              icon: 'tasks',
+              tone: 'chart-1',
+              linkTo: '/employees-extra',
+              layout: { x: 6, y: 0, w: 3, h: 2 },
+            },
+          ],
+        },
+      ],
+    });
+    const normalized = normalizeDashboardDocument(v2Doc);
+    const widgets = getDashboardWidgets(normalized);
+    expect(widgets[0]).toMatchObject({ id: 'kpi-employees', linkTo: '/company' });
+    expect(widgets[1]).toMatchObject({ id: 'kpi-dept', linkTo: '/company?view=structure' });
+    expect(widgets[2]).toMatchObject({ id: 'kpi-other', linkTo: '/employees-extra' });
+  });
+
   it('валидирует медиа-виджет (адвент-календарь URL и файл) и все 4 системных шаблона', () => {
     const mediaOk = dashboardWidgetSchema.safeParse({
       id: 'media-advent',

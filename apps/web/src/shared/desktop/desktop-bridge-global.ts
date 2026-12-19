@@ -26,6 +26,8 @@ interface NodusDesktopGlobal {
   windowClose?(): Promise<void>;
   windowStartDragging?(): Promise<void>;
   windowIsMaximized?(): Promise<boolean>;
+  /** Активировать главное окно после внешнего жеста (напр. дроп файла с другого монитора, #1681). */
+  windowFocus?(): Promise<void>;
   /** Записать текст в буфер обмена (только запись, ≤ 4096 символов). */
   copyText?(text: string): Promise<void>;
   /** Реестр загрузок (#1038, #1358): команды списка, показа в папке,

@@ -55,6 +55,7 @@ pub fn initialization_script(shell_version: &str) -> String {
     windowClose: function () {{ return invoke('window_close'); }},
     windowStartDragging: function () {{ return invoke('window_start_dragging'); }},
     windowIsMaximized: function () {{ return invoke('window_is_maximized'); }},
+    windowFocus: function () {{ return invoke('window_focus'); }},
     copyText: function (text) {{ return invoke('copy_text', {{ text: text }}); }},
     downloadsList: function () {{ return invoke('downloads_list'); }},
     downloadReveal: function (path) {{ return invoke('download_reveal', {{ path: path }}); }},
@@ -611,6 +612,14 @@ pub fn window_is_maximized(app: AppHandle) -> bool {
     app.get_webview_window("main")
         .map(|win| win.is_maximized().unwrap_or(false))
         .unwrap_or(false)
+}
+
+/// Явная активация главного окна по пользовательскому жесту (например, при
+/// внешнем перетаскивании файла с другого монитора, #1681). Скрытые или
+/// свёрнутые окна не поднимает — защита от неожиданного захвата фокуса.
+#[tauri::command]
+pub fn window_focus(app: AppHandle) {
+    crate::focus::focus_main_from_user_gesture(&app);
 }
 
 /// Лимит копирования — зеркало contracts `COPY_TEXT_MAX_CHARS`.

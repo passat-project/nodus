@@ -75,11 +75,21 @@ export class FavoritesService {
       this.sourcesRepo.sourceRows(userId),
       this.sourcesRepo.sourcesSummary(userId),
     ]);
+    // У direct-бесед `conversations.title` в БД всегда NULL — резолвим имя
+    // собеседника по контракту `favoriteSourceSchema` (#1678), чтобы панель
+    // источников не показывала сырой UUID даже для бесед вне первой страницы.
+    const unresolvedDirectIds = rows
+      .filter((row) => row.type === 'direct' && row.title === null)
+      .map((row) => row.id);
+    const directNames =
+      unresolvedDirectIds.length > 0
+        ? await this.cards.resolveDirectNames(unresolvedDirectIds, userId)
+        : new Map<string, string>();
     return {
       notes: { count: summary.notesCount, lastAt: summary.notesLast?.toISOString() ?? null },
       sources: rows.map((row) => ({
         conversationId: row.id,
-        title: row.title,
+        title: row.title ?? directNames.get(row.id) ?? null,
         conversationType: row.type as FavoriteSource['conversationType'],
         lastFavoritedAt: row.last.toISOString(),
         count: row.count,

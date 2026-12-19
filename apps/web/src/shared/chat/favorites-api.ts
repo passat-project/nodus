@@ -23,7 +23,7 @@ import { api, ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { useConversations } from './chat-queries.js';
-import { isNotesConversation } from './conversations.js';
+import { directPeer, isNotesConversation } from './conversations.js';
 import { useOptimisticFavoriteLabels } from './optimistic-favorite-labels.js';
 
 /**
@@ -124,10 +124,21 @@ function predictCard(qc: QueryClient, messageId: string): FavoriteCard | null {
     if (message) break;
   }
   if (!message || !conversation) return null;
+  const meId = useAuthStore.getState().user?.id ?? null;
+  // Прогноз подписи источника (#1678): у direct-бесед `conversation.title`
+  // равен NULL, берём имя собеседника из `membersPreview`; для task/letter
+  // по контракту `FavoriteCard` остаётся null (подпись подставляет i18n).
+  const predictedTitle =
+    conversation.type === 'task' || conversation.type === 'letter'
+      ? null
+      : (conversation.title ??
+        (conversation.type === 'direct'
+          ? (directPeer(conversation, meId)?.displayName ?? null)
+          : null));
   return {
     messageId,
     conversationId: conversation.id,
-    conversationTitle: conversation.title,
+    conversationTitle: predictedTitle,
     conversationType: conversation.type,
     threadRootId: message.threadRootId,
     author: message.author,

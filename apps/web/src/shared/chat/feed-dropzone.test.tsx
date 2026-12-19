@@ -56,4 +56,27 @@ describe('FeedDropzone (#242)', () => {
 
     expect(onFiles).not.toHaveBeenCalled();
   });
+
+  it('дроп файла на неактивное окно (другой монитор) — запрашивает фокус окна и моста (#1681)', () => {
+    const hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const focusSpy = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    const windowFocus = vi.fn().mockResolvedValue(undefined);
+    const prevBridge = window.nodusDesktop;
+    window.nodusDesktop = { ...(prevBridge ?? {}), windowFocus } as typeof window.nodusDesktop;
+    try {
+      const onFiles = vi.fn();
+      const zone = renderZone(onFiles);
+      const file = new File(['x'], 'отчёт.pdf', { type: 'application/pdf' });
+
+      fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file] } });
+
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(windowFocus).toHaveBeenCalledTimes(1);
+      expect(onFiles).toHaveBeenCalledTimes(1);
+    } finally {
+      window.nodusDesktop = prevBridge;
+      focusSpy.mockRestore();
+      hasFocusSpy.mockRestore();
+    }
+  });
 });
