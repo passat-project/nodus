@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import { type FilterGroup, type TaskListItem, type TaskListMode } from '@nodus/contracts';
+import {
+  typeViewerOf,
+  type FilterGroup,
+  type TaskListItem,
+  type TaskListMode,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useAliveProcessTypes } from '../../../shared/api/process-types-api.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
 import type { BoardAxis } from '../../../shared/lib/board/kanban-board.js';
@@ -109,6 +115,7 @@ export function TaskKanban({
   const axis = useMemo(() => mergedColumnAxis(columns), [columns]);
   const columnById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
 
+  const { data: processTypes } = useAliveProcessTypes();
   const quick = useQuickCreate();
   const liveTouchedAt = useCommentsTouchedAt();
   const cardFields = useTaskCardFields({
@@ -229,6 +236,9 @@ export function TaskKanban({
   }
 
   const dndDisabled = display.isAllTypes || filtering || transitioning;
+  /** Быстрое создание `+` в колонке доступно только для создаваемых вручную типов (#1689). */
+  const selectedType = (processTypes ?? []).find((t) => t.id === display.typeId);
+  const canQuickCreate = Boolean(selectedType?.creatable && typeViewerOf(selectedType).canCreate);
   const hasAnyCard =
     display.columns.length > 0 &&
     display.columns.some((s) => s.count + (countDelta[s.id] ?? 0) > 0);
@@ -288,6 +298,7 @@ export function TaskKanban({
               dropDisabled={Boolean(allowedDropColumns && !allowedDropColumns.has(stage.id))}
               dndDisabled={dndDisabled}
               isAllTypes={display.isAllTypes}
+              canQuickCreate={canQuickCreate}
               numberById={board.numberById}
               isVisible={isVisible}
               fields={fields}

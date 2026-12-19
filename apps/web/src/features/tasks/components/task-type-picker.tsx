@@ -27,7 +27,9 @@ function CheckSlot({ active }: { active: boolean }) {
  *   (В ожидании / В работе / На паузе / На утверждении / Завершены) без DnD;
  * - конкретный тип: реальные статусы маршрута + полноценный DnD + быстрое `+`;
  * - справа в каждой строке поповера — выровненный по вертикали счётчик задач
- *   данного типа в текущем охвате («Все мои» / выбранная роль / «Все доступные»).
+ *   данного типа в текущем охвате («Все мои» / выбранная роль / «Все доступные»);
+ * - при загруженных счётчиках типы с нулём задач скрываются (кроме текущего
+ *   выбранного, чтобы список не дёргался при закрытии последней задачи, #1689).
  */
 export function TaskTypePicker({
   value,
@@ -47,6 +49,10 @@ export function TaskTypePicker({
   const [open, setOpen] = useState(false);
   const { data: types } = useAliveProcessTypes();
   const list = types ?? [];
+  /** При известных счётчиках скрываем пустые типы, сохраняя текущий выбранный (#1689). */
+  const visibleList = countsByType
+    ? list.filter((t) => (countsByType[t.id] ?? 0) > 0 || t.id === value)
+    : list;
   const selected = value ? list.find((t) => t.id === value) : undefined;
   const triggerLabel = selected ? selected.name : ui.tasks.allTypes;
 
@@ -135,9 +141,9 @@ export function TaskTypePicker({
         ) : null}
       </button>
 
-      {list.length > 0 ? <div className="my-1 h-px bg-border/60" /> : null}
+      {visibleList.length > 0 ? <div className="my-1 h-px bg-border/60" /> : null}
 
-      {list.map((type) => {
+      {visibleList.map((type) => {
         const active = value === type.id;
         const count = countsByType ? (countsByType[type.id] ?? 0) : undefined;
         return (

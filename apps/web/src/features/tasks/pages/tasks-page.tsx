@@ -42,6 +42,7 @@ import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
+import { stripSimpleTypeEqRule } from '../lib/task-type-filter.js';
 import { TaskKanban } from '../components/task-kanban.js';
 import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
@@ -163,7 +164,7 @@ function TasksSection({
         filterRole === 'observer'
       ? filterRole
       : undefined;
-  // Серверный охват «Все доступные» (#438), «Требует внимания» (#1416) и «Просрочено» 1:1 со счётчиком (#1511).
+  // Серверный охват «Все доступные» (#438), «Требует действия» (#1416) и «Просрочено» 1:1 со счётчиком (#1511).
   const allAvailableActive = toolbar.filters.scope === 'all';
   const attentionActive = toolbar.filters.scope === 'my_actions';
   const overdueActive = toolbar.filters.scope === 'my_overdue';
@@ -186,12 +187,20 @@ function TasksSection({
     typeId: filterTypeId,
   });
   // Каталог всех стадий по всем типам текущего режима: даёт счётчики
-  // в «Все типы ▾» (не пропадают при выборе одного типа);
+  // в «Все типы ▾» (не пропадают при выборе одного типа — простое правило
+  // `type eq <filterTypeId>` снимается, #1689);
   // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
+  const stagesFilterTree = useMemo(
+    () =>
+      !toolbar.hasComplexTree
+        ? stripSimpleTypeEqRule(toolbar.serverFilter.filterTree, filterTypeId)
+        : toolbar.serverFilter.filterTree,
+    [filterTypeId, toolbar.hasComplexTree, toolbar.serverFilter.filterTree],
+  );
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
     role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
-    filterTree: toolbar.serverFilter.filterTree,
+    filterTree: stagesFilterTree,
     viewId: toolbar.serverFilter.viewId,
     recentClosedDays: toolbar.serverFilter.closedSliceDays ?? undefined,
   });
@@ -208,7 +217,7 @@ function TasksSection({
     };
   }, [allTypeStages]);
 
-  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует внимания» / «Просрочено». */
+  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует действия» / «Просрочено». */
   const handleChangeMode = (next: TaskListMode) => {
     if (allAvailableActive || attentionActive || overdueActive) {
       toolbar.setFilter('scope', undefined);
@@ -262,13 +271,15 @@ function TasksSection({
       : null;
 
   // Взаимоисключающие быстрые переключатели в шапке (#1416, #1511, модель Битрикс24):
-  // «Требует внимания» (`my_actions`) и «Просрочено» (`my_overdue`, строго 1:1 со счётчиком).
+  // «Требует действия» (`my_actions`) и «Просрочено» (`my_overdue`, строго 1:1 со счётчиком).
+  // При включении сбрасываем фильтр типа, чтобы цифра на кнопке всегда совпадала с доской (#1689).
   const toggleAttention = () => {
     if (attentionActive) {
       toolbar.setFilter('scope', undefined);
     } else {
       const next: FilterState = { ...toolbar.filters, scope: 'my_actions' };
       delete next.overdue;
+      delete next.type;
       toolbar.setFilters(next);
     }
   };
@@ -279,6 +290,7 @@ function TasksSection({
       const next: FilterState = { ...toolbar.filters, scope: 'my_overdue' };
       delete next.overdue;
       delete next.role;
+      delete next.type;
       onChangeRole(undefined);
       toolbar.setFilters(next);
     }
@@ -289,13 +301,13 @@ function TasksSection({
         count: taskCounters?.actionRequired ?? 0,
         active: attentionActive,
         label: ui.tasks.summaryAttention,
-        // «Требует внимания» — рабочая очередь (спокойный серый), красной горит только «Просрочено».
+        // «Требует действия» — рабочая очередь (спокойный серый), красной горит только «Просрочено».
         tone: 'muted',
         onToggle: toggleAttention,
       }}
       overdue={{
         // Глобальный счётчик из `GET /tasks/counters`: не обнуляется при включении
-        // «Требует внимания», поэтому кнопка «Просрочено» не исчезает и не прыгает (#1416).
+        // «Требует действия», поэтому кнопка «Просрочено» не исчезает и не прыгает (#1416).
         count: taskCounters?.overdue ?? 0,
         active: overdueActive,
         label: ui.tasks.summaryOverdue,
@@ -330,8 +342,9 @@ function TasksSection({
             workspace={toolbar}
             defs={defs}
             builtinPresets={presets}
-            // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
-            hiddenChips={['type']}
+            // Выбранный одной строкой тип показывает кнопка «Все типы ▾» — чип не дублируем;
+            // для сложных условий фильтра (`≠`, `один из`) чип остаётся видимым (#1689).
+            hiddenChips={typeof toolbar.filters.type === 'string' ? ['type'] : []}
             hasActiveExt={
               !isMobile && effectiveView === 'list' && (Boolean(ext.group) || ext.totals.length > 0)
             }
@@ -384,7 +397,7 @@ function TasksSection({
             }
             right={
               <>
-                {/* Быстрые переключатели «Требует внимания» / «Просрочено» слева от ролей (#1416). */}
+                {/* Быстрые переключатели «Требует действия» / «Просрочено» слева от ролей (#1416). */}
                 {counterToggles}
                 {!deciderActive ? (
                   <TaskModeSwitch

@@ -11,7 +11,7 @@ describe('JournalCounterToggles (#1416)', () => {
         attention={{
           count: 0,
           active: false,
-          label: 'Требует внимания',
+          label: 'Требует действия',
           tone: 'muted',
           onToggle: vi.fn(),
         }}
@@ -35,7 +35,7 @@ describe('JournalCounterToggles (#1416)', () => {
         attention={{
           count: 4,
           active: false,
-          label: 'Требует внимания',
+          label: 'Требует действия',
           tone: 'muted',
           onToggle: onAttention,
         }}
@@ -48,7 +48,7 @@ describe('JournalCounterToggles (#1416)', () => {
         }}
       />,
     );
-    const attentionBtn = screen.getByRole('button', { name: /Требует внимания/ });
+    const attentionBtn = screen.getByRole('button', { name: /Требует действия/ });
     const overdueBtn = screen.getByRole('button', { name: /Просрочено/ });
     expect(attentionBtn.getAttribute('aria-pressed')).toBe('false');
     expect(overdueBtn.getAttribute('aria-pressed')).toBe('true');

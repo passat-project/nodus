@@ -9,7 +9,7 @@ import { TaskKanbanCard } from './task-kanban-card.js';
 
 /**
  * Колонка канбана раздела «Задачи» (#438): шапка со счётчиком,
- * быстрое создание `+` (в режиме конкретного типа) и сортируемые карточки.
+ * быстрое создание `+` (только для создаваемых вручную типов, #1689) и сортируемые карточки.
  */
 export function TaskKanbanColumn({
   stage,
@@ -22,6 +22,7 @@ export function TaskKanbanColumn({
   dropDisabled,
   dndDisabled,
   isAllTypes,
+  canQuickCreate = true,
   numberById,
   isVisible,
   fields,
@@ -40,6 +41,8 @@ export function TaskKanbanColumn({
   dropDisabled: boolean;
   dndDisabled: boolean;
   isAllTypes: boolean;
+  /** Можно ли создавать задачи выбранного типа вручную (скрывает `+` для служебных типов, #1689). */
+  canQuickCreate?: boolean;
   numberById: Map<string, number>;
   isVisible: (id: string) => boolean;
   fields: ViewField<FieldDef>[];
@@ -62,7 +65,11 @@ export function TaskKanbanColumn({
       dropLabel={ui.tasks.dropHere}
       dropDisabled={dropDisabled}
       quickAdd={
-        !isAllTypes && singleStageId && stage.systemState !== 'closed' && onQuickCreate
+        !isAllTypes &&
+        canQuickCreate &&
+        singleStageId &&
+        stage.systemState !== 'closed' &&
+        onQuickCreate
           ? {
               placeholder: ui.tasks.quickTaskPlaceholder,
               addButtonLabel: ui.tasks.create,
