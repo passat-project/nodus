@@ -246,8 +246,11 @@ export type ConversationPermissions = z.infer<typeof conversationPermissionsSche
  *  и visibilitychange:hidden; сервер ГАСИТ черновик в транзакции отправки
  *  сообщения (урок tdesktop#26236 «воскресающих» черновиков); revision —
  *  last-write-wins между устройствами владельца. */
+/** Максимальная длина текста сообщения и черновика чата (уровень Mattermost: вмещает таблицы на 30–50 строк). */
+export const MESSAGE_TEXT_MAX_LENGTH = 16000;
+
 export const conversationDraftSchema = z.object({
-  text: z.string().max(4000),
+  text: z.string().max(MESSAGE_TEXT_MAX_LENGTH),
   revision: z.number().int().min(0),
   updatedAt: z.iso.datetime(),
 });
@@ -256,7 +259,7 @@ export type ConversationDraft = z.infer<typeof conversationDraftSchema>;
 /** Тело сохранения черновика (PUT /chat/conversations/:id/draft, #91):
  *  пустой текст = очистка; revision опционален (сервер монотонно растит). */
 export const saveConversationDraftBodySchema = z.object({
-  text: z.string().max(4000),
+  text: z.string().max(MESSAGE_TEXT_MAX_LENGTH),
   revision: z.number().int().min(0).optional(),
 });
 export type SaveConversationDraftBody = z.infer<typeof saveConversationDraftBodySchema>;
@@ -477,7 +480,7 @@ export const sendMessageBodySchema = z
     /** Текст необязателен на входе (сообщение только с файлом/стикером —
      *  валидно, канон Telegram): отсутствие нормализуется в пустую строку,
      *  иначе refine ниже недостижим для этого сценария. */
-    text: z.string().trim().max(4000).default(''),
+    text: z.string().trim().max(MESSAGE_TEXT_MAX_LENGTH).default(''),
     /** Формат текста (#720, ADR-0063): дефолт на сервере `plain` для обратной
      *  совместимости; визуальный композер и ИИ-ассистент передают `markdown`. */
     textFormat: messageTextFormatSchema.optional(),
@@ -533,7 +536,7 @@ export type SendMessageBody = z.infer<typeof sendMessageBodySchema>;
  *  с файлами — валидно, канон отправки). */
 export const editMessageBodySchema = z
   .object({
-    text: z.string().trim().max(4000),
+    text: z.string().trim().max(MESSAGE_TEXT_MAX_LENGTH),
     /** Формат текста после правки (#720, ADR-0063): необязателен (если не
      *  передан — сохраняется прежний формат строки). */
     textFormat: messageTextFormatSchema.optional(),
@@ -569,7 +572,7 @@ export type BatchDeleteMessagesResult = z.infer<typeof batchDeleteMessagesResult
 export const forwardMessagesBodySchema = z.object({
   sourceConversationId: z.uuid(),
   messageIds: z.array(z.uuid()).min(1).max(100),
-  comment: z.string().trim().max(4000).optional(),
+  comment: z.string().trim().max(MESSAGE_TEXT_MAX_LENGTH).optional(),
   commentFormat: messageTextFormatSchema.optional(),
   threadRootId: z.uuid().nullable().optional(),
 });

@@ -13,6 +13,7 @@ import {
 } from './composer-mention-autocomplete.js';
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
+import { hasTableNode, resolveTablePasteMarkdown } from './rich-chat-table-paste.js';
 import {
   EMPTY_RICH_CHAT_MENTION_STATE,
   useRichChatEffects,
@@ -120,12 +121,25 @@ export function RichChatField({
           callbacksRef.current.onPasteFiles?.(files);
           return true;
         }
-        // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
         const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const html = event.clipboardData?.getData('text/html') ?? '';
+        // Умная вставка таблиц из Markdown-текста (например, ответ ИИ-агента) и TSV.
+        // HTML-таблицы (`<table>`) разбирает штатный Tiptap (`Table` extension).
+        const tableMarkdown = resolveTablePasteMarkdown(plain, html);
+        const currentEditor = editorRef.current;
+        if (tableMarkdown && currentEditor?.markdown) {
+          const parsed = currentEditor.markdown.parse(tableMarkdown);
+          if (hasTableNode(parsed) && Array.isArray(parsed.content) && parsed.content.length > 0) {
+            event.preventDefault();
+            currentEditor.chain().focus().insertContent(parsed.content).run();
+            return true;
+          }
+        }
+        // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
         const pasteNodes = buildEntityLinkPasteContent(plain);
-        if (!pasteNodes || !editorRef.current) return false;
+        if (!pasteNodes || !currentEditor) return false;
         event.preventDefault();
-        editorRef.current.chain().focus().insertContent(pasteNodes).run();
+        currentEditor.chain().focus().insertContent(pasteNodes).run();
         return true;
       },
       handleClick: (view, pos, event) => {

@@ -108,6 +108,32 @@ describe('handleRichChatKeyDown — клавиатура визуального 
     }
   });
 
+  it('не отправляет по Enter внутри ячейки таблицы и сохраняет GFM-таблицу при round-trip', () => {
+    const md = '| ФИО | Отдел |\n| --- | --- |\n| Иванов | ОКР |';
+    const { editor, destroy } = makeChatEditor(md);
+    try {
+      let cellPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (cellPos === -1 && node.type.name === 'tableCell') {
+          cellPos = pos + 2;
+        }
+      });
+      expect(cellPos).toBeGreaterThan(0);
+      editor.commands.setTextSelection(cellPos);
+
+      const ctx = makeCtx();
+      expect(handleRichChatKeyDown(editor.view, keyEvt('Enter'), ctx)).toBe(false);
+      expect(ctx.onSubmit).not.toHaveBeenCalled();
+
+      const serialized = editor.getMarkdown();
+      expect(serialized).toContain('ФИО');
+      expect(serialized).toContain('Иванов');
+      expect(serialized).toContain('|');
+    } finally {
+      destroy();
+    }
+  });
+
   it('управляет автокомплитом @упоминаний и плашкой стикеров', () => {
     const { editor, destroy } = makeChatEditor('@ив');
     try {

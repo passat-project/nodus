@@ -1,0 +1,118 @@
+/**
+ * Умная вставка таблиц (`Ctrl+V`) в композер чата:
+ * - GFM Markdown-таблицы (включая смешанный ответ ИИ-агента «текст → таблица → текст»);
+ * - TSV-таблицы (данные с разделителем `\t`, если нет `text/html` с `<table>`).
+ * HTML-таблицы из браузера/Excel/Google Таблиц разбирает сам Tiptap (`@tiptap/extension-table`).
+ */
+
+/** Строка-разделитель GFM-таблицы (`| --- | :---: |` или `--- | ---`). */
+const GFM_SEP_PIPED_RE = /^\|(?:\s*:?-{1,}:?\s*\|)+\s*$/u;
+const GFM_SEP_UNPIPED_RE = /^\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\s*$/u;
+
+/** Открывающий/закрывающий забор блока кода (```` ``` ```` или `~~~`). */
+const CODE_FENCE_RE = /^\s*(?:`{3,}|~{3,})/u;
+
+/** Признак HTML-таблицы в буфере обмена. */
+const HTML_TABLE_RE = /<table[\s>]/iu;
+
+/** Максимальное число колонок при преобразовании TSV, чтобы не зависнуть на мусорном вводе. */
+const MAX_TSV_COLUMNS = 40;
+
+/** Проверяет, является ли строка корректным разделителем заголовка GFM-таблицы. */
+function isGfmSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  return GFM_SEP_PIPED_RE.test(trimmed) || GFM_SEP_UNPIPED_RE.test(trimmed);
+}
+
+/** Проверяет, может ли строка быть заголовком GFM-таблицы (содержит `|`, не разделитель). */
+function isPotentialHeaderLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.includes('|') && !isGfmSeparatorLine(trimmed);
+}
+
+/**
+ * Определяет, содержит ли текст хотя бы одну GFM Markdown-таблицу вне блоков кода.
+ * Линейный проход O(N), без откатов регулярных выражений.
+ */
+export function containsMarkdownTable(text: string): boolean {
+  if (!text || !text.includes('|') || !text.includes('-')) return false;
+  const lines = text.replace(/\r\n?/gu, '\n').split('\n');
+  let inCodeFence = false;
+
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const line = lines[i]!;
+    if (CODE_FENCE_RE.test(line)) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence) continue;
+    const next = lines[i + 1]!;
+    if (isPotentialHeaderLine(line) && isGfmSeparatorLine(next)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Экранирует вертикальную черту внутри ячейки GFM-таблицы. */
+function escapeTableCell(cell: string): string {
+  return cell.trim().replaceAll('\\', '\\\\').replaceAll('|', '\\|');
+}
+
+/**
+ * Преобразует TSV-фрагмент (строки, разделённые табуляцией) в GFM Markdown-таблицу.
+ * Возвращает `null`, если текст не похож на табличные данные (меньше 2 строк или колонок).
+ */
+export function convertTsvToMarkdownTable(text: string): string | null {
+  if (!text || !text.includes('\t')) return null;
+  const rawLines = text.replace(/\r\n?/gu, '\n').split('\n');
+  // Снимаем хвостовые пустые строки (Excel/терминалы часто добавляют `\n` в конце).
+  while (rawLines.length > 0 && rawLines[rawLines.length - 1]!.trim() === '') {
+    rawLines.pop();
+  }
+  const nonEmpty = rawLines.filter((line) => line.trim() !== '');
+  if (nonEmpty.length < 2) return null;
+
+  const tabbedCount = nonEmpty.filter((line) => line.includes('\t')).length;
+  if (tabbedCount < 2 || tabbedCount / nonEmpty.length < 0.8) return null;
+
+  const rows = nonEmpty.map((line) => line.split('\t').slice(0, MAX_TSV_COLUMNS));
+  const headerCols = rows[0]!.length;
+  if (headerCols < 2) return null;
+
+  const colCount = Math.min(MAX_TSV_COLUMNS, Math.max(...rows.map((row) => row.length)));
+  const formatRow = (row: string[]): string => {
+    const padded: string[] = [];
+    for (let c = 0; c < colCount; c += 1) {
+      padded.push(escapeTableCell(row[c] ?? ''));
+    }
+    return `| ${padded.join(' | ')} |`;
+  };
+
+  const separator = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
+  return [formatRow(rows[0]!), separator, ...rows.slice(1).map(formatRow)].join('\n');
+}
+
+/**
+ * Решает, нужно ли перехватить вставку для распознавания таблицы из `text/plain`.
+ * - Если в `text/html` уже есть `<table>`, возвращает `null` (его разберёт сам Tiptap).
+ * - Если `text/plain` содержит Markdown-таблицу — возвращает исходный Markdown (сохраняет окружающий текст).
+ * - Если `text/plain` похож на TSV — возвращает сконвертированную Markdown-таблицу.
+ */
+export function resolveTablePasteMarkdown(plain: string, html: string): string | null {
+  if (html && HTML_TABLE_RE.test(html)) return null;
+  if (!plain) return null;
+  if (containsMarkdownTable(plain)) return plain;
+  return convertTsvToMarkdownTable(plain);
+}
+
+/** Проверяет, содержит ли дерево JSONContent (результат `editor.markdown.parse`) хотя бы один узел `table`. */
+export function hasTableNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const candidate = node as { type?: unknown; content?: unknown };
+  if (candidate.type === 'table') return true;
+  if (Array.isArray(candidate.content)) {
+    return candidate.content.some((child) => hasTableNode(child));
+  }
+  return false;
+}

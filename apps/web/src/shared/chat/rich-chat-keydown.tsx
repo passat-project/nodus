@@ -208,13 +208,14 @@ export function handleRichChatKeyDown(
     const { $from } = view.state.selection;
     const inCode = $from.parent.type.name === 'codeBlock';
     let inList = false;
+    let inTable = false;
     for (let d = $from.depth; d > 0; d -= 1) {
-      if ($from.node(d).type.name === 'listItem') {
-        inList = true;
-        break;
-      }
+      const nodeName = $from.node(d).type.name;
+      if (nodeName === 'listItem') inList = true;
+      if (nodeName === 'tableCell' || nodeName === 'tableHeader') inTable = true;
+      if (inList && inTable) break;
     }
-    if (!inCode && !inList) {
+    if (!inCode && !inList && !inTable) {
       event.preventDefault();
       ctx.onSubmit();
       return true;

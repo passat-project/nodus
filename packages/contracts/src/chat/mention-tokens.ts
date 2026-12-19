@@ -59,7 +59,7 @@ export function extractMentionIds(text: string): string[] {
     seen.add(id);
     all.push(id);
   }
-  // Сентинел первым, индивидуальные — капом; вход ограничен (текст ≤4000),
+  // Сентинел первым, индивидуальные — капом; вход ограничен (текст ≤16000),
   // полный скан дешевле ветвления: сентинел в конце не вытесняется лимитом.
   const sentinel = all.filter((id) => id === MENTION_ALL_ID);
   const individual = all.filter((id) => id !== MENTION_ALL_ID).slice(0, MENTION_TOKENS_MAX);

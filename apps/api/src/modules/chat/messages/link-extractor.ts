@@ -6,7 +6,7 @@ import { DEFAULT_MAX_MESSAGE_URLS, extractHttpUrlsFromText } from '@nodus/contra
  * единый Markdown-осведомлённый парсер из `@nodus/contracts`, чтобы сервер
  * и клиент всегда извлекали идентичный чистый URL без склейки `[url](url)`.
  *
- * Потолочная защита: не более 50 ссылок (текст ≤ 4000 символов, кап страхует
+ * Потолочная защита: не более 50 ссылок (текст ≤ 16 000 символов, кап страхует
  * проекцию от мусорных строк).
  */
 export function extractMessageUrls(text: string): string[] {

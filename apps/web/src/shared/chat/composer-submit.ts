@@ -1,4 +1,4 @@
-import type { MessageTextFormat } from '@nodus/contracts';
+import { MESSAGE_TEXT_MAX_LENGTH, type MessageTextFormat } from '@nodus/contracts';
 import type { SendChatVars } from './send-message.js';
 import type { EditDraft, PendingAttachment, ReplyDraft } from './chat-drafts.js';
 import type { StickerSubmitPayload } from './sticker-api.js';
@@ -29,11 +29,11 @@ export interface ComposerSubmit {
   requireAck?: boolean;
 }
 
-/** Лимит текста сообщения (контракт text.max(4000), спека): превалидация в
- *  композере (раунд 3) — серверный 422 не должен съедать текст. */
-export const MESSAGE_TEXT_LIMIT = 4000;
+/** Лимит текста сообщения (контракт MESSAGE_TEXT_MAX_LENGTH = 16000): превалидация
+ *  в композере — серверный 422 не должен съедать текст. */
+export const MESSAGE_TEXT_LIMIT = MESSAGE_TEXT_MAX_LENGTH;
 /** Счётчик виден, когда до лимита ближе этого порога. */
-export const MESSAGE_TEXT_COUNTER_FROM = 3500;
+export const MESSAGE_TEXT_COUNTER_FROM = MESSAGE_TEXT_LIMIT - 500;
 
 /** Состояние превалидации длины (чистая функция — unit-тесты на границе). */
 export function messageLimitState(length: number): { over: boolean; counter: string | null } {

@@ -244,6 +244,59 @@
   text-underline-offset: 2px;
 }
 
+/* Вставленные таблицы в композере чата: локальный скролл без распирания поля ввода. */
+.rt-prosemirror-chat .tableWrapper {
+  margin: 0.35rem 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.rt-prosemirror-chat table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.rt-prosemirror-chat th,
+.rt-prosemirror-chat td {
+  position: relative;
+  min-width: 4.5rem;
+  max-width: 18rem;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 0.3rem 0.5rem;
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+
+.rt-prosemirror-chat tr > th:last-child,
+.rt-prosemirror-chat tr > td:last-child {
+  border-right: 0;
+}
+
+.rt-prosemirror-chat tbody tr:last-child > td,
+.rt-prosemirror-chat tbody tr:last-child > th {
+  border-bottom: 0;
+}
+
+.rt-prosemirror-chat th {
+  background: var(--muted);
+  font-weight: 600;
+}
+
+.rt-prosemirror-chat .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
 /* Инлайн-чип @упоминания внутри Tiptap-композера чата. */
 .rt-mention-chip {
   display: inline;
@@ -404,4 +457,165 @@
 .rt-prosemirror-doc th {
   background: var(--muted);
   font-weight: 600;
+}
+
+/*
+ * Просмотр Markdown-таблиц в сообщениях, карточках и полноэкранном окне.
+ * Для липкой шапки и первой колонки заданы непрозрачные фоны, чтобы при
+ * прокрутке сквозь ячейки не просвечивали соседние строки/столбцы.
+ */
+.rt-table-frame {
+  --rt-table-border: var(--border);
+  --rt-table-bg: var(--card);
+  --rt-table-bar-bg: color-mix(in oklch, var(--muted) 75%, var(--card));
+  --rt-table-head-bg: var(--muted);
+  --rt-table-meta: var(--muted-foreground);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rt-table-border);
+  background: var(--rt-table-bg);
+}
+
+.rt-table-bar {
+  background: var(--rt-table-bar-bg);
+  border-bottom: 1px solid var(--rt-table-border);
+}
+
+.rt-table-meta {
+  color: var(--rt-table-meta);
+}
+
+.rt-table-action {
+  color: var(--rt-table-meta);
+}
+
+.rt-table-action:hover {
+  color: var(--foreground);
+}
+
+/* Пузырь/пост с таблицей шире стандартного текста (Вариант Б, #1693):
+ * больше колонок видно прямо в ленте без горизонтального скролла всей страницы. */
+[data-slot='bubble']:has([data-slot='rt-table']) {
+  max-width: min(92%, 56rem);
+}
+
+/* Когда в сообщении есть таблица, снимаем inline-block с обёртки текста,
+ * чтобы MetaGhost не добавлял пустую полосу шириной в время справа от таблицы. */
+[data-slot='message-text']:has([data-slot='rt-table']) {
+  display: block;
+  width: 100%;
+}
+
+.rt-post-row:has([data-slot='rt-table']),
+[data-slot='post-surface']:has([data-slot='rt-table']) {
+  max-width: min(100%, 56rem);
+}
+
+/* Адаптация таблицы на чужом пузыре/посте (`bubble-in`) и на своём залитом (`bubble-out`, обе темы). */
+:is([data-slot='bubble'], [data-slot='post-surface'])[data-variant='card'] .rt-table-frame {
+  --rt-table-bg: var(--bubble-in);
+  --rt-table-bar-bg: color-mix(in oklch, var(--bubble-in), var(--bubble-in-foreground) 6%);
+  --rt-table-head-bg: color-mix(in oklch, var(--bubble-in), var(--bubble-in-foreground) 10%);
+}
+
+:is([data-slot='bubble'], [data-slot='post-surface'])[data-variant='default'] .rt-table-frame {
+  --rt-table-border: color-mix(in oklch, var(--bubble-out-accent) 26%, transparent);
+  --rt-table-bg: var(--bubble-out);
+  --rt-table-bar-bg: color-mix(in oklch, var(--bubble-out), var(--bubble-out-accent) 10%);
+  --rt-table-head-bg: color-mix(in oklch, var(--bubble-out), var(--bubble-out-accent) 16%);
+  --rt-table-meta: var(--bubble-out-accent);
+}
+
+:is([data-slot='bubble'], [data-slot='post-surface'])[data-variant='default']
+  .rt-table-action:hover {
+  background: color-mix(in oklch, var(--bubble-out-accent) 16%, transparent);
+  color: var(--bubble-out-foreground);
+}
+
+.rt-table-th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  min-width: 5.5rem;
+  max-width: 20rem;
+  border-bottom: 1px solid var(--rt-table-border, var(--border));
+  border-right: 1px solid
+    color-mix(in oklch, var(--rt-table-border, var(--border)) 65%, transparent);
+  background: var(--rt-table-head-bg, var(--muted));
+  padding: 0.35rem 0.55rem;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.rt-table-td {
+  min-width: 5.5rem;
+  max-width: 20rem;
+  border-top: 1px solid color-mix(in oklch, var(--rt-table-border, var(--border)) 75%, transparent);
+  border-right: 1px solid
+    color-mix(in oklch, var(--rt-table-border, var(--border)) 65%, transparent);
+  background: var(--rt-table-bg, var(--card));
+  padding: 0.35rem 0.55rem;
+  vertical-align: top;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rt-table tr > .rt-table-th:last-child,
+.rt-table tr > .rt-table-td:last-child {
+  border-right: 0;
+}
+
+.rt-table tbody tr:first-child > .rt-table-td {
+  border-top: 0;
+}
+
+/* Мягкие индикаторы скрытых колонок/строк внутри обёртки таблицы. */
+.rt-table-fade-left {
+  background: linear-gradient(to right, var(--rt-table-bg), transparent);
+}
+
+.rt-table-fade-right {
+  background: linear-gradient(to left, var(--rt-table-bg), transparent);
+}
+
+.rt-table-fade-bottom {
+  background: linear-gradient(to top, var(--rt-table-bg), transparent);
+}
+
+/* Полноэкранное окно просмотра таблицы. */
+.rt-table-expanded {
+  --rt-table-border: var(--border);
+  --rt-table-bg: var(--card);
+  --rt-table-head-bg: var(--muted);
+}
+
+.rt-table-expanded .rt-table-th,
+.rt-table-expanded .rt-table-td {
+  max-width: 24rem;
+  padding: 0.45rem 0.7rem;
+}
+
+.rt-table-nowrap .rt-table-th,
+.rt-table-nowrap .rt-table-td {
+  max-width: none;
+  white-space: nowrap;
+}
+
+/* Закреплённая первая колонка для таблиц с ≥ 3 колонками в окне просмотра. */
+.rt-table-sticky-first thead .rt-table-th:first-child {
+  left: 0;
+  z-index: 20;
+  box-shadow: 1px 0 0 var(--border);
+}
+
+.rt-table-sticky-first tbody .rt-table-td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  box-shadow: 1px 0 0 var(--border);
 }
