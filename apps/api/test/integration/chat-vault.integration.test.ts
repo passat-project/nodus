@@ -270,14 +270,27 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       const sources = favoriteSourcesSchema.parse(await res.json()) as FavoriteSources;
       const fromConv = sources.sources.find((s) => s.conversationId === conv);
       expect(fromConv).toMatchObject({ count: 2, conversationType: 'group' });
-      // Категории считают ЗВЁЗДЫ (карточки), не беседу «Избранное».
-      expect(sources.counts).toEqual({
-        image: 0,
-        video: 0,
-        audio: 0,
-        document: 0,
-        link: 1,
+
+      // Direct-чат (#1678): title в источниках — имя собеседника, а не null/UUID.
+      const dmId = (
+        (await (await fx.api(alice, 'POST', `/chat/conversations/direct/${bob.id}`)).json()) as {
+          id: string;
+        }
+      ).id;
+      const dmMsg = await send(bob, dmId, { text: 'Личное в избранное' });
+      expect(
+        (await fx.api(alice, 'POST', '/chat/favorites', { body: { messageIds: [dmMsg] } })).status,
+      ).toBe(200);
+      const withDm = favoriteSourcesSchema.parse(
+        await (await fx.api(alice, 'GET', '/chat/favorites/sources')).json(),
+      ) as FavoriteSources;
+      expect(withDm.sources.find((s) => s.conversationId === dmId)).toMatchObject({
+        count: 1,
+        conversationType: 'direct',
+        title: bob.displayName,
       });
+      // Категории считают ЗВЁЗДЫ (карточки), не беседу «Избранное».
+      expect(sources.counts).toEqual({ image: 0, video: 0, audio: 0, document: 0, link: 1 });
       expect(sources.notes.count).toBe(1);
     });
 

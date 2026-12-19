@@ -10,7 +10,7 @@ import { getDesktopBridge } from './desktop-bridge-global.js';
 
 /** Команды безрамочного окна (ADR-0055): опциональные методы моста. */
 type WindowCommand =
-  'windowMinimize' | 'windowToggleMaximize' | 'windowClose' | 'windowStartDragging';
+  'windowMinimize' | 'windowToggleMaximize' | 'windowClose' | 'windowStartDragging' | 'windowFocus';
 
 /**
  * Кнопки окна безрамочной оболочки: огонь-и-забыть — UI-отклика нет, окно
@@ -47,6 +47,11 @@ export function desktopWindowClose(): void {
 /** Перетащить окно за пустое место панели (pointerdown кнопкой 0). */
 export function desktopWindowStartDragging(): void {
   invokeWindowCommand('windowStartDragging');
+}
+
+/** Вернуть системный фокус главному окну после внешнего жеста (напр. дроп файла, #1681). */
+export function desktopWindowFocus(): void {
+  invokeWindowCommand('windowFocus');
 }
 
 /**

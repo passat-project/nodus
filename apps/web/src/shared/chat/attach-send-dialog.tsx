@@ -1,5 +1,5 @@
 import { Paperclip } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -25,6 +25,7 @@ import { ComposerBanner } from './composer-banner.js';
 import { FileDropOverlay, useFileDrop } from './feed-dropzone.js';
 import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
 import { scopeConversationOf, scopeEditNotifyAllowed } from './scope-conversations.js';
+import { useAttachCaptionFocus } from './use-attach-caption-focus.js';
 import { useAttachSend } from './use-attach-send.js';
 
 /**
@@ -82,14 +83,7 @@ export function AttachSendDialogHost() {
   const mentionOpenRef = useRef(false);
   const [captionEditor, setCaptionEditor] = useState<Editor | null>(null);
   const [toolbarOpen, setToolbarOpen] = useState(false);
-  // Супер-курсор окна (#241): как только Tiptap-редактор подписи готов,
-  // ставим DOM-фокус и каретку в конец уже переехавшего текста синхронно.
-  useEffect(() => {
-    if (captionEditor && !captionEditor.isDestroyed && !renameActiveRef.current) {
-      captionEditor.view.dom.focus({ preventScroll: true });
-      captionEditor.commands.setTextSelection(captionEditor.state.doc.content.size);
-    }
-  }, [captionEditor]);
+  useAttachCaptionFocus(captionEditor, renameActiveRef);
   const fileRef = useRef<HTMLInputElement>(null);
   const { items, shownReply, editMode, sending, sendHint, limit, canSend, cancelAll, send } =
     useAttachSend({

@@ -167,9 +167,12 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
 двойной клик → развернуть/восстановить.
 
 - Кнопки окна — команды моста (`window_minimize`, `window_toggle_maximize`,
-  `window_close`, `window_start_dragging`, `window_is_maximized`): закрытие
-  идёт штатным CloseRequested → скрытие в трей. Права `allow-window-controls`
-  выданы и локальному shell-ui, и runtime-capability портала.
+  `window_close`, `window_start_dragging`, `window_is_maximized`,
+  `window_focus`): закрытие идёт штатным CloseRequested → скрытие в трей,
+  `window_focus` (`window.nodusDesktop.windowFocus()`, #1681) явно активирует
+  видимое главное окно по пользовательскому жесту (например, внешний дроп
+  файла с другого монитора). Права `allow-window-controls` выданы и
+  локальному shell-ui, и runtime-capability портала.
 - Win11 Snap Layouts — `tauri-plugin-snap-layout` (Hyph-M): невидимый
   Win32-оверлей HTMAXBUTTON над кнопкой максимизации, клик обрабатывает
   нативно (наш onClick — путь Win10, где плагин no-op; двойной путь
@@ -317,13 +320,14 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
   портала ссылка ждёт `shellReady`, как `nodus://chat`. След в журнале
   оболочки: «nodus://open: порталу передан маршрут <путь>» либо «nodus://open
   ведёт вне портала — проигнорирован».
-- Правый клик в оболочке (#1081, #1131): фильтр `context_menu.rs` выкидывает
+- Правый клик в оболочке (#1081, #1131, #1679): фильтр `context_menu.rs` выкидывает
   из штатного меню WebView2 пункты движка — «Направление письма», «Эмодзи»,
-  «Другие инструменты», «Проверить» и осиротевшие разделители после них;
-  подсказки орфографии, правка текста и буфер остаются. Официальный сценарий
-  `ContextMenuRequested` (правка `MenuItems` без `Handled`, ICoreWebView2_11);
-  опознание — по внутренним именам Runtime, а безымянное подменю направления —
-  по commandId Chromium `IDC_WRITING_DIRECTION_MENU 57328`. Tauri 2 своей
+  «Другие инструменты», «Проверить», «Импорт паролей» и осиротевшие разделители
+  после них; подсказки орфографии, правка текста и буфер остаются. Официальный
+  сценарий `ContextMenuRequested` (правка `MenuItems` без `Handled`,
+  ICoreWebView2_11); опознание — по внутренним именам Runtime, а безымянных
+  пунктов — по commandId Chromium (`IDC_WRITING_DIRECTION_MENU = 57328`,
+  `IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PASSWORDS_IMPORT_PASSWORDS = 52999`). Tauri 2 своей
   настройки не даёт (wry #30). Веб
   (`apps/web/src/shared/desktop/shell-context-menu.ts`) глушит `contextmenu`
   целиком только на оболочках старше 1.0.26; в браузере штатное меню остаётся.

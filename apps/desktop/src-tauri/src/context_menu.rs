@@ -1,22 +1,22 @@
 //! Фильтр контекстного меню WebView2 (#1131).
 //!
 //! Из штатного меню правого клика удаляются пункты движка браузера —
-//! «Направление письма», «Эмодзи», «Другие инструменты» и «Проверить»
-//! (решение владельца, #1131) — подсказки орфографии (`spellcheck`,
-//! `spellcheck-…`), правка текста и буфер обмена остаются. Официальный сценарий «Removing menu
-//! items from a default context menu» (Microsoft Learn, Customize context
-//! menus in WebView2): правка коллекции `MenuItems` в `ContextMenuRequested`
-//! без `Handled` — WebView2 показывает дефолтное меню без удалённых пунктов.
+//! «Направление письма», «Эмодзи», «Другие инструменты», «Проверить» и
+//! «Импорт паролей» (решения владельца, #1131, #1679) — подсказки орфографии
+//! (`spellcheck`, `spellcheck-…`), правка текста и буфер обмена остаются.
+//! Официальный сценарий «Removing menu items from a default context menu»
+//! (Microsoft Learn, Customize context menus in WebView2): правка коллекции
+//! `MenuItems` в `ContextMenuRequested` без `Handled` — WebView2 показывает
+//! дефолтное меню без удалённых пунктов.
 //! Tauri 2 / wry своей настройки не дают (wry #30), поэтому нативный
 //! обработчик — по образцу download_progress.rs (#1069).
 //!
 //! Опознание пунктов — по стабильным внутренним именам (не локализованным
-//! подписям); у подменю «Направление письма» на текущем Runtime имени нет
-//! (WebView2 отдаёт безымянное «other» — WebView2Feedback #4002 советует
-//! опознавать такие по commandId), оно ловится по Chromium-команде
-//! `IDC_WRITING_DIRECTION_MENU 57328` из chrome/app/chrome_command_ids.h
-//! (дети — `IDC_WRITING_DIRECTION_DEFAULT/LTR/RTL` 57311/41122/41123; эти ID
-//! живут в RC-ресурсах Windows и не меняются).
+//! подписям); безымянные пункты (WebView2 отдаёт «other» — WebView2Feedback
+//! #4002 советует опознавать такие по commandId) ловятся по Chromium-командам
+//! из chrome/app/chrome_command_ids.h:
+//! - `IDC_WRITING_DIRECTION_MENU = 57328` (дети — 57311/41122/41123);
+//! - `IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PASSWORDS_IMPORT_PASSWORDS = 52999`.
 //!
 //! Фильтр ставится на главное вебвью (портал); мини-UI попапов — свои
 //! поверхности без полей ввода сообщений. Веб глушит меню целиком только на
@@ -34,14 +34,26 @@ use webview2_com::{
 use windows_core::{Interface, PWSTR};
 
 /// Внутренние имена убираемых пунктов (зарегистрированы у Runtime;
-/// `Label` локализован и ненадёжен). «Направление письма» на Runtime,
-/// где пункт зарегистрируют, тоже ловится именем.
-const REMOVED_ITEM_NAMES: &[&str] = &["writingDirection", "emoji", "moreTools", "inspectElement"];
+/// `Label` локализован и ненадёжен). Безымянные варианты тех же команд
+/// дополнительно ловятся по `REMOVED_COMMAND_IDS` ниже.
+const REMOVED_ITEM_NAMES: &[&str] = &[
+    "writingDirection",
+    "emoji",
+    "moreTools",
+    "inspectElement",
+    "importPasswords",
+];
 
-/// commandId Chromium `IDC_WRITING_DIRECTION_MENU` — подменю «Направление
-/// письма» на текущем Runtime (проба #1131: безымянное `other(kind=4,
-/// cid=57328)` между разделителем и `moreTools`).
-const WRITING_DIRECTION_COMMAND_ID: i32 = 57328;
+/// commandId Chromium из `chrome/app/chrome_command_ids.h` для пунктов,
+/// которые Runtime отдаёт безымянными (`other` / пустое имя):
+/// - `57328` — `IDC_WRITING_DIRECTION_MENU` (проба #1131);
+/// - `52999` — `IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PASSWORDS_IMPORT_PASSWORDS` (#1679).
+const REMOVED_COMMAND_IDS: &[i32] = &[57328, 52999];
+
+/// Определяет, нужно ли убрать пункт из стандартного меню WebView2.
+fn should_remove_item(name: &str, command_id: i32) -> bool {
+    REMOVED_ITEM_NAMES.contains(&name) || REMOVED_COMMAND_IDS.contains(&command_id)
+}
 
 /// Повесить фильтр на главное окно. Ошибка (нет окна, старый Runtime без
 /// `ICoreWebView2_11`) — лог без падения: меню остаётся полным, включая
@@ -104,11 +116,10 @@ fn remove_engine_items(args: &ICoreWebView2ContextMenuRequestedEventArgs) {
             continue;
         };
         let name = menu_item_name(&item);
-        if REMOVED_ITEM_NAMES.contains(&name.as_str())
-            || menu_item_command_id(&item) == WRITING_DIRECTION_COMMAND_ID
-        {
+        let command_id = menu_item_command_id(&item);
+        if should_remove_item(&name, command_id) {
             let _ = unsafe { items.RemoveValueAtIndex(index) };
-            log::debug!("context-menu: пункт удалён из меню (name={name})");
+            log::debug!("context-menu: пункт удалён из меню (name={name}, cid={command_id})");
         }
     }
     drop_orphan_separators(&items);
@@ -167,4 +178,31 @@ fn menu_item_name(item: &ICoreWebView2ContextMenuItem) -> String {
         return String::new();
     }
     CoTaskMemPWSTR::from(raw).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_remove_item;
+
+    #[test]
+    fn removes_engine_and_import_passwords_items_by_name_or_command_id() {
+        assert!(should_remove_item("writingDirection", 0));
+        assert!(should_remove_item("emoji", 0));
+        assert!(should_remove_item("moreTools", 0));
+        assert!(should_remove_item("inspectElement", 0));
+        assert!(should_remove_item("importPasswords", 0));
+        // Безымянные пункты с Runtime-именем "other" ловятся по Chromium commandId.
+        assert!(should_remove_item("other", 57328));
+        assert!(should_remove_item("other", 52999));
+        assert!(should_remove_item("", 52999));
+    }
+
+    #[test]
+    fn preserves_spellcheck_and_editing_items() {
+        assert!(!should_remove_item("spellcheck", 57329));
+        assert!(!should_remove_item("copy", 50101));
+        assert!(!should_remove_item("paste", 50102));
+        assert!(!should_remove_item("cut", 50100));
+        assert!(!should_remove_item("other", 12345));
+    }
 }

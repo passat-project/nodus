@@ -273,6 +273,7 @@ pub fn run() {
             bridge::window_close,
             bridge::window_start_dragging,
             bridge::window_is_maximized,
+            bridge::window_focus,
             bridge::copy_text,
             popups::popup_get_data,
             popups::popup_ready,

@@ -95,10 +95,11 @@ export function useProjectVault(projectId: string, type: VaultItemType, enabled 
 }
 
 /** Сводка источников «Избранного» текущего пользователя. */
-export function useFavoriteSources() {
+export function useFavoriteSources(enabled = true) {
   return useQuery({
     queryKey: favoriteSourcesKey,
     queryFn: () => api<FavoriteSources>('/chat/favorites/sources'),
+    enabled,
   });
 }
 

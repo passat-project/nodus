@@ -65,7 +65,14 @@ describe('FavoritesService (#171)', () => {
     list: ReturnType<typeof vi.fn>;
     distinctLabels: ReturnType<typeof vi.fn>;
   };
-  let cards: { toDtos: ReturnType<typeof vi.fn> };
+  let cards: {
+    toDtos: ReturnType<typeof vi.fn>;
+    resolveDirectNames: ReturnType<typeof vi.fn>;
+  };
+  let sourcesRepo: {
+    sourceRows: ReturnType<typeof vi.fn>;
+    sourcesSummary: ReturnType<typeof vi.fn>;
+  };
   let messages: {
     findByIds: ReturnType<typeof vi.fn>;
     touchLastMessageAt: ReturnType<typeof vi.fn>;
@@ -88,7 +95,18 @@ describe('FavoritesService (#171)', () => {
       list: vi.fn(),
       distinctLabels: vi.fn().mockResolvedValue([]),
     };
-    cards = { toDtos: vi.fn().mockResolvedValue([]) };
+    cards = {
+      toDtos: vi.fn().mockResolvedValue([]),
+      resolveDirectNames: vi.fn().mockResolvedValue(new Map<string, string>()),
+    };
+    sourcesRepo = {
+      sourceRows: vi.fn().mockResolvedValue([]),
+      sourcesSummary: vi.fn().mockResolvedValue({
+        notesCount: 0,
+        notesLast: null,
+        counts: { image: 0, video: 0, audio: 0, document: 0, link: 0 },
+      }),
+    };
     messages = { findByIds: vi.fn(), touchLastMessageAt: vi.fn().mockResolvedValue(undefined) };
     conversations = {
       findMembership: vi.fn(),
@@ -108,7 +126,7 @@ describe('FavoritesService (#171)', () => {
       conversations as never, // запись беседы (findOrCreateDirect)
       eventBus as never,
       txRunner as never,
-      {} as never, // источники (FavoriteSourcesRepository) — не в скоупе тестов
+      sourcesRepo as never, // источники (FavoriteSourcesRepository)
     );
   });
 
@@ -294,5 +312,24 @@ describe('FavoritesService (#171)', () => {
       { userId: ME, conversationId: CONV, messageId: 'm1' },
       expect.objectContaining({ actorId: ME }),
     );
+  });
+
+  it('sources (#1678): резолвит имя собеседника для direct-чата с title = null', async () => {
+    const last = new Date('2026-12-19T10:00:00.000Z');
+    sourcesRepo.sourceRows.mockResolvedValue([
+      { id: 'dm-1', type: 'direct', title: null, last, count: 2 },
+      { id: 'grp-1', type: 'group', title: 'Проектная группа', last, count: 1 },
+      { id: 'task-1', type: 'task', title: null, last, count: 3 },
+    ]);
+    cards.resolveDirectNames.mockResolvedValue(new Map([['dm-1', 'Иван Петров']]));
+
+    const result = await service.sources(ME);
+
+    expect(cards.resolveDirectNames).toHaveBeenCalledWith(['dm-1'], ME);
+    expect(result.sources.map((s) => ({ id: s.conversationId, title: s.title }))).toEqual([
+      { id: 'dm-1', title: 'Иван Петров' },
+      { id: 'grp-1', title: 'Проектная группа' },
+      { id: 'task-1', title: null },
+    ]);
   });
 });

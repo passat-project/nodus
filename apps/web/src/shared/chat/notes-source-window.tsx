@@ -16,9 +16,12 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useAuthStore } from '../auth-store.js';
 import { StaticMessagesGalleryProvider } from './chat-media-lightbox-host.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
+import { conversationTitle } from './conversations.js';
 import { DayChip } from './day-chip.js';
 import { toFavoriteMessage } from './favorite-message.js';
 import { useFavorites, useRemoveFavorite } from './favorites-api.js';
+import { useFavoriteSources } from './vault-api.js';
+import { withoutPatronymic } from '../lib/format.js';
 import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
 import { FavoriteRunMessage } from './notes-row.js';
 import { filterNotesFlowBySource, mergeNotesFlow, type NotesSourceId } from './notes-flow.js';
@@ -61,25 +64,39 @@ export function NotesSourceWindow({
   if (source !== null) openedRef.current = source;
   const ready = useFrameReady();
 
-  // Подпись окна-источника: «Записи» / название беседы из списка (task и
-  // letter — i18n-строки, как у карточек избранного).
+  // Подпись окна-источника: «Записи» / название беседы через единый
+  // `conversationTitle` (у direct берёт имя собеседника, #1678) / fallback на
+  // серверный `source.title` для бесед вне первой страницы списка.
+  const meId = useAuthStore((s) => s.user?.id ?? null);
   const listQuery = useConversations();
   const shown = openedRef.current;
+  // Запрос источников включаем только пока окно открыто на реальном чате
+  // (не на псевдоисточнике `'notes'` и не после закрытия ради анимации).
+  const sourcesQuery = useFavoriteSources(source !== null && source !== 'notes');
   const title = useMemo(() => {
     if (shown === null) return '';
     if (shown === 'notes') return ui.chat.notesFilterNotes;
     const c = listQuery.data?.items.find((item) => item.id === shown);
+    if (c) {
+      const resolved = conversationTitle(c, meId).trim();
+      if (resolved) return resolved;
+    }
+    const source = sourcesQuery.data?.sources.find((item) => item.conversationId === shown);
+    const fallbackServerTitle = source?.title
+      ? source.conversationType === 'direct'
+        ? withoutPatronymic(source.title)
+        : source.title
+      : null;
     return (
-      c?.title ??
-      (c?.type === 'task'
+      fallbackServerTitle ??
+      (c?.type === 'task' || source?.conversationType === 'task'
         ? ui.chat.taskChat
-        : c?.type === 'letter'
+        : c?.type === 'letter' || source?.conversationType === 'letter'
           ? ui.chat.letterChat
           : ui.chat.vaultSources)
     );
-  }, [shown, listQuery.data]);
+  }, [shown, listQuery.data, sourcesQuery.data, meId]);
 
-  const meId = useAuthStore((s) => s.user?.id ?? null);
   const messagesQuery = useConversationMessages(conversationId);
   const favoritesQuery = useFavorites();
   const optimisticLabels = useOptimisticFavoriteLabels((s) => s.labels);
