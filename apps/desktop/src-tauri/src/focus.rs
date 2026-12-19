@@ -48,7 +48,7 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
-    SetForegroundWindow, GA_ROOT, GUITHREADINFO,
+    IsHungAppWindow, SetForegroundWindow, GA_ROOT, GUITHREADINFO,
 };
 
 use crate::activity;
@@ -342,20 +342,21 @@ fn focus_main_from_user_gesture_now(app: &AppHandle) -> bool {
     }
     // Если окно всё ещё не foreground (например, OLE drop из Total Commander /
     // Проводника на втором мониторе), привязываем очереди ввода на время вызова.
+    // Зависшее чужое окно не привязываем, чтобы не повесить главный поток Tauri.
     unsafe {
         let fg = GetForegroundWindow();
-        let fg_tid = if fg.0.is_null() {
-            0
-        } else {
-            GetWindowThreadProcessId(fg, None)
-        };
-        let cur_tid = GetCurrentThreadId();
-        let attached =
-            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
-        let result = set_keyboard_focus(main_hwnd, main_hwnd);
-        if attached {
-            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        if fg.0.is_null() || IsHungAppWindow(fg).as_bool() {
+            log::warn!("активация окна после внешнего дропа пропущена: foreground пуст или завис");
+            return false;
         }
+        let fg_tid = GetWindowThreadProcessId(fg, None);
+        let cur_tid = GetCurrentThreadId();
+        if fg_tid == 0 || fg_tid == cur_tid || !AttachThreadInput(cur_tid, fg_tid, true).as_bool() {
+            log::warn!("активация окна после внешнего дропа не удалась: attach недоступен");
+            return false;
+        }
+        let result = set_keyboard_focus(main_hwnd, main_hwnd);
+        let _ = AttachThreadInput(cur_tid, fg_tid, false);
         match result {
             Ok(()) => true,
             Err(e) => {

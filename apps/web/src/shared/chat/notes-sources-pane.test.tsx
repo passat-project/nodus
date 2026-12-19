@@ -86,7 +86,7 @@ describe('NotesSourcesPane (#1678)', () => {
         sources: [
           {
             conversationId: '01950000-0000-7000-8000-000000000002',
-            title: 'Ковалёв Дмитрий',
+            title: 'Ковалёв Дмитрий Сергеевич',
             conversationType: 'direct',
             lastFavoritedAt: '2026-12-19T10:00:00.000Z',
             count: 1,

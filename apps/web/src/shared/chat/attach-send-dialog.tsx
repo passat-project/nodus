@@ -115,7 +115,13 @@ export function AttachSendDialogHost() {
       window.removeEventListener('focus', onWindowFocus);
     };
     window.addEventListener('focus', onWindowFocus);
+    // Снимаем одноразовую подписку, если браузер проигнорировал window.focus():
+    // поздний ручной клик в середину текста не должен переносить каретку в конец.
+    const expiry = window.setTimeout(() => {
+      window.removeEventListener('focus', onWindowFocus);
+    }, 500);
     return () => {
+      window.clearTimeout(expiry);
       window.removeEventListener('focus', onWindowFocus);
     };
   }, [captionEditor]);

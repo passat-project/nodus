@@ -66,13 +66,12 @@ export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
  * переезда разделов (#1680: `/employees` → `/company`, с сохранением query/hash).
  */
 function migrateLegacyWidgetLink(linkTo: string): string {
-  if (linkTo === '/employees') return '/company';
-  if (
-    linkTo.startsWith('/employees?') ||
-    linkTo.startsWith('/employees#') ||
-    linkTo === '/employees/'
-  ) {
+  if (linkTo === '/employees' || linkTo === '/employees/') return '/company';
+  if (linkTo.startsWith('/employees?') || linkTo.startsWith('/employees#')) {
     return `/company${linkTo.slice('/employees'.length)}`;
+  }
+  if (linkTo.startsWith('/employees/?') || linkTo.startsWith('/employees/#')) {
+    return `/company${linkTo.slice('/employees/'.length)}`;
   }
   return linkTo;
 }

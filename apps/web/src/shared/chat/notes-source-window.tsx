@@ -21,6 +21,7 @@ import { DayChip } from './day-chip.js';
 import { toFavoriteMessage } from './favorite-message.js';
 import { useFavorites, useRemoveFavorite } from './favorites-api.js';
 import { useFavoriteSources } from './vault-api.js';
+import { withoutPatronymic } from '../lib/format.js';
 import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
 import { FavoriteRunMessage } from './notes-row.js';
 import { filterNotesFlowBySource, mergeNotesFlow, type NotesSourceId } from './notes-flow.js';
@@ -68,8 +69,10 @@ export function NotesSourceWindow({
   // серверный `source.title` для бесед вне первой страницы списка.
   const meId = useAuthStore((s) => s.user?.id ?? null);
   const listQuery = useConversations();
-  const sourcesQuery = useFavoriteSources();
   const shown = openedRef.current;
+  // Запрос источников включаем только при открытом окне, чтобы скрытая
+  // постоянно смонтированная обёртка не создавала лишних фоновых рефетчей.
+  const sourcesQuery = useFavoriteSources(shown !== null);
   const title = useMemo(() => {
     if (shown === null) return '';
     if (shown === 'notes') return ui.chat.notesFilterNotes;
@@ -79,8 +82,13 @@ export function NotesSourceWindow({
       if (resolved) return resolved;
     }
     const source = sourcesQuery.data?.sources.find((item) => item.conversationId === shown);
+    const fallbackServerTitle = source?.title
+      ? source.conversationType === 'direct'
+        ? withoutPatronymic(source.title)
+        : source.title
+      : null;
     return (
-      source?.title ??
+      fallbackServerTitle ??
       (c?.type === 'task' || source?.conversationType === 'task'
         ? ui.chat.taskChat
         : c?.type === 'letter' || source?.conversationType === 'letter'

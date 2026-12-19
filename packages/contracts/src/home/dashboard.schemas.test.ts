@@ -81,7 +81,7 @@ describe('dashboard.schemas (#1201)', () => {
               period: 'inherit',
               icon: 'users',
               tone: 'chart-2',
-              linkTo: '/employees?view=structure',
+              linkTo: '/employees/?view=structure',
               layout: { x: 3, y: 0, w: 3, h: 2 },
             },
             {

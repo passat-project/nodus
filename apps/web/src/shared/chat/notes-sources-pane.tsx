@@ -11,7 +11,7 @@ import type { NotesSourceId } from './notes-flow.js';
 import { useFavoriteSources } from './vault-api.js';
 import { NotesGlyph } from '../ui/notes-glyph.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
-import { formatDateTimeShort } from '../lib/format.js';
+import { formatDateTimeShort, withoutPatronymic } from '../lib/format.js';
 
 export type { NotesSourceId };
 
@@ -109,18 +109,24 @@ export function NotesSourcesPane({
           const conversation = byId.get(source.conversationId);
           // Используем единый расчёт заголовка беседы (direct берёт имя из
           // `membersPreview`, а не сырое `conversation.title = null`, #1678);
-          // для бесед вне первой страницы подхватываем `source.title` с сервера.
+          // для бесед вне первой страницы подхватываем `source.title` с сервера
+          // в том же формате (без отчества для личных чатов), без сырого UUID.
           const resolvedConversationTitle = conversation
             ? conversationTitle(conversation, meId).trim()
             : '';
+          const fallbackServerTitle = source.title
+            ? source.conversationType === 'direct'
+              ? withoutPatronymic(source.title)
+              : source.title
+            : null;
           const title =
             (resolvedConversationTitle || null) ??
-            source.title ??
+            fallbackServerTitle ??
             (source.conversationType === 'task'
               ? ui.chat.taskChat
               : source.conversationType === 'letter'
                 ? ui.chat.letterChat
-                : source.conversationId);
+                : ui.chat.vaultSources);
           return (
             <button
               key={source.conversationId}
