@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { useUpdateFavorite } from './favorites-api.js';
 import { ReactionGlyph } from './reaction-glyph.js';
 import { ReactionPicker } from './reaction-picker.js';
-const LABEL_LIMIT = 20;
+export const LABEL_LIMIT = 20;
 
 /** Личные тэги-эмодзи (модель Telegram Premium, набор владельца 04.10 р.5):
  *  звёздочка — база пилюли, компактный ряд раскрывается шевроном. */

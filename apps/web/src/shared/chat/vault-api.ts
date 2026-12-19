@@ -94,13 +94,25 @@ export function useProjectVault(projectId: string, type: VaultItemType, enabled 
   });
 }
 
-/** Сводка источников «Избранного» текущего пользователя. */
+/** Сводка источников «Избранного» текущего пользователя.
+ *  Инвалидируется явно по WS `chat.favorite_*` и мутациям, поэтому держим
+ *  повышенный `staleTime`, чтобы открытие панелей не плодило лишних SQL (#1691). */
 export function useFavoriteSources(enabled = true) {
   return useQuery({
     queryKey: favoriteSourcesKey,
     queryFn: () => api<FavoriteSources>('/chat/favorites/sources'),
     enabled,
+    staleTime: 5 * 60_000,
   });
+}
+
+/** Точный серверный счётчик личных закладок в конкретной беседе (#1691). */
+export function useConversationFavoritesCount(conversationId?: string | null, enabled = true) {
+  const sources = useFavoriteSources(enabled && Boolean(conversationId));
+  if (!conversationId) return 0;
+  return (
+    sources.data?.sources.find((source) => source.conversationId === conversationId)?.count ?? 0
+  );
 }
 
 /** Плоский список элементов секции (склейка страниц). */

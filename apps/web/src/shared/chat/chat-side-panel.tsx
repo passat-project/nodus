@@ -1,5 +1,5 @@
-import { ArrowLeft, Info, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -11,9 +11,11 @@ import { isNotesConversation } from './conversations.js';
 import { ConversationMembersPanel } from './conversation-members.js';
 import { backlinkTargetFromConversation, type BacklinkTarget } from './backlinks-api.js';
 import { BacklinksWindow } from './backlinks-window.js';
+import { ChatFavoritesWindowLazy } from './chat-favorites-window-lazy.js';
 import { ChatProfilePane } from './chat-profile-pane.js';
 import { useFavorites } from './favorites-api.js';
 import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
+import { useConversationFavoritesCount } from './vault-api.js';
 import { VaultWindow } from './vault-window.js';
 
 import { registerModalLayer } from '../attention/modal-layers.js';
@@ -34,19 +36,6 @@ export const MIN_FEED_WITH_PANEL = uiPx(360);
 export const MIN_COLUMN_WITH_PANEL = MIN_FEED_WITH_PANEL + CHAT_PANEL_W;
 
 /**
- * Состояние панели беседы: обёртка монтируется СРАЗУ и ПОСТОЯННО (w-0), а
- * контент — лениво на первом открытии и далее остаётся (приём обёртки
- * панели «О задаче»: первый тоггл не платит маунтом панели и данных в
- * кадрах анимации — рывка нет, баг-вердикт владельца 15.09.2026).
- */
-export function useChatSidePanel() {
-  const [open, setOpen] = useState(false);
-  const toggle = useCallback(() => setOpen((v) => !v), []);
-  const close = useCallback(() => setOpen(false), []);
-  return { open, toggle, close };
-}
-
-/**
  * ЗАКОН (вердикт владельца 2026-09-11): где чат — там правая панель с
  * файлами и ссылками беседы. Канон — панель «О задаче»: ВТАЛКИВАЮЩАЯ
  * колонка справа (не оверлей — композер и лента доступны), тоггл — кнопка
@@ -60,13 +49,11 @@ export function useChatSidePanel() {
  * рядом с лентой (#42) не умножает правых панелей (research OpenClaw:
  * несколько rail'ов съедают ширину ленты и множат границы ресайза).
  *
- * #211 (вердикт владельца 04.10): панель — ЧИСТОЕ хранилище беседы,
- * БЕЗ избранного; просмотр избранного централизован в чате «Избранное» —
- * там панель показывает ИСТОЧНИКИ звёзд (NotesSourcesPane, реф Telegram
- * Saved). РЕВИЗИЯ владельца 05.10 (модель Telegram): панель — профиль
- * чата (большой аватар, «Звук»/«Копировать ссылку») + кликабельные
- * категории-счётчики БЕЗ превью; клик открывает окно категории
- * (VaultWindow) поверх всей панели — только «назад», без крестика.
+ * #1691: в обычной беседе панель — профиль чата с категориями вложений и
+ * строкой «Избранное» (личные закладки этого чата с метками и прыжком);
+ * в чате «Избранное» панель показывает ИСТОЧНИКИ звёзд (NotesSourcesPane).
+ * Клик открывает окно категории (VaultWindow) или «Избранного»
+ * (ChatFavoritesWindow) поверх всей панели — только «назад», без крестика.
  * Скоуп-тоггл «Вся беседа/Этот тред» снят (в Telegram/Битриксе его нет).
  *
  * ГЕОМЕТРИЯ (вердикт владельца 15.09.2026, рефы Битрикс24): панель —
@@ -141,10 +128,15 @@ export function ChatSidePanel({
   const meId = useAuthStore((s) => s.user?.id ?? null);
   // Чат «Избранное»: панель — источники звёзд (Ф3), НЕ хранилище файлов.
   const isNotes = Boolean(conversation && isNotesConversation(conversation, meId));
-  // Окно категории витрины (ревизия 05.10) и окно «Обратные ссылки» (#1395): поверх всей панели.
+  // Окно категории витрины (ревизия 05.10), «Избранное» беседы (#1691) и «Обратные ссылки» (#1395).
   const [vaultType, setVaultType] = useState<VaultItemType | null>(null);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   const effectiveBacklinkTarget = backlinkTarget ?? backlinkTargetFromConversation(conversation);
+  const conversationFavoritesCount = useConversationFavoritesCount(
+    conversationId,
+    Boolean(open && !isNotes && conversationId),
+  );
   // Карточки звёзд для категорий «Избранного» (режим окна): тот же кэш,
   // что у витрины чата (ключ useFavorites() — без фильтров).
   const favorites = useFavorites();
@@ -168,6 +160,7 @@ export function ChatSidePanel({
   // подменяет без ремаунта), свёртка колонки и чужие виды сбрасывают.
   useEffect(() => {
     setVaultType(null);
+    setFavoritesOpen(false);
     setBacklinksOpen(false);
   }, [conversationId, effectiveBacklinkTarget?.id, effectiveBacklinkTarget?.kind, open, view]);
 
@@ -199,6 +192,7 @@ export function ChatSidePanel({
       event.preventDefault();
       consumeEscape(event);
       if (vaultType !== null) setVaultType(null);
+      else if (favoritesOpen) setFavoritesOpen(false);
       else if (backlinksOpen) setBacklinksOpen(false);
       else if (view === 'members') (onMembersClose ?? onClose)();
       else if (view === 'search') (open && onSearchBack ? onSearchBack : onClose)();
@@ -206,7 +200,17 @@ export function ChatSidePanel({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [columnOpen, vaultType, backlinksOpen, view, open, onMembersClose, onSearchBack, onClose]);
+  }, [
+    columnOpen,
+    vaultType,
+    favoritesOpen,
+    backlinksOpen,
+    view,
+    open,
+    onMembersClose,
+    onSearchBack,
+    onClose,
+  ]);
 
   return (
     <div
@@ -319,7 +323,9 @@ export function ChatSidePanel({
                   conversationId={conversationId}
                   conversation={conversation}
                   backlinkTarget={effectiveBacklinkTarget}
+                  favoritesCount={conversationFavoritesCount}
                   onOpenVaultType={conversationId ? setVaultType : undefined}
+                  onOpenFavorites={conversationId ? () => setFavoritesOpen(true) : undefined}
                   onOpenBacklinks={
                     effectiveBacklinkTarget ? () => setBacklinksOpen(true) : undefined
                   }
@@ -358,6 +364,22 @@ export function ChatSidePanel({
             onClose={() => setVaultType(null)}
           />
         ) : null}
+        {conversationId && !isNotes ? (
+          <ChatFavoritesWindowLazy
+            conversationId={conversationId}
+            open={favoritesOpen}
+            onClose={() => setFavoritesOpen(false)}
+            onAfterJump={
+              isMobile
+                ? () => {
+                    setFavoritesOpen(false);
+                    onClose();
+                  }
+                : undefined
+            }
+            headerClass={headerClass}
+          />
+        ) : null}
         {effectiveBacklinkTarget ? (
           <BacklinksWindow
             target={effectiveBacklinkTarget}
@@ -371,22 +393,4 @@ export function ChatSidePanel({
   );
 }
 
-/** Кнопка тоггла панели беседы и вложений — кружок `Info` (#1199: визуально
- *  отделена от кнопки разделения вкладок `SquareSplitHorizontal`). При открытой
- *  панели уезжает влево: панель занимает её место в баре (вердикт 15.09.2026). */
-export function ChatPanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-label={ui.chat.panelTitle}
-      title={ui.chat.panelTitle}
-      className={cn(
-        'flex shrink-0 items-center justify-center rounded-lg p-2 transition-colors hover:bg-accent max-md:size-10',
-        open ? 'text-foreground' : 'text-muted-foreground',
-      )}
-    >
-      <Info className="size-4" strokeWidth={1.75} />
-    </button>
-  );
-}
+export { ChatPanelToggle, useChatSidePanel } from './chat-panel-toggle.js';

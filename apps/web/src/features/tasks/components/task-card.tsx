@@ -33,7 +33,7 @@ import { useTaskBranchNav } from '../lib/use-task-branch-nav.js';
 import { useTaskCardLayout } from '../lib/task-card-type-layout.js';
 import { fileTabId, type TaskTabId } from '../lib/task-tabs.js';
 import { useCloseRemovedTaskAttachmentTabs, useTaskTabs } from '../lib/use-task-tabs.js';
-import { TaskAboutDrawer } from './task-about-drawer.js';
+import { TaskAboutSlot } from './task-about-slot.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
 import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
@@ -322,19 +322,15 @@ export function TaskCard({ taskId }: { taskId: string }) {
             />
           </div>
 
-          <div
-            aria-hidden={!solved.panelRendered}
-            inert={!solved.panelRendered}
-            className={cn(
-              'h-full shrink-0 overflow-hidden',
-              animateWidth && DRAWER_WIDTH_TRANSITION,
-            )}
-            style={{ width: solved.panelRendered ? ABOUT_W : 0 }}
-          >
-            <div className="h-full" style={{ width: ABOUT_W }}>
-              {aboutMounted ? <TaskAboutDrawer task={task} onClose={closeAbout} /> : null}
-            </div>
-          </div>
+          <TaskAboutSlot
+            open={solved.panelRendered}
+            mounted={aboutMounted}
+            animateWidth={animateWidth}
+            width={ABOUT_W}
+            task={task}
+            onJumpToChat={showChat ? () => activateTab('chat') : undefined}
+            onClose={closeAbout}
+          />
         </div>
       </div>
     </ViewerHostProvider>

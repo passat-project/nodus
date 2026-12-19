@@ -269,6 +269,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
         tasks={tasks}
         projects={projects}
         directConversationId={directQuery.data?.id}
+        directConversation={directQuery.data}
         externalNav={externalNav}
         chat={chat}
         onEnsureChatLoaded={() =>
@@ -381,6 +382,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
       {directQuery.data ? (
         <ChatSidePanel
           conversationId={directQuery.data.id}
+          conversation={directQuery.data}
           open={panelVisible}
           onClose={panel.close}
           title={ui.chat.aboutChat}

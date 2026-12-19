@@ -111,4 +111,30 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     fireEvent.click(screen.getByRole('checkbox'));
     expect(confirmBtn.disabled).toBe(false);
   });
+
+  it('строка «Избранное» скрыта при 0 и открывается при наличии закладок', () => {
+    const onOpenFavorites = vi.fn();
+    const { rerender } = render(
+      <ChatProfilePane
+        conversationId={h.conversation.id}
+        conversation={h.conversation}
+        favoritesCount={0}
+        onOpenFavorites={onOpenFavorites}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /Избранное/ })).toBeNull();
+
+    rerender(
+      <ChatProfilePane
+        conversationId={h.conversation.id}
+        conversation={h.conversation}
+        favoritesCount={3}
+        onOpenFavorites={onOpenFavorites}
+      />,
+    );
+    const button = screen.getByRole('button', { name: /Избранное/ });
+    expect(button.textContent).toContain('3');
+    fireEvent.click(button);
+    expect(onOpenFavorites).toHaveBeenCalledTimes(1);
+  });
 });

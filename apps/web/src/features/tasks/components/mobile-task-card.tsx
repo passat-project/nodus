@@ -199,7 +199,12 @@ export function MobileTaskCard({
       return <MobileTaskTimer task={task} />;
     }
     if (tabId === 'about') {
-      return <TaskAboutDrawer task={task} />;
+      return (
+        <TaskAboutDrawer
+          task={task}
+          onJumpToChat={showChat ? () => setMobileTab('chat') : undefined}
+        />
+      );
     }
     const source = sourceTabs?.byRuntimeId.get(sourceId);
     if (source && section) {
