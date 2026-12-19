@@ -43,12 +43,15 @@ function makeLeaveService(
   };
   const writes = { lockConversation: vi.fn(async () => undefined) };
   const memberships = {
-    findNextOwnerCandidate: vi.fn(async () => nextOwner),
+    listNextOwnerCandidates: vi.fn(async () => (nextOwner ? [nextOwner.userId] : [])),
     updateMemberRole: vi.fn(async () => true),
     removeMember: vi.fn(async () => true),
   };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(TX)) };
   const eventBus = { emit: vi.fn(async () => undefined) };
+  const userProfiles = {
+    filterActiveUserIds: vi.fn(async (ids: string[]) => new Set(ids)),
+  };
   const service = new ConversationMembersService(
     repo as never,
     writes as never,
@@ -56,9 +59,9 @@ function makeLeaveService(
     {} as never,
     txRunner as never,
     eventBus as never,
-    {} as never,
+    userProfiles as never,
   );
-  return { service, repo, writes, memberships, eventBus };
+  return { service, repo, writes, memberships, eventBus, userProfiles };
 }
 
 describe('ConversationMembersService.leave (#1687)', () => {
@@ -67,7 +70,7 @@ describe('ConversationMembersService.leave (#1687)', () => {
       const s = makeLeaveService({ actorRole });
       await s.service.leave(MEMBER, CONV);
       expect(s.writes.lockConversation).toHaveBeenCalledWith(CONV, TX);
-      expect(s.memberships.findNextOwnerCandidate).not.toHaveBeenCalled();
+      expect(s.memberships.listNextOwnerCandidates).not.toHaveBeenCalled();
       expect(s.memberships.removeMember).toHaveBeenCalledWith(CONV, MEMBER, TX);
       expect(s.eventBus.emit).toHaveBeenCalledWith(
         TX,
@@ -82,7 +85,8 @@ describe('ConversationMembersService.leave (#1687)', () => {
     const s = makeLeaveService({ actorRole: 'owner', nextOwner: { userId: ADMIN } });
     await s.service.leave(OWNER, CONV);
 
-    expect(s.memberships.findNextOwnerCandidate).toHaveBeenCalledWith(CONV, OWNER, TX);
+    expect(s.memberships.listNextOwnerCandidates).toHaveBeenCalledWith(CONV, OWNER, TX);
+    expect(s.userProfiles.filterActiveUserIds).toHaveBeenCalledWith([ADMIN]);
     expect(s.memberships.updateMemberRole).toHaveBeenCalledWith(CONV, ADMIN, 'owner', TX);
     expect(s.eventBus.emit).toHaveBeenCalledWith(
       TX,
@@ -100,6 +104,14 @@ describe('ConversationMembersService.leave (#1687)', () => {
 
   it('последний участник (owner без кандидатов) выходит без смены роли', async () => {
     const s = makeLeaveService({ actorRole: 'owner', nextOwner: null });
+    await s.service.leave(OWNER, CONV);
+    expect(s.memberships.updateMemberRole).not.toHaveBeenCalled();
+    expect(s.memberships.removeMember).toHaveBeenCalledWith(CONV, OWNER, TX);
+  });
+
+  it('не передаёт роль owner уволенному (неактивному) кандидату (#1687)', async () => {
+    const s = makeLeaveService({ actorRole: 'owner', nextOwner: { userId: ADMIN } });
+    s.userProfiles.filterActiveUserIds.mockResolvedValueOnce(new Set());
     await s.service.leave(OWNER, CONV);
     expect(s.memberships.updateMemberRole).not.toHaveBeenCalled();
     expect(s.memberships.removeMember).toHaveBeenCalledWith(CONV, OWNER, TX);

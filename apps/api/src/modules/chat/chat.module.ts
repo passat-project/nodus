@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { ConversationDeleteController } from './conversations/conversation-delete.controller.js';
 import { ConversationDeleteService } from './conversations/conversation-delete.service.js';
 import { ConversationItemMapper } from './conversations/conversation-item.mapper.js';
 import { ConversationMembersController } from './conversations/conversation-members.controller.js';
@@ -172,6 +173,7 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     ProjectNodeChatController,
     ProjectSpaceController,
     ConversationsController,
+    ConversationDeleteController,
     ConversationMembersController,
     MessagesController,
     MessageActionsController,

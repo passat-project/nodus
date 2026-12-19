@@ -2,6 +2,10 @@ import { Injectable } from '@nestjs/common';
 import type { SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import {
+  buildDeleteByConversationDirectSql,
+  buildDeleteByConversationViaDocsSql,
+} from './chunks/search-chunks-chat.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
 
@@ -135,20 +139,19 @@ export class SearchIndexRepository {
   }
 
   /**
-   * Полная очистка поисковых документов, векторных чанков и состояния бэкфилла
-   * для удалённой администратором беседы (#1688): два отдельных оператора в одной
-   * транзакции (`search_documents` → `search_chunks` + `search_chat_backfill_state`),
-   * чтобы не оставлять сирот после коммита параллельной индексации.
+   * Полная очистка векторных чанков, поисковых документов и состояния бэкфилла
+   * для удалённой администратором беседы (#1688): переиспользует partial-индекс
+   * `search_chunks_chat_scope_idx` и join `USING search_documents` ДО удаления
+   * `search_documents` (исключает Seq Scan и подхватывает старые строки без
+   * `conversation_id`).
    */
   async removeByConversation(conversationId: string): Promise<number> {
     return this.prisma.$transaction(
       async (tx) => {
+        await tx.$executeRaw(buildDeleteByConversationDirectSql(conversationId));
+        await tx.$executeRaw(buildDeleteByConversationViaDocsSql(conversationId));
         const deletedDocs = await tx.$executeRaw(Prisma.sql`
           DELETE FROM search_documents
-          WHERE conversation_id = ${conversationId}::uuid
-        `);
-        await tx.$executeRaw(Prisma.sql`
-          DELETE FROM search_chunks
           WHERE conversation_id = ${conversationId}::uuid
         `);
         await tx.$executeRaw(Prisma.sql`

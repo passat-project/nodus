@@ -11,7 +11,7 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { ConversationListItem, VaultCounts, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -99,6 +99,11 @@ export function ChatProfilePane({
     showChatActions && item && canAdminDeleteConversation(item, permissions, meId),
   );
   const isChannel = item?.type === 'project_channel';
+
+  useEffect(() => {
+    setLeaveOpen(false);
+    setDeleteOpen(false);
+  }, [item?.id]);
 
   function toggleMute() {
     if (!item) return;
@@ -220,18 +225,22 @@ export function ChatProfilePane({
               <span>{isChannel ? ui.chat.adminDeleteChannel : ui.chat.adminDeleteChat}</span>
             </button>
           ) : null}
-          <LeaveConversationDialog
-            conversation={item}
-            open={leaveOpen}
-            onOpenChange={setLeaveOpen}
-            onCompleted={onConversationRemoved}
-          />
-          <AdminDeleteConversationDialog
-            conversation={item}
-            open={deleteOpen}
-            onOpenChange={setDeleteOpen}
-            onCompleted={onConversationRemoved}
-          />
+          {canLeave && leaveOpen ? (
+            <LeaveConversationDialog
+              conversation={item}
+              open={leaveOpen}
+              onOpenChange={setLeaveOpen}
+              onCompleted={onConversationRemoved}
+            />
+          ) : null}
+          {canAdminDelete && deleteOpen ? (
+            <AdminDeleteConversationDialog
+              conversation={item}
+              open={deleteOpen}
+              onOpenChange={setDeleteOpen}
+              onCompleted={onConversationRemoved}
+            />
+          ) : null}
         </div>
       ) : null}
     </div>

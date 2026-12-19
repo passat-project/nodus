@@ -15,6 +15,7 @@ import { stickerKeys } from '../chat/sticker-api.js';
 import { vaultKeys } from '../chat/vault-api.js';
 import { notificationsKeys } from '../notifications-keys.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
+import { handleConversationDeleted } from './socket-domain-invalidation.js';
 
 /**
  * Обрабатывает вспомогательные события избранного, стикеров и журнала уведомлений (#1431).
@@ -28,6 +29,13 @@ export function dispatchChatMetaInvalidation(
   payload: Record<string, unknown>,
 ): boolean {
   switch (eventType) {
+    case CHAT_EVENTS.CONVERSATION_DELETED:
+      handleConversationDeleted(
+        queryClient,
+        batcher,
+        typeof payload.conversationId === 'string' ? payload.conversationId : null,
+      );
+      return true;
     case 'chat.favorite_added':
       // Личное состояние (#171) + активность: новая звезда поднимает «Избранное» в списке бесед (#215).
       batcher.push(favoriteKeys.all, 'feed');

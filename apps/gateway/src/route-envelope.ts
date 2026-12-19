@@ -22,6 +22,7 @@ import {
   routeStickerEvent,
   toAnonymizedDirectoryBroadcast,
 } from './route-directory-events.ts';
+import { routeConversationDeleted } from './route-conversation-deleted.ts';
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
@@ -325,19 +326,13 @@ export async function routeEnvelope(
     return;
   }
   if (envelope.type === CHAT_EVENTS.CONVERSATION_DELETED) {
-    // #1688: беседа полностью удалена администратором — сбрасываем кэш,
-    // оповещаем всех прежних участников и выводим их сокеты из conv-комнаты.
-    const members = memberIdsOf(payload.memberIds);
-    if (conversationId) {
-      store.invalidateConversation?.(conversationId);
-      io.to(convRoom(conversationId)).emit(envelope.type, envelope);
-    }
-    emitToUsers(io, envelope, members);
-    if (conversationId) {
-      for (const memberId of members) {
-        await revokeConvRoom(io, memberId, conversationId);
-      }
-    }
+    await routeConversationDeleted(
+      io,
+      store,
+      envelope,
+      conversationId,
+      memberIdsOf(payload.memberIds),
+    );
     return;
   }
   if (envelope.type === 'chat.member_added') {
@@ -411,9 +406,13 @@ export async function routeEnvelope(
   const cRoom = convRoom(conversationId);
   io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
-    // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms)
-    // вместо N отдельных сериализаций пакета на каждого участника.
-    const rooms = [...new Set(await store.memberIds(conversationId))].map(userRoom);
+    // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms);
+    // если payload несёт memberIds (например, BACKLINKS_CHANGED после удаления, #1688) — берём их.
+    const targetIds =
+      Array.isArray(payload.memberIds) && payload.memberIds.length > 0
+        ? memberIdsOf(payload.memberIds)
+        : await store.memberIds(conversationId);
+    const rooms = [...new Set(targetIds)].map(userRoom);
     if (rooms.length > 0) {
       const target = io.to(rooms.length === 1 ? rooms[0]! : rooms);
       const emitter = typeof target.except === 'function' ? target.except(cRoom) : target;

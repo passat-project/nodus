@@ -171,7 +171,14 @@ export class ConversationMembersService {
     }
     if (target.role !== body.role) {
       await this.txRunner.run(async (tx) => {
-        await this.memberships.updateMemberRole(conversationId, memberUserId, body.role, tx);
+        await this.writes.lockConversation(conversationId, tx);
+        const updated = await this.memberships.updateMemberRole(
+          conversationId,
+          memberUserId,
+          body.role,
+          tx,
+        );
+        if (!updated) throw DomainException.notFound('Member not found');
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.MEMBER_ROLE_CHANGED,
@@ -214,6 +221,7 @@ export class ConversationMembersService {
       throw DomainException.forbidden('Actor rank must exceed target rank');
     }
     await this.txRunner.run(async (tx) => {
+      await this.writes.lockConversation(conversationId, tx);
       if (!(await this.memberships.removeMember(conversationId, memberUserId, tx))) {
         throw DomainException.notFound('Member not found');
       }
@@ -263,15 +271,33 @@ export class ConversationMembersService {
       }
 
       if (actor.role === 'owner') {
-        const nextOwner = await this.memberships.findNextOwnerCandidate(conversationId, userId, tx);
-        if (nextOwner) {
-          await this.memberships.updateMemberRole(conversationId, nextOwner.userId, 'owner', tx);
-          await this.eventBus.emit(
-            tx,
-            CHAT_EVENTS.MEMBER_ROLE_CHANGED,
-            { conversationId, userId: nextOwner.userId, role: 'owner', actorId: userId },
-            { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-          );
+        const candidates = await this.memberships.listNextOwnerCandidates(
+          conversationId,
+          userId,
+          tx,
+        );
+        if (candidates.length > 0) {
+          const activeSet =
+            typeof this.userProfiles.filterActiveUserIds === 'function'
+              ? await this.userProfiles.filterActiveUserIds(candidates)
+              : new Set(candidates);
+          const nextOwnerId = candidates.find((id) => activeSet.has(id));
+          if (nextOwnerId) {
+            const promoted = await this.memberships.updateMemberRole(
+              conversationId,
+              nextOwnerId,
+              'owner',
+              tx,
+            );
+            if (promoted) {
+              await this.eventBus.emit(
+                tx,
+                CHAT_EVENTS.MEMBER_ROLE_CHANGED,
+                { conversationId, userId: nextOwnerId, role: 'owner', actorId: userId },
+                { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+              );
+            }
+          }
         }
       }
 

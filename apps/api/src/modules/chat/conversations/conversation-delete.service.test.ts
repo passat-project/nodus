@@ -21,6 +21,8 @@ function makeSnapshot(
     title: null,
     projectId: null,
     systemKey: null,
+    userMin: ADMIN,
+    userMax: PEER,
     memberIds: [ADMIN, PEER],
     fileIds: [FILE_ORPHAN, FILE_SHARED],
     backlinkTargets: [{ entityKind: 'task', entityId: ENTITY }],
@@ -78,20 +80,28 @@ describe('ConversationDeleteService (#1688)', () => {
     expect(s.eventBus.emit).toHaveBeenCalledWith(
       TX,
       CHAT_EVENTS.BACKLINKS_CHANGED,
-      { conversationId: CONV, targets: [{ entityKind: 'task', entityId: ENTITY }] },
+      {
+        conversationId: CONV,
+        memberIds: [ADMIN, PEER],
+        targets: [{ entityKind: 'task', entityId: ENTITY }],
+      },
       { actorId: ADMIN, aggregateType: 'conversation', aggregateId: CONV },
     );
     expect(s.audit.append).toHaveBeenCalledWith(
       expect.objectContaining({
         actorId: ADMIN,
-        action: 'chat.conversation_admin_delete',
+        action: 'chat.conversation_admin_delete_meta',
         entityId: CONV,
       }),
     );
-    expect(s.storage.trash).toHaveBeenCalledWith([FILE_ORPHAN], {
-      deletedBy: ADMIN,
-      reason: 'chat_conversation_deleted',
-    });
+    expect(s.storage.trash).toHaveBeenCalledWith(
+      [FILE_ORPHAN],
+      expect.objectContaining({
+        deletedBy: ADMIN,
+        reason: 'chat_conversation_deleted',
+        beforeMutate: expect.any(Function),
+      }),
+    );
   });
 
   it('разрешает удаление group и ручного project_channel (projectId = null)', async () => {
@@ -120,6 +130,7 @@ describe('ConversationDeleteService (#1688)', () => {
       { type: 'project_chat' },
       { type: 'project_node' },
       { type: 'direct', memberIds: [ADMIN] },
+      { type: 'direct', userMin: ADMIN, userMax: ADMIN, memberIds: [ADMIN, PEER] },
     ];
     for (const override of forbiddenCases) {
       s.writer.collectDeletionSnapshot.mockResolvedValueOnce(makeSnapshot(override));

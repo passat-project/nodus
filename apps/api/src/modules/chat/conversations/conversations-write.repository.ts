@@ -13,6 +13,8 @@ export interface ConversationDeletionSnapshot {
   title: string | null;
   projectId: string | null;
   systemKey: string | null;
+  userMin: string | null;
+  userMax: string | null;
   memberIds: string[];
   fileIds: string[];
   backlinkTargets: Array<{ entityKind: EntityMentionKind; entityId: string }>;
@@ -203,8 +205,10 @@ export class ConversationsWriteRepository {
   }
 
   /**
-   * Собирает метаданные, список участников, ссылки на файлы (аватар + вложения + превью)
-   * и цели обратных ссылок ДО каскадного удаления беседы администратором (#1688).
+   * Собирает метаданные, список участников, ссылки на файлы (аватар + корневые
+   * вложения; превью `thumb_file_id` уходят каскадом по `derived_from`, чтобы не
+   * задеть пересланные копии в других чатах) и цели обратных ссылок (с лимитом)
+   * ДО каскадного удаления беседы администратором (#1688).
    */
   async collectDeletionSnapshot(
     conversationId: string,
@@ -217,12 +221,16 @@ export class ConversationsWriteRepository {
         title: string | null;
         projectId: string | null;
         systemKey: string | null;
+        userMin: string | null;
+        userMax: string | null;
         avatarFileId: string | null;
       }>
     >(Prisma.sql`
       SELECT id, type, title,
              project_id AS "projectId",
              system_key AS "systemKey",
+             user_min AS "userMin",
+             user_max AS "userMax",
              avatar_file_id AS "avatarFileId"
       FROM conversations
       WHERE id = ${conversationId}::uuid
@@ -236,10 +244,8 @@ export class ConversationsWriteRepository {
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid
     `);
-    const attachmentRows = await tx.$queryRaw<
-      Array<{ fileId: string; thumbFileId: string | null }>
-    >(Prisma.sql`
-      SELECT ma.file_id AS "fileId", ma.thumb_file_id AS "thumbFileId"
+    const attachmentRows = await tx.$queryRaw<Array<{ fileId: string }>>(Prisma.sql`
+      SELECT DISTINCT ma.file_id AS "fileId"
       FROM message_attachments ma
       INNER JOIN messages m ON m.id = ma.message_id
       WHERE m.conversation_id = ${conversationId}::uuid
@@ -251,14 +257,12 @@ export class ConversationsWriteRepository {
       FROM message_entity_mentions mem
       INNER JOIN messages m ON m.id = mem.message_id
       WHERE m.conversation_id = ${conversationId}::uuid
+      LIMIT 500
     `);
 
     const fileIdSet = new Set<string>();
     if (conv.avatarFileId) fileIdSet.add(conv.avatarFileId);
-    for (const row of attachmentRows) {
-      fileIdSet.add(row.fileId);
-      if (row.thumbFileId) fileIdSet.add(row.thumbFileId);
-    }
+    for (const row of attachmentRows) fileIdSet.add(row.fileId);
 
     return {
       id: conv.id,
@@ -266,6 +270,8 @@ export class ConversationsWriteRepository {
       title: conv.title,
       projectId: conv.projectId,
       systemKey: conv.systemKey,
+      userMin: conv.userMin,
+      userMax: conv.userMax,
       memberIds: memberRows.map((row) => row.userId),
       fileIds: [...fileIdSet],
       backlinkTargets: backlinkRows,

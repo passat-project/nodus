@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ui, type ConversationListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
@@ -35,6 +35,11 @@ export function LeaveConversationDialog({
   const isChannel = conversation.type === 'project_channel';
   const isOwner = conversation.myRole === 'owner';
 
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen && leave.isPending) return;
+    onOpenChange(nextOpen);
+  }
+
   function confirm() {
     leave.mutate(
       { id: conversation.id, isChannel },
@@ -48,7 +53,7 @@ export function LeaveConversationDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
@@ -62,7 +67,11 @@ export function LeaveConversationDialog({
           ) : null}
         </DialogHeader>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={leave.isPending}>
+          <Button
+            variant="ghost"
+            onClick={() => handleOpenChange(false)}
+            disabled={leave.isPending}
+          >
             {ui.common.cancel}
           </Button>
           <Button variant="destructive" onClick={confirm} disabled={leave.isPending}>
@@ -75,9 +84,9 @@ export function LeaveConversationDialog({
 }
 
 /**
- * Диалог подтверждения полного удаления чата администратором (#1688, право `core.admin`).
- * Для защиты от случайного нажатия кнопка удаления активна только после
- * явной отметки галочки необратимости.
+ * Диалог подтверждения полного удаления чата или канала администратором (#1688, право `core.admin`).
+ * Для защиты от случайного нажатия кнопка удаления активна только после явной
+ * отметки галочки необратимости; состояние сбрасывается при смене беседы.
  */
 export function AdminDeleteConversationDialog({
   conversation,
@@ -95,9 +104,15 @@ export function AdminDeleteConversationDialog({
   const remove = useDeleteConversation();
   const [acknowledged, setAcknowledged] = useState(false);
   const checkboxId = useId();
+  const isChannel = conversation.type === 'project_channel';
   const title = conversationTitle(conversation, meId);
 
+  useEffect(() => {
+    setAcknowledged(false);
+  }, [conversation.id]);
+
   function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen && remove.isPending) return;
     if (!nextOpen) setAcknowledged(false);
     onOpenChange(nextOpen);
   }
@@ -105,7 +120,7 @@ export function AdminDeleteConversationDialog({
   function confirm() {
     if (!acknowledged) return;
     remove.mutate(
-      { id: conversation.id },
+      { id: conversation.id, isChannel },
       {
         onSuccess: () => {
           setAcknowledged(false);
@@ -120,10 +135,12 @@ export function AdminDeleteConversationDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle>{ui.chat.adminDeleteConfirmTitle}</DialogTitle>
+          <DialogTitle>
+            {isChannel ? ui.chat.adminDeleteChannelConfirmTitle : ui.chat.adminDeleteConfirmTitle}
+          </DialogTitle>
           <DialogDescription>
             {title ? `«${title}». ` : ''}
-            {ui.chat.adminDeleteConfirmBody}
+            {isChannel ? ui.chat.adminDeleteChannelConfirmBody : ui.chat.adminDeleteConfirmBody}
           </DialogDescription>
         </DialogHeader>
         <label
@@ -133,10 +150,13 @@ export function AdminDeleteConversationDialog({
           <Checkbox
             id={checkboxId}
             checked={acknowledged}
+            disabled={remove.isPending}
             onCheckedChange={(checked) => setAcknowledged(checked === true)}
             className="mt-0.5 shrink-0"
           />
-          <span>{ui.chat.adminDeleteConfirmAck}</span>
+          <span>
+            {isChannel ? ui.chat.adminDeleteChannelConfirmAck : ui.chat.adminDeleteConfirmAck}
+          </span>
         </label>
         <DialogFooter>
           <Button

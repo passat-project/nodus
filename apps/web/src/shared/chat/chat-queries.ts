@@ -271,7 +271,11 @@ export function useActiveConversation(
   const lookupKey = chatKeys.conversationLookup(conversationId ?? '');
   const cachedResult = queryClient.getQueryData<ConversationListItem | null>(lookupKey);
   const cachedError = queryClient.getQueryState(lookupKey)?.status === 'error';
-  const terminal = settledId === conversationId && (cachedResult !== undefined || cachedError);
+  // Явный `null` в кэше lookup выставляется после выхода/удаления беседы (#1687, #1688):
+  // повторный 5-страничный скан страниц не запускаем независимо от `settledId`.
+  const terminal =
+    cachedResult === null ||
+    (settledId === conversationId && (cachedResult !== undefined || cachedError));
   const lookup = useConversationLookup(
     conversationId ?? '',
     Boolean(conversationId) && listReady && !inLoaded && !terminal,
@@ -294,6 +298,28 @@ export function useActiveConversation(
     loaded?.find((c) => c.id === conversationId) ??
     hit
   );
+}
+
+/**
+ * Реакция на выход или полное удаление открытой беседы из ПКМ-меню списка,
+ * другой вкладки или через WS (#1687, #1688): `forgetRemovedConversation` кладёт
+ * явный `null` в `conversationLookup(id)`.
+ */
+export function useRemovedConversationRedirect(
+  conversationId: string | undefined,
+  active: ConversationListItem | null | undefined,
+  onConversationRemoved: (() => void) | undefined,
+): void {
+  const queryClient = useQueryClient();
+  const removedLookupHit =
+    conversationId && !active
+      ? queryClient.getQueryData(chatKeys.conversationLookup(conversationId))
+      : undefined;
+  useEffect(() => {
+    if (conversationId && !active && removedLookupHit === null) {
+      onConversationRemoved?.();
+    }
+  }, [conversationId, active, removedLookupHit, onConversationRemoved]);
 }
 
 /** Чат задачи (#252) — обычная беседа мессенджера: find-or-create на

@@ -104,24 +104,27 @@ export class ConversationMembersRepository {
   }
 
   /**
-   * Кандидат на автоматическую передачу роли `owner` при выходе владельца (#1687):
+   * Кандидаты на автоматическую передачу роли `owner` при выходе владельца (#1687):
    * приоритет — модератор (`admin`), затем обычный участник (`member`), внутри роли —
    * самый ранний по дате вступления (детерминированно `joined_at ASC, user_id ASC`).
+   * Фильтрацию по активному статусу (`users.status = 'active'`) выполняет сервис
+   * через read-порт `USER_PROFILE_READER` (I3/I6).
    */
-  async findNextOwnerCandidate(
+  async listNextOwnerCandidates(
     conversationId: string,
     excludeUserId: string,
     tx: TransactionClient,
-  ): Promise<{ userId: string } | null> {
+    limit = 200,
+  ): Promise<string[]> {
     const rows = await tx.$queryRaw<{ user_id: string }[]>(Prisma.sql`
       SELECT user_id
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid
         AND user_id <> ${excludeUserId}::uuid
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at ASC, user_id ASC
-      LIMIT 1
+      LIMIT ${limit}
     `);
-    return rows[0] ? { userId: rows[0].user_id } : null;
+    return rows.map((row) => row.user_id);
   }
 
   /** Исключение участника (#186): строка участия + черновик (user-FK нет —

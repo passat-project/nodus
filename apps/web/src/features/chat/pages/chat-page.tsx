@@ -202,10 +202,7 @@ export function ChatPage() {
                     project: projectId,
                     thread: undefined,
                   }),
-                  state: (prev) => ({
-                    ...cleanChatLayerState(prev),
-                    nodusMobileProject: true,
-                  }),
+                  state: (prev) => ({ ...cleanChatLayerState(prev), nodusMobileProject: true }),
                 });
                 return;
               }
@@ -292,6 +289,13 @@ export function ChatPage() {
           search: (prev) => ({ ...prev, thread: undefined }),
         });
       }}
+      onConversationRemoved={() =>
+        void navigate({
+          to: '/chat',
+          search: (prev) => ({ ...prev, thread: undefined, project: undefined }),
+          replace: true,
+        })
+      }
       onTabChange={(nextTab) => {
         const mobile = isMobileViewport();
         void navigate({

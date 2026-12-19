@@ -16,20 +16,22 @@ import {
 
 /** Типы бесед, которые администратор портала может удалить полностью (#1688). */
 const ADMIN_DELETABLE_TYPES = new Set(['direct', 'group', 'project_channel']);
+/** Размер чанка при переводе файлов удалённой беседы в корзину (защита от лимита bind-параметров PG). */
+const TRASH_CHUNK_SIZE = 200;
+/** Размер чанка целей обратных ссылок в одном outbox-событии `chat.backlinks_changed`. */
+const BACKLINK_EVENT_CHUNK = 100;
 
 /**
  * Полное удаление беседы администратором портала (#1688, право `core.admin`).
  *
- * Разрешено для `direct` (кроме личных «Заметок»/«Избранного» с единственным
- * участником), `group` без `systemKey` и ручных `project_channel` без проекта
- * и `systemKey`. Системные чаты компании и беседы сущностей (задачи, письма,
- * проекты, папки) защищены от случайного удаления.
+ * Разрешено для `direct` (кроме личных «Заметок»/«Избранного» с `user_min = user_max`),
+ * `group` без `systemKey` и ручных `project_channel` без проекта и `systemKey`.
+ * В транзакции под `lockConversation`: сбор снимка → сброс `ON DELETE RESTRICT`
+ * самоссылок `messages` → `DELETE FROM conversations` → `chat.conversation_deleted`
+ * и `chat.backlinks_changed` (с `memberIds` для доставки после каскада).
  *
- * Очистка в транзакции: сбор снимка → сброс `ON DELETE RESTRICT` самоссылок
- * `messages` → `DELETE FROM conversations` (каскад БД) → outbox-события
- * `chat.conversation_deleted` и `chat.backlinks_changed`. Осиротевшие файлы
- * (аватар и вложения) уходят в 30-дневную корзину после коммита (best-effort)
- * с обязательной сверкой `StorageUsageRegistry`.
+ * Осиротевшие файлы уходят в корзину после коммита чанками по 200 ID (fail-closed)
+ * с повторной проверкой ссылок внутри `beforeMutate` под `FOR UPDATE`.
  */
 @Injectable()
 export class ConversationDeleteService {
@@ -65,22 +67,18 @@ export class ConversationDeleteService {
       await this.eventBus.emit(
         tx,
         CHAT_EVENTS.CONVERSATION_DELETED,
-        {
-          conversationId,
-          type: snap.type,
-          memberIds: snap.memberIds,
-          actorId,
-        },
+        { conversationId, type: snap.type, memberIds: snap.memberIds, actorId },
         { actorId, aggregateType: 'conversation', aggregateId: conversationId },
       );
 
-      if (snap.backlinkTargets.length > 0) {
+      for (let i = 0; i < snap.backlinkTargets.length; i += BACKLINK_EVENT_CHUNK) {
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.BACKLINKS_CHANGED,
           {
             conversationId,
-            targets: snap.backlinkTargets,
+            memberIds: snap.memberIds,
+            targets: snap.backlinkTargets.slice(i, i + BACKLINK_EVENT_CHUNK),
           },
           { actorId, aggregateType: 'conversation', aggregateId: conversationId },
         );
@@ -90,7 +88,7 @@ export class ConversationDeleteService {
     });
 
     await this.writeDetailedAudit(actorId, snapshot);
-    await this.trashOrphanFiles(snapshot.fileIds, actorId);
+    await this.trashOrphanFiles(snapshot.id, snapshot.fileIds, actorId);
   }
 
   /** Проверяет, что беседа не системная, не сущностная и не личные «Заметки». */
@@ -113,7 +111,10 @@ export class ConversationDeleteService {
         'Project channel is managed by the project and cannot be deleted',
       );
     }
-    if (snap.type === 'direct' && snap.memberIds.length <= 1) {
+    if (
+      snap.type === 'direct' &&
+      (snap.memberIds.length <= 1 || (snap.userMin !== null && snap.userMin === snap.userMax))
+    ) {
       throw new DomainException(
         ErrorCode.VALIDATION_FAILED,
         'Personal notes conversation cannot be deleted',
@@ -121,7 +122,7 @@ export class ConversationDeleteService {
     }
   }
 
-  /** Детальная запись аудита поверх route-аудита (без текста переписки). */
+  /** Метаданные удаления без текста/названия приватной переписки и с отдельным `action`. */
   private async writeDetailedAudit(
     actorId: string,
     snapshot: ConversationDeletionSnapshot,
@@ -129,46 +130,65 @@ export class ConversationDeleteService {
     try {
       await this.audit.append({
         actorId,
-        action: 'chat.conversation_admin_delete',
+        action: 'chat.conversation_admin_delete_meta',
         entityType: 'conversation',
         entityId: snapshot.id,
         details: {
           type: snapshot.type,
-          title: snapshot.title,
           membersCount: snapshot.memberIds.length,
           filesCount: snapshot.fileIds.length,
         },
       });
     } catch (error) {
-      this.logger.warn(
-        `Не удалось записать детальный аудит удаления беседы ${snapshot.id}: ${String(error)}`,
-      );
+      const errName = error instanceof Error ? error.name : 'unknown';
+      this.logger.warn(`Audit meta failed for deleted conversation ${snapshot.id} (${errName})`);
     }
   }
 
-  /** Перемещает осиротевшие файлы беседы в 30-дневную корзину (best-effort после коммита). */
-  private async trashOrphanFiles(fileIds: readonly string[], deletedBy: string): Promise<void> {
-    if (fileIds.length === 0 || !this.storage?.trash) return;
-    try {
-      const chatOrphans = this.attachmentsRepo?.findUnusedFileIds
-        ? await this.attachmentsRepo.findUnusedFileIds(fileIds)
-        : [...fileIds];
-      if (chatOrphans.length === 0) return;
+  /** Перемещает осиротевшие файлы в корзину чанками по 200 (fail-closed + `beforeMutate`). */
+  private async trashOrphanFiles(
+    conversationId: string,
+    fileIds: readonly string[],
+    deletedBy: string,
+  ): Promise<void> {
+    if (
+      fileIds.length === 0 ||
+      !this.storage?.trash ||
+      !this.attachmentsRepo?.findUnusedFileIds ||
+      !this.usageRegistry
+    ) {
+      return;
+    }
+    for (let i = 0; i < fileIds.length; i += TRASH_CHUNK_SIZE) {
+      const chunk = fileIds.slice(i, i + TRASH_CHUNK_SIZE);
+      try {
+        const chatOrphans = await this.attachmentsRepo.findUnusedFileIds(chunk);
+        if (chatOrphans.length === 0) continue;
 
-      const usages = this.usageRegistry
-        ? await this.usageRegistry.inspectFileIds(chatOrphans)
-        : new Map();
-      const safeToTrash = chatOrphans.filter((id) => !usages.has(id));
-      if (safeToTrash.length > 0) {
+        const usages = await this.usageRegistry.inspectFileIds(chatOrphans);
+        const safeToTrash = chatOrphans.filter((id) => !usages.has(id));
+        if (safeToTrash.length === 0) continue;
+
         await this.storage.trash(safeToTrash, {
           deletedBy,
           reason: 'chat_conversation_deleted',
+          beforeMutate: async (_tx, lockedIds) => {
+            const freshOrphans = await this.attachmentsRepo!.findUnusedFileIds(lockedIds);
+            if (freshOrphans.length !== lockedIds.length) {
+              throw new Error('chat_file_reattached');
+            }
+            const freshUsages = await this.usageRegistry!.inspectFileIds(lockedIds);
+            if (freshUsages.size > 0) {
+              throw new Error('cross_module_file_reattached');
+            }
+          },
         });
+      } catch (error) {
+        const errName = error instanceof Error ? error.name : 'unknown';
+        this.logger.warn(
+          `Orphan file trash skipped for conversation ${conversationId} chunk=${i} (${errName})`,
+        );
       }
-    } catch (error) {
-      this.logger.warn(
-        `Не удалось освободить файлы удалённой беседы (${fileIds.length}): ${String(error)}`,
-      );
     }
   }
 }

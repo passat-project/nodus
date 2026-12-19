@@ -432,6 +432,8 @@ export type ChatProjectActivityPayload = z.infer<typeof chatProjectActivityPaylo
  *  участникам `conversationId` (не-участники личных/закрытых бесед событие не получают). */
 export const chatBacklinksChangedPayloadSchema = z.object({
   conversationId: z.uuid(),
+  /** Прежний состав участников (передаётся после удаления беседы, когда таблица уже пуста, #1688). */
+  memberIds: z.array(z.uuid()).optional(),
   targets: z.array(
     z.object({
       entityKind: entityMentionKindSchema,

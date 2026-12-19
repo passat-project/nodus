@@ -175,7 +175,7 @@ export function ConversationMenu({
           </div>
         </AdaptiveSheet>
       ) : null}
-      {canLeave ? (
+      {canLeave && leaveOpen ? (
         <LeaveConversationDialog
           conversation={conversation}
           open={leaveOpen}

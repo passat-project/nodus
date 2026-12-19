@@ -15,7 +15,6 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
-  ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -25,7 +24,6 @@ import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
 import {
   ErrorCode,
-  Permission,
   chatUnreadSummarySchema,
   conversationDraftSchema,
   conversationInfoBodySchema,
@@ -54,12 +52,10 @@ import {
 import { Audit } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
-import { RequirePermissions } from '../../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { ConversationDeleteService } from './conversation-delete.service.js';
 import { ConversationsService } from './conversations.service.js';
 
 const uuidSchema = z.uuid();
@@ -74,10 +70,7 @@ const uuidSchema = z.uuid();
 @RequireFeature('chat')
 @Controller('chat/conversations')
 export class ConversationsController {
-  constructor(
-    private readonly conversations: ConversationsService,
-    private readonly conversationDelete: ConversationDeleteService,
-  ) {}
+  constructor(private readonly conversations: ConversationsService) {}
 
   @Get()
   @ApiOperation({ summary: 'Список бесед пользователя (курсор + search)' })
@@ -294,21 +287,6 @@ export class ConversationsController {
     @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
   ): Promise<ConversationListItem> {
     return this.conversations.removeAvatar(user.id, id);
-  }
-
-  @Delete(':id')
-  @HttpCode(204)
-  @RequirePermissions(Permission.CORE_ADMIN)
-  @Audit({ action: 'chat.conversation_admin_delete', entity: 'conversation' })
-  @ApiOperation({ summary: 'Полное удаление беседы администратором (право core.admin)' })
-  @ApiNoContentResponse({ description: 'Беседа удалена полностью' })
-  @ApiErrors(400, 401, 403, 404)
-  @ApiIdempotencyKey()
-  async deleteByAdmin(
-    @GetUser() user: { id: string },
-    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
-  ): Promise<void> {
-    await this.conversationDelete.deleteByAdmin(user.id, id);
   }
 
   /** Первая file-часть + текстовые поля ДО неё (канон @fastify/multipart,

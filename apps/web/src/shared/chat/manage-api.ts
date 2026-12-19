@@ -8,6 +8,8 @@ import { chatKeys } from './chat-keys.js';
 import {
   forgetRemovedConversation,
   invalidateChatConversationMutation,
+  invalidateConversationLists,
+  invalidateProjectSpaceAll,
 } from './conversation-list-invalidation.js';
 import { favoriteKeys } from './favorites-api.js';
 import { useVoicePlayerStore } from './voice/voice-player-store.js';
@@ -189,9 +191,9 @@ export function useLeaveConversation() {
       }),
     onSuccess: (_data, { id, isChannel }) => {
       useVoicePlayerStore.getState().stopIfConversation(id);
-      forgetRemovedConversation(queryClient, id);
-      void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+      const spaceIds = forgetRemovedConversation(queryClient, id);
+      invalidateConversationLists(queryClient);
+      for (const spaceId of spaceIds) invalidateProjectSpaceAll(queryClient, spaceId);
       toast.success(isChannel ? ui.chat.leaveChannelSuccess : ui.chat.leaveChatSuccess);
     },
     onError: () => {
@@ -202,22 +204,23 @@ export function useLeaveConversation() {
 
 /**
  * Полное удаление беседы администратором портала (#1688, право `core.admin`).
- * После ответа сервера чистит кэш беседы, списки, сводку и «Избранное».
+ * После ответа сервера чистит кэш беседы (без пересоздания `direct`), точечно
+ * обновляет списки, затронутые пространства и «Избранное».
  */
 export function useDeleteConversation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id }: { id: string }) =>
+    mutationFn: ({ id }: { id: string; isChannel?: boolean }) =>
       api<void>(`/chat/conversations/${id}`, {
         method: 'DELETE',
       }),
-    onSuccess: (_data, { id }) => {
+    onSuccess: (_data, { id, isChannel }) => {
       useVoicePlayerStore.getState().stopIfConversation(id);
-      forgetRemovedConversation(queryClient, id);
-      void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+      const spaceIds = forgetRemovedConversation(queryClient, id);
+      invalidateConversationLists(queryClient);
+      for (const spaceId of spaceIds) invalidateProjectSpaceAll(queryClient, spaceId);
       void queryClient.invalidateQueries({ queryKey: favoriteKeys.all });
-      toast.success(ui.chat.adminDeleteSuccess);
+      toast.success(isChannel ? ui.chat.adminDeleteChannelSuccess : ui.chat.adminDeleteSuccess);
     },
     onError: () => {
       toast.error(ui.common.saveError);

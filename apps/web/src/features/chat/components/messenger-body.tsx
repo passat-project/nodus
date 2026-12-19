@@ -8,6 +8,7 @@ import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placehol
 import {
   useActiveConversation,
   useChatUnreadSummary,
+  useRemovedConversationRedirect,
   useScopedConversations,
 } from '../../../shared/chat/chat-queries.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
@@ -45,6 +46,7 @@ export function MessengerBody({
   onSelectConversation,
   onOpenConversation,
   onBackToList,
+  onConversationRemoved,
   threadRootId,
   onOpenThread,
   onCloseThread,
@@ -59,6 +61,8 @@ export function MessengerBody({
   onSelectConversation: (conversationId: string, type?: string) => void;
   onOpenConversation?: (conversationId: string, threadRootId: string | null) => void;
   onBackToList?: () => void;
+  /** Вызывается при выходе/удалении открытой беседы (возврат к списку с `replace: true`, #1687/#1688). */
+  onConversationRemoved?: () => void;
   threadRootId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
@@ -146,6 +150,7 @@ export function MessengerBody({
     data !== undefined || isError,
   );
   useExternalMessengerTab(active, onTabChange);
+  useRemovedConversationRedirect(conversationId, active, onConversationRemoved);
 
   const { activeProject, targetSpaceId, selectProject, clearSelection, clearSnapshotOnly } =
     useMessengerProjectSelection({
@@ -247,9 +252,8 @@ export function MessengerBody({
             onDismissSearch={() => setSearchFocused(false)}
             onToggleUnreadOnly={() =>
               setUnreadOnly((v) => {
-                const next = !v;
-                if (next) setSearchFocused(false);
-                return next;
+                if (!v) setSearchFocused(false);
+                return !v;
               })
             }
             onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
@@ -309,6 +313,7 @@ export function MessengerBody({
                 onOpenThread={onOpenThread}
                 onCloseThread={onCloseThread}
                 onBackToList={onBackToList}
+                onConversationRemoved={onConversationRemoved}
                 showWallpaper={false}
               />
             ) : (

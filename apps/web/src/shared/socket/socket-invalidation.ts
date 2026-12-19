@@ -33,7 +33,6 @@ import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-bat
 import {
   dispatchDomainInvalidation,
   handleAboutMeMembership,
-  handleConversationDeleted,
 } from './socket-domain-invalidation.js';
 import {
   dispatchChatMetaInvalidation,
@@ -333,12 +332,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           pushConversationCreated(batcher, queryClient, payload);
           return;
         case 'chat.conversation_updated':
-          // #186, #1585: название/аватар/статус/перенос — у всех участников и в затронутых пространствах проектов.
           pushConversationLifecycle(batcher, queryClient, conversationId, false, payload);
-          return;
-        case CHAT_EVENTS.CONVERSATION_DELETED:
-          // #1688: беседа удалена администратором — чистим кэши, списки, сводку и избранное.
-          handleConversationDeleted(queryClient, batcher, conversationId);
           return;
         case 'chat.member_added':
           pushConversationLifecycle(batcher, queryClient, conversationId, true, payload);

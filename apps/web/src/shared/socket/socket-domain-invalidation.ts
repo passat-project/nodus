@@ -89,14 +89,15 @@ export function handleConversationDeleted(
   conversationId: string | null,
 ): void {
   if (!conversationId) {
-    batcher.push(chatKeys.conversations(), 'feed', { force: true });
+    batcher.push(chatKeys.conversations(), 'list', { force: true });
     return;
   }
   useVoicePlayerStore.getState().stopIfConversation(conversationId);
   const spaceIds = forgetRemovedConversation(queryClient, conversationId);
-  batcher.push(chatKeys.conversations(), 'feed', { force: true });
-  batcher.push(chatKeys.unreadSummary(), 'list', { force: true });
-  batcher.push(favoriteKeys.all, 'feed', { force: true });
+  // Ярус `list` (окно + джиттер 800 мс) защищает API от одновременного залпа до 200 клиентов.
+  // `unreadSummary()` уже входит в `invalidateConversationLists` — второй push не нужен.
+  batcher.push(chatKeys.conversations(), 'list', { force: true });
+  batcher.push(favoriteKeys.all, 'list', { force: true });
   for (const spaceId of spaceIds) {
     const keys = [
       chatKeys.projectSpaceSummary(spaceId),
