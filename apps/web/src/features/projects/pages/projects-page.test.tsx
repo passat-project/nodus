@@ -197,11 +197,11 @@ describe('журнал «Проекты»: кнопка «Портфели» (#5
     await waitFor(() => expect(lastFilters().portfolioId).toBe('none'));
   });
 
-  it('переключателя «Все / Мои» нет в шапке, а кнопка «Требует внимания» включает actionRequired (#1416)', async () => {
+  it('переключателя «Все / Мои» нет в шапке, а кнопка «Требует действия» включает actionRequired (#1416)', async () => {
     render(<ProjectsPage />);
 
     expect(screen.queryByRole('radio', { name: ui.projects.scopeMine })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Требует внимания/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Требует действия/ }));
 
     await waitFor(() => expect(lastFilters().actionRequired).toBe(true));
   });

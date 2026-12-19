@@ -11,7 +11,15 @@ import { useAuthStore } from '../auth-store.js';
 // Тяжёлые справочники реестров фильтров — заглушками: тест про «Портфель».
 vi.mock('../api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
 vi.mock('../api/letter-stages.js', () => ({ useLetterStages: () => ({ data: [] }) }));
-vi.mock('../api/process-types-api.js', () => ({ useLiveProcessTypes: () => ({ data: [] }) }));
+vi.mock('../api/process-types-api.js', () => ({
+  useLiveProcessTypes: () => ({ data: [] }),
+  useAliveProcessTypes: () => ({
+    data: [
+      { id: 'type-std', name: 'Стандартная' },
+      { id: 'type-order', name: 'Поручение' },
+    ],
+  }),
+}));
 vi.mock('../dictionaries/queries.js', () => ({ useDictionaryItems: () => ({ data: [] }) }));
 vi.mock('../api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: [] } }),
@@ -22,7 +30,7 @@ vi.mock('../custom-fields/queries.js', () => ({ customFieldValuesOf: () => ({}) 
 
 import { usePortfolioFilterDef } from './portfolio-filter-fields.js';
 import { useLetterFilterDefs } from './use-letter-filter-defs.js';
-import { useTaskFilterDefs } from './task-filter-fields.js';
+import { TASK_EXCLUDE_FROM_SERVER_TREE, useTaskFilterDefs } from './task-filter-fields.js';
 
 /** Фильтр «Портфель» в списках задач и писем (#559): портфель — папка
  *  журнала «Проекты», фильтр появляется там же, где фильтр по проекту. */
@@ -142,5 +150,19 @@ describe('списки задач и писем (#559)', () => {
 
     await waitFor(() => expect(result.current.length).toBeGreaterThan(0));
     expect(result.current.some((def) => def.id === 'portfolio')).toBe(false);
+  });
+
+  it('поле «Тип задачи» открыто для быстрого и расширенного фильтров (#1689)', async () => {
+    const qc = makeClient();
+    const { result } = hook(qc, () => useTaskFilterDefs());
+
+    await waitFor(() => expect(result.current.some((def) => def.id === 'type')).toBe(true));
+    const def = result.current.find((item) => item.id === 'type')!;
+    expect(def.hidden).toBeFalsy();
+    expect(def.options).toEqual([
+      { value: 'type-std', label: 'Стандартная' },
+      { value: 'type-order', label: 'Поручение' },
+    ]);
+    expect(TASK_EXCLUDE_FROM_SERVER_TREE.has('type')).toBe(false);
   });
 });
