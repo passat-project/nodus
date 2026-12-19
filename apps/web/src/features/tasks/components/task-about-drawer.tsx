@@ -1,6 +1,6 @@
 import { ArrowLeft, History, Star, X } from 'lucide-react';
-import { memo, useMemo, useState } from 'react';
-import type { TaskDetail, VaultItemType } from '@nodus/contracts';
+import { memo, useEffect, useMemo, useState } from 'react';
+import type { FavoriteCard, TaskDetail, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -11,8 +11,14 @@ import { ChatFavoritesWindow } from '../../../shared/chat/chat-favorites-window.
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ChatProfilePane } from '../../../shared/chat/chat-profile-pane.js';
 import { ConversationMembersPanel } from '../../../shared/chat/conversation-members.js';
+import { useJumpStore } from '../../../shared/chat/jump-store.js';
+import {
+  stageMessengerConversation,
+  stageMessengerThread,
+} from '../../../shared/chat/messenger-nav.js';
 import { useConversationFavoritesCount } from '../../../shared/chat/vault-api.js';
 import { VaultWindow } from '../../../shared/chat/vault-window.js';
+import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { useTaskHistory } from '../api/task-history-query.js';
 import { actionHistoryRows } from '../lib/task-history-rows.js';
@@ -51,9 +57,15 @@ function Section({
  */
 export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   task,
+  open = true,
+  onJumpToChat,
   onClose,
 }: {
   task: TaskDetail;
+  /** Видимость панели «О задаче» на десктопе (скрыта через `w-0` без размонтирования). */
+  open?: boolean;
+  /** Переключить карточку задачи на вкладку обсуждения при переходе из избранного. */
+  onJumpToChat?: () => void;
   /** Нет на телефоне: «О задаче» там вкладка, а не выдвижная панель. */
   onClose?: () => void;
 }) {
@@ -69,7 +81,23 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
-  const favoritesCount = useConversationFavoritesCount(conversationId);
+  const favoritesCount = useConversationFavoritesCount(conversationId, open);
+  // Сбрасываем окно избранного при скрытии панели или смене задачи/беседы,
+  // чтобы скрытое окно не съедало Escape и не держало лишние запросы (#1691).
+  useEffect(() => {
+    if (!open) setFavoritesOpen(false);
+  }, [open, conversationId, task.id]);
+
+  function handleFavoriteJump(card: FavoriteCard) {
+    useJumpStore.getState().request(card.conversationId, card.messageId, card.threadRootId);
+    if (card.threadRootId) {
+      stageMessengerConversation(card.conversationId);
+      stageMessengerThread(card.conversationId, card.threadRootId);
+      openCardViaBridge({ kind: 'messenger', id: card.conversationId });
+      return;
+    }
+    onJumpToChat?.();
+  }
   const historyQuery = useTaskHistory(task.id);
   // Нажатия действий — строки журнала (#633, аудит Б3). Порядок серверный:
   // свежие первыми, курсор «Показать ещё» — старые.
@@ -225,9 +253,10 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
       {conversationId ? (
         <ChatFavoritesWindow
           conversationId={conversationId}
-          open={favoritesOpen}
+          open={open && favoritesOpen}
           onClose={() => setFavoritesOpen(false)}
           headerClass={onClose ? 'h-10' : 'h-11'}
+          onJump={handleFavoriteJump}
         />
       ) : null}
       <BacklinksWindow

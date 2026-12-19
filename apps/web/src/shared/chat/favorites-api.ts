@@ -182,14 +182,42 @@ function upsertCards(qc: QueryClient, cards: FavoriteCard[]): void {
   });
 }
 
-/** Откат базового списка к снапшоту; снапшота не было (первая запись) —
- *  кэш удаляется целиком (setQueryData(undefined) данные не чистит). */
-function restoreList(qc: QueryClient, snapshot: unknown): void {
-  if (snapshot === undefined) {
-    void qc.removeQueries({ queryKey: favoriteKeys.list() });
-    return;
+/** Снимки всех страничных кэшей избранного (включая фильтры `{ conversationId }`)
+ *  для точного отката оптимистичных мутаций по I4 (#1691). */
+type PagedFavoriteSnapshot = {
+  key: readonly unknown[];
+  data: InfiniteData<FavoritePage, string | null> | undefined;
+};
+
+function snapshotPagedFavorites(qc: QueryClient): PagedFavoriteSnapshot[] {
+  const snapshots: PagedFavoriteSnapshot[] = [];
+  let hasBaseList = false;
+  const baseKey = favoriteKeys.list();
+  const baseKeyJson = JSON.stringify(baseKey);
+  for (const [key, data] of qc.getQueriesData<InfiniteData<FavoritePage, string | null>>({
+    queryKey: favoriteKeys.all,
+  })) {
+    // Префикс favoriteKeys.all накрывает также labels и sources (не-страничные).
+    if (data !== undefined && !Array.isArray(data.pages)) continue;
+    if (JSON.stringify(key) === baseKeyJson) hasBaseList = true;
+    snapshots.push({ key, data });
   }
-  qc.setQueryData(favoriteKeys.list(), snapshot);
+  // Если базового списка ещё не было в кэше, запоминаем undefined, чтобы
+  // откат useAddFavorites смог удалить созданный прогнозом ключ.
+  if (!hasBaseList) snapshots.push({ key: baseKey, data: undefined });
+  return snapshots;
+}
+
+/** Откат всех страничных кэшей избранного к снапшоту; если ключа не было —
+ *  удаляет кэш целиком (`setQueryData(undefined)` данные не чистит). */
+function restorePagedFavorites(qc: QueryClient, snapshots: PagedFavoriteSnapshot[]): void {
+  for (const { key, data } of snapshots) {
+    if (data === undefined) {
+      void qc.removeQueries({ queryKey: key, exact: true });
+    } else {
+      qc.setQueryData(key, data);
+    }
+  }
 }
 
 function removeCard(qc: QueryClient, messageId: string): void {
@@ -242,15 +270,16 @@ export function useAddFavorites() {
       api<AddFavoritesResult>('/chat/favorites', { method: 'POST', body: { messageIds } }),
     onMutate: async (messageIds) => {
       await qc.cancelQueries({ queryKey: favoriteKeys.all });
-      const snapshot = qc.getQueryData(favoriteKeys.list());
+      const snapshots = snapshotPagedFavorites(qc);
       const forecasts = messageIds
         .map((id) => predictCard(qc, id))
         .filter((card): card is FavoriteCard => card !== null);
       upsertCards(qc, forecasts);
-      return { snapshot };
+      return { snapshots };
     },
     onError: (_error, _ids, context) => {
-      if (context) restoreList(qc, context.snapshot);
+      if (context) restorePagedFavorites(qc, context.snapshots);
+      void qc.invalidateQueries({ queryKey: favoriteKeys.all });
       toast.error(ui.common.saveError);
     },
     onSuccess: (result) => {
@@ -270,12 +299,13 @@ export function useRemoveFavorite() {
       api<void>(`/chat/favorites/${messageId}`, { method: 'DELETE' }),
     onMutate: async (messageId) => {
       await qc.cancelQueries({ queryKey: favoriteKeys.all });
-      const snapshot = qc.getQueryData(favoriteKeys.list());
+      const snapshots = snapshotPagedFavorites(qc);
       removeCard(qc, messageId);
-      return { snapshot };
+      return { snapshots };
     },
     onError: (_error, _id, context) => {
-      if (context) restoreList(qc, context.snapshot);
+      if (context) restorePagedFavorites(qc, context.snapshots);
+      void qc.invalidateQueries({ queryKey: favoriteKeys.all });
       toast.error(ui.common.saveError);
     },
     onSuccess: () => {
@@ -316,18 +346,19 @@ export function useUpdateFavorite() {
     },
     onMutate: async ({ messageId, body }) => {
       await qc.cancelQueries({ queryKey: favoriteKeys.all });
-      const snapshot = qc.getQueryData(favoriteKeys.list());
+      const snapshots = snapshotPagedFavorites(qc);
       const patched = patchCard(qc, messageId, { labels: body.labels });
       if (!patched) {
         // Запись без закладки: кэш списка НЕ трогаем (вставка прогноза дёргала
         // ленту, #215 приёмка) — оптимистичная метка в локальном сторе.
         useOptimisticFavoriteLabels.getState().set(messageId, body.labels);
       }
-      return { snapshot };
+      return { snapshots };
     },
     onError: (_error, vars, context) => {
-      if (context) restoreList(qc, context.snapshot);
+      if (context) restorePagedFavorites(qc, context.snapshots);
       useOptimisticFavoriteLabels.getState().clear(vars.messageId);
+      void qc.invalidateQueries({ queryKey: favoriteKeys.all });
       toast.error(ui.common.saveError);
     },
     onSuccess: (card) => {

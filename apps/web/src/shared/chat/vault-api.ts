@@ -94,12 +94,15 @@ export function useProjectVault(projectId: string, type: VaultItemType, enabled 
   });
 }
 
-/** Сводка источников «Избранного» текущего пользователя. */
+/** Сводка источников «Избранного» текущего пользователя.
+ *  Инвалидируется явно по WS `chat.favorite_*` и мутациям, поэтому держим
+ *  повышенный `staleTime`, чтобы открытие панелей не плодило лишних SQL (#1691). */
 export function useFavoriteSources(enabled = true) {
   return useQuery({
     queryKey: favoriteSourcesKey,
     queryFn: () => api<FavoriteSources>('/chat/favorites/sources'),
     enabled,
+    staleTime: 5 * 60_000,
   });
 }
 

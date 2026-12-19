@@ -1,30 +1,29 @@
 import { ArrowLeft, ArrowUpRight, Star } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ui, type FavoriteCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useViewerStore } from '../files/viewer-store.js';
 import { openCardViaBridge, replaceTopMessengerCard } from '../lib/card-bridge.js';
 import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
 import { ChatFavoriteCardRow } from './chat-favorite-card-row.js';
+import {
+  FavoritesLabelBar,
+  groupByFavoritedDay,
+  type LabelFacet,
+} from './chat-favorites-helpers.js';
 import { useChatHostNavigation } from './chat-host.js';
 import { DayChip } from './day-chip.js';
 import { useFavorites, useNotesConversationId } from './favorites-api.js';
+import { useMediaLightboxStore } from './media-lightbox-store.js';
 import { formatDayLabel } from './message-groups.js';
 import { useOptimisticFavoriteLabels } from './optimistic-favorite-labels.js';
-import { ReactionGlyph } from './reaction-glyph.js';
 import { useVaultJump } from './use-vault-jump.js';
-import { groupByDay } from './vault-window-body.js';
-
-/** Сводка по одной личной эмодзи-метке внутри текущей беседы. */
-interface LabelFacet {
-  emoji: string;
-  count: number;
-}
 
 /**
  * Выдвижное окно «Избранное» поверх правой панели беседы.
@@ -39,6 +38,7 @@ export function ChatFavoritesWindow({
   open,
   onClose,
   headerClass = 'h-14',
+  onJump,
 }: {
   /** Идентификатор текущей беседы. */
   conversationId: string;
@@ -48,10 +48,13 @@ export function ChatFavoritesWindow({
   onClose: () => void;
   /** Высота шапки — совпадает с баром родительской панели (`h-14` или `h-10`). */
   headerClass?: string;
+  /** Переопределение перехода к сообщению (например, переключение на вкладку чата в карточке задачи). */
+  onJump?: (card: FavoriteCard) => void;
 }) {
   const ready = useFrameReady();
   const openedOnceRef = useRef(false);
   if (open) openedOnceRef.current = true;
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Выбранная метка-фильтр (сбрасывается при смене беседы или закрытии окна).
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
@@ -64,12 +67,27 @@ export function ChatFavoritesWindow({
     }
   }
 
-  // Первый Escape закрывает окно избранного, не затрагивая саму панель и чат.
+  // Первый Escape закрывает окно избранного, уступая верхним слайдерам,
+  // просмотрщикам, поповерам и текстовым полям (канон ChatSidePanel / VaultWindow).
   useEffect(() => {
     if (!open) return;
     function onKey(event: KeyboardEvent) {
       if (event.key !== 'Escape' || (event.defaultPrevented && !isEscapePassthrough(event))) return;
-      if (hasOpenPopperLayer()) return;
+      if (
+        useViewerStore.getState().target ||
+        useMediaLightboxStore.getState().request ||
+        hasOpenPopperLayer()
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, select')) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs.length > 0) {
+        const top = dialogs[dialogs.length - 1];
+        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
+        if (top !== mine) return;
+      }
       consumeEscape(event);
       event.preventDefault();
       onClose();
@@ -115,23 +133,36 @@ export function ChatFavoritesWindow({
       ? selectedLabel
       : null;
 
-  const visibleCards = useMemo(() => {
-    const filtered = activeLabel
-      ? allCards.filter((card) => labelsOf(card).includes(activeLabel))
-      : allCards;
-    // Для удобной навигации по чату сортируем по дате оригинала (новые сверху).
-    return [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [activeLabel, allCards, labelsOf]);
+  // Сохраняем серверный порядок `favoritedAt DESC`, чтобы догрузка страниц не переставляла ленту.
+  const visibleCards = useMemo(
+    () =>
+      activeLabel ? allCards.filter((card) => labelsOf(card).includes(activeLabel)) : allCards,
+    [activeLabel, allCards, labelsOf],
+  );
 
-  const groups = useMemo(() => groupByDay(visibleCards), [visibleCards]);
+  const groups = useMemo(() => groupByFavoritedDay(visibleCards), [visibleCards]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const { fetchNextPage } = query;
+  const handleLoadMore = useCallback(() => {
+    void fetchNextPage();
+  }, [fetchNextPage]);
+  // Автодогрузка выключена в закрытом окне и при активном клиентском фильтре по метке,
+  // чтобы редкая метка не выкачивала все страницы каскадом.
   useInfiniteSentinel(scrollRef, sentinelRef, {
-    hasNextPage: query.hasNextPage,
+    hasNextPage: open && activeLabel === null && query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
-    onLoadMore: () => void query.fetchNextPage(),
+    onLoadMore: handleLoadMore,
   });
+
+  function handleCardJump(card: FavoriteCard) {
+    if (onJump) {
+      onJump(card);
+      return;
+    }
+    jump(card.conversationId, card.messageId, card.threadRootId);
+  }
 
   /** Переход в общий чат «Избранное» из любого хоста (мессенджер или карточка). */
   function openNotesChat() {
@@ -149,6 +180,7 @@ export function ChatFavoritesWindow({
 
   return (
     <div
+      ref={containerRef}
       data-chat-favorites-window-open={open ? 'true' : undefined}
       aria-hidden={!open}
       inert={!open}
@@ -198,48 +230,11 @@ export function ChatFavoritesWindow({
               ) : null}
             </div>
 
-            {labelFacets.length > 0 ? (
-              <div
-                className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-3 py-2"
-                role="group"
-                aria-label={ui.chat.favoriteLabelsTitle}
-              >
-                <button
-                  type="button"
-                  aria-pressed={activeLabel === null}
-                  onClick={() => setSelectedLabel(null)}
-                  className={cn(
-                    'inline-flex h-[1.4rem] cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
-                    activeLabel === null
-                      ? 'border-info/40 bg-info-soft/60 text-info'
-                      : 'border-border/70 bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
-                >
-                  {ui.chat.favoritesFilterAll}
-                </button>
-                {labelFacets.map((facet) => {
-                  const active = activeLabel === facet.emoji;
-                  return (
-                    <button
-                      key={facet.emoji}
-                      type="button"
-                      aria-pressed={active}
-                      aria-label={`${facet.emoji} (${facet.count})`}
-                      onClick={() => setSelectedLabel(active ? null : facet.emoji)}
-                      className={cn(
-                        'inline-flex h-[1.4rem] cursor-pointer items-center gap-1 rounded-full border px-2 text-xs transition-colors',
-                        active
-                          ? 'border-info/40 bg-info-soft/60 text-info'
-                          : 'border-border/70 bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                      )}
-                    >
-                      <ReactionGlyph emoji={facet.emoji} className="size-[0.8rem]" />
-                      <span className="font-mono text-[11px] tabular-nums">{facet.count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
+            <FavoritesLabelBar
+              facets={labelFacets}
+              activeLabel={activeLabel}
+              onSelect={setSelectedLabel}
+            />
 
             <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
               {query.isLoading ? (
@@ -247,6 +242,13 @@ export function ChatFavoritesWindow({
                   {Array.from({ length: 4 }).map((_, index) => (
                     <div key={index} className="h-16 animate-pulse rounded-lg bg-muted/50" />
                   ))}
+                </div>
+              ) : query.isError ? (
+                <div className="flex h-full items-center justify-center py-8">
+                  <Empty>
+                    <Star className="mb-2 size-[1.2rem] text-muted-foreground" strokeWidth={1.75} />
+                    <EmptyTitle>{ui.common.loadError}</EmptyTitle>
+                  </Empty>
                 </div>
               ) : visibleCards.length === 0 ? (
                 <div className="flex h-full items-center justify-center py-8">
@@ -259,19 +261,32 @@ export function ChatFavoritesWindow({
                 <div className="flex flex-col gap-3">
                   {groups.map((group) => (
                     <section key={group.key} className="flex flex-col gap-1.5">
-                      <DayChip label={formatDayLabel(group.items[0]!.createdAt)} />
+                      <DayChip label={formatDayLabel(group.items[0]!.favoritedAt)} />
                       {group.items.map((card) => (
                         <ChatFavoriteCardRow
                           key={card.messageId}
                           card={card}
                           labels={labelsOf(card)}
-                          onJump={() =>
-                            jump(card.conversationId, card.messageId, card.threadRootId)
-                          }
+                          onJump={() => handleCardJump(card)}
                         />
                       ))}
                     </section>
                   ))}
+                  {activeLabel !== null && query.hasNextPage ? (
+                    <button
+                      type="button"
+                      onClick={handleLoadMore}
+                      disabled={query.isFetchingNextPage}
+                      className="w-full cursor-pointer rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60"
+                    >
+                      {query.isFetchingNextPage ? ui.chat.searchLoading : ui.search.showMore}
+                    </button>
+                  ) : null}
+                  {query.isFetchingNextPage ? (
+                    <div className="py-1 text-center text-xs text-muted-foreground">
+                      {ui.chat.searchLoading}
+                    </div>
+                  ) : null}
                 </div>
               )}
               <div ref={sentinelRef} aria-hidden className="h-px" />

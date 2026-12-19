@@ -5,6 +5,10 @@ import type { FavoriteCard } from '@nodus/contracts';
 
 const h = vi.hoisted(() => ({
   cards: [] as FavoriteCard[],
+  isError: false,
+  hasNextPage: false,
+  isFetchingNextPage: false,
+  fetchNextPage: vi.fn(),
   jump: vi.fn(),
   removeMutate: vi.fn(),
   updateMutate: vi.fn(),
@@ -14,11 +18,12 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./favorites-api.js', () => ({
   useFavorites: () => ({
-    data: { pages: [{ items: h.cards, nextCursor: null }] },
+    data: { pages: [{ items: h.cards, nextCursor: h.hasNextPage ? 'next' : null }] },
     isLoading: false,
-    hasNextPage: false,
-    isFetchingNextPage: false,
-    fetchNextPage: vi.fn(),
+    isError: h.isError,
+    hasNextPage: h.hasNextPage,
+    isFetchingNextPage: h.isFetchingNextPage,
+    fetchNextPage: h.fetchNextPage,
   }),
   useNotesConversationId: () => h.notesId,
   useRemoveFavorite: () => ({ mutate: h.removeMutate, isPending: false }),
@@ -84,6 +89,10 @@ beforeEach(() => {
       createdAt: '2026-12-17T09:30:00.000Z',
     }),
   ];
+  h.isError = false;
+  h.hasNextPage = false;
+  h.isFetchingNextPage = false;
+  h.fetchNextPage.mockClear();
   h.jump.mockClear();
   h.removeMutate.mockClear();
   h.updateMutate.mockClear();
@@ -123,5 +132,44 @@ describe('ChatFavoritesWindow', () => {
     h.cards = [];
     render(<ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} />);
     expect(screen.getByText('В этом чате пока нет избранного')).toBeTruthy();
+  });
+
+  it('показывает ошибку загрузки при isError вместо пустого состояния', () => {
+    h.cards = [];
+    h.isError = true;
+    render(<ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} />);
+    expect(screen.getByText('Не удалось загрузить — обновите страницу')).toBeTruthy();
+  });
+
+  it('передаёт переход в onJump, если хост задал собственный обработчик', () => {
+    const onJump = vi.fn();
+    render(
+      <ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} onJump={onJump} />,
+    );
+    fireEvent.click(screen.getByText('Смета по фундаменту утверждена'));
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(h.jump).not.toHaveBeenCalled();
+  });
+
+  it('уступает Escape верхнему слайдеру [role="dialog"]', () => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <div role="dialog" data-testid="lower">
+          <ChatFavoritesWindow conversationId="c-direct" open onClose={onClose} />
+        </div>
+        <div role="dialog" data-testid="upper" />
+      </div>,
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('при активном фильтре по метке показывает кнопку «Показать ещё» вместо автодогрузки', () => {
+    h.hasNextPage = true;
+    render(<ChatFavoritesWindow conversationId="c-direct" open onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '💡 (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    expect(h.fetchNextPage).toHaveBeenCalledTimes(1);
   });
 });

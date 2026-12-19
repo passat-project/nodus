@@ -71,8 +71,9 @@ function summarizeAttachments(attachments: MessageAttachment[]) {
 }
 
 /**
- * Подготавливает текст карточки к компактному превью: снимает markdown-разметку,
- * но сохраняет токены упоминаний для пассивных чипов `MentionSnippet`.
+ * Подготавливает текст карточки к компактному превью: для `markdown` снимает
+ * разметку и токены упоминаний (`stripRichTextToPlain`), а для исторического
+ * `plain` сохраняет токены упоминаний для пассивных чипов `MentionSnippet`.
  */
 function previewText(card: FavoriteCard): string {
   const raw = card.text.trim();
