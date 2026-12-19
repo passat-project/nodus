@@ -226,14 +226,15 @@ describe('LinkPreviewRepository SQL-инварианты SWR (#1675)', () => {
     });
 
     expect(saved).toEqual({ previousImageFileId: null, changed: true });
-    expect(queries[0]).toContain("status = 'ready'");
-    expect(queries[0]).toContain('isExpired');
-    expect(queries[1]).toContain("status <> 'ready'");
-    expect(queries[2]).toContain("status <> 'ready'");
-    expect(queries[3]).toContain("link_previews.status IN ('ready', 'blocked')");
-    expect(queries[3]).toContain("WHEN link_previews.status = 'blocked' THEN NULL");
-    expect(queries[4]).toContain('image_file_id = NULL');
-    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(queries[5]).toContain('FOR UPDATE');
+    const joined = queries.join('\n');
+    expect(joined).toContain("status = 'ready'");
+    expect(joined).toContain('isExpired');
+    expect(joined).toContain("status <> 'ready'");
+    expect(joined).toContain("status IN ('ready', 'blocked')");
+    expect(joined).toContain('GREATEST(COALESCE(expires_at, now())');
+    expect(joined).toContain('image_file_id = NULL');
+    expect(joined).toContain('FOR UPDATE');
+    expect(joined).toContain('ON CONFLICT (normalized_url) DO NOTHING');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(3);
   });
 });

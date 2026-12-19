@@ -23,6 +23,9 @@ import {
 import { LinkPreviewRepository } from './link-preview.repository.js';
 import { isSelfDomain, normalizeUrl, urlDomain } from './url-normalize.js';
 import { LinkPreviewQueue, type LinkPreviewJob } from './link-preview.queue.js';
+import { LinkPreviewWarmupScheduler, type LinkPreviewWarmupTarget } from './link-preview-warmup.js';
+
+export type { LinkPreviewWarmupTarget };
 
 /** DTO превью в сообщении (клиентский снимок; schema — contracts). */
 export interface LinkPreviewDto {
@@ -32,21 +35,6 @@ export interface LinkPreviewDto {
   siteName: string | null;
   imageUrl: string | null;
 }
-
-/** Контекст для ленивого допрогрева отсутствующего или просроченного превью (#1675). */
-export interface LinkPreviewWarmupTarget {
-  conversationId: string;
-  messageId: string;
-  rawUrl: string;
-  authorId: string;
-}
-
-/** Интервал между повторными ленивыми постановками одного URL за жизнь процесса (1 час). */
-const WARMUP_COOLDOWN_MS = 3600 * 1000;
-/** Ограничение памяти карты прогретых URL (защита от утечки при долгой работе процесса). */
-const WARMUP_MAX_ENTRIES = 5000;
-/** Максимум фоновых warmup-задач за один запрос чтения (защита от залпа в Redis). */
-const WARMUP_MAX_PER_CALL = 10;
 
 /** Self-домены портала (карточка без фетча, спека #212): прод-домен;
  *  dev/песочница добавляет свои через LINK_PREVIEW_SELF_HOSTS. localhost
@@ -66,8 +54,7 @@ const SELF_HOSTS = (process.env.LINK_PREVIEW_SELF_HOSTS ?? 'nodus.by')
  */
 @Injectable()
 export class LinkPreviewService {
-  /** Память недавно поставленных на ленивый допрогрев URL (нормализованный URL → время мс). */
-  private readonly warmedAt = new Map<string, number>();
+  private readonly warmup = new LinkPreviewWarmupScheduler();
 
   constructor(
     private readonly repo: LinkPreviewRepository,
@@ -110,54 +97,9 @@ export class LinkPreviewService {
       );
     }
     if (warmupTargets && warmupTargets.length > 0 && this.queue) {
-      this.enqueueWarmup(warmupTargets, cached);
+      this.warmup.schedule(this.queue, warmupTargets, cached);
     }
     return out;
-  }
-
-  /** Ставит на фоновый допрогрев только отсутствующие или просроченные (не `blocked`) URL. */
-  private enqueueWarmup(
-    targets: LinkPreviewWarmupTarget[],
-    cached: Map<string, { status: string; isExpired?: boolean }>,
-  ): void {
-    const queue = this.queue;
-    if (!queue) return;
-    const now = Date.now();
-    let enqueued = 0;
-    for (const target of targets) {
-      if (enqueued >= WARMUP_MAX_PER_CALL) break;
-      const normalizedUrl = normalizeUrl(target.rawUrl);
-      if (!normalizedUrl) continue;
-      const row = cached.get(normalizedUrl);
-      if (row && (row.status === 'blocked' || !row.isExpired)) continue;
-      const lastWarmed = this.warmedAt.get(normalizedUrl);
-      if (lastWarmed !== undefined && now - lastWarmed < WARMUP_COOLDOWN_MS) continue;
-      // Вытесняем самый старый ключ вместо полного сброса карты (сохраняем cooldown соседей).
-      if (this.warmedAt.size >= WARMUP_MAX_ENTRIES) {
-        const oldestKey = this.warmedAt.keys().next().value;
-        if (oldestKey !== undefined) this.warmedAt.delete(oldestKey);
-      }
-      this.warmedAt.set(normalizedUrl, now);
-      enqueued += 1;
-      void queue
-        .enqueue({
-          conversationId: target.conversationId,
-          messageId: target.messageId,
-          rawUrl: target.rawUrl,
-          normalizedUrl,
-          authorId: target.authorId,
-          isWarmup: true,
-        })
-        .then((ok) => {
-          // При ошибке Redis снимаем cooldown, чтобы следующий просмотр повторил попытку.
-          if (ok === false && this.warmedAt.get(normalizedUrl) === now) {
-            this.warmedAt.delete(normalizedUrl);
-          }
-        })
-        .catch(() => {
-          if (this.warmedAt.get(normalizedUrl) === now) this.warmedAt.delete(normalizedUrl);
-        });
-    }
   }
 
   private toDto(row: {
@@ -189,8 +131,7 @@ export class LinkPreviewService {
       assertFetchableUrl(job.rawUrl);
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
-        await this.repo.upsertBlocked(job.normalizedUrl);
-        await this.emitReady(job);
+        await this.markBlockedAndTrashPrev(job);
         return;
       }
       throw error;
@@ -239,8 +180,10 @@ export class LinkPreviewService {
           { domain: urlDomain(job.normalizedUrl), statusCode: result.statusCode },
           'Превью: внешний сервер вернул неуспешный HTTP-статус',
         );
-        await this.repo.upsertFailed(job.normalizedUrl);
-        await this.emitReady(job, { skipIfReady: true });
+        const failRes = await this.repo.upsertFailed(job.normalizedUrl);
+        if (!job.isWarmup || !failRes || failRes.changed) {
+          await this.emitReady(job, { skipIfReady: true });
+        }
         return;
       }
       const imageFileId = result.image
@@ -251,13 +194,9 @@ export class LinkPreviewService {
         description: clampField(result.description, FIELD_LIMITS.description),
         siteName: clampField(result.siteName, FIELD_LIMITS.siteName) ?? urlDomain(job.rawUrl),
         imageFileId,
+        preserveImageOnNull: Boolean(result.image && imageFileId === null),
       });
-      const prevImageFileId = saved?.previousImageFileId ?? null;
-      if (prevImageFileId && prevImageFileId !== imageFileId) {
-        await this.storage
-          .trash?.([prevImageFileId], { deletedBy: null, reason: 'link_preview_expired' })
-          .catch(() => undefined);
-      }
+      await this.trashPrevImage(saved?.previousImageFileId ?? null, imageFileId);
       if (!saved || saved.changed) await this.emitReady(job);
     } catch (error) {
       // Блок нашего pinned-DNS агента приходит ОБЁРНУТЫМ (undici TypeError
@@ -267,8 +206,7 @@ export class LinkPreviewService {
         (error instanceof LinkpeekError && error.code === 'PRIVATE_NETWORK_BLOCKED') ||
         hasSsrfBlockCause(error);
       if (blocked) {
-        await this.repo.upsertBlocked(job.normalizedUrl);
-        await this.emitReady(job);
+        await this.markBlockedAndTrashPrev(job);
         return;
       }
       // Сеть/таймаут/бот-блокировка — отрицательный кэш на час (заглушка).
@@ -276,9 +214,27 @@ export class LinkPreviewService {
         { domain: urlDomain(job.normalizedUrl), err: error },
         'Превью: фетч не удался',
       );
-      await this.repo.upsertFailed(job.normalizedUrl);
-      await this.emitReady(job, { skipIfReady: true });
+      const failRes = await this.repo.upsertFailed(job.normalizedUrl);
+      if (!job.isWarmup || !failRes || failRes.changed) {
+        await this.emitReady(job, { skipIfReady: true });
+      }
     }
+  }
+
+  private async markBlockedAndTrashPrev(job: LinkPreviewJob): Promise<void> {
+    const prevImageFileId = await this.repo.upsertBlocked(job.normalizedUrl);
+    await this.trashPrevImage(prevImageFileId ?? null, null);
+    await this.emitReady(job);
+  }
+
+  private async trashPrevImage(
+    prevFileId: string | null,
+    nextFileId: string | null,
+  ): Promise<void> {
+    if (!prevFileId || prevFileId === nextFileId) return;
+    await this.storage
+      .trash?.([prevFileId], { deletedBy: null, reason: 'link_preview_expired' })
+      .catch(() => undefined);
   }
 
   /** og:image → SILO (без хотлинков): РУЧНОЙ цикл редиректов (≤3, паттерн

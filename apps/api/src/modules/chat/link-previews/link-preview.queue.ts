@@ -38,7 +38,10 @@ export class LinkPreviewQueue implements OnModuleDestroy {
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(url, 'api:bull:link-preview', {
-      maxRetriesPerRequest: null,
+      // Producer на горячем пути чтения (#1675): при сбое Redis быстро отказывает
+      // вместо накопления команд в offlineQueue.
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
     });
     this.queue = new Queue(LINK_PREVIEW_QUEUE, {
       connection: this.connection,
@@ -50,6 +53,8 @@ export class LinkPreviewQueue implements OnModuleDestroy {
     try {
       await this.queue.add('fetch', job, {
         jobId: previewJobId(job.normalizedUrl),
+        // Новые живые сообщения всегда приоритетнее фонового SWR-допрогрева (#1675).
+        priority: job.isWarmup ? 10 : 1,
         attempts: 3,
         backoff: { type: 'exponential', delay: 5000 },
         // Завершённые НЕ ретеншнятся (code-ревью): стабильный jobId +
