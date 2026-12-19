@@ -20,11 +20,13 @@ function makeAttachment(
 ): MessageAttachment {
   return {
     id: 'att-1',
+    fileId: 'f-1',
     name: 'plan.pdf',
     mime: 'application/pdf',
-    sizeBytes: 1024,
+    size: 1024,
     url: 'https://example.com/plan.pdf',
     thumbnailUrl: null,
+    previewKind: null,
     width: null,
     height: null,
     ...overrides,
@@ -84,7 +86,7 @@ describe('ChatFavoriteCardRow (#1691)', () => {
   it('открывает поповер меток, раскрывает полный список и переключает метку', () => {
     render(<ChatFavoriteCardRow card={makeCard()} labels={[]} onJump={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Метки', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Метки$/ }));
     fireEvent.click(screen.getByRole('button', { name: ui.chat.moreReactions }));
     fireEvent.click(screen.getByRole('button', { name: '⚡' }));
 
@@ -98,7 +100,7 @@ describe('ChatFavoriteCardRow (#1691)', () => {
     render(<ChatFavoriteCardRow card={makeCard()} labels={['⭐']} onJump={vi.fn()} />);
 
     expect(screen.getByText(/согласовали лимит/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Метки', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Метки$/ }));
     fireEvent.click(screen.getByRole('button', { name: '⭐' }));
 
     expect(h.updateMutate).toHaveBeenCalledWith({
