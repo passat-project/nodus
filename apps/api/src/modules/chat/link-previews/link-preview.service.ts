@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { preview as linkpeekPreview, LinkpeekError } from 'linkpeek';
 import { Readable } from 'node:stream';
@@ -22,7 +22,7 @@ import {
 } from './link-preview.guards.js';
 import { LinkPreviewRepository } from './link-preview.repository.js';
 import { isSelfDomain, normalizeUrl, urlDomain } from './url-normalize.js';
-import type { LinkPreviewJob } from './link-preview.queue.js';
+import { LinkPreviewQueue, type LinkPreviewJob } from './link-preview.queue.js';
 
 /** DTO превью в сообщении (клиентский снимок; schema — contracts). */
 export interface LinkPreviewDto {
@@ -32,6 +32,19 @@ export interface LinkPreviewDto {
   siteName: string | null;
   imageUrl: string | null;
 }
+
+/** Контекст для ленивого допрогрева отсутствующего или просроченного превью (#1675). */
+export interface LinkPreviewWarmupTarget {
+  conversationId: string;
+  messageId: string;
+  rawUrl: string;
+  authorId: string;
+}
+
+/** Интервал между повторными ленивыми постановками одного URL за жизнь процесса (1 час). */
+const WARMUP_COOLDOWN_MS = 3600 * 1000;
+/** Ограничение памяти карты прогретых URL (защита от утечки при долгой работе процесса). */
+const WARMUP_MAX_ENTRIES = 5000;
 
 /** Self-домены портала (карточка без фетча, спека #212): прод-домен;
  *  dev/песочница добавляет свои через LINK_PREVIEW_SELF_HOSTS. localhost
@@ -51,6 +64,9 @@ const SELF_HOSTS = (process.env.LINK_PREVIEW_SELF_HOSTS ?? 'nodus.by')
  */
 @Injectable()
 export class LinkPreviewService {
+  /** Память недавно поставленных на ленивый допрогрев URL (нормализованный URL → время мс). */
+  private readonly warmedAt = new Map<string, number>();
+
   constructor(
     private readonly repo: LinkPreviewRepository,
     private readonly eventBus: EventBus,
@@ -59,17 +75,22 @@ export class LinkPreviewService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly rateLimiter: LinkPreviewRateLimiter,
     private readonly logger: PinoLogger,
+    @Optional() private readonly queue?: LinkPreviewQueue,
   ) {
     this.logger.setContext(LinkPreviewService.name);
   }
 
-  /** Обогащение чтения: превью по нормализованным URL (батч, страница ≤100).
-   *  Отсутствующим/expired — заглушка pending (скелетон; lazy-прогрев
-   *  решает отдельно, ставить задачу при чтении не нужно — это делает
-   *  слушатель отправки и повторные показы). */
-  async previewsForUrls(urls: string[]): Promise<Map<string, LinkPreviewDto>> {
+  /** Обогащение чтения с поддержкой stale-while-revalidate и ленивого допрогрева (#1675):
+   *  - уже готовые `ready`-превью отдаются даже после истечения 24ч TTL (не исчезают);
+   *  - отсутствующие и просроченные URL при передаче `warmupTargets` один раз за час
+   *    ставятся в `LinkPreviewQueue` (готовность доезжает по WS `chat.link_preview_ready`);
+   *  - `blocked` и свежие строки в очередь повторно не ставятся. */
+  async previewsForUrls(
+    urls: string[],
+    warmupTargets?: LinkPreviewWarmupTarget[],
+  ): Promise<Map<string, LinkPreviewDto>> {
     const normalized = [...new Set(urls.map(normalizeUrl).filter(Boolean) as string[])];
-    const cached = await this.repo.findAlive(normalized);
+    const cached = await this.repo.findForDisplay(normalized);
     const out = new Map<string, LinkPreviewDto>();
     for (const url of normalized) {
       const row = cached.get(url);
@@ -86,7 +107,39 @@ export class LinkPreviewService {
             },
       );
     }
+    if (warmupTargets && warmupTargets.length > 0 && this.queue) {
+      this.enqueueWarmup(warmupTargets, cached);
+    }
     return out;
+  }
+
+  /** Ставит на фоновый допрогрев только отсутствующие или просроченные (не `blocked`) URL. */
+  private enqueueWarmup(
+    targets: LinkPreviewWarmupTarget[],
+    cached: Map<string, { status: string; isExpired?: boolean }>,
+  ): void {
+    const queue = this.queue;
+    if (!queue) return;
+    const now = Date.now();
+    for (const target of targets) {
+      const normalizedUrl = normalizeUrl(target.rawUrl);
+      if (!normalizedUrl) continue;
+      const row = cached.get(normalizedUrl);
+      if (row && (row.status === 'blocked' || !row.isExpired)) continue;
+      const lastWarmed = this.warmedAt.get(normalizedUrl);
+      if (lastWarmed !== undefined && now - lastWarmed < WARMUP_COOLDOWN_MS) continue;
+      if (this.warmedAt.size >= WARMUP_MAX_ENTRIES) this.warmedAt.clear();
+      this.warmedAt.set(normalizedUrl, now);
+      void queue
+        .enqueue({
+          conversationId: target.conversationId,
+          messageId: target.messageId,
+          rawUrl: target.rawUrl,
+          normalizedUrl,
+          authorId: target.authorId,
+        })
+        .catch(() => undefined);
+    }
   }
 
   private toDto(row: {

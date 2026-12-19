@@ -5,7 +5,7 @@ import { Redis } from 'ioredis';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
-import { previewJobId } from './url-normalize.js';
+import { previewJobId, urlDomain } from './url-normalize.js';
 
 /** Имя без двоеточий (BullMQ запрещает ':' — урок #150), префикс nodus. */
 export const LINK_PREVIEW_QUEUE = 'chat-link-preview';
@@ -57,7 +57,7 @@ export class LinkPreviewQueue implements OnModuleDestroy {
       });
     } catch (error) {
       this.logger.warn(
-        { normalizedUrl: job.normalizedUrl, error },
+        { domain: urlDomain(job.normalizedUrl), error },
         'Превью: постановка не удалась',
       );
     }

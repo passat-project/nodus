@@ -165,12 +165,25 @@ export class MessageDtoMapper {
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
     const firstUrls = rows.map((row) =>
-      row.kind === 'poll' || row.kind === 'system'
+      row.deletedAt !== null || row.kind === 'poll' || row.kind === 'system'
         ? null
         : (extractMessageUrls(row.text)[0] ?? null),
     );
+    const warmupTargets = rows.flatMap((row, index) => {
+      const rawUrl = firstUrls[index];
+      if (!rawUrl) return [];
+      return [
+        {
+          conversationId: row.conversationId,
+          messageId: row.id,
+          rawUrl,
+          authorId: row.authorId,
+        },
+      ];
+    });
     const previews = await this.linkPreviews.previewsForUrls(
       firstUrls.filter((url): url is string => url !== null),
+      warmupTargets,
     );
 
     const rawBlocks = rows.map((row) => (row.deletedAt !== null ? null : this.blockOf(row)));

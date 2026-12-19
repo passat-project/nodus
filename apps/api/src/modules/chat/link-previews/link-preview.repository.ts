@@ -13,13 +13,16 @@ export interface LinkPreviewRow {
   faviconFileId: string | null;
   fetchedAt: Date | null;
   expiresAt: Date | null;
+  /** Истёк ли TTL (для stale-while-revalidate: `ready` показывается, но тихо обновляется). */
+  isExpired?: boolean;
 }
 
 const COLS = Prisma.sql`
   normalized_url AS "normalizedUrl", status, title, description,
   site_name AS "siteName", image_file_id AS "imageFileId",
   favicon_file_id AS "faviconFileId", fetched_at AS "fetchedAt",
-  expires_at AS "expiresAt"
+  expires_at AS "expiresAt",
+  (expires_at IS NOT NULL AND expires_at <= now()) AS "isExpired"
 `;
 
 /** TTL кэша (#212): готовое 24ч, отрицательное 1ч, blocked бессрочно. */
@@ -107,24 +110,43 @@ export class LinkPreviewRepository {
       : null;
   }
 
-  /** Просроченные записи кэша превью ссылок с картинками (для уборки #1238 F4). */
+  /** Превью для показа (stale-while-revalidate, #1675): возвращает все живые
+   *  строки И уже готовые `ready`-карточки с истёкшим TTL (с флагом `isExpired`),
+   *  чтобы превью на старых сообщениях не пропадали через 24 часа и тихо
+   *  обновлялись в фоне. */
+  async findForDisplay(urls: string[]): Promise<Map<string, LinkPreviewRow>> {
+    if (urls.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<LinkPreviewRow[]>(Prisma.sql`
+      SELECT ${COLS} FROM link_previews
+      WHERE normalized_url = ANY(${urls}::text[])
+        AND (expires_at IS NULL OR expires_at > now() OR status = 'ready')
+    `);
+    return new Map(rows.map((row) => [row.normalizedUrl, row]));
+  }
+
+  /** Просроченные записи кэша превью ссылок с картинками (для уборки #1238 F4).
+   *  `ready`-карточки намеренно исключены (#1675): они отображаются по SWR
+   *  и после истечения 24ч, а старая картинка уходит в корзину только при
+   *  замене новым успешным фетчем в `upsertReady`. */
   async findExpiredImageFileIds(): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<Array<{ imageFileId: string }>>(Prisma.sql`
       SELECT DISTINCT image_file_id AS "imageFileId" FROM link_previews
       WHERE image_file_id IS NOT NULL
+        AND status <> 'ready'
         AND expires_at IS NOT NULL
         AND expires_at < now()
     `);
     return rows.map((r) => r.imageFileId);
   }
 
-  /** Сбрасывает `image_file_id` у просроченных записей кэша и возвращает их старые `fileId` (#1238 F4). */
+  /** Сбрасывает `image_file_id` у просроченных не-`ready` записей кэша и возвращает их старые `fileId` (#1238 F4, #1675). */
   async clearExpiredImageFileIds(): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<Array<{ imageFileId: string }>>(Prisma.sql`
       WITH expired AS (
         SELECT id, image_file_id
         FROM link_previews
         WHERE image_file_id IS NOT NULL
+          AND status <> 'ready'
           AND expires_at IS NOT NULL
           AND expires_at < now()
         FOR UPDATE
@@ -138,13 +160,16 @@ export class LinkPreviewRepository {
     return [...new Set(rows.map((r) => r.imageFileId))];
   }
 
-  /** Отрицательный кэш (сетевая ошибка/бот-блокировка/таймаут — час). */
+  /** Отрицательный кэш (сетевая ошибка/бот-блокировка/таймаут — час).
+   *  Если для URL уже было готовое `ready`-превью (#1675 SWR), сохраняем
+   *  последний удачный снимок и лишь откладываем повторное обновление на час. */
   async upsertFailed(normalizedUrl: string): Promise<void> {
     await this.prisma.$executeRaw(Prisma.sql`
       INSERT INTO link_previews (id, normalized_url, status, fetched_at, expires_at)
       VALUES (gen_random_uuid(), ${normalizedUrl}, 'failed', now(), now() + interval '1 hour')
       ON CONFLICT (normalized_url) DO UPDATE SET
-        status = 'failed', fetched_at = now(),
+        status = CASE WHEN link_previews.status = 'ready' THEN 'ready' ELSE 'failed' END,
+        fetched_at = now(),
         expires_at = now() + interval '1 hour', updated_at = now()
     `);
   }
