@@ -195,7 +195,7 @@ function snapshotPagedFavorites(qc: QueryClient): PagedFavoriteSnapshot[] {
   const baseKey = favoriteKeys.list();
   const baseKeyJson = JSON.stringify(baseKey);
   for (const [key, data] of qc.getQueriesData<InfiniteData<FavoritePage, string | null>>({
-    queryKey: favoriteKeys.all,
+    queryKey: [...favoriteKeys.all, 'list'],
   })) {
     // Префикс favoriteKeys.all накрывает также labels и sources (не-страничные).
     if (data !== undefined && !Array.isArray(data.pages)) continue;
@@ -222,7 +222,7 @@ function restorePagedFavorites(qc: QueryClient, snapshots: PagedFavoriteSnapshot
 
 function removeCard(qc: QueryClient, messageId: string): void {
   for (const [key, data] of qc.getQueriesData<InfiniteData<FavoritePage, string | null>>({
-    queryKey: favoriteKeys.all,
+    queryKey: [...favoriteKeys.all, 'list'],
   })) {
     // Префикс favoriteKeys.all накрывает и запрос labels ({items} без
     // страниц) — инцидент #171 04.10: .pages у него нет, map падал
@@ -242,7 +242,7 @@ function removeCard(qc: QueryClient, messageId: string): void {
 function patchCard(qc: QueryClient, messageId: string, patch: Partial<FavoriteCard>): boolean {
   let any = false;
   for (const [key, data] of qc.getQueriesData<InfiniteData<FavoritePage, string | null>>({
-    queryKey: favoriteKeys.all,
+    queryKey: [...favoriteKeys.all, 'list'],
   })) {
     if (!data || !Array.isArray(data.pages)) continue; // labels-запрос — см. removeCard
     let touched = false;

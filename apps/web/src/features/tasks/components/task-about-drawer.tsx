@@ -83,20 +83,20 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   const [membersOpen, setMembersOpen] = useState(false);
   const favoritesCount = useConversationFavoritesCount(conversationId, open);
   // Сбрасываем окно избранного при скрытии панели или смене задачи/беседы,
-  // чтобы скрытое окно не съедало Escape и не держало лишние запросы (#1691).
+  // чтобы скрытое окно не съедало Escape и не оставалось поверх новой задачи (#1691).
   useEffect(() => {
-    if (!open) setFavoritesOpen(false);
+    setFavoritesOpen(false);
   }, [open, conversationId, task.id]);
 
   function handleFavoriteJump(card: FavoriteCard) {
     useJumpStore.getState().request(card.conversationId, card.messageId, card.threadRootId);
-    if (card.threadRootId) {
+    if (card.threadRootId || !onJumpToChat) {
       stageMessengerConversation(card.conversationId);
       stageMessengerThread(card.conversationId, card.threadRootId);
       openCardViaBridge({ kind: 'messenger', id: card.conversationId });
       return;
     }
-    onJumpToChat?.();
+    onJumpToChat();
   }
   const historyQuery = useTaskHistory(task.id);
   // Нажатия действий — строки журнала (#633, аудит Б3). Порядок серверный:
