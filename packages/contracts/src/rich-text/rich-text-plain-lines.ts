@@ -11,7 +11,7 @@ const ALERT_LINE_RE = /^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i
 /** Внутренние токены файлов KB, удаляемые из текста. */
 const FILE_TOKEN_RE = /nodus-file:\/\/[0-9a-f-]+/giu;
 /** Разрешённые схемы/форматы для URL в скобках Markdown-ссылки. */
-const LINK_URL_RE = /^(?:https?:\/\/|mailto:|tel:|\/|\?cards=|portal:\/\/|#)/i;
+const LINK_URL_RE = /^(?:https?:\/\/|mailto:|tel:|\/|\?cards=|portal:\/\/|nodus-file:\/\/|#)/i;
 
 /** Снимает парный маркер (`**`, `__`, `~~`, `*`, `_`) за линейное время O(N). */
 function stripPairedInlineMark(line: string, mark: string): string {
@@ -69,38 +69,47 @@ function stripPairedInlineMark(line: string, mark: string): string {
   return out;
 }
 
-/** Превращает Markdown-ссылки `[текст](url)` в `текст` за линейное время O(N) (без ReDoS). */
+/** Превращает Markdown-ссылки `[текст](url)` в `текст` за линейное время O(N) (без ReDoS).
+ *  Для каждого `](` берётся ближайшая слева `[`, а `[`/`]` внутри `label` запрещены,
+ *  поэтому пометки вида `[П-1]` или `[прим.]` перед ссылкой никогда не склеиваются с ней. */
 function unwrapMarkdownLinks(line: string): string {
   if (!line.includes('](')) return line;
   let out = '';
   let i = 0;
-  let mid = -1;
-  let close = -1;
   while (i < line.length) {
-    const open = line.indexOf('[', i);
-    if (open === -1) {
+    const mid = line.indexOf('](', i);
+    if (mid === -1) {
       out += line.slice(i);
       break;
     }
-    if (mid <= open) {
-      mid = line.indexOf('](', open + 1);
-      close = mid !== -1 ? line.indexOf(')', mid + 2) : -1;
-    }
-    if (mid === -1 || close === -1) {
+    const close = line.indexOf(')', mid + 2);
+    if (close === -1) {
       out += line.slice(i);
       break;
+    }
+    const open = mid > i ? line.lastIndexOf('[', mid - 1) : -1;
+    if (open < i) {
+      out += line.slice(i, mid + 2);
+      i = mid + 2;
+      continue;
     }
     const label = line.slice(open + 1, mid);
     const url = line.slice(mid + 2, close).trim();
-    if (!label.includes('\n') && !url.includes(' ') && LINK_URL_RE.test(url)) {
+    if (
+      !label.includes('\n') &&
+      !label.includes('[') &&
+      !label.includes(']') &&
+      !url.includes(' ') &&
+      LINK_URL_RE.test(url)
+    ) {
       out += line.slice(i, open);
-      // Для неразвёрнутой ссылки вида `[](url)` оставляем URL.
-      out += label.trim().length > 0 ? label : url;
+      // Для неразвёрнутой ссылки вида `[](url)` оставляем URL (кроме внутренних file-токенов).
+      out += label.trim().length > 0 ? label : url.startsWith('nodus-file://') ? '' : url;
       i = close + 1;
       continue;
     }
-    out += line.slice(i, open + 1);
-    i = open + 1;
+    out += line.slice(i, mid + 2);
+    i = mid + 2;
   }
   return out;
 }
@@ -157,10 +166,9 @@ function cleanMarkdownLine(rawLine: string): string {
   }
   line = line.replace(/^(\s*)>\s?/, '$1');
   line = line.replace(/^(\s*)[*+]\s+/, '$1- ');
-  line = line.replace(FILE_TOKEN_RE, '');
 
-  // 4. Разворачиваем ссылки и парные inline-маркеры форматирования.
-  line = unwrapMarkdownLinks(line);
+  // 4. Сначала разворачиваем ссылки (в т. ч. `[файл](nodus-file://...)`), затем чистим голые file-токены.
+  line = unwrapMarkdownLinks(line).replace(FILE_TOKEN_RE, '');
   for (const mark of ['**', '__', '~~', '*', '_']) {
     line = stripPairedInlineMark(line, mark);
   }

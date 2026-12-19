@@ -84,6 +84,22 @@ describe('stripRichTextKeepLines (#1699)', () => {
     expect(cleaned).not.toContain('](user:all)');
   });
 
+  it('не склеивает пометки в квадратных скобках со следующей ссылкой и корректно чистит nodus-file://', () => {
+    expect(stripRichTextKeepLines('[П-1] см. [документ](https://example.com)')).toBe(
+      '[П-1] см. документ',
+    );
+    expect(stripRichTextKeepLines('[не ссылка] текст [документ](https://example.com)')).toBe(
+      '[не ссылка] текст документ',
+    );
+    expect(stripRichTextKeepLines('Текст [прим.] далее [ссылка](https://example.com/a)')).toBe(
+      'Текст [прим.] далее ссылка',
+    );
+    expect(stripRichTextKeepLines('[[внутр](https://example.com)')).toBe('[внутр');
+    expect(
+      stripRichTextKeepLines('См. [файл](nodus-file://550e8400-e29b-41d4-a716-446655440000)'),
+    ).toBe('См. файл');
+  });
+
   it('линейно обрабатывает длинные строки с # и [ без ReDoS', () => {
     const hashes = `${' '.repeat(5000)}${'#'.repeat(5000)}b`;
     const brackets = `${'['.repeat(5000)}](https://example.com)`;
