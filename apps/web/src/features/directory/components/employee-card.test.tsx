@@ -19,7 +19,11 @@ const ME = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const THIRD = '33333333-3333-4333-8333-333333333333';
 
-const state = vi.hoisted(() => ({ loading: false, directEnabled: [] as boolean[] }));
+const state = vi.hoisted(() => ({
+  loading: false,
+  directEnabled: [] as boolean[],
+  directData: undefined as { id: string } | null | undefined,
+}));
 
 const CARD = {
   id: OTHER,
@@ -55,10 +59,14 @@ vi.mock('../../../shared/api/user-relations.js', () => ({
   useAssigneeTasks: () => ({ data: { items: [] }, isLoading: false }),
   useMemberProjects: () => ({ data: { items: [] }, isLoading: false }),
 }));
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => ({ removeQueries: vi.fn() }),
+}));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useDirectConversation: (_userId: string, options?: { enabled?: boolean }) => {
     state.directEnabled.push(options?.enabled ?? true);
-    return { data: { id: 'conv-1' } };
+    return { data: state.directData === undefined ? { id: 'conv-1' } : state.directData };
   },
 }));
 vi.mock('../../../shared/chat/conversation-pane.js', () => ({
@@ -203,6 +211,7 @@ describe('EmployeeCard — анатомия #750', () => {
     act(() => stageEmployeeCardTab(OTHER, 'tasks'));
     // Нижняя карточка не подписана — пристойка ждёт новую верхнюю.
     expect(screen.getByRole('tab', { name: /^Чат/ }).getAttribute('aria-selected')).toBe('true');
+    expect(state.directEnabled[0]).toBe(false);
 
     rerender(<EmployeeCard userId={OTHER} />);
     expect(screen.getByRole('tab', { name: /^Чат/ }).getAttribute('aria-selected')).toBe('true');
@@ -230,5 +239,15 @@ describe('EmployeeCard — анатомия #750', () => {
 
     rerender(<EmployeeCard userId={THIRD} />);
     expect(screen.getByRole('tab', { name: /^Задачи/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('после удаления direct-чата (data === null) показывает кнопку «Написать сообщение» вместо скелетона (#1688)', () => {
+    state.directData = null;
+    try {
+      render(<EmployeeCard userId={OTHER} />);
+      expect(screen.getByRole('button', { name: /Написать сообщение/ })).not.toBeNull();
+    } finally {
+      state.directData = undefined;
+    }
   });
 });

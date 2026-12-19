@@ -335,7 +335,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           pushConversationLifecycle(batcher, queryClient, conversationId, false, payload);
           return;
         case 'chat.member_added':
-          pushConversationLifecycle(batcher, queryClient, conversationId, true, payload);
+          pushConversationLifecycle(batcher, queryClient, conversationId, true, payload, true);
           return;
         case 'chat.member_removed':
         case 'chat.member_role_changed': {

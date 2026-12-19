@@ -202,12 +202,19 @@ export function warmDirectConversationCache(
   queryClient.setQueryData(chatKeys.conversation(ready.id), ready);
   queryClient.setQueryData(chatKeys.conversationLookup(ready.id), ready);
 
+  const meId = useAuthStore.getState().user?.id ?? null;
+  if (ready.type === 'direct' && !isNotesConversation(ready, meId)) {
+    const peer = ready.membersPreview.find((m) => m.id !== meId);
+    if (peer) {
+      queryClient.setQueryData(chatKeys.direct(peer.id), ready);
+    }
+  }
+
   // #1595: пустой личный чат (без сообщений и черновика) не попадает в список
   // до первой отправки/сохранения черновика — иначе простое открытие профиля
   // добавляло бы в список беседу, которой на сервере там нет. Исключения
   // совпадают с серверным предикатом: «Избранное» (с собой), системные
   // беседы компании и не-direct типы.
-  const meId = useAuthStore.getState().user?.id ?? null;
   const isListException =
     ready.type !== 'direct' ||
     isNotesConversation(ready, meId) ||

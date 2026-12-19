@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
@@ -8,6 +10,7 @@ import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useDepartmentsList } from '../../../shared/api/departments-list.js';
 import { useAssigneeTasks, useMemberProjects } from '../../../shared/api/user-relations.js';
 import { ApiError } from '../../../shared/api-client.js';
+import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { useDirectConversation } from '../../../shared/chat/chat-queries.js';
 import {
   subscribeEmployeeCardTab,
@@ -116,6 +119,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // Личный диалог — find-or-create (POST, #343): открытие ПРОФИЛЯ не должно
   // молча создавать диалог. Запрос уходит только после первого открытия
   // вкладки «Чат» (до этого данные не нужны ни ленте, ни панели беседы).
+  const queryClient = useQueryClient();
   const directQuery = useDirectConversation(userId, {
     enabled: !dormant && card?.status !== 'invited' && visited.includes('chat'),
   });
@@ -215,6 +219,20 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
             showAuthor={false}
             emptyLabel={ui.chat.directEmpty}
           />
+        ) : directQuery.data === null ? (
+          <div className="flex h-full items-center justify-center bg-chat-zone">
+            <Empty>
+              <EmptyTitle>{ui.chat.directEmpty}</EmptyTitle>
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  queryClient.removeQueries({ queryKey: chatKeys.direct(userId), exact: true })
+                }
+              >
+                {ui.chat.newMessage}
+              </Button>
+            </Empty>
+          </div>
         ) : directQuery.isError ? (
           <div className="flex h-full items-center justify-center bg-chat-zone">
             <Empty>
