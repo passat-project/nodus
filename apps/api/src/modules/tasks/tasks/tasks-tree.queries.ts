@@ -43,3 +43,34 @@ export async function lockTasksMany(tx: TransactionClient, ids: readonly string[
   await tx.$queryRaw(Prisma.sql`
     SELECT id FROM tasks WHERE id = ANY(${sorted}::uuid[]) ORDER BY id ASC FOR UPDATE`);
 }
+
+/** Ближайший живой предок задачи (мягко удалённые звенья пропускаются); нет — null. */
+export async function queryLiveAncestorId(
+  tx: TransactionClient,
+  taskId: string,
+): Promise<string | null> {
+  const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    WITH RECURSIVE up AS (
+      SELECT p.id, p.parent_id, p.deleted_at, 1 AS depth
+        FROM tasks t JOIN tasks p ON p.id = t.parent_id WHERE t.id = ${taskId}::uuid
+      UNION ALL
+      SELECT p.id, p.parent_id, p.deleted_at, up.depth + 1
+        FROM tasks p JOIN up ON p.id = up.parent_id
+        WHERE up.deleted_at IS NOT NULL AND up.depth < 1000
+    ) SELECT id FROM up WHERE deleted_at IS NULL ORDER BY depth LIMIT 1`);
+  return rows[0]?.id ?? null;
+}
+
+/** Предок ли candidate задачи ancestorId (защита от цикла родителя). */
+export async function queryIsDescendant(
+  tx: TransactionClient,
+  ancestorId: string,
+  candidateId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    WITH RECURSIVE sub AS (
+      SELECT id FROM tasks WHERE parent_id = ${ancestorId}::uuid
+      UNION SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
+    ) SELECT id FROM sub WHERE id = ${candidateId}::uuid LIMIT 1`);
+  return rows.length > 0;
+}

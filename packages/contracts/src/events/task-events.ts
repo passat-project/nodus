@@ -282,11 +282,7 @@ export const taskOverduePayloadSchema = taskEventBaseSchema.extend({
 export type TaskOverduePayload = z.infer<typeof taskOverduePayloadSchema>;
 
 /** Напоминание о скором сроке (за 1 рабочий день по календарю компании, #1676). */
-export const taskDeadlineSoonPayloadSchema = taskEventBaseSchema.extend({
-  title: z.string(),
-  deadline: z.iso.datetime(),
-  creatorId: z.uuid(),
-  assigneeId: z.uuid(),
+export const taskDeadlineSoonPayloadSchema = taskOverduePayloadSchema.extend({
   coexecutorIds: z.array(z.uuid()),
 });
 export type TaskDeadlineSoonPayload = z.infer<typeof taskDeadlineSoonPayloadSchema>;

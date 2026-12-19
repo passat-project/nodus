@@ -1,10 +1,17 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { statesOfPhase } from '@nodus/contracts';
-
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  claimDeadlineSoonTaskNotified,
+  claimOverdueTaskNotified,
+  queryDeadlineSoonToNotify,
+  queryOverdueToNotify,
+  queryTasksByIdsWithParticipants,
+  updateOverdueNotified,
+  type DeadlineScanClaimTarget,
+} from './task-deadline-scan.queries.js';
 import { computeStageKeyAt } from './task-stage-order.helper.js';
 import {
   queryChildrenWithParticipants,
@@ -15,6 +22,8 @@ import {
 import {
   findLiveTaskDescendants,
   lockTasksMany,
+  queryIsDescendant,
+  queryLiveAncestorId,
   type LiveTaskDescendantRow,
 } from './tasks-tree.queries.js';
 import { taskListInclude } from './task-row.js';
@@ -264,114 +273,38 @@ export class TasksRepository {
     return stopTaskRunningTimers(tx, taskId, now);
   }
 
-  /** Ближайший ЖИВОЙ предок задачи (мягко удалённые звенья пропускаются);
-   *  нет — null. Глубина-предохранитель от испорченного дерева. */
-  async liveAncestorId(tx: TransactionClient, taskId: string): Promise<string | null> {
-    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      WITH RECURSIVE up AS (
-        SELECT p.id, p.parent_id, p.deleted_at, 1 AS depth
-          FROM tasks t JOIN tasks p ON p.id = t.parent_id WHERE t.id = ${taskId}::uuid
-        UNION ALL
-        SELECT p.id, p.parent_id, p.deleted_at, up.depth + 1
-          FROM tasks p JOIN up ON p.id = up.parent_id
-          WHERE up.deleted_at IS NOT NULL AND up.depth < 1000
-      ) SELECT id FROM up WHERE deleted_at IS NULL ORDER BY depth LIMIT 1`);
-    return rows[0]?.id ?? null;
+  /** Ближайший ЖИВОЙ предок задачи (мягко удалённые звенья пропускаются); нет — null. */
+  liveAncestorId(tx: TransactionClient, taskId: string): Promise<string | null> {
+    return queryLiveAncestorId(tx, taskId);
   }
 
-  /** Просроченные живые задачи фазы open без уведомления (частичный индекс
-   *  tasks_overdue_scan_idx), старейший срок первым. Сданная работа
-   *  («Утверждение») и итог не просрочены (ADR-0020, дополнение 2). */
+  /** Просроченные живые задачи фазы open без уведомления (индекс `tasks_overdue_scan_idx`). */
   findOverdueToNotify(tx: TransactionClient, now: Date, limit: number) {
-    return tx.task.findMany({
-      where: {
-        deletedAt: null,
-        overdueNotifiedAt: null,
-        deadline: { lt: now },
-        systemState: { in: statesOfPhase('open') },
-      },
-      include: { participants: true },
-      orderBy: [{ deadline: 'asc' }, { id: 'asc' }],
-      take: limit,
-    });
+    return queryOverdueToNotify(tx, now, limit);
   }
 
-  async markOverdueNotified(tx: TransactionClient, id: string, at: Date): Promise<void> {
-    await tx.task.update({ where: { id }, data: { overdueNotifiedAt: at } });
+  markOverdueNotified(tx: TransactionClient, id: string, at: Date): Promise<void> {
+    return updateOverdueNotified(tx, id, at);
   }
 
-  /** Атомарный захват задачи на отправку `task.overdue` (#1676):
-   *  исключает TOCTOU между выборкой и чанками записи (перенос срока, смена
-   *  ответственного, сдача «На утверждении» или перекрытие проходов). */
-  async claimOverdueNotified(
-    tx: TransactionClient,
-    task: { id: string; deadline: Date | null; assigneeId: string },
-    at: Date,
-  ): Promise<boolean> {
-    if (!task.deadline) return false;
-    const res = await tx.task.updateMany({
-      where: {
-        id: task.id,
-        deletedAt: null,
-        overdueNotifiedAt: null,
-        deadline: task.deadline,
-        assigneeId: task.assigneeId,
-        systemState: { in: statesOfPhase('open') },
-      },
-      data: { overdueNotifiedAt: at },
-    });
-    return res.count === 1;
+  /** Атомарный захват задачи на отправку `task.overdue` (#1676). */
+  claimOverdueNotified(tx: TransactionClient, task: DeadlineScanClaimTarget, at: Date) {
+    return claimOverdueTaskNotified(tx, task, at);
   }
 
-  /** Перечитывает актуальные строки с участниками внутри транзакции чанка сканера (#1676):
-   *  гарантирует свежие `projectId`, `creatorId`, `title` и `participants` после `claim*`. */
+  /** Перечитывает актуальные строки с участниками внутри tx чанка сканера (#1676). */
   findByIdsWithParticipants(tx: TransactionClient, ids: readonly string[]) {
-    if (ids.length === 0) return Promise.resolve([]);
-    return tx.task.findMany({
-      where: { id: { in: [...ids] }, deletedAt: null },
-      include: { participants: true },
-    });
+    return queryTasksByIdsWithParticipants(tx, ids);
   }
 
-  /** Живые открытые задачи фазы open со сроком в окне `(now, soonEnd]` без
-   *  напоминания «скоро срок» (частичный индекс `tasks_deadline_soon_scan_idx`, #1676). */
+  /** Живые задачи фазы open со сроком в `(now, soonEnd]` без напоминания (#1676). */
   findDeadlineSoonToNotify(tx: TransactionClient, now: Date, soonEnd: Date, limit: number) {
-    return tx.task.findMany({
-      where: {
-        deletedAt: null,
-        deadlineSoonNotifiedAt: null,
-        overdueNotifiedAt: null,
-        deadline: { gt: now, lte: soonEnd },
-        systemState: { in: statesOfPhase('open') },
-      },
-      include: { participants: true },
-      orderBy: [{ deadline: 'asc' }, { id: 'asc' }],
-      take: limit,
-    });
+    return queryDeadlineSoonToNotify(tx, now, soonEnd, limit);
   }
 
-  /** Атомарный захват задачи на отправку `task.deadline_soon` (#1676):
-   *  исключает TOCTOU при параллельном переносе срока, смене ответственного,
-   *  сдаче «На утверждении» или перекрытии двух проходов сканера. */
-  async claimDeadlineSoonNotified(
-    tx: TransactionClient,
-    task: { id: string; deadline: Date | null; assigneeId: string },
-    at: Date,
-  ): Promise<boolean> {
-    if (!task.deadline) return false;
-    const res = await tx.task.updateMany({
-      where: {
-        id: task.id,
-        deletedAt: null,
-        deadlineSoonNotifiedAt: null,
-        overdueNotifiedAt: null,
-        deadline: task.deadline,
-        assigneeId: task.assigneeId,
-        systemState: { in: statesOfPhase('open') },
-      },
-      data: { deadlineSoonNotifiedAt: at },
-    });
-    return res.count === 1;
+  /** Атомарный захват задачи на отправку `task.deadline_soon` (#1676). */
+  claimDeadlineSoonNotified(tx: TransactionClient, task: DeadlineScanClaimTarget, at: Date) {
+    return claimDeadlineSoonTaskNotified(tx, task, at);
   }
 
   /** Ключ порядка для позиции index в колонке глобальной оси (без самой задачи, #1448). */
@@ -390,17 +323,8 @@ export class TasksRepository {
   }
 
   /** Предок ли candidate задачи taskId (защита от цикла родителя). */
-  async isDescendant(
-    tx: TransactionClient,
-    ancestorId: string,
-    candidateId: string,
-  ): Promise<boolean> {
-    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      WITH RECURSIVE sub AS (
-        SELECT id FROM tasks WHERE parent_id = ${ancestorId}::uuid
-        UNION SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
-      ) SELECT id FROM sub WHERE id = ${candidateId}::uuid LIMIT 1`);
-    return rows.length > 0;
+  isDescendant(tx: TransactionClient, ancestorId: string, candidateId: string): Promise<boolean> {
+    return queryIsDescendant(tx, ancestorId, candidateId);
   }
 
   /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку, #557). */

@@ -111,9 +111,9 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 `UrgentPolicy`: remaining/limit/resetAt — скользящие сутки, старейшая
 отправка + 24ч — и groupMax).
 
-**Системные сообщения (`system/`, #733, #313, #495):** единый вид `kind = 'system'` со
-структурированным JSONB `payload` (`SystemBlock` в `@nodus/contracts`, 18 событий включая
-`task_files_changed` с пачками `files[]` + исторический режим `legacy` при `payload = null`)
+**Системные сообщения (`system/`, #733, #313, #495, #1676):** единый вид `kind = 'system'` со
+структурированным JSONB `payload` (`SystemBlock` в `@nodus/contracts`, 19 событий включая
+`task_files_changed` с пачками `files[]` и `task_deadline_soon` для напоминания за 1 рабочий день + исторический режим `legacy` при `payload = null`)
 и централизованной записью через `SystemMessageService` (для `task.attachment_added` —
 `upsertTaskFilesBatch` с `pg_advisory_xact_lock`, окном склейки 10 мин, тихим
 `chat.message_edited { silent: true }` без уведомлений и батч-гидратацией свежих URL в
