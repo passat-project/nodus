@@ -5,15 +5,15 @@ import { stripRichTextExtensions } from './rich-text-strip-ext.js';
 export { stripRichTextExtensions } from './rich-text-strip-ext.js';
 export { stripRichTextKeepLines } from './rich-text-plain-lines.js';
 
-/** Снимает токены `@[label](user:id)` до неподвижной точки (защита от склейки нового токена). */
-function stripMentionsFixedPoint(text: string): string {
+/** Снимает токены `@[label](user:id)` до неподвижной точки (защита от склейки нового токена).
+ *  Каждая замена строго укорачивает строку, поэтому цикл без жёсткого лимита итераций завершается всегда. */
+export function stripMentionsFixedPoint(text: string): string {
   let out = text;
-  for (let i = 0; i < 8; i += 1) {
+  while (true) {
     const next = stripMentionTokens(out);
-    if (next === out) break;
+    if (next === out) return out;
     out = next;
   }
-  return out;
 }
 
 /**

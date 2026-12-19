@@ -62,4 +62,34 @@ describe('stripRichTextKeepLines (#1699)', () => {
       ['Текст заметки', '- Пункт А', '- Пункт Б'].join('\n'),
     );
   });
+
+  it('сохраняет обратные слэши внутри инлайн-кода и не разворачивает упоминания в блоках кода', () => {
+    const input = [
+      'Путь `\\\\server\\share` и регулярка `foo\\.bar` и `foo \\* bar`',
+      '```txt',
+      '@[Иван](user:all) \\- literal',
+      '```',
+    ].join('\n');
+    expect(stripRichTextKeepLines(input)).toBe(
+      [
+        'Путь \\\\server\\share и регулярка foo\\.bar и foo \\* bar',
+        '@[Иван](user:all) \\- literal',
+      ].join('\n'),
+    );
+  });
+
+  it('полностью снимает глубоко вложенные токены упоминаний (более 8 уровней)', () => {
+    const nested = `${'@['.repeat(20)}x${'](user:all)'.repeat(20)}`;
+    const cleaned = stripRichTextKeepLines(nested);
+    expect(cleaned).not.toContain('](user:all)');
+  });
+
+  it('линейно обрабатывает длинные строки с # и [ без ReDoS', () => {
+    const hashes = `${' '.repeat(5000)}${'#'.repeat(5000)}b`;
+    const brackets = `${'['.repeat(5000)}](https://example.com)`;
+    const start = Date.now();
+    stripRichTextKeepLines(hashes);
+    stripRichTextKeepLines(brackets);
+    expect(Date.now() - start).toBeLessThan(500);
+  });
 });

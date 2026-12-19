@@ -141,4 +141,27 @@ describe('useMessageToTask (#863): «Создать задачу» — всег�
     expect(prefill.projectId).toBe(PROJECT_ID);
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it('очищает Markdown и экранирующие слэши для markdown-сообщения (#1699)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const localWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    useTaskCreateStore.getState().close();
+    const { result } = renderHook(() => useMessageToTask(), { wrapper: localWrapper });
+    await act(async () => {
+      await result.current({
+        id: MESSAGE_ID,
+        text: '**Срочно**: \\- 150 мм\n{c:red}Проверить{/c} 2\\*3',
+        textFormat: 'markdown',
+        conversationId: CONVERSATION_ID,
+        threadRootId: null,
+      });
+    });
+
+    const prefill = useTaskCreateStore.getState().prefill!;
+    expect(prefill.title).toBe('Срочно: - 150 мм');
+    expect(prefill.description).toBe(
+      `${ui.chat.toTaskDescriptionHeader}\n\n> Срочно: - 150 мм\n> Проверить 2*3`,
+    );
+  });
 });

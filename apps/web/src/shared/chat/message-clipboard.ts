@@ -61,6 +61,32 @@ const DROPPED_CLIPBOARD_TAGS = new Set([
 /** Строгий белый список допустимых URL-схем для `<a href>` в буфере обмена. */
 const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|tel:|\/(?![/\\]|%5c|%2f)|\?cards=|#)/i;
 
+/** Блочные теги, на границе которых при извлечении plain-текста из фрагмента нужен перенос строки. */
+const BLOCK_TEXT_TAGS = new Set([
+  'P',
+  'DIV',
+  'LI',
+  'BLOCKQUOTE',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'TR',
+  'PRE',
+  'HR',
+]);
+
+/** Проверяет наличие управляющих ASCII-символов (в т. ч. `\t`, `\n`, `\r`), которые WHATWG URL вырезает. */
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** Полезная нагрузка для записи в системный буфер обмена. */
 export interface ClipboardPayload {
   /** Чистый человекочитаемый текст (без Markdown-артефактов и экранирующих слэшей). */
@@ -78,6 +104,13 @@ function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
 
   const el = node as Element;
   const tag = el.tagName.toUpperCase();
+  // Чип упоминания (`<button data-slot="mention-chip">`) хранит имя сотрудника / `@all`:
+  // не теряем его при санитайзе HTML (превращаем в безопасный `<span>` с текстом).
+  if (tag === 'BUTTON' && el.getAttribute('data-slot') === 'mention-chip') {
+    const span = targetDoc.createElement('span');
+    span.textContent = el.textContent ?? '';
+    return span;
+  }
   if (DROPPED_CLIPBOARD_TAGS.has(tag)) return null;
 
   if (!SAFE_CLIPBOARD_TAGS.has(tag)) {
@@ -93,7 +126,7 @@ function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
   const out = targetDoc.createElement(tag.toLowerCase());
   if (tag === 'A') {
     const href = el.getAttribute('href')?.trim() ?? '';
-    if (SAFE_HREF_RE.test(href)) {
+    if (href && !hasControlChars(href) && SAFE_HREF_RE.test(href)) {
       out.setAttribute('href', href);
     }
   } else if (tag === 'SPAN') {
@@ -177,6 +210,40 @@ export function extractPlainFromDom(element: Element): string {
   return (raw ?? '').trim();
 }
 
+/** Извлекает текст из `DocumentFragment` с сохранением переносов строк на `<br>` и блочных тегах. */
+export function extractPlainFromFragment(fragment: DocumentFragment): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent ?? '');
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = (node as Element).tagName.toUpperCase();
+    if (tag === 'BR') {
+      parts.push('\n');
+      return;
+    }
+    const isBlock = BLOCK_TEXT_TAGS.has(tag);
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1]!.endsWith('\n')) {
+      parts.push('\n');
+    }
+    for (const child of Array.from(node.childNodes)) {
+      walk(child);
+    }
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1]!.endsWith('\n')) {
+      parts.push('\n');
+    }
+  };
+  for (const child of Array.from(fragment.childNodes)) {
+    walk(child);
+  }
+  return parts
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /** Формирует полезную нагрузку копирования целого сообщения (#1699):
  *  сначала из живого DOM `[data-slot="message-text"]` (чистый текст + HTML при markdown),
  *  а если DOM-узла нет — чистит исходный текст через `stripRichTextKeepLines`. */
@@ -211,11 +278,14 @@ async function writePlainFallback(plain: string): Promise<void> {
   area.style.position = 'fixed';
   area.style.opacity = '0';
   document.body.appendChild(area);
-  area.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(area);
-  if (!ok) {
-    throw new Error('execCommand copy failed');
+  try {
+    area.select();
+    const ok = document.execCommand('copy');
+    if (!ok) {
+      throw new Error('execCommand copy failed');
+    }
+  } finally {
+    area.remove();
   }
 }
 

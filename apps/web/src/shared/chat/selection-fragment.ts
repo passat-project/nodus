@@ -11,7 +11,11 @@
  * что выделение целиком внутри СВОЕГО контейнера.
  */
 
-import { sanitizeClipboardHtml, wrapWithInlineAncestors } from './message-clipboard.js';
+import {
+  extractPlainFromFragment,
+  sanitizeClipboardHtml,
+  wrapWithInlineAncestors,
+} from './message-clipboard.js';
 
 /** Селектор хоста основного текста сообщения внутри контейнера. */
 const TEXT_HOST_SELECTOR = '[data-slot="message-text"]';
@@ -64,25 +68,24 @@ function clipRangeToHost(range: Range, host: Element): Range | null {
   return clipped.collapsed ? null : clipped;
 }
 
-/** Извлекает текст (и безопасный HTML при `withHtml`) пересечения выделения
+/** Извлекает текст (и безопасный HTML при `withHtml = true`) пересечения выделения
  *  с хостом основного текста сообщения. Когда оба конца внутри хоста, берём
- *  `selection.toString()` — в браузерах он лучше сохраняет переносы строк. */
+ *  `selection.toString()`; при обрезке до хоста — `extractPlainFromFragment`,
+ *  чтобы не терять переносы строк между абзацами и списками. */
 function readHostFragment(
   selection: Selection,
   host: Element,
+  withHtml = true,
 ): { text: string; html: string | null } | null {
   const range = selection.getRangeAt(0);
   const bothInside = host.contains(range.startContainer) && host.contains(range.endContainer);
   const targetRange = bothInside ? range : clipRangeToHost(range, host);
   if (!targetRange) return null;
-  const raw = bothInside ? selection.toString() : targetRange.toString();
-  const text = raw.trim();
+  const cloned = bothInside && !withHtml ? null : targetRange.cloneContents();
+  const text = (bothInside ? selection.toString() : extractPlainFromFragment(cloned!)).trim();
   if (text.length === 0) return null;
-  const wrapped = wrapWithInlineAncestors(
-    targetRange.cloneContents(),
-    targetRange.commonAncestorContainer,
-    host,
-  );
+  if (!withHtml) return { text, html: null };
+  const wrapped = wrapWithInlineAncestors(cloned!, targetRange.commonAncestorContainer, host);
   const html = sanitizeClipboardHtml(wrapped);
   return { text, html };
 }
@@ -94,7 +97,7 @@ export function selectionFragmentIn(container: Element): string | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const host = container.querySelector(TEXT_HOST_SELECTOR);
   if (!host) return null;
-  return readHostFragment(selection, host)?.text ?? null;
+  return readHostFragment(selection, host, false)?.text ?? null;
 }
 
 /** Захват выделения внутри контейнера сообщения для цитирования и копирования.

@@ -117,10 +117,13 @@ async function projectIdOfConversation(
 export function useMessageToTask() {
   const queryClient = useQueryClient();
   return async (
-    message: Pick<ChatMessage, 'id' | 'text' | 'textFormat' | 'conversationId' | 'threadRootId'>,
+    message: Pick<ChatMessage, 'id' | 'text' | 'conversationId' | 'threadRootId'> &
+      Partial<Pick<ChatMessage, 'textFormat'>>,
   ) => {
-    const rawText = stripMentionTokens(message.text).trim();
-    const text = message.textFormat === 'markdown' ? stripRichTextKeepLines(message.text) : rawText;
+    const text =
+      message.textFormat === 'markdown'
+        ? stripRichTextKeepLines(message.text)
+        : stripMentionTokens(message.text).trim();
     // Название задачи всегда однострочный plain-текст без Markdown и экранирующих слэшей (#1699).
     const firstLine = text.split('\n')[0]?.trim() ?? '';
     const conversation = cachedConversation(queryClient, message.conversationId);
@@ -151,7 +154,7 @@ export function useMarkMessageAsResult() {
       message,
     }: {
       taskId: string;
-      message: Pick<ChatMessage, 'id' | 'text' | 'textFormat'>;
+      message: Pick<ChatMessage, 'id' | 'text'> & Partial<Pick<ChatMessage, 'textFormat'>>;
     }) => {
       const cleanText =
         message.textFormat === 'markdown'

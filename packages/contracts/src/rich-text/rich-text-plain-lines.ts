@@ -1,16 +1,5 @@
-import { stripMentionTokens } from '../chat/mention-tokens.js';
+import { stripMentionsFixedPoint } from './rich-text-plain.js';
 import { stripRichTextExtensions } from './rich-text-strip-ext.js';
-
-/** Снимает токены `@[label](user:id)` до неподвижной точки (защита от склейки). */
-function stripMentionsFixedPoint(text: string): string {
-  let out = text;
-  for (let i = 0; i < 8; i += 1) {
-    const next = stripMentionTokens(out);
-    if (next === out) break;
-    out = next;
-  }
-  return out;
-}
 
 /** Экранируемые в расширенном Markdown символы Nodus. */
 const ESCAPED_MD_CHAR_RE = /\\([\\*_~`[\]+={}\-.>#|()!])/g;
@@ -80,24 +69,24 @@ function stripPairedInlineMark(line: string, mark: string): string {
   return out;
 }
 
-/** Превращает Markdown-ссылки `[текст](url)` в `текст` за линейное время (без ReDoS). */
+/** Превращает Markdown-ссылки `[текст](url)` в `текст` за линейное время O(N) (без ReDoS). */
 function unwrapMarkdownLinks(line: string): string {
   if (!line.includes('](')) return line;
   let out = '';
   let i = 0;
+  let mid = -1;
+  let close = -1;
   while (i < line.length) {
     const open = line.indexOf('[', i);
     if (open === -1) {
       out += line.slice(i);
       break;
     }
-    const mid = line.indexOf('](', open + 1);
-    if (mid === -1) {
-      out += line.slice(i);
-      break;
+    if (mid <= open) {
+      mid = line.indexOf('](', open + 1);
+      close = mid !== -1 ? line.indexOf(')', mid + 2) : -1;
     }
-    const close = line.indexOf(')', mid + 2);
-    if (close === -1) {
+    if (mid === -1 || close === -1) {
       out += line.slice(i);
       break;
     }
@@ -116,6 +105,19 @@ function unwrapMarkdownLinks(line: string): string {
   return out;
 }
 
+/** Срезает хвостовые `#` ATX-заголовка за линейное время O(N) без квадратичного backtracking. */
+function trimTrailingHeadingHashes(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end -= 1;
+  const beforeHashes = end;
+  while (end > 0 && line[end - 1] === '#') end -= 1;
+  if (end < beforeHashes && end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) {
+    while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end -= 1;
+    return line.slice(0, end);
+  }
+  return line;
+}
+
 /** Очищает одну обычную строку Markdown (вне fenced code block) с сохранением смысла. */
 function cleanMarkdownLine(rawLine: string): string {
   const tokens: string[] = [];
@@ -125,32 +127,34 @@ function cleanMarkdownLine(rawLine: string): string {
     return `${TOKEN_PREFIX}${id}${TOKEN_PREFIX}`;
   };
 
-  // 1. Защищаем экранированные символы (`\-` -> `-`, `\*` -> `*`, `\.` -> `.` и т. д.).
-  let line = rawLine.replace(ESCAPED_MD_CHAR_RE, (_match, ch: string) => stash(ch));
-
-  // 2. Защищаем инлайн-код (снимая обратные кавычки, но не трогая символы внутри).
+  // 1. Сначала изолируем инлайн-код (`...`) — внутри него обратные слэши буквальны.
   let withCode = '';
   let pos = 0;
-  while (pos < line.length) {
-    const tick = line.indexOf('`', pos);
+  while (pos < rawLine.length) {
+    const tick = rawLine.indexOf('`', pos);
     if (tick === -1) {
-      withCode += line.slice(pos);
+      withCode += rawLine.slice(pos);
       break;
     }
-    const closeTick = line.indexOf('`', tick + 1);
+    const closeTick = rawLine.indexOf('`', tick + 1);
     if (closeTick === -1) {
-      withCode += line.slice(pos);
+      withCode += rawLine.slice(pos);
       break;
     }
-    withCode += line.slice(pos, tick);
-    withCode += stash(line.slice(tick + 1, closeTick));
+    withCode += rawLine.slice(pos, tick);
+    withCode += stash(rawLine.slice(tick + 1, closeTick));
     pos = closeTick + 1;
   }
-  line = withCode;
+
+  // 2. Вне инлайн-кода защищаем экранированные символы (`\-` -> `-`, `\*` -> `*`, `\.` -> `.`).
+  let line = withCode.replace(ESCAPED_MD_CHAR_RE, (_match, ch: string) => stash(ch));
 
   // 3. Снимаем блочные префиксы (заголовок, цитата, маркер неупорядоченного списка).
+  const isHeading = /^\s*#{1,6}\s+/.test(line);
   line = line.replace(/^(\s*)#{1,6}\s+/, '$1');
-  line = line.replace(/\s+#+\s*$/, '');
+  if (isHeading) {
+    line = trimTrailingHeadingHashes(line);
+  }
   line = line.replace(/^(\s*)>\s?/, '$1');
   line = line.replace(/^(\s*)[*+]\s+/, '$1- ');
   line = line.replace(FILE_TOKEN_RE, '');
@@ -177,9 +181,7 @@ function cleanMarkdownLine(rawLine: string): string {
 export function stripRichTextKeepLines(text: string): string {
   if (!text) return '';
   const sanitized = text.replace(/\uE000/g, '').replace(/\r\n/gu, '\n');
-  const withoutMentions = stripMentionsFixedPoint(sanitized);
-  const withoutExt = stripRichTextExtensions(withoutMentions);
-  const lines = withoutExt.split('\n');
+  const lines = sanitized.split('\n');
   const out: string[] = [];
   let inFence = false;
 
@@ -190,14 +192,19 @@ export function stripRichTextKeepLines(text: string): string {
       continue;
     }
     if (inFence) {
+      // Внутри fenced code block содержимое сохраняется буквально (в т. ч. `@[...](user:...)`).
       out.push(rawLine);
       continue;
     }
     if (ALERT_LINE_RE.test(rawLine)) continue;
-    out.push(cleanMarkdownLine(rawLine).trimEnd());
+    const withoutMentions = stripMentionsFixedPoint(rawLine);
+    const withoutExt = stripRichTextExtensions(withoutMentions);
+    const cleaned = cleanMarkdownLine(withoutExt).trimEnd();
+    out.push(stripMentionsFixedPoint(cleaned));
   }
 
-  return stripMentionsFixedPoint(out.join('\n'))
+  return out
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
