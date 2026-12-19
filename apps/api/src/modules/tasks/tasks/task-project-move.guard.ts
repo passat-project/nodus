@@ -60,7 +60,7 @@ export async function lockAffectedProjects(
 }
 
 /** Все роли участников проекта для фильтрации WS-аудитории секретного проекта. */
-const ALL_PROJECT_ROLES = ['manager', 'assistant', 'participant', 'observer'] as const;
+export const ALL_PROJECT_ROLES = ['manager', 'assistant', 'participant', 'observer'] as const;
 
 /**
  * Ограничивает аудиторию событий задачи (`task.updated`, `task.assigned`) участниками

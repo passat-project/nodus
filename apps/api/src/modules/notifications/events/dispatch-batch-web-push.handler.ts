@@ -43,7 +43,8 @@ interface DispatchBatchPayload {
  * Подписчик `notification.dispatch_batch` для доставки Web Push (#1283, #1624, ADR-0064):
  * при `> 1` получателе (групповые чаты, задачи с соисполнителями, массовые письма)
  * писатели эмитят пакетное событие `dispatch_batch` вместо одиночных `dispatch_requested`.
- * Хендлер отбирает не-`low`, не-`silent` и не-`chat.message_edited` уведомления,
+ * Хендлер отбирает не-`low`, не-`silent` и не входящие в `WEB_PUSH_EXCLUDED_KINDS`
+ * (`chat.message_edited`, `task.deadline_soon`) уведомления,
  * одним индексным батч-запросом (`findSubscribedUserIds`) отсеивает пользователей без
  * активных push-подписок и ставит реальных получателей с метаданными для `delay`.
  */

@@ -108,7 +108,8 @@ export async function claimDeadlineSoonTaskNotified(
   task: DeadlineScanClaimTarget,
   at: Date,
 ): Promise<boolean> {
-  if (!task.deadline) return false;
+  // Срок уже наступил/прошёл между выборкой и захватом — задачу обработает ветка просрочки.
+  if (!task.deadline || task.deadline <= at) return false;
   const res = await tx.task.updateMany({
     where: {
       id: task.id,

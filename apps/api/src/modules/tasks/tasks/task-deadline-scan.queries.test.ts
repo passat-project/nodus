@@ -82,6 +82,14 @@ describe('task-deadline-scan.queries (#1676)', () => {
         now,
       ),
     ).toBe(false);
+    // Срок уже наступил/прошёл между выборкой и захватом.
+    expect(
+      await claimDeadlineSoonTaskNotified(
+        client,
+        { id: 't1', deadline: now, assigneeId: 'u1' },
+        now,
+      ),
+    ).toBe(false);
 
     expect(
       await claimOverdueTaskNotified(client, { id: 't1', deadline, assigneeId: 'u1' }, now),

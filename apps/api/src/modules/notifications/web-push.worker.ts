@@ -22,7 +22,7 @@ import { WebPushService } from './web-push.service.js';
 
 /**
  * In-process BullMQ-воркер доставки Web Push (#1283, #1624, ADR-0064):
- * - читает актуальную строку уведомления из БД (пропускает прочитанные/удалённые/`low`/`chat.message_edited`);
+ * - читает актуальную строку уведомления из БД (пропускает прочитанные/удалённые/`low`/исключённые в `WEB_PUSH_EXCLUDED_KINDS`);
  * - для чатовых уведомлений перепроверяет `memberState` (`snoozed`, `muted`, `lastReadSeq`/`lastReadAt`),
  *   закрывая гонку outbox `chat.message_read` после grace period;
  * - запускается только при активном `WEB_PUSH_ENABLED=true` и включённых воркерах (I11).

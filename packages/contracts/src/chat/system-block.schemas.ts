@@ -130,7 +130,7 @@ export const systemBlockSchema = z.object({
   fromName: z.string().max(120).nullable().optional(),
   /** Новое имя ответственного (`assignee_changed`). */
   toName: z.string().max(120).optional(),
-  /** ISO-дата истекшего крайнего срока (`task_overdue`). */
+  /** ISO-дата крайнего срока (`task_overdue` и `task_deadline_soon`). */
   deadline: z.iso.datetime().optional(),
   /** Регистрационный номер письма (`letter_lifecycle`). */
   regNumber: z.string().max(80).nullable().optional(),

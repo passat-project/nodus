@@ -13,11 +13,14 @@ import { createRedisClient, duplicateRedisClient } from '../../../core/redis/red
 import { PinoLogger } from 'nestjs-pino';
 import { COUNTER_THRESHOLDS, TASK_EVENTS, workdayDeadlineCutoff } from '@nodus/contracts';
 
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
-import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
+import { ALL_PROJECT_ROLES } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export const OVERDUE_QUEUE = 'task-overdue';
@@ -115,7 +118,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     cache: Map<string, 'open' | Set<string>>,
     projectId: string | null | undefined,
     rawAudience: readonly string[],
-    tx: Parameters<typeof filterSecretProjectAudience>[3],
+    tx?: TransactionClient,
   ): Promise<string[]> {
     if (!this.projects || !projectId || rawAudience.length === 0) return [...rawAudience];
     let entry = cache.get(projectId);
@@ -125,11 +128,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
           ? await this.projects.visibilityOf(projectId, tx)
           : null;
       if (visibility === 'secret' && typeof this.projects.usersWithRoles === 'function') {
-        const members = await this.projects.usersWithRoles(
-          projectId,
-          ['manager', 'assistant', 'participant', 'observer'],
-          tx,
-        );
+        const members = await this.projects.usersWithRoles(projectId, ALL_PROJECT_ROLES, tx);
         entry = new Set(members);
       } else {
         entry = 'open';
@@ -145,10 +144,12 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     let notified = 0;
     for (let i = 0; i < due.length; i += CHUNK_SIZE) {
       const chunk = due.slice(i, i + CHUNK_SIZE);
+      // Канонический порядок `id ASC` перед захватом строк (защита от AB-BA deadlock 40P01).
+      const orderedChunk = [...chunk].sort((a, b) => a.id.localeCompare(b.id));
       notified += await this.txRunner.run(async (tx) => {
         const claimedIds: string[] = [];
         const claimedFallback = new Map<string, (typeof chunk)[number]>();
-        for (const task of chunk) {
+        for (const task of orderedChunk) {
           const claimed =
             typeof this.tasks.claimOverdueNotified === 'function'
               ? await this.tasks.claimOverdueNotified(tx, task, now)
@@ -204,10 +205,12 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     let notified = 0;
     for (let i = 0; i < soon.length; i += CHUNK_SIZE) {
       const chunk = soon.slice(i, i + CHUNK_SIZE);
+      // Канонический порядок `id ASC` перед захватом строк (защита от AB-BA deadlock 40P01).
+      const orderedChunk = [...chunk].sort((a, b) => a.id.localeCompare(b.id));
       notified += await this.txRunner.run(async (tx) => {
         const claimedIds: string[] = [];
         const claimedFallback = new Map<string, (typeof chunk)[number]>();
-        for (const task of chunk) {
+        for (const task of orderedChunk) {
           const claimed = await this.tasks.claimDeadlineSoonNotified(tx, task, now);
           if (!claimed) continue;
           claimedIds.push(task.id);

@@ -194,7 +194,7 @@ export class TaskFieldsWriter {
         Object.assign(data, { overdueNotifiedAt: null, deadlineSoonNotifiedAt: null });
     }
     const newAssigneeId =
-      patch.assigneeId !== undefined && patch.assigneeId !== row.assigneeId
+      patch.assigneeId !== undefined && patch.assigneeId !== before.assigneeId
         ? patch.assigneeId
         : undefined;
     const reassigned = newAssigneeId !== undefined;
