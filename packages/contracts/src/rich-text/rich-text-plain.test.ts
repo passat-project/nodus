@@ -114,4 +114,10 @@ describe('stripRichTextToPlain — безопасность и линейная 
       `См. папку portal://project_node/${id} и курсив`,
     );
   });
+
+  it('вырезает строку-разделитель GFM-таблицы в превью и поиске', () => {
+    const table = ['| ФИО | Отдел |', '| --- | :---: |', '| Иванов | ОКР |'].join('\n');
+    expect(stripRichTextToPlain(table)).toBe('ФИО Отдел Иванов ОКР');
+    expect(stripRichTextToPlain('A | B\n--- | ---\n1 | 2')).toBe('A B 1 2');
+  });
 });

@@ -267,6 +267,12 @@ export function createRichTextExtensions({
     NodusTextColor,
     NodusHighlight,
     NodusFormattingShortcuts,
+    // Таблицы включены и в профиле `chat` для умной вставки (Ctrl+V Markdown/HTML/TSV),
+    // при этом кнопка ручной вставки в тулбаре чата скрыта (`isDoc`).
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
     Placeholder.configure({ placeholder }),
   ];
 
@@ -274,13 +280,5 @@ export function createRichTextExtensions({
     return [...base, NodusMention, NodusEntityLink];
   }
 
-  return [
-    ...base,
-    TaskList,
-    TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: false }),
-    TableRow,
-    TableHeader,
-    TableCell,
-  ];
+  return [...base, TaskList, TaskItem.configure({ nested: true })];
 }

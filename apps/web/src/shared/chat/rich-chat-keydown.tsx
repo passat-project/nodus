@@ -1,21 +1,14 @@
 import type { Editor } from '@tiptap/react';
-import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { Input } from '@nodus/ui/components/input';
-import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 
 import { markEscapePassthrough } from '../lib/overlay-layers.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { detectEntityMentionQuery, detectMentionQuery } from './composer-mentions.js';
 import { useForwardPending } from './forward-pending.js';
+import { RichMentionEditPopover, type MentionEditTarget } from './rich-chat-mention-popover.js';
+import { hasSelectionAncestor } from './rich-chat-table-paste.js';
 import { isNewlineShortcut, isSendShortcut } from './send-keys.js';
 
-export interface MentionEditTarget {
-  pos: number;
-  id: string;
-  label: string;
-  rect: DOMRect;
-}
+export { RichMentionEditPopover, type MentionEditTarget };
 
 /** Определяет активный запрос сущности (`++` или `@@`) прямо перед кареткой в ProseMirror (#1395). */
 export function detectEditorEntityMentionQuery(editor: Editor): {
@@ -147,6 +140,21 @@ export function handleRichChatKeyDown(
   ctx: RichChatKeyContext,
 ): boolean {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+  const { $from } = view.state.selection;
+  const inTable = hasSelectionAncestor($from, ['tableCell', 'tableHeader']);
+
+  // Внутри ячейки таблицы Ctrl+Enter / Cmd+Enter отправляет сообщение, а Enter переносит строку.
+  if (
+    inTable &&
+    event.key === 'Enter' &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    !event.altKey
+  ) {
+    event.preventDefault();
+    ctx.onSubmit();
+    return true;
+  }
 
   if (isNewlineShortcut(event)) {
     event.preventDefault();
@@ -205,16 +213,9 @@ export function handleRichChatKeyDown(
   }
 
   if (isSendShortcut(event)) {
-    const { $from } = view.state.selection;
     const inCode = $from.parent.type.name === 'codeBlock';
-    let inList = false;
-    for (let d = $from.depth; d > 0; d -= 1) {
-      if ($from.node(d).type.name === 'listItem') {
-        inList = true;
-        break;
-      }
-    }
-    if (!inCode && !inList) {
+    const inList = hasSelectionAncestor($from, ['listItem']);
+    if (!inCode && !inList && !inTable) {
       event.preventDefault();
       ctx.onSubmit();
       return true;
@@ -249,6 +250,7 @@ export function handleRichChatKeyDown(
     !event.ctrlKey &&
     !event.metaKey &&
     !event.altKey &&
+    !inTable &&
     view.state.doc.textContent.length === 0 &&
     !ctx.hasEdit &&
     !ctx.hasReply &&
@@ -261,66 +263,4 @@ export function handleRichChatKeyDown(
   }
 
   return false;
-}
-
-/** Поповер редактирования склонения или удаления чипа `@упоминания` в `RichChatField`. */
-export function RichMentionEditPopover({
-  target,
-  label,
-  onLabelChange,
-  onApply,
-  onRemove,
-  onClose,
-}: {
-  target: MentionEditTarget;
-  label: string;
-  onLabelChange: (next: string) => void;
-  onApply: () => void;
-  onRemove: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <Popover open onOpenChange={(open) => !open && onClose()}>
-      <PopoverAnchor
-        virtualRef={{
-          current: { getBoundingClientRect: () => target.rect },
-        }}
-      />
-      <PopoverContent
-        mobileSheet={false}
-        align="start"
-        sideOffset={6}
-        className="z-70 w-64 rounded-xl border border-border bg-popover p-2.5 shadow-md"
-      >
-        <div className="space-y-2">
-          <Input
-            value={label}
-            onChange={(event) => onLabelChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                onApply();
-              }
-            }}
-            className="h-8 text-xs"
-            autoFocus
-          />
-          <div className="flex items-center justify-between gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={onRemove}
-              className="h-7 px-2 text-xs text-danger hover:text-danger"
-            >
-              {ui.common.remove}
-            </Button>
-            <Button type="button" size="sm" onClick={onApply} className="h-7 px-2.5 text-xs">
-              {ui.common.save}
-            </Button>
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
 }

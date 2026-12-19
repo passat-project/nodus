@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   attachmentRenameSchema,
   forwardMessagesBodySchema,
+  MESSAGE_TEXT_MAX_LENGTH,
   messageReactionToggleBodySchema,
   type ChatMessage,
   type MessagePin,
@@ -25,7 +26,7 @@ const editInput = z
   .object({
     conversationId: z.uuid(),
     messageId: z.uuid(),
-    text: z.string().trim().max(4000),
+    text: z.string().trim().max(MESSAGE_TEXT_MAX_LENGTH),
     attachmentIds: z.array(z.uuid()).max(20).optional(),
     attachmentRenames: z.array(attachmentRenameSchema).max(20).optional(),
   })

@@ -13,6 +13,7 @@ import {
 } from './composer-mention-autocomplete.js';
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
+import { tryHandleTablePaste } from './rich-chat-table-paste.js';
 import {
   EMPTY_RICH_CHAT_MENTION_STATE,
   useRichChatEffects,
@@ -120,12 +121,15 @@ export function RichChatField({
           callbacksRef.current.onPasteFiles?.(files);
           return true;
         }
-        // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
         const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const html = event.clipboardData?.getData('text/html') ?? '';
+        const currentEditor = editorRef.current;
+        if (tryHandleTablePaste(currentEditor, event, plain, html)) return true;
+        // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
         const pasteNodes = buildEntityLinkPasteContent(plain);
-        if (!pasteNodes || !editorRef.current) return false;
+        if (!pasteNodes || !currentEditor) return false;
         event.preventDefault();
-        editorRef.current.chain().focus().insertContent(pasteNodes).run();
+        currentEditor.chain().focus().insertContent(pasteNodes).run();
         return true;
       },
       handleClick: (view, pos, event) => {

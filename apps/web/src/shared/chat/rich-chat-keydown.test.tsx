@@ -108,6 +108,51 @@ describe('handleRichChatKeyDown — клавиатура визуального 
     }
   });
 
+  it('не отправляет по Enter внутри ячейки таблицы и сохраняет GFM-таблицу при round-trip', () => {
+    const md = '| ФИО | Отдел |\n| --- | --- |\n| Иванов | ОКР |';
+    const { editor, destroy } = makeChatEditor(md);
+    try {
+      let cellPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (cellPos === -1 && node.type.name === 'tableCell') {
+          cellPos = pos + 2;
+        }
+      });
+      expect(cellPos).toBeGreaterThan(0);
+      editor.commands.setTextSelection(cellPos);
+
+      const ctx = makeCtx();
+      expect(handleRichChatKeyDown(editor.view, keyEvt('Enter'), ctx)).toBe(false);
+      expect(ctx.onSubmit).not.toHaveBeenCalled();
+
+      // Внутри ячейки Ctrl+Enter и Cmd+Enter отправляют сообщение.
+      expect(handleRichChatKeyDown(editor.view, keyEvt('Enter', { ctrlKey: true }), ctx)).toBe(
+        true,
+      );
+      expect(handleRichChatKeyDown(editor.view, keyEvt('Enter', { metaKey: true }), ctx)).toBe(
+        true,
+      );
+      expect(ctx.onSubmit).toHaveBeenCalledTimes(2);
+
+      const serialized = editor.getMarkdown();
+      expect(serialized).toContain('ФИО');
+      expect(serialized).toContain('Иванов');
+      expect(serialized).toContain('|');
+
+      // Пустая таблица по ArrowUp не запускает редактирование последнего сообщения.
+      editor.commands.setContent('| | |\n| --- | --- |\n| | |', { contentType: 'markdown' });
+      let emptyCellPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (emptyCellPos === -1 && node.type.name === 'tableCell') emptyCellPos = pos + 2;
+      });
+      editor.commands.setTextSelection(emptyCellPos);
+      expect(handleRichChatKeyDown(editor.view, keyEvt('ArrowUp'), ctx)).toBe(false);
+      expect(ctx.onEditLast).not.toHaveBeenCalled();
+    } finally {
+      destroy();
+    }
+  });
+
   it('управляет автокомплитом @упоминаний и плашкой стикеров', () => {
     const { editor, destroy } = makeChatEditor('@ив');
     try {

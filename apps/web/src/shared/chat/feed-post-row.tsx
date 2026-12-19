@@ -95,7 +95,7 @@ export const FeedPostRow = memo(function FeedPostRow({
           selected={selected}
           onToggle={onToggle}
           className={cn(
-            'max-w-[min(100%,42rem)]',
+            'rt-post-row max-w-[min(100%,42rem)]',
             hasListAttachments && 'min-w-[min(100%,18.75rem)]',
           )}
         >

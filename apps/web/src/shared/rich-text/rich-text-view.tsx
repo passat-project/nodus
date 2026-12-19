@@ -1,4 +1,4 @@
-import { Children, memo, useCallback, useMemo, type ReactNode } from 'react';
+import { Children, lazy, memo, Suspense, useCallback, useMemo, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -8,6 +8,11 @@ import { cn } from '@nodus/ui/lib/utils';
 import { openCardViaBridge } from '../lib/card-bridge.js';
 import { remarkNodusRichText } from './remark-nodus-rich-text.js';
 import './rich-text.css';
+
+/** Ленивая обёртка таблиц: не раздувает стартовый чанк для сообщений без таблиц. */
+const LazyRichTextTable = lazy(() =>
+  import('./rich-text-table.js').then((m) => ({ default: m.RichTextTable })),
+);
 
 /**
  * Строгая схема санитайзера rehype-sanitize (ADR-0063, #720):
@@ -114,7 +119,9 @@ export const RichTextView = memo(function RichTextView({
   const components = useMemo(
     () => ({
       p: ({ children }: { children?: ReactNode }) => (
-        <p className={isChat ? 'my-0 [&+&]:mt-1' : 'my-1.5 first:mt-0 last:mb-0'}>{children}</p>
+        <p className={isChat ? 'my-0 max-w-[38rem] [&+&]:mt-1' : 'my-1.5 first:mt-0 last:mb-0'}>
+          {children}
+        </p>
       ),
       h1: ({ children }: { children?: ReactNode }) => (
         <h1
@@ -152,7 +159,7 @@ export const RichTextView = memo(function RichTextView({
       ul: ({ children, className: ulClass }: { children?: ReactNode; className?: string }) => (
         <ul
           className={cn(
-            isChat ? 'my-1 space-y-0.5' : 'my-1.5 space-y-1',
+            isChat ? 'my-1 max-w-[38rem] space-y-0.5' : 'my-1.5 space-y-1',
             ulClass?.includes('contains-task-list') ? 'list-none pl-0' : 'list-disc pl-5',
           )}
         >
@@ -160,7 +167,12 @@ export const RichTextView = memo(function RichTextView({
         </ul>
       ),
       ol: ({ children }: { children?: ReactNode }) => (
-        <ol className={cn('list-decimal pl-5', isChat ? 'my-1 space-y-0.5' : 'my-1.5 space-y-1')}>
+        <ol
+          className={cn(
+            'list-decimal pl-5',
+            isChat ? 'my-1 max-w-[38rem] space-y-0.5' : 'my-1.5 space-y-1',
+          )}
+        >
           {children}
         </ol>
       ),
@@ -185,7 +197,7 @@ export const RichTextView = memo(function RichTextView({
           className={cn(
             'border-l-2 border-border pl-2.5 text-muted-foreground',
             'group-data-[variant=default]/bubble:border-bubble-out-accent/50 group-data-[variant=default]/bubble:text-bubble-out-foreground/85',
-            isChat ? 'my-1' : 'my-2 border-l-[3px] pl-3',
+            isChat ? 'my-1 max-w-[38rem]' : 'my-2 border-l-[3px] pl-3',
           )}
         >
           {children}
@@ -216,23 +228,23 @@ export const RichTextView = memo(function RichTextView({
         </pre>
       ),
       table: ({ children }: { children?: ReactNode }) => (
-        <div
-          className={cn(
-            'max-w-full min-w-0 overflow-x-auto rounded-md border border-border',
-            isChat ? 'my-1.5' : 'my-2.5',
-          )}
+        <Suspense
+          fallback={
+            <div
+              data-slot="rt-table"
+              className={cn('rt-table-frame my-1.5 overflow-x-auto', !isChat && 'my-2.5')}
+            >
+              <table className="rt-table w-max min-w-full border-collapse text-[13px]">
+                {children}
+              </table>
+            </div>
+          }
         >
-          <table className="w-full border-collapse text-[13px]">{children}</table>
-        </div>
+          <LazyRichTextTable isChat={isChat}>{children}</LazyRichTextTable>
+        </Suspense>
       ),
-      th: ({ children }: { children?: ReactNode }) => (
-        <th className="border-b border-border bg-muted px-2 py-1.5 text-left text-xs font-semibold break-words text-foreground">
-          {children}
-        </th>
-      ),
-      td: ({ children }: { children?: ReactNode }) => (
-        <td className="border-t border-border px-2 py-1.5 align-top break-words">{children}</td>
-      ),
+      th: ({ children }: { children?: ReactNode }) => <th className="rt-table-th">{children}</th>,
+      td: ({ children }: { children?: ReactNode }) => <td className="rt-table-td">{children}</td>,
       hr: () => <hr className={isChat ? 'my-1.5 border-border' : 'my-3 border-border'} />,
       a: ({ href, children }: { href?: string; children?: ReactNode }) => {
         if (!href) return <span>{children}</span>;

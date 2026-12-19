@@ -347,9 +347,13 @@ export function extractMarkdownToc(markdown: string): KbTocItem[] {
     }));
 }
 
+/** Строка-разделитель GFM-таблицы (`| --- | :---: | ---: |` или `--- | ---`). */
+const GFM_TABLE_SEPARATOR_RE =
+  /^(?:\|\s*:?-{1,}:?\s*){1,}\|$|^\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+$/u;
+
 /**
  * Очищает Markdown в читаемый plain-text для FTS-индексации и сниппетов за линейное время:
- * убирает маркеры разметки, `nodus-file://`-ссылки и служебные теги выносок.
+ * убирает маркеры разметки, строки-разделители таблиц, `nodus-file://`-ссылки и служебные теги выносок.
  */
 export function extractPlainTextFromMarkdown(markdown: string, maxLength?: number): string {
   const lines = stripRichTextExtensions(markdown).replace(/\r\n/gu, '\n').split('\n');
@@ -358,6 +362,8 @@ export function extractPlainTextFromMarkdown(markdown: string, maxLength?: numbe
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
+    // Вырезаем строку-разделитель заголовка GFM-таблицы, чтобы в превью/поиске не оставались «---».
+    if (GFM_TABLE_SEPARATOR_RE.test(trimmed)) continue;
     const withoutPrefix = stripLineBlockPrefix(trimmed);
     if (!withoutPrefix) continue;
     const stripped = stripMarkdownLinksInLine(withoutPrefix, ' ')

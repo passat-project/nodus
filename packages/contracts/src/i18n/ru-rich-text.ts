@@ -48,4 +48,14 @@ export const richTextStrings = {
   /** Просмотрщик .md-файлов в модуле вложений. */
   mdViewDocument: 'Документ',
   mdViewSource: 'Исходник',
+
+  /** Действия и окно просмотра широких Markdown-таблиц в чатах и карточках. */
+  tableCopy: 'Копировать таблицу',
+  tableCopied: 'Скопировано',
+  tableExpand: 'Развернуть таблицу',
+  tableClose: 'Закрыть просмотр таблицы',
+  tableWrapOn: 'Перенос строк',
+  tableWrapOff: 'Без переноса',
+  tableScrollHint: 'Есть скрытые колонки',
+  tableSize: (rows: number, cols: number) => `${rows} × ${cols}`,
 } as const;
