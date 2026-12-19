@@ -148,6 +148,24 @@ export function handleRichChatKeyDown(
 ): boolean {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
 
+  // Внутри ячейки таблицы Enter переносит строку, а Ctrl+Enter / Cmd+Enter отправляет сообщение.
+  if (
+    event.key === 'Enter' &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    !event.altKey
+  ) {
+    const { $from } = view.state.selection;
+    for (let d = $from.depth; d > 0; d -= 1) {
+      const nodeName = $from.node(d).type.name;
+      if (nodeName === 'tableCell' || nodeName === 'tableHeader') {
+        event.preventDefault();
+        ctx.onSubmit();
+        return true;
+      }
+    }
+  }
+
   if (isNewlineShortcut(event)) {
     event.preventDefault();
     const hardBreak = view.state.schema.nodes.hardBreak;

@@ -11,6 +11,28 @@ export interface ScrollOverflow {
   bottom: boolean;
 }
 
+/**
+ * Excel/Calc Formula Injection (SEC-13): символы запуска формулы, в т.ч. после
+ * ведущих пробелов/табов/переводов строк и в полноширинной форме.
+ */
+const ALWAYS_FORMULA_START_RE = /^[\t\r\n ]*[=@|＝＠]/u;
+const SIGN_FORMULA_START_RE = /^[\t\r\n ]*[+\-＋－]/u;
+/** Безопасные значения со знаком: международный телефон (`+375 (29) 111-22-33`) или простое число (`-42`, `-3,14`). */
+const SAFE_PHONE_RE = /^\s*\+[\d\s()-]{6,22}\s*$/u;
+const SAFE_NUMBER_RE = /^\s*-?\d+(?:[.,]\d+)?\s*$/u;
+
+/** Проверяет, опасна ли ячейка как формула при вставке в Excel/Google Таблицы/1С. */
+function isPotentialFormulaCell(value: string): boolean {
+  if (ALWAYS_FORMULA_START_RE.test(value)) return true;
+  if (!SIGN_FORMULA_START_RE.test(value)) return false;
+  return !SAFE_PHONE_RE.test(value) && !SAFE_NUMBER_RE.test(value);
+}
+
+/** Нейтрализует формульный префикс ведущим апострофом (SEC-13), не портя обычные телефоны и числа. */
+export function spreadsheetSafeCell(value: string): string {
+  return isPotentialFormulaCell(value) ? `'${value}` : value;
+}
+
 /** Экранирует спецсимволы HTML для безопасной сериализации ячеек при копировании. */
 export function escapeTableHtml(text: string): string {
   return text
@@ -61,7 +83,11 @@ export async function copyTableToClipboard(table: HTMLTableElement): Promise<boo
   if (allRows.length === 0) return false;
 
   const tsv = allRows
-    .map((row) => row.map((cell) => cell.replaceAll('\t', ' ').replaceAll('\n', ' ')).join('\t'))
+    .map((row) =>
+      row
+        .map((cell) => spreadsheetSafeCell(cell.replaceAll('\t', ' ').replaceAll('\n', ' ')))
+        .join('\t'),
+    )
     .join('\n');
 
   const renderSection = (
@@ -73,7 +99,13 @@ export async function copyTableToClipboard(table: HTMLTableElement): Promise<boo
     const body = rows
       .map(
         (row) =>
-          `<tr>${row.map((c) => `<${cellTag}>${escapeTableHtml(c)}</${cellTag}>`).join('')}</tr>`,
+          `<tr>${row
+            .map((c) => {
+              const safe = spreadsheetSafeCell(c);
+              const attr = safe !== c ? ' style="mso-number-format:\'\\@\'"' : '';
+              return `<${cellTag}${attr}>${escapeTableHtml(safe)}</${cellTag}>`;
+            })
+            .join('')}</tr>`,
       )
       .join('');
     return `<${tag}>${body}</${tag}>`;

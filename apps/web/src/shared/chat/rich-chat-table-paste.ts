@@ -1,3 +1,5 @@
+import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
+
 /**
  * Умная вставка таблиц (`Ctrl+V`) в композер чата:
  * - GFM Markdown-таблицы (включая смешанный ответ ИИ-агента «текст → таблица → текст»);
@@ -15,8 +17,10 @@ const CODE_FENCE_RE = /^\s*(?:`{3,}|~{3,})/u;
 /** Признак HTML-таблицы в буфере обмена. */
 const HTML_TABLE_RE = /<table[\s>]/iu;
 
-/** Максимальное число колонок при преобразовании TSV, чтобы не зависнуть на мусорном вводе. */
+/** Верхние границы автопарсинга таблиц при `Ctrl+V` (защита главного потока браузера от подвисаний). */
 const MAX_TSV_COLUMNS = 40;
+const MAX_TSV_ROWS = 200;
+const MAX_TABLE_PASTE_CHARS = MESSAGE_TEXT_MAX_LENGTH * 2;
 
 /** Проверяет, является ли строка корректным разделителем заголовка GFM-таблицы. */
 function isGfmSeparatorLine(line: string): boolean {
@@ -64,14 +68,14 @@ function escapeTableCell(cell: string): string {
  * Возвращает `null`, если текст не похож на табличные данные (меньше 2 строк или колонок).
  */
 export function convertTsvToMarkdownTable(text: string): string | null {
-  if (!text || !text.includes('\t')) return null;
+  if (!text || text.length > MAX_TABLE_PASTE_CHARS || !text.includes('\t')) return null;
   const rawLines = text.replace(/\r\n?/gu, '\n').split('\n');
   // Снимаем хвостовые пустые строки (Excel/терминалы часто добавляют `\n` в конце).
   while (rawLines.length > 0 && rawLines[rawLines.length - 1]!.trim() === '') {
     rawLines.pop();
   }
   const nonEmpty = rawLines.filter((line) => line.trim() !== '');
-  if (nonEmpty.length < 2) return null;
+  if (nonEmpty.length < 2 || nonEmpty.length > MAX_TSV_ROWS) return null;
 
   const tabbedCount = nonEmpty.filter((line) => line.includes('\t')).length;
   if (tabbedCount < 2 || tabbedCount / nonEmpty.length < 0.8) return null;
@@ -101,7 +105,7 @@ export function convertTsvToMarkdownTable(text: string): string | null {
  */
 export function resolveTablePasteMarkdown(plain: string, html: string): string | null {
   if (html && HTML_TABLE_RE.test(html)) return null;
-  if (!plain) return null;
+  if (!plain || plain.length > MAX_TABLE_PASTE_CHARS) return null;
   if (containsMarkdownTable(plain)) return plain;
   return convertTsvToMarkdownTable(plain);
 }

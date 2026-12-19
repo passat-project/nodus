@@ -125,6 +125,15 @@ describe('handleRichChatKeyDown — клавиатура визуального 
       expect(handleRichChatKeyDown(editor.view, keyEvt('Enter'), ctx)).toBe(false);
       expect(ctx.onSubmit).not.toHaveBeenCalled();
 
+      // Внутри ячейки Ctrl+Enter и Cmd+Enter отправляют сообщение.
+      expect(handleRichChatKeyDown(editor.view, keyEvt('Enter', { ctrlKey: true }), ctx)).toBe(
+        true,
+      );
+      expect(handleRichChatKeyDown(editor.view, keyEvt('Enter', { metaKey: true }), ctx)).toBe(
+        true,
+      );
+      expect(ctx.onSubmit).toHaveBeenCalledTimes(2);
+
       const serialized = editor.getMarkdown();
       expect(serialized).toContain('ФИО');
       expect(serialized).toContain('Иванов');

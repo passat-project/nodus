@@ -56,9 +56,13 @@ describe('convertTsvToMarkdownTable', () => {
     );
   });
 
-  it('отклоняет одиночную строку или текст с редким табом', () => {
+  it('отклоняет одиночную строку, текст с редким табом и слишком большие фрагменты', () => {
     expect(convertTsvToMarkdownTable('Одна\tстрока')).toBeNull();
     expect(convertTsvToMarkdownTable('Обычный\nтекст\nбез\nтаблицы\nа\tб')).toBeNull();
+    const tooManyRows = Array.from({ length: 201 }, (_, i) => `a${i}\tb${i}`).join('\n');
+    expect(convertTsvToMarkdownTable(tooManyRows)).toBeNull();
+    const huge = `| A | B |\n| --- | --- |\n${'| 1 | 2 |\n'.repeat(4000)}`;
+    expect(resolveTablePasteMarkdown(huge, '')).toBeNull();
   });
 });
 
