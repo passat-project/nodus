@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { BellOff, BellRing, Clock, EyeOff, LogOut, Pin, PinOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ConversationListItem } from '@nodus/contracts';
@@ -10,12 +10,18 @@ import {
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
 
-import { LeaveConversationDialog } from '../../../shared/chat/chat-confirm-dialogs.js';
 import { canLeaveConversation } from '../../../shared/chat/conversations.js';
 import { useLongPress } from '../../../shared/lib/use-long-press.js';
 import { useIsTouchOrMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { useUpdateConversation } from '../api/chat-api.js';
+
+/** Ленивая загрузка диалога выхода из чата, чтобы не раздувать стартовый бандл. */
+const LeaveConversationDialog = lazy(() =>
+  import('../../../shared/chat/chat-confirm-dialogs.js').then((m) => ({
+    default: m.LeaveConversationDialog,
+  })),
+);
 
 /**
  * Контекстное меню беседы (ПКМ по строке списка, реф Битрикс24, вердикт
@@ -176,11 +182,13 @@ export function ConversationMenu({
         </AdaptiveSheet>
       ) : null}
       {canLeave && leaveOpen ? (
-        <LeaveConversationDialog
-          conversation={conversation}
-          open={leaveOpen}
-          onOpenChange={setLeaveOpen}
-        />
+        <Suspense fallback={null}>
+          <LeaveConversationDialog
+            conversation={conversation}
+            open={leaveOpen}
+            onOpenChange={setLeaveOpen}
+          />
+        </Suspense>
       ) : null}
     </>
   );

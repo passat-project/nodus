@@ -79,7 +79,7 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     );
   });
 
-  it('показывает «Покинуть чат» и «Удалить чат полностью» только при showChatActions и праве core.admin (#1687, #1688)', () => {
+  it('показывает «Покинуть чат» и «Удалить чат полностью» только при showChatActions и праве core.admin (#1687, #1688)', async () => {
     const groupConv = {
       ...h.conversation,
       id: 'c-group',
@@ -103,9 +103,10 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     );
     expect(screen.getByRole('button', { name: 'Покинуть чат' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Удалить чат полностью' }));
-    const confirmBtn = screen.getByRole('button', {
+    // Диалог грузится лениво через React.lazy, поэтому ждём его появления асинхронно.
+    const confirmBtn = (await screen.findByRole('button', {
       name: 'Удалить навсегда',
-    }) as HTMLButtonElement;
+    })) as HTMLButtonElement;
     expect(confirmBtn.disabled).toBe(true);
     fireEvent.click(screen.getByRole('checkbox'));
     expect(confirmBtn.disabled).toBe(false);

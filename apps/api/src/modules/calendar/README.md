@@ -26,7 +26,7 @@
 ## Порты и межмодульная связность (I3, ADR-0012)
 
 - **`CalendarPortsModule` (`calendar-ports.module.ts`):** экспортирует `RESOURCE_TYPE_READER` для `CustomFieldsModule` и `CALENDAR_PRIVACY_READER` для `WebPushPrivacyService` (`NotificationsModule`, fail-closed маскировка личных встреч на экране блокировки).
-- **Потребляемые порты:** `ABSENCES_READER` (только `confirmed` с маскировкой), `TASK_DEADLINE_READER`, `USER_PROFILE_READER` (дни рождения без года рождения), `MEETING_CHAT_PORT` (`ChatMeetingPortsModule`, общий групповой чат серии), `SAVED_VIEW_READER` и `FILTER_ACTOR_RESOLVER` (`ViewsPortsModule` — пост-масочная фильтрация Контура Б `filterTree`/`viewId` по `evalFilterTree` с гарантией zero-oracle I-F4 для `GET /calendar/events` и `GET /resources/bookings`, #1319).
+- **Потребляемые порты:** `ABSENCES_READER` (только `confirmed` с маскировкой), `TASK_DEADLINE_READER`, `USER_PROFILE_READER` (дни рождения без года рождения), `MEETING_CHAT_PORT` (`ChatMeetingPortsModule`, общий групповой чат серии; обработчик `events/meeting-conversation-deleted.handler.ts` сбрасывает `conversation_id` при `chat.conversation_deleted`, #1688), `SAVED_VIEW_READER` и `FILTER_ACTOR_RESOLVER` (`ViewsPortsModule` — пост-масочная фильтрация Контура Б `filterTree`/`viewId` по `evalFilterTree` с гарантией zero-oracle I-F4 для `GET /calendar/events` и `GET /resources/bookings`, #1319).
 - **WebSocket-шлюз (`apps/gateway/src/route-envelope.ts` / `route-resource-event.ts`):** `calendar.event_changed` (`isCompanyEvent || wasCompanyEvent` → `PRESENCE_ROOM`, остальные → `audience`), `RESOURCE_BROADCAST_EVENTS` (без персонального `resource.booking_return_due`).
 
 ## Права и лимиты

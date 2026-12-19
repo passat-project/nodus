@@ -11,7 +11,7 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { ConversationListItem, VaultCounts, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -26,7 +26,6 @@ import { useConversations } from './chat-queries.js';
 import { chatConversationUrl } from './messenger-nav.js';
 import { useUpdateConversation } from './conversation-actions.js';
 import { ConversationAvatar } from './conversation-avatar.js';
-import { AdminDeleteConversationDialog, LeaveConversationDialog } from './chat-confirm-dialogs.js';
 import {
   canAdminDeleteConversation,
   canLeaveConversation,
@@ -35,6 +34,16 @@ import {
 import { useConversationSubtitle } from './conversation-subtitle.js';
 import { useConversationVaultCounts } from './vault-api.js';
 import { useAuthStore } from '../auth-store.js';
+
+/** Ленивая загрузка диалога выхода из чата, чтобы не раздувать стартовый бандл. */
+const LeaveConversationDialog = lazy(() =>
+  import('./chat-confirm-dialogs.js').then((m) => ({ default: m.LeaveConversationDialog })),
+);
+
+/** Ленивая загрузка диалога админского удаления чата, чтобы не раздувать стартовый бандл. */
+const AdminDeleteConversationDialog = lazy(() =>
+  import('./chat-confirm-dialogs.js').then((m) => ({ default: m.AdminDeleteConversationDialog })),
+);
 
 /**
  * Панель-профиль беседы (#211, ревизия владельца 05.10 — модель Telegram):
@@ -226,20 +235,24 @@ export function ChatProfilePane({
             </button>
           ) : null}
           {canLeave && leaveOpen ? (
-            <LeaveConversationDialog
-              conversation={item}
-              open={leaveOpen}
-              onOpenChange={setLeaveOpen}
-              onCompleted={onConversationRemoved}
-            />
+            <Suspense fallback={null}>
+              <LeaveConversationDialog
+                conversation={item}
+                open={leaveOpen}
+                onOpenChange={setLeaveOpen}
+                onCompleted={onConversationRemoved}
+              />
+            </Suspense>
           ) : null}
           {canAdminDelete && deleteOpen ? (
-            <AdminDeleteConversationDialog
-              conversation={item}
-              open={deleteOpen}
-              onOpenChange={setDeleteOpen}
-              onCompleted={onConversationRemoved}
-            />
+            <Suspense fallback={null}>
+              <AdminDeleteConversationDialog
+                conversation={item}
+                open={deleteOpen}
+                onOpenChange={setDeleteOpen}
+                onCompleted={onConversationRemoved}
+              />
+            </Suspense>
           ) : null}
         </div>
       ) : null}
