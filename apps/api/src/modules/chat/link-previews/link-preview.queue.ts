@@ -17,6 +17,9 @@ export interface LinkPreviewJob {
   rawUrl: string;
   normalizedUrl: string;
   authorId: string;
+  /** Фоновый ленивый допрогрев/SWR-обновление при чтении (#1675):
+   *  не списывает личный часовой лимит автора старого сообщения. */
+  isWarmup?: boolean;
 }
 
 /**
@@ -43,7 +46,7 @@ export class LinkPreviewQueue implements OnModuleDestroy {
     });
   }
 
-  async enqueue(job: LinkPreviewJob): Promise<void> {
+  async enqueue(job: LinkPreviewJob): Promise<boolean> {
     try {
       await this.queue.add('fetch', job, {
         jobId: previewJobId(job.normalizedUrl),
@@ -55,11 +58,13 @@ export class LinkPreviewQueue implements OnModuleDestroy {
         removeOnComplete: true,
         removeOnFail: 100,
       });
+      return true;
     } catch (error) {
       this.logger.warn(
         { domain: urlDomain(job.normalizedUrl), error },
         'Превью: постановка не удалась',
       );
+      return false;
     }
   }
 

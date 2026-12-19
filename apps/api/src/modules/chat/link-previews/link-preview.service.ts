@@ -45,6 +45,8 @@ export interface LinkPreviewWarmupTarget {
 const WARMUP_COOLDOWN_MS = 3600 * 1000;
 /** Ограничение памяти карты прогретых URL (защита от утечки при долгой работе процесса). */
 const WARMUP_MAX_ENTRIES = 5000;
+/** Максимум фоновых warmup-задач за один запрос чтения (защита от залпа в Redis). */
+const WARMUP_MAX_PER_CALL = 10;
 
 /** Self-домены портала (карточка без фетча, спека #212): прод-домен;
  *  dev/песочница добавляет свои через LINK_PREVIEW_SELF_HOSTS. localhost
@@ -121,15 +123,22 @@ export class LinkPreviewService {
     const queue = this.queue;
     if (!queue) return;
     const now = Date.now();
+    let enqueued = 0;
     for (const target of targets) {
+      if (enqueued >= WARMUP_MAX_PER_CALL) break;
       const normalizedUrl = normalizeUrl(target.rawUrl);
       if (!normalizedUrl) continue;
       const row = cached.get(normalizedUrl);
       if (row && (row.status === 'blocked' || !row.isExpired)) continue;
       const lastWarmed = this.warmedAt.get(normalizedUrl);
       if (lastWarmed !== undefined && now - lastWarmed < WARMUP_COOLDOWN_MS) continue;
-      if (this.warmedAt.size >= WARMUP_MAX_ENTRIES) this.warmedAt.clear();
+      // Вытесняем самый старый ключ вместо полного сброса карты (сохраняем cooldown соседей).
+      if (this.warmedAt.size >= WARMUP_MAX_ENTRIES) {
+        const oldestKey = this.warmedAt.keys().next().value;
+        if (oldestKey !== undefined) this.warmedAt.delete(oldestKey);
+      }
       this.warmedAt.set(normalizedUrl, now);
+      enqueued += 1;
       void queue
         .enqueue({
           conversationId: target.conversationId,
@@ -137,8 +146,17 @@ export class LinkPreviewService {
           rawUrl: target.rawUrl,
           normalizedUrl,
           authorId: target.authorId,
+          isWarmup: true,
         })
-        .catch(() => undefined);
+        .then((ok) => {
+          // При ошибке Redis снимаем cooldown, чтобы следующий просмотр повторил попытку.
+          if (ok === false && this.warmedAt.get(normalizedUrl) === now) {
+            this.warmedAt.delete(normalizedUrl);
+          }
+        })
+        .catch(() => {
+          if (this.warmedAt.get(normalizedUrl) === now) this.warmedAt.delete(normalizedUrl);
+        });
     }
   }
 
@@ -172,7 +190,7 @@ export class LinkPreviewService {
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
         await this.repo.upsertBlocked(job.normalizedUrl);
-        await this.emitReady(job, 'blocked');
+        await this.emitReady(job);
         return;
       }
       throw error;
@@ -180,17 +198,19 @@ export class LinkPreviewService {
 
     // Self-link: карточка из домена без внешнего фетча (спека #212).
     if (isSelfDomain(job.rawUrl, SELF_HOSTS)) {
-      await this.repo.upsertReady(job.normalizedUrl, {
+      const result = await this.repo.upsertReady(job.normalizedUrl, {
         title: null,
         description: null,
         siteName: urlDomain(job.rawUrl),
         imageFileId: null,
       });
-      await this.emitReady(job, 'ready');
+      if (!result || result.changed) await this.emitReady(job);
       return;
     }
 
-    if (!(await this.rateLimiter.allow(job.authorId))) {
+    // Фоновый SWR-допрогрев при чтении (#1675) не тратит личный часовой лимит
+    // автора старого сообщения (ограничен WARMUP_MAX_PER_CALL + warmedAt + concurrency).
+    if (!job.isWarmup && !(await this.rateLimiter.allow(job.authorId))) {
       this.logger.info({ authorId: job.authorId }, 'Превью: per-user лимит фетчей');
       return; // без кэша: задача повторится, когда счётчик ослабнет
     }
@@ -220,24 +240,25 @@ export class LinkPreviewService {
           'Превью: внешний сервер вернул неуспешный HTTP-статус',
         );
         await this.repo.upsertFailed(job.normalizedUrl);
-        await this.emitReady(job, 'failed');
+        await this.emitReady(job, { skipIfReady: true });
         return;
       }
       const imageFileId = result.image
         ? await this.saveImageDerivative(result.image, job.authorId, urlDomain(job.rawUrl))
         : null;
-      const prevImageFileId = await this.repo.upsertReady(job.normalizedUrl, {
+      const saved = await this.repo.upsertReady(job.normalizedUrl, {
         title: clampField(result.title, FIELD_LIMITS.title),
         description: clampField(result.description, FIELD_LIMITS.description),
         siteName: clampField(result.siteName, FIELD_LIMITS.siteName) ?? urlDomain(job.rawUrl),
         imageFileId,
       });
+      const prevImageFileId = saved?.previousImageFileId ?? null;
       if (prevImageFileId && prevImageFileId !== imageFileId) {
         await this.storage
           .trash?.([prevImageFileId], { deletedBy: null, reason: 'link_preview_expired' })
           .catch(() => undefined);
       }
-      await this.emitReady(job, 'ready');
+      if (!saved || saved.changed) await this.emitReady(job);
     } catch (error) {
       // Блок нашего pinned-DNS агента приходит ОБЁРНУТЫМ (undici TypeError
       // «fetch failed» с cause=SsrfBlockedError; linkpeek добавляет свою
@@ -247,7 +268,7 @@ export class LinkPreviewService {
         hasSsrfBlockCause(error);
       if (blocked) {
         await this.repo.upsertBlocked(job.normalizedUrl);
-        await this.emitReady(job, 'blocked');
+        await this.emitReady(job);
         return;
       }
       // Сеть/таймаут/бот-блокировка — отрицательный кэш на час (заглушка).
@@ -256,7 +277,7 @@ export class LinkPreviewService {
         'Превью: фетч не удался',
       );
       await this.repo.upsertFailed(job.normalizedUrl);
-      await this.emitReady(job, 'failed');
+      await this.emitReady(job, { skipIfReady: true });
     }
   }
 
@@ -329,12 +350,17 @@ export class LinkPreviewService {
     }
   }
 
-  /** WS-событие дозревания (outbox, I9): клиенты патчат карточку на месте. */
-  private async emitReady(job: LinkPreviewJob, status: LinkPreviewDto['status']): Promise<void> {
+  /** WS-событие дозревания (outbox, I9): клиенты патчат карточку на месте.
+   *  Статус берётся строго из БД (`cached.status`), чтобы сбой фонового SWR-
+   *  обновления никогда не перетирал живую `ready`-карточку на `failed` (#1675). */
+  private async emitReady(
+    job: LinkPreviewJob,
+    options: { skipIfReady?: boolean } = {},
+  ): Promise<void> {
     const cached = (await this.repo.findAlive([job.normalizedUrl])).get(job.normalizedUrl);
     if (!cached) return;
+    if (options.skipIfReady && cached.status === 'ready') return;
     const preview = this.toDto(cached);
-    preview.status = status;
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,

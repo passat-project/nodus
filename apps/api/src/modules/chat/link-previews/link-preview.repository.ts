@@ -74,9 +74,7 @@ export class LinkPreviewRepository {
     `);
   }
 
-  /** Фиксация готового превью (или заглушки self-domain без картинки).
-   *  Возвращает предыдущий `image_file_id` (если заменился), чтобы сервис
-   *  отправил старую картинку в корзину (#1238 F4). */
+  /** Результат атомарной записи готового превью (#1238 F4, #1675). */
   async upsertReady(
     normalizedUrl: string,
     data: {
@@ -85,29 +83,52 @@ export class LinkPreviewRepository {
       siteName: string | null;
       imageFileId: string | null;
     },
-  ): Promise<string | null> {
-    const prev = await this.prisma.$queryRaw<Array<{ imageFileId: string | null }>>(Prisma.sql`
-      SELECT image_file_id AS "imageFileId" FROM link_previews
-      WHERE normalized_url = ${normalizedUrl}
-      LIMIT 1
-    `);
-    const previousImageFileId = prev[0]?.imageFileId ?? null;
-    await this.prisma.$executeRaw(Prisma.sql`
-      INSERT INTO link_previews
-        (id, normalized_url, status, title, description, site_name,
-         image_file_id, fetched_at, expires_at)
-      VALUES (gen_random_uuid(), ${normalizedUrl}, 'ready', ${data.title},
-              ${data.description}, ${data.siteName}, ${data.imageFileId},
-              now(), now() + interval '24 hours')
-      ON CONFLICT (normalized_url) DO UPDATE SET
-        status = 'ready', title = ${data.title}, description = ${data.description},
-        site_name = ${data.siteName}, image_file_id = ${data.imageFileId},
-        fetched_at = now(), expires_at = now() + interval '24 hours',
-        updated_at = now()
-    `);
-    return previousImageFileId && previousImageFileId !== data.imageFileId
-      ? previousImageFileId
-      : null;
+  ): Promise<{ previousImageFileId: string | null; changed: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
+      const prev = await tx.$queryRaw<
+        Array<{
+          status: string;
+          title: string | null;
+          description: string | null;
+          siteName: string | null;
+          imageFileId: string | null;
+        }>
+      >(Prisma.sql`
+        SELECT status, title, description, site_name AS "siteName", image_file_id AS "imageFileId"
+        FROM link_previews
+        WHERE normalized_url = ${normalizedUrl}
+        FOR UPDATE
+      `);
+      const existing = prev[0] ?? null;
+      const previousImageFileId = existing?.imageFileId ?? null;
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO link_previews
+          (id, normalized_url, status, title, description, site_name,
+           image_file_id, fetched_at, expires_at)
+        VALUES (gen_random_uuid(), ${normalizedUrl}, 'ready', ${data.title},
+                ${data.description}, ${data.siteName}, ${data.imageFileId},
+                now(), now() + interval '24 hours')
+        ON CONFLICT (normalized_url) DO UPDATE SET
+          status = 'ready', title = ${data.title}, description = ${data.description},
+          site_name = ${data.siteName}, image_file_id = ${data.imageFileId},
+          fetched_at = now(), expires_at = now() + interval '24 hours',
+          updated_at = now()
+      `);
+      const changed =
+        !existing ||
+        existing.status !== 'ready' ||
+        existing.title !== data.title ||
+        existing.description !== data.description ||
+        existing.siteName !== data.siteName ||
+        existing.imageFileId !== data.imageFileId;
+      return {
+        previousImageFileId:
+          previousImageFileId && previousImageFileId !== data.imageFileId
+            ? previousImageFileId
+            : null,
+        changed,
+      };
+    });
   }
 
   /** Превью для показа (stale-while-revalidate, #1675): возвращает все живые
@@ -161,26 +182,37 @@ export class LinkPreviewRepository {
   }
 
   /** Отрицательный кэш (сетевая ошибка/бот-блокировка/таймаут — час).
-   *  Если для URL уже было готовое `ready`-превью (#1675 SWR), сохраняем
-   *  последний удачный снимок и лишь откладываем повторное обновление на час. */
+   *  Если для URL уже было `ready`-превью или бессрочный SSRF-блок `blocked`
+   *  (#1675 SWR), сохраняем статус и исходный `fetched_at` (у `blocked` —
+   *  `expires_at = NULL`, у `ready` — откладываем повторное обновление на час). */
   async upsertFailed(normalizedUrl: string): Promise<void> {
     await this.prisma.$executeRaw(Prisma.sql`
       INSERT INTO link_previews (id, normalized_url, status, fetched_at, expires_at)
       VALUES (gen_random_uuid(), ${normalizedUrl}, 'failed', now(), now() + interval '1 hour')
       ON CONFLICT (normalized_url) DO UPDATE SET
-        status = CASE WHEN link_previews.status = 'ready' THEN 'ready' ELSE 'failed' END,
-        fetched_at = now(),
-        expires_at = now() + interval '1 hour', updated_at = now()
+        status = CASE
+          WHEN link_previews.status IN ('ready', 'blocked') THEN link_previews.status
+          ELSE 'failed'
+        END,
+        fetched_at = CASE
+          WHEN link_previews.status IN ('ready', 'blocked') THEN link_previews.fetched_at
+          ELSE now()
+        END,
+        expires_at = CASE
+          WHEN link_previews.status = 'blocked' THEN NULL
+          ELSE now() + interval '1 hour'
+        END,
+        updated_at = now()
     `);
   }
 
-  /** SSRF-отказ гварда — навсегда (кэш «не ходить»). */
+  /** SSRF-отказ гварда — навсегда (кэш «не ходить», картинка сбрасывается). */
   async upsertBlocked(normalizedUrl: string): Promise<void> {
     await this.prisma.$executeRaw(Prisma.sql`
       INSERT INTO link_previews (id, normalized_url, status, fetched_at)
       VALUES (gen_random_uuid(), ${normalizedUrl}, 'blocked', now())
       ON CONFLICT (normalized_url) DO UPDATE SET
-        status = 'blocked', expires_at = NULL, updated_at = now()
+        status = 'blocked', image_file_id = NULL, expires_at = NULL, updated_at = now()
     `);
   }
 }

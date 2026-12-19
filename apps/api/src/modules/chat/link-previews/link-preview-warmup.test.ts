@@ -1,34 +1,57 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { previewMock } = vi.hoisted(() => ({
+  previewMock: vi.fn(),
+}));
+vi.mock('linkpeek', () => ({
+  preview: previewMock,
+  LinkpeekError: class LinkpeekError extends Error {
+    constructor(public code: string) {
+      super(code);
+    }
+  },
+  validateUrl: vi.fn(),
+  isPrivateHost: vi.fn((host: string) => host === 'localhost' || /^\d+\./.test(host)),
+}));
+vi.mock('./safe-fetch.js', () => ({
+  SsrfBlockedError: class SsrfBlockedError extends Error {},
+  ssrfGuardedFetch: vi.fn(),
+  ssrfGuardedAgent: vi.fn(() => ({})),
+  disposeSsrfAgent: vi.fn(async () => undefined),
+}));
+
 import { LinkPreviewRepository } from './link-preview.repository.js';
 import { LinkPreviewService, type LinkPreviewWarmupTarget } from './link-preview.service.js';
 
 /** Тесты stale-while-revalidate и ленивого допрогрева превью ссылок (#1675). */
 
-function makeService(rows: Map<string, unknown>) {
+function makeService(rows: Map<string, unknown>, over: Record<string, unknown> = {}) {
   const repo = {
     findAlive: vi.fn(async () => rows),
     findForDisplay: vi.fn(async () => rows),
     existsAny: vi.fn(async () => new Set<string>()),
     markPending: vi.fn(async () => undefined),
-    upsertReady: vi.fn(async () => null),
+    upsertReady: vi.fn(async () => ({ previousImageFileId: null, changed: true })),
     upsertFailed: vi.fn(async () => undefined),
     upsertBlocked: vi.fn(async () => undefined),
+    ...over,
   };
+  const eventBus = { emit: vi.fn(async () => undefined) };
+  const rateLimiter = { allow: vi.fn(async () => true) };
   const queue = {
-    enqueue: vi.fn(async () => undefined),
+    enqueue: vi.fn(async () => true),
   };
   const svc = new LinkPreviewService(
     repo as never,
-    { emit: vi.fn(async () => undefined) } as never,
+    eventBus as never,
     { run: vi.fn(async (cb: (tx: string) => unknown) => cb('tx')) } as never,
     { fileContentUrl: vi.fn((id: string) => `/files/${id}`) } as never,
     { save: vi.fn(async () => ({ fileId: 'f-1' })) } as never,
-    { allow: vi.fn(async () => true) } as never,
+    rateLimiter as never,
     { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
     queue as never,
   );
-  return { svc, repo, queue };
+  return { svc, repo, queue, eventBus, rateLimiter };
 }
 
 function target(rawUrl: string): LinkPreviewWarmupTarget {
@@ -60,6 +83,7 @@ describe('LinkPreviewService SWR и ленивый допрогрев (#1675)', 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-19T12:00:00.000Z'));
+    previewMock.mockReset();
   });
 
   afterEach(() => {
@@ -78,7 +102,7 @@ describe('LinkPreviewService SWR и ленивый допрогрев (#1675)', 
     });
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
     expect(queue.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ rawUrl: expiredUrl, normalizedUrl: expiredUrl }),
+      expect.objectContaining({ rawUrl: expiredUrl, normalizedUrl: expiredUrl, isWarmup: true }),
     );
 
     // Повторное открытие в пределах часа не спамит очередь.
@@ -91,7 +115,7 @@ describe('LinkPreviewService SWR и ленивый допрогрев (#1675)', 
     expect(queue.enqueue).toHaveBeenCalledTimes(2);
   });
 
-  it('отсутствующий URL отдаётся как pending и ставится на допрогрев; свежие и blocked — нет', async () => {
+  it('отсутствующий URL ставится на допрогрев; свежие, blocked и сверх лимита пачки (10) — нет', async () => {
     const missingUrl = 'https://github.com/org/repo';
     const freshUrl = 'https://fresh.example.com/';
     const blockedUrl = 'https://192.168.0.1/';
@@ -111,16 +135,68 @@ describe('LinkPreviewService SWR и ленивый допрогрев (#1675)', 
     expect(map.get(freshUrl)).toMatchObject({ status: 'ready', title: 'Старый заголовок' });
     expect(map.get(blockedUrl)).toMatchObject({ status: 'blocked', title: null });
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
-    expect(queue.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ normalizedUrl: missingUrl }),
-    );
+
+    // Лимит пачки WARMUP_MAX_PER_CALL = 10 на один вызов.
+    const many = Array.from({ length: 15 }, (_, i) => `https://bulk-${i}.example.com/`);
+    await svc.previewsForUrls(many, many.map(target));
+    expect(queue.enqueue).toHaveBeenCalledTimes(11);
+  });
+
+  it('при ошибке Redis в enqueue cooldown снимается, чтобы следующий просмотр повторил попытку', async () => {
+    const url = 'https://retry.example.com/';
+    const { svc, queue } = makeService(new Map());
+    queue.enqueue.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    await svc.previewsForUrls([url], [target(url)]);
+    await Promise.resolve();
+    await svc.previewsForUrls([url], [target(url)]);
+    expect(queue.enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it('сбой фонового SWR-обновления не перетирает живую ready-карточку на failed и не шлёт WS', async () => {
+    const url = 'https://keep.example.com/doc';
+    const { svc, eventBus, rateLimiter } = makeService(new Map([[url, row(url)]]));
+    previewMock.mockResolvedValue({
+      statusCode: 503,
+      title: 'Service Unavailable',
+      description: null,
+      siteName: 'keep.example.com',
+      image: null,
+    });
+
+    await svc.processJob({
+      ...target(url),
+      normalizedUrl: url,
+      isWarmup: true,
+    });
+
+    // isWarmup не тратит лимит автора старого сообщения и не шлёт противоречивый WS `failed`.
+    expect(rateLimiter.allow).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('неизменившееся ready-превью при обновлении не шлёт повторное WS-событие', async () => {
+    const url = 'https://same.example.com/doc';
+    const { svc, eventBus } = makeService(new Map([[url, row(url)]]), {
+      upsertReady: vi.fn(async () => ({ previousImageFileId: null, changed: false })),
+    });
+    previewMock.mockResolvedValue({
+      statusCode: 200,
+      title: 'Старый заголовок',
+      description: 'Описание',
+      siteName: 'example.com',
+      image: null,
+    });
+
+    await svc.processJob({ ...target(url), normalizedUrl: url, isWarmup: true });
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });
 
 describe('LinkPreviewRepository SQL-инварианты SWR (#1675)', () => {
-  it('findForDisplay сохраняет просроченные ready, а уборка картинок не трогает status=ready', async () => {
+  it('findForDisplay сохраняет просроченные ready, уборка не трогает ready, upsertFailed бережёт ready и blocked', async () => {
     const queries: string[] = [];
-    const prisma = {
+    const tx = {
       $queryRaw: vi.fn(async (sql: { strings: readonly string[] }) => {
         queries.push(sql.strings.join('?'));
         return [];
@@ -130,17 +206,34 @@ describe('LinkPreviewRepository SQL-инварианты SWR (#1675)', () => {
         return 0;
       }),
     };
+    const prisma = {
+      $queryRaw: tx.$queryRaw,
+      $executeRaw: tx.$executeRaw,
+      $transaction: vi.fn(async (cb: (client: typeof tx) => unknown) => cb(tx)),
+    };
     const repo = new LinkPreviewRepository(prisma as never);
 
     await repo.findForDisplay(['https://example.com/']);
     await repo.findExpiredImageFileIds();
     await repo.clearExpiredImageFileIds();
     await repo.upsertFailed('https://example.com/');
+    await repo.upsertBlocked('https://example.com/');
+    const saved = await repo.upsertReady('https://example.com/', {
+      title: 'T',
+      description: null,
+      siteName: 'example.com',
+      imageFileId: null,
+    });
 
+    expect(saved).toEqual({ previousImageFileId: null, changed: true });
     expect(queries[0]).toContain("status = 'ready'");
     expect(queries[0]).toContain('isExpired');
     expect(queries[1]).toContain("status <> 'ready'");
     expect(queries[2]).toContain("status <> 'ready'");
-    expect(queries[3]).toContain("CASE WHEN link_previews.status = 'ready' THEN 'ready'");
+    expect(queries[3]).toContain("link_previews.status IN ('ready', 'blocked')");
+    expect(queries[3]).toContain("WHEN link_previews.status = 'blocked' THEN NULL");
+    expect(queries[4]).toContain('image_file_id = NULL');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(queries[5]).toContain('FOR UPDATE');
   });
 });
