@@ -134,6 +134,7 @@ export async function applyMessageEditMutation(
       message.threadRootId ?? messageId,
       mentionMatches,
       userId,
+      updated.seq,
     );
   }
   await emitMessageEditedEvent(deps.eventBus, tx, {

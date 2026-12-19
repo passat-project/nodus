@@ -12,6 +12,7 @@ import { cachedConversation } from '../chat/chat-queries.js';
 import { applyReadReceipt } from '../chat/read-receipt-cache.js';
 import { enqueueSend } from '../chat/send-queue.js';
 import { isEntityId } from '../lib/entity-id.js';
+import { syncOwnRead } from '../socket/read-sync.js';
 import { takePopupTarget, type PopupTarget } from './popup-targets.js';
 
 /** Префикс id попапа правки (journal-popup): дедуп стека отдельно от оригинала. */
@@ -48,28 +49,43 @@ export async function sendPopupReply(
     onFailure(event.conversationId, threadRootId);
     return;
   }
-  markRepliedRead(queryClient, target, sent.seq);
+  markRepliedRead(queryClient, target, threadRootId, sent.seq);
 }
 
 /**
- * Ответ из попапа = прочитано (#1078): квитанция до сообщения, на которое
- * ответили (seq из реестра; неизвестен — seq самого ответа), в ОБЛАСТИ этого
- * сообщения — ответ треда квитируется с `threadRootId` (гаснет и точка
- * «есть новые» на посте). Пришедшее позже отвеченного остаётся
- * непрочитанным. Действие явное — модель внимания (#770) его не гейтит;
- * квитанция фоновая: сбой догонит лента при открытии беседы.
+ * Ответ из попапа = прочитано (#1078, #1677): квитанция до сообщения, на которое
+ * ответили (seq из реестра; неизвестен — seq самого ответа), в ОБЛАСТИ отправки
+ * (`threadRootId` — уже с учётом поста канала, где ответ всегда уходит в тред).
+ * Пришедшее позже отвеченного остаётся непрочитанным. Сразу синхронизирует
+ * собственный watermark/тосты/попапы через `syncOwnRead` и передаёт `threadRootId`
+ * в `applyReadReceipt`, чтобы `readBy` и сводка обновлялись в нужной области.
  */
-function markRepliedRead(queryClient: QueryClient, target: PopupTarget, replySeq: number): void {
+function markRepliedRead(
+  queryClient: QueryClient,
+  target: PopupTarget,
+  effectiveThreadRootId: string | null,
+  replySeq: number,
+): void {
   const upToSeq = target.seq ?? replySeq;
-  const { conversationId, threadRootId } = target;
+  const { conversationId } = target;
   void api<ReadConversationResult>(`/chat/conversations/${conversationId}/read`, {
     method: 'POST',
-    body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
+    body: { upToSeq, ...(effectiveThreadRootId ? { threadRootId: effectiveThreadRootId } : {}) },
   })
     // Число непрочитанного — из ответа сервера (#1127), не слепой ноль.
-    .then((receipt) => applyReadReceipt(queryClient, conversationId, receipt))
+    .then((receipt) => {
+      const readAtMs = receipt.readAt ? Date.parse(receipt.readAt) : undefined;
+      syncOwnRead(
+        conversationId,
+        receipt.upToSeq,
+        readAtMs !== undefined && !Number.isNaN(readAtMs) ? readAtMs : undefined,
+      );
+      return applyReadReceipt(queryClient, conversationId, receipt, {
+        threadRootId: effectiveThreadRootId,
+      });
+    })
     .then(() => {
-      if (threadRootId) {
+      if (effectiveThreadRootId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       }
     })
@@ -111,7 +127,7 @@ export async function resolvePopupTarget(event: PopupReplyEvent): Promise<PopupT
  *  иначе (личная, группа, чат задачи/письма, тип неизвестен) — лента. */
 export function replyThreadRootId(queryClient: QueryClient, target: PopupTarget): string | null {
   if (target.threadRootId) return target.threadRootId;
-  const channel =
-    cachedConversation(queryClient, target.conversationId)?.type === 'project_channel';
-  return channel && target.messageId ? target.messageId : null;
+  const type =
+    target.conversationType ?? cachedConversation(queryClient, target.conversationId)?.type;
+  return type === 'project_channel' && target.messageId ? target.messageId : null;
 }

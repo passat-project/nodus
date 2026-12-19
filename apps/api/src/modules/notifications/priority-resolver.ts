@@ -41,7 +41,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'chat.direct_message': 'high',
   'chat.group_message': 'medium',
   'chat.mention': 'high',
-  'chat.thread_reply': 'high',
+  // Обычный ответ в наблюдаемом треде — рабочий (medium), а не красный (#1677);
+  // личное `@упоминание` внутри треда по-прежнему даёт `chat.mention` (high).
+  'chat.thread_reply': 'medium',
   'chat.channel_post': 'medium',
   // Осознанная правка с колокольчиком (#1624): видима серым счётчиком и попапом
   // на ПК, но явно исключена из Web Push на телефон.

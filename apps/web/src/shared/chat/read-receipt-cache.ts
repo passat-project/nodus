@@ -1,11 +1,12 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
-import type {
-  ChatMessageReadPayload,
-  ChatUnreadSummary,
-  ConversationListItem,
-  Paginated,
-  ReadConversationResult,
-  UnreadBuckets,
+import {
+  totalUnreadBuckets,
+  type ChatMessageReadPayload,
+  type ChatUnreadSummary,
+  type ConversationListItem,
+  type Paginated,
+  type ReadConversationResult,
+  type UnreadBuckets,
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
@@ -114,21 +115,31 @@ function replaceItems(data: Cached, items: ConversationListItem[]): Cached {
   return (items[0] as Cached) ?? data;
 }
 
-/** Число квитанции применимо: копия не опередила её ни отметкой чтения, ни сообщениями. */
-function countsFor(row: ConversationListItem, receipt: ReadConversationResult): boolean {
-  return (
-    (row.myLastReadSeq ?? 0) <= receipt.upToSeq && (row.lastMessage?.seq ?? 0) <= receipt.lastSeq
-  );
+/** Число квитанции применимо: копия не опередила её ни отметкой чтения, ни сообщениями.
+ *  Для канала при квитанции треда (`threadRootId`) `myLastReadSeq` отражает ленту
+ *  (`last_feed_read_seq`), поэтому не сравнивается с `seq` ответа в треде (#1677). */
+function countsFor(
+  row: ConversationListItem,
+  receipt: ReadConversationResult,
+  threadRootId?: string | null,
+): boolean {
+  const isChannelThread = row.type === 'project_channel' && Boolean(threadRootId);
+  const seqOk = isChannelThread || (row.myLastReadSeq ?? 0) <= receipt.upToSeq;
+  return seqOk && (row.lastMessage?.seq ?? 0) <= receipt.lastSeq;
 }
 
 function withReceipt(
   row: ConversationListItem,
   receipt: ReadConversationResult,
+  threadRootId?: string | null,
 ): ConversationListItem {
+  const isChannelThread = row.type === 'project_channel' && Boolean(threadRootId);
   return {
     ...row,
-    myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, receipt.upToSeq),
-    ...(countsFor(row, receipt)
+    ...(isChannelThread
+      ? {}
+      : { myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, receipt.upToSeq) }),
+    ...(countsFor(row, receipt, threadRootId)
       ? { unreadCount: receipt.unreadCount, unread: receipt.unread }
       : {}),
   };
@@ -148,12 +159,15 @@ function subtractBuckets(
   };
 }
 
-/** Сводка 2 непересекающихся вкладок (`chats` + `projects` = `total`) — точной разницей по бакетам (#456, #1510). */
+/** Сводка 2 непересекающихся вкладок (`chats` + `projects` = `total`) — точной разницей по бакетам (#456, #1510).
+ *  Для квитанции треда канала (где список не патчится синхронно) и при нулевой дельте на ненулевой
+ *  сводке дополнительно инвалидируется `unreadSummary`, чтобы счётчики на рейке/вкладке не залипали (#1677). */
 function adjustSummary(
   queryClient: QueryClient,
   before: ConversationListItem,
   after: UnreadBuckets,
   movedForward = false,
+  threadRootId?: string | null,
 ): void {
   const prev = before.unread;
   const changed =
@@ -179,6 +193,20 @@ function adjustSummary(
     });
   }
 
+  const isChannelThread = before.type === 'project_channel' && Boolean(threadRootId);
+  const summaryData = queryClient.getQueryData<ChatUnreadSummary>(chatKeys.unreadSummary());
+  const bucketHasUnread =
+    summaryData !== undefined &&
+    totalUnreadBuckets(inChats ? summaryData.chats : summaryData.projects) > 0;
+  // Кэш списка для ответов в треде канала обновляется отложенно (без патча в ws-apply),
+  // поэтому локальная дельта может не совпадать со сводкой — перечитываем сводку с сервера.
+  if (
+    isChannelThread ||
+    (!changed && !before.snoozed && (movedForward || Boolean(threadRootId)) && bucketHasUnread)
+  ) {
+    void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+  }
+
   if (inProjects && (changed || movedForward)) {
     void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
     for (const spaceId of affectedProjectSpaceIds(queryClient, before.id, before)) {
@@ -187,9 +215,15 @@ function adjustSummary(
   }
 }
 
-/** Предикат всех кэшей бесед: `chatKeys.conversations()` + списки задач/писем пространств проектов. */
+/** Предикат всех кэшей бесед: `chatKeys.conversations()` (кроме сводки `unread-summary`) + списки задач/писем пространств проектов. */
 function isConversationRowCache(queryKey: readonly unknown[]): boolean {
   const bush = chatKeys.conversations();
+  const isSummary =
+    queryKey.length === 3 &&
+    queryKey[0] === 'chat' &&
+    queryKey[1] === 'conversations' &&
+    queryKey[2] === 'unread-summary';
+  if (isSummary) return false;
   const inBush = queryKey.length >= bush.length && bush.every((seg, i) => queryKey[i] === seg);
   return inBush || isProjectConversationsKey(queryKey);
 }
@@ -239,25 +273,30 @@ export async function applyReadReceipt(
     flying.map((query) => queryClient.cancelQueries({ queryKey: query.queryKey, exact: true })),
   );
 
+  const threadRootId = options?.threadRootId ?? null;
   const counted = queryClient
     .getQueriesData<Cached>(filter)
     .flatMap(([, data]) => (data ? itemsOf(data) : []))
-    .find((row) => row.id === conversationId && countsFor(row, receipt));
+    .find((row) => row.id === conversationId && countsFor(row, receipt, threadRootId));
   queryClient.setQueriesData<Cached>(filter, (data) => {
     if (!data) return data;
     const items = itemsOf(data);
     if (!items.some((row) => row.id === conversationId)) return data;
     return replaceItems(
       data,
-      items.map((row) => (row.id === conversationId ? withReceipt(row, receipt) : row)),
+      items.map((row) =>
+        row.id === conversationId ? withReceipt(row, receipt, threadRootId) : row,
+      ),
     );
   });
   if (counted) {
+    const isChannelThread = counted.type === 'project_channel' && Boolean(threadRootId);
     adjustSummary(
       queryClient,
       counted,
       receipt.unread,
-      receipt.upToSeq > (counted.myLastReadSeq ?? 0),
+      !isChannelThread && receipt.upToSeq > (counted.myLastReadSeq ?? 0),
+      threadRootId,
     );
   } else {
     // Беседа не нашлась в кэше (например, открыта из «Ленты» проекта): точечно перечитываем сводку, список проектов и производные «Ленты»/папок.
@@ -284,10 +323,10 @@ export function applyOwnReadEvent(
   queryClient: QueryClient,
   payload: Pick<
     ChatMessageReadPayload,
-    'conversationId' | 'upToSeq' | 'unreadCount' | 'unread' | 'lastSeq'
+    'conversationId' | 'upToSeq' | 'unreadCount' | 'unread' | 'lastSeq' | 'threadRootId'
   >,
 ): boolean {
-  const { conversationId, upToSeq, unreadCount, unread, lastSeq } = payload;
+  const { conversationId, upToSeq, unreadCount, unread, lastSeq, threadRootId = null } = payload;
   if (typeof upToSeq !== 'number') {
     invalidateConversationLists(queryClient);
     return true;
@@ -311,12 +350,12 @@ export function applyOwnReadEvent(
   const counted = queryClient
     .getQueriesData<Cached>(filter)
     .flatMap(([, data]) => (data ? itemsOf(data) : []))
-    .find(
-      (row) =>
-        row.id === conversationId &&
-        (row.myLastReadSeq ?? 0) <= upToSeq &&
-        (row.lastMessage?.seq ?? 0) <= knownSeq,
-    );
+    .find((row) => {
+      if (row.id !== conversationId) return false;
+      const isChannelThread = row.type === 'project_channel' && Boolean(threadRootId);
+      const seqOk = isChannelThread || (row.myLastReadSeq ?? 0) <= upToSeq;
+      return seqOk && (row.lastMessage?.seq ?? 0) <= knownSeq;
+    });
 
   queryClient.setQueriesData<Cached>(filter, (data) => {
     if (!data) return data;
@@ -326,13 +365,12 @@ export function applyOwnReadEvent(
       data,
       items.map((row) => {
         if (row.id !== conversationId) return row;
-        const fresh =
-          unreadCount !== undefined &&
-          (row.myLastReadSeq ?? 0) <= upToSeq &&
-          (row.lastMessage?.seq ?? 0) <= knownSeq;
+        const isChannelThread = row.type === 'project_channel' && Boolean(threadRootId);
+        const seqOk = isChannelThread || (row.myLastReadSeq ?? 0) <= upToSeq;
+        const fresh = unreadCount !== undefined && seqOk && (row.lastMessage?.seq ?? 0) <= knownSeq;
         return {
           ...row,
-          myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq),
+          ...(isChannelThread ? {} : { myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq) }),
           ...(fresh ? { unreadCount, ...(unread ? { unread } : {}) } : {}),
         };
       }),
@@ -340,7 +378,14 @@ export function applyOwnReadEvent(
   });
 
   if (counted && unread !== undefined) {
-    adjustSummary(queryClient, counted, unread, upToSeq > (counted.myLastReadSeq ?? 0));
+    const isChannelThread = counted.type === 'project_channel' && Boolean(threadRootId);
+    adjustSummary(
+      queryClient,
+      counted,
+      unread,
+      !isChannelThread && upToSeq > (counted.myLastReadSeq ?? 0),
+      threadRootId,
+    );
   } else if (!isRecentReceiptEcho(queryClient, conversationId, upToSeq)) {
     // Без сноса find-or-create ключей `by-project`/`by-task`/`by-letter` (#1051) и без дубля собственного эха.
     invalidateConversationLists(queryClient);

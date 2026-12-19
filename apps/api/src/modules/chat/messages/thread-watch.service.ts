@@ -60,7 +60,10 @@ export class ThreadWatchService {
       }
       const watching = await this.threadParticipants.findLastRead(threadRootId, userId, tx);
       if (watching === null) {
-        await this.threadParticipants.upsert(threadRootId, userId, 'watcher', tx);
+        // При ручной подписке «Следить» ставим watermark на текущий хвост треда,
+        // чтобы уже существующие старые ответы не вспыхнули непрочитанными (#1677).
+        const maxThreadSeq = await this.messages.findMaxThreadSeq(conversationId, threadRootId, tx);
+        await this.threadParticipants.upsert(threadRootId, userId, 'watcher', tx, maxThreadSeq);
         return { watching: true };
       }
       await this.threadParticipants.delete(threadRootId, userId, tx);

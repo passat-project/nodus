@@ -124,8 +124,14 @@ describe('addMentionWatchers', () => {
       AUTHOR,
     );
     expect(upsert).toHaveBeenCalledTimes(2);
-    expect(upsert).toHaveBeenCalledWith('root', UUID_A, 'mentioned', 'tx');
-    expect(upsert).toHaveBeenCalledWith('root', UUID_B, 'mentioned', 'tx');
+    expect(upsert).toHaveBeenCalledWith('root', UUID_A, 'mentioned', 'tx', undefined);
+    expect(upsert).toHaveBeenCalledWith('root', UUID_B, 'mentioned', 'tx', undefined);
+  });
+
+  it('при передаче messageSeq ставит стартовый watermark seq - 1 (#1677)', async () => {
+    const upsert = vi.fn(async () => undefined);
+    await addMentionWatchers({ upsert } as never, 'tx' as never, 'root', [UUID_A], AUTHOR, 10n);
+    expect(upsert).toHaveBeenCalledWith('root', UUID_A, 'mentioned', 'tx', 9n);
   });
 
   it('«Все» (#224): разворачивается во всех активных участников кроме автора', async () => {

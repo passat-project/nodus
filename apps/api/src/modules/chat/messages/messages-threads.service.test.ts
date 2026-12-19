@@ -76,6 +76,7 @@ describe('MessagesService: трэды раунда 3', () => {
     claimAttachments: vi.fn().mockResolvedValue([]),
     touchLastMessageAt: vi.fn(),
     countThreadReplies: vi.fn(),
+    findMaxThreadSeq: vi.fn().mockResolvedValue(0n),
     attachmentsFor: vi.fn(),
     updateEditText: vi.fn(),
     tombstone: vi.fn(),
@@ -169,7 +170,13 @@ describe('MessagesService: трэды раунда 3', () => {
         { text: `спросим @[Анна Первая](user:${USER_ANNA}) и @[Борис](user:${USER_BORIS})` },
         'key-mention',
       );
-      expect(threadParticipants.upsert).toHaveBeenCalledWith('msg-new', USER_ANNA, 'mentioned', TX);
+      expect(threadParticipants.upsert).toHaveBeenCalledWith(
+        'msg-new',
+        USER_ANNA,
+        'mentioned',
+        TX,
+        6n,
+      );
       expect(threadParticipants.upsert).toHaveBeenCalledTimes(2);
     });
 
@@ -210,6 +217,7 @@ describe('MessagesService: трэды раунда 3', () => {
   describe('readConversation: квитанция из треда', () => {
     it('threadRootId двигает watermark трэда вместе с watermark беседы', async () => {
       conversations.findLastSeq.mockResolvedValue(10n);
+      repo.findMaxThreadSeq.mockResolvedValueOnce(10n);
       repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: null });
       threadReads.advance.mockResolvedValue({ advanced: true, lastReadAt: null });
       repo.findByIdInConversation.mockResolvedValue(
@@ -245,6 +253,25 @@ describe('MessagesService: трэды раунда 3', () => {
       });
       expect(threadParticipants.advanceReadCursor).not.toHaveBeenCalled();
     });
+
+    it('отстал только watermark наблюдателя треда — событие chat.message_read всё равно эмитится (#1677)', async () => {
+      conversations.findLastSeq.mockResolvedValue(10n);
+      repo.findMaxThreadSeq.mockResolvedValueOnce(10n);
+      repo.advanceReadCursor.mockResolvedValue({ advanced: false, lastReadAt: null });
+      threadReads.advance.mockResolvedValue({ advanced: false, lastReadAt: null });
+      threadParticipants.advanceReadCursor.mockResolvedValue(true);
+      repo.findByIdInConversation.mockResolvedValue(
+        makeMessage({ id: ROOT, seq: 2n, threadRootId: null }),
+      );
+      eventBus.emit.mockClear();
+      await service.readConversation(ME, CONV, 8, ROOT);
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        TX,
+        'chat.message_read',
+        expect.objectContaining({ conversationId: CONV, upToSeq: 8, threadRootId: ROOT }),
+        expect.anything(),
+      );
+    });
   });
 
   describe('watchThread / threadStates', () => {
@@ -260,11 +287,12 @@ describe('MessagesService: трэды раунда 3', () => {
       watchThread: (a: string, b: string, c: string) => watch.watchThread(a, b, c),
       threadStates: (a: string, b: string) => watch.threadStates(a, b),
     };
-    it('toggle: нет строки → watcher вставлен (watching:true); есть → снят (false)', async () => {
+    it('toggle: нет строки → watcher вставлен с maxThreadSeq (watching:true); есть → снят (false)', async () => {
       repo.findByIdInConversation.mockResolvedValue(makeMessage({ id: ROOT, threadRootId: null }));
+      repo.findMaxThreadSeq.mockResolvedValueOnce(12n);
       threadParticipants.findLastRead.mockResolvedValueOnce(null);
       await expect(service.watchThread(ME, CONV, ROOT)).resolves.toEqual({ watching: true });
-      expect(threadParticipants.upsert).toHaveBeenCalledWith(ROOT, ME, 'watcher', TX);
+      expect(threadParticipants.upsert).toHaveBeenCalledWith(ROOT, ME, 'watcher', TX, 12n);
 
       threadParticipants.findLastRead.mockResolvedValueOnce(5n);
       await expect(service.watchThread(ME, CONV, ROOT)).resolves.toEqual({ watching: false });

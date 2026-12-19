@@ -95,9 +95,10 @@ export async function showEditPopup(
   // сообщения и дедуп стека проглотил бы правку (#880); также поддерживается
   // в fallback-разборе `popup-reply.ts`.
   const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
-  // Регистрируем цель быстрого ответа после всех отсевов (#1077, #1624).
+  // Регистрируем цель быстрого ответа после всех отсевов (#1077, #1624, #1677).
   rememberPopupTarget(id, {
     conversationId,
+    conversationType: cachedConversation(queryClient, conversationId)?.type ?? null,
     threadRootId: snapshot.threadRootId,
     messageId: snapshot.messageId,
     seq: snapshot.messageSeq ?? null,

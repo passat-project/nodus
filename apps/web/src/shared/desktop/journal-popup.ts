@@ -136,6 +136,7 @@ function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClie
   if (conversationId) {
     rememberPopupTarget(id, {
       conversationId,
+      conversationType: cachedConversation(queryClient, conversationId)?.type ?? null,
       threadRootId: snapshot.threadRootId,
       messageId: snapshot.messageId,
       seq: snapshot.messageSeq ?? null,

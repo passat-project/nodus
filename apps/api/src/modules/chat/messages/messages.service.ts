@@ -279,10 +279,17 @@ export class MessagesService {
         },
       );
       let threadAdvanced = false;
+      let threadParticipantAdvanced = false;
       let threadLastReadAt: Date | null = null;
       if (threadRootId !== undefined) {
-        // Тихо: событие беседы ниже уже инвалидирует thread-state клиентам.
-        await this.threadParticipants.advanceReadCursor(threadRootId, userId, target, tx);
+        // Учитываем движение watermark наблюдателя треда: если отстал только он,
+        // событие `chat.message_read` всё равно должно уйти и погасить бейдж/уведомления (#1677).
+        threadParticipantAdvanced = await this.threadParticipants.advanceReadCursor(
+          threadRootId,
+          userId,
+          target,
+          tx,
+        );
         // Квитанция «Просмотрено» ответов треда (#971, #1516): пишется любому
         // участнику беседы, участие в треде (уведомления) не меняется.
         const threadResult = await this.threadReads.advance(threadRootId, userId, target, tx);
@@ -296,7 +303,7 @@ export class MessagesService {
       const unread = await this.conversations.unreadBucketsFor(conversationId, userId, tx);
       const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
       let effectiveReadAt: Date | null = null;
-      if (advanced || threadAdvanced) {
+      if (advanced || threadAdvanced || threadParticipantAdvanced) {
         effectiveReadAt =
           threadRootId !== undefined
             ? (threadLastReadAt ?? lastReadAt ?? new Date())

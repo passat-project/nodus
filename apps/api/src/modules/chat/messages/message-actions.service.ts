@@ -263,6 +263,7 @@ export class MessageActionsService {
           threadRootId,
           commentMentions,
           userId,
+          created[created.length - 1]?.seq,
         );
         if (priorThreadReplies === 0) {
           await this.eventBus.emit(

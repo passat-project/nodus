@@ -149,6 +149,7 @@ describe('попап о правке (#1079, #1624)', () => {
 
     expect(takePopupTarget(`edit:${MSG}`)).toEqual({
       conversationId: CONV,
+      conversationType: null,
       threadRootId: ROOT,
       messageId: MSG,
       seq: null,

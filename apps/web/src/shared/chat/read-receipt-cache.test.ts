@@ -328,3 +328,77 @@ describe('applyReadReceipt — отставший ответ списка (#1127
     unsubscribe();
   });
 });
+
+describe('applyReadReceipt / applyOwnReadEvent — треды канала и unreadSummary (#1677)', () => {
+  const CHANNEL = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const THREAD = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  it('квитанция треда канала не перезаписывает myLastReadSeq ленты и инвалидирует unreadSummary при нулевой дельте', async () => {
+    const channelRow = row(CHANNEL, {
+      type: 'project_channel',
+      unreadCount: 0,
+      unread: b(0),
+      myLastReadSeq: 5,
+      lastSeq: 5,
+    });
+    const client = clientWithList(channelRow);
+    // В сводке уже есть красный счётчик из ответа в треде, а в списке ещё 0 (ответ в тред не патчил список).
+    client.setQueryData(chatKeys.unreadSummary(), {
+      chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await applyReadReceipt(client, CHANNEL, receipt(0, 18), { threadRootId: THREAD });
+
+    expect(listRow(client, CHANNEL)?.myLastReadSeq).toBe(5);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+  });
+
+  it('WS-событие чтения треда канала не поднимает myLastReadSeq ленты и инвалидирует unreadSummary', () => {
+    const channelRow = row(CHANNEL, {
+      type: 'project_channel',
+      unreadCount: 0,
+      unread: b(0),
+      myLastReadSeq: 5,
+      lastSeq: 5,
+    });
+    const client = clientWithList(channelRow);
+    client.setQueryData(chatKeys.unreadSummary(), {
+      chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    applyOwnReadEvent(client, {
+      conversationId: CHANNEL,
+      upToSeq: 18,
+      lastSeq: 18,
+      threadRootId: THREAD,
+      unreadCount: 0,
+      unread: b(0),
+    });
+
+    expect(listRow(client, CHANNEL)?.myLastReadSeq).toBe(5);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+  });
+
+  it('unread-summary не считается кэшем строк беседы при отмене/перезапросе', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const summaryData = summary(3);
+    const summaryFn = vi.fn(() => new Promise(() => undefined));
+    client.setQueryData(chatKeys.unreadSummary(), summaryData);
+    client.setQueryData(chatKeys.conversations(), { items: [row(CONV)], nextCursor: null });
+    const observer = new QueryObserver(client, {
+      queryKey: chatKeys.unreadSummary(),
+      queryFn: summaryFn,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+
+    await applyReadReceipt(client, CONV, receipt(0, 20));
+    expect(summaryFn).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+});

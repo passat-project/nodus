@@ -233,6 +233,7 @@ export async function executeSendInTx(
     threadRootId ?? inserted.id,
     mentionMatches,
     userId,
+    inserted.seq,
   );
 
   const members = await deps.conversations.listMembers([conversationId], tx);

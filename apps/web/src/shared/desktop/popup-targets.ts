@@ -1,3 +1,5 @@
+import type { ConversationListItem } from '@nodus/contracts';
+
 /**
  * Реестр целей показанных попапов беседы (#1077, #1078): событие ответа из
  * попапа (`popup-reply`) несёт только id попапа, беседу и текст — корень
@@ -12,6 +14,8 @@
  */
 export interface PopupTarget {
   conversationId: string;
+  /** Тип беседы на момент показа (для корректной маршрутизации в тред канала при холодном кэше, #1677). */
+  conversationType?: ConversationListItem['type'] | null;
   /** Тред сообщения попапа: ответ в обсуждении; null — корневое сообщение. */
   threadRootId: string | null;
   /** Сообщение-причина попапа (у правки — без префикса `edit:`). */

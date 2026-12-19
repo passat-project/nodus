@@ -243,5 +243,115 @@ describe.skipIf(!process.env.DATABASE_URL)(
       }
       expect(updatedProjectId).toBe(proj2Id);
     }, 20_000);
+
+    it('тред канала (#1677): обычный ответ — normal, reply на своё сообщение — important, «Следить» не поднимает старые ответы', async () => {
+      const channel = conversationListItemSchema.parse(
+        await (
+          await env.fx.api(env.alice, 'GET', `/chat/conversations/by-project/${proj1Id}`)
+        ).json(),
+      );
+      const postRes = await env.fx.api(
+        env.alice,
+        'POST',
+        `/chat/conversations/${channel.id}/messages`,
+        {
+          body: { text: 'Корневой пост для проверки бакетов треда' },
+          key: `it-ch-root-${env.fx.runId}`,
+        },
+      );
+      expect(postRes.status).toBe(201);
+      const post = (await postRes.json()) as { id: string; seq: number };
+
+      // Боб читает ленту канала до поста.
+      await env.fx.api(env.bob, 'POST', `/chat/conversations/${channel.id}/read`, {
+        body: { upToSeq: post.seq },
+        key: `it-ch-bob-feed-read-${env.fx.runId}`,
+      });
+
+      // Боб отвечает в тред (становится наблюдателем).
+      const bobReplyRes = await env.fx.api(
+        env.bob,
+        'POST',
+        `/chat/conversations/${channel.id}/messages`,
+        {
+          body: { text: 'Мой ответ в треде', threadRootId: post.id },
+          key: `it-ch-bob-reply-${env.fx.runId}`,
+        },
+      );
+      expect(bobReplyRes.status).toBe(201);
+      const bobReply = (await bobReplyRes.json()) as { id: string; seq: number };
+
+      // Алиса пишет обычный ответ в тред (без replyToId и без @упоминания) → у Боба normal=1, important=0.
+      const plainReplyRes = await env.fx.api(
+        env.alice,
+        'POST',
+        `/chat/conversations/${channel.id}/messages`,
+        {
+          body: { text: 'Обычный ответ в треде', threadRootId: post.id },
+          key: `it-ch-plain-${env.fx.runId}`,
+        },
+      );
+      expect(plainReplyRes.status).toBe(201);
+      const channelAfterPlain = conversationListItemSchema.parse(
+        await (
+          await env.fx.api(env.bob, 'GET', `/chat/conversations/by-project/${proj1Id}`)
+        ).json(),
+      );
+      expect(channelAfterPlain.unread).toEqual({ urgent: 0, important: 0, normal: 1, quiet: 0 });
+
+      // Алиса отвечает прямым reply на сообщение Боба → у Боба important=1, normal=1.
+      const directReplyRes = await env.fx.api(
+        env.alice,
+        'POST',
+        `/chat/conversations/${channel.id}/messages`,
+        {
+          body: {
+            text: 'Ответ именно на твоё сообщение',
+            threadRootId: post.id,
+            replyToId: bobReply.id,
+          },
+          key: `it-ch-direct-reply-${env.fx.runId}`,
+        },
+      );
+      expect(directReplyRes.status).toBe(201);
+      const directReply = (await directReplyRes.json()) as { seq: number };
+      const channelAfterReply = conversationListItemSchema.parse(
+        await (
+          await env.fx.api(env.bob, 'GET', `/chat/conversations/by-project/${proj1Id}`)
+        ).json(),
+      );
+      expect(channelAfterReply.unread).toEqual({ urgent: 0, important: 1, normal: 1, quiet: 0 });
+
+      // Боб читает тред → оба бакета сбрасываются в 0.
+      const readThread = readConversationResultSchema.parse(
+        await (
+          await env.fx.api(env.bob, 'POST', `/chat/conversations/${channel.id}/read`, {
+            body: { upToSeq: directReply.seq, threadRootId: post.id },
+            key: `it-ch-read-thread-${env.fx.runId}`,
+          })
+        ).json(),
+      );
+      expect(readThread.unread).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 0 });
+
+      // Боб отписывается и снова нажимает «Следить» — старые ответы не вспыхивают непрочитанными.
+      await env.fx.api(
+        env.bob,
+        'POST',
+        `/chat/conversations/${channel.id}/threads/${post.id}/watch`,
+        { key: `it-ch-unwatch-${env.fx.runId}` },
+      );
+      await env.fx.api(
+        env.bob,
+        'POST',
+        `/chat/conversations/${channel.id}/threads/${post.id}/watch`,
+        { key: `it-ch-rewatch-${env.fx.runId}` },
+      );
+      const channelAfterRewatch = conversationListItemSchema.parse(
+        await (
+          await env.fx.api(env.bob, 'GET', `/chat/conversations/by-project/${proj1Id}`)
+        ).json(),
+      );
+      expect(channelAfterRewatch.unread).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 0 });
+    });
   },
 );

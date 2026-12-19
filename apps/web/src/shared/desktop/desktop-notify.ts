@@ -145,13 +145,15 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
   showPopup();
 
   function showPopup(): void {
-    // Приоритет карточки в стеке оболочки (#1624): urgent > high (direct/упоминание/тред) > medium.
+    // Приоритет карточки в стеке оболочки (#1624, #1677):
+    // urgent > high (direct / @упоминание / прямой reply на моё сообщение) > medium.
     const mentionedMe =
       meId !== null && (mentionedUserIds.includes(meId) || mentionedUserIds.includes('all'));
+    const isReplyToMe = meId !== null && incoming.reply?.author?.id === meId;
     const convType = conversationType ?? cached?.type;
     const priority: PopupPriority = urgent
       ? 'urgent'
-      : mentionedMe || incoming.threadRootId !== null || convType === 'direct'
+      : mentionedMe || isReplyToMe || convType === 'direct'
         ? 'high'
         : 'medium';
     // Гейт пропустил: пользователь не «смотрит в беседу» — фиксируем почему
@@ -176,10 +178,11 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       preview = ui.chat.notificationEmpty;
     }
 
-    // Цель быстрого ответа (#1077): тред и seq сообщения — ответ из попапа
-    // уходит туда же, куда ответ из интерфейса.
+    // Цель быстрого ответа (#1077, #1677): тип беседы, тред и seq сообщения — ответ из попапа
+    // уходит туда же, куда ответ из интерфейса, даже при холодном кэше.
     rememberPopupTarget(incoming.id, {
       conversationId,
+      conversationType: convType ?? null,
       threadRootId: incoming.threadRootId,
       messageId: incoming.id,
       seq: incoming.seq,
