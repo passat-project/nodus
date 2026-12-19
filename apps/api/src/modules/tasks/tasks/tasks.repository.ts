@@ -291,13 +291,36 @@ export class TasksRepository {
         systemState: { in: statesOfPhase('open') },
       },
       include: { participants: true },
-      orderBy: { deadline: 'asc' },
+      orderBy: [{ deadline: 'asc' }, { id: 'asc' }],
       take: limit,
     });
   }
 
   async markOverdueNotified(tx: TransactionClient, id: string, at: Date): Promise<void> {
     await tx.task.update({ where: { id }, data: { overdueNotifiedAt: at } });
+  }
+
+  /** Атомарный захват задачи на отправку `task.overdue` (#1676):
+   *  исключает TOCTOU между выборкой и чанками записи (перенос срока, смена
+   *  ответственного, сдача «На утверждении» или перекрытие проходов). */
+  async claimOverdueNotified(
+    tx: TransactionClient,
+    task: { id: string; deadline: Date | null; assigneeId: string },
+    at: Date,
+  ): Promise<boolean> {
+    if (!task.deadline) return false;
+    const res = await tx.task.updateMany({
+      where: {
+        id: task.id,
+        deletedAt: null,
+        overdueNotifiedAt: null,
+        deadline: task.deadline,
+        assigneeId: task.assigneeId,
+        systemState: { in: statesOfPhase('open') },
+      },
+      data: { overdueNotifiedAt: at },
+    });
+    return res.count === 1;
   }
 
   /** Живые открытые задачи фазы open со сроком в окне `(now, soonEnd]` без
@@ -312,7 +335,7 @@ export class TasksRepository {
         systemState: { in: statesOfPhase('open') },
       },
       include: { participants: true },
-      orderBy: { deadline: 'asc' },
+      orderBy: [{ deadline: 'asc' }, { id: 'asc' }],
       take: limit,
     });
   }

@@ -74,7 +74,7 @@ export async function filterSecretProjectAudience(
   projects: ProjectReader,
   projectId: string | null | undefined,
   audience: readonly string[],
-  tx: TransactionClient,
+  tx?: TransactionClient,
   extraAllowedIds: readonly string[] = [],
 ): Promise<string[]> {
   if (!projectId || audience.length === 0) return [...audience];

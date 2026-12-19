@@ -110,6 +110,7 @@ model Task {
   /// Partial-индекс `tasks_live_updated_id_desc_idx (updated_at DESC, id DESC) WHERE deleted_at IS NULL`,
   /// триграммный индекс `tasks_title_trgm_idx` (`GIN (title gin_trgm_ops)`, #1431) и
   /// partial-индекс `tasks_closed_completed_at_idx (completed_at DESC) WHERE system_state = 'closed' AND deleted_at IS NULL` (#1319)
+  /// и partial-индекс `tasks_deadline_soon_scan_idx (deadline) WHERE deleted_at IS NULL AND deadline IS NOT NULL AND deadline_soon_notified_at IS NULL AND overdue_notified_at IS NULL AND system_state NOT IN ('done', 'closed')` (#1676)
   /// созданы ручными SQL-миграциями.
   @@map("tasks")
 }

@@ -86,31 +86,80 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Один проход (public для тестов): раздельные короткие транзакции для просрочки и напоминаний (#1676). */
+  /** Один проход (public для тестов): раздельные короткие транзакции с изоляцией сбоев (#1676). */
   async runOnce(now = new Date()): Promise<number> {
     const { endUtc: soonEnd } = workdayDeadlineCutoff(
       now,
       COUNTER_THRESHOLDS.TASK_DEADLINE_SOON_HOURS,
     );
-    const overdueCount = await this.processOverdue(now);
-    const soonCount = await this.processDeadlineSoon(now, soonEnd);
-    return overdueCount + soonCount;
+    let firstError: unknown;
+    let total = 0;
+    try {
+      total += await this.processOverdue(now);
+    } catch (error) {
+      firstError = error;
+      this.logger.warn({ err: error }, 'Сканер: проход overdue завершился ошибкой');
+    }
+    try {
+      total += await this.processDeadlineSoon(now, soonEnd);
+    } catch (error) {
+      firstError ??= error;
+      this.logger.warn({ err: error }, 'Сканер: проход deadline_soon завершился ошибкой');
+    }
+    if (firstError !== undefined) throw firstError;
+    return total;
   }
 
-  /** Выбирает и уведомляет просроченные задачи отдельными короткими транзакциями. */
+  /** Фильтрует аудиторию секретного проекта с кэшем по `projectId` внутри чанка (без N+1). */
+  private async filterAudienceCached(
+    cache: Map<string, 'open' | Set<string>>,
+    projectId: string | null | undefined,
+    rawAudience: readonly string[],
+    tx: Parameters<typeof filterSecretProjectAudience>[3],
+  ): Promise<string[]> {
+    if (!this.projects || !projectId || rawAudience.length === 0) return [...rawAudience];
+    let entry = cache.get(projectId);
+    if (!entry) {
+      const visibility =
+        typeof this.projects.visibilityOf === 'function'
+          ? await this.projects.visibilityOf(projectId, tx)
+          : null;
+      if (visibility === 'secret' && typeof this.projects.usersWithRoles === 'function') {
+        const members = await this.projects.usersWithRoles(
+          projectId,
+          ['manager', 'assistant', 'participant', 'observer'],
+          tx,
+        );
+        entry = new Set(members);
+      } else {
+        entry = 'open';
+      }
+      cache.set(projectId, entry);
+    }
+    return entry === 'open' ? [...rawAudience] : rawAudience.filter((id) => entry.has(id));
+  }
+
+  /** Выбирает и атомарно уведомляет просроченные задачи отдельными короткими транзакциями. */
   private async processOverdue(now: Date): Promise<number> {
     const due = await this.txRunner.run((tx) => this.tasks.findOverdueToNotify(tx, now, BATCH));
     let notified = 0;
     for (let i = 0; i < due.length; i += CHUNK_SIZE) {
       const chunk = due.slice(i, i + CHUNK_SIZE);
       notified += await this.txRunner.run(async (tx) => {
+        const projectCache = new Map<string, 'open' | Set<string>>();
         let count = 0;
         for (const task of chunk) {
-          await this.tasks.markOverdueNotified(tx, task.id, now);
-          const rawAudience = audienceIds(task);
-          const audience = this.projects
-            ? await filterSecretProjectAudience(this.projects, task.projectId, rawAudience, tx)
-            : rawAudience;
+          const claimed =
+            typeof this.tasks.claimOverdueNotified === 'function'
+              ? await this.tasks.claimOverdueNotified(tx, task, now)
+              : (await this.tasks.markOverdueNotified(tx, task.id, now), true);
+          if (!claimed) continue;
+          const audience = await this.filterAudienceCached(
+            projectCache,
+            task.projectId,
+            audienceIds(task),
+            tx,
+          );
           await this.eventBus.emit(
             tx,
             TASK_EVENTS.OVERDUE,
@@ -143,16 +192,20 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     for (let i = 0; i < soon.length; i += CHUNK_SIZE) {
       const chunk = soon.slice(i, i + CHUNK_SIZE);
       notified += await this.txRunner.run(async (tx) => {
+        const projectCache = new Map<string, 'open' | Set<string>>();
         let count = 0;
         for (const task of chunk) {
           const claimed = await this.tasks.claimDeadlineSoonNotified(tx, task, now);
           if (!claimed) continue;
-          const rawAudience = audienceIds(task);
-          const audience = this.projects
-            ? await filterSecretProjectAudience(this.projects, task.projectId, rawAudience, tx)
-            : rawAudience;
+          const audience = await this.filterAudienceCached(
+            projectCache,
+            task.projectId,
+            audienceIds(task),
+            tx,
+          );
+          const allowed = new Set(audience);
           const coexecutorIds = task.participants
-            .filter((p) => p.role === 'coexecutor')
+            .filter((p) => p.role === 'coexecutor' && allowed.has(p.userId))
             .map((p) => p.userId);
           await this.eventBus.emit(
             tx,

@@ -40,6 +40,7 @@ describe('OverdueScanner.runOnce (#37, #1676)', () => {
         },
       ]),
       markOverdueNotified: vi.fn(async () => undefined),
+      claimOverdueNotified: vi.fn(async () => true),
       findDeadlineSoonToNotify: vi.fn(async () => [
         {
           id: 't-soon',
@@ -80,7 +81,11 @@ describe('OverdueScanner.runOnce (#37, #1676)', () => {
     expect(count).toBe(2);
     // Раздельные короткие транзакции для выборок и батчей просрочки/напоминаний.
     expect(txRunner.run).toHaveBeenCalledTimes(4);
-    expect(tasks.markOverdueNotified).toHaveBeenCalledWith('tx', 't-over', friday);
+    expect(tasks.claimOverdueNotified).toHaveBeenCalledWith(
+      'tx',
+      expect.objectContaining({ id: 't-over' }),
+      friday,
+    );
     expect(tasks.claimDeadlineSoonNotified).toHaveBeenCalledTimes(2);
     // В пятницу 18.12 граница soonEnd = конец понедельника 21.12 (20:59:59.999Z).
     const soonEnd = (tasks.findDeadlineSoonToNotify.mock.calls[0] as unknown[])[2] as Date;

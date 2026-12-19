@@ -56,12 +56,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     // Внешние наблюдатели, оставшиеся после переноса задачи в секретный проект,
     // не должны попадать в беседу задачи и видеть системные строки (#1676).
     if (this.projects && task.projectId) {
-      userIds = await filterSecretProjectAudience(
-        this.projects,
-        task.projectId,
-        userIds,
-        undefined as unknown as TransactionClient,
-      );
+      userIds = await filterSecretProjectAudience(this.projects, task.projectId, userIds);
     }
     return {
       creatorId: task.creatorId,
