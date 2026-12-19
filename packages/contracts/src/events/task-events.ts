@@ -28,6 +28,8 @@ export const TASK_EVENTS = {
   CHECKLIST_CHANGED: 'task.checklist_changed',
   COMPLETED: 'task.completed',
   OVERDUE: 'task.overdue',
+  /** Однократное напоминание за 1 рабочий день до срока задачи (#1676). */
+  DEADLINE_SOON: 'task.deadline_soon',
   TIME_LOGGED: 'task.time_logged',
   /** Редактирование существующей записи времени (#1374): хранит дифф «было → стало». */
   TIME_UPDATED: 'task.time_updated',
@@ -278,6 +280,16 @@ export const taskOverduePayloadSchema = taskEventBaseSchema.extend({
   assigneeId: z.uuid(),
 });
 export type TaskOverduePayload = z.infer<typeof taskOverduePayloadSchema>;
+
+/** Напоминание о скором сроке (за 1 рабочий день по календарю компании, #1676). */
+export const taskDeadlineSoonPayloadSchema = taskEventBaseSchema.extend({
+  title: z.string(),
+  deadline: z.iso.datetime(),
+  creatorId: z.uuid(),
+  assigneeId: z.uuid(),
+  coexecutorIds: z.array(z.uuid()),
+});
+export type TaskDeadlineSoonPayload = z.infer<typeof taskDeadlineSoonPayloadSchema>;
 
 export const taskTimeLoggedPayloadSchema = taskEventBaseSchema.extend({
   entryId: z.uuid(),

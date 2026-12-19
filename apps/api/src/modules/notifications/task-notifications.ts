@@ -122,6 +122,17 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
       add(str(p.assigneeId), 'task.deleted');
       for (const id of ids(p.coexecutorIds)) add(id, 'task.deleted');
       break;
+    case 'task.deadline_soon': {
+      // Напоминание за 1 рабочий день (#1676): исполнителю и соисполнителям,
+      // без постановщика и наблюдателей; без Web Push на телефон (WEB_PUSH_EXCLUDED_KINDS).
+      const deadline = str(p.deadline);
+      const soonPreview = deadline
+        ? `${ui.notifications.reasonByKind['task.deadline_soon']} · ${ui.notifications.deadlineSoonPrefix} ${companyDateTimeRu(new Date(deadline))}`
+        : ui.notifications.reasonByKind['task.deadline_soon'];
+      add(str(p.assigneeId), 'task.deadline_soon', soonPreview);
+      for (const id of ids(p.coexecutorIds)) add(id, 'task.deadline_soon', soonPreview);
+      break;
+    }
     case 'task.overdue': {
       const deadline = str(p.deadline);
       const overduePreview = deadline

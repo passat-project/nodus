@@ -8,7 +8,7 @@ import { TaskCountersService } from './task-counters.service.js';
 const USER = { id: 'u1', permissions: [] } as unknown as AuthUser;
 
 describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
-  it('TaskCountersService.counters передаёт visibleSql и границу рабочего дня в репозиторий', async () => {
+  it('TaskCountersService.counters передаёт visibleSql и текущее время в репозиторий (без soonEnd, #1676)', async () => {
     const expected = {
       actionRequired: 2,
       overdue: 1,
@@ -38,9 +38,10 @@ describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
 
     expect(res).toEqual(expected);
     expect(repo.countSummary).toHaveBeenCalledTimes(1);
-    const [, userId, now, soonEnd] = repo.countSummary.mock.calls[0]!;
+    const [, userId, now] = repo.countSummary.mock.calls[0]!;
     expect(userId).toBe('u1');
-    expect(soonEnd.getTime()).toBeGreaterThan(now.getTime());
+    expect(now).toBeInstanceOf(Date);
+    expect(repo.countSummary.mock.calls[0]).toHaveLength(3);
   });
 
   it('TaskCountersService.markViewed кидает 404, если задача невидима', async () => {
@@ -91,15 +92,18 @@ describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
     const repo = new TaskCountersRepository(prisma as never);
     const visible = Prisma.sql`TRUE`;
 
-    const empty = await repo.countSummary(visible, 'u1', new Date(), new Date());
+    const empty = await repo.countSummary(visible, 'u1', new Date());
     expect(empty.actionRequired).toBe(0);
     expect(empty.buckets).toEqual(EMPTY_UNREAD_BUCKETS);
 
-    const full = await repo.countSummary(visible, 'u1', new Date(), new Date());
+    const full = await repo.countSummary(visible, 'u1', new Date());
     expect(full.actionRequired).toBe(3);
     expect(full.overdue).toBe(1);
     expect(full.buckets).toEqual({ urgent: 0, important: 1, normal: 2, quiet: 1 });
     expect(full.byRole.observer).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 1 });
+    const sqlText = (prisma.$queryRaw.mock.calls[0]![0] as readonly string[]).join('?');
+    expect(sqlText).toContain('is_overdue');
+    expect(sqlText).not.toContain('is_soon');
 
     expect(await repo.markViewedIfVisible(visible, 't-missing', 'u1')).toBe(false);
     expect(await repo.markViewedIfVisible(visible, 't1', 'u1')).toBe(true);

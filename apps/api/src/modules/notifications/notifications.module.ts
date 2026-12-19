@@ -43,6 +43,7 @@ import {
 import {
   TaskAssignedNotifyHandler,
   TaskCreatedNotifyHandler,
+  TaskDeadlineSoonNotifyHandler,
   TaskDeletedRecordNotifyHandler,
   TaskNotificationWriter,
   TaskOverdueNotifyHandler,
@@ -142,6 +143,7 @@ import { WebPushWorker } from './web-push.worker.js';
     TaskAssignedNotifyHandler,
     TaskParticipantsNotifyHandler,
     TaskStageNotifyHandler,
+    TaskDeadlineSoonNotifyHandler,
     TaskOverdueNotifyHandler,
     TaskPressRequestedNotifyHandler,
     TaskPressReturnedNotifyHandler,

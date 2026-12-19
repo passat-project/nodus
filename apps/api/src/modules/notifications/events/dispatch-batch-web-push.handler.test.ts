@@ -25,6 +25,7 @@ describe('DispatchBatchWebPushHandler (групповые и массовые We
           { notificationId: 'n-urgent', priority: 'urgent', kind: 'urgent.message' },
           { notificationId: 'n-high', priority: 'high', kind: 'chat.mention' },
           { notificationId: 'n-edit', priority: 'medium', kind: 'chat.message_edited' },
+          { notificationId: 'n-soon', priority: 'medium', kind: 'task.deadline_soon' },
           { notificationId: 'n-low', priority: 'low' },
           { notificationId: 'n-dnd', priority: 'high', silent: true },
         ],

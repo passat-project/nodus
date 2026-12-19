@@ -147,6 +147,10 @@ describe('formatSystemBlockText (#733)', () => {
       }),
     ).toBe('Убрал: Полина');
 
+    expect(fmt({ event: 'task_deadline_soon' })).toBe('Скоро срок задачи');
+    expect(fmt({ event: 'task_deadline_soon', deadline: '2026-12-21T14:00:00Z' })).toBe(
+      'Скоро срок задачи · срок 21.12 17:00',
+    );
     expect(fmt({ event: 'task_overdue' })).toBe('Задача просрочена');
     expect(fmt({ event: 'task_overdue', deadline: '2026-12-12T15:00:00Z' })).toBe(
       'Задача просрочена · срок 12.12 18:00',

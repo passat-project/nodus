@@ -104,6 +104,7 @@ const KIND_ICON_SPEC: Record<NotificationKind, KindIconSpec> = {
 
   // Сроки и действия задач
   'action.deadline': { Icon: ClockAlert, tone: 'danger' },
+  'task.deadline_soon': { Icon: CalendarClock, tone: 'warning' },
   'task.deadline_changed': { Icon: CalendarClock, tone: 'orange' },
   'action.assignment': { Icon: UserCheck, tone: 'info' },
   'action.approval': { Icon: FileCheck2, tone: 'violet' },

@@ -102,6 +102,8 @@ export class TaskStageNotifyHandler extends handlerFor(TASK_EVENTS.STAGE_CHANGED
 @Injectable()
 export class TaskOverdueNotifyHandler extends handlerFor(TASK_EVENTS.OVERDUE) {}
 @Injectable()
+export class TaskDeadlineSoonNotifyHandler extends handlerFor(TASK_EVENTS.DEADLINE_SOON) {}
+@Injectable()
 export class TaskPressRequestedNotifyHandler extends handlerFor(TASK_EVENTS.PRESS_REQUESTED) {}
 @Injectable()
 export class TaskPressReturnedNotifyHandler extends handlerFor(TASK_EVENTS.PRESS_RETURNED) {}

@@ -300,6 +300,27 @@ export class TasksRepository {
     await tx.task.update({ where: { id }, data: { overdueNotifiedAt: at } });
   }
 
+  /** Живые открытые задачи фазы open со сроком в окне `(now, soonEnd]` без
+   *  напоминания «скоро срок» (частичный индекс `tasks_deadline_soon_scan_idx`, #1676). */
+  findDeadlineSoonToNotify(tx: TransactionClient, now: Date, soonEnd: Date, limit: number) {
+    return tx.task.findMany({
+      where: {
+        deletedAt: null,
+        deadlineSoonNotifiedAt: null,
+        overdueNotifiedAt: null,
+        deadline: { gt: now, lte: soonEnd },
+        systemState: { in: statesOfPhase('open') },
+      },
+      include: { participants: true },
+      orderBy: { deadline: 'asc' },
+      take: limit,
+    });
+  }
+
+  async markDeadlineSoonNotified(tx: TransactionClient, id: string, at: Date): Promise<void> {
+    await tx.task.update({ where: { id }, data: { deadlineSoonNotifiedAt: at } });
+  }
+
   /** Ключ порядка для позиции index в колонке глобальной оси (без самой задачи, #1448). */
   stageKeyAt(
     tx: TransactionClient,

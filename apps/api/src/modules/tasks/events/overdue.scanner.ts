@@ -5,7 +5,7 @@ import { Redis } from 'ioredis';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
-import { TASK_EVENTS } from '@nodus/contracts';
+import { COUNTER_THRESHOLDS, TASK_EVENTS, workdayDeadlineCutoff } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -17,12 +17,16 @@ const PREFIX = 'nodus';
 const BATCH = 200;
 
 /**
- * Сканер просрочки (мини-спека #37): каждые 5 минут — живые задачи с
- * дедлайном в прошлом, ещё не уведомлённые, получают ОДНОКРАТНОЕ
- * `task.overdue` (уведомление ответственному и постановщику), метка
- * overdue_notified_at сбрасывается сменой срока. Не «краснота каждую минуту».
- * BullMQ Job Scheduler (advanced-scheduled-tasks), горячий путь — частичный
- * индекс tasks_overdue_scan_idx.
+ * Сканер сроков и просрочки (мини-спека #37, #1676): каждые 5 минут —
+ * 1. живые задачи с дедлайном в прошлом, ещё не уведомлённые, получают
+ *    ОДНОКРАТНОЕ `task.overdue` (уведомление ответственному и постановщику),
+ *    метка `overdue_notified_at` сбрасывается сменой срока/ответственного;
+ * 2. живые задачи в окне 1 рабочего дня (`now < deadline <= soonEnd`, Пн–Пт),
+ *    ещё не предупреждённые, получают ОДНОКРАТНОЕ `task.deadline_soon`
+ *    (исполнителю и соисполнителям — колокольчик и чат задачи, без Web Push
+ *    на телефон).
+ * BullMQ Job Scheduler, горячие пути — частичные индексы
+ * `tasks_overdue_scan_idx` и `tasks_deadline_soon_scan_idx`.
  */
 @Injectable()
 export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
@@ -71,8 +75,12 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Один проход (public для тестов): число уведомлённых задач. */
+  /** Один проход (public для тестов): число уведомлённых о просрочке и скором сроке задач. */
   async runOnce(now = new Date()): Promise<number> {
+    const { endUtc: soonEnd } = workdayDeadlineCutoff(
+      now,
+      COUNTER_THRESHOLDS.TASK_DEADLINE_SOON_HOURS,
+    );
     return this.txRunner.run(async (tx) => {
       const due = await this.tasks.findOverdueToNotify(tx, now, BATCH);
       for (const task of due) {
@@ -92,7 +100,32 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
           { actorId: null, aggregateType: 'task', aggregateId: task.id },
         );
       }
-      return due.length;
+      const soon =
+        typeof this.tasks.findDeadlineSoonToNotify === 'function'
+          ? await this.tasks.findDeadlineSoonToNotify(tx, now, soonEnd, BATCH)
+          : [];
+      for (const task of soon) {
+        await this.tasks.markDeadlineSoonNotified(tx, task.id, now);
+        const coexecutorIds = task.participants
+          .filter((p) => p.role === 'coexecutor')
+          .map((p) => p.userId);
+        await this.eventBus.emit(
+          tx,
+          TASK_EVENTS.DEADLINE_SOON,
+          {
+            taskId: task.id,
+            number: task.number,
+            audience: audienceIds(task),
+            title: task.title,
+            deadline: task.deadline!.toISOString(),
+            creatorId: task.creatorId,
+            assigneeId: task.assigneeId,
+            coexecutorIds,
+          },
+          { actorId: null, aggregateType: 'task', aggregateId: task.id },
+        );
+      }
+      return due.length + soon.length;
     });
   }
 

@@ -10,6 +10,7 @@ import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
 import { isWorkersDisabled } from '../../core/redis/bullmq-helpers.js';
+import { isWebPushExcludedKind } from '@nodus/contracts';
 import { createRedisClient } from '../../core/redis/redis-connection.js';
 import {
   CHAT_MEMBERSHIP_READER,
@@ -70,7 +71,7 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
   /** Обрабатывает одну задачу доставки; публичный для unit-тестов без Redis. */
   async process(notificationId: string, attempt: number): Promise<'skipped' | 'processed'> {
     const row = await this.repo.findRaw(notificationId);
-    if (!row || row.read_at || row.priority === 'low' || row.kind === 'chat.message_edited') {
+    if (!row || row.read_at || row.priority === 'low' || isWebPushExcludedKind(row.kind)) {
       return 'skipped';
     }
     // Точечная перепроверка состояния участника беседы после grace period (#1624):

@@ -52,13 +52,13 @@ export class TaskCountersRepository {
   }
 
   /**
-   * Полная 4-уровневая сводка счётчиков раздела «Задачи» одним SQL-запросом (#1416):
-   * - `important` (красный):
-   *   - у текущего держателя шага (включая решающего и постановщика на контроле),
-   *     ответственного или соисполнителя открытой задачи — срок истёк или в пределах
-   *     `soonEnd` (1 рабочий день по календарю);
-   *   - у постановщика — открытая задача, срок которой УЖЕ истёк (`deadline < now`),
-   *     без предупреждения «скоро срок».
+   * Полная 4-уровневая сводка счётчиков раздела «Задачи» одним SQL-запросом (#1416, #1676):
+   * - `important` (красный): **строго 1:1 с реально просроченными открытыми задачами**
+   *   (`is_overdue`: `backlog|active|paused` и `deadline < now`) у исполнителя, постановщика,
+   *   соисполнителя или держателя шага (наблюдатели и «На утверждении» не краснеют).
+   *   Предупреждение за 1 рабочий день до срока перенесено в системное напоминание
+   *   `task.deadline_soon` (колокольчик + чат задачи без пуша на телефон), чтобы
+   *   красный бейдж модуля всегда 1:1 совпадал с кнопкой «Просрочено».
    * - `normal` (серый): задача в `task_action_holders`, если не попала в красный.
    * - `quiet` (точка): только наблюдатель открытой/незакрытой задачи, если не
    *   открывал её после последнего обновления (`task_views.viewed_at < t.updated_at`).
@@ -66,12 +66,7 @@ export class TaskCountersRepository {
    * Бессрочные задачи (`deadline IS NULL`) никогда не краснеют.
    * Каждая задача в общем итоге `buckets` учитывается не более одного раза.
    */
-  async countSummary(
-    visibleSql: Prisma.Sql,
-    userId: string,
-    now: Date,
-    soonEnd: Date,
-  ): Promise<TaskCounters> {
+  async countSummary(visibleSql: Prisma.Sql, userId: string, now: Date): Promise<TaskCounters> {
     const rows = await this.prisma.$queryRaw<TaskCountersRow[]>`
       WITH scoped AS (
         SELECT
@@ -104,22 +99,16 @@ export class TaskCountersRepository {
       classified AS (
         SELECT
           s.*,
-          (s.system_state IN ('backlog', 'active', 'paused')) AS is_open,
-          (s.system_state = 'done') AS is_review,
-          (s.system_state IN ('backlog', 'active', 'paused') AND s.deadline IS NOT NULL AND s.deadline < ${now}) AS is_overdue,
-          (s.system_state IN ('backlog', 'active', 'paused', 'done') AND s.deadline IS NOT NULL AND s.deadline <= ${soonEnd}) AS is_soon
+          (s.system_state IN ('backlog', 'active', 'paused') AND s.deadline IS NOT NULL AND s.deadline < ${now}) AS is_overdue
         FROM scoped s
       ),
       flags AS (
         SELECT
           c.*,
-          (
-            ((c.is_holder OR (c.is_open AND (c.is_assignee OR c.is_coexecutor))) AND c.is_soon)
-            OR (c.is_creator AND c.is_overdue)
-          ) AS total_imp,
-          (c.is_assignee AND (c.is_open OR c.is_holder) AND c.is_soon) AS assignee_imp,
-          (c.is_creator AND (c.is_overdue OR (c.is_holder AND c.is_soon))) AS creator_imp,
-          (c.is_coexecutor AND (c.is_open OR c.is_holder) AND c.is_soon) AS coexecutor_imp,
+          (c.is_overdue AND (c.is_assignee OR c.is_creator OR c.is_coexecutor OR c.is_holder)) AS total_imp,
+          (c.is_assignee AND c.is_overdue) AS assignee_imp,
+          (c.is_creator AND c.is_overdue) AS creator_imp,
+          (c.is_coexecutor AND c.is_overdue) AS coexecutor_imp,
           (
             c.is_observer
             AND NOT c.is_assignee

@@ -5,6 +5,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import * as webpush from 'web-push';
 import {
   ErrorCode,
+  isWebPushExcludedKind,
   type PushSubscriptionSummary,
   type PushVapidConfig,
   type UpsertPushSubscriptionBody,
@@ -229,8 +230,8 @@ export class WebPushService {
    */
   async sendForNotification(row: NotificationRow, attempt: number): Promise<void> {
     if (!this.config.enabled) return;
-    // Фоновый low-приоритет и правки сообщений не будят телефон (#1283, #1624).
-    if (row.priority === 'low' || row.kind === 'chat.message_edited') return;
+    // Фоновый low-приоритет и исключённые типы (правки #1624, «скоро срок» #1676) не будят телефон.
+    if (row.priority === 'low' || isWebPushExcludedKind(row.kind)) return;
 
     const allowed = await this.notificationsService.shouldDeliver(row.user_id, row.priority);
     if (!allowed) return;

@@ -63,8 +63,10 @@ model Task {
   /// Момент первого входа в зону «результат выдан» (сбрасывается выходом в невыданную стадию, #557).
   resultIssuedAt    DateTime? @map("result_issued_at") @db.Timestamptz()
   /// Однократное уведомление о просрочке; сбрасывается сменой срока.
-  overdueNotifiedAt DateTime? @map("overdue_notified_at") @db.Timestamptz()
-  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz()
+  overdueNotifiedAt      DateTime? @map("overdue_notified_at") @db.Timestamptz()
+  /// Однократное напоминание за 1 рабочий день до срока (#1676); сбрасывается сменой срока/ответственного.
+  deadlineSoonNotifiedAt DateTime? @map("deadline_soon_notified_at") @db.Timestamptz()
+  deletedAt              DateTime? @map("deleted_at") @db.Timestamptz()
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 

@@ -27,6 +27,7 @@ export const systemEventTypeSchema = z.enum([
   'fields_changed',
   'assignee_changed',
   'participants_changed',
+  'task_deadline_soon',
   'task_overdue',
   'task_result_set',
   'task_files_changed',
@@ -166,6 +167,7 @@ export function isSystemActorMessage(
   if (block.systemActor === true) return true;
   if (
     block.event === 'legacy' ||
+    block.event === 'task_deadline_soon' ||
     block.event === 'task_overdue' ||
     block.event === 'company_member_joined'
   ) {

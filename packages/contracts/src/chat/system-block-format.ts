@@ -132,6 +132,12 @@ export function formatSystemBlockText(
         block.action === 'removed' ? s.entity.participantRemoved : s.entity.participantAdded;
       return `${verb}: ${names}${roleSuffix}`;
     }
+    case 'task_deadline_soon': {
+      if (!block.deadline) return s.entity.taskDeadlineSoon;
+      const parsed = new Date(block.deadline);
+      const formatted = Number.isNaN(parsed.getTime()) ? block.deadline : formatDeadlineRu(parsed);
+      return `${s.entity.taskDeadlineSoon} · ${s.entity.taskOverdueDeadline} ${formatted}`;
+    }
     case 'task_overdue': {
       if (!block.deadline) return s.entity.taskOverdue;
       const parsed = new Date(block.deadline);

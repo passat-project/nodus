@@ -193,7 +193,10 @@ export class TaskFieldsWriter {
       // иначе сканер просрочки пришлёт то же уведомление повторно.
       deadlineChanged = (before.deadline?.toISOString() ?? null) !== (next?.toISOString() ?? null);
       data.deadline = next;
-      if (deadlineChanged) data.overdueNotifiedAt = null;
+      if (deadlineChanged) {
+        data.overdueNotifiedAt = null;
+        data.deadlineSoonNotifiedAt = null;
+      }
     }
     const newAssigneeId =
       patch.assigneeId !== undefined && patch.assigneeId !== row.assigneeId
@@ -202,9 +205,10 @@ export class TaskFieldsWriter {
     const reassigned = newAssigneeId !== undefined;
     if (newAssigneeId !== undefined) {
       data.assigneeId = newAssigneeId;
-      // #1166: новый ответственный должен получить уведомление о просрочке
-      // сам — флаг прежнего адресата снимаем (срок не менялся).
+      // #1166, #1676: новый ответственный должен сам получить напоминание и просрочку —
+      // флаги прежнего адресата снимаем (срок не менялся).
       data.overdueNotifiedAt = null;
+      data.deadlineSoonNotifiedAt = null;
       // Новый ответственный перестаёт быть соисполнителем/наблюдателем.
       await this.participantsRepo.remove(tx, row.id, newAssigneeId);
     }

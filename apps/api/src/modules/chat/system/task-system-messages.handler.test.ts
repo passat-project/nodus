@@ -155,8 +155,18 @@ describe('TaskSystemMessagesHandler (#733)', () => {
     );
   });
 
-  it('пишет просрочку (без аватара), ручной результат (без fromTransition) и смену типа', async () => {
+  it('пишет скорый срок, просрочку (без аватара), ручной результат (без fromTransition) и смену типа', async () => {
     const { handler, systemMessages } = setup();
+    await handler.handle(
+      makeEvent(TASK_EVENTS.DEADLINE_SOON, { deadline: '2026-12-21T14:00:00.000Z' }, null),
+    );
+    expect(systemMessages.post).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        actorId: null,
+        block: expect.objectContaining({ event: 'task_deadline_soon', systemActor: true }),
+      }),
+    );
+
     await handler.handle(
       makeEvent(TASK_EVENTS.OVERDUE, { deadline: '2026-12-12T15:00:00.000Z' }, null),
     );

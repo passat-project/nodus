@@ -1,5 +1,10 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { NOTIFICATION_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
+import {
+  isWebPushExcludedKind,
+  NOTIFICATION_EVENTS,
+  type DomainEvent,
+  type DomainEventHandler,
+} from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { WebPushQueue, type WebPushEnqueueItem } from '../web-push.queue.js';
@@ -68,7 +73,7 @@ export class DispatchBatchWebPushHandler implements DomainEventHandler<DispatchB
           r.notificationId &&
           r.priority !== 'low' &&
           r.silent !== true &&
-          r.kind !== 'chat.message_edited'
+          !isWebPushExcludedKind(r.kind)
         ) {
           candidates.push({
             notificationId: r.notificationId,
@@ -85,7 +90,7 @@ export class DispatchBatchWebPushHandler implements DomainEventHandler<DispatchB
           snap?.notificationId &&
           snap.priority !== 'low' &&
           snap.silent !== true &&
-          snap.kind !== 'chat.message_edited'
+          !isWebPushExcludedKind(snap.kind)
         ) {
           candidates.push({
             notificationId: snap.notificationId,

@@ -61,6 +61,7 @@ export const notificationsStrings = {
     'task.rejected': 'Задача отклонена',
     'task.approved': 'Задача принята',
     'task.deadline_changed': 'Срок изменён',
+    'task.deadline_soon': 'Скоро срок задачи',
     'task.observer_added': 'Вас добавили наблюдателем',
     'letter.observer_added': 'Вас добавили наблюдателем',
     'letter.arrived': 'Поступило письмо',
@@ -158,6 +159,7 @@ export const notificationsStrings = {
     'task.rejected': 'Работа отклонена на этапе утверждения',
     'task.approved': 'Работа принята и утверждена',
     'task.deadline_changed': 'Срок выполнения задачи изменён',
+    'task.deadline_soon': 'Срок выполнения задачи истекает в ближайший рабочий день',
     'task.observer_added': 'Вас добавили наблюдателем к задаче',
     'letter.observer_added': 'Вас добавили наблюдателем к письму',
     'letter.arrived': 'Поступило входящее письмо с общей почты',
@@ -190,6 +192,7 @@ export const notificationsStrings = {
   } satisfies Record<NotificationKind, string>,
   /** Вспомогательные фразы 2-строчных карточек (#1626). */
   deadlineWasPrefix: 'был до',
+  deadlineSoonPrefix: 'до',
   deadlineChangedPrefix: 'Срок изменён:',
   rsvpReplyPrefix: 'Ответ на приглашение:',
   resourceDetachedPrefix: 'Ресурс освобождён:',

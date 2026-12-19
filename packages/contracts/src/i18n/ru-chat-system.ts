@@ -38,6 +38,7 @@ export const systemMessageStrings = {
     participantJoined: 'Вступил в проект',
     participantLeft: 'Покинул проект',
     participantRoleChanged: 'Изменил роль',
+    taskDeadlineSoon: 'Скоро срок задачи',
     taskOverdue: 'Задача просрочена',
     taskOverdueDeadline: 'срок',
     taskResultSet: 'Отметил результат задачи',

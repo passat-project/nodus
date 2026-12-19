@@ -58,6 +58,7 @@ export interface TaskFieldsPatch {
   parentId?: string | null;
   deadline?: Date | null;
   overdueNotifiedAt?: null;
+  deadlineSoonNotifiedAt?: null;
   assigneeId?: string;
   /** Перенос задачи между проектами (#52 Р4). */
   projectId?: string | null;

@@ -1,5 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
-import type { DomainEvent, DomainEventHandler } from '@nodus/contracts';
+import { isWebPushExcludedKind, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
@@ -84,9 +84,10 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     const webPushEnabled =
       this.webPushQueue &&
       (typeof this.webPushQueue.isConfigured !== 'function' || this.webPushQueue.isConfigured());
-    // Правки сообщений (`chat.message_edited`) на телефон не отправляются никогда (#1624).
+    // Исключённые типы (правки сообщений #1624 и предупреждения «скоро срок» #1676)
+    // на телефон не отправляются никогда — см. WEB_PUSH_EXCLUDED_KINDS.
     const kind = alive.kind ?? snapshot.kind;
-    if (webPushEnabled && alive.priority !== 'low' && kind !== 'chat.message_edited') {
+    if (webPushEnabled && alive.priority !== 'low' && !isWebPushExcludedKind(kind)) {
       const hasSubscription = this.pushRepo
         ? (await this.pushRepo.findSubscribedUserIds([snapshot.userId])).has(snapshot.userId)
         : true;
