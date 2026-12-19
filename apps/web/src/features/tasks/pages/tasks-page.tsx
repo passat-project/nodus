@@ -42,7 +42,7 @@ import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
-import { stripSimpleTypeEqRule } from '../lib/task-type-filter.js';
+import { resolveAllTypesStagesParams } from '../lib/task-type-filter.js';
 import { TaskKanban } from '../components/task-kanban.js';
 import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
@@ -187,22 +187,31 @@ function TasksSection({
     typeId: filterTypeId,
   });
   // Каталог всех стадий по всем типам текущего режима: даёт счётчики
-  // в «Все типы ▾» (не пропадают при выборе одного типа — простое правило
-  // `type eq <filterTypeId>` снимается, #1689);
-  // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
-  const stagesFilterTree = useMemo(
+  // в «Все типы ▾» (при простом выборе снимается `type eq <filterTypeId>`,
+  // сбрасывается `viewId` и сохраняется единый `queryKey` среза `closedSlice`, #1689).
+  const allTypesStagesParams = useMemo(
     () =>
-      !toolbar.hasComplexTree
-        ? stripSimpleTypeEqRule(toolbar.serverFilter.filterTree, filterTypeId)
-        : toolbar.serverFilter.filterTree,
-    [filterTypeId, toolbar.hasComplexTree, toolbar.serverFilter.filterTree],
+      resolveAllTypesStagesParams({
+        filterTree: toolbar.serverFilter.filterTree,
+        viewId: toolbar.serverFilter.viewId,
+        closedSliceDays: toolbar.serverFilter.closedSliceDays,
+        filterTypeId,
+        hasComplexTree: toolbar.hasComplexTree,
+      }),
+    [
+      filterTypeId,
+      toolbar.hasComplexTree,
+      toolbar.serverFilter.closedSliceDays,
+      toolbar.serverFilter.filterTree,
+      toolbar.serverFilter.viewId,
+    ],
   );
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
     role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
-    filterTree: stagesFilterTree,
-    viewId: toolbar.serverFilter.viewId,
-    recentClosedDays: toolbar.serverFilter.closedSliceDays ?? undefined,
+    filterTree: allTypesStagesParams.filterTree,
+    viewId: allTypesStagesParams.viewId,
+    recentClosedDays: allTypesStagesParams.recentClosedDays,
   });
   const { countsByType, totalTypesCount } = useMemo(() => {
     const byType: Record<string, number> = {};
