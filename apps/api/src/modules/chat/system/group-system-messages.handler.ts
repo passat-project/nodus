@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   CHAT_EVENTS,
+  CHAT_SYSTEM_AUTHOR_ID,
   stripMentionTokens,
   stripRichTextToPlain,
   type ChatConversationUpdatedPayload,
@@ -164,6 +165,19 @@ export class GroupSystemMessagesHandler {
   ): Promise<void> {
     const actorId = event.payload.actorId ?? event.actorId;
     if (!actorId) return;
+    // Самостоятельный выход (#1687): отдельный блок «Покинул чат» вместо «Исключил из чата».
+    if (event.payload.left === true || actorId === event.payload.userId) {
+      await this.systemMessages.post({
+        conversationId,
+        eventId: event.id,
+        actorId: event.payload.userId,
+        block: {
+          kind: 'system',
+          event: 'chat_member_left',
+        },
+      });
+      return;
+    }
     const { userNames } = await resolveInlineUserNames(this.userProfiles, [event.payload.userId]);
     await this.systemMessages.post({
       conversationId,
@@ -184,13 +198,16 @@ export class GroupSystemMessagesHandler {
     const actorId = event.payload.actorId ?? event.actorId;
     if (!actorId) return;
     const { userNames } = await resolveInlineUserNames(this.userProfiles, [event.payload.userId]);
+    // Автопередача владения при выходе владельца (#1687): помечаем как системное действие.
+    const isOwnerTransfer = event.payload.role === 'owner';
     await this.systemMessages.post({
       conversationId,
       eventId: event.id,
-      actorId,
+      actorId: isOwnerTransfer ? CHAT_SYSTEM_AUTHOR_ID : actorId,
       block: {
         kind: 'system',
         event: 'chat_member_role_changed',
+        ...(isOwnerTransfer ? { systemActor: true } : {}),
         userName: userNames[0] ?? 'Сотрудник',
         role: event.payload.role,
       },

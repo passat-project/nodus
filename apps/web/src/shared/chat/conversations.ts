@@ -1,4 +1,4 @@
-import type { ConversationListItem, UserRef } from '@nodus/contracts';
+import { Permission, type ConversationListItem, type UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { plural, withoutPatronymic } from '../lib/format.js';
@@ -203,5 +203,32 @@ export function canManageSettings(conversation: ConversationListItem): boolean {
  *  (у проектных, системных корпоративных бесед и сущностей оно фиксировано). */
 export function isRenamableConversation(conversation: ConversationListItem): boolean {
   if (isProjectManaged(conversation) || isSystemCompanyChat(conversation)) return false;
+  return conversation.type === 'group' || conversation.type === 'project_channel';
+}
+
+/**
+ * Можно ли пользователю самостоятельно покинуть беседу (#1687):
+ * разрешено для обычных групп и ручных каналов без проекта и без `systemKey`.
+ */
+export function canLeaveConversation(conversation: ConversationListItem): boolean {
+  if (isSystemCompanyChat(conversation) || isProjectManaged(conversation)) return false;
+  return conversation.type === 'group' || conversation.type === 'project_channel';
+}
+
+/**
+ * Может ли администратор портала полностью удалить беседу (#1688):
+ * требуется право `core.admin`; разрешено для `direct` (кроме «Избранного»/«Заметок»),
+ * обычных `group` и ручных `project_channel` без проекта и `systemKey`.
+ */
+export function canAdminDeleteConversation(
+  conversation: ConversationListItem,
+  permissions: readonly string[] | undefined,
+  meId: string | null | undefined,
+): boolean {
+  if (!permissions?.includes(Permission.CORE_ADMIN)) return false;
+  if (isSystemCompanyChat(conversation) || isProjectManaged(conversation)) return false;
+  if (conversation.type === 'direct') {
+    return !isNotesConversation(conversation, meId);
+  }
   return conversation.type === 'group' || conversation.type === 'project_channel';
 }

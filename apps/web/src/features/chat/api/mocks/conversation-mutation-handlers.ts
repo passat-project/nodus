@@ -121,6 +121,53 @@ export const conversationMutationHandlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
+  /** Самостоятельный выход из группового чата или ручного канала (#1687). */
+  http.post('/api/v1/chat/conversations/:id/leave', ({ params }) => {
+    const idx = demoConversations.findIndex((c) => c.id === params.id);
+    if (idx === -1)
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
+        { status: 404 },
+      );
+    const conversation = demoConversations[idx]!;
+    const restricted = notGroupChannel(conversation);
+    if (restricted) return restricted;
+    if (conversation.systemKey) {
+      return HttpResponse.json(
+        { code: ErrorCode.VALIDATION_FAILED, message: 'Cannot leave system conversation' },
+        { status: 400 },
+      );
+    }
+    demoConversations.splice(idx, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  /** Полное удаление беседы администратором (#1688). */
+  http.delete('/api/v1/chat/conversations/:id', ({ params }) => {
+    const idx = demoConversations.findIndex((c) => c.id === params.id);
+    if (idx === -1)
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
+        { status: 404 },
+      );
+    const conversation = demoConversations[idx]!;
+    if (
+      conversation.systemKey ||
+      conversation.type === 'task' ||
+      conversation.type === 'letter' ||
+      conversation.type === 'project_chat' ||
+      conversation.type === 'project_node' ||
+      (conversation.type === 'project_channel' && conversation.project !== null)
+    ) {
+      return HttpResponse.json(
+        { code: ErrorCode.VALIDATION_FAILED, message: 'Conversation cannot be deleted' },
+        { status: 400 },
+      );
+    }
+    demoConversations.splice(idx, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   /** Переименование (#186). */
   http.patch('/api/v1/chat/conversations/:id/info', async ({ params, request }) => {
     const parsed = conversationInfoBodySchema.safeParse(await request.json());

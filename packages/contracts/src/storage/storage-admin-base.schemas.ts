@@ -40,6 +40,7 @@ export type StorageFileCategory = z.infer<typeof storageFileCategorySchema>;
 export const storageDeleteReasonSchema = z.enum([
   'admin_cleanup',
   'chat_message_deleted',
+  'chat_conversation_deleted',
   'attachment_detached',
   'avatar_replaced',
   'export_expired',

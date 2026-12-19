@@ -53,6 +53,13 @@ export class SearchIndexRunner {
         return;
       }
 
+      // Полное удаление беседы администратором (#1688): сносим документы, чанки и состояние бэкфилла.
+      case CHAT_EVENTS.CONVERSATION_DELETED: {
+        const conversationId = text(payload['conversationId']);
+        if (!conversationId) return;
+        return this.index.removeByConversation(conversationId);
+      }
+
       // События чата (#1269): FTS и вложения обновляются сразу, текстовые эпизоды — с debounce.
       case CHAT_EVENTS.MESSAGE_SENT: {
         const messageId = text(payload['messageId']);

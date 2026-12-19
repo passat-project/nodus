@@ -96,6 +96,7 @@ export const portalStorageStrings = {
   reasons: {
     admin_cleanup: 'Удалено администратором',
     chat_message_deleted: 'Удалено сообщение в чате',
+    chat_conversation_deleted: 'Удалён чат администратором',
     attachment_detached: 'Откреплено при правке',
     avatar_replaced: 'Заменён аватар',
     export_expired: 'Истекла выгрузка',

@@ -95,9 +95,17 @@ API разрешает эти мутации только группам и ка
 #195, `VALIDATION_FAILED`); моки MSW зеркалят гвард
 (`api/mocks/conversation-mutation-handlers.ts`).
 WS-инвалидации новых событий — `socket-invalidation.ts` (conversation_updated →
-список; member_added/removed/role_changed → список + members(id)); gateway
-маршрутизация — fanout.ts (updated → user-комнаты всех участников,
-removed/role_changed → user-комната целевого).
+список; member_added/removed/role_changed → список + members(id);
+`chat.conversation_deleted` → остановка голосового плеера, `forgetRemovedConversation`,
+инвалидация списков, `unreadSummary` и `favorites`); gateway
+маршрутизация — `route-envelope.ts` (updated → user-комнаты всех участников,
+removed/role_changed → user-комната целевого, deleted → все прежние участники +
+`revokeConvRoom`). Выход из группового чата или ручного канала (#1687) —
+`canLeaveConversation` + `LeaveConversationDialog` в панели «О чате/О канале» и
+в ПКМ-меню списка (`conversation-menu.tsx`). Полное удаление беседы администратором
+(`core.admin`, #1688) — намеренно **не** в ПКМ-меню, спрятано внизу панели
+«О чате/О канале» только внутри мессенджера (`showChatActions`) через
+`AdminDeleteConversationDialog` с обязательной галочкой подтверждения.
 
 **Мессенджер — карточка стека** (`messenger:<conversationId>`, ADR-0009 п.7,
 план `docs/mvp/archive/messenger-fullscreen-plan.md`, вердикт владельца 15.09.2026,

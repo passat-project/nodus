@@ -177,6 +177,8 @@ export function ChatWorkspace({
         onOpenSearch={() => setSearchView(true)}
         onAddMembers={() => setAddMembersOpen(true)}
         onOpenNotesSource={setNotesSource}
+        showChatActions
+        onConversationRemoved={onBackToList}
       />
       {addMembersOpen ? (
         <AddMembersDialog conversation={conversation} onClose={() => setAddMembersOpen(false)} />

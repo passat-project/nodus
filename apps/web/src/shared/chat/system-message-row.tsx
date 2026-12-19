@@ -53,6 +53,7 @@ function systemEventIcon(block: SystemBlock | null): ReactNode {
     case 'company_member_joined':
       return <UserPlus className={baseClass} strokeWidth={1.75} aria-hidden />;
     case 'chat_member_removed':
+    case 'chat_member_left':
       return <UserMinus className={baseClass} strokeWidth={1.75} aria-hidden />;
     case 'chat_member_role_changed':
       return <Shield className={baseClass} strokeWidth={1.75} aria-hidden />;

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { ConversationDeleteService } from './conversations/conversation-delete.service.js';
 import { ConversationItemMapper } from './conversations/conversation-item.mapper.js';
 import { ConversationMembersController } from './conversations/conversation-members.controller.js';
 import { ConversationMembersService } from './conversations/conversation-members.service.js';
@@ -203,6 +204,7 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     ConversationMembersRepository,
     ConversationDraftsRepository,
     ConversationsService,
+    ConversationDeleteService,
     // Участники беседы (#186): добавление/роли/исключение — права матрицей.
     ConversationMembersService,
     ConversationItemMapper,

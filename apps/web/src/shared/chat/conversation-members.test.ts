@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationListItem, ConversationMember } from '@nodus/contracts';
 
-import { canAddMembers, canRemoveMembers, isRenamableConversation } from './conversations.js';
+import {
+  canAddMembers,
+  canAdminDeleteConversation,
+  canLeaveConversation,
+  canRemoveMembers,
+  isRenamableConversation,
+} from './conversations.js';
 import { memberRowActions } from './conversation-members.js';
 
 /** Матрица по умолчанию (changeInfo=admin, removeMembers=admin, manageSettings=owner). */
@@ -108,5 +114,83 @@ describe('memberRowActions (#186): меню строки участника по
         memberRowActions({ conversation: sysConv, member: member('u-1', 'member'), meId: 'me' }),
       ).toEqual({ makeAdmin: true, demoteAdmin: false, remove: false });
     }
+  });
+
+  it('canLeaveConversation (#1687): разрешён только для обычных групп и каналов без проекта и systemKey', () => {
+    expect(canLeaveConversation({ ...conversation, type: 'group', systemKey: null })).toBe(true);
+    expect(
+      canLeaveConversation({
+        ...conversation,
+        type: 'project_channel',
+        project: null,
+        systemKey: null,
+      }),
+    ).toBe(true);
+    expect(
+      canLeaveConversation({
+        ...conversation,
+        type: 'project_channel',
+        project: { id: 'p-1', code: 'P', name: 'П' },
+      } as ConversationListItem),
+    ).toBe(false);
+    expect(canLeaveConversation({ ...conversation, type: 'direct' })).toBe(false);
+    expect(canLeaveConversation({ ...conversation, type: 'task' })).toBe(false);
+    expect(canLeaveConversation({ ...conversation, type: 'letter' })).toBe(false);
+    expect(
+      canLeaveConversation({ ...conversation, type: 'group', systemKey: 'company_general' }),
+    ).toBe(false);
+  });
+
+  it('canAdminDeleteConversation (#1688): только core.admin и только direct (не заметки), group, ручной канал', () => {
+    const adminPerms = ['core.admin'];
+    const peerDirect = {
+      ...conversation,
+      type: 'direct',
+      membersPreview: [{ id: 'peer', displayName: 'Коллега' }],
+    } as ConversationListItem;
+    const notesDirect = {
+      ...conversation,
+      type: 'direct',
+      membersPreview: [{ id: 'me', displayName: 'Я' }],
+    } as ConversationListItem;
+
+    expect(canAdminDeleteConversation(peerDirect, adminPerms, 'me')).toBe(true);
+    expect(canAdminDeleteConversation(peerDirect, ['chat.moderate'], 'me')).toBe(false);
+    expect(canAdminDeleteConversation(notesDirect, adminPerms, 'me')).toBe(false);
+    expect(
+      canAdminDeleteConversation(
+        { ...conversation, type: 'group', systemKey: null },
+        adminPerms,
+        'me',
+      ),
+    ).toBe(true);
+    expect(
+      canAdminDeleteConversation(
+        { ...conversation, type: 'project_channel', project: null },
+        adminPerms,
+        'me',
+      ),
+    ).toBe(true);
+    expect(
+      canAdminDeleteConversation(
+        {
+          ...conversation,
+          type: 'project_channel',
+          project: { id: 'p-1', code: 'P', name: 'П' },
+        } as ConversationListItem,
+        adminPerms,
+        'me',
+      ),
+    ).toBe(false);
+    expect(
+      canAdminDeleteConversation(
+        { ...conversation, type: 'group', systemKey: 'company_general' },
+        adminPerms,
+        'me',
+      ),
+    ).toBe(false);
+    expect(canAdminDeleteConversation({ ...conversation, type: 'task' }, adminPerms, 'me')).toBe(
+      false,
+    );
   });
 });

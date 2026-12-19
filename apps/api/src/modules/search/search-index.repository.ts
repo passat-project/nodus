@@ -134,6 +134,33 @@ export class SearchIndexRepository {
     );
   }
 
+  /**
+   * Полная очистка поисковых документов, векторных чанков и состояния бэкфилла
+   * для удалённой администратором беседы (#1688): два отдельных оператора в одной
+   * транзакции (`search_documents` → `search_chunks` + `search_chat_backfill_state`),
+   * чтобы не оставлять сирот после коммита параллельной индексации.
+   */
+  async removeByConversation(conversationId: string): Promise<number> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const deletedDocs = await tx.$executeRaw(Prisma.sql`
+          DELETE FROM search_documents
+          WHERE conversation_id = ${conversationId}::uuid
+        `);
+        await tx.$executeRaw(Prisma.sql`
+          DELETE FROM search_chunks
+          WHERE conversation_id = ${conversationId}::uuid
+        `);
+        await tx.$executeRaw(Prisma.sql`
+          DELETE FROM search_chat_backfill_state
+          WHERE conversation_id = ${conversationId}::uuid
+        `);
+        return deletedDocs;
+      },
+      { timeout: 30_000 },
+    );
+  }
+
   async count(): Promise<number> {
     return this.prisma.searchDocument.count();
   }

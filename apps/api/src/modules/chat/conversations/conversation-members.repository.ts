@@ -88,11 +88,11 @@ export class ConversationMembersRepository {
     return rows.map((row) => row.user_id);
   }
 
-  /** Смена роли участника (модератор ⇄ участник, #186); 0 строк — не член. */
+  /** Смена роли участника (модератор ⇄ участник, #186; автопередача владельца при выходе, #1687); 0 строк — не член. */
   async updateMemberRole(
     conversationId: string,
     userId: string,
-    role: 'admin' | 'member',
+    role: 'owner' | 'admin' | 'member',
     tx?: TransactionClient,
   ): Promise<boolean> {
     const client = this.client(tx);
@@ -101,6 +101,27 @@ export class ConversationMembersRepository {
       WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
     `);
     return count > 0;
+  }
+
+  /**
+   * Кандидат на автоматическую передачу роли `owner` при выходе владельца (#1687):
+   * приоритет — модератор (`admin`), затем обычный участник (`member`), внутри роли —
+   * самый ранний по дате вступления (детерминированно `joined_at ASC, user_id ASC`).
+   */
+  async findNextOwnerCandidate(
+    conversationId: string,
+    excludeUserId: string,
+    tx: TransactionClient,
+  ): Promise<{ userId: string } | null> {
+    const rows = await tx.$queryRaw<{ user_id: string }[]>(Prisma.sql`
+      SELECT user_id
+      FROM conversation_members
+      WHERE conversation_id = ${conversationId}::uuid
+        AND user_id <> ${excludeUserId}::uuid
+      ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at ASC, user_id ASC
+      LIMIT 1
+    `);
+    return rows[0] ? { userId: rows[0].user_id } : null;
   }
 
   /** Исключение участника (#186): строка участия + черновик (user-FK нет —

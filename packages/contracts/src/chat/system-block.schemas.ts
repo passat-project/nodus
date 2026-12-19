@@ -17,6 +17,7 @@ export const systemEventTypeSchema = z.enum([
   'legacy',
   'chat_members_added',
   'chat_member_removed',
+  'chat_member_left',
   'chat_member_role_changed',
   'chat_renamed',
   'chat_avatar_changed',
@@ -83,7 +84,7 @@ export const systemBlockSchema = z.object({
   /** Сколько ещё сотрудников не поместилось в `userNames` («и ещё N»). */
   extraCount: z.number().int().min(0).optional(),
   /** Роль в групповом чате при `chat_member_role_changed`. */
-  role: z.enum(['admin', 'member']).optional(),
+  role: z.enum(['owner', 'admin', 'member']).optional(),
   /** Подпись роли участника сущности («соисполнитель», «наблюдатель», «ГИП»). */
   roleLabel: z.string().max(60).nullable().optional(),
   /** Новое название беседы (`chat_renamed`). */

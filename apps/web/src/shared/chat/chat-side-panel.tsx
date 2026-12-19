@@ -96,6 +96,8 @@ export function ChatSidePanel({
   onOpenSearch,
   onAddMembers,
   onOpenNotesSource,
+  showChatActions = false,
+  onConversationRemoved,
 }: {
   /** Идентификатор беседы; `null`/`undefined` допустим для пустых папок с `backlinkTarget` (Р10 #1395). */
   conversationId?: string | null;
@@ -130,6 +132,10 @@ export function ChatSidePanel({
   /** Клик по источнику в панели чата «Избранное» (#211 Ф3) — хост открывает
    *  окно-фильтр поверх витрины. */
   onOpenNotesSource?: (source: NotesSourceId) => void;
+  /** Показывать действия выхода и админского удаления в профиле беседы (#1687, #1688). */
+  showChatActions?: boolean;
+  /** Вызывается после успешного выхода или удаления беседы. */
+  onConversationRemoved?: () => void;
 }) {
   const isMobile = useIsMobile();
   const meId = useAuthStore((s) => s.user?.id ?? null);
@@ -317,6 +323,8 @@ export function ChatSidePanel({
                   onOpenBacklinks={
                     effectiveBacklinkTarget ? () => setBacklinksOpen(true) : undefined
                   }
+                  showChatActions={showChatActions}
+                  onConversationRemoved={onConversationRemoved}
                 />
               )}
             </div>

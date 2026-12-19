@@ -324,6 +324,22 @@ export async function routeEnvelope(
     emitToUsers(io, envelope, memberIdsOf(payload.memberIds));
     return;
   }
+  if (envelope.type === CHAT_EVENTS.CONVERSATION_DELETED) {
+    // #1688: беседа полностью удалена администратором — сбрасываем кэш,
+    // оповещаем всех прежних участников и выводим их сокеты из conv-комнаты.
+    const members = memberIdsOf(payload.memberIds);
+    if (conversationId) {
+      store.invalidateConversation?.(conversationId);
+      io.to(convRoom(conversationId)).emit(envelope.type, envelope);
+    }
+    emitToUsers(io, envelope, members);
+    if (conversationId) {
+      for (const memberId of members) {
+        await revokeConvRoom(io, memberId, conversationId);
+      }
+    }
+    return;
+  }
   if (envelope.type === 'chat.member_added') {
     if (conversationId) {
       store.invalidateConversation?.(conversationId);

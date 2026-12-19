@@ -23,6 +23,7 @@ import { CalendarPortsModule } from './calendar-ports.module.js';
 import { CalendarCountersRepository } from './counters/calendar-counters.repository.js';
 import { CalendarCountersService } from './counters/calendar-counters.service.js';
 import { CalendarDashboardProvider } from './dashboard/calendar-dashboard.provider.js';
+import { MeetingConversationDeletedHandler } from './events/meeting-conversation-deleted.handler.js';
 import { ResourceBookingFieldDeletedHandler } from './events/resource-booking-field-deleted.handler.js';
 import { AvailabilityService } from './meetings/availability.service.js';
 import { MeetingResourcesSyncService } from './meetings/meeting-resources-sync.service.js';
@@ -80,6 +81,7 @@ import { ResourcesService } from './resources/resources.service.js';
     ResourceBookingsService,
     ResourceBookingUpdateService,
     ResourceBookingActionsService,
+    MeetingConversationDeletedHandler,
     ResourceBookingFieldDeletedHandler,
     CalendarRemindersRepository,
     CalendarRemindersService,

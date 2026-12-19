@@ -226,6 +226,68 @@ export class ConversationMembersService {
     });
   }
 
+  /**
+   * Самостоятельный выход участника из беседы (#1687): разрешён любому участнику
+   * (включая `admin` и `owner`) в обычной группе (`group` без `systemKey`) или
+   * ручном канале (`project_channel` без `projectId` и `systemKey`).
+   *
+   * В транзакции под `lockConversation`:
+   * - перепроверяет членство и тип (не-член → `404`, системные/сущностные/direct → `400`);
+   * - если уходит `owner`, автоматически передаёт роль `owner` старшему оставшемуся
+   *   участнику (`admin` → старейший `member`) с событием `chat.member_role_changed`;
+   * - удаляет строку участия, черновик, подписки и квитанции тредов в глобальном
+   *   порядке блокировок и эмитит `chat.member_removed` с `left: true`.
+   */
+  async leave(userId: string, conversationId: string): Promise<void> {
+    await this.txRunner.run(async (tx) => {
+      await this.writes.lockConversation(conversationId, tx);
+
+      const actor = await this.repo.findMembership(conversationId, userId, tx);
+      if (!actor) throw DomainException.notFound('Conversation not found');
+
+      const conv = await this.repo.findTypeAndPermissions(conversationId, tx);
+      if (!conv) throw DomainException.notFound('Conversation not found');
+
+      const isStandaloneChannel = conv.type === 'project_channel' && conv.projectId === null;
+      if (conv.type !== 'group' && !isStandaloneChannel) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          `Cannot leave conversation of type ${conv.type}`,
+        );
+      }
+      if (conv.systemKey) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Cannot leave system company conversation',
+        );
+      }
+
+      if (actor.role === 'owner') {
+        const nextOwner = await this.memberships.findNextOwnerCandidate(conversationId, userId, tx);
+        if (nextOwner) {
+          await this.memberships.updateMemberRole(conversationId, nextOwner.userId, 'owner', tx);
+          await this.eventBus.emit(
+            tx,
+            CHAT_EVENTS.MEMBER_ROLE_CHANGED,
+            { conversationId, userId: nextOwner.userId, role: 'owner', actorId: userId },
+            { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+          );
+        }
+      }
+
+      if (!(await this.memberships.removeMember(conversationId, userId, tx))) {
+        throw DomainException.notFound('Conversation not found');
+      }
+
+      await this.eventBus.emit(
+        tx,
+        CHAT_EVENTS.MEMBER_REMOVED,
+        { conversationId, userId, actorId: userId, left: true },
+        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+      );
+    });
+  }
+
   private async getItemOrThrow(
     conversationId: string,
     userId: string,

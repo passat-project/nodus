@@ -5,10 +5,13 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
+  LogOut,
   Music,
+  Trash2,
   Users,
   Video,
 } from 'lucide-react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import type { ConversationListItem, VaultCounts, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -23,7 +26,12 @@ import { useConversations } from './chat-queries.js';
 import { chatConversationUrl } from './messenger-nav.js';
 import { useUpdateConversation } from './conversation-actions.js';
 import { ConversationAvatar } from './conversation-avatar.js';
-import { conversationTitle } from './conversations.js';
+import { AdminDeleteConversationDialog, LeaveConversationDialog } from './chat-confirm-dialogs.js';
+import {
+  canAdminDeleteConversation,
+  canLeaveConversation,
+  conversationTitle,
+} from './conversations.js';
 import { useConversationSubtitle } from './conversation-subtitle.js';
 import { useConversationVaultCounts } from './vault-api.js';
 import { useAuthStore } from '../auth-store.js';
@@ -44,6 +52,8 @@ export function ChatProfilePane({
   onOpenVaultType,
   onOpenBacklinks,
   onOpenMembers,
+  showChatActions = false,
+  onConversationRemoved,
 }: {
   /** Идентификатор беседы; может быть `null`/`undefined` для пустой папки проекта (Р10 #1395) или задачи без чата (#495). */
   conversationId?: string | null;
@@ -59,8 +69,15 @@ export function ChatProfilePane({
   onOpenVaultType?: (type: VaultItemType) => void;
   /** Открыть окно «Обратные ссылки» (#1395). */
   onOpenBacklinks?: () => void;
+  /** Показывать действия выхода и админского удаления (только в мессенджере, не в карточках сущностей). */
+  showChatActions?: boolean;
+  /** Вызывается после успешного выхода или удаления беседы. */
+  onConversationRemoved?: () => void;
 }) {
   const meId = useAuthStore((s) => s.user?.id);
+  const permissions = useAuthStore((s) => s.user?.permissions);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const list = useConversations();
   const item =
     conversation ??
@@ -77,6 +94,11 @@ export function ChatProfilePane({
   const backlinksCount = backlinksCountQuery.data?.count ?? 0;
   const update = useUpdateConversation();
   const subtitle = useConversationSubtitle(item);
+  const canLeave = Boolean(showChatActions && item && canLeaveConversation(item));
+  const canAdminDelete = Boolean(
+    showChatActions && item && canAdminDeleteConversation(item, permissions, meId),
+  );
+  const isChannel = item?.type === 'project_channel';
 
   function toggleMute() {
     if (!item) return;
@@ -176,6 +198,42 @@ export function ChatProfilePane({
           </button>
         ) : null}
       </nav>
+      {item && (canLeave || canAdminDelete) ? (
+        <div className="mt-auto flex flex-col gap-0.5 pt-4">
+          {canLeave ? (
+            <button
+              type="button"
+              onClick={() => setLeaveOpen(true)}
+              className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <LogOut className="size-4 shrink-0" strokeWidth={1.75} />
+              <span>{isChannel ? ui.chat.leaveChannel : ui.chat.leaveChat}</span>
+            </button>
+          ) : null}
+          {canAdminDelete ? (
+            <button
+              type="button"
+              onClick={() => setDeleteOpen(true)}
+              className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-muted-foreground/80 transition-colors hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="size-4 shrink-0" strokeWidth={1.75} />
+              <span>{isChannel ? ui.chat.adminDeleteChannel : ui.chat.adminDeleteChat}</span>
+            </button>
+          ) : null}
+          <LeaveConversationDialog
+            conversation={item}
+            open={leaveOpen}
+            onOpenChange={setLeaveOpen}
+            onCompleted={onConversationRemoved}
+          />
+          <AdminDeleteConversationDialog
+            conversation={item}
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+            onCompleted={onConversationRemoved}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

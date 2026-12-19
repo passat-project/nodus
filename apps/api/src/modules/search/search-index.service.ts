@@ -217,6 +217,11 @@ export class SearchIndexService {
     await this.chunksRepo?.deleteBySpace(spaceId);
   }
 
+  /** Удаление беседы администратором (#1688): сносит документы, чанки и состояние бэкфилла беседы. */
+  async removeByConversation(conversationId: string): Promise<void> {
+    await this.repository.removeByConversation(conversationId);
+  }
+
   /** Жёсткое удаление источника (#101): сначала убираем строку `search_documents`, затем `search_chunks`. */
   async removeIds(type: SearchSourceType, ids: readonly string[]): Promise<void> {
     const unique = [...new Set(ids)];
