@@ -117,4 +117,62 @@ describe('useFeedWindow — удержание полосы треда (#1636)',
     feed.scrollTo(atBlock(30, -100));
     expect(captureStripHold(feed.viewport, 'b30')).toBeNull();
   });
+
+  it('клавиши прокрутки внутри редактируемого поля не снимают удержание (#1636)', () => {
+    const { layout, feed } = mountedWithStrip();
+    feed.scrollTo(atBlock(30, 100));
+    const before = stripBottom(layout);
+    feed.holdStrip('b30');
+
+    const input = document.createElement('textarea');
+    document.body.append(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    input.remove();
+
+    layout.extraOf.set('b30', 160);
+    feed.resize();
+    expect(stripBottom(layout)).toBeCloseTo(before, 1);
+  });
+
+  it('усечение scrollTop браузером при shift < 0 не ломает живой сдвиг полосы (#1636)', () => {
+    const { layout, feed } = mountedWithStrip(160);
+    const start = atBlock(30, 100);
+    feed.scrollTo(start);
+    const before = stripBottom(layout);
+    feed.holdStrip('b30');
+
+    // Сжимаем b30 (удержание требует -160 от start) и имитируем, что браузер
+    // одновременно подрезал scrollTop на 20 px до нового max у конца списка.
+    const savedViewportHeight = layout.viewportHeight;
+    layout.extraOf.set('b30', 0);
+    layout.scrollTop = start - 20;
+    layout.viewportHeight = feed.viewport.scrollHeight - layout.scrollTop;
+    feed.resize();
+
+    // Без сброса previousScrollTop в applyScrollShift сработал бы clampedByBrowser:
+    // цель посчиталась бы от start (+20 px ниже нужной точки), а не от живого scrollTop.
+    expect(layout.scrollTop).toBe(start - 160);
+    expect(stripBottom(layout)).toBeCloseTo(before, 1);
+    layout.viewportHeight = savedViewportHeight;
+  });
+
+  it('исчезновение полосы из DOM сбрасывает удержание и не дёргает ленту при возврате (#1636)', () => {
+    const { layout, feed } = mountedWithStrip();
+    feed.scrollTo(atBlock(30, 100));
+    feed.holdStrip('b30');
+
+    // Перерисовываем без data-thread-strip у b30 → heldShift === null, удержание сброшено.
+    const withoutStrip = ids(0, 120).map((id) => block(id));
+    feed.renderBlocks(withoutStrip);
+    layout.extraOf.set('b30', 120);
+    feed.resize();
+
+    // Полоса вернулась в DOM: удержание больше не активно, работает обычный якорь.
+    feed.renderBlocks(withStrip());
+    const scrollBefore = layout.scrollTop;
+    layout.extraOf.set('b30', 220);
+    feed.resize();
+    expect(layout.scrollTop).toBe(scrollBefore);
+  });
 });

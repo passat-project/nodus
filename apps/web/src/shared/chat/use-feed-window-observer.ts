@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 import type { BlockEls } from './feed-window-geometry.js';
 import type { FeedWindowRange } from './feed-window-core.js';
+import { isScrollAnimating } from './scroll-owner.js';
 
 /**
  * Рост строк окна ленты (картинки, превью, шрифт, ширина колонки): блоки окна
@@ -64,4 +65,40 @@ export function useFeedResizeObserver({
       observed.current.delete(key);
     }
   });
+}
+
+/**
+ * Подписка прокрутки окна ленты: на каждое событие переснимает якорь (`settle`)
+ * и раз в кадр дотягивает окно (`afterScroll`). Пока идёт плавный перелёт
+ * (`isScrollAnimating`), окно не перестраивается — по завершении хост сам зовёт `afterScroll`.
+ */
+export function useFeedScrollObserver({
+  viewportRef,
+  settle,
+  afterScroll,
+}: {
+  viewportRef: RefObject<HTMLElement | null>;
+  settle: () => void;
+  afterScroll: () => void;
+}): void {
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let frame = 0;
+    const onScroll = (): void => {
+      if (isScrollAnimating(viewport)) return;
+      settle();
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (isScrollAnimating(viewport)) return;
+        afterScroll();
+      });
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      viewport.removeEventListener('scroll', onScroll);
+      if (frame !== 0) cancelAnimationFrame(frame);
+    };
+  }, [afterScroll, settle, viewportRef]);
 }
