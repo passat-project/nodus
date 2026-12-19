@@ -13,6 +13,7 @@ import {
 } from './link-preview.queue.js';
 import { LinkPreviewService } from './link-preview.service.js';
 import { disposeSsrfAgent } from './safe-fetch.js';
+import { urlDomain } from './url-normalize.js';
 
 /**
  * In-process BullMQ-воркер превью ссылок (#212, ADR-0018; паттерн
@@ -52,7 +53,11 @@ export class LinkPreviewWorker implements OnModuleInit, OnModuleDestroy {
     this.worker.on('failed', (job, error) => {
       // Превью опционально: лента живёт текстом, кэш — отрицательный.
       this.logger.warn(
-        { normalizedUrl: job?.data.normalizedUrl, attempts: job?.attemptsMade, err: error },
+        {
+          domain: job?.data.normalizedUrl ? urlDomain(job.data.normalizedUrl) : undefined,
+          attempts: job?.attemptsMade,
+          err: error,
+        },
         'Превью ссылки: задача не удалась',
       );
     });

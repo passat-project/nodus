@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { preview as linkpeekPreview, LinkpeekError } from 'linkpeek';
 import { Readable } from 'node:stream';
@@ -22,7 +22,10 @@ import {
 } from './link-preview.guards.js';
 import { LinkPreviewRepository } from './link-preview.repository.js';
 import { isSelfDomain, normalizeUrl, urlDomain } from './url-normalize.js';
-import type { LinkPreviewJob } from './link-preview.queue.js';
+import { LinkPreviewQueue, type LinkPreviewJob } from './link-preview.queue.js';
+import { LinkPreviewWarmupScheduler, type LinkPreviewWarmupTarget } from './link-preview-warmup.js';
+
+export type { LinkPreviewWarmupTarget };
 
 /** DTO превью в сообщении (клиентский снимок; schema — contracts). */
 export interface LinkPreviewDto {
@@ -51,6 +54,8 @@ const SELF_HOSTS = (process.env.LINK_PREVIEW_SELF_HOSTS ?? 'nodus.by')
  */
 @Injectable()
 export class LinkPreviewService {
+  private readonly warmup = new LinkPreviewWarmupScheduler();
+
   constructor(
     private readonly repo: LinkPreviewRepository,
     private readonly eventBus: EventBus,
@@ -59,17 +64,22 @@ export class LinkPreviewService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly rateLimiter: LinkPreviewRateLimiter,
     private readonly logger: PinoLogger,
+    @Optional() private readonly queue?: LinkPreviewQueue,
   ) {
     this.logger.setContext(LinkPreviewService.name);
   }
 
-  /** Обогащение чтения: превью по нормализованным URL (батч, страница ≤100).
-   *  Отсутствующим/expired — заглушка pending (скелетон; lazy-прогрев
-   *  решает отдельно, ставить задачу при чтении не нужно — это делает
-   *  слушатель отправки и повторные показы). */
-  async previewsForUrls(urls: string[]): Promise<Map<string, LinkPreviewDto>> {
+  /** Обогащение чтения с поддержкой stale-while-revalidate и ленивого допрогрева (#1675):
+   *  - уже готовые `ready`-превью отдаются даже после истечения 24ч TTL (не исчезают);
+   *  - отсутствующие и просроченные URL при передаче `warmupTargets` один раз за час
+   *    ставятся в `LinkPreviewQueue` (готовность доезжает по WS `chat.link_preview_ready`);
+   *  - `blocked` и свежие строки в очередь повторно не ставятся. */
+  async previewsForUrls(
+    urls: string[],
+    warmupTargets?: LinkPreviewWarmupTarget[],
+  ): Promise<Map<string, LinkPreviewDto>> {
     const normalized = [...new Set(urls.map(normalizeUrl).filter(Boolean) as string[])];
-    const cached = await this.repo.findAlive(normalized);
+    const cached = await this.repo.findForDisplay(normalized);
     const out = new Map<string, LinkPreviewDto>();
     for (const url of normalized) {
       const row = cached.get(url);
@@ -85,6 +95,9 @@ export class LinkPreviewService {
               imageUrl: null,
             },
       );
+    }
+    if (warmupTargets && warmupTargets.length > 0 && this.queue) {
+      this.warmup.schedule(this.queue, warmupTargets, cached);
     }
     return out;
   }
@@ -118,8 +131,7 @@ export class LinkPreviewService {
       assertFetchableUrl(job.rawUrl);
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
-        await this.repo.upsertBlocked(job.normalizedUrl);
-        await this.emitReady(job, 'blocked');
+        await this.markBlockedAndTrashPrev(job);
         return;
       }
       throw error;
@@ -127,17 +139,20 @@ export class LinkPreviewService {
 
     // Self-link: карточка из домена без внешнего фетча (спека #212).
     if (isSelfDomain(job.rawUrl, SELF_HOSTS)) {
-      await this.repo.upsertReady(job.normalizedUrl, {
+      const result = await this.repo.upsertReady(job.normalizedUrl, {
         title: null,
         description: null,
         siteName: urlDomain(job.rawUrl),
         imageFileId: null,
       });
-      await this.emitReady(job, 'ready');
+      await this.trashPrevImage(result?.previousImageFileId ?? null, null);
+      if (!result || result.changed) await this.emitReady(job);
       return;
     }
 
-    if (!(await this.rateLimiter.allow(job.authorId))) {
+    // Фоновый SWR-допрогрев при чтении (#1675) не тратит личный часовой лимит
+    // автора старого сообщения (ограничен WARMUP_MAX_PER_CALL + warmedAt + concurrency).
+    if (!job.isWarmup && !(await this.rateLimiter.allow(job.authorId))) {
       this.logger.info({ authorId: job.authorId }, 'Превью: per-user лимит фетчей');
       return; // без кэша: задача повторится, когда счётчик ослабнет
     }
@@ -166,25 +181,24 @@ export class LinkPreviewService {
           { domain: urlDomain(job.normalizedUrl), statusCode: result.statusCode },
           'Превью: внешний сервер вернул неуспешный HTTP-статус',
         );
-        await this.repo.upsertFailed(job.normalizedUrl);
-        await this.emitReady(job, 'failed');
+        const failRes = await this.repo.upsertFailed(job.normalizedUrl);
+        if (!job.isWarmup || !failRes || failRes.changed) {
+          await this.emitReady(job, { skipIfReady: true });
+        }
         return;
       }
       const imageFileId = result.image
         ? await this.saveImageDerivative(result.image, job.authorId, urlDomain(job.rawUrl))
         : null;
-      const prevImageFileId = await this.repo.upsertReady(job.normalizedUrl, {
+      const saved = await this.repo.upsertReady(job.normalizedUrl, {
         title: clampField(result.title, FIELD_LIMITS.title),
         description: clampField(result.description, FIELD_LIMITS.description),
         siteName: clampField(result.siteName, FIELD_LIMITS.siteName) ?? urlDomain(job.rawUrl),
         imageFileId,
+        preserveImageOnNull: Boolean(result.image && imageFileId === null),
       });
-      if (prevImageFileId && prevImageFileId !== imageFileId) {
-        await this.storage
-          .trash?.([prevImageFileId], { deletedBy: null, reason: 'link_preview_expired' })
-          .catch(() => undefined);
-      }
-      await this.emitReady(job, 'ready');
+      await this.trashPrevImage(saved?.previousImageFileId ?? null, imageFileId);
+      if (!saved || saved.changed) await this.emitReady(job);
     } catch (error) {
       // Блок нашего pinned-DNS агента приходит ОБЁРНУТЫМ (undici TypeError
       // «fetch failed» с cause=SsrfBlockedError; linkpeek добавляет свою
@@ -193,8 +207,7 @@ export class LinkPreviewService {
         (error instanceof LinkpeekError && error.code === 'PRIVATE_NETWORK_BLOCKED') ||
         hasSsrfBlockCause(error);
       if (blocked) {
-        await this.repo.upsertBlocked(job.normalizedUrl);
-        await this.emitReady(job, 'blocked');
+        await this.markBlockedAndTrashPrev(job);
         return;
       }
       // Сеть/таймаут/бот-блокировка — отрицательный кэш на час (заглушка).
@@ -202,9 +215,29 @@ export class LinkPreviewService {
         { domain: urlDomain(job.normalizedUrl), err: error },
         'Превью: фетч не удался',
       );
-      await this.repo.upsertFailed(job.normalizedUrl);
-      await this.emitReady(job, 'failed');
+      const failRes = await this.repo.upsertFailed(job.normalizedUrl);
+      if (!job.isWarmup || !failRes || failRes.changed) {
+        await this.emitReady(job, { skipIfReady: true });
+      }
     }
+  }
+
+  /** Фиксирует бессрочный SSRF-блок, отправляет прежнюю картинку в корзину и рассылает статус. */
+  private async markBlockedAndTrashPrev(job: LinkPreviewJob): Promise<void> {
+    const prevImageFileId = await this.repo.upsertBlocked(job.normalizedUrl);
+    await this.trashPrevImage(prevImageFileId ?? null, null);
+    await this.emitReady(job);
+  }
+
+  /** Отправляет прежнюю картинку превью в корзину, если она заменилась или сброшена. */
+  private async trashPrevImage(
+    prevFileId: string | null,
+    nextFileId: string | null,
+  ): Promise<void> {
+    if (!prevFileId || prevFileId === nextFileId) return;
+    await this.storage
+      .trash?.([prevFileId], { deletedBy: null, reason: 'link_preview_expired' })
+      .catch(() => undefined);
   }
 
   /** og:image → SILO (без хотлинков): РУЧНОЙ цикл редиректов (≤3, паттерн
@@ -276,12 +309,17 @@ export class LinkPreviewService {
     }
   }
 
-  /** WS-событие дозревания (outbox, I9): клиенты патчат карточку на месте. */
-  private async emitReady(job: LinkPreviewJob, status: LinkPreviewDto['status']): Promise<void> {
+  /** WS-событие дозревания (outbox, I9): клиенты патчат карточку на месте.
+   *  Статус берётся строго из БД (`cached.status`), чтобы сбой фонового SWR-
+   *  обновления никогда не перетирал живую `ready`-карточку на `failed` (#1675). */
+  private async emitReady(
+    job: LinkPreviewJob,
+    options: { skipIfReady?: boolean } = {},
+  ): Promise<void> {
     const cached = (await this.repo.findAlive([job.normalizedUrl])).get(job.normalizedUrl);
     if (!cached) return;
+    if (options.skipIfReady && cached.status === 'ready') return;
     const preview = this.toDto(cached);
-    preview.status = status;
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,

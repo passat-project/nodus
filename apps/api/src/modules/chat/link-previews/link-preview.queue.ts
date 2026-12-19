@@ -5,7 +5,7 @@ import { Redis } from 'ioredis';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
-import { previewJobId } from './url-normalize.js';
+import { previewJobId, urlDomain } from './url-normalize.js';
 
 /** Имя без двоеточий (BullMQ запрещает ':' — урок #150), префикс nodus. */
 export const LINK_PREVIEW_QUEUE = 'chat-link-preview';
@@ -17,6 +17,9 @@ export interface LinkPreviewJob {
   rawUrl: string;
   normalizedUrl: string;
   authorId: string;
+  /** Фоновый ленивый допрогрев/SWR-обновление при чтении (#1675):
+   *  не списывает личный часовой лимит автора старого сообщения. */
+  isWarmup?: boolean;
 }
 
 /**
@@ -35,7 +38,10 @@ export class LinkPreviewQueue implements OnModuleDestroy {
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(url, 'api:bull:link-preview', {
-      maxRetriesPerRequest: null,
+      // Producer на горячем пути чтения (#1675): при сбое Redis быстро отказывает
+      // вместо накопления команд в offlineQueue.
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
     });
     this.queue = new Queue(LINK_PREVIEW_QUEUE, {
       connection: this.connection,
@@ -43,10 +49,12 @@ export class LinkPreviewQueue implements OnModuleDestroy {
     });
   }
 
-  async enqueue(job: LinkPreviewJob): Promise<void> {
+  async enqueue(job: LinkPreviewJob): Promise<boolean> {
     try {
       await this.queue.add('fetch', job, {
         jobId: previewJobId(job.normalizedUrl),
+        // Новые живые сообщения всегда приоритетнее фонового SWR-допрогрева (#1675).
+        priority: job.isWarmup ? 10 : 1,
         attempts: 3,
         backoff: { type: 'exponential', delay: 5000 },
         // Завершённые НЕ ретеншнятся (code-ревью): стабильный jobId +
@@ -55,11 +63,13 @@ export class LinkPreviewQueue implements OnModuleDestroy {
         removeOnComplete: true,
         removeOnFail: 100,
       });
+      return true;
     } catch (error) {
       this.logger.warn(
-        { normalizedUrl: job.normalizedUrl, error },
+        { domain: urlDomain(job.normalizedUrl), error },
         'Превью: постановка не удалась',
       );
+      return false;
     }
   }
 

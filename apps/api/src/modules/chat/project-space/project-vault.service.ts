@@ -92,7 +92,15 @@ export class ProjectVaultService {
       const page = hasMore ? rows.slice(0, query.limit) : rows;
       const [authors, previews, labels] = await Promise.all([
         this.authorRefs(new Set(page.map((r) => r.authorId))),
-        this.linkPreviews.previewsForUrls(page.map((r) => r.url)),
+        this.linkPreviews.previewsForUrls(
+          page.map((r) => r.url),
+          page.map((r) => ({
+            conversationId: r.conversationId,
+            messageId: r.messageId,
+            rawUrl: r.url,
+            authorId: r.authorId,
+          })),
+        ),
         this.sourceLabels(allowed, new Set(page.map((r) => r.conversationId))),
       ]);
       const items: VaultItem[] = page.map((row) => ({

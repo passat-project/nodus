@@ -93,8 +93,16 @@ export class VaultService {
         cursor,
       );
       const authors = await this.authorRefs(new Set(rows.map((row) => row.authorId)));
-      // Обогащение страницы превью (#212): один батч-запрос кэша по URL.
-      const previews = await this.linkPreviews.previewsForUrls(rows.map((row) => row.url));
+      // Обогащение страницы превью (#212, #1675): батч-кэш SWR + ленивый допрогрев.
+      const previews = await this.linkPreviews.previewsForUrls(
+        rows.map((row) => row.url),
+        rows.map((row) => ({
+          conversationId: row.conversationId,
+          messageId: row.messageId,
+          rawUrl: row.url,
+          authorId: row.authorId,
+        })),
+      );
       const items: VaultItem[] = rows.map((row) => ({
         type: 'link' as const,
         messageId: row.messageId,

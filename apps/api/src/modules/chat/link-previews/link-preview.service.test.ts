@@ -38,6 +38,7 @@ const JOB = {
 function makeService(over: Record<string, unknown> = {}) {
   const repo = {
     findAlive: vi.fn(async (): Promise<Map<string, unknown>> => new Map()),
+    findForDisplay: vi.fn(async (): Promise<Map<string, unknown>> => new Map()),
     existsAny: vi.fn(async (): Promise<Set<string>> => new Set()),
     markPending: vi.fn(async (): Promise<void> => undefined),
     upsertReady: vi.fn(async (): Promise<void> => undefined),
@@ -283,7 +284,7 @@ describe('LinkPreviewService.processJob', () => {
 describe('LinkPreviewService.previewsForUrls', () => {
   it('отсутствующий URL — pending-заглушка с доменом, готовый — DTO с signed URL', async () => {
     const { svc } = makeService({
-      findAlive: vi.fn(
+      findForDisplay: vi.fn(
         async () =>
           new Map([
             [
@@ -310,7 +311,7 @@ describe('LinkPreviewService.previewsForUrls', () => {
 
   it('failed — заглушка из домена (бот-блокировка, I11)', async () => {
     const { svc } = makeService({
-      findAlive: vi.fn(
+      findForDisplay: vi.fn(
         async () =>
           new Map([
             [
