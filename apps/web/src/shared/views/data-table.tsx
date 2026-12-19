@@ -406,7 +406,7 @@ export function DataTable<T>({
             = max(ширина колонок, окно). Дочерние строки (grid и flex) получают
             `w-full` и не считают ширину сами; свой `min-w-full` на flex-строке
             = 100% окна (обрыв фона/границы итогов при прокрутке вправо). */}
-        <div data-table-sheet="" className="w-max min-w-full">
+        <div data-table-sheet="" role="presentation" className="w-max min-w-full">
           <DataTableHeader
             inSheet
             fields={layoutFields}

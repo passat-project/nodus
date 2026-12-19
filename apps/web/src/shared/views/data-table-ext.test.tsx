@@ -106,6 +106,7 @@ describe('DataTable ext: группы и итоги (#435)', () => {
     const { container } = render(extTable());
     const sheet = container.querySelector('[data-table-sheet]');
     expect(sheet).not.toBeNull();
+    expect(sheet!.getAttribute('role')).toBe('presentation');
     expect(sheet!.classList.contains('w-max')).toBe(true);
     expect(sheet!.classList.contains('min-w-full')).toBe(true);
 
