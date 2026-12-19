@@ -20,8 +20,10 @@ import {
 import { useChatHostNavigation } from './chat-host.js';
 import { DayChip } from './day-chip.js';
 import { useFavorites, useNotesConversationId } from './favorites-api.js';
+import { useJumpStore } from './jump-store.js';
 import { useMediaLightboxStore } from './media-lightbox-store.js';
 import { formatDayLabel } from './message-groups.js';
+import { stageMessengerConversation, stageMessengerThread } from './messenger-nav.js';
 import { useOptimisticFavoriteLabels } from './optimistic-favorite-labels.js';
 import { useVaultJump } from './use-vault-jump.js';
 
@@ -39,6 +41,7 @@ export function ChatFavoritesWindow({
   onClose,
   headerClass = 'h-14',
   onJump,
+  onAfterJump,
 }: {
   /** Идентификатор текущей беседы. */
   conversationId: string;
@@ -50,6 +53,8 @@ export function ChatFavoritesWindow({
   headerClass?: string;
   /** Переопределение перехода к сообщению (например, переключение на вкладку чата в карточке задачи). */
   onJump?: (card: FavoriteCard) => void;
+  /** Колбэк после перехода к сообщению (на мобильных закрывает полноэкранную боковую панель). */
+  onAfterJump?: () => void;
 }) {
   const ready = useFrameReady();
   const openedOnceRef = useRef(false);
@@ -159,9 +164,21 @@ export function ChatFavoritesWindow({
   function handleCardJump(card: FavoriteCard) {
     if (onJump) {
       onJump(card);
+      onAfterJump?.();
+      return;
+    }
+    // В карточках сущностей вне мессенджера `nav === null`, поэтому ответ в
+    // обсуждении открываем через карточку мессенджера с нужным тредом (#1691).
+    if (card.threadRootId && !nav) {
+      useJumpStore.getState().request(card.conversationId, card.messageId, card.threadRootId);
+      stageMessengerConversation(card.conversationId);
+      stageMessengerThread(card.conversationId, card.threadRootId);
+      openCardViaBridge({ kind: 'messenger', id: card.conversationId });
+      onAfterJump?.();
       return;
     }
     jump(card.conversationId, card.messageId, card.threadRootId);
+    onAfterJump?.();
   }
 
   /** Переход в общий чат «Избранное» из любого хоста (мессенджер или карточка). */

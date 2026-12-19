@@ -22,13 +22,10 @@ import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { formatTime, shortPersonName } from '../lib/format.js';
-import { FavoriteLabelChips, TAG_MORE, TAG_QUICK } from './favorite-labels.js';
+import { FavoriteLabelChips, LABEL_LIMIT, TAG_MORE, TAG_QUICK } from './favorite-labels.js';
 import { useRemoveFavorite, useUpdateFavorite } from './favorites-api.js';
 import { MentionSnippet } from './mention-chip.js';
 import { ReactionGlyph } from './reaction-glyph.js';
-
-/** Максимальное число личных меток на одной закладке (совпадает с контрактом). */
-const LABEL_LIMIT = 20;
 
 /**
  * Подбирает компактную иконку и подпись для вложений карточки избранного.

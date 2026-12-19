@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Mail, MessageSquare, Pencil, Phone } from 'lucide-react';
 import {
   ui,
+  type ConversationListItem,
   type PresenceStatus,
   type ProjectListItem,
   type TaskListItem,
@@ -49,6 +50,8 @@ export interface MobileEmployeeCardProps {
   projects: ProjectListItem[];
   /** ID личного диалога (если загружен). */
   directConversationId?: string;
+  /** Беседа сотрудника (нужна `ChatSidePanel`, чтобы определить собственное «Избранное»). */
+  directConversation?: ConversationListItem | null;
   /** Пристойка стартовой вкладки при переходе из мессенджера (#1618). */
   externalNav?: { tab: EmployeeCardStartTab; seq: number } | null;
   /** Рендер ленты личного диалога. */
@@ -79,6 +82,7 @@ export function MobileEmployeeCard({
   tasks,
   projects,
   directConversationId,
+  directConversation,
   externalNav = null,
   chat,
   onEnsureChatLoaded,
@@ -249,6 +253,7 @@ export function MobileEmployeeCard({
       {directConversationId ? (
         <ChatSidePanel
           conversationId={directConversationId}
+          conversation={directConversation}
           open={chatInfoOpen}
           onClose={() => setChatInfoOpen(false)}
           title={ui.chat.aboutChat}

@@ -9,7 +9,12 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FavoriteCard } from '@nodus/contracts';
 
-import { favoriteKeys, useRemoveFavorite, useUpdateFavorite } from './favorites-api.js';
+import {
+  favoriteKeys,
+  useAddFavorites,
+  useRemoveFavorite,
+  useUpdateFavorite,
+} from './favorites-api.js';
 
 const CONV = '11111111-1111-4111-8111-111111111111';
 const MSG = '22222222-2222-4222-8222-222222222222';
@@ -100,5 +105,25 @@ describe('откат оптимистичных мутаций для favoriteKe
 
     const after = client.getQueryData(scopedKey) as { pages: { items: FavoriteCard[] }[] };
     expect(after.pages[0]!.items[0]!.labels).toEqual(['⭐']);
+  });
+
+  it('useAddFavorites откатывает кэш беседы при ошибке 500', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const scopedKey = favoriteKeys.list({ conversationId: CONV });
+    client.setQueryData(scopedKey, {
+      pages: [{ items: [makeCard()], nextCursor: null }],
+      pageParams: [null],
+    });
+    failFetch();
+
+    const { result } = renderHook(() => useAddFavorites(), { wrapper: makeWrapper(client) });
+    await act(async () => {
+      result.current.mutate(['33333333-3333-4333-8333-333333333333']);
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    const after = client.getQueryData(scopedKey) as { pages: { items: FavoriteCard[] }[] };
+    expect(after.pages[0]!.items).toHaveLength(1);
+    expect(after.pages[0]!.items[0]!.messageId).toBe(MSG);
   });
 });

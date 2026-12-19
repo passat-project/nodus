@@ -13,6 +13,11 @@ const h = vi.hoisted(() => ({
   removeMutate: vi.fn(),
   updateMutate: vi.fn(),
   openConversation: vi.fn(),
+  hasNav: true,
+  jumpRequest: vi.fn(),
+  stageConv: vi.fn(),
+  stageThread: vi.fn(),
+  openCard: vi.fn(),
   notesId: 'c-notes' as string | null,
 }));
 
@@ -35,7 +40,21 @@ vi.mock('./use-vault-jump.js', () => ({
 }));
 
 vi.mock('./chat-host.js', () => ({
-  useChatHostNavigation: () => ({ openConversation: h.openConversation }),
+  useChatHostNavigation: () => (h.hasNav ? { openConversation: h.openConversation } : null),
+}));
+
+vi.mock('./jump-store.js', () => ({
+  useJumpStore: { getState: () => ({ request: h.jumpRequest }) },
+}));
+
+vi.mock('./messenger-nav.js', () => ({
+  stageMessengerConversation: h.stageConv,
+  stageMessengerThread: h.stageThread,
+}));
+
+vi.mock('../lib/card-bridge.js', () => ({
+  openCardViaBridge: h.openCard,
+  replaceTopMessengerCard: () => false,
 }));
 
 vi.mock('../ui/use-frame-ready.js', () => ({
@@ -97,6 +116,11 @@ beforeEach(() => {
   h.removeMutate.mockClear();
   h.updateMutate.mockClear();
   h.openConversation.mockClear();
+  h.hasNav = true;
+  h.jumpRequest.mockClear();
+  h.stageConv.mockClear();
+  h.stageThread.mockClear();
+  h.openCard.mockClear();
 });
 
 afterEach(cleanup);
@@ -171,5 +195,24 @@ describe('ChatFavoritesWindow', () => {
     fireEvent.click(screen.getByRole('button', { name: '💡 (1)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
     expect(h.fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('вне мессенджера (!nav) открывает карточку мессенджера с тредом и вызывает onAfterJump', () => {
+    h.hasNav = false;
+    const onAfterJump = vi.fn();
+    render(
+      <ChatFavoritesWindow
+        conversationId="c-direct"
+        open
+        onClose={vi.fn()}
+        onAfterJump={onAfterJump}
+      />,
+    );
+    fireEvent.click(screen.getByText('Реквизиты подрядчика для договора'));
+    expect(h.jumpRequest).toHaveBeenCalledWith('c-direct', 'm-2', 'm-root');
+    expect(h.stageConv).toHaveBeenCalledWith('c-direct');
+    expect(h.stageThread).toHaveBeenCalledWith('c-direct', 'm-root');
+    expect(h.openCard).toHaveBeenCalledWith({ kind: 'messenger', id: 'c-direct' });
+    expect(onAfterJump).toHaveBeenCalledTimes(1);
   });
 });

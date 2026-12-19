@@ -382,6 +382,14 @@ export function ChatSidePanel({
             conversationId={conversationId}
             open={favoritesOpen}
             onClose={() => setFavoritesOpen(false)}
+            onAfterJump={
+              isMobile
+                ? () => {
+                    setFavoritesOpen(false);
+                    onClose();
+                  }
+                : undefined
+            }
             headerClass={headerClass}
           />
         ) : null}
