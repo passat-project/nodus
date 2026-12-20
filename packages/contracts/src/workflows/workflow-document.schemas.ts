@@ -51,7 +51,7 @@ export const workflowDraftStageSchema = z.object({
   /** Поля «только чтение» на этом статусе (#557, ADR-0037 п.4): системные ключи и `cf.<uuid>`. */
   readOnlyFields: z.array(z.string().min(1).max(64)).max(60).optional(),
   isInitial: z.boolean(),
-  sortOrder: z.number().int().min(0),
+  sortOrder: z.number().int().min(0).max(2_147_483_647),
 });
 export type WorkflowDraftStage = z.infer<typeof workflowDraftStageSchema>;
 
@@ -66,7 +66,7 @@ export const workflowDraftTransitionSchema = z.object({
   /** Смысл кнопки (#430): action — ждёт действия человека, service —
    *  служебная. `default('action')` — старые черновики и моки без поля. */
   intent: workflowTransitionIntentSchema.default('action'),
-  sortOrder: z.number().int().min(0),
+  sortOrder: z.number().int().min(0).max(2_147_483_647),
   rules: workflowTransitionRulesSchema,
   /** Окно при нажатии (#380): публикуется вместе с кнопкой (ADR-0021). */
   form: transitionFormDraftSchema.default({ enabled: false, sections: [] }),

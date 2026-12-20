@@ -1,5 +1,5 @@
 import {
-  stripMentionTokens,
+  stripMentionsFixedPoint,
   stripRichTextToPlain,
   truncateMentionText,
   type MessageTextFormat,
@@ -35,12 +35,7 @@ export interface ReplyOriginalInput {
  *  до неподвижной точки (снятие внешнего токена не должно склеить новый). */
 function displayText(text: string, format: MessageTextFormat = 'plain'): string {
   const source = format === 'markdown' ? stripRichTextToPlain(text) : text;
-  let out = source.replace(/\s+/g, ' ');
-  for (let i = 0; i < 8; i += 1) {
-    const next = stripMentionTokens(out);
-    if (next === out) break;
-    out = next;
-  }
+  const out = stripMentionsFixedPoint(source.replace(/\s+/g, ' '));
   return out.replace(/\s+/g, ' ').trim();
 }
 

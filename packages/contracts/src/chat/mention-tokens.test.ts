@@ -170,4 +170,13 @@ describe('упоминание «Все» (#224, сентинел user:all)', ()
       value: '@[Х](user:allx))',
     });
   });
+
+  it('линейно O(N) обрабатывает длинный ввод с незакрытыми @[ без квадратичной деградации (#1705, W16-34)', () => {
+    const unclosed = '@['.repeat(50_000);
+    const started = performance.now();
+    expect(parseMentionSegments(unclosed)).toEqual([{ kind: 'text', value: unclosed }]);
+    expect(extractMentionIds(unclosed)).toEqual([]);
+    expect(stripMentionTokens(unclosed)).toBe(unclosed);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
 });

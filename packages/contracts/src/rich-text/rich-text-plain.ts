@@ -1,19 +1,22 @@
-import { parseMentionSegments, stripMentionTokens } from '../chat/mention-tokens.js';
+import { parseMentionSegments, stripNestedMentionTokensOnce } from '../chat/mention-tokens.js';
 import { extractPlainTextFromMarkdown } from '../kb/markdown-sections.js';
 import { stripRichTextExtensions } from './rich-text-strip-ext.js';
 
 export { stripRichTextExtensions } from './rich-text-strip-ext.js';
 export { stripRichTextKeepLines } from './rich-text-plain-lines.js';
 
-/** Снимает токены `@[label](user:id)` до неподвижной точки (защита от склейки нового токена).
- *  Каждая замена строго укорачивает строку, поэтому цикл без жёсткого лимита итераций завершается всегда. */
+/** Потолок проходов снятия склеенных после разворота пустых `@` токенов (основная вложенность снимается за 1 линейный проход). */
+const MAX_MENTION_STRIP_PASSES = 8;
+
+/** Снимает токены `@[label](user:id)` любой глубины вложенности до неподвижной точки за `O(N)`. */
 export function stripMentionsFixedPoint(text: string): string {
   let out = text;
-  while (true) {
-    const next = stripMentionTokens(out);
+  for (let pass = 0; pass < MAX_MENTION_STRIP_PASSES; pass += 1) {
+    const next = stripNestedMentionTokensOnce(out);
     if (next === out) return out;
     out = next;
   }
+  return out;
 }
 
 /**

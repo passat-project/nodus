@@ -144,7 +144,7 @@ export const updateProcessTypeBodySchema = z
     color: stageColorSchema.optional(),
     description: z.string().trim().max(500).nullable().optional(),
     creatable: z.boolean().optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: z.number().int().min(0).max(2_147_483_647).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 export type UpdateProcessTypeBody = z.infer<typeof updateProcessTypeBodySchema>;

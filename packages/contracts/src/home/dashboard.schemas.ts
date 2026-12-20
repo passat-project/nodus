@@ -154,7 +154,7 @@ export type DashboardResponse = z.infer<typeof dashboardResponseSchema>;
 
 /** Тело `PUT /home/dashboard` и `PUT /reports/:id/document` с оптимистичной ревизией. */
 export const saveDashboardBodySchema = z.object({
-  expectedRevision: z.number().int().min(0),
+  expectedRevision: z.number().int().min(0).max(2_147_483_647),
   document: dashboardDocumentSchema,
 });
 export type SaveDashboardBody = z.infer<typeof saveDashboardBodySchema>;

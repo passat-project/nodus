@@ -328,7 +328,7 @@ export const checklistItemUpdateBodySchema = z
   .object({
     done: z.boolean().optional(),
     text: z.string().trim().min(1).max(300).optional(),
-    index: z.number().int().min(0).optional(),
+    index: z.number().int().min(0).max(2_147_483_647).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 
@@ -345,7 +345,7 @@ export const taskUpdateBodySchema = z
   .object({
     stageId: z.uuid().optional(),
     personalStageId: z.uuid().optional(),
-    index: z.number().int().min(0).optional(),
+    index: z.number().int().min(0).max(2_147_483_647).optional(),
     title: z.string().trim().min(1).max(200).optional(),
     description: z.string().trim().max(5000).optional(),
     priority: taskPrioritySchema.optional(),

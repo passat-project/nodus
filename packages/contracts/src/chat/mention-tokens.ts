@@ -14,16 +14,80 @@
  *  урезает упоминания до этого количества, остальные — просто текст. */
 export const MENTION_TOKENS_MAX = 20;
 
-const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-
-/** Полный токен: `@[label](user:uuid)`. Label — любые символы кроме `]` и
- *  перевода строки (первый `]` закрывает); id — строгий UUID либо сентинел
- *  `all` (упоминание «Все» #224 — пинг всем участникам беседы). */
-const MENTION_TOKEN_RE = new RegExp(`@\\[([^\\]\\n]*)\\]\\(user:(${UUID}|all)\\)`, 'g');
-
 /** Сентинел «Все» (#224): токен `@[Все](user:all)` сервер резолвит во всех
  *  активных участников беседы кроме автора. */
 export const MENTION_ALL_ID = 'all';
+
+/** Длина канонического UUID (`8-4-4-4-12`). */
+const UUID_LENGTH = 36;
+
+/** Разделитель между подписью и идентификатором пользователя внутри токена. */
+const TOKEN_MID = '](user:';
+
+/** Проверяет, является ли код символа шестнадцатеричной цифрой ASCII (`0-9`, `a-f`, `A-F`). */
+function isAsciiHex(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+/** Проверяет наличие валидного 36-символьного UUID на позиции `start` без regex-бэктрекинга. */
+function isUuidAt(text: string, start: number): boolean {
+  if (start + UUID_LENGTH > text.length) return false;
+  for (let i = 0; i < UUID_LENGTH; i += 1) {
+    const code = text.charCodeAt(start + i);
+    if (i === 8 || i === 13 || i === 18 || i === 23) {
+      if (code !== 45 /* '-' */) return false;
+    } else if (!isAsciiHex(code)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Ищет первый запрещённый в label символ (`]` или `\n`) в полуинтервале `[start, end)`. */
+function findInvalidLabelChar(text: string, start: number, end: number): number {
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 93 /* ']' */ || code === 10 /* '\n' */) return i;
+  }
+  return -1;
+}
+
+/**
+ * Линейный `O(N)` сканер токенов `@[label](user:uuid|all)` (#1705, W16-34):
+ * исключает полиномиальный бэктрекинг на незакрытых `@[` при полном сохранении
+ * грамматики (label — любые символы кроме `]` и `\n`, id — строгий UUID или `all`).
+ */
+function forEachMentionToken(
+  text: string,
+  onToken: (start: number, end: number, id: string, label: string) => void,
+): void {
+  let pos = 0;
+  while (pos < text.length) {
+    const open = text.indexOf('@[', pos);
+    if (open === -1) break;
+    const close = text.indexOf(TOKEN_MID, open + 2);
+    if (close === -1) break;
+    const invalidIdx = findInvalidLabelChar(text, open + 2, close);
+    if (invalidIdx !== -1) {
+      pos = invalidIdx + 1;
+      continue;
+    }
+    const idStart = close + TOKEN_MID.length;
+    let idEnd = -1;
+    if (text.startsWith('all)', idStart)) {
+      idEnd = idStart + 3;
+    } else if (isUuidAt(text, idStart) && text.charCodeAt(idStart + UUID_LENGTH) === 41 /* ')' */) {
+      idEnd = idStart + UUID_LENGTH;
+    }
+    if (idEnd === -1) {
+      pos = close + 1;
+      continue;
+    }
+    const tokenEnd = idEnd + 1;
+    onToken(open, tokenEnd, text.slice(idStart, idEnd).toLowerCase(), text.slice(open + 2, close));
+    pos = tokenEnd;
+  }
+}
 
 /** Сегмент текста сообщения: обычный текст либо упоминание-чип (токен из
  *  текста убирается — его заменит чип с персональным цветом #180). */
@@ -36,12 +100,11 @@ export function parseMentionSegments(text: string): MentionSegment[] {
   if (!text.includes('@[')) return [{ kind: 'text', value: text }];
   const segments: MentionSegment[] = [];
   let cursor = 0;
-  for (const match of text.matchAll(MENTION_TOKEN_RE)) {
-    const start = match.index ?? 0;
+  forEachMentionToken(text, (start, end, id, label) => {
     if (start > cursor) segments.push({ kind: 'text', value: text.slice(cursor, start) });
-    segments.push({ kind: 'mention', id: match[2]!.toLowerCase(), label: match[1]! });
-    cursor = start + match[0].length;
-  }
+    segments.push({ kind: 'mention', id, label });
+    cursor = end;
+  });
   if (cursor < text.length) segments.push({ kind: 'text', value: text.slice(cursor) });
   return segments.filter((s) => s.kind !== 'text' || s.value.length > 0);
 }
@@ -51,16 +114,16 @@ export function parseMentionSegments(text: string): MentionSegment[] {
  *  «все» не вытесняется лимитом: 20 индивидуальных токенов до него не
  *  обязаны гасить общий пинг (security-ревью #224). */
 export function extractMentionIds(text: string): string[] {
+  if (!text.includes('@[')) return [];
   const all: string[] = [];
   const seen = new Set<string>();
-  for (const match of text.matchAll(MENTION_TOKEN_RE)) {
-    const id = match[2]!.toLowerCase();
-    if (seen.has(id)) continue;
+  forEachMentionToken(text, (_start, _end, id) => {
+    if (seen.has(id)) return;
     seen.add(id);
     all.push(id);
-  }
-  // Сентинел первым, индивидуальные — капом; вход ограничен (текст ≤16000),
-  // полный скан дешевле ветвления: сентинел в конце не вытесняется лимитом.
+  });
+  // Сентинел первым, индивидуальные — капом; линейный скан гарантирует O(N):
+  // сентинел в конце не вытесняется лимитом.
   const sentinel = all.filter((id) => id === MENTION_ALL_ID);
   const individual = all.filter((id) => id !== MENTION_ALL_ID).slice(0, MENTION_TOKENS_MAX);
   return [...sentinel, ...individual];
@@ -89,7 +152,86 @@ export function truncateMentionText(text: string, max: number): string {
 /** Разворот токенов в отображаемый текст (копирование сообщения, сниппеты
  *  без чипов): `@[Артём](user:id)` → `Артём`. Пустой label → `@`. */
 export function stripMentionTokens(text: string): string {
-  return text.replace(new RegExp(MENTION_TOKEN_RE.source, 'g'), (_, label: string) => label || '@');
+  if (!text.includes('@[')) return text;
+  const parts: string[] = [];
+  let cursor = 0;
+  forEachMentionToken(text, (start, end, _id, label) => {
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push(label || '@');
+    cursor = end;
+  });
+  if (cursor === 0) return text;
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts.join('');
+}
+
+/**
+ * Однопроходное линейное `O(N)` снятие вложенных токенов `@[...](user:uuid|all)`
+ * произвольной глубины через стек буферов (W16-34, #1705).
+ */
+export function stripNestedMentionTokensOnce(text: string): string {
+  if (!text.includes('@[') || !text.includes(TOKEN_MID)) return text;
+  const stack: string[] = [''];
+  let pos = 0;
+
+  /** Сворачивает все незакрытые уровни `@[` обратно в корневой буфер. */
+  const flushStackToRoot = () => {
+    while (stack.length > 1) {
+      const top = stack.pop()!;
+      stack[stack.length - 1] += `@[${top}`;
+    }
+  };
+
+  while (pos < text.length) {
+    const code = text.charCodeAt(pos);
+    if (code === 64 /* '@' */ && text.charCodeAt(pos + 1) === 91 /* '[' */) {
+      stack.push('');
+      pos += 2;
+      continue;
+    }
+    if (code === 10 /* '\n' */) {
+      flushStackToRoot();
+      stack[0] += '\n';
+      pos += 1;
+      continue;
+    }
+    if (code === 93 /* ']' */) {
+      if (stack.length > 1 && text.startsWith(TOKEN_MID, pos)) {
+        const idStart = pos + TOKEN_MID.length;
+        let idEnd = -1;
+        if (text.startsWith('all)', idStart)) {
+          idEnd = idStart + 3;
+        } else if (
+          isUuidAt(text, idStart) &&
+          text.charCodeAt(idStart + UUID_LENGTH) === 41 /* ')' */
+        ) {
+          idEnd = idStart + UUID_LENGTH;
+        }
+        if (idEnd !== -1) {
+          const label = stack.pop()!;
+          stack[stack.length - 1] += label || '@';
+          pos = idEnd + 1;
+          continue;
+        }
+      }
+      flushStackToRoot();
+      stack[0] += ']';
+      pos += 1;
+      continue;
+    }
+    // Сканируем обычный текстовый кусок до ближайшего `@`, `]` или `\n`.
+    let next = pos + 1;
+    while (next < text.length) {
+      const c = text.charCodeAt(next);
+      if (c === 64 || c === 93 || c === 10) break;
+      next += 1;
+    }
+    stack[stack.length - 1] += text.slice(pos, next);
+    pos = next;
+  }
+
+  flushStackToRoot();
+  return stack[0]!;
 }
 
 /** Сборка токена (автокомплит композера, правка чипа). `]` в label вырезается:

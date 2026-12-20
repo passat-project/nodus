@@ -4,6 +4,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { calendarAvailableForModules } from '../../shared/api/calendar-available.js';
 import { browserAllowsWarmup } from '../../shared/lib/network-warmup.js';
 import { queryClient } from '../../shared/lib/query-client.js';
+import { withBackgroundPreload } from '../chunk-reload.js';
 import { PAGE_IMPORTS, type PageImportKey } from '../page-imports.js';
 import { useUiPrefsStore } from '../../shared/preferences/ui-prefs-store.js';
 import { RAIL_MODULES, type NavModuleDef } from './nav-registry.js';
@@ -125,7 +126,8 @@ export function browserEnv(): WarmupEnv {
       });
     },
     allowed: browserAllowsWarmup,
-    load: (key) => (key === 'pdf' ? PDF_VIEWER_IMPORT() : PAGE_IMPORTS[key]()),
+    load: (key) =>
+      withBackgroundPreload(() => (key === 'pdf' ? PDF_VIEWER_IMPORT() : PAGE_IMPORTS[key]())),
     data: (key) => DATA_WARMUP[key]?.() ?? Promise.resolve(),
   };
 }

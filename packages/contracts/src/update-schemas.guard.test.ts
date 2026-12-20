@@ -9,7 +9,10 @@ import {
 import { updateDepartmentSchema } from './directory/department.schemas.js';
 import { updatePositionSchema } from './directory/position.schemas.js';
 import { updateMyProfileSchema, updateUserSchema } from './directory/user.schemas.js';
+import { updateSavedViewBodySchema } from './lists/list-view.schemas.js';
 import { updateNotificationSettingsBodySchema } from './notifications/notifications.schemas.js';
+import { updateReportFolderBodySchema } from './reports/report.schemas.js';
+import { updateProcessTypeBodySchema } from './workflows/process-type.schemas.js';
 import { updateTaskTemplateBodySchema } from './workflows/task-template.schemas.js';
 
 /**
@@ -64,6 +67,21 @@ const UPDATE_SCHEMAS: UpdateSchemaCase[] = [
     schema: updateTaskTemplateBodySchema,
     sample: { name: 'Новое имя шаблона' },
   },
+  {
+    name: 'updateSavedViewBodySchema',
+    schema: updateSavedViewBodySchema,
+    sample: { name: 'Мои задачи' },
+  },
+  {
+    name: 'updateReportFolderBodySchema',
+    schema: updateReportFolderBodySchema,
+    sample: { name: 'Папка отчётов' },
+  },
+  {
+    name: 'updateProcessTypeBodySchema',
+    schema: updateProcessTypeBodySchema,
+    sample: { name: 'Новый процесс' },
+  },
 ];
 
 describe('схемы частичной правки не дописывают поля', () => {
@@ -83,5 +101,14 @@ describe('схемы частичной правки не дописывают �
     expect(updateDepartmentSchema.parse({ headId: null })).toEqual({ headId: null });
     expect(updateDepartmentSchema.parse({ deputyIds: [] })).toEqual({ deputyIds: [] });
     expect(updateDepartmentSchema.parse({ parentId: null })).toEqual({ parentId: null });
+  });
+
+  it('границы INT4: отрицательные и > 2_147_483_647 значения sortOrder отклоняются (W16-36)', () => {
+    const overflow = 2_147_483_648;
+    expect(updateDepartmentSchema.safeParse({ sortOrder: overflow }).success).toBe(false);
+    expect(updatePositionSchema.safeParse({ sortOrder: overflow }).success).toBe(false);
+    expect(updateReportFolderBodySchema.safeParse({ sortOrder: overflow }).success).toBe(false);
+    expect(updateReportFolderBodySchema.safeParse({ sortOrder: -1 }).success).toBe(false);
+    expect(updateProcessTypeBodySchema.safeParse({ sortOrder: overflow }).success).toBe(false);
   });
 });

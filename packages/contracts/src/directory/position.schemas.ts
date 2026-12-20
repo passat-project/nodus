@@ -23,7 +23,7 @@ export const createPositionSchema = z.object({
   name: z.string().trim().min(1).max(256),
   /** Только управленческая структура: юридические справочники удалены (#1060). */
   kind: z.literal('management').default('management'),
-  sortOrder: z.number().int().min(0).default(0),
+  sortOrder: z.number().int().min(0).max(2_147_483_647).default(0),
 });
 
 export type CreatePositionDto = z.infer<typeof createPositionSchema>;
@@ -44,7 +44,7 @@ export type PositionListQuery = z.infer<typeof positionListQuerySchema>;
 export const updatePositionSchema = z
   .object({
     name: z.string().trim().min(1).max(256).optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: z.number().int().min(0).max(2_147_483_647).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field required' });
 

@@ -51,4 +51,13 @@ describe('extractEntityMentions', () => {
     expect(extracted[0]?.entityId).toBe('11111111-1111-4111-8111-000000000001');
     expect(extracted[49]?.entityId).toBe('11111111-1111-4111-8111-000000000050');
   });
+
+  it('работает за линейное время O(N) на длинных повторяющихся URL и пунктуации (W16-34)', () => {
+    const longPunct = `https://nodus.by/?cards=${'.'.repeat(40_000)}x`;
+    const repeatedHttp = `${'https://'.repeat(5_000)} cards=task:${TASK_A}`;
+    const started = performance.now();
+    expect(extractEntityMentions(longPunct)).toEqual([]);
+    expect(extractEntityMentions(repeatedHttp)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
 });

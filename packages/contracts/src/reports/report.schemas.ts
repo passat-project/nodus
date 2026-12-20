@@ -115,7 +115,7 @@ export type CreateReportFolderBody = z.infer<typeof createReportFolderBodySchema
 export const updateReportFolderBodySchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   parentId: z.uuid().nullable().optional(),
-  sortOrder: z.number().int().optional(),
+  sortOrder: z.number().int().min(0).max(2_147_483_647).optional(),
 });
 export type UpdateReportFolderBody = z.infer<typeof updateReportFolderBodySchema>;
 

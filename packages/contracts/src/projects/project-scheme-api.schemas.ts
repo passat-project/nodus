@@ -67,7 +67,7 @@ export const updateProjectInstanceSchemeBodySchema = z
       .trim()
       .min(PROJECT_SCHEME_LIMITS.reasonMin)
       .max(PROJECT_SCHEME_LIMITS.reasonMax),
-    baseVersion: z.number().int().min(1).optional(),
+    baseVersion: z.number().int().min(1).max(2_147_483_647).optional(),
     workflow: workflowDocumentSchema.optional(),
     folderTree: projectFolderTreeSchema.nullable().optional(),
     scheme: projectSchemeDocumentSchema,

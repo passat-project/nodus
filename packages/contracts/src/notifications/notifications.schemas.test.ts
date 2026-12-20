@@ -5,7 +5,11 @@ import {
   notificationDispatchBatchPayloadSchema,
   notificationSnapshotSchema,
 } from './notification-events.js';
-import { notificationSettingsSchema, pushSubscriptionKeysSchema } from './notifications.schemas.js';
+import {
+  listNotificationsQuerySchema,
+  notificationSettingsSchema,
+  pushSubscriptionKeysSchema,
+} from './notifications.schemas.js';
 
 /** DND-время (#843): «99:99» — не время суток, только 00:00…23:59. */
 describe('notificationSettingsSchema: время «не беспокоить»', () => {
@@ -27,6 +31,16 @@ describe('notificationSettingsSchema: время «не беспокоить»',
     ]) {
       expect(settings(start!, end!), `${start}–${end}`).toMatchObject({ success: false });
     }
+  });
+});
+
+describe('listNotificationsQuerySchema: afterSeq как query-строка (W16-32)', () => {
+  it('преобразует строковый afterSeq в целое число и отклоняет невалидные значения', () => {
+    const ok = listNotificationsQuerySchema.safeParse({ afterSeq: '42', filter: 'all' });
+    expect(ok.success && ok.data.afterSeq).toBe(42);
+    expect(listNotificationsQuerySchema.safeParse({ afterSeq: '0' }).success).toBe(true);
+    expect(listNotificationsQuerySchema.safeParse({ afterSeq: '-1' }).success).toBe(false);
+    expect(listNotificationsQuerySchema.safeParse({ afterSeq: 'abc' }).success).toBe(false);
   });
 });
 
