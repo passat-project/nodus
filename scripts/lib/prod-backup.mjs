@@ -15,12 +15,13 @@ export const DEFAULT_GFS_POLICY = Object.freeze({
 /** Сколько предрелизных дампов (`pre-…`) хранить по умолчанию. */
 export const DEFAULT_PRE_RELEASE_KEEP = 5;
 
-const BACKUP_FILE_RE = /^(pg|pre)-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})\.sql\.gz$/;
+// Поддерживаем новый формат с секундами (YYYYMMDD-HHMMSS, W17-24) и старый (YYYYMMDD-HHMM) для обратной совместимости ротации.
+const BACKUP_FILE_RE = /^(pg|pre)-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})?\.sql\.gz$/;
 const SAFE_IDENT_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/;
 const SAFE_BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
-/** Форматирует имя дампа по UTC-дате: `pg-YYYYMMDD-HHMM.sql.gz` или `pre-…`. */
+/** Форматирует имя дампа по UTC-дате с секундами: `pg-YYYYMMDD-HHMMSS.sql.gz` или `pre-…` (W17-24). */
 export function formatBackupName(prefix, date = new Date()) {
   if (prefix !== 'pg' && prefix !== 'pre') {
     throw new Error(`неизвестный префикс бэкапа «${prefix}» (ожидается pg или pre)`);
@@ -33,27 +34,30 @@ export function formatBackupName(prefix, date = new Date()) {
     '-',
     pad(date.getUTCHours()),
     pad(date.getUTCMinutes()),
+    pad(date.getUTCSeconds()),
   ].join('');
   return `${prefix}-${stamp}.sql.gz`;
 }
 
-/** Разбирает имя файла дампа; для посторонних файлов возвращает null. */
+/** Разбирает имя файла дампа (`HHMM` или `HHMMSS`); для посторонних файлов возвращает null. */
 export function parseBackupFile(filename) {
   const match = BACKUP_FILE_RE.exec(String(filename ?? ''));
   if (!match) return null;
-  const [, prefix, year, month, day, hour, minute] = match;
+  const [, prefix, year, month, day, hour, minute, second = '00'] = match;
   const y = Number(year);
   const m = Number(month);
   const d = Number(day);
   const h = Number(hour);
   const min = Number(minute);
-  const date = new Date(Date.UTC(y, m - 1, d, h, min));
+  const sec = Number(second);
+  const date = new Date(Date.UTC(y, m - 1, d, h, min, sec));
   if (
     date.getUTCFullYear() !== y ||
     date.getUTCMonth() !== m - 1 ||
     date.getUTCDate() !== d ||
     date.getUTCHours() !== h ||
-    date.getUTCMinutes() !== min
+    date.getUTCMinutes() !== min ||
+    date.getUTCSeconds() !== sec
   ) {
     return null;
   }
@@ -66,6 +70,12 @@ export function parseBackupFile(filename) {
     isSunday: date.getUTCDay() === 0,
     isMonthStart: d === 1,
   };
+}
+
+/** Определяет, указывает ли путь на типовой Linux-каталог внешнего монтирования NAS (`/mnt/<name>` или `/media/<name>`). */
+export function detectLinuxMountRoot(targetPath) {
+  const match = /^(\/(?:mnt|media)\/[^/]+)(?:\/|$)/.exec(String(targetPath ?? ''));
+  return match ? match[1] : null;
 }
 
 /**

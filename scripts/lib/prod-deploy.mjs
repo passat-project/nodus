@@ -190,17 +190,31 @@ export function resolveHealthContainers(
   return containers;
 }
 
-/** Аргументы запуска `prod-smoke.mjs` с учётом CLI-флагов, `NODUS_PUBLIC_URL` и `NODUS_API_PORT`. */
+/** Аргументы запуска `prod-smoke.mjs` с учётом CLI-флагов, `NODUS_PUBLIC_URL`, `APP_PUBLIC_URL` и `NODUS_DOMAIN` (W17-26). */
 export function buildSmokeArgs({
   smokePath,
   smokeBase,
   envPublicUrl,
+  envAppPublicUrl,
+  envDomain,
   envApiPort,
   allowNoDesktop = false,
 }) {
   const args = [smokePath];
-  const resolvedBase = String(smokeBase || envPublicUrl || '').trim();
-  if (resolvedBase) args.push('--base', resolvedBase);
+  const domainFallback = String(envDomain ?? '').trim()
+    ? `https://${String(envDomain)
+        .trim()
+        .replace(/^https?:\/\//i, '')}`
+    : '';
+  const resolvedBase = String(
+    smokeBase || envPublicUrl || envAppPublicUrl || domainFallback,
+  ).trim();
+  if (!resolvedBase) {
+    throw new Error(
+      'не задан публичный URL портала для смока: укажите --smoke-base или NODUS_PUBLIC_URL / APP_PUBLIC_URL / NODUS_DOMAIN в .env',
+    );
+  }
+  args.push('--base', resolvedBase);
   const resolvedApiPort = String(envApiPort || '3001').trim();
   args.push('--api', `http://127.0.0.1:${resolvedApiPort}`);
   if (allowNoDesktop) args.push('--allow-no-desktop');

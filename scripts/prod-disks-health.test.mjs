@@ -153,14 +153,76 @@ describe('prod-disks-health (#1609)', () => {
   it('collectDisksHealth бросает ошибку при полном сбое smartctl (не затирает последний валидный снимок)', () => {
     assert.throws(
       () => collectDisksHealth(new Date('2026-12-16T11:00:00.000Z'), '', () => null),
-      /smartctl --scan -j failed/,
+      /smartctl --scan-open -j failed/,
     );
     assert.throws(
       () =>
         collectDisksHealth(new Date('2026-12-16T11:00:00.000Z'), '', (args) =>
-          args[0] === '--scan' ? { devices: [{ name: '/dev/nvme0', type: 'nvme' }] } : null,
+          args[0] === '--scan-open' ? { devices: [{ name: '/dev/nvme0', type: 'nvme' }] } : null,
         ),
       /no readable S\.M\.A\.R\.T\. metrics/,
+    );
+  });
+
+  it('collectDisksHealth использует --scan-open, не навязывает -d scsi для /dev/sd* и не блокирует extra-устройство по serial после неудачного парсинга (W17-22)', () => {
+    const calls = [];
+    const snapshot = collectDisksHealth(
+      new Date('2026-12-16T11:00:00.000Z'),
+      '/dev/bus/0:megaraid,0',
+      (args) => {
+        calls.push(args);
+        if (args[0] === '--scan-open') {
+          return {
+            devices: [
+              { name: '/dev/sda', type: 'scsi' },
+              { name: '/dev/sdb', type: 'scsi' },
+            ],
+          };
+        }
+        // Для /dev/sda (SATA) аргумент -d scsi не должен передаваться.
+        if (args[0] === '-j' && args[1] === '-a' && args[2] === '/dev/sda') {
+          return {
+            device: { name: '/dev/sda', type: 'sat', protocol: 'ATA' },
+            model_name: 'Samsung SSD 870 EVO',
+            serial_number: 'SER-SATA-1',
+            rotation_rate: 0,
+            smart_status: { passed: true },
+            temperature: { current: 31 },
+          };
+        }
+        // /dev/sdb отдаёт serial, но не имеет S.M.A.R.T.-метрик — serial НЕ должен попасть в seenSerials.
+        if (args[0] === '-j' && args[1] === '-a' && args[2] === '/dev/sdb') {
+          return {
+            device: { name: '/dev/sdb', type: 'scsi' },
+            model_name: 'RAID Virtual Volume',
+            serial_number: 'SER-RAID-0',
+          };
+        }
+        // Extra RAID-устройство с тем же serial должно успешно распарситься.
+        if (args.includes('megaraid,0') && args.includes('/dev/bus/0')) {
+          return {
+            device: { name: '/dev/bus/0', type: 'megaraid,0', protocol: 'SCSI' },
+            scsi_model_name: 'HPE SAS SSD',
+            serial_number: 'SER-RAID-0',
+            smart_status: { passed: true },
+            temperature: { current: 40 },
+          };
+        }
+        return null;
+      },
+    );
+
+    assert.equal(calls[0][0], '--scan-open');
+    assert.ok(
+      !calls.some(
+        (args) => args.includes('-d') && args.includes('scsi') && args.includes('/dev/sda'),
+      ),
+      'не должен передавать -d scsi для /dev/sda',
+    );
+    assert.equal(snapshot.disks.length, 2);
+    assert.deepEqual(
+      snapshot.disks.map((d) => d.device),
+      ['sda', '0-megaraid0'],
     );
   });
 

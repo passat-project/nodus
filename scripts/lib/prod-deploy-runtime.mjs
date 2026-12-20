@@ -1,9 +1,12 @@
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { writeFileAtomically } from './fs-lock.mjs';
 import { computeInfraImageTag } from './infra-image-tag.mjs';
 import { mergeDigestMap, replaceEnvValue, verifyDigestMap } from './prod-deploy.mjs';
-import { imageLabel, repoDigests } from './prod-deploy-io.mjs';
+import { imageLabel, repoDigests, resolveTagCommit } from './prod-deploy-io.mjs';
 
 // I/O-часть выкатки (#1324), вынесенная из scripts/prod-deploy.mjs (I5):
 // content-hash теги инфраструктуры, проверка labels образов, запись `.env`,
@@ -89,17 +92,8 @@ export function restoreEnv(envPath, envText) {
 }
 
 function writeEnvAtomically(envPath, text) {
-  const tmp = `${envPath}.tmp`;
-  // mode при создании: на Linux tmp не должен быть доступен шире владельца.
-  // Windows ACL наследуется от каталога прод-данных — D:\NodusProd держим
-  // доступным только администратору (runbook prod-update.md).
-  writeFileSync(tmp, text, { mode: 0o600 });
-  try {
-    chmodSync(tmp, 0o600);
-  } catch {
-    // Windows: chmod не задаёт ACL.
-  }
-  renameSync(tmp, envPath);
+  // Атомарная запись через случайный `.tmp-<rand>` с `O_EXCL | O_NOFOLLOW` и правами 0600 (W17-23).
+  writeFileAtomically(envPath, text, 0o600);
 }
 
 export function verifyPinnedDigests({ kitDir, registry, target, services }) {
@@ -116,7 +110,12 @@ export function pinDigests(kitDir, registry, target, services) {
     services,
   });
   if (!merged.changed) return;
-  writeFileSync(join(kitDir, 'digests.json'), `${JSON.stringify(merged.next, null, 2)}\n`);
+  // Атомарная запись digests.json (W17-23): обрыв не оставляет усечённый JSON.
+  writeFileAtomically(
+    join(kitDir, 'digests.json'),
+    `${JSON.stringify(merged.next, null, 2)}\n`,
+    0o644,
+  );
 }
 
 function readPinnedDigests(kitDir) {
@@ -127,4 +126,82 @@ function readPinnedDigests(kitDir) {
   } catch {
     throw new Error(`файл ${path} не разбирается — удалите его и выкатите версию заново`);
   }
+}
+
+/**
+ * Извлекает kit-файлы (docker-compose.yml, compose.prod.yaml, prod-smoke.mjs) из git-тега
+ * и атомарно собирает каталог `kit/<tag>` через `.tmp-<tag>-<rand>` + `renameSync` (W17-23).
+ */
+export function ensureKit({ repoDir, prod, tag, offline }) {
+  const kitDir = join(prod, 'kit', tag);
+  const files = ['docker-compose.yml', 'compose.prod.yaml'];
+  const commit = resolveTagCommit(repoDir, tag, { offline });
+  const sources = new Map();
+  for (const file of files) {
+    const content = showOptional(repoDir, tag, file);
+    if (!content) {
+      throw new Error(
+        `в теге ${tag} нет ${file} — версия выпущена до перехода на готовые образы, выкатывайте по старому runbook`,
+      );
+    }
+    sources.set(file, content);
+  }
+  const smoke = showOptional(repoDir, tag, 'scripts/prod-smoke.mjs');
+  if (!smoke) throw new Error('в теге нет scripts/prod-smoke.mjs — смок нечем проверить выкатку');
+  if (existsSync(kitDir)) {
+    for (const file of files) {
+      const targetPath = join(kitDir, file);
+      if (!existsSync(targetPath) || !readFileSync(targetPath).equals(sources.get(file))) {
+        throw new Error(
+          `kit ${kitDir} расходится с тегом ${tag} (${file}) — каталог kit не редактируется вручную`,
+        );
+      }
+    }
+    return { kitDir, commit, smokePath: materializeSmoke(kitDir, smoke) };
+  }
+  const kitParent = join(prod, 'kit');
+  mkdirSync(kitParent, { recursive: true });
+  const tmpKitDir = join(kitParent, `.tmp-${tag}-${randomBytes(6).toString('hex')}`);
+  let moved = false;
+  try {
+    mkdirSync(tmpKitDir, { recursive: true });
+    for (const file of files) writeFileSync(join(tmpKitDir, file), sources.get(file));
+    writeFileSync(join(tmpKitDir, 'prod-smoke.mjs'), smoke);
+    renameSync(tmpKitDir, kitDir);
+    moved = true;
+  } finally {
+    if (!moved) {
+      try {
+        rmSync(tmpKitDir, { recursive: true, force: true });
+      } catch {
+        // Не маскируем исходную ошибку сборки kit.
+      }
+    }
+  }
+  return { kitDir, commit, smokePath: join(kitDir, 'prod-smoke.mjs') };
+}
+
+/** Читает бинарное содержимое файла из git-тега (null при отсутствии). */
+function showOptional(repoDir, tag, file) {
+  try {
+    return execFileSync('git', ['-C', repoDir, 'show', `${tag}:${file}`], {
+      encoding: 'buffer',
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Гарантирует совпадение `prod-smoke.mjs` внутри `kit/<tag>` с тегом. */
+function materializeSmoke(kitDir, smoke) {
+  if (!smoke) throw new Error('в теге нет scripts/prod-smoke.mjs — смок нечем проверить выкатку');
+  const path = join(kitDir, 'prod-smoke.mjs');
+  if (existsSync(path) && !readFileSync(path).equals(smoke)) {
+    throw new Error(
+      `kit ${kitDir} расходится с тегом (prod-smoke.mjs) — каталог kit не редактируется вручную`,
+    );
+  }
+  if (!existsSync(path)) writeFileSync(path, smoke);
+  return path;
 }

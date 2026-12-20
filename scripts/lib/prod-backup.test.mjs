@@ -10,6 +10,7 @@ import {
   assertSafePgIdentifier,
   buildSiloHostEnvUrl,
   createByteLimitTransform,
+  detectLinuxMountRoot,
   formatBackupName,
   parseBackupFile,
   parseMigrationCount,
@@ -17,23 +18,30 @@ import {
   planPreReleaseRetention,
   verifyChecksumRecord,
 } from './prod-backup.mjs';
+import { assertBackupMountReady, buildMirrorSiloDockerArgs } from './prod-backup-io.mjs';
 
 describe('prod-backup: именование и парсинг', () => {
-  it('formatBackupName формирует UTC-имя для pg и pre', () => {
-    const dt = new Date(Date.UTC(2026, 11, 3, 3, 5));
-    assert.equal(formatBackupName('pg', dt), 'pg-20261203-0305.sql.gz');
-    assert.equal(formatBackupName('pre', dt), 'pre-20261203-0305.sql.gz');
+  it('formatBackupName формирует UTC-имя с секундами для pg и pre (W17-24)', () => {
+    const dt = new Date(Date.UTC(2026, 11, 3, 3, 5, 9));
+    assert.equal(formatBackupName('pg', dt), 'pg-20261203-030509.sql.gz');
+    assert.equal(formatBackupName('pre', dt), 'pre-20261203-030509.sql.gz');
     assert.throws(() => formatBackupName('bad', dt), /неизвестный префикс/);
   });
 
-  it('parseBackupFile различает воскресенья и 1-е число месяца, игнорирует мусор', () => {
-    // 2026-11-01 — воскресенье И 1-е число месяца.
+  it('parseBackupFile поддерживает новый формат HHMMSS и старый HHMM, различает воскресенья и 1-е число', () => {
+    // 2026-11-01 — воскресенье И 1-е число месяца (старый формат HHMM).
     const parsed = parseBackupFile('pg-20261101-0300.sql.gz');
     assert.ok(parsed);
     assert.equal(parsed.isSunday, true);
     assert.equal(parsed.isMonthStart, true);
     assert.equal(parsed.dayKey, '2026-11-01');
     assert.equal(parsed.monthKey, '2026-11');
+
+    // Новый формат с секундами (W17-24).
+    const parsedSec = parseBackupFile('pg-20261101-030042.sql.gz');
+    assert.ok(parsedSec);
+    assert.equal(parsedSec.date.getUTCSeconds(), 42);
+    assert.ok(parsedSec.date.getTime() > parsed.date.getTime());
 
     assert.equal(parseBackupFile('notes.txt'), null);
     assert.equal(parseBackupFile('pg-20260230-0300.sql.gz'), null);
@@ -59,21 +67,21 @@ describe('prod-backup: GFS-ротация (7д / 4н / 3м)', () => {
     );
 
     // Последние 7 дней обязаны сохраниться.
-    assert.ok(keep.includes('pg-20261203-0300.sql.gz'));
-    assert.ok(keep.includes('pg-20261127-0300.sql.gz'));
+    assert.ok(keep.includes('pg-20261203-030000.sql.gz'));
+    assert.ok(keep.includes('pg-20261127-030000.sql.gz'));
 
     // 4 последних воскресенья сохранены, 5-е (2026-10-25, вне месячной квоты) удалено.
-    assert.ok(keep.includes('pg-20261129-0300.sql.gz'));
-    assert.ok(keep.includes('pg-20261122-0300.sql.gz'));
-    assert.ok(keep.includes('pg-20261115-0300.sql.gz'));
-    assert.ok(keep.includes('pg-20261108-0300.sql.gz'));
-    assert.ok(remove.includes('pg-20261025-0300.sql.gz'));
+    assert.ok(keep.includes('pg-20261129-030000.sql.gz'));
+    assert.ok(keep.includes('pg-20261122-030000.sql.gz'));
+    assert.ok(keep.includes('pg-20261115-030000.sql.gz'));
+    assert.ok(keep.includes('pg-20261108-030000.sql.gz'));
+    assert.ok(remove.includes('pg-20261025-030000.sql.gz'));
 
     // 3 последних первых числа (дек, ноя, окт) сохранены, сентябрь (4-й месяц) удалён.
-    assert.ok(keep.includes('pg-20261201-0300.sql.gz'));
-    assert.ok(keep.includes('pg-20261101-0300.sql.gz'));
-    assert.ok(keep.includes('pg-20261001-0300.sql.gz'));
-    assert.ok(remove.includes('pg-20260901-0300.sql.gz'));
+    assert.ok(keep.includes('pg-20261201-030000.sql.gz'));
+    assert.ok(keep.includes('pg-20261101-030000.sql.gz'));
+    assert.ok(keep.includes('pg-20261001-030000.sql.gz'));
+    assert.ok(remove.includes('pg-20260901-030000.sql.gz'));
 
     // Суммарно компактный набор (<= 14 файлов) вместо 100.
     assert.ok(keep.length <= 14, `ожидалось <= 14, получено ${keep.length}`);
@@ -186,5 +194,48 @@ describe('prod-backup: безопасность, контрольные сумм
       ),
       /превышен лимит распаковки/,
     );
+  });
+
+  it('detectLinuxMountRoot и assertBackupMountReady останавливают запись на отвалившийся mount NAS (W17-24)', () => {
+    assert.equal(detectLinuxMountRoot('/mnt/nas/nodus/pg'), '/mnt/nas');
+    assert.equal(detectLinuxMountRoot('/media/usb/backups'), '/media/usb');
+    assert.equal(detectLinuxMountRoot('/srv/nodus/backups'), null);
+
+    // Одинаковый dev у /mnt/nas и /mnt без маркера — ошибка.
+    assert.throws(
+      () =>
+        assertBackupMountReady({
+          targetPaths: ['/mnt/nas/nodus/pg'],
+          platform: 'linux',
+          existsFn: (p) => p === '/mnt/nas',
+          statFn: () => ({ dev: 100 }),
+        }),
+      /не примонтирован как отдельная ФС/,
+    );
+
+    // Разные dev у /mnt/nas и /mnt — успех.
+    assert.doesNotThrow(() =>
+      assertBackupMountReady({
+        targetPaths: ['/mnt/nas/nodus/pg'],
+        platform: 'linux',
+        existsFn: (p) => p === '/mnt/nas',
+        statFn: (p) => ({ dev: p === '/mnt/nas' ? 200 : 100 }),
+      }),
+    );
+  });
+
+  it('buildMirrorSiloDockerArgs запускает контейнер под --user uid:gid и HOME=/tmp на POSIX (W17-25)', () => {
+    const args = buildMirrorSiloDockerArgs({
+      siloDest: '/mnt/nas/nodus/silo',
+      containerName: 'nodus_backup_silo_test',
+      uid: 1000,
+      gid: 1000,
+    });
+    const userIdx = args.indexOf('--user');
+    assert.ok(userIdx >= 0);
+    assert.equal(args[userIdx + 1], '1000:1000');
+    assert.ok(args.includes('HOME=/tmp'));
+    assert.ok(args.includes('--name'));
+    assert.ok(args.includes('nodus_backup_silo_test'));
   });
 });
