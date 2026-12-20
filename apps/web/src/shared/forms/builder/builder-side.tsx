@@ -6,6 +6,7 @@ import { Plus, SeparatorHorizontal } from 'lucide-react';
 import { fieldGroups, type FormBuilderHost } from './builder-host.js';
 import { BuilderAlsoLocks } from './builder-locks.js';
 import {
+  appendItemsToRegion,
   availableOf,
   decorCount,
   fieldCount,
@@ -39,6 +40,7 @@ export function BuilderTray<X>({
   header?: boolean;
 }) {
   const rows = layout === 'rows';
+  const allowInterleaved = host.allowInterleavedBlocks === true;
   const full = fieldCount(value.items, host.countsTowardFieldLimit) >= host.limits.fields;
   const optionFull = (key: string) =>
     full && (host.countsTowardFieldLimit ? host.countsTowardFieldLimit(key) : true);
@@ -80,7 +82,12 @@ export function BuilderTray<X>({
             const showAddAll = group.key === 'structure' && group.options.length >= 2;
             const addAll = () => {
               const items = group.options.map((o) => host.makeField(o.key));
-              if (items.length > 0) onChange({ ...value, items: [...value.items, ...items] });
+              if (items.length > 0) {
+                onChange({
+                  ...value,
+                  items: appendItemsToRegion(value.items, items, allowInterleaved),
+                });
+              }
             };
             return (
               <div key={group.key} className="flex flex-col gap-1.5">
@@ -115,7 +122,11 @@ export function BuilderTray<X>({
                         onClick={() =>
                           onChange({
                             ...value,
-                            items: [...value.items, host.makeField(option.key)],
+                            items: appendItemsToRegion(
+                              value.items,
+                              [host.makeField(option.key)],
+                              allowInterleaved,
+                            ),
                           })
                         }
                       />
@@ -134,7 +145,11 @@ export function BuilderTray<X>({
                         onClick={() =>
                           onChange({
                             ...value,
-                            items: [...value.items, host.makeField(option.key)],
+                            items: appendItemsToRegion(
+                              value.items,
+                              [host.makeField(option.key)],
+                              allowInterleaved,
+                            ),
                           })
                         }
                       >
@@ -266,7 +281,16 @@ function BuilderRailDecor<X>({
         type="button"
         disabled={decorFull}
         title={decorFull ? b.decorLimit : undefined}
-        onClick={() => onChange({ ...value, items: [...value.items, newDecor('page_break')] })}
+        onClick={() =>
+          onChange({
+            ...value,
+            items: appendItemsToRegion(
+              value.items,
+              [newDecor('page_break')],
+              host.allowInterleavedBlocks === true,
+            ),
+          })
+        }
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm text-secondary-foreground transition-colors hover:bg-accent/40 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
       >
         <SeparatorHorizontal

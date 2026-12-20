@@ -16,13 +16,21 @@ export function RichTextColorPopover({
   editor,
   disabled = false,
   compact = false,
+  onOpenChange,
 }: {
   editor: Editor | null;
   disabled?: boolean;
   /** Компактный размер триггера для плавающей панели (size-7 вместо size-7.5). */
   compact?: boolean;
+  /** Уведомляет плавающую панель о состоянии поповера (W16-12). */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
 
   const activeColor =
     (editor?.getAttributes('nodusTextColor').tone as RichTextColor | undefined) ?? null;
@@ -33,18 +41,18 @@ export function RichTextColorPopover({
     if (!editor) return;
     if (tone === null) editor.chain().focus().unsetTextColor().run();
     else editor.chain().focus().setTextColor(tone).run();
-    setOpen(false);
+    handleOpenChange(false);
   };
 
   const pickHighlight = (tone: RichTextColor | null) => {
     if (!editor) return;
     if (tone === null) editor.chain().focus().unsetHighlight().run();
     else editor.chain().focus().setHighlight(tone).run();
-    setOpen(false);
+    handleOpenChange(false);
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"

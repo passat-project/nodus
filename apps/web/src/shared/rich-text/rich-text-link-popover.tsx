@@ -19,9 +19,12 @@ const ALLOWED_LINK_RE = /^(https?:\/\/|mailto:|tel:|\/(?![/\\])|\?cards=|#)/i;
 export function RichTextLinkPopover({
   editor,
   disabled = false,
+  onOpenChange,
 }: {
   editor: Editor | null;
   disabled?: boolean;
+  /** Уведомляет плавающую панель о состоянии поповера, чтобы та не схлопнулась при потере фокуса редактором (W16-12). */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [href, setHref] = useState('');
@@ -29,12 +32,17 @@ export function RichTextLinkPopover({
 
   const active = Boolean(editor?.isActive('link'));
 
+  const setOpenWithNotify = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+
   const handleOpenChange = (next: boolean) => {
     if (next && editor) {
       setHref((editor.getAttributes('link').href as string | undefined) ?? '');
       setInvalid(false);
     }
-    setOpen(next);
+    setOpenWithNotify(next);
   };
 
   const apply = () => {
@@ -42,7 +50,7 @@ export function RichTextLinkPopover({
     const trimmed = href.trim();
     if (!trimmed) {
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
-      setOpen(false);
+      setOpenWithNotify(false);
       return;
     }
     const normalized = /^www\./i.test(trimmed) ? `https://${trimmed}` : trimmed;
@@ -51,13 +59,13 @@ export function RichTextLinkPopover({
       return;
     }
     editor.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run();
-    setOpen(false);
+    setOpenWithNotify(false);
   };
 
   const remove = () => {
     if (!editor) return;
     editor.chain().focus().extendMarkRange('link').unsetLink().run();
-    setOpen(false);
+    setOpenWithNotify(false);
   };
 
   return (

@@ -86,9 +86,20 @@ export function blocksStart(items: readonly BuilderItem<unknown>[]): number {
   return index < 0 ? items.length : index;
 }
 
-/** Куда встанет элемент при перетаскивании: поля — до блоков, блоки — после
- *  полей (если хост не разрешил свободное перемешивание `allowInterleavedBlocks`).
- *  Возвращает допустимый индекс вставки (0..n). */
+/** Число ведущих неподвижных (`fixed`) строк в начале формы (W16-21): перед ними вставлять нельзя. */
+export function leadingFixedCount(items: readonly BuilderItem<unknown>[]): number {
+  let count = 0;
+  while (count < items.length) {
+    const item = items[count]!;
+    if (!isBuilderField(item) || !item.fixed) break;
+    count += 1;
+  }
+  return count;
+}
+
+/** Куда встанет элемент при перетаскивании или клавиатурном сдвиге: поля — до блоков,
+ *  блоки — после полей (если хост не разрешил свободное перемешивание `allowInterleavedBlocks`),
+ *  ведущие `fixed`-строки не смещаются (W16-21). Возвращает допустимый индекс вставки (0..n). */
 export function clampInsert<X>(
   items: readonly BuilderItem<X>[],
   from: number,
@@ -97,10 +108,28 @@ export function clampInsert<X>(
 ): number {
   const item = items[from];
   if (!item) return before;
-  if (allowInterleavedBlocks) return Math.max(0, Math.min(before, items.length));
+  if (isBuilderField(item) && item.fixed) return from;
+  const minIndex = leadingFixedCount(items);
+  if (allowInterleavedBlocks) return Math.max(minIndex, Math.min(before, items.length));
   const boundary = blocksStart(items);
-  if (isBuilderBlock(item)) return Math.max(boundary, Math.min(before, items.length));
-  return Math.max(0, Math.min(before, boundary));
+  if (isBuilderBlock(item))
+    return Math.max(Math.max(minIndex, boundary), Math.min(before, items.length));
+  return Math.max(minIndex, Math.min(before, boundary));
+}
+
+/** Добавляет элементы из палитры в допустимую зону формы (поля/декор — до блоков, W16-21). */
+export function appendItemsToRegion<X>(
+  items: readonly BuilderItem<X>[],
+  added: readonly BuilderItem<X>[],
+  allowInterleavedBlocks = false,
+): BuilderItem<X>[] {
+  if (added.length === 0) return [...items];
+  const first = added[0]!;
+  if (allowInterleavedBlocks || isBuilderBlock(first)) {
+    return [...items, ...added];
+  }
+  const at = Math.max(leadingFixedCount(items), blocksStart(items));
+  return [...items.slice(0, at), ...added, ...items.slice(at)];
 }
 
 export function decorCount(items: readonly BuilderItem<unknown>[]): number {
@@ -133,7 +162,7 @@ export function insertItem<X>(
 }
 
 export function removeItem<X>(items: readonly BuilderItem<X>[], id: string): BuilderItem<X>[] {
-  return items.filter((item) => itemId(item) !== id);
+  return items.filter((item) => itemId(item) !== id || (isBuilderField(item) && item.fixed));
 }
 
 export type FieldPatch<X> = Partial<

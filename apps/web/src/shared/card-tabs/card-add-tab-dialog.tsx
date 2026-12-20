@@ -104,9 +104,14 @@ export function CardAddTabDialog({
       // Синхронно прогреваем кэш нового проектного отчёта и обновляем списки вкладок без F5.
       queryClient.setQueryData(reportKeys.detail(created.id), created);
       void queryClient.invalidateQueries({ queryKey: reportKeys.lists() });
+      // Обрезаем название вкладки до лимита схемы `CARD_TAB_LIMITS.titleMax` (W16-11),
+      // иначе сохранение prefs пользователя с длинным заголовком отчёта получит 400.
+      const tabTitle =
+        created.title.trim().slice(0, CARD_TAB_LIMITS.titleMax) ||
+        ui.reports.projectTab.ownReportBadge;
       onAdd({
         id: `my-${crypto.randomUUID()}`,
-        title: created.title,
+        title: tabTitle,
         source: { kind: 'report', reportId: created.id, scope: 'project' },
       });
       draft.resetTitle();

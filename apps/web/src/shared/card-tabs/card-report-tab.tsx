@@ -150,7 +150,12 @@ export function CardReportTabBody({
     );
   }
 
-  if (detailQuery.isError || !report) {
+  // Проектный отчёт принадлежит конкретному проекту: в карточке чужого проекта не рендерим (W16-10).
+  const belongsToOtherProject = Boolean(
+    report && report.section === 'project' && report.projectId !== projectId,
+  );
+
+  if (detailQuery.isError || !report || belongsToOtherProject) {
     return (
       <div className="flex h-full items-center justify-center bg-card p-6">
         <Empty>

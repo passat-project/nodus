@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { createPortal } from 'react-dom';
 import { Bold, Code, Heading2, Heading3, Italic, Strikethrough, Underline } from 'lucide-react';
@@ -60,10 +61,22 @@ export function RichTextBubbleMenu({
   /** Показывать кнопки заголовков H2/H3 (для описаний/документов, не для чата). */
   showHeadings?: boolean;
 }) {
+  // Удерживаем плавающую панель смонтированной, пока открыт дочерний поповер ссылки/цвета
+  // и фокус временно перешёл в поле URL (W16-12).
+  const [colorOpen, setColorOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const lastPosRef = useRef<BubblePos | null>(null);
+
   if (!editor) return null;
   const widthPx = showHeadings ? 308 : 250;
-  const pos = computeBubblePos(editor, widthPx);
-  if (!pos) return null;
+  const popoverOpen = colorOpen || linkOpen;
+  const computed = computeBubblePos(editor, widthPx);
+  if (computed) lastPosRef.current = computed;
+  const pos = computed ?? (popoverOpen ? lastPosRef.current : null);
+  if (!pos) {
+    lastPosRef.current = null;
+    return null;
+  }
 
   const actions = [
     {
@@ -134,8 +147,8 @@ export function RichTextBubbleMenu({
           </button>
         );
       })}
-      <RichTextColorPopover editor={editor} compact />
-      <RichTextLinkPopover editor={editor} />
+      <RichTextColorPopover editor={editor} compact onOpenChange={setColorOpen} />
+      <RichTextLinkPopover editor={editor} onOpenChange={setLinkOpen} />
       {showHeadings ? (
         <>
           <span className="mx-0.5 h-4 w-px bg-border" />

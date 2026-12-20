@@ -5,6 +5,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
+import { Marked, type marked } from 'marked';
 import { buildMentionToken } from '@nodus/contracts';
 
 import { NodusEntityLink } from './nodus-entity-link.js';
@@ -249,6 +250,11 @@ export function createRichTextExtensions({
 }: RichTextExtensionOptions): Extensions {
   const isChat = profile === 'chat';
 
+  // Изолированный экземпляр Marked на каждый редактор (W16-09): без него @tiptap/markdown
+  // мутирует глобальный синглтон `marked`, накапливая токенизаторы и протекая NodusMention
+  // из чат-редактора в редактор документов.
+  const isolatedMarked = new Marked({ gfm: true, breaks: true }) as unknown as typeof marked;
+
   const base: Extensions = [
     StarterKit.configure({
       underline: false,
@@ -261,6 +267,7 @@ export function createRichTextExtensions({
       },
     }),
     Markdown.configure({
+      marked: isolatedMarked,
       markedOptions: { gfm: true, breaks: true },
     }),
     NodusUnderline,

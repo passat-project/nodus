@@ -162,4 +162,21 @@ describe('usePointerDrag: жест перетаскивания', () => {
     act(() => pointer('pointerup', 100, 90));
     expect(onDrop).not.toHaveBeenCalled();
   });
+
+  it('window.blur и повторный begin() без pointerup не оставляют утечек слушателей (W16-20)', () => {
+    const { hook, onDrop } = setup();
+    begin(hook, 0, 0);
+    act(() => pointer('pointermove', 100, 90));
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(hook.result.current.drag).toBeNull();
+
+    begin(hook, 0, 0);
+    begin(hook, 10, 10);
+    act(() => pointer('pointermove', 100, 90));
+    act(() => pointer('pointerup', 100, 90));
+    expect(onDrop).toHaveBeenCalledTimes(1);
+  });
 });

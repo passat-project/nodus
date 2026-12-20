@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PinnedCardTab } from '@nodus/contracts';
 
+import { useAuthStore } from '../auth-store.js';
+
 import {
   allowedScopesFor,
   allowedSourcesFor,
@@ -164,5 +166,37 @@ describe('card-tabs-model (#637)', () => {
       { id: 'personal:c3', closable: true },
       { id: 'personal:c4', closable: true },
     ]);
+  });
+
+  it('resolveVisibleSourceTabs скрывает недоступные и чужие проектные отчёты по availableReportIds (W16-10)', () => {
+    const prev = useAuthStore.getState().user;
+    useAuthStore.setState({ user: { modules: ['reports'] } as never });
+    try {
+      const projectHost: CardTabHostContext = {
+        hostKind: 'project',
+        recordId: 'proj-1',
+        projectId: 'proj-1',
+      };
+      const customTabs: PinnedCardTab[] = [
+        {
+          id: 'r1',
+          title: 'Свой отчёт',
+          source: { kind: 'report', reportId: REG_A, scope: 'project' },
+        },
+        {
+          id: 'r2',
+          title: 'Чужой отчёт',
+          source: { kind: 'report', reportId: REG_B, scope: 'project' },
+        },
+      ];
+      const resolved = resolveVisibleSourceTabs({
+        host: projectHost,
+        customTabs,
+        availableReportIds: new Set([REG_A]),
+      });
+      expect(resolved.map((r) => r.runtimeId)).toEqual(['personal:r1']);
+    } finally {
+      useAuthStore.setState({ user: prev });
+    }
   });
 });
