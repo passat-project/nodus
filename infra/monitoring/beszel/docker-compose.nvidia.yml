@@ -1,19 +1,17 @@
-# Оверлей мониторинга NVIDIA GPU + S.M.A.R.T. для beszel-agent (#1349).
+# Оверлей мониторинга NVIDIA GPU для beszel-agent (#1349, #1706).
 # Требует установленного NVIDIA Container Toolkit на хосте:
 #   docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+#
+# Примечание безопасности (W17-13): CAP_SYS_ADMIN / CAP_SYS_RAWIO и проброс /dev/nvme*
+# удалены — S.M.A.R.T. физических дисков собирается безопасным хостовым systemd-таймером
+# `scripts/prod-disks-health.mjs` (docs/runbooks/host-monitoring.md, раздел 7).
 
 services:
   beszel-agent:
-    image: ${BESZEL_AGENT_NVIDIA_IMAGE:-henrygd/beszel-agent-nvidia:0.21.2}
+    image: ${BESZEL_AGENT_NVIDIA_IMAGE:-henrygd/beszel-agent-nvidia:0.21.2@sha256:f0827a69859ee2fd8fdb213f9be69d0246dde1cb36ee8266bc52ae24f2db9a4f}
     environment:
       # nvml предпочтительнее nvidia-smi: позволяет GPU уходить в энергосберегающий простой.
       GPU_COLLECTOR: nvml
-    devices:
-      # Контроллер диска пробрасывается в режиме read-only (:r — без прав записи/mknod).
-      - '${BESZEL_SMART_DEVICE:-/dev/nvme0}:${BESZEL_SMART_DEVICE:-/dev/nvme0}:r'
-    cap_add:
-      - SYS_RAWIO
-      - SYS_ADMIN
     deploy:
       resources:
         reservations:

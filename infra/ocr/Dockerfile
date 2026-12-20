@@ -25,13 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt /app/requirements.txt
-# Сначала ставим requirements.txt, затем фиксируем нужный вариант ONNX Runtime (#1654):
-# зависимости `rapidocr` / `rapid-orientation` тянут CPU-пакет `onnxruntime`, который при
-# установке поверх `onnxruntime-gpu` перезатирает `CUDAExecutionProvider`. Для CUDA 13
-# доставляем runtime-библиотеки cuBLAS/cuRAND/cuDNN и регистрируем их через ldconfig.
-RUN pip install --upgrade pip \
-    && pip install -r /app/requirements.txt \
+COPY requirements.lock /app/requirements.lock
+# Ставим зафиксированный lock-файл с обязательной сверкой SHA-256 хэшей (W17-11).
+# Для CUDA 13 заменяем CPU-пакет `onnxruntime` на `onnxruntime-gpu` и доставляем
+# runtime-библиотеки cuBLAS/cuRAND/cuDNN с регистрацией через ldconfig (#1654).
+RUN pip install --require-hashes --no-deps -r /app/requirements.lock \
     && if [ "$OCR_RUNTIME" = "cuda" ]; then \
          pip uninstall -y onnxruntime || true; \
          pip install --no-deps "onnxruntime-gpu==1.32.0"; \
@@ -43,8 +41,6 @@ RUN pip install --upgrade pip \
          find /usr/local/lib/python3.12/site-packages/nvidia -type d -name lib > /etc/ld.so.conf.d/nvidia-cuda.conf; \
          ldconfig; \
          python -c "import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers(), ort.get_available_providers()"; \
-       else \
-         pip install "onnxruntime==1.32.0"; \
        fi
 
 COPY config.py tiling.py engine.py http_helpers.py app.py run.py /app/

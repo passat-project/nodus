@@ -125,6 +125,9 @@ services:
           memory: ${NODUS_MINIO_MEM_LIMIT:-2g}
 
   documentserver:
+    # В проде доступ к ONLYOFFICE идёт строго через nginx web по nodus_office_internal;
+    # сброс ports необходим, т.к. в compose.prod.yaml сеть переводится в internal: true (W17-12).
+    ports: !reset null
     deploy:
       resources:
         limits:
@@ -179,3 +182,9 @@ services:
       resources:
         limits:
           memory: ${NODUS_RERANK_MEM_LIMIT:-2g}
+
+networks:
+  # Полная egress-изоляция ONLYOFFICE на проде (W17-12): без выхода в интернет/LAN
+  # и без доступа к БД/Redis/SILO/gateway; трафик идёт только к nodus-api и от nodus_web.
+  nodus_office_internal:
+    internal: true

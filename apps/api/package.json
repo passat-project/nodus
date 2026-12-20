@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
-    "@fastify/multipart": "^10.1.6",
+    "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.2.1",
     "@fastify/static": "^10.1.8",
     "@nestjs/common": "^12.3.2",

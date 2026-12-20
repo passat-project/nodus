@@ -20,7 +20,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
 
 import app as ocr_app
@@ -37,6 +37,68 @@ from tiling import (
     parse_pages_spec,
     run_tiled_ocr,
 )
+
+
+def _make_multipart_request(
+    file_bytes: bytes,
+    fields: dict[str, str] | None = None,
+    *,
+    filename: str = "file.bin",
+    path: str = "/v1/ocr/image",
+    disconnect_event: asyncio.Event | None = None,
+    extra_headers: list[tuple[bytes, bytes]] | None = None,
+) -> Request:
+    """Собирает реальный Starlette Request с multipart/form-data для тестов без двойной буферизации."""
+    boundary = "----nodus-test-boundary-7f3a"
+    parts: list[bytes] = []
+    for name, value in (fields or {}).items():
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n".encode("utf-8")
+        )
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n".encode("utf-8")
+        + file_bytes
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    body = b"".join(parts)
+
+    sent_body = False
+
+    async def _receive() -> dict[str, object]:
+        nonlocal sent_body
+        if not sent_body:
+            sent_body = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        if disconnect_event is not None:
+            await disconnect_event.wait()
+            return {"type": "http.disconnect"}
+        # Имитируем живое открытое соединение после чтения тела.
+        await asyncio.sleep(3600)
+        return {"type": "http.disconnect"}
+
+    headers = [
+        (b"content-type", f"multipart/form-data; boundary={boundary}".encode("ascii")),
+        (b"content-length", str(len(body)).encode("ascii")),
+    ]
+    if extra_headers:
+        headers.extend(extra_headers)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode("ascii"),
+        "query_string": b"",
+        "headers": headers,
+    }
+    return Request(scope, _receive)
 
 
 class TilingAndSecurityTests(unittest.TestCase):
@@ -270,9 +332,11 @@ class TilingAndSecurityTests(unittest.TestCase):
         async def _run() -> ocr_app.PdfInfoResponse:
             # Удерживаем тяжёлый ocr_semaphore — лёгкий pdf-info не должен заблокироваться.
             async with ocr_app.ocr_semaphore:
-                upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="scan.pdf")
+                req = _make_multipart_request(b"%PDF-1.7\nbody", filename="scan.pdf", path="/v1/ocr/pdf-info")
                 with patch.object(ocr_app, "count_pdf_pages", side_effect=fake_count):
-                    return await asyncio.wait_for(ocr_app.ocr_pdf_info(file=upload), timeout=2.0)
+                    resp = await asyncio.wait_for(ocr_app.ocr_pdf_info(req), timeout=2.0)
+                    assert isinstance(resp, ocr_app.PdfInfoResponse)
+                    return resp
 
         resp = asyncio.run(_run())
         self.assertEqual(resp.totalPages, 17)
@@ -280,9 +344,9 @@ class TilingAndSecurityTests(unittest.TestCase):
         self.assertFalse(os.path.exists(seen_paths[0]))
 
         # Не-PDF отклоняется с 422.
-        bad = UploadFile(file=io.BytesIO(b"not-a-pdf"), filename="fake.pdf")
+        bad_req = _make_multipart_request(b"not-a-pdf", filename="fake.pdf", path="/v1/ocr/pdf-info")
         with self.assertRaises(HTTPException) as ctx_422:
-            asyncio.run(ocr_app.ocr_pdf_info(file=bad))
+            asyncio.run(ocr_app.ocr_pdf_info(bad_req))
         self.assertEqual(ctx_422.exception.status_code, 422)
 
         # Зарегистрированы оба пути: канонический /v1/ocr/pdf-info и алиас /ocr/pdf-info.
@@ -355,15 +419,16 @@ class TilingAndSecurityTests(unittest.TestCase):
     def test_pdf_header_accepted_within_first_1024_bytes_and_rejected_after(self) -> None:
         """Сигнатура %PDF- в первых 1024 байтах (ISO 32000-1) принимается, за пределами — 422."""
         prefixed = (b"\x00" * 512) + b"%PDF-1.7\nbody"
-        upload_ok = UploadFile(file=io.BytesIO(prefixed), filename="prefixed.pdf")
+        req_ok = _make_multipart_request(prefixed, filename="prefixed.pdf", path="/v1/ocr/pdf-info")
         with patch.object(ocr_app, "count_pdf_pages", return_value=3):
-            resp = asyncio.run(ocr_app.ocr_pdf_info(file=upload_ok))
+            resp = asyncio.run(ocr_app.ocr_pdf_info(req_ok))
+        assert isinstance(resp, ocr_app.PdfInfoResponse)
         self.assertEqual(resp.totalPages, 3)
 
         too_late = (b" " * 1024) + b"%PDF-1.7\nbody"
-        upload_late = UploadFile(file=io.BytesIO(too_late), filename="late.pdf")
+        req_late = _make_multipart_request(too_late, filename="late.pdf", path="/v1/ocr/pdf-info")
         with self.assertRaises(HTTPException) as ctx:
-            asyncio.run(ocr_app.ocr_pdf_info(file=upload_late))
+            asyncio.run(ocr_app.ocr_pdf_info(req_late))
         self.assertEqual(ctx.exception.status_code, 422)
 
 
@@ -540,9 +605,11 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
             return 1, _gen()
 
         async def _run() -> None:
-            upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\ncontent"), filename="scan.pdf")
+            req = _make_multipart_request(
+                b"%PDF-1.7\ncontent", fields={"pages": "1"}, filename="scan.pdf", path="/v1/ocr/pdf-pages"
+            )
             with patch.object(ocr_app, "iter_pdf_pages", side_effect=fake_iter_pdf_pages):
-                task = asyncio.create_task(ocr_app.ocr_pdf_pages(file=upload, pages="1", dpi=None))
+                task = asyncio.create_task(ocr_app.ocr_pdf_pages(req))
                 # Ждём входа рабочего потока в iter_pdf_pages.
                 await asyncio.to_thread(started.wait, 5.0)
                 self.assertTrue(ocr_app.ocr_semaphore.locked())
@@ -652,12 +719,10 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
             (MemoryError("out of memory"), 500),
             (RuntimeError("onnx session crashed"), 500),
         ]:
-            upload = UploadFile(file=io.BytesIO(b"\x89PNG\r\n\x1a\nbody"), filename="a.png")
+            req = _make_multipart_request(b"\x89PNG\r\n\x1a\nbody", filename="a.png", path="/v1/ocr/image")
             with patch.object(ocr_app, "iter_image_pages", side_effect=exc):
                 with self.assertRaises(HTTPException) as ctx:
-                    asyncio.run(
-                        ocr_app.ocr_image(file=upload, prefilter=False, text_presence_only=False)
-                    )
+                    asyncio.run(ocr_app.ocr_image(req))
             self.assertEqual(ctx.exception.status_code, expected_status, msg=repr(exc))
 
         # 2. ocr_pdf_pages и ocr_pdf_info: PdfiumError → 422; системные OSError(errno)/RuntimeError/MemoryError → 500.
@@ -669,16 +734,18 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
                 (MemoryError("oom"), 500),
                 (RuntimeError("pdfium missing"), 500),
             ]:
-                upload_pages = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="a.pdf")
+                req_pages = _make_multipart_request(
+                    b"%PDF-1.7\nbody", fields={"pages": "1"}, filename="a.pdf", path="/v1/ocr/pdf-pages"
+                )
                 with patch.object(ocr_app, "iter_pdf_pages", side_effect=exc):
                     with self.assertRaises(HTTPException) as ctx_pages:
-                        asyncio.run(ocr_app.ocr_pdf_pages(file=upload_pages, pages="1", dpi=None))
+                        asyncio.run(ocr_app.ocr_pdf_pages(req_pages))
                 self.assertEqual(ctx_pages.exception.status_code, expected_status, msg=repr(exc))
 
-                upload_info = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="a.pdf")
+                req_info = _make_multipart_request(b"%PDF-1.7\nbody", filename="a.pdf", path="/v1/ocr/pdf-info")
                 with patch.object(ocr_app, "count_pdf_pages", side_effect=exc):
                     with self.assertRaises(HTTPException) as ctx_info:
-                        asyncio.run(ocr_app.ocr_pdf_info(file=upload_info))
+                        asyncio.run(ocr_app.ocr_pdf_info(req_info))
                 self.assertEqual(ctx_info.exception.status_code, expected_status, msg=repr(exc))
 
         # Семафоры после всех ошибок обязаны быть свободны.
@@ -801,7 +868,7 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
         img = Image.new("RGB", (64, 64), color="white")
         for sys_exc in (MemoryError("oom"), OSError(errno.ENOSPC, "no space left")):
             # 1. Цикл ocr_image -> HTTP 500
-            upload_img = UploadFile(file=io.BytesIO(b"\x89PNG\r\n\x1a\nbody"), filename="a.png")
+            req_img = _make_multipart_request(b"\x89PNG\r\n\x1a\nbody", filename="a.png", path="/v1/ocr/image")
             with (
                 patch.object(
                     ocr_app,
@@ -811,15 +878,13 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
                 patch.object(ocr_app.engine, "recognize_page", side_effect=sys_exc),
             ):
                 with self.assertRaises(HTTPException) as ctx_img:
-                    asyncio.run(
-                        ocr_app.ocr_image(
-                            file=upload_img, prefilter=False, text_presence_only=False
-                        )
-                    )
+                    asyncio.run(ocr_app.ocr_image(req_img))
             self.assertEqual(ctx_img.exception.status_code, 500, msg=repr(sys_exc))
 
             # 2. Цикл ocr_pdf_pages -> HTTP 500
-            upload_pdf = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="a.pdf")
+            req_pdf = _make_multipart_request(
+                b"%PDF-1.7\nbody", fields={"pages": "1"}, filename="a.pdf", path="/v1/ocr/pdf-pages"
+            )
             with (
                 patch.object(
                     ocr_app,
@@ -829,7 +894,7 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
                 patch.object(ocr_app.engine, "recognize_page", side_effect=sys_exc),
             ):
                 with self.assertRaises(HTTPException) as ctx_pdf:
-                    asyncio.run(ocr_app.ocr_pdf_pages(file=upload_pdf, pages="1", dpi=None))
+                    asyncio.run(ocr_app.ocr_pdf_pages(req_pdf))
             self.assertEqual(ctx_pdf.exception.status_code, 500, msg=repr(sys_exc))
 
             # 3. Цикл рендера iter_pdf_pages пробрасывает системный сбой и закрывает PdfDocument.
@@ -877,7 +942,11 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
         # На границе (max_upload_bytes + 1 МБ) ещё пропускается.
         ocr_app.verify_content_length_header(str(limit + ocr_app.MULTIPART_OVERHEAD_BYTES), limit)
         ocr_app.verify_content_length_header(None, limit)
-        ocr_app.verify_content_length_header("not-a-number", limit)
+        # Нечисловой и отрицательный Content-Length теперь отклоняются 400 (W17-10).
+        for bad_cl in ("not-a-number", "-5", ""):
+            with self.assertRaises(HTTPException) as ctx_bad:
+                ocr_app.verify_content_length_header(bad_cl, limit)
+            self.assertEqual(ctx_bad.exception.status_code, 400)
 
         # На 1 байт сверх границы -> 413.
         with self.assertRaises(HTTPException) as ctx:
@@ -908,10 +977,16 @@ class CancellationAndErrorClassificationTests(unittest.TestCase):
             "raw_path": b"/v1/ocr/image",
             "query_string": b"",
             "headers": [
-                (b"content-length", str(limit + ocr_app.MULTIPART_OVERHEAD_BYTES + 1).encode("ascii"))
+                (b"authorization", b"Bearer secret-token"),
+                (b"content-length", str(limit + ocr_app.MULTIPART_OVERHEAD_BYTES + 1).encode("ascii")),
             ],
         }
-        asyncio.run(ocr_app.app(scope, fake_receive, fake_send))
+        with patch.object(
+            ocr_app,
+            "config",
+            SimpleNamespace(max_upload_bytes=limit, auth_token="secret-token", allow_unauthenticated=False),
+        ):
+            asyncio.run(ocr_app.app(scope, fake_receive, fake_send))
         self.assertFalse(receive_called)
         start = next(msg for msg in sent_messages if msg.get("type") == "http.response.start")
         self.assertEqual(start["status"], 413)
@@ -1035,7 +1110,7 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
         # Эндпоинт /health возвращает 503 unhealthy, а /v1/ocr/image возвращает 500 (не 200 OK с "").
         buf = io.BytesIO()
         img.save(buf, format="PNG")
-        upload = UploadFile(file=io.BytesIO(buf.getvalue()), filename="scan.png")
+        req = _make_multipart_request(buf.getvalue(), filename="scan.png", path="/v1/ocr/image")
         with (
             patch.object(ocr_app, "engine", eng),
             patch.object(ocr_app, "_schedule_cuda_restart_if_needed", return_value=True) as sched_mock,
@@ -1045,7 +1120,7 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
             self.assertEqual(json.loads(health_resp.body.decode("utf-8"))["status"], "unhealthy")
 
             with self.assertRaises(HTTPException) as ctx_500:
-                asyncio.run(ocr_app.ocr_image(file=upload))
+                asyncio.run(ocr_app.ocr_image(req))
             self.assertEqual(ctx_500.exception.status_code, 500)
             self.assertEqual(sched_mock.call_count, 1)
 
@@ -1150,7 +1225,9 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
                 raise MemoryError("CUDA 999")
 
         fake_eng = _TrippingEngine()
-        upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="scan.pdf")
+        req = _make_multipart_request(
+            b"%PDF-1.7\nbody", fields={"pages": "1"}, filename="scan.pdf", path="/v1/ocr/pdf-pages"
+        )
         fake_prep = PreparedPage(page=1, image=Image.new("RGB", (64, 64), color="white"))
 
         class _SinglePageIter:
@@ -1176,35 +1253,37 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
             patch.object(ocr_app, "_schedule_cuda_restart_if_needed", side_effect=track_schedule),
         ):
             with self.assertRaises(HTTPException) as ctx_500:
-                asyncio.run(ocr_app.ocr_pdf_pages(file=upload, pages="1", dpi=None))
+                asyncio.run(ocr_app.ocr_pdf_pages(req))
         self.assertEqual(ctx_500.exception.status_code, 500)
         self.assertEqual(events, ["remove_temp", "schedule_restart"])
 
     def test_endpoints_reject_before_spooling_temp_file_when_cuda_failed(self) -> None:
         """При уже сломанной CUDA все POST-эндпоинты отклоняют запрос ДО записи temp-файла (#1667)."""
         fake_eng = SimpleNamespace(cuda_failed=True)
-        upload_img = UploadFile(file=io.BytesIO(b"fake"), filename="a.png")
-        upload_pdf = UploadFile(file=io.BytesIO(b"%PDF-1.7\n"), filename="a.pdf")
-        upload_info = UploadFile(file=io.BytesIO(b"%PDF-1.7\n"), filename="b.pdf")
+        req_img = _make_multipart_request(b"fake", filename="a.png", path="/v1/ocr/image")
+        req_pdf = _make_multipart_request(
+            b"%PDF-1.7\n", fields={"pages": "1"}, filename="a.pdf", path="/v1/ocr/pdf-pages"
+        )
+        req_info = _make_multipart_request(b"%PDF-1.7\n", filename="b.pdf", path="/v1/ocr/pdf-info")
 
         with (
             patch.object(ocr_app, "engine", fake_eng),
-            patch.object(ocr_app, "_spool_bounded_upload") as spool_mock,
+            patch.object(ocr_app, "_stream_bounded_multipart") as stream_mock,
             patch.object(ocr_app, "_schedule_cuda_restart_if_needed", return_value=False),
         ):
             with self.assertRaises(HTTPException) as ctx_img:
-                asyncio.run(ocr_app.ocr_image(file=upload_img))
+                asyncio.run(ocr_app.ocr_image(req_img))
             self.assertEqual(ctx_img.exception.status_code, 500)
 
             with self.assertRaises(HTTPException) as ctx_pdf:
-                asyncio.run(ocr_app.ocr_pdf_pages(file=upload_pdf, pages="1", dpi=None))
+                asyncio.run(ocr_app.ocr_pdf_pages(req_pdf))
             self.assertEqual(ctx_pdf.exception.status_code, 500)
 
             with self.assertRaises(HTTPException) as ctx_info:
-                asyncio.run(ocr_app.ocr_pdf_info(file=upload_info))
+                asyncio.run(ocr_app.ocr_pdf_info(req_info))
             self.assertEqual(ctx_info.exception.status_code, 503)
 
-            self.assertEqual(spool_mock.call_count, 0)
+            self.assertEqual(stream_mock.call_count, 0)
 
     def test_exit_after_cuda_failure_unlinks_active_temp_files_before_os_exit(self) -> None:
         """Перед os._exit(1) гарантированно удаляются все активные temp-файлы текущего процесса (#1667)."""
@@ -1228,6 +1307,169 @@ class CudaSafetyAndWorkersTests(unittest.TestCase):
         self.assertEqual(exit_codes, [1])
         self.assertEqual(file_existed_at_exit, [False])
         self.assertFalse(os.path.exists(tmp_path))
+
+
+class AuditW17SecurityAndCancellationTests(unittest.TestCase):
+    """Регрессионные тесты находок W17-01, W17-09 и W17-10 (#1706)."""
+
+    def test_iter_image_pages_rejects_disallowed_format_by_whitelist(self) -> None:
+        """W17-01: форматы вне белого списка (например GIF/PPM) отклоняются Pillow до декодирования."""
+        gif_buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color="white").save(gif_buf, format="GIF")
+        with self.assertRaises(UnidentifiedImageError):
+            list(iter_image_pages(gif_buf.getvalue(), max_pages=5, max_side=2000, max_pixels=1_000_000))
+
+    def test_middleware_checks_auth_before_reading_body_and_blocks_chunked_overflow(self) -> None:
+        """W17-10: ASGI middleware проверяет Bearer ДО чтения тела и режет chunked сверх лимита с 413."""
+        # 1. Без токена -> 401 и receive() не вызывается ни разу.
+        receive_called = False
+        sent_401: list[dict[str, object]] = []
+
+        async def recv_fail() -> dict[str, object]:
+            nonlocal receive_called
+            receive_called = True
+            return {"type": "http.request", "body": b"ignored", "more_body": False}
+
+        async def send_401(msg: dict[str, object]) -> None:
+            sent_401.append(msg)
+
+        scope_unauth = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/ocr/image",
+            "raw_path": b"/v1/ocr/image",
+            "query_string": b"",
+            "headers": [(b"transfer-encoding", b"chunked")],
+        }
+        with patch.object(
+            ocr_app,
+            "config",
+            SimpleNamespace(max_upload_bytes=128, auth_token="top-secret", allow_unauthenticated=False),
+        ):
+            asyncio.run(ocr_app.app(scope_unauth, recv_fail, send_401))
+        self.assertFalse(receive_called)
+        start_401 = next(m for m in sent_401 if m.get("type") == "http.response.start")
+        self.assertEqual(start_401["status"], 401)
+
+        # 2. Chunked-запрос с валидным токеном, но превышающий max_upload_bytes + MULTIPART_OVERHEAD_BYTES -> 413.
+        sent_413: list[dict[str, object]] = []
+        chunk_idx = 0
+        big_chunk = b"x" * (ocr_app.MULTIPART_OVERHEAD_BYTES + 256)
+
+        async def recv_chunked() -> dict[str, object]:
+            nonlocal chunk_idx
+            chunk_idx += 1
+            if chunk_idx == 1:
+                return {"type": "http.request", "body": big_chunk, "more_body": True}
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send_413(msg: dict[str, object]) -> None:
+            sent_413.append(msg)
+
+        scope_chunked = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/ocr/image",
+            "raw_path": b"/v1/ocr/image",
+            "query_string": b"",
+            "headers": [
+                (b"authorization", b"Bearer top-secret"),
+                (b"transfer-encoding", b"chunked"),
+                (b"content-type", b"multipart/form-data; boundary=----b"),
+            ],
+        }
+        with patch.object(
+            ocr_app,
+            "config",
+            SimpleNamespace(
+                max_upload_bytes=128,
+                auth_token="top-secret",
+                allow_unauthenticated=False,
+                request_timeout_sec=30.0,
+            ),
+        ):
+            asyncio.run(ocr_app.app(scope_chunked, recv_chunked, send_413))
+        start_413 = next(m for m in sent_413 if m.get("type") == "http.response.start")
+        self.assertEqual(start_413["status"], 413)
+
+    def test_http_disconnect_sets_cancel_event_and_returns_499(self) -> None:
+        """W17-09: разрыв соединения (http.disconnect) ставит cancel_event, ждёт поток и отдаёт 499."""
+        started = threading.Event()
+        seen_cancelled = threading.Event()
+
+        def fake_iter_image_pages(
+            _path: str, *, max_pages: int, max_side: int, max_pixels: int, cancel_event: threading.Event | None = None
+        ) -> object:
+            del max_pages, max_side, max_pixels
+            assert cancel_event is not None
+
+            def _gen() -> object:
+                started.set()
+                if cancel_event.wait(timeout=3.0):
+                    seen_cancelled.set()
+                    return
+                yield PreparedPage(page=1, image=Image.new("RGB", (32, 32), color="white"))
+
+            return _gen()
+
+        async def _run() -> int:
+            disconnect_ev = asyncio.Event()
+            req = _make_multipart_request(
+                b"\x89PNG\r\n\x1a\nbody", filename="scan.png", path="/v1/ocr/image", disconnect_event=disconnect_ev
+            )
+            with patch.object(ocr_app, "iter_image_pages", side_effect=fake_iter_image_pages):
+                task = asyncio.create_task(ocr_app.ocr_image(req))
+                await asyncio.to_thread(started.wait, 3.0)
+                disconnect_ev.set()
+                resp = await asyncio.wait_for(task, timeout=3.0)
+                return getattr(resp, "status_code", 200)
+
+        status = asyncio.run(_run())
+        self.assertEqual(status, 499)
+        self.assertTrue(seen_cancelled.is_set())
+        self.assertFalse(ocr_app.ocr_semaphore.locked())
+
+    def test_server_timeout_sets_cancel_event_and_returns_504(self) -> None:
+        """W17-09: превышение OCR_REQUEST_TIMEOUT_SEC ставит cancel_event и возвращает 504."""
+        seen_cancelled = threading.Event()
+
+        def slow_iter(
+            _path: str, *, max_pages: int, max_side: int, max_pixels: int, cancel_event: threading.Event | None = None
+        ) -> object:
+            del max_pages, max_side, max_pixels
+            assert cancel_event is not None
+
+            def _gen() -> object:
+                if cancel_event.wait(timeout=3.0):
+                    seen_cancelled.set()
+                    return
+                yield PreparedPage(page=1, image=Image.new("RGB", (32, 32), color="white"))
+
+            return _gen()
+
+        async def _run() -> int:
+            req = _make_multipart_request(b"\x89PNG\r\n\x1a\nbody", filename="scan.png", path="/v1/ocr/image")
+            fast_cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 0.1})
+            with (
+                patch.object(ocr_app, "config", fast_cfg),
+                patch.object(ocr_app, "iter_image_pages", side_effect=slow_iter),
+            ):
+                try:
+                    await ocr_app.ocr_image(req)
+                except HTTPException as exc:
+                    return exc.status_code
+                return 200
+
+        status = asyncio.run(_run())
+        self.assertEqual(status, 504)
+        self.assertTrue(seen_cancelled.is_set())
+        self.assertFalse(ocr_app.ocr_semaphore.locked())
 
 
 if __name__ == "__main__":

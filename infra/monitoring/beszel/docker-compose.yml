@@ -1,14 +1,49 @@
-# Независимый стек мониторинга Linux-хоста Nodus на базе Beszel (#1349).
+# Независимый стек мониторинга Linux-хоста Nodus на базе Beszel (#1349, #1706).
 # Разворачивается в /srv/monitoring отдельно от /srv/nodus:
-# - не пробрасывает docker.sock в публичный веб-бэкенд nodus_api;
+# - не пробрасывает docker.sock ни в nodus_api, ни напрямую в beszel-agent;
+# - доступ к Docker API ограничен read-only прокси `docker-socket-proxy` (POST=0);
 # - продолжает работать и слать алерты, даже если стек Nodus остановлен;
 # - использует network_mode: host + дефолт 127.0.0.1:8090 (доступ через SSH-туннель
 #   или локальный HTTPS-прокси без обхода UFW правилами Docker iptables);
 # - связывает локальный агент с Hub по Unix socket без открытия TCP-порта агента.
 
 services:
+  socket-proxy:
+    # Изолированный read-only прокси Docker API (W17-13): пропускает только чтение
+    # метрик контейнеров и информации о хосте; любые мутации (POST/EXEC/AUTH/SECRETS) запрещены.
+    image: tecnativa/docker-socket-proxy:v0.4.2@sha256:1f3a6f303320723d199d2316a3e82b2e2685d86c275d5e3deeaf182573b47476
+    container_name: nodus_beszel_socket_proxy
+    restart: unless-stopped
+    ports:
+      # Публикуется строго на loopback хоста для beszel-agent (network_mode: host).
+      - '127.0.0.1:${BESZEL_DOCKER_PROXY_PORT:-2375}:2375'
+    environment:
+      CONTAINERS: '1'
+      INFO: '1'
+      VERSION: '1'
+      EVENTS: '1'
+      PING: '1'
+      POST: '0'
+      EXEC: '0'
+      AUTH: '0'
+      SECRETS: '0'
+      IMAGES: '0'
+      NETWORKS: '0'
+      VOLUMES: '0'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    mem_limit: ${BESZEL_SOCKET_PROXY_MEM_LIMIT:-64m}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
   beszel:
-    image: henrygd/beszel:0.21.2
+    image: henrygd/beszel:0.21.2@sha256:b0be90bd4aee2993fde763032a5098ce4386fba43cfe5031ec017b8d9e8c97a2
     container_name: nodus_beszel
     restart: unless-stopped
     # network_mode: host гарантирует, что порт панели не пробрасывается в LAN
@@ -35,6 +70,9 @@ services:
       # так как контейнер работает с cap_drop: ALL без CAP_DAC_OVERRIDE.
       - ./beszel_data:/beszel_data
       - beszel_socket:/beszel_socket
+    read_only: true
+    tmpfs:
+      - /tmp
     mem_limit: ${BESZEL_MEM_LIMIT:-128m}
     security_opt:
       - no-new-privileges:true
@@ -48,24 +86,25 @@ services:
       start_period: 10s
 
   beszel-agent:
-    image: ${BESZEL_AGENT_IMAGE:-henrygd/beszel-agent:0.21.2-alpine}
+    image: ${BESZEL_AGENT_IMAGE:-henrygd/beszel-agent:0.21.2-alpine@sha256:2ea69d4c9a6690d07368d50762cf606281d96b447cdd411855c87ff4027465d9}
     container_name: nodus_beszel_agent
     restart: unless-stopped
+    depends_on:
+      - socket-proxy
     # network_mode: host необходим агенту для снятия статистики сетевых интерфейсов хоста.
     network_mode: host
     volumes:
       - beszel_agent_data:/var/lib/beszel-agent
       - beszel_socket:/beszel_socket
-      # Примечание безопасности: в Linux флаг :ro на bind-mount Unix-сокета защищает
-      # только от удаления/переименования файла сокета, но НЕ ограничивает API-вызовы
-      # в Docker daemon (root-эквивалент). Риск ограничен тем, что агент не открывает
-      # сетевых портов (только локальный Unix socket с Ed25519-ключом Hub) и отделён
-      # от публичного стека Nodus; при повышенных требованиях используйте docker-socket-proxy.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       # Локальная связь через Unix socket: TCP-порт агента 45876 в сеть не открывается.
       LISTEN: /beszel_socket/beszel.sock
       KEY: ${BESZEL_KEY:?Задайте публичный ключ из UI Beszel в /srv/monitoring/.env}
+      # Чтение статистики контейнеров строго через read-only socket-proxy без прямого docker.sock (W17-13).
+      DOCKER_HOST: 'tcp://127.0.0.1:${BESZEL_DOCKER_PROXY_PORT:-2375}'
+    read_only: true
+    tmpfs:
+      - /tmp
     mem_limit: ${BESZEL_AGENT_MEM_LIMIT:-128m}
     security_opt:
       - no-new-privileges:true
