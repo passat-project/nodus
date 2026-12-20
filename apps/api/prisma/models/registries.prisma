@@ -43,7 +43,7 @@ model RegistryRow {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
-  registry Registry @relation(fields: [registryId], references: [id], onDelete: Cascade)
+  registry Registry @relation(fields: [registryId], references: [id], onDelete: Restrict)
 
   @@index([registryId, createdAt(sort: Desc), id(sort: Desc)], map: "registry_rows_registry_created_idx")
   @@index([registryId, projectId], map: "registry_rows_registry_project_idx")

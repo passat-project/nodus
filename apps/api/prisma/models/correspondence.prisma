@@ -144,9 +144,12 @@ model Letter {
   /// Дедлайн ответа для счётчиков просрочки и сортировки писем (#1431).
   @@index([responseDeadline])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
+  /// Триграммные GIN-индексы поиска подстроки ILIKE (#1431, синхронизированы в #1706).
+  @@index([subject(ops: raw("gin_trgm_ops"))], type: Gin, map: "letters_subject_trgm_idx")
+  @@index([regNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "letters_reg_number_trgm_idx")
+  @@index([theirNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "letters_their_number_trgm_idx")
   /// Partial-индексы keyset-сортировки живых писем `(received_at|registered_at|sent_at DESC, id DESC)
-  /// WHERE deleted_at IS NULL` и `GIN (... gin_trgm_ops)` на `subject`, `reg_number`, `their_number`
-  /// (и `letter_attached_refs.number`) созданы в миграции `20261223100000_perf_audit_indexes_and_last_edited` (#1431).
+  /// WHERE deleted_at IS NULL` созданы в миграции `20261223100000_perf_audit_indexes_and_last_edited` (#1431).
   @@map("letters")
 }
 
@@ -278,6 +281,7 @@ model LetterAttachedRef {
   @@index([letterId, sortOrder])
   /// Поиск «найди письмо с приложенным № 456» (Р8): подстрока по номеру.
   @@index([number])
+  @@index([number(ops: raw("gin_trgm_ops"))], type: Gin, map: "letter_attached_refs_number_trgm_idx")
   @@map("letter_attached_refs")
 }
 

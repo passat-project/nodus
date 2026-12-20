@@ -102,6 +102,9 @@ export async function setupAbsencesFixture(): Promise<AbsencesTestFixture> {
     async cleanup() {
       await quiesceOutbox(fx.app.get(EventDispatcher));
       const userIds = Object.values(fx.users).map((user) => user.id);
+      await fx.prisma.absence.deleteMany({
+        where: { userId: { in: userIds } },
+      });
       await fx.prisma.absenceHistory.deleteMany({
         where: { userId: { in: userIds } },
       });

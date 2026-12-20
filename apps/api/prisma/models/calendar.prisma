@@ -159,6 +159,7 @@ model ResourceBooking {
   @@index([linkedParentBookingId])
   @@index([resourceId, startsAt])
   @@index([holderUserId, startsAt])
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "resource_bookings_custom_fields_gin")
   @@map("resource_bookings")
 }
 
@@ -262,6 +263,9 @@ model CalendarEventException {
 
   @@unique([eventId, occurrenceStart])
   @@index([overrideStartsAt])
+  /// Partial-индексы (#1706):
+  /// - `calendar_event_exceptions_override_attendee_ids_gin` (`GIN (override_attendee_ids) WHERE override_attendees_set = true`);
+  /// - `calendar_event_exceptions_override_ends_at_idx` (`(override_ends_at) WHERE is_cancelled = false AND override_ends_at IS NOT NULL`).
   @@map("calendar_event_exceptions")
 }
 

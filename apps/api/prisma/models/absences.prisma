@@ -40,7 +40,7 @@ model Absence {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
-  user       User  @relation("AbsenceUser", fields: [userId], references: [id], onDelete: Cascade)
+  user       User  @relation("AbsenceUser", fields: [userId], references: [id], onDelete: Restrict)
   substitute User? @relation("AbsenceSubstitute", fields: [substituteId], references: [id], onDelete: SetNull)
   createdBy  User? @relation("AbsenceCreator", fields: [createdById], references: [id], onDelete: SetNull)
   decidedBy  User? @relation("AbsenceDecider", fields: [decidedById], references: [id], onDelete: SetNull)

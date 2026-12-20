@@ -211,17 +211,34 @@ export function formMetaOf(
 
 /** Пост-функция «Присвоить номер» письма: номер из серии типа сущности.
  *  Пост-функции с `fieldId` (номер в атрибут-счётчик задачи, #630) этот
- *  путь не трогает — их выдаёт адаптер задач (Пакет B3 техплана). */
+ *  путь не трогает — их выдаёт адаптер задач (Пакет B3 техплана).
+ *  Передаёт `host` в `nextForType`, чтобы выдача фиксировалась в `number_assignments`
+ *  и защищалась парциальным UNIQUE при `field_id IS NULL` (#1706, W17-04). */
 export async function assignNumber(
   numbers: NumberSeriesService,
   tx: TransactionClient,
   subject: { typeId: string },
   t: TransitionDef,
+  host?: { kind: 'task' | 'letter' | 'project'; id: string; actorId: string | null },
 ): Promise<WorkflowStageChangeMeta['numbering']> {
   if (!t.rules.steps.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
     return undefined;
   }
-  return numbers.nextForType(tx, subject.typeId);
+  return numbers.nextForType(
+    tx,
+    subject.typeId,
+    new Date(),
+    host
+      ? {
+          kind: host.kind,
+          id: host.id,
+          fieldId: null,
+          actorId: host.actorId,
+          source: 'transition',
+          sourceLabel: t.name,
+        }
+      : undefined,
+  );
 }
 
 function numberingException(failure: NumberingFailure): DomainException {

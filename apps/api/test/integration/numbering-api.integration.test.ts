@@ -56,10 +56,18 @@ describe.skipIf(!process.env.DATABASE_URL)('счётчики (integration, #630)
   afterAll(async () => {
     if (fixture) {
       // Серии всех счётчиков прогона (своя у каждого атрибута, #630);
-      // удаление серии каскадом убирает счета и журнал.
-      await fixture.fx.prisma.numberSeries.deleteMany({
-        where: { code: { in: fixture.definitionIds.map((id) => `counter-${id}`) } },
+      // после перевода FK на RESTRICT (#1706 W17-05) сначала чистим журнал и счётчики.
+      const codes = fixture.definitionIds.map((id) => `counter-${id}`);
+      const seriesRows = await fixture.fx.prisma.numberSeries.findMany({
+        where: { code: { in: codes } },
+        select: { id: true },
       });
+      const ids = seriesRows.map((s) => s.id);
+      if (ids.length > 0) {
+        await fixture.fx.prisma.numberAssignment.deleteMany({ where: { seriesId: { in: ids } } });
+        await fixture.fx.prisma.numberCounter.deleteMany({ where: { seriesId: { in: ids } } });
+        await fixture.fx.prisma.numberSeries.deleteMany({ where: { id: { in: ids } } });
+      }
     }
     await fixture?.cleanup();
   });

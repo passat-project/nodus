@@ -113,7 +113,7 @@ model KbPage {
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   space     KbSpace  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
-  parent    KbPage?  @relation("KbPageTree", fields: [parentId], references: [id], onDelete: Restrict)
+  parent    KbPage?  @relation("KbPageTree", fields: [parentId], references: [id], onDelete: NoAction)
   children  KbPage[] @relation("KbPageTree")
   curator   User?    @relation("KbPageCurator", fields: [curatorId], references: [id], onDelete: SetNull)
   author    User     @relation("KbPageAuthor", fields: [authorId], references: [id], onDelete: Restrict)

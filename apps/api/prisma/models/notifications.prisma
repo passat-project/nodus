@@ -54,6 +54,9 @@ model Notification {
   @@index([priority, readAt, createdAt])
   /// Чистка журнала по удалённому сообщению (#267: DELETE WHERE message_id).
   @@index([messageId])
+  /// Partial-индексы горячего гашения уведомлений и остановки повторов urgent (#1706):
+  /// - `notifications_unread_user_source_seq_idx` (`(user_id, source_id, source_seq) WHERE read_at IS NULL`);
+  /// - `notifications_urgent_active_user_source_idx` (`(user_id, source_id) WHERE priority = 'urgent' AND repeats_stopped_at IS NULL`).
   @@map("notifications")
 }
 
