@@ -1,4 +1,4 @@
-"""HTTP API локального OCR-микросервиса Nodus (`nodus_ocr`, #1246).
+"""HTTP API локального OCR-микросервиса Nodus (`nodus_ocr`, #1246, #1706).
 
 Эндпоинты:
 - `GET /health` — проверка готовности моделей (без токена, только в `nodus_internal`);
@@ -7,10 +7,10 @@
 - `POST /v1/ocr/pdf-info` (алиас `POST /ocr/pdf-info`) — быстрый подсчёт страниц PDF через pypdfium2.
 
 Защита от DoS/OOM:
-- fail-closed проверка `AUTH_TOKEN` (пустой токен отклоняет все POST с 503);
-- входящие файлы спулятся чанками во временный файл на диск (без 2× пика `bytes(buf)` в RAM);
-- `asyncio.Semaphore(1)` сериализует тяжёлый OCR-рендер и инференс; лёгкий `pdf-info`
-  использует отдельный семафор и не блокируется за длинным OCR;
+- fail-closed проверка `AUTH_TOKEN` и потоковый лимит тела выполняются на ASGI-уровне ДО FastAPI;
+- multipart-загрузки пишутся потоково напрямую в один временный файл без 2× буферизации на диск;
+- `asyncio.Semaphore(1)` сериализует тяжёлый OCR; `http.disconnect` и серверный таймаут
+  выставляют `cancel_event` и прерывают работу без worker starvation;
 - страницы рендерятся и распознаются строго по одной с немедленным `close()`.
 """
 
@@ -25,7 +25,7 @@ import time
 from contextlib import asynccontextmanager, closing
 from typing import AsyncIterator
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel
@@ -34,13 +34,16 @@ from config import OcrServiceConfig, load_config
 from engine import OcrCancelledError, OcrEngine, OcrPageResult
 from http_helpers import (
     MULTIPART_OVERHEAD_BYTES,
+    ClientDisconnectedError,
     ContentLengthLimitMiddleware as _ContentLengthLimitMiddleware,
     cleanup_active_temp_files as _cleanup_active_temp_files,
     has_pdf_header as _has_pdf_header,
     is_input_format_error as _is_input_format_error,
     remove_temp_file as _remove_temp_file,
     run_in_thread_safely as _run_in_thread_safely,
+    run_with_client_guard as _run_with_client_guard,
     spool_bounded_upload as _spool_bounded_upload,
+    stream_bounded_multipart as _stream_bounded_multipart,
     verify_auth_header,
     verify_content_length_header,
 )
@@ -89,12 +92,7 @@ def _exit_after_cuda_failure() -> None:
 
 
 def _schedule_cuda_restart_if_needed() -> bool:
-    """Однократно планирует завершение процесса при фатальном сбое CUDA (#1667).
-
-    Вызывается в `finally:` после удаления temp-файла, когда HTTP 500 уже готов к отправке.
-    Docker (`restart: unless-stopped` / `on-failure`) или мастер Uvicorn (`workers > 1`)
-    немедленно поднимает свежий процесс с чистым CUDA-контекстом.
-    """
+    """Однократно планирует завершение процесса при фатальном сбое CUDA (#1667)."""
     global _cuda_restart_scheduled
     if not engine.cuda_failed or not config.cuda_exit_on_failure:
         return False
@@ -111,6 +109,74 @@ def _schedule_cuda_restart_if_needed() -> bool:
     timer.daemon = True
     timer.start()
     return True
+
+
+def _parse_bool_field(raw: str | None, default: bool = False) -> bool:
+    """Разбирает булево поле multipart-формы (совместимо со стандартными формами FastAPI)."""
+    if raw is None:
+        return default
+    cleaned = raw.strip().lower()
+    if cleaned in ("1", "true", "yes", "on", "t", "y"):
+        return True
+    if cleaned in ("0", "false", "no", "off", "f", "n", ""):
+        return False
+    raise HTTPException(status_code=422, detail=f"Некорректное булево значение поля: {raw!r}")
+
+
+def _parse_optional_int_field(raw: str | None, name: str) -> int | None:
+    """Разбирает опциональное целочисленное поле multipart-формы."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Некорректное целое значение {name}: {raw!r}") from exc
+
+
+def _remaining_timeout(deadline: float) -> float:
+    """Возвращает оставшееся время до серверного дедлайна запроса или кидает HTTP 504."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise HTTPException(
+            status_code=504,
+            detail=f"Превышен серверный таймаут обработки OCR ({int(config.request_timeout_sec)} с)",
+        )
+    return remaining
+
+
+async def _acquire_semaphore_bounded(semaphore: asyncio.Semaphore, deadline: float) -> None:
+    """Захватывает семафор в пределах серверного дедлайна запроса (иначе HTTP 504)."""
+    timeout = _remaining_timeout(deadline)
+    try:
+        await asyncio.wait_for(semaphore.acquire(), timeout=timeout)
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Превышено время ожидания очереди OCR",
+        ) from exc
+
+
+async def _stream_multipart_bounded(
+    request: Request,
+    deadline: float,
+    *,
+    suffix: str,
+) -> tuple[str, bytes, dict[str, str]]:
+    """Потоково читает multipart-тело в пределах серверного дедлайна (иначе HTTP 504).
+
+    Исключает вечное удержание `ocr_semaphore` при полуоткрытом TCP-соединении клиента.
+    """
+    timeout = _remaining_timeout(deadline)
+    try:
+        return await asyncio.wait_for(
+            _stream_bounded_multipart(request, config.max_upload_bytes, suffix=suffix),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Превышено время ожидания загрузки файла",
+        ) from exc
 
 
 class PageOcrPayload(BaseModel):
@@ -140,7 +206,7 @@ class PdfInfoResponse(BaseModel):
 
 
 def _verify_auth(authorization: str | None = Header(default=None)) -> None:
-    """FastAPI-зависимость авторизации межсервисных запросов."""
+    """FastAPI-зависимость авторизации межсервисных запросов (второй рубеж после ASGI middleware)."""
     verify_auth_header(authorization, config.auth_token, config.allow_unauthenticated)
 
 
@@ -180,6 +246,7 @@ app = FastAPI(title="Nodus Local OCR", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     _ContentLengthLimitMiddleware,
     get_max_upload_bytes=lambda: config.max_upload_bytes,
+    get_auth_config=lambda: (config.auth_token, config.allow_unauthenticated),
 )
 
 
@@ -199,26 +266,27 @@ async def health() -> JSONResponse:
 
 
 @app.post("/v1/ocr/image", response_model=OcrResponse, dependencies=[Depends(_verify_auth)])
-async def ocr_image(
-    file: UploadFile = File(...),
-    prefilter: bool = Form(default=False),
-    text_presence_only: bool = Form(default=False),
-) -> OcrResponse:
+async def ocr_image(request: Request) -> OcrResponse | Response:
     """Потоково распознаёт одно изображение или многостраничный TIFF/HEIC.
 
     Флаги `prefilter` / `text_presence_only` (#1250) запускают быстрый det-only проход
     на 640px-копии и сразу возвращают `skipped=True`, если найдено < 2 текстовых боксов.
     """
     started = time.perf_counter()
+    deadline = time.monotonic() + config.request_timeout_sec
     if engine.cuda_failed:
         _schedule_cuda_restart_if_needed()
         raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
-    await ocr_semaphore.acquire()
+    await _acquire_semaphore_bounded(ocr_semaphore, deadline)
     tmp_path: str | None = None
     try:
         if engine.cuda_failed:
             raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
-        tmp_path, _head = await _spool_bounded_upload(file, config.max_upload_bytes, suffix=".img")
+        tmp_path, _head, fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".img"
+        )
+        prefilter = _parse_bool_field(fields.get("prefilter"), default=False)
+        text_presence_only = _parse_bool_field(fields.get("text_presence_only"), default=False)
         cancel_event = threading.Event()
 
         def _process() -> list[OcrPageResult]:
@@ -261,7 +329,11 @@ async def ocr_image(
                         )
             return results
 
-        results = await _run_in_thread_safely(_process, cancel_event)
+        results = await _run_with_client_guard(
+            request, _process, cancel_event, _remaining_timeout(deadline)
+        )
+    except ClientDisconnectedError:
+        return Response(status_code=499)
     except Image.DecompressionBombError as exc:
         raise HTTPException(status_code=413, detail="Изображение превышает допустимое разрешение") from exc
     except HTTPException:
@@ -289,28 +361,30 @@ async def ocr_image(
 
 
 @app.post("/v1/ocr/pdf-pages", response_model=OcrResponse, dependencies=[Depends(_verify_auth)])
-async def ocr_pdf_pages(
-    file: UploadFile = File(...),
-    pages: str = Form(...),
-    dpi: int | None = Form(default=None),
-) -> OcrResponse:
+async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
     """Потоково рендерит и распознаёт только указанные страницы PDF-документа."""
     started = time.perf_counter()
-    try:
-        page_numbers = parse_pages_spec(pages, config.max_pages_per_request)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    effective_dpi = config.pdf_dpi if dpi is None else max(100, min(400, dpi))
+    deadline = time.monotonic() + config.request_timeout_sec
     if engine.cuda_failed:
         _schedule_cuda_restart_if_needed()
         raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
-    await ocr_semaphore.acquire()
+    await _acquire_semaphore_bounded(ocr_semaphore, deadline)
     tmp_path: str | None = None
     try:
         if engine.cuda_failed:
             raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
-        tmp_path, head = await _spool_bounded_upload(file, config.max_upload_bytes, suffix=".pdf")
+        tmp_path, head, fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".pdf"
+        )
+        raw_pages = fields.get("pages")
+        if raw_pages is None:
+            raise HTTPException(status_code=422, detail="Отсутствует обязательное поле pages")
+        try:
+            page_numbers = parse_pages_spec(raw_pages, config.max_pages_per_request)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        dpi = _parse_optional_int_field(fields.get("dpi"), "dpi")
+        effective_dpi = config.pdf_dpi if dpi is None else max(100, min(400, dpi))
         if not _has_pdf_header(head):
             raise HTTPException(status_code=422, detail="Файл не является корректным PDF")
         cancel_event = threading.Event()
@@ -360,7 +434,11 @@ async def ocr_pdf_pages(
                         )
             return total_pages, results
 
-        total_pages, results = await _run_in_thread_safely(_process, cancel_event)
+        total_pages, results = await _run_with_client_guard(
+            request, _process, cancel_event, _remaining_timeout(deadline)
+        )
+    except ClientDisconnectedError:
+        return Response(status_code=499)
     except HTTPException:
         raise
     except Exception as exc:
@@ -391,16 +469,19 @@ async def ocr_pdf_pages(
     dependencies=[Depends(_verify_auth)],
     include_in_schema=False,
 )
-async def ocr_pdf_info(file: UploadFile = File(...)) -> PdfInfoResponse:
+async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
     """Быстро подсчитывает число страниц PDF через pypdfium2 без рендера и OCR-семафора."""
+    deadline = time.monotonic() + config.request_timeout_sec
     if engine.cuda_failed:
         raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
-    await pdf_info_semaphore.acquire()
+    await _acquire_semaphore_bounded(pdf_info_semaphore, deadline)
     tmp_path: str | None = None
     try:
         if engine.cuda_failed:
             raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
-        tmp_path, head = await _spool_bounded_upload(file, config.max_upload_bytes, suffix=".pdf")
+        tmp_path, head, _fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".pdf"
+        )
         if not _has_pdf_header(head):
             raise HTTPException(status_code=422, detail="Файл не является корректным PDF")
         cancel_event = threading.Event()
@@ -411,7 +492,11 @@ async def ocr_pdf_info(file: UploadFile = File(...)) -> PdfInfoResponse:
                 return 0
             return count_pdf_pages(tmp_path)
 
-        total_pages = await _run_in_thread_safely(_count, cancel_event)
+        total_pages = await _run_with_client_guard(
+            request, _count, cancel_event, _remaining_timeout(deadline)
+        )
+    except ClientDisconnectedError:
+        return Response(status_code=499)
     except HTTPException:
         raise
     except Exception as exc:

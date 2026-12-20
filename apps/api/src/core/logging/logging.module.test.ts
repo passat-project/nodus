@@ -19,4 +19,24 @@ describe('requestSerializer (#952, приватность поиска)', () => 
   it('поиск без query string не меняется', () => {
     expect(requestSerializer(req('/api/v1/search')).url).toBe('/api/v1/search');
   });
+
+  it('вырезает query string для подписанных файловых URL и маскирует чувствительные query-параметры (W17-27)', () => {
+    expect(
+      requestSerializer(
+        req(
+          '/api/v1/files/00000000-0000-4000-8000-000000000001/content?exp=1790000000&sig=deadbeef',
+        ),
+      ).url,
+    ).toBe('/api/v1/files/00000000-0000-4000-8000-000000000001/content');
+
+    expect(
+      requestSerializer(
+        req('//api/v1/FILES/abc/derivative/pdf?exp=1790000000&sig=abcdef0123456789'),
+      ).url,
+    ).toBe('/api/v1/FILES/abc/derivative/pdf');
+
+    expect(
+      requestSerializer(req('/api/v1/tasks?cursor=abc&search=секрет&token=raw-jwt&sig=hmac')).url,
+    ).toBe('/api/v1/tasks?cursor=abc&search=[redacted]&token=[redacted]&sig=[redacted]');
+  });
 });

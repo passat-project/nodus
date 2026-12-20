@@ -124,3 +124,21 @@ describe('OrgStructureProvider.departmentsOf (#1319)', () => {
     expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('OrgStructureProvider.subordinateIds (W17-29)', () => {
+  it('ограничивает обход led только управленческими активными подразделениями (kind = management)', async () => {
+    const { provider, prisma } = make();
+    prisma.$queryRaw.mockResolvedValue([{ id: 'u-sub' }, { id: 'u-head' }] as never);
+
+    const result = await provider.subordinateIds('u-head');
+    expect(result).toEqual(['u-sub']);
+
+    const callArg = prisma.$queryRaw.mock.calls[0]![0] as {
+      strings?: readonly string[];
+      sql?: string;
+    };
+    const sql = callArg.sql ?? (callArg.strings ?? []).join('?');
+    const managementMatches = sql.match(/d\.kind = 'management'/g) ?? [];
+    expect(managementMatches.length).toBeGreaterThanOrEqual(2);
+  });
+});

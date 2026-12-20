@@ -161,7 +161,14 @@ describe('WorkflowEngine (#428, ADR-0024)', () => {
 
     await engine.execute(TX as never, 't1', 'task', USER, { transitionId: TRANSITION });
 
-    expect(numbers.nextForType).toHaveBeenCalledWith(TX, 'type');
+    expect(numbers.nextForType).toHaveBeenCalledWith(TX, 'type', expect.any(Date), {
+      kind: 'task',
+      id: 't1',
+      fieldId: null,
+      actorId: USER.id,
+      source: 'transition',
+      sourceLabel: 'Завершить',
+    });
     expect(adapter.applyStage).toHaveBeenCalledWith(
       TX,
       't1',

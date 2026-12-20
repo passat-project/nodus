@@ -255,7 +255,7 @@ model ProjectNode {
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  parent   ProjectNode?  @relation("NodeTree", fields: [parentId], references: [id], onDelete: Restrict)
+  parent   ProjectNode?  @relation("NodeTree", fields: [parentId], references: [id], onDelete: NoAction)
   children ProjectNode[] @relation("NodeTree")
   kind     NodeKind      @relation(fields: [kindId], references: [id], onDelete: Restrict)
 

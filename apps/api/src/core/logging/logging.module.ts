@@ -5,19 +5,73 @@ import { stdSerializers } from 'pino';
 
 import { maskTokenPath } from './mask-token-path.js';
 
+/** Параметры query string с секретами/подписями/поисковыми запросами, которые режем в логах (W17-27). */
+const SENSITIVE_QUERY_KEYS = new Set([
+  'sig',
+  'exp',
+  'token',
+  'access_token',
+  'refresh_token',
+  'secret',
+  'apikey',
+  'api_key',
+  'password',
+  'code',
+  'q',
+  'search',
+  'query',
+]);
+
+/** Маскирует чувствительные query-параметры, сохраняя безопасные диагностические (cursor, limit…). */
+function sanitizeQueryString(rawQuery: string): string {
+  return rawQuery
+    .split('&')
+    .map((part) => {
+      if (!part) return part;
+      const eqIdx = part.indexOf('=');
+      const rawKey = eqIdx === -1 ? part : part.slice(0, eqIdx);
+      let decodedKey = rawKey;
+      try {
+        decodedKey = decodeURIComponent(rawKey);
+      } catch {
+        // Невалидный percent-encoding оставляем как есть для проверки ниже.
+      }
+      if (SENSITIVE_QUERY_KEYS.has(decodedKey.toLowerCase())) {
+        return `${rawKey}=[redacted]`;
+      }
+      return part;
+    })
+    .join('&');
+}
+
 /**
- * Текст поискового запроса — чувствительные данные: по #952 он живёт только
- * в таблице `search_queries` (ADR-0052 §7). pino-http по умолчанию сериализует
- * `req.url` целиком, поэтому query string поиска из access-лога вырезаем —
- * иначе «Иванов увольнение» оседает в docker-логах и лог-шиппинге.
- * Одноразовые токены приглашения/сброса (#101) в URL маскируются.
+ * Санитизация `req.url` для access-логов `pino-http` (#952, #101, #1706 W17-27):
+ * - для `/api/v1/search*` и `/api/v1/files/*` полностью вырезаем query string
+ *   (поисковые запросы и подписанные HMAC-ссылки `?exp=&sig=` не должны попадать в логи);
+ * - на остальных маршрутах маскируем чувствительные query-параметры (`sig`, `token`, `q`, `search`…);
+ * - одноразовые токены приглашения/сброса в пути маскируются через `maskTokenPath`.
  */
 export function requestSerializer(req: IncomingMessage): Record<string, unknown> {
   const serialized: Record<string, unknown> = { ...stdSerializers.req(req) };
-  const url = req.url ?? '';
-  serialized.url = maskTokenPath(
-    url.startsWith('/api/v1/search') && url.includes('?') ? url.slice(0, url.indexOf('?')) : url,
-  );
+  const rawUrl = req.url ?? '';
+  const hashIdx = rawUrl.indexOf('#');
+  const withoutHash = hashIdx === -1 ? rawUrl : rawUrl.slice(0, hashIdx);
+  const queryIdx = withoutHash.indexOf('?');
+  const rawPath = queryIdx === -1 ? withoutHash : withoutHash.slice(0, queryIdx);
+  const rawQuery = queryIdx === -1 ? null : withoutHash.slice(queryIdx + 1);
+
+  const safePath = maskTokenPath(rawPath);
+  const lowerPath = safePath.toLowerCase();
+  const stripQueryCompletely =
+    lowerPath === '/api/v1/search' ||
+    lowerPath.startsWith('/api/v1/search/') ||
+    lowerPath.startsWith('/api/v1/files/');
+
+  if (rawQuery === null || stripQueryCompletely) {
+    serialized.url = safePath;
+  } else {
+    serialized.url = `${safePath}?${sanitizeQueryString(rawQuery)}`;
+  }
   return serialized;
 }
 

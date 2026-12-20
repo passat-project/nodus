@@ -1,102 +1,132 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
-import { createDocsAuthMiddleware } from './docs-auth.middleware.js';
+import {
+  createDocsAuthHook,
+  isDocsRequest,
+  normalizeRequestPath,
+  type DocsAuthHookOptions,
+  type DocsAuthPayload,
+} from './docs-auth.middleware.js';
 
-/**
- * Посредник получает СЫРЫЕ объекты Node (см. комментарий в файле посредника),
- * поэтому в тестах — минимум-заглушки в стиле `http.IncomingMessage`/`ServerResponse`.
- */
-function harness(url: string, authorization?: string) {
+function harness(url: string, authorization?: string, routeUrl?: string) {
   const request = {
     url,
     id: 'trace-1',
     headers: authorization ? { authorization } : {},
-  } as unknown as IncomingMessage & { id: string };
+    ...(routeUrl ? { routeOptions: { url: routeUrl } } : {}),
+  };
+  let statusCode = 200;
+  let body: unknown;
   const reply = {
-    statusCode: 200,
-    setHeader: vi.fn(),
-    end: vi.fn(),
-  } as unknown as ServerResponse;
-  const next = vi.fn();
-  return { request, reply, next };
+    code: vi.fn((code: number) => {
+      statusCode = code;
+      return reply;
+    }),
+    send: vi.fn(async (payload: unknown) => {
+      body = payload;
+    }),
+  };
+  return {
+    request,
+    reply,
+    getStatus: () => statusCode,
+    getBody: () => body as { code: string; message: string; traceId: string } | undefined,
+  };
 }
 
-async function run(url: string, authorization: string | undefined, verifyResult: 'ok' | 'fail') {
-  const verifyAccessToken = vi.fn().mockResolvedValue({ sub: 'user-1' });
-  if (verifyResult === 'fail') verifyAccessToken.mockRejectedValue(new Error('expired'));
-  const middleware = createDocsAuthMiddleware(verifyAccessToken);
-  const { request, reply, next } = harness(url, authorization);
-  await middleware(request, reply, next);
-  return { verifyAccessToken, reply, next };
+async function run(
+  url: string,
+  authorization: string | undefined,
+  verifyResult: 'ok' | 'fail' | DocsAuthPayload,
+  options?: DocsAuthHookOptions,
+  routeUrl?: string,
+) {
+  const verifyAccessToken = vi.fn();
+  if (verifyResult === 'fail') {
+    verifyAccessToken.mockRejectedValue(new Error('expired'));
+  } else if (verifyResult === 'ok') {
+    verifyAccessToken.mockResolvedValue({ sub: 'user-1', permissions: [] });
+  } else {
+    verifyAccessToken.mockResolvedValue(verifyResult);
+  }
+  const hook = createDocsAuthHook(verifyAccessToken, options);
+  const h = harness(url, authorization, routeUrl);
+  await hook(h.request, h.reply);
+  return { verifyAccessToken, ...h };
 }
 
-function sentBody(reply: ServerResponse): { code: string; message: string; traceId: string } {
-  const call = (reply.end as ReturnType<typeof vi.fn>).mock.calls.at(-1);
-  if (!call) throw new Error('reply.end не вызывался');
-  return JSON.parse(call[0] as string);
-}
-
-describe('createDocsAuthMiddleware', () => {
+describe('createDocsAuthHook (W17-14)', () => {
   it('маршруты вне /api/docs пропускает без проверки токена', async () => {
-    const { verifyAccessToken, next } = await run('/api/v1/auth/login', undefined, 'ok');
+    const { verifyAccessToken, reply } = await run('/api/v1/auth/login', undefined, 'ok');
     expect(verifyAccessToken).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledWith();
+    expect(reply.send).not.toHaveBeenCalled();
   });
 
-  it('без токена — 401 единого формата, дальше запрос не идёт', async () => {
-    const { reply, next } = await run('/api/docs', undefined, 'ok');
-    expect(reply.statusCode).toBe(401);
-    expect(sentBody(reply)).toEqual({
+  it('без токена — 401 единого формата', async () => {
+    const { getStatus, getBody } = await run('/api/docs', undefined, 'ok');
+    expect(getStatus()).toBe(401);
+    expect(getBody()).toEqual({
       code: ErrorCode.UNAUTHENTICATED,
       message: 'Authentication required',
       traceId: 'trace-1',
     });
-    expect(next).not.toHaveBeenCalled();
   });
 
-  it('не-Bearer-схема — 401', async () => {
-    const { reply, next } = await run('/api/docs', 'Basic dXNlcjpwYXNz', 'ok');
-    expect(reply.statusCode).toBe(401);
-    expect(next).not.toHaveBeenCalled();
+  it('не-Bearer-схема и невалидный/отозванный токен — 401', async () => {
+    expect((await run('/api/docs', 'Basic dXNlcjpwYXNz', 'ok')).getStatus()).toBe(401);
+    expect((await run('/api/docs', 'Bearer bad-token', 'fail')).getStatus()).toBe(401);
   });
 
   it('валидный токен — запрос проходит', async () => {
-    const { verifyAccessToken, next } = await run('/api/docs', 'Bearer good-token', 'ok');
+    const { verifyAccessToken, reply } = await run('/api/docs', 'Bearer good-token', 'ok');
     expect(verifyAccessToken).toHaveBeenCalledWith('good-token');
-    expect(next).toHaveBeenCalledWith();
+    expect(reply.send).not.toHaveBeenCalled();
   });
 
-  it('невалидный/просроченный токен — 401', async () => {
-    const { reply, next } = await run('/api/docs', 'Bearer bad-token', 'fail');
-    expect(reply.statusCode).toBe(401);
-    expect(next).not.toHaveBeenCalled();
+  it('в режиме requireAdmin (prod) отклоняет не-админа с 403 и пропускает CORE_ADMIN', async () => {
+    const forbidden = await run(
+      '/api/docs-json',
+      'Bearer user-token',
+      { sub: 'u-1', permissions: [Permission.TASK_CREATE] },
+      { requireAdmin: true },
+    );
+    expect(forbidden.getStatus()).toBe(403);
+    expect(forbidden.getBody()?.code).toBe(ErrorCode.FORBIDDEN);
+
+    const allowed = await run(
+      '/api/docs-json',
+      'Bearer admin-token',
+      { sub: 'u-admin', permissions: [Permission.CORE_ADMIN] },
+      { requireAdmin: true },
+    );
+    expect(allowed.reply.send).not.toHaveBeenCalled();
   });
 
-  it('закрыты и спека, и ассеты: /api/docs-json, /api/docs-yaml, вложенные пути', async () => {
-    for (const url of ['/api/docs-json', '/api/docs-yaml', '/api/docs/swagger-ui-init.js']) {
-      const { reply, next } = await run(url, undefined, 'ok');
-      expect(reply.statusCode).toBe(401);
-      expect(next).not.toHaveBeenCalled();
-    }
-  });
-
-  it('обход через percent-кодирование закрыт (роутер декодирует путь, как и проверка)', async () => {
+  it('закрывает все формы обхода URL: percent-encoding, fragment #%, absolute-form и routeOptions', async () => {
     for (const url of [
       '/api/%64ocs',
       '/api/%64ocs-json',
-      '/api/d%6Fcs-yaml',
-      '/api/docs-json?x=%2F',
+      '/api/%64ocs-json#%',
+      '/api/d%6Fcs-yaml?x=%2F#frag',
+      'http://nodus.internal/api/docs-json',
+      'https://nodus.internal/api/%64ocs-yaml#%',
+      '//api/docs',
     ]) {
-      const { reply, next } = await run(url, undefined, 'ok');
-      expect(reply.statusCode, `для ${url}`).toBe(401);
-      expect(next).not.toHaveBeenCalled();
+      const { getStatus } = await run(url, undefined, 'ok');
+      expect(getStatus(), `для ${url}`).toBe(401);
     }
+
+    // При сматченном routeOptions.url — закрывается даже если сырой req.url нестандартный.
+    const byRoute = await run('/unexpected', undefined, 'ok', undefined, '/api/docs-json');
+    expect(byRoute.getStatus()).toBe(401);
   });
 
-  it('некорректный процент-код вне документации проходит (роутер его тоже не декодирует)', async () => {
-    const { next } = await run('/api/v1/health/%zz', undefined, 'ok');
-    expect(next).toHaveBeenCalledWith();
+  it('normalizeRequestPath и isDocsRequest корректно обрабатывают неканонические пути', () => {
+    expect(normalizeRequestPath(undefined)).toBe('');
+    expect(normalizeRequestPath('http://[invalid/api/docs')).toBe('http:/[invalid/api/docs');
+    expect(normalizeRequestPath('/api/%64ocs-json#%')).toBe('/api/docs-json');
+    expect(normalizeRequestPath('http://host/api/docs-json?a=1')).toBe('/api/docs-json');
+    expect(isDocsRequest({ url: '/api/v1/health/%zz' })).toBe(false);
   });
 });

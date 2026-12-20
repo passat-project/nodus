@@ -24,12 +24,17 @@ function txOf(overrides: {
   series?: SeriesStub | null;
   rows?: { last_value: number }[];
   current?: { lastValue: number } | null;
+  existingAssignment?: { display: string } | null;
 }) {
   const tx = {
     processType: { findUnique: vi.fn().mockResolvedValue({ config: overrides.typeConfig ?? {} }) },
     numberSeries: { findUnique: vi.fn().mockResolvedValue(overrides.series ?? null) },
     numberCounter: { findUnique: vi.fn().mockResolvedValue(overrides.current ?? null) },
-    numberAssignment: { create: vi.fn().mockResolvedValue({}), count: vi.fn() },
+    numberAssignment: {
+      create: vi.fn().mockResolvedValue({}),
+      count: vi.fn(),
+      findFirst: vi.fn().mockResolvedValue(overrides.existingAssignment ?? null),
+    },
     $queryRaw: vi.fn().mockResolvedValue(overrides.rows ?? [{ last_value: 1 }]),
   };
   return tx as unknown as TransactionClient & typeof tx;
@@ -117,6 +122,63 @@ describe('NumberSeriesService (#55 → #630, модель v3)', () => {
       display: 'Вх-2027/118',
     });
     expect(tx.numberAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it('письмо с host: повторная выдача в ту же серию с fieldId=null возвращает 409 LETTER_ALREADY_REGISTERED и не двигает счётчик (W17-04)', async () => {
+    const tx = txOf({
+      typeConfig: { numbering: { seriesId: SERIES_ID } },
+      series: LETTER_SERIES,
+      existingAssignment: { display: 'Вх-2026/42' },
+    });
+    await expect(
+      new NumberSeriesService().nextForType(tx, TYPE_ID, new Date('2026-12-20T10:00:00.000Z'), {
+        kind: 'letter',
+        id: TASK_ID,
+        fieldId: null,
+        actorId: null,
+        source: 'transition',
+        sourceLabel: 'Зарегистрировать',
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.LETTER_ALREADY_REGISTERED,
+      details: { regNumber: 'Вх-2026/42' },
+    });
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(tx.numberAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it('письмо с host: первичная выдача пишет строку в number_assignments с fieldId=null (W17-04)', async () => {
+    const tx = txOf({
+      typeConfig: { numbering: { seriesId: SERIES_ID } },
+      series: LETTER_SERIES,
+      rows: [{ last_value: 7 }],
+      existingAssignment: null,
+    });
+    const issued = await new NumberSeriesService().nextForType(
+      tx,
+      TYPE_ID,
+      new Date('2026-12-20T10:00:00.000Z'),
+      {
+        kind: 'letter',
+        id: TASK_ID,
+        fieldId: null,
+        actorId: null,
+        source: 'transition',
+        sourceLabel: 'Зарегистрировать',
+      },
+    );
+    expect(issued.display).toBe('Вх-2026/7');
+    expect(tx.numberAssignment.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.numberAssignment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          hostKind: 'letter',
+          hostId: TASK_ID,
+          fieldId: null,
+          display: 'Вх-2026/7',
+        }),
+      }),
+    );
   });
 
   it('условие «папка»: ключ = id папки, журнал помнит место, запись, атрибут и способ', async () => {

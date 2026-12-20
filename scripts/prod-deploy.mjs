@@ -17,6 +17,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { acquireFileLock } from './lib/fs-lock.mjs';
+
 import {
   buildComposeArgs,
   buildPullCommands,
@@ -32,12 +34,12 @@ import {
 import {
   digests,
   parseCliArgs,
-  resolveTagCommit,
   sanitizeEnv,
   verifyAiSearchModelsVolume,
   waitHealthy,
 } from './lib/prod-deploy-io.mjs';
 import {
+  ensureKit,
   pinDigests,
   resolveInfraTags,
   restoreEnv,
@@ -70,7 +72,37 @@ function deploy({
   healthTimeout,
 }) {
   const prod = resolve(String(prodDir ?? 'D:/NodusProd'));
-  const repoDir = resolve(String(repo ?? repoRoot));
+  const releaseLock =
+    dryRun === true
+      ? () => {}
+      : acquireFileLock(join(prod, '.deploy.lock'), { label: 'выкатка prod-deploy' });
+  try {
+    deployLocked({
+      version,
+      current,
+      prod,
+      repoDir: resolve(String(repo ?? repoRoot)),
+      dryRun,
+      smokeBase,
+      allowNoDesktop,
+      healthTimeout,
+    });
+  } finally {
+    releaseLock();
+  }
+}
+
+/** Основной сценарий выкатки под эксклюзивным `.deploy.lock` (W17-23). */
+function deployLocked({
+  version,
+  current,
+  prod,
+  repoDir,
+  dryRun,
+  smokeBase,
+  allowNoDesktop,
+  healthTimeout,
+}) {
   const envPath = join(prod, '.env');
   if (!existsSync(envPath)) fail(`нет ${envPath} — прод-каталог не подготовлен`);
 
@@ -218,6 +250,8 @@ function deploy({
     smokePath,
     smokeBase,
     envPublicUrl: env.NODUS_PUBLIC_URL,
+    envAppPublicUrl: env.APP_PUBLIC_URL,
+    envDomain: env.NODUS_DOMAIN,
     envApiPort: env.NODUS_API_PORT,
     allowNoDesktop: allowNoDesktop === true,
   });
@@ -242,63 +276,6 @@ function deploy({
 // Kit — единственная часть поставки без своего хеша: перемещённый тег увёз бы
 // на прод чужой compose с боевыми секретами. Поэтому сверяем тег на origin
 // (resolveTagCommit) и привязываем образы к тому же коммиту (verifyImages).
-// Смок материализуется из тега рядом с compose: проверять поставку скриптом
-// из рабочего дерева — значит доверять дереву больше, чем тегу.
-function ensureKit({ repoDir, prod, tag, offline }) {
-  const kitDir = join(prod, 'kit', tag);
-  const files = ['docker-compose.yml', 'compose.prod.yaml'];
-  const commit = resolveTagCommit(repoDir, tag, { offline });
-  const sources = new Map();
-  for (const file of files) {
-    const content = showOptional(repoDir, tag, file);
-    if (!content) {
-      fail(
-        `в теге ${tag} нет ${file} — версия выпущена до перехода на готовые образы, выкатывайте по старому runbook`,
-      );
-    }
-    sources.set(file, content);
-  }
-  const smoke = showOptional(repoDir, tag, 'scripts/prod-smoke.mjs');
-  if (existsSync(kitDir)) {
-    for (const file of files) {
-      if (!readFileSync(join(kitDir, file)).equals(sources.get(file))) {
-        fail(
-          `kit ${kitDir} расходится с тегом ${tag} (${file}) — каталог kit не редактируется вручную`,
-        );
-      }
-    }
-    return { kitDir, commit, smokePath: materializeSmoke(kitDir, smoke) };
-  }
-  mkdirSync(kitDir, { recursive: true });
-  for (const file of files) writeFileSync(join(kitDir, file), sources.get(file));
-  return { kitDir, commit, smokePath: materializeSmoke(kitDir, smoke) };
-}
-
-function showOptional(repoDir, tag, file) {
-  try {
-    return execFileSync('git', ['-C', repoDir, 'show', `${tag}:${file}`], {
-      encoding: 'buffer',
-      maxBuffer: 16 * 1024 * 1024,
-    });
-  } catch {
-    return null;
-  }
-}
-
-function materializeSmoke(kitDir, smoke) {
-  // Смок обязан приехать из тега: проверять поставку скриптом из рабочего
-  // дерева — значит доверять дереву больше, чем тегу. Тег без смока — аномалия.
-  if (!smoke) fail('в теге нет scripts/prod-smoke.mjs — смок нечем проверить выкатку');
-  const path = join(kitDir, 'prod-smoke.mjs');
-  if (existsSync(path) && !readFileSync(path).equals(smoke)) {
-    fail(
-      `kit ${kitDir} расходится с тегом (prod-smoke.mjs) — каталог kit не редактируется вручную`,
-    );
-  }
-  if (!existsSync(path)) writeFileSync(path, smoke);
-  return path;
-}
-
 // Digest-якорь на повторные выкатки: registry-теги мутабельны, поэтому первая
 // успешная выкатка версии запоминает RepoDigest, а повторная (откат) обязана
 // увидеть те же байты. Подмену registry на первой выкатке это не ловит —

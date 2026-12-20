@@ -21,9 +21,11 @@ interface CacheEntry {
   value: unknown;
   expiresAt: number;
   epoch: number;
+  bucketEpoch: number;
 }
 
 interface OrgRoleCacheBucket {
+  epoch: number;
   entries: Map<string, CacheEntry>;
   inFlight: Map<string, Promise<unknown>>;
 }
@@ -34,7 +36,7 @@ const buckets = new WeakMap<object, OrgRoleCacheBucket>();
 function bucketFor(prisma: object): OrgRoleCacheBucket {
   let bucket = buckets.get(prisma);
   if (!bucket) {
-    bucket = { entries: new Map(), inFlight: new Map() };
+    bucket = { epoch: 0, entries: new Map(), inFlight: new Map() };
     buckets.set(prisma, bucket);
   }
   return bucket;
@@ -43,6 +45,8 @@ function bucketFor(prisma: object): OrgRoleCacheBucket {
 /**
  * Читает значение из кэша по `key` либо выполняет `loader` с дедупликацией параллельных запросов.
  * `clone` защищает закэшированное значение от случайной мутации вызывающим кодом.
+ * Использует пару `(globalEpoch, bucket.epoch)`, чтобы ни глобальная, ни точечная
+ * инвалидация во время полёта SQL не допускали отравления кэша устаревшим снимком (W17-28).
  */
 export async function getOrLoadOrgRoleCache<T>(
   prisma: object,
@@ -53,14 +57,20 @@ export async function getOrLoadOrgRoleCache<T>(
   const bucket = bucketFor(prisma);
   const now = Date.now();
   const epochAtStart = globalEpoch;
+  const bucketEpochAtStart = bucket.epoch;
   const cached = bucket.entries.get(key);
-  if (cached && cached.expiresAt > now && cached.epoch === epochAtStart) {
+  if (
+    cached &&
+    cached.expiresAt > now &&
+    cached.epoch === epochAtStart &&
+    cached.bucketEpoch === bucketEpochAtStart
+  ) {
     return clone(cached.value as T);
   }
 
-  // Индексируем inFlight по эпохе, чтобы после invalidateAllOrgRoleCaches()
-  // новый запрос не прицепился к устаревшему параллельному SQL (#1431).
-  const inFlightKey = `${epochAtStart}:${key}`;
+  // Индексируем inFlight по обеим эпохам, чтобы после invalidateAllOrgRoleCaches()
+  // или invalidateOrgRoleCache(prisma) новый запрос не прицепился к устаревшему SQL (#1431, W17-28).
+  const inFlightKey = `${epochAtStart}:${bucketEpochAtStart}:${key}`;
   const pending = bucket.inFlight.get(inFlightKey) as Promise<T> | undefined;
   if (pending) {
     return clone(await pending);
@@ -68,8 +78,8 @@ export async function getOrLoadOrgRoleCache<T>(
 
   const request = (async (): Promise<T> => {
     const loaded = await loader();
-    // Если пока шёл SQL-запрос случилась инвалидация, не кладём устаревший снимок в кэш.
-    if (globalEpoch === epochAtStart) {
+    // Если пока шёл SQL-запрос случилась глобальная или локальная инвалидация, не кладём устаревший снимок.
+    if (globalEpoch === epochAtStart && bucket.epoch === bucketEpochAtStart) {
       if (bucket.entries.size >= ORG_ROLE_CACHE_MAX_ENTRIES) {
         const oldest = bucket.entries.keys().next().value;
         if (oldest !== undefined) bucket.entries.delete(oldest);
@@ -78,6 +88,7 @@ export async function getOrLoadOrgRoleCache<T>(
         value: loaded,
         expiresAt: Date.now() + ORG_ROLE_CACHE_TTL_MS,
         epoch: epochAtStart,
+        bucketEpoch: bucketEpochAtStart,
       });
     }
     return loaded;
@@ -89,10 +100,11 @@ export async function getOrLoadOrgRoleCache<T>(
   return clone(await request);
 }
 
-/** Полностью сбрасывает кэш оргструктуры и ролей для указанного `PrismaService`. */
+/** Полностью сбрасывает кэш оргструктуры и ролей для указанного `PrismaService` с инкрементом `bucket.epoch` (W17-28). */
 export function invalidateOrgRoleCache(prisma: object): void {
   const bucket = buckets.get(prisma);
   if (!bucket) return;
+  bucket.epoch += 1;
   bucket.entries.clear();
   bucket.inFlight.clear();
 }

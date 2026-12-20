@@ -245,8 +245,8 @@ model WorkflowTransition {
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   workflow  Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  fromStage WorkflowStage? @relation("TransitionFrom", fields: [fromStageId], references: [id], onDelete: Restrict)
-  toStage   WorkflowStage  @relation("TransitionTo", fields: [toStageId], references: [id], onDelete: Restrict)
+  fromStage WorkflowStage? @relation("TransitionFrom", fields: [fromStageId], references: [id], onDelete: NoAction)
+  toStage   WorkflowStage  @relation("TransitionTo", fields: [toStageId], references: [id], onDelete: NoAction)
 
   @@unique([workflowId, code])
   @@index([workflowId, fromStageId])
@@ -338,7 +338,7 @@ model NumberCounter {
   periodKey     String   @default("") @map("period_key")
   updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
-  series NumberSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  series NumberSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)
 
   @@id([seriesId, scopeKey])
   @@index([containerRefs(ops: JsonbPathOps)], type: Gin)
@@ -371,9 +371,11 @@ model NumberAssignment {
   sourceLabel   String?  @map("source_label")
   assignedAt    DateTime @default(now()) @map("assigned_at") @db.Timestamptz()
 
-  series NumberSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  series NumberSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)
 
   /// Номер в счёте не повторяется; один номер счётчика на запись.
+  /// Для письмо-серий (`field_id IS NULL`) дополнительно действует парциальный
+  /// UNIQUE-индекс `number_assignments_series_host_null_field_key` (миграция #1706).
   @@unique([seriesId, scopeKey, seq])
   @@unique([seriesId, hostKind, hostId, fieldId])
   @@index([seriesId, assignedAt])
@@ -447,7 +449,7 @@ model WorkflowAction {
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   workflow Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  stage    WorkflowStage? @relation("ActionStage", fields: [stageId], references: [id], onDelete: Restrict)
+  stage    WorkflowStage? @relation("ActionStage", fields: [stageId], references: [id], onDelete: NoAction)
 
   @@unique([workflowId, code])
   @@index([workflowId, stageId])

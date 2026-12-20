@@ -128,11 +128,15 @@ export function classifySmtpError(error: unknown): MailDeliveryReasonCode {
 @Injectable()
 export class SmtpClientFactory {
   createTransport(profile: SmtpProfileCredentials, timeouts: SmtpTransportTimeouts): Transporter {
+    const isImplicitTls = profile.port === 465;
+    // Fail-closed STARTTLS (W17-18): на non-465 портах (587 и др.) шифрование
+    // обязательно по умолчанию, если не передан явный opt-out `requireTls: false`.
+    const requireTls = !isImplicitTls && profile.requireTls !== false;
     return nodemailer.createTransport({
       host: profile.host,
       port: profile.port,
-      secure: profile.port === 465,
-      ...(profile.requireTls ? { requireTLS: true } : {}),
+      secure: isImplicitTls,
+      ...(requireTls ? { requireTLS: true } : {}),
       auth: {
         user: profile.user,
         pass: profile.password,

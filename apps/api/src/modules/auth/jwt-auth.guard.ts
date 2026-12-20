@@ -6,6 +6,10 @@ import type { AuthUser } from '@nodus/contracts';
 import { REQUEST_USER_KEY } from '../../core/decorators/get-user.decorator.js';
 import { IS_PUBLIC_KEY } from '../../core/decorators/public.decorator.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import {
+  REQUEST_VERIFIED_TOKEN_KEY,
+  type RequestVerifiedTokenCache,
+} from '../../core/http/verified-token-cache.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService, type AccessTokenPayload } from './token.service.js';
 
@@ -41,13 +45,21 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     let payload: AccessTokenPayload;
-    try {
-      payload = await this.tokenService.verifyAccessToken(token);
-    } catch {
-      throw DomainException.unauthenticated('Access token expired or invalid');
-    }
-    if (await this.revokedUsers.isRevoked(payload.sub, payload.iat)) {
-      throw DomainException.unauthenticated('Access token revoked');
+    const reqWithCache = request as FastifyRequest & {
+      [REQUEST_VERIFIED_TOKEN_KEY]?: RequestVerifiedTokenCache;
+    };
+    const cached = reqWithCache[REQUEST_VERIFIED_TOKEN_KEY];
+    if (cached && cached.token === token && cached.payload && !cached.error) {
+      payload = cached.payload as AccessTokenPayload;
+    } else {
+      try {
+        payload = await this.tokenService.verifyAccessToken(token);
+      } catch {
+        throw DomainException.unauthenticated('Access token expired or invalid');
+      }
+      if (await this.revokedUsers.isRevoked(payload.sub, payload.iat)) {
+        throw DomainException.unauthenticated('Access token revoked');
+      }
     }
 
     const user: AuthUser = {

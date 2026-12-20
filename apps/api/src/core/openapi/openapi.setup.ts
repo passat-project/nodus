@@ -1,7 +1,11 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
 
-import { createDocsAuthMiddleware, type VerifyAccessToken } from './docs-auth.middleware.js';
+import {
+  createDocsAuthHook,
+  type DocsAuthHookOptions,
+  type VerifyAccessToken,
+} from './docs-auth.middleware.js';
 
 /** Путь публикации: UI — `/api/docs`, спека — `/api/docs-json` и `/api/docs-yaml`. */
 export const OPENAPI_DOCS_PATH = 'api/docs';
@@ -38,18 +42,20 @@ export function createOpenApiDocument(app: NestFastifyApplication): OpenAPIObjec
 }
 
 /**
- * Публикация `/api/docs` только для авторизованных (issue #19, I2).
+ * Публикация `/api/docs` только для авторизованных (issue #19, I2, W17-14).
  *
  * Маршруты `SwaggerModule.setup` регистрируются в обход конвейера Nest, поэтому
- * `JwtAuthGuard` их не закрывает — доступ проверяет middie-посредник с той же
- * верификацией access-JWT (см. `docs-auth.middleware.ts`). Вызывается в `main.ts`
- * после регистрации плагинов, до `listen`.
+ * `JwtAuthGuard` их не закрывает — доступ проверяет нативный Fastify `onRequest`-хук
+ * (см. `docs-auth.middleware.ts`) с проверкой стоп-листа `RevokedUsersStore` и права
+ * администратора при явном включении в production.
  */
 export function setupOpenApi(
   app: NestFastifyApplication,
   verifyAccessToken: VerifyAccessToken,
+  options: DocsAuthHookOptions = {},
 ): void {
-  app.use(createDocsAuthMiddleware(verifyAccessToken));
+  const fastify = app.getHttpAdapter().getInstance();
+  fastify.addHook('onRequest', createDocsAuthHook(verifyAccessToken, options));
   const document = createOpenApiDocument(app);
   SwaggerModule.setup(OPENAPI_DOCS_PATH, app, document, {
     customSiteTitle: OPENAPI_TITLE,

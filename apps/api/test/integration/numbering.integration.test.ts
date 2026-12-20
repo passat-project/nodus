@@ -29,7 +29,11 @@ describe.skipIf(!process.env.DATABASE_URL)('серии номеров (integrati
   }, 120_000);
 
   afterAll(async () => {
-    await fx?.prisma.numberSeries.deleteMany({ where: { id: { in: seriesIds } } });
+    if (fx && seriesIds.length > 0) {
+      await fx.prisma.numberAssignment.deleteMany({ where: { seriesId: { in: seriesIds } } });
+      await fx.prisma.numberCounter.deleteMany({ where: { seriesId: { in: seriesIds } } });
+      await fx.prisma.numberSeries.deleteMany({ where: { id: { in: seriesIds } } });
+    }
     await fx?.cleanup();
   });
 

@@ -166,9 +166,9 @@ model Message {
   updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   conversation       Conversation         @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  replyTo            Message?             @relation("MessageReply", fields: [replyToId], references: [id], onDelete: Restrict)
+  replyTo            Message?             @relation("MessageReply", fields: [replyToId], references: [id], onDelete: NoAction)
   replies            Message[]            @relation("MessageReply")
-  threadRoot         Message?             @relation("ThreadTree", fields: [threadRootId], references: [id], onDelete: Restrict)
+  threadRoot         Message?             @relation("ThreadTree", fields: [threadRootId], references: [id], onDelete: NoAction)
   threadReplies      Message[]            @relation("ThreadTree")
   threadParticipants ThreadParticipant[]  @relation("ThreadParticipants")
   threadReads        ThreadRead[]         @relation("ThreadReads")
@@ -569,7 +569,7 @@ model Sticker {
   id        String   @id @default(uuid()) @db.Uuid
   packId    String   @map("pack_id") @db.Uuid
   fileId    String   @map("file_id") @db.Uuid
-  emojis    String[]
+  emojis    String[] @default([])
   width     Int?
   height    Int?
   mime      String

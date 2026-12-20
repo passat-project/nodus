@@ -125,6 +125,27 @@ export class NumberSeriesService {
       );
     }
     const hits = [...input.hits];
+    // Защита от повторной выдачи номера письмо-серии (`fieldId === null`, #1706 W17-04):
+    // до инкремента `number_counters` проверяем журнал `number_assignments`, чтобы не сжигать
+    // лишний номер и вернуть доменный 409 `LETTER_ALREADY_REGISTERED` (вместо сырого P2002).
+    if (input.host && input.host.kind === 'letter' && input.host.fieldId === null) {
+      const existing = await tx.numberAssignment.findFirst({
+        where: {
+          seriesId,
+          hostKind: input.host.kind,
+          hostId: input.host.id,
+          fieldId: null,
+        },
+        select: { display: true },
+      });
+      if (existing) {
+        throw new DomainException(
+          ErrorCode.LETTER_ALREADY_REGISTERED,
+          'Letter is already registered',
+          { regNumber: existing.display },
+        );
+      }
+    }
     const { periodKey, scopeKey } = numberCountOf(this.period(series), at, hits);
     const year = companyYear(at);
     const refs = JSON.stringify(hits);

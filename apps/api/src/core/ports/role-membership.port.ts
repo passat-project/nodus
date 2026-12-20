@@ -22,8 +22,13 @@ export interface RoleMembershipReader {
   ): Promise<string[]>;
 
   /** Те же роли с кодом справочника (`admin`, `employee`, …) — доступ к типу
-   *  процесса сравнивается по id, а «администратор» узнаётся по коду (#432). */
-  effectiveRoles(userId: string, tx?: TransactionClient): Promise<{ id: string; code: string }[]>;
+   *  процесса сравнивается по id, а «администратор» узнаётся по коду (#432).
+   *  `opts.fresh = true` обходит 30-секундный кэш (обязательно на привилегированных мутациях, W17-28). */
+  effectiveRoles(
+    userId: string,
+    tx?: TransactionClient,
+    opts?: { fresh?: boolean },
+  ): Promise<{ id: string; code: string }[]>;
 
   /** Объединение прав этих ролей — только значения каталога `Permission`, по алфавиту.
    *  `opts.fresh = true` обходит 30-секундный кэш (обязательно при выпуске JWT, AUD-002). */

@@ -1,25 +1,24 @@
-// Страж шаблона мониторинга Beszel (#1349):
-// проверяет закреплённые semver-теги без :latest, явный trade-off docker.sock,
-// CONTAINER_DETAILS=false, связь агента по Unix socket без TCP-порта наружу,
-// loopback-дефолт панели, --encryptionEnv, network_mode: host, cap_drop: ALL
-// на обоих сервисах, :r на S.M.A.R.T.-устройствах и отсутствие жёстко вшитых
-// не-loopback IP и секретов.
+// Страж шаблона мониторинга Beszel (#1349, #1706 W17-13):
+// проверяет закреплённые по @sha256: digest образы без :latest,
+// изоляцию Docker API через read-only socket-proxy (без прямого docker.sock в beszel-agent),
+// отсутствие CAP_SYS_ADMIN/SYS_RAWIO и /dev/nvme*, read_only: true,
+// CONTAINER_DETAILS=false, связь агента по Unix socket, loopback-дефолт панели,
+// --encryptionEnv, cap_drop: ALL на всех сервисах и отсутствие вшитых IP/секретов.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, ROOT), 'utf8');
 
-describe('шаблон мониторинга Beszel (#1349)', () => {
+describe('шаблон мониторинга Beszel (#1349, #1706)', () => {
   const baseCompose = read('infra/monitoring/beszel/docker-compose.yml');
-  const smartCompose = read('infra/monitoring/beszel/docker-compose.smart.yml');
   const nvidiaCompose = read('infra/monitoring/beszel/docker-compose.nvidia.yml');
   const envExample = read('infra/monitoring/beszel/.env.example');
   const runbook = read('docs/runbooks/host-monitoring.md');
 
-  it('использует только закреплённые semver-теги образов без :latest', () => {
+  it('использует только закреплённые semver-теги с @sha256: digest без :latest', () => {
     for (const [name, content] of [
       ['docker-compose.yml', baseCompose],
       ['docker-compose.nvidia.yml', nvidiaCompose],
@@ -29,21 +28,45 @@ describe('шаблон мониторинга Beszel (#1349)', () => {
         `${name} не должен использовать плавающий тег :latest`,
       );
     }
-    assert.match(baseCompose, /image:\s*henrygd\/beszel:\d+\.\d+\.\d+/);
-    assert.match(baseCompose, /henrygd\/beszel-agent:\d+\.\d+\.\d+-alpine/);
-    assert.match(nvidiaCompose, /henrygd\/beszel-agent-nvidia:\d+\.\d+\.\d+/);
+    assert.match(baseCompose, /image:\s*henrygd\/beszel:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}/);
+    assert.match(baseCompose, /henrygd\/beszel-agent:\d+\.\d+\.\d+-alpine@sha256:[a-f0-9]{64}/);
+    assert.match(baseCompose, /tecnativa\/docker-socket-proxy:v\d+\.\d+\.\d+@sha256:[a-f0-9]{64}/);
+    assert.match(nvidiaCompose, /henrygd\/beszel-agent-nvidia:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}/);
   });
 
-  it('соблюдает hardening: Unix socket, loopback-дефолт, шифрование настроек, CONTAINER_DETAILS=false, cap_drop: ALL', () => {
-    assert.ok(
-      baseCompose.includes('/var/run/docker.sock:/var/run/docker.sock:ro'),
-      'docker.sock должен монтироваться с :ro (защита файла сокета от модификации)',
-    );
+  it('изолирует docker.sock через read-only socket-proxy и включает read_only: true на всех контейнерах', () => {
+    const proxySection =
+      baseCompose.match(/ {2}socket-proxy:\r?\n[\s\S]*?(?=\r?\n {2}beszel:)/)?.[0] ?? '';
     const hubSection =
       baseCompose.match(/ {2}beszel:\r?\n[\s\S]*?(?=\r?\n {2}beszel-agent:)/)?.[0] ?? '';
+    const agentSection =
+      baseCompose.match(/ {2}beszel-agent:\r?\n[\s\S]*?(?=\r?\nvolumes:)/)?.[0] ?? '';
+
+    assert.ok(
+      proxySection.includes('/var/run/docker.sock:/var/run/docker.sock:ro'),
+      'docker.sock должен быть примонтирован только к socket-proxy',
+    );
+    assert.ok(proxySection.includes("POST: '0'"), 'socket-proxy обязан запрещать POST-мутации');
+    assert.ok(
+      proxySection.includes("CONTAINERS: '1'"),
+      'socket-proxy открывает только чтение контейнеров',
+    );
+    assert.ok(proxySection.includes("INFO: '1'"), 'socket-proxy открывает только чтение INFO');
+    assert.ok(
+      proxySection.includes("'127.0.0.1:${BESZEL_DOCKER_PROXY_PORT:-2375}:2375'"),
+      'socket-proxy обязан публиковаться строго на 127.0.0.1',
+    );
+    assert.ok(
+      !agentSection.includes('/var/run/docker.sock'),
+      'beszel-agent не должен напрямую монтировать /var/run/docker.sock (W17-13)',
+    );
+    assert.ok(
+      agentSection.includes("DOCKER_HOST: 'tcp://127.0.0.1:${BESZEL_DOCKER_PROXY_PORT:-2375}'"),
+      'beszel-agent обязан читать Docker API через локальный socket-proxy',
+    );
     assert.ok(
       hubSection.includes("CONTAINER_DETAILS: 'false'"),
-      'CONTAINER_DETAILS: false обязан быть задан именно в сервисе beszel (Hub), чтобы закрыть эндпоинты логов контейнеров',
+      'CONTAINER_DETAILS: false обязан быть задан именно в сервисе beszel (Hub)',
     );
     assert.ok(
       baseCompose.includes('LISTEN: /beszel_socket/beszel.sock'),
@@ -61,51 +84,38 @@ describe('шаблон мониторинга Beszel (#1349)', () => {
       baseCompose.includes("'--encryptionEnv'") && baseCompose.includes('BESZEL_ENCRYPTION_KEY'),
       'настройки PocketBase (включая SMTP-пароль) обязаны шифроваться через --encryptionEnv',
     );
-    assert.ok(
-      !baseCompose.includes('ports:'),
-      'beszel использует network_mode: host для исключения обхода UFW через Docker DNAT',
-    );
-    const hostNetHits = baseCompose.match(/^\s*network_mode:\s*host$/gm) ?? [];
-    assert.equal(hostNetHits.length, 2, 'оба сервиса должны использовать network_mode: host');
+    const readOnlyHits = baseCompose.match(/^\s*read_only:\s*true$/gm) ?? [];
+    assert.equal(readOnlyHits.length, 3, 'все 3 сервиса обязаны работать с read_only: true');
     const capDropHits = baseCompose.match(/^\s*cap_drop:\r?\n\s*- ALL$/gm) ?? [];
-    assert.equal(
-      capDropHits.length,
-      2,
-      'оба сервиса обязаны сбрасывать все capabilities (cap_drop: ALL)',
-    );
+    assert.equal(capDropHits.length, 3, 'все 3 сервиса обязаны сбрасывать все capabilities');
     const noNewPrivHits = baseCompose.match(/^\s*- no-new-privileges:true$/gm) ?? [];
-    assert.equal(noNewPrivHits.length, 2, 'оба сервиса обязаны включать no-new-privileges:true');
-    assert.ok(
-      baseCompose.includes('beszel_agent_data:/var/lib/beszel-agent'),
-      'каталог состояния агента должен быть именованным Docker-томом для работы при cap_drop: ALL',
-    );
-    assert.ok(baseCompose.includes('mem_limit: ${BESZEL_MEM_LIMIT:-128m}'));
-    assert.ok(baseCompose.includes('mem_limit: ${BESZEL_AGENT_MEM_LIMIT:-128m}'));
+    assert.equal(noNewPrivHits.length, 3, 'все 3 сервиса обязаны включать no-new-privileges:true');
   });
 
-  it('оверлеи S.M.A.R.T. и NVIDIA GPU подключают read-only устройства (:r), минимальные права и nvml', () => {
-    assert.ok(smartCompose.includes('SYS_RAWIO'));
-    assert.ok(smartCompose.includes('SYS_ADMIN'));
+  it('не выдаёт CAP_SYS_ADMIN/SYS_RAWIO и удалил привилегированный smart-оверлей (W17-13)', () => {
+    assert.equal(
+      existsSync(new URL('infra/monitoring/beszel/docker-compose.smart.yml', ROOT)),
+      false,
+      'привилегированный docker-compose.smart.yml должен быть удалён (S.M.A.R.T. собирается на хосте)',
+    );
     assert.ok(
-      smartCompose.includes(
-        "${BESZEL_SMART_DEVICE:-/dev/nvme0}:${BESZEL_SMART_DEVICE:-/dev/nvme0}:r'",
-      ),
-      'оверлей S.M.A.R.T. обязан монтировать контроллер диска строго :r',
+      !/^\s*cap_add:/m.test(nvidiaCompose),
+      'nvidia-оверлей не должен добавлять capabilities',
+    );
+    assert.ok(
+      !/^\s*-\s*SYS_ADMIN\b/m.test(nvidiaCompose),
+      'nvidia-оверлей не должен выдавать CAP_SYS_ADMIN',
+    );
+    assert.ok(
+      !/^\s*-\s*SYS_RAWIO\b/m.test(nvidiaCompose),
+      'nvidia-оверлей не должен выдавать CAP_SYS_RAWIO',
     );
     assert.ok(nvidiaCompose.includes('GPU_COLLECTOR: nvml'));
     assert.ok(nvidiaCompose.includes('driver: nvidia'));
-    assert.ok(nvidiaCompose.includes('SYS_RAWIO'));
-    assert.ok(nvidiaCompose.includes('SYS_ADMIN'));
-    assert.ok(
-      nvidiaCompose.includes(
-        "${BESZEL_SMART_DEVICE:-/dev/nvme0}:${BESZEL_SMART_DEVICE:-/dev/nvme0}:r'",
-      ),
-      'оверлей NVIDIA обязан монтировать контроллер диска строго :r',
-    );
   });
 
   it('шаблон и runbook не содержат жёстко вшитых не-loopback IP и предзаполненных секретов', () => {
-    const combined = [baseCompose, smartCompose, nvidiaCompose, envExample, runbook].join('\n');
+    const combined = [baseCompose, nvidiaCompose, envExample, runbook].join('\n');
     const ips = combined.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? [];
     for (const ip of ips) {
       assert.equal(

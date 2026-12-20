@@ -4,9 +4,9 @@
 
 **Почему отдельный стек (`/srv/monitoring`), а не экран внутри `nodus_api`:**
 
-- `/var/run/docker.sock` не пробрасывается в публичный веб-бэкенд `nodus_api` (в Linux bind-mount сокета даже с `:ro` даёт root-эквивалентный доступ к Docker daemon; в отдельном стеке риск ограничен тем, что агент не принимает сетевых подключений — только локальный Unix socket с Ed25519-ключом Hub, `CONTAINER_DETAILS=false`; при повышенных требованиях можно дополнительно поставить `docker-socket-proxy` через `DOCKER_HOST`);
+- `/var/run/docker.sock` не пробрасывается ни в публичный веб-бэкенд `nodus_api`, ни напрямую в `beszel-agent`: доступ к Docker API изолирован read-only прокси `docker-socket-proxy` (`CONTAINERS=1`, `INFO=1`, `POST=0`) на loopback `127.0.0.1:2375`; сам агент слушает только локальный Unix socket с Ed25519-ключом Hub (`CONTAINER_DETAILS=false`), без выдачи `CAP_SYS_ADMIN` / `CAP_SYS_RAWIO`;
 - мониторинг остаётся живым и отправляет алерты, даже если стек Nodus остановлен или перегружен;
-- потребление ~25–40 МБ ОЗУ, закреплённые теги образов, сброшенные Linux capabilities (`cap_drop: ALL`), шифрование настроек БД (`--encryptionEnv`).
+- потребление ~30–50 МБ ОЗУ, закреплённые по `@sha256:` образы, `read_only: true`, сброшенные Linux capabilities (`cap_drop: ALL`), шифрование настроек БД (`--encryptionEnv`).
 
 **Предусловия:**
 
@@ -29,7 +29,6 @@ sudo chown 0:0 /srv/monitoring/beszel_data
 sudo chmod 700 /srv/monitoring/beszel_data
 
 cp /opt/nodus-repo/infra/monitoring/beszel/docker-compose.yml /srv/monitoring/
-cp /opt/nodus-repo/infra/monitoring/beszel/docker-compose.smart.yml /srv/monitoring/
 cp /opt/nodus-repo/infra/monitoring/beszel/docker-compose.nvidia.yml /srv/monitoring/
 cp /opt/nodus-repo/infra/monitoring/beszel/.env.example /srv/monitoring/.env
 chmod 600 /srv/monitoring/.env
@@ -69,24 +68,22 @@ ssh -L 8090:127.0.0.1:8090 <user>@<SERVER_IP>
      ```
    - нажмите **Add System** для сохранения узла.
 
-### 3. Запуск локального агента (Docker stats + S.M.A.R.T. + опционально NVIDIA GPU)
+### 3. Запуск локального агента (Docker stats через socket-proxy + опционально NVIDIA GPU)
 
-Выберите оверлей под железо хоста (в обоих оверлеях контроллер диска проброшен строго `:r` — read-only):
+S.M.A.R.T. физических дисков собирается безопасным хостовым systemd-таймером `scripts/prod-disks-health.mjs` (раздел 7) — выдавать контейнеру `CAP_SYS_ADMIN` / `CAP_SYS_RAWIO` и `/dev/nvme*` не требуется.
+Docker-метрики читаются через локальный read-only `socket-proxy` (`127.0.0.1:2375`, `CONTAINERS=1`, `INFO=1`, `POST=0`, `EXEC=0`). Допущение доверия: `nodus-server` — выделенный хост без посторонних локальных пользователей; при необходимости дополнительной изоляции доступ к `127.0.0.1:2375` ограничивается правилом `iptables -m owner`.
 
 ```bash
 cd /srv/monitoring
 
-# Хост с NVIDIA GPU и S.M.A.R.T.:
+# Хост с NVIDIA GPU:
 docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
 
-# Хост без NVIDIA GPU, только S.M.A.R.T.:
-# docker compose -f docker-compose.yml -f docker-compose.smart.yml up -d
-
-# Базовый вариант без S.M.A.R.T. и GPU:
+# Базовый вариант без NVIDIA GPU:
 # docker compose up -d
 ```
 
-> Чтобы `docker compose up -d` всегда применял выбранный оверлей без флагов `-f`, добавьте в `/srv/monitoring/.env` строку `COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml` (или `docker-compose.smart.yml`).
+> Чтобы `docker compose up -d` всегда применял GPU-оверлей без флагов `-f`, добавьте в `/srv/monitoring/.env` строку `COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml`.
 
 ### 4. Опциональный прямой веб-доступ без SSH (только HTTPS + IP администраторов)
 
@@ -109,7 +106,7 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
    - **Disk usage:** ≥ 80% — предупреждение заранее до переполнения диска;
    - **Memory usage:** ≥ 90% (5 мин) — риск OOM-killer;
    - **CPU usage:** ≥ 90% (10 мин) — затяжная перегрузка;
-   - **S.M.A.R.T. / Temperature:** раннее предупреждение о деградации SSD.
+   - **Temperature:** раннее предупреждение о перегреве хоста/GPU (S.M.A.R.T. дисков контролируется хостовым таймером в разделе 7 и вкладке «Хранилище» Nodus).
 
 ### 6. Подключение дополнительных серверов компании (опционально)
 
@@ -161,15 +158,15 @@ sudo systemctl start nodus-disks-health.service
 cat /srv/nodus/status/disks-health.json
 ```
 
-При добавлении, замене или переносе системы на новые диски скрипт автоматически обнаружит актуальное железо через `smartctl --scan -j` при следующем запуске таймера; если таймер перестанет обновлять файл более 24 часов, портал подсветит индикатор предупреждением.
+При добавлении, замене или переносе системы на новые диски скрипт автоматически обнаружит актуальное железо через `smartctl --scan-open -j` при следующем запуске таймера; если таймер перестанет обновлять файл более 24 часов, портал подсветит индикатор предупреждением.
 
 ## Проверка результата
 
-- `docker ps --filter name=nodus_beszel` — оба контейнера `nodus_beszel` и `nodus_beszel_agent` в статусе `Up (healthy)`.
-- Через SSH-туннель `http://localhost:8090` видны графики CPU, ОЗУ, свободное место на диске, вкладка S.M.A.R.T. (NVMe/SATA), GPU (при оверлее NVIDIA) и все контейнеры Nodus (без вывода их логов: `CONTAINER_DETAILS=false`).
+- `docker ps --filter name=nodus_beszel` — все три контейнера (`nodus_beszel_socket_proxy`, `nodus_beszel` и `nodus_beszel_agent`) в статусе `Up` / `Up (healthy)`.
+- Через SSH-туннель `http://localhost:8090` видны графики CPU, ОЗУ, свободное место на диске, GPU (при оверлее NVIDIA) и все контейнеры Nodus (без вывода их логов: `CONTAINER_DETAILS=false`); состояние S.M.A.R.T. физических дисков отображается во вкладке «Хранилище» Nodus (раздел 7).
 - Порт `8090` слушает только `127.0.0.1` (`ss -tlnp | grep 8090`), из интернета и общей LAN недоступен.
 - Доставлено тестовое письмо-алерт на корпоративную почту.
-- После `sudo reboot` оба контейнера поднимаются автоматически (`restart: unless-stopped`).
+- После `sudo reboot` все три контейнера поднимаются автоматически (`restart: unless-stopped`).
 
 ## Откат
 

@@ -116,8 +116,10 @@ docker logs --since 5m nodus_api 2>&1 | grep -iE "error|migrat" | tail -20
 1. `node /opt/nodus-repo/scripts/prod-deploy.mjs --version <предыдущая> --prod-dir /srv/nodus` (или кнопка `deploy-portal.yml` в `passat-project/nodus-ops`) — переключение на прошлые образы без пересборки (предыдущая версия — в `/srv/nodus/deployments.log`).
 2. **Миграции назад не откатываются** (только вперёд, навык
    `prisma-migrations`): expand-миграции (новые таблицы/колонки) старому коду
-   не мешают; если выпуск содержал contract-изменение (drop/rename) — откат
-   кода невозможен без восстановления БД, STOP & ASK владельца.
+   не мешают; если выпуск содержал не-expand изменение (drop/rename, например
+   `20270101100000_assistant_context_checkpoints`) — простой откат
+   `--version <предыдущая>` несовместим со схемой БД и требует восстановления
+   из предрелизного `pg_dump` бэкапа (`pre-YYYYMMDD-HHMMSS.sql.gz`), STOP & ASK владельца.
 3. Доклад владельцу + issue `type:bug` с механизмом; тег сломанного выпуска не
    удаляется (история), исправление выходит следующим патчем.
 

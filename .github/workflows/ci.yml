@@ -73,6 +73,8 @@ jobs:
             -v "$PWD:/repo:ro" -w /repo \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             dir . --config .gitleaks.toml --redact --verbose
+      - name: Проверка отсутствия локальных материалов в git
+        run: node scripts/guard-local-only.mjs --tracked
 
   # Fail-fast джоба (#1218): за ~30–40 секунд проверяет форматирование, аудит
   # зависимостей и тесты скриптов до завершения тяжёлых тестов.
@@ -766,10 +768,10 @@ jobs:
     env:
       DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
       REDIS_URL: redis://localhost:6379
-      # Тестовый секрет (не продовый); COOKIE_SECURE=false — e2e ходит по http://localhost.
+      # Тестовый секрет (не продовый); сборка идёт в production, а шаг запуска API
+      # включает development + COOKIE_SECURE=false для http://127.0.0.1 без TLS.
       JWT_SECRET: ci-e2e-test-secret-min-32-characters
       NODE_ENV: production
-      COOKIE_SECURE: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -816,6 +818,9 @@ jobs:
       - name: Запуск API
         run: nohup node apps/api/dist/main.js > /tmp/nodus-api.log 2>&1 &
         env:
+          # e2e ходит по http://127.0.0.1 без TLS; production строго запрещает COOKIE_SECURE=false.
+          NODE_ENV: development
+          COOKIE_SECURE: 'false'
           STORAGE_ENDPOINT: 127.0.0.1
           STORAGE_PORT: '9000'
           STORAGE_USE_SSL: 'false'
@@ -906,7 +911,6 @@ jobs:
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: ci-e2e-test-secret-min-32-characters
       NODE_ENV: production
-      COOKIE_SECURE: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -944,6 +948,9 @@ jobs:
       - name: Запуск API
         run: nohup node apps/api/dist/main.js > /tmp/nodus-api.log 2>&1 &
         env:
+          # e2e ходит по http://127.0.0.1 без TLS; production строго запрещает COOKIE_SECURE=false.
+          NODE_ENV: development
+          COOKIE_SECURE: 'false'
           STORAGE_ENDPOINT: 127.0.0.1
           STORAGE_PORT: '9000'
           STORAGE_USE_SSL: 'false'

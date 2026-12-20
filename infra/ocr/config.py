@@ -63,6 +63,7 @@ class OcrServiceConfig:
     max_image_pixels: int
     max_upload_bytes: int
     max_pages_per_request: int
+    request_timeout_sec: float
     omp_threads: int
     workers: int
     device: str
@@ -113,6 +114,8 @@ def load_config() -> OcrServiceConfig:
         max_image_pixels=_int_env("OCR_MAX_IMAGE_PIXELS", 45_000_000, 1_000_000, 120_000_000),
         max_upload_bytes=_int_env("OCR_MAX_UPLOAD_BYTES", 150 * 1024 * 1024, 1_048_576, 300 * 1024 * 1024),
         max_pages_per_request=_int_env("OCR_MAX_PAGES_PER_REQUEST", 20, 1, 50),
+        # Серверный потолок времени выполнения одного HTTP-запроса OCR (#1706, W17-09).
+        request_timeout_sec=_float_env("OCR_REQUEST_TIMEOUT_SEC", 240.0, 5.0, 1800.0),
         omp_threads=_int_env("OCR_OMP_THREADS", 4, 1, 32),
         # Число независимых Uvicorn-воркеров (#1499): дефолт 1 (безопасный бюджет под 32 ГБ),
         # диапазон 1..4 (временный разгон при массовых бэкфиллах / миграциях).

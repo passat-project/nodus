@@ -62,13 +62,34 @@ describe('CoreMailConfig (#991)', () => {
     expect(optOut.systemSmtp?.requireTls).toBe(false);
   });
 
-  it('разрешает stub-режим в dev/test с локальным fallback URL, но требует https APP_PUBLIC_URL в prod', () => {
+  it('разрешает stub-режим в dev/test, но запрещает его в production и отвязывает от MAIL_SMTP_MODE (W17-19)', () => {
     const devStub = new CoreMailConfig({ NODE_ENV: 'test', SYSTEM_MAIL_MODE: 'stub' });
     expect(devStub.isSystemAvailable).toBe(true);
     expect(devStub.appPublicUrl).toBe('http://localhost:5173');
     expect(devStub.useSafeStub).toBe(true);
 
-    const prodStubNoUrl = new CoreMailConfig({ NODE_ENV: 'production', SYSTEM_MAIL_MODE: 'stub' });
-    expect(prodStubNoUrl.isSystemAvailable).toBe(false);
+    // MAIL_SMTP_MODE=stub корреспонденции больше НЕ переводит системную почту в stub.
+    const independent = new CoreMailConfig({
+      NODE_ENV: 'development',
+      APP_PUBLIC_URL: 'http://localhost:5173',
+      MAIL_SMTP_MODE: 'stub',
+      MAIL_SMTP_ALLOW_REAL: 'true',
+      SYSTEM_MAIL_SMTP_HOST: 'smtp.passatproekt.by',
+      SYSTEM_MAIL_SMTP_USER: 'robot@passatproekt.by',
+      SYSTEM_MAIL_SMTP_PASSWORD: 'secret',
+      SYSTEM_MAIL_FROM_ADDRESS: 'robot@passatproekt.by',
+    });
+    expect(independent.systemStub).toBe(false);
+    expect(independent.useSafeStub).toBe(false);
+
+    // В production SYSTEM_MAIL_MODE=stub игнорируется (fail-closed).
+    const prodStub = new CoreMailConfig({
+      NODE_ENV: 'production',
+      APP_PUBLIC_URL: 'https://nodus.passatproekt.by',
+      SYSTEM_MAIL_MODE: 'stub',
+    });
+    expect(prodStub.systemStub).toBe(false);
+    expect(prodStub.isSystemAvailable).toBe(false);
+    expect(prodStub.useSafeStub).toBe(false);
   });
 });

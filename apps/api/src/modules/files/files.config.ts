@@ -5,6 +5,8 @@
  */
 import type { InjectionToken } from '@nestjs/common';
 
+import { parseBooleanEnv } from '../../core/config/env-helpers.js';
+
 export interface FilesConfig {
   endpoint: string;
   port: number;
@@ -36,7 +38,7 @@ export function getFilesConfig(env: NodeJS.ProcessEnv = process.env): FilesConfi
   return {
     endpoint: env.STORAGE_ENDPOINT ?? '127.0.0.1',
     port: Number(env.STORAGE_PORT ?? 9000),
-    useSSL: env.STORAGE_USE_SSL === 'true',
+    useSSL: parseBooleanEnv(env.STORAGE_USE_SSL, false),
     bucket: env.STORAGE_BUCKET ?? 'nodus-files',
     accessKey,
     secretKey,

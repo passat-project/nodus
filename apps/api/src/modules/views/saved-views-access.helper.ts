@@ -54,7 +54,8 @@ export async function assertSavedViewSystemAdmin(
   if (!roles) {
     throw DomainException.forbidden('System administrator role required');
   }
-  const roleList = await roles.effectiveRoles(user.id);
+  // На привилегированных операциях с корпоративными фильтрами обходим 30-с кэш ролей (W17-28).
+  const roleList = await roles.effectiveRoles(user.id, undefined, { fresh: true });
   if (!roleList.some((r) => r.code === SystemRole.ADMIN)) {
     throw DomainException.forbidden('Only system administrator can manage company filters');
   }

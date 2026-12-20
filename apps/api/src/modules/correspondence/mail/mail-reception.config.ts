@@ -1,5 +1,6 @@
 import { Injectable, type InjectionToken } from '@nestjs/common';
 
+import { parseBooleanEnv } from '../../../core/config/env-helpers.js';
 import { unquoteEnvValue as unquote } from '../../../core/mail/core-mail.config.js';
 
 /**
@@ -21,6 +22,8 @@ export interface MailSmtpConfig {
   port: number;
   user: string;
   password: string;
+  /** Принудительный STARTTLS на порту 587 (fail-closed по умолчанию, W17-18). */
+  requireTls: boolean;
 }
 
 /** Токен внедрения: у конфига параметр конструктора (env для тестов) —
@@ -65,25 +68,31 @@ export class MailReceptionConfig {
     const smtpHost = unquote(source.MAIL_SMTP_HOST);
     const smtpUser = unquote(source.MAIL_SMTP_USER);
     const smtpPassword = unquote(source.MAIL_SMTP_PASSWORD);
+    const rawSmtpPort = Number(unquote(source.MAIL_SMTP_PORT) ?? 587);
+    const smtpPort =
+      Number.isInteger(rawSmtpPort) && rawSmtpPort >= 1 && rawSmtpPort <= 65535 ? rawSmtpPort : 587;
+    const requireTls = parseBooleanEnv(unquote(source.MAIL_SMTP_REQUIRE_TLS), true);
     this.smtp =
       smtpHost && smtpUser && smtpPassword
         ? {
             host: smtpHost,
-            port: Number(unquote(source.MAIL_SMTP_PORT) ?? 587) || 587,
+            port: smtpPort,
             user: smtpUser,
             password: smtpPassword,
+            requireTls,
           }
         : null;
     this.pollMinutes = Math.max(1, Number(source.MAIL_POLL_MINUTES ?? 10));
     // .env владельца использует короткое имя MAIL_FROM (контур Керio 23.10):
     // каноническое MAIL_FROM_ADDRESS главнее, короткое — совместимость.
     this.fromAddress = unquote(source.MAIL_FROM_ADDRESS) || unquote(source.MAIL_FROM) || null;
-    this.smtpStub = unquote(source.MAIL_SMTP_MODE) === 'stub';
-    this.testRedirectTo = unquote(source.MAIL_TEST_REDIRECT) || null;
     const nodeEnv = unquote(source.NODE_ENV) ?? process.env.NODE_ENV ?? 'development';
     this.isProduction = nodeEnv === 'production';
     this.isTest = nodeEnv === 'test';
-    this.allowRealInNonProd = unquote(source.MAIL_SMTP_ALLOW_REAL) === 'true';
+    // В production stub-режим запрещён (W17-19).
+    this.smtpStub = !this.isProduction && unquote(source.MAIL_SMTP_MODE) === 'stub';
+    this.testRedirectTo = unquote(source.MAIL_TEST_REDIRECT) || null;
+    this.allowRealInNonProd = parseBooleanEnv(unquote(source.MAIL_SMTP_ALLOW_REAL), false);
   }
 
   /** Приём вооружён: и флаг (проверяет сервис), и соединение настроено. */

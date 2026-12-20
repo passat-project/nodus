@@ -1,29 +1,27 @@
 #!/usr/bin/env node
-// Смок прода (#562, #1348): обязательный шаг каждой выкатки.
+// Смок прода (#562, #1348, #1706 W17-26): обязательный шаг каждой выкатки.
 // Самодостаточный файл (без локальных импортов): `prod-deploy.mjs` извлекает
 // этот скрипт целиком в `/srv/nodus/kit/<tag>/prod-smoke.mjs`.
 //
 // Проверяет:
-//  1. главную страницу (`GET ${base}`);
-//  2. сквозной публичный путь `Caddy/Cloudflare → nginx → nodus_api`
-//     (`GET ${base}/api/v1/health`) — ловит 502 Bad Gateway на прокси (#1348);
-//  3. прямой health контейнера API (`GET ${api}/api/v1/health`, если не задан
-//     `--no-api`) — помогает отличить падение API от сбоя прокси;
-//  4. раздачу десктоп-оболочки (`/desktop/latest.json`, NSIS-URL и скачивание).
+//  1. главную страницу (`GET ${base}` + маркер SPA `<div id="root"` / `<title>`);
+//  2. сквозной публичный readiness `Caddy/Cloudflare → nginx → nodus_api`
+//     (`GET ${base}/api/v1/health/ready`) — проверяет БД, Redis и прокси;
+//  3. прямой readiness контейнера API (`GET ${api}/api/v1/health/ready`, если не `--no-api`);
+//  4. сквозной WebSocket-шлюз (`GET ${base}/socket.io/?EIO=4&transport=polling` → `0{`);
+//  5. раздачу десктоп-оболочки (`/desktop/latest.json`, совпадение origin/https NSIS-URL и скачивание).
 //
-//   node scripts/prod-smoke.mjs [--base https://nodus.by]
-//        [--api http://localhost:3001 | --no-api]
+//   node scripts/prod-smoke.mjs --base https://nodus.passatproekt.by
+//        [--api http://127.0.0.1:3001 | --no-api]
 //        [--desktop-version X.Y.Z] [--allow-no-desktop]
-//
-// --allow-no-desktop — для порталов без раздачи оболочки (клиентские коробки
-// без десктопа): 404 манифеста тогда не ошибка, а пропуск.
 
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Минимальный размер валидного NSIS-установщика оболочки, байт. */
 export const MIN_INSTALLER_BYTES = 1024 * 1024;
-/** Стандартный таймаут HTTP-запросов смока (главная, health, манифест), мс. */
+/** Стандартный таймаут HTTP-запросов смока (главная, health, socket.io, манифест), мс. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 /** Расширенный таймаут скачивания NSIS-установщика (~10–30 МБ), мс. */
 export const INSTALLER_REQUEST_TIMEOUT_MS = 60_000;
@@ -33,8 +31,8 @@ export const INSTALLER_REQUEST_TIMEOUT_MS = 60_000;
  * Принимает инъекцию `fetchImpl` и порогов для детерминированных юнит-тестов.
  */
 export async function runProdSmoke({
-  base = 'https://nodus.by',
-  api = 'http://localhost:3001',
+  base,
+  api = 'http://127.0.0.1:3001',
   checkApi = true,
   expectedVersion = null,
   allowNoDesktop = false,
@@ -43,8 +41,13 @@ export async function runProdSmoke({
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   installerTimeoutMs = INSTALLER_REQUEST_TIMEOUT_MS,
 } = {}) {
+  const rawBase = String(base ?? '').trim();
+  if (!rawBase) {
+    throw new Error('не задан базовый URL портала (--base или NODUS_PUBLIC_URL / APP_PUBLIC_URL)');
+  }
+  const baseUrl = new URL(rawBase);
   /** Нормализованный базовый URL портала без хвостового слэша. */
-  const normalizedBase = String(base).replace(/\/+$/, '');
+  const normalizedBase = rawBase.replace(/\/+$/, '');
   /** Нормализованный прямой URL контейнера API без хвостового слэша. */
   const normalizedApi = String(api).replace(/\/+$/, '');
   /** Накопленный список результатов проверок. */
@@ -66,6 +69,7 @@ export async function runProdSmoke({
         ok: true,
         status: response.status,
         headers: response.headers,
+        text: () => (typeof response.text === 'function' ? response.text() : Promise.resolve('')),
         json: () => response.json(),
         arrayBuffer: () => response.arrayBuffer(),
       };
@@ -75,20 +79,22 @@ export async function runProdSmoke({
     }
   }
 
-  /** Проверяет доступность главной HTML-страницы портала. */
+  /** Проверяет доступность главной HTML-страницы портала и наличие SPA-маркера. */
   async function checkMainPage() {
     const response = await request(normalizedBase, { label: 'главная страница' });
     if (!response.ok) return;
     const type = response.headers.get('content-type') ?? '';
+    const html = await response.text().catch(() => '');
+    const hasAppMarker = /<div\s+id=["']root["']|<title>[^<]*Nodus/i.test(html);
     record(
       'главная страница',
-      response.status === 200 && type.includes('text/html'),
-      `HTTP ${response.status}, ${type}`,
+      response.status === 200 && type.includes('text/html') && hasAppMarker,
+      `HTTP ${response.status}, ${type}${hasAppMarker ? '' : ' (нет маркера SPA Nodus)'}`,
     );
   }
 
-  /** Проверяет endpoint `/api/v1/health` по заданному URL и имени проверки. */
-  async function checkHealthEndpoint(url, label) {
+  /** Проверяет readiness-эндпоинт `/api/v1/health/ready` (реальная готовность БД и Redis). */
+  async function checkReadinessEndpoint(url, label) {
     const response = await request(url, { label });
     if (!response.ok) return;
     const status = await response
@@ -102,7 +108,23 @@ export async function runProdSmoke({
     );
   }
 
-  /** Проверяет манифест `/desktop/latest.json`, абсолютность NSIS-URL и скачивание установщика. */
+  /** Проверяет сквозной маршрут WebSocket-шлюза (`/socket.io/?EIO=4&transport=polling`). */
+  async function checkSocketIo() {
+    const label = 'публичный ws: socket.io';
+    const response = await request(`${normalizedBase}/socket.io/?EIO=4&transport=polling`, {
+      label,
+    });
+    if (!response.ok) return;
+    const body = await response.text().catch(() => '');
+    const handshakeOk = response.status === 200 && body.startsWith('0{');
+    record(
+      label,
+      handshakeOk,
+      `HTTP ${response.status}${handshakeOk ? ', Engine.IO handshake ok' : ', неожиданный ответ'}`,
+    );
+  }
+
+  /** Проверяет манифест `/desktop/latest.json`, совпадение origin/схемы NSIS-URL и скачивание. */
   async function checkDesktop() {
     const manifestUrl = `${normalizedBase}/desktop/latest.json`;
     const response = await request(manifestUrl, { label: 'манифест оболочки' });
@@ -126,13 +148,29 @@ export async function runProdSmoke({
 
     const nsis = manifest?.platforms?.['windows-x86_64-nsis'];
     const url = String(nsis?.url ?? '');
-    const absolute = /^https?:\/\//.test(url);
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      parsedUrl = null;
+    }
+    const protocolOk =
+      parsedUrl !== null &&
+      (baseUrl.protocol === 'https:'
+        ? parsedUrl.protocol === 'https:'
+        : parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:');
+    const originOk = parsedUrl !== null && parsedUrl.origin === baseUrl.origin;
+    const urlOk = Boolean(nsis) && protocolOk && originOk;
     record(
       'манифест: NSIS-URL',
-      Boolean(nsis) && absolute,
-      nsis ? url : 'нет платформы windows-x86_64-nsis',
+      urlOk,
+      !nsis
+        ? 'нет платформы windows-x86_64-nsis'
+        : urlOk
+          ? url
+          : `${url} (ожидался origin ${baseUrl.origin})`,
     );
-    if (!absolute) return;
+    if (!urlOk) return;
 
     const installer = await request(url, {
       timeoutMs: installerTimeoutMs,
@@ -156,13 +194,19 @@ export async function runProdSmoke({
   }
 
   await checkMainPage();
-  // Сквозная проверка через публичный вход (Caddy/Cloudflare → nginx → api):
-  // обязательна всегда, чтобы ловить 502 Bad Gateway при устаревшем IP в nginx (#1348).
-  await checkHealthEndpoint(`${normalizedBase}/api/v1/health`, 'публичный api: health');
-  // Прямая проверка контейнера API: отделяет падение API от поломки прокси.
+  // Сквозной readiness через Caddy/Cloudflare → nginx → api: проверяет БД, Redis и прокси (W17-26).
+  await checkReadinessEndpoint(
+    `${normalizedBase}/api/v1/health/ready`,
+    'публичный api: health/ready',
+  );
+  // Прямая проверка readiness контейнера API: отделяет падение API от поломки прокси.
   if (checkApi) {
-    await checkHealthEndpoint(`${normalizedApi}/api/v1/health`, 'прямой api: health');
+    await checkReadinessEndpoint(
+      `${normalizedApi}/api/v1/health/ready`,
+      'прямой api: health/ready',
+    );
   }
+  await checkSocketIo();
   await checkDesktop();
 
   return {
@@ -202,21 +246,35 @@ export function parseArgs(argv) {
   return out;
 }
 
-/** Проверяет, запущен ли файл напрямую через `node scripts/prod-smoke.mjs` (а не импортирован тестом). */
+/** Проверяет, запущен ли файл напрямую через `node scripts/prod-smoke.mjs` (с учётом симлинков). */
 function isDirectRun(metaUrl, entryArg) {
   if (!entryArg) return false;
-  return resolve(fileURLToPath(metaUrl)) === resolve(entryArg);
+  try {
+    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(resolve(entryArg));
+  } catch {
+    return resolve(fileURLToPath(metaUrl)) === resolve(entryArg);
+  }
 }
 
 if (isDirectRun(import.meta.url, process.argv[1])) {
   const args = parseArgs(process.argv.slice(2));
-  const report = await runProdSmoke({
-    base: args.base ?? 'https://nodus.by',
-    api: args.api ?? 'http://localhost:3001',
-    checkApi: args.noApi !== true,
-    expectedVersion: args.desktopVersion ? String(args.desktopVersion) : null,
-    allowNoDesktop: args.allowNoDesktop === true,
-  });
-  console.log(formatTable(report.base, report.results));
-  process.exit(report.ok ? 0 : 1);
+  const resolvedBase =
+    args.base ||
+    process.env.NODUS_PUBLIC_URL ||
+    process.env.APP_PUBLIC_URL ||
+    (process.env.NODUS_DOMAIN ? `https://${process.env.NODUS_DOMAIN}` : '');
+  try {
+    const report = await runProdSmoke({
+      base: resolvedBase,
+      api: args.api ?? 'http://127.0.0.1:3001',
+      checkApi: args.noApi !== true,
+      expectedVersion: args.desktopVersion ? String(args.desktopVersion) : null,
+      allowNoDesktop: args.allowNoDesktop === true,
+    });
+    console.log(formatTable(report.base, report.results));
+    process.exit(report.ok ? 0 : 1);
+  } catch (error) {
+    console.error(`prod-smoke: ${error.message}`);
+    process.exit(1);
+  }
 }

@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import { parseBooleanEnv } from '../../../core/config/env-helpers.js';
+
 /** Конфигурация движка офисного просмотра (#138) из окружения
  *  (config-no-secrets: валидация — env.schema при старте). */
 export interface OfficeConfig {
@@ -17,8 +19,8 @@ export const OFFICE_CONFIG: InjectionToken = 'OFFICE_CONFIG';
 
 export function getOfficeConfig(env: NodeJS.ProcessEnv = process.env): OfficeConfig {
   return {
-    enabled: env.OFFICE_ENABLED === 'true' && Boolean(env.OFFICE_JWT_SECRET),
-    editEnabled: env.OFFICE_EDIT_ENABLED === 'true',
+    enabled: parseBooleanEnv(env.OFFICE_ENABLED, false) && Boolean(env.OFFICE_JWT_SECRET),
+    editEnabled: parseBooleanEnv(env.OFFICE_EDIT_ENABLED, false),
     jwtSecret: env.OFFICE_JWT_SECRET ?? null,
     apiInternalUrl: stripTrailingSlash(env.OFFICE_API_INTERNAL_URL ?? 'http://127.0.0.1:3001'),
     internalUrl: stripTrailingSlash(env.OFFICE_INTERNAL_URL ?? 'http://127.0.0.1:3013'),

@@ -24,10 +24,12 @@ try:
 except ImportError:  # pragma: no cover - на хосте без pdfium PDF-ветка не вызывается в unit-тестах
     pdfium = None
 
+_HEIF_REGISTERED = False
 try:
     import pillow_heif
 
     pillow_heif.register_heif_opener()
+    _HEIF_REGISTERED = True
 except Exception:
     # На хосте без pillow-heif сервис продолжает работать со стандартными форматами.
     pass
@@ -36,6 +38,14 @@ except Exception:
 # фактический лимит `max_pixels` проверяется ДО декодирования каждого кадра (#1264).
 DEFAULT_MAX_IMAGE_PIXELS = 120_000_000
 Image.MAX_IMAGE_PIXELS = DEFAULT_MAX_IMAGE_PIXELS
+
+# Белый список форматов декодеров Pillow (#1706, W17-01): ограничивает автодетект
+# по magic-байтам только поддерживаемыми форматами сканов и исключает экзотические декодеры.
+# HEIF добавляется только при реально зарегистрированном плагине (иначе Pillow кидает KeyError).
+_BASE_IMAGE_FORMATS: tuple[str, ...] = ("JPEG", "PNG", "WEBP", "BMP", "TIFF")
+ALLOWED_IMAGE_FORMATS: tuple[str, ...] = (
+    (*_BASE_IMAGE_FORMATS, "HEIF") if _HEIF_REGISTERED else _BASE_IMAGE_FORMATS
+)
 
 
 @dataclass(frozen=True)
@@ -121,7 +131,7 @@ def iter_image_pages(
     yielded = 0
     # Путь на диске открываем напрямую без копирования в BytesIO; буферы оборачиваем потоком.
     image_input = data if isinstance(data, (str, Path)) else io.BytesIO(data)
-    with Image.open(image_input) as img:
+    with Image.open(image_input, formats=ALLOWED_IMAGE_FORMATS) as img:
         # Многокадровую обработку допускаем только для многостраничных сканов TIFF/HEIC (#1264);
         # анимированные WebP/GIF/PNG отдают только первый кадр.
         fmt = (img.format or "").upper()

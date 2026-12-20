@@ -76,11 +76,13 @@ export function collectDisksHealth(
   extraDevicesEnv = process.env.SMARTCTL_EXTRA_DEVICES,
   runner = runSmartctlJson,
 ) {
-  const scan = runner(['--scan', '-j']);
+  // Используем --scan-open (W17-22): на Linux обычный --scan возвращает type='scsi' для SATA-дисков
+  // /dev/sdX, а передача `-d scsi` ломает SAT-трансляцию. При отказе --scan-open падаем на --scan.
+  const scan = runner(['--scan-open', '-j']) ?? runner(['--scan', '-j']);
   const scannedEntries = Array.isArray(scan?.devices) ? scan.devices : [];
   const extraEntries = parseExtraDevicesEnv(extraDevicesEnv);
   if (scan === null && extraEntries.length === 0) {
-    throw new Error('smartctl --scan -j failed and no SMARTCTL_EXTRA_DEVICES configured');
+    throw new Error('smartctl --scan-open -j failed and no SMARTCTL_EXTRA_DEVICES configured');
   }
 
   const entries = [...scannedEntries, ...extraEntries];
@@ -91,8 +93,11 @@ export function collectDisksHealth(
 
   for (const entry of entries) {
     const devPath = typeof entry?.name === 'string' ? entry.name.trim() : '';
-    const devType = typeof entry?.type === 'string' ? entry.type.trim() : '';
+    const rawType = typeof entry?.type === 'string' ? entry.type.trim() : '';
     if (!SAFE_DEVICE_RE.test(devPath)) continue;
+    // Для блочных дисков /dev/sd* не навязываем `-d scsi` из --scan: даём smartctl автоопределить SAT/SCSI (W17-22).
+    const devType =
+      rawType.toLowerCase() === 'scsi' && /^\/dev\/sd[a-z]+$/i.test(devPath) ? '' : rawType;
     const scanKey = canonicalScanKey(devPath, devType);
     if (seenScanKeys.has(scanKey)) continue;
     seenScanKeys.add(scanKey);
@@ -107,13 +112,14 @@ export function collectDisksHealth(
 
     // Дедупликация одного физического накопителя по серийному номеру (только в памяти, не в JSON).
     const serial = typeof raw.serial_number === 'string' ? raw.serial_number.trim() : '';
-    if (serial) {
-      if (seenSerials.has(serial)) continue;
-      seenSerials.add(serial);
-    }
+    if (serial && seenSerials.has(serial)) continue;
 
     const item = parseSmartctlDevice(raw, devPath, devType);
-    if (item) parsed.push(item);
+    if (item) {
+      // Фиксируем serial строго ПОСЛЕ успешного парсинга (W17-22): неудачный опрос не блокирует SMARTCTL_EXTRA_DEVICES.
+      if (serial) seenSerials.add(serial);
+      parsed.push(item);
+    }
     if (parsed.length >= 32) break;
   }
 
