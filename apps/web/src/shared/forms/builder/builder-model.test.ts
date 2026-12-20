@@ -14,12 +14,13 @@ import {
   patchField,
   removeItem,
   setLock,
+  type BuilderField,
   type BuilderItem,
 } from './builder-model.js';
 
 /** Модель редактора окна (#496): перестановка, правки, оформление, замки. */
 
-const field = (key: string): BuilderItem<{ required: boolean }> => ({
+const field = (key: string): BuilderField<{ required: boolean }> => ({
   kind: 'field',
   key,
   label: null,

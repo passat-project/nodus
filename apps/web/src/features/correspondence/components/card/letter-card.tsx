@@ -80,14 +80,9 @@ export function LetterCard({ letterId }: { letterId: string }) {
   const noChatRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const panelExpanded = usePanelExpanded();
-  // Переходы ширины колонок включаем только после FLIP-раскрытия слайдера и
-  // первого измерения ряда, чтобы не анимировать стартовую геометрию.
+  // Переходы ширины колонок включаем только после FLIP-раскрытия слайдера и первого измерения ряда.
   const animateWidth = panelExpanded && rowWidth > 0;
-  const branchWidth = useLetterBranchWidth({
-    rowRef,
-    panelRef: branchRef,
-    chatRef: noChatRef,
-  });
+  const branchWidth = useLetterBranchWidth({ rowRef, panelRef: branchRef, chatRef: noChatRef });
   const [dataDragging, setDataDragging] = useState(false);
 
   const {

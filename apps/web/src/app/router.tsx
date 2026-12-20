@@ -1,4 +1,3 @@
-import { createElement } from 'react';
 import {
   createRootRoute,
   createRoute,
@@ -7,16 +6,13 @@ import {
   redirect,
 } from '@tanstack/react-router';
 
+import { withModuleGuard } from './module-guard.js';
 import { pageLoader, type PreloadablePage } from './page-loader.js';
 import { AppShell } from './shell/app-shell.js';
 import { automationBeforeLoad } from './legacy-automation-search.js';
 import { PAGE_IMPORTS, preloadPage } from './page-imports.js';
 import { RAIL_MODULES } from './shell/nav-registry.js';
-import {
-  NotFoundScreen,
-  RootNotFoundScreen,
-  RootRouterErrorScreen,
-} from './shell/system-screens.js';
+import { RootNotFoundScreen, RootRouterErrorScreen } from './shell/system-screens.js';
 import { resolveHidden, resolveOrder } from './shell/ui-prefs.js';
 import { useUiPrefsStore } from '../shared/preferences/ui-prefs-store.js';
 import { calendarAvailableForModules } from '../shared/api/calendar-available.js';
@@ -37,24 +33,6 @@ import { browserAllowsWarmup, warmCalendarData } from './shell/module-warmup.js'
  * router ↔ shell. Ниже — реэкспорт для прежних импортов.
  */
 export { pageLoader, type PreloadablePage };
-
-/**
- * Маршрутный гард фичефлагов модулей (I10, W16-07):
- * оборачивает ленивую страницу, сохраняя `preload`, и рендерит `NotFoundScreen`,
- * если модуль отключён для текущего пользователя.
- */
-function withModuleGuard<Props extends object>(
-  Page: PreloadablePage<Props>,
-  isEnabled: (modules: readonly string[] | undefined) => boolean,
-): PreloadablePage<Props> {
-  const Guarded: PreloadablePage<Props> = function GuardedPage(props: Props) {
-    const modules = useAuthStore((s) => s.user?.modules);
-    if (!isEnabled(modules)) return createElement(NotFoundScreen);
-    return createElement(Page, props);
-  };
-  Guarded.preload = () => Page.preload();
-  return Guarded;
-}
 
 const LoginPage = pageLoader(PAGE_IMPORTS.login);
 const ForgotPasswordPage = pageLoader(PAGE_IMPORTS.forgotPassword);

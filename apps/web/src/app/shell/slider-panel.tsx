@@ -19,11 +19,11 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { inputModality } from '../../shared/lib/input-modality.js';
 import { hasOpenPopperLayer, isEscapePassthrough } from '../../shared/lib/overlay-layers.js';
-import { isModalLayerOpen } from '../../shared/attention/modal-layers.js';
 import { PanelExpandedContext } from '../../shared/lib/panel-expanded.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { shellPanelHeight } from '../../shared/desktop/desktop-bridge.js';
 import { CardHeaderActionsContext } from './card-header-actions.js';
+import { handleSliderTabKey, hasOpenModalOverlay } from './slider-panel-focus.js';
 import { SliderPanelHeader } from './slider-panel-header.js';
 import { useRailHidden } from './rail-visibility.js';
 import { EDGE_W_COLLAPSED } from './right-rail.js';
@@ -47,30 +47,6 @@ export interface SourceRect {
  *  срабатывает): для владельца, который сам спросил «Уйти?» и получил согласие. */
 export interface SliderPanelHandle {
   close: () => void;
-}
-
-/** Селектор потенциально фокусируемых элементов внутри слайдера (исключает disabled и hidden-инпуты, W16-04). */
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-
-/** Проверяет, доступен ли элемент для фокуса клавиатурой (исключает inert/hidden/aria-disabled, W16-04). */
-function isFocusableNode(node: HTMLElement): boolean {
-  if (node.hasAttribute('disabled') || node.getAttribute('aria-disabled') === 'true') return false;
-  if (node.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
-  const style = getComputedStyle(node);
-  return style.display !== 'none' && style.visibility !== 'hidden';
-}
-
-/** Проверяет, перекрыт ли слайдер внешним модальным слоем (реестр или живой DOM, W16-04). */
-function hasOpenModalOverlay(): boolean {
-  if (isModalLayerOpen()) return true;
-  const nodes = document.querySelectorAll(
-    '[data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
-  );
-  for (const node of nodes) {
-    if (node.closest('[data-card-surface]') === null) return true;
-  }
-  return false;
 }
 
 const CLOSE_MS = 200;
@@ -320,25 +296,7 @@ export function SliderPanel({
     const onKey = (event: KeyboardEvent) => {
       if (stack[stack.length - 1] !== id) return;
       if (event.key === 'Tab') {
-        // Если поверх карточки открыт модальный диалог, поповер, селект или Ctrl+K —
-        // фокус принадлежит верхнему слою, focus-trap слайдера его не перехватывает (W16-04).
-        if (hasOpenPopperLayer() || hasOpenModalOverlay()) return;
-        const el = panelRef.current;
-        if (!el) return;
-        const focusables = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-          isFocusableNode,
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0]!;
-        const last = focusables[focusables.length - 1]!;
-        const active = document.activeElement;
-        if (event.shiftKey && (active === first || !el.contains(active))) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && (active === last || !el.contains(active))) {
-          event.preventDefault();
-          first.focus();
-        }
+        handleSliderTabKey(event, panelRef.current, hasOpenPopperLayer());
         return;
       }
       if (event.key !== 'Escape') return;
