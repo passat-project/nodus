@@ -62,6 +62,9 @@ vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
   useCreateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
 }));
+vi.mock('../../../shared/card-tabs/use-project-report-options.js', () => ({
+  useProjectReportOptions: () => ({ data: [], isSuccess: false }),
+}));
 
 const { ProjectCard } = await import('./project-card.js');
 

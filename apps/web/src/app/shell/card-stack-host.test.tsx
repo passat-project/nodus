@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./use-card-stack.js', () => ({
   useCardStack: () => mocks.stack,
   useCloseCard: () => mocks.closeCard,
+  useCloseCardAt: () => mocks.closeCard,
 }));
 vi.mock('./slider-panel.js', () => ({
   SliderPanel: ({ children, dormant }: { children: ReactNode; dormant?: boolean }) => (
