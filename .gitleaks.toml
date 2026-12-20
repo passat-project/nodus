@@ -19,8 +19,17 @@ keywords = ['auth[ap]', 'auth%5Bap', '/rest/']
 
 # --- Исключения: только там, где значения действительно законны ---------------
 
+# ВАЖНО (gitleaks v8): в режиме `gitleaks dir` глобальные `[[allowlists]]`
+# (без `targetRules`) проверяются функцией `shouldSkipPath` ДО чтения файла,
+# игнорируя `condition = 'AND'` и `regexes`. Поэтому все исключения с парой
+# `paths` + `regexes` ОБЯЗАНЫ задавать и `condition = 'AND'`, и `targetRules` —
+# тогда gitleaks привязывает их к конкретным правилам и проверяет путь и regex
+# вместе в `detectRule`.
+
 [[allowlists]]
 description = 'Тестовые секреты CI-контура в workflows'
+condition = 'AND'
+targetRules = ['generic-api-key']
 paths = ['''^\.github/workflows/''']
 regexes = [
   '''ci-integration-test-secret-min-32-chars''',
@@ -32,6 +41,8 @@ regexes = [
 
 [[allowlists]]
 description = 'Учётки стендов (CI и nodus_night) — публичные по замыслу'
+condition = 'AND'
+targetRules = ['generic-api-key']
 paths = ['''^tests/e2e/''']
 regexes = [
   '''ci-e2e-admin-2026''',
@@ -41,6 +52,8 @@ regexes = [
 
 [[allowlists]]
 description = 'Фикстуры юнит-тестов: заведомо нетестовые значения'
+condition = 'AND'
+targetRules = ['generic-api-key']
 paths = ['''\.test\.ts$''']
 regexes = [
   '''env-test-secret-key-min-32-chars-long''',
@@ -50,14 +63,18 @@ regexes = [
 
 [[allowlists]]
 description = 'Плейсхолдеры в документации и навыках'
+condition = 'AND'
+targetRules = ['bitrix-webhook', 'generic-api-key']
 paths = ['''^docs/''', '''\.md$''']
 regexes = ['''<token>''', '''<webhook>''', '''auth\[ap\]=<''']
 
 [[allowlists]]
 description = 'Не секреты: ключи localStorage в UI-модуле чата'
+condition = 'AND'
+targetRules = ['generic-api-key']
 paths = ['''^apps/web/src/shared/chat/''']
 regexes = ['''nodus-emoji-recent-v1''', '''nodus-sticker-recent-v1''']
 
 [[allowlists]]
 description = 'Бинарные вложения PR (скриншоты)'
-paths = ['''^docs/pr-assets/''']
+paths = ['''^docs/pr-assets/.*\.(?:png|jpe?g|webp|gif)$''']
