@@ -63,6 +63,13 @@ export function LetterCard({ letterId }: { letterId: string }) {
   const branch = useLetterBranch(letterId);
   const [spamOpen, setSpamOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  // При переключении письма в навигаторе ветки (replaceTopCard) сбрасываем диалоги (W16-06).
+  const [prevLetterId, setPrevLetterId] = useState(letterId);
+  if (prevLetterId !== letterId) {
+    setPrevLetterId(letterId);
+    setSpamOpen(false);
+    setInviteOpen(false);
+  }
   const { data: conversation } = useLetterConversation(
     letterId,
     Boolean(letter?.access.isParticipant),
@@ -73,14 +80,9 @@ export function LetterCard({ letterId }: { letterId: string }) {
   const noChatRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const panelExpanded = usePanelExpanded();
-  // Переходы ширины колонок включаем только после FLIP-раскрытия слайдера и
-  // первого измерения ряда, чтобы не анимировать стартовую геометрию.
+  // Переходы ширины колонок включаем только после FLIP-раскрытия слайдера и первого измерения ряда.
   const animateWidth = panelExpanded && rowWidth > 0;
-  const branchWidth = useLetterBranchWidth({
-    rowRef,
-    panelRef: branchRef,
-    chatRef: noChatRef,
-  });
+  const branchWidth = useLetterBranchWidth({ rowRef, panelRef: branchRef, chatRef: noChatRef });
   const [dataDragging, setDataDragging] = useState(false);
 
   const {
@@ -227,6 +229,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             />
           ) : null}
           <LetterCardDataPane
+            key={letter.id}
             letter={letter}
             branchOpen={branch.open}
             onToggleBranch={branch.toggle}

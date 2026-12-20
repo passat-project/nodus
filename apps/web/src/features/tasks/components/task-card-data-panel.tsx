@@ -28,16 +28,7 @@ import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
  * сдвигает описание и не двигается при растягивании). Нижний бар действий
  * замоноличен (не уезжает со скроллом — модель Битрикса).
  */
-export function TaskCardDataPanel({
-  task,
-  layout,
-  onOpenSubtask,
-  showBranch,
-  branchOpen,
-  onToggleBranch,
-  onFileRemoved,
-  actionBarRef,
-}: {
+type TaskCardDataPanelProps = {
   task: TaskDetail;
   layout: TaskCardLayoutView;
   onOpenSubtask: (id: string) => void;
@@ -51,14 +42,34 @@ export function TaskCardDataPanel({
   actionBarRef?: Ref<HTMLDivElement>;
   /** Необязательный обработчик перехода в чат задачи (зарезервировано для совместимости). */
   onOpenChat?: () => void;
-}) {
+};
+
+/**
+ * Левая колонка данных карточки задачи: обёртка с `key={task.id}` гарантирует сброс
+ * состояния загрузчика файлов (`useTaskFileUploader`) и парящей карточки учёта времени
+ * при переключении задачи в навигаторе ветки без ремаунта слайдера (W16-06).
+ */
+export function TaskCardDataPanel(props: TaskCardDataPanelProps) {
+  return <TaskCardDataPanelBody key={props.task.id} {...props} />;
+}
+
+/** Внутреннее тело колонки данных задачи, изолированное по `task.id`. */
+function TaskCardDataPanelBody({
+  task,
+  layout,
+  onOpenSubtask,
+  showBranch,
+  branchOpen,
+  onToggleBranch,
+  onFileRemoved,
+  actionBarRef,
+}: TaskCardDataPanelProps) {
   const isMobile = useIsMobile();
   const filesVisible = layout.blockVisible('files');
   const { uploads, uploadFiles } = useTaskFileUploader(task);
   const fileDrop = useFileDrop(uploadFiles, !filesVisible || !task.access?.canUploadAttachments);
   return (
-    // key={task.id}: сбрасывает состояние парящей карточки и черновика при переходе на другую задачу ветки.
-    <TaskTimePanelProvider key={task.id}>
+    <TaskTimePanelProvider>
       {/* Область тела между шапкой названия и нижним баром: здесь парит карточка «Учёт времени» с равными отступами (#1374),
           и вся левая половина карточки выступает drop-зоной для прикрепления файлов к задаче (#495). */}
       <div className="relative flex min-h-0 flex-1 flex-col" {...fileDrop.handlers}>

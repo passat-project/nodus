@@ -37,7 +37,7 @@ export const workflowDraftActionSchema = z.object({
    *  без смены статуса — нажимать не обязательно, например «+ Поручение») или
    *  `action` («ждёт нажатия» — ставит задачу в «Мои действия»). */
   intent: workflowTransitionIntentSchema.optional(),
-  sortOrder: z.number().int().min(0),
+  sortOrder: z.number().int().min(0).max(2_147_483_647),
   /** Кто видит и кто может нажать, проверки и шаги (#634): те же правила,
    *  что у перехода (#430/#433) — шаги живут в одном месте, `rules.steps`. */
   rules: workflowTransitionRulesSchema,

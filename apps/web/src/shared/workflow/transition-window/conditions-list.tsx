@@ -12,6 +12,7 @@ import {
   RecordRefsList,
   type GateDetailsHost,
 } from './gate-details.js';
+import { extraUnvalidatedBlockers } from './override-confirm-dialog.js';
 import type { WindowConditionLine } from './window-conditions.js';
 
 /**
@@ -34,7 +35,8 @@ export function ConditionsList({
   onOpenSubtasks?: () => void;
 }) {
   const externalLines = lines.filter((line) => !line.fixable);
-  if (externalLines.length === 0) return null;
+  const extraBlockers = extraUnvalidatedBlockers(reasons);
+  if (externalLines.length === 0 && extraBlockers.length === 0) return null;
   return (
     <ul aria-live="polite" className="flex flex-col gap-1">
       {externalLines.map((line, index) => {
@@ -119,6 +121,21 @@ export function ConditionsList({
                 {records}
               </div>
             ) : null}
+          </li>
+        );
+      })}
+      {/* Внешние блокеры без собственного валидатора (`decider_vacant`, `scheme_milestone`, W16-18). */}
+      {extraBlockers.map((reason, index) => {
+        const detail = gateDetailText(reason, gate?.task);
+        return (
+          <li key={`extra:${reason.kind}:${index}`} className="flex flex-col gap-1">
+            <div className="flex items-start gap-1.5 text-xs">
+              <X className="mt-0.5 size-3.5 shrink-0 text-warning" strokeWidth={2} />
+              <span className="min-w-0 text-foreground">
+                {reason.title ?? ui.tasks.gate[reason.kind]}
+                {detail ? ` · ${detail}` : ''}
+              </span>
+            </div>
           </li>
         );
       })}

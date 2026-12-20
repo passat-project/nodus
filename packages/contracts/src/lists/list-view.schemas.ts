@@ -73,11 +73,13 @@ export const listFieldSchema = z.union([
 ]);
 export type ListField = z.infer<typeof listFieldSchema>;
 
-/** Фильтр списка: конъюнкция предикатов общей выборки по самой записи. */
-export const listFilterSchema = z
+/** Базовая схема фильтра списка без `.default([])` — используется в PATCH-схемах (W16-31). */
+export const listFilterBaseSchema = z
   .array(conditionPredicateSchema)
-  .max(LIST_VIEW_LIMITS.predicates)
-  .default([]);
+  .max(LIST_VIEW_LIMITS.predicates);
+
+/** Фильтр списка: конъюнкция предикатов общей выборки по самой записи. */
+export const listFilterSchema = listFilterBaseSchema.default([]);
 export type ListFilter = z.infer<typeof listFilterSchema>;
 
 /** Направление сортировки. Пустые значения — всегда в конец (NULLS LAST),
@@ -198,7 +200,7 @@ export const updateSavedViewBodySchema = z.object({
   entity: listEntitySchema.optional(),
   scope: listViewScopeSchema.optional(),
   level: listViewLevelSchema.optional(),
-  filter: listFilterSchema.optional(),
+  filter: listFilterBaseSchema.optional(),
   /** `null` — очистить сохранённое дерево условий; `undefined` — не трогать. */
   filterTree: filterTreeBodySchema.nullable().optional(),
   includeColumns: z.boolean().optional(),

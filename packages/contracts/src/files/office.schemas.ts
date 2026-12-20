@@ -23,8 +23,8 @@ export type OfficeUiTheme = z.infer<typeof officeUiThemeSchema>;
  *  в view (право решает сервер — I8, см. OfficeSessionService). */
 export const officeSessionQuerySchema = z.object({
   mode: officeModeSchema.default('view'),
-  /** Конкретная версия документа для просмотра истории прямо в ONLYOFFICE (#495). */
-  version: z.coerce.number().int().min(1).optional(),
+  /** Конкретная версия документа для просмотра истории прямо в ONLYOFFICE (#495, W16-36: лимит INT4). */
+  version: z.coerce.number().int().min(1).max(2_147_483_647).optional(),
   /** Тема интерфейса Nodus — маппится сервером в `customization.uiTheme`. */
   theme: officeThemeSchema.optional(),
 });

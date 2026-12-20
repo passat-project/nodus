@@ -32,14 +32,26 @@ describe('HomeRoute', () => {
   });
   afterEach(cleanup);
 
-  it('на мобильном перенаправляет на /chat (и на /tasks если чат выключен) без рендера дашборда', () => {
+  it('на мобильном перенаправляет на /chat (и на /tasks если чат выключен) с сохранением search (W16-05)', () => {
     const { rerender } = render(<HomeRoute />);
     expect(screen.queryByTestId('desktop-home')).toBeNull();
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/chat', replace: true });
+    expect(h.navigate).toHaveBeenCalledWith({
+      to: '/chat',
+      search: expect.any(Function),
+      replace: true,
+    });
+    const preserve = h.navigate.mock.calls[0]?.[0]?.search as (
+      prev: Record<string, unknown>,
+    ) => Record<string, unknown>;
+    expect(preserve({ cards: 'task:1' })).toEqual({ cards: 'task:1' });
 
     h.chatEnabled = false;
     rerender(<HomeRoute />);
-    expect(h.navigate).toHaveBeenLastCalledWith({ to: '/tasks', replace: true });
+    expect(h.navigate).toHaveBeenLastCalledWith({
+      to: '/tasks',
+      search: expect.any(Function),
+      replace: true,
+    });
   });
 
   it('на десктопе рендерит штатный HomeDashboardPage без редиректа', () => {

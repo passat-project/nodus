@@ -103,11 +103,15 @@ export function usePointerDrag(
       const container = containerRef.current;
       if (event.button !== 0 || !container) return;
       event.preventDefault();
+      // Снимаем незавершённые слушатели предыдущей сессии, если pointerdown пришёл повторно (W16-20).
+      cleanupRef.current?.();
       const startX = event.clientX;
       const startY = event.clientY;
       let last: BuilderDrag | null = null;
+      let active = true;
 
       const move = (e: PointerEvent) => {
+        if (!active) return;
         if (!last && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD) return;
         const rects = measure(container);
         const before = dropTarget(rects, e.clientX, e.clientY);
@@ -115,6 +119,8 @@ export function usePointerDrag(
         setDrag(last);
       };
       const finish = (commit: boolean) => {
+        if (!active) return;
+        active = false;
         cleanup();
         setDrag(null);
         if (commit && last) onDropRef.current(last.from, last.before);
@@ -131,12 +137,14 @@ export function usePointerDrag(
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', cancel);
+        window.removeEventListener('blur', cancel);
         window.removeEventListener('keydown', key, true);
-        cleanupRef.current = null;
+        if (cleanupRef.current === cleanup) cleanupRef.current = null;
       }
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', cancel);
+      window.addEventListener('blur', cancel);
       window.addEventListener('keydown', key, true);
       cleanupRef.current = cleanup;
     },

@@ -25,6 +25,9 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
   const setLastSource = useShellStore((s) => s.setLastSource);
   return useCallback(
     (ref: CardRef, sourceRect?: SourceRect) => {
+      // Если поверх закрывающейся карточки C1 сразу открывается C2, сбрасываем `cardClosing`,
+      // чтобы C1 немедленно получила `dormant=true` и отменила анимацию закрытия (W16-03).
+      useShellStore.getState().setCardClosing(false);
       setLastSource(sourceRect ?? null);
       void navigate({
         to: '.',
@@ -55,6 +58,8 @@ export function useOpenCards(): (refs: readonly CardRef[]) => void {
   return useCallback(
     (refs: readonly CardRef[]) => {
       if (refs.length === 0) return;
+      // Сбрасываем `cardClosing`, чтобы закрывающаяся карточка ниже сразу ушла в `dormant` (W16-03).
+      useShellStore.getState().setCardClosing(false);
       void navigate({
         to: '.',
         state: isMobileViewport()
@@ -122,4 +127,49 @@ export function useCloseCard(): () => void {
       search: (prev) => cardStackSearch(prev, parseCardStack(prev.cards, prev.occ).slice(0, -1)),
     });
   }, [navigate]);
+}
+
+/**
+ * Адресное закрытие конкретной карточки стека по позиции и ссылке (W16-03):
+ * если за время 300 мс анимации закрытия C1 поверх уже открылась карточка C2,
+ * удаляется только C1 (или ничего, если C1 уже нет на позиции), а новая C2 не
+ * затрагивается.
+ */
+export function useCloseCardAt(): (index: number, expectedRef: CardRef) => void {
+  const navigate = useNavigate();
+  return useCallback(
+    (index: number, expectedRef: CardRef) => {
+      const state = window.history.state as {
+        nodusMobileCard?: boolean;
+        nodusOverlay?: boolean;
+      } | null;
+      if (isMobileViewport() && state?.nodusMobileCard && !state.nodusOverlay) {
+        const currentParams = new URLSearchParams(window.location.search);
+        const currentStack = parseCardStack(
+          currentParams.get('cards') ?? undefined,
+          currentParams.get('occ') ?? undefined,
+        );
+        const isTop =
+          index === currentStack.length - 1 &&
+          currentStack[index] !== undefined &&
+          sameCard(currentStack[index], expectedRef);
+        if (isTop) {
+          window.history.back();
+          return;
+        }
+      }
+      void navigate({
+        to: '.',
+        replace: true,
+        search: (prev) => {
+          const stack = parseCardStack(prev.cards, prev.occ);
+          const target = stack[index];
+          if (!target || !sameCard(target, expectedRef)) return prev;
+          const next = [...stack.slice(0, index), ...stack.slice(index + 1)];
+          return cardStackSearch(prev, next);
+        },
+      });
+    },
+    [navigate],
+  );
 }

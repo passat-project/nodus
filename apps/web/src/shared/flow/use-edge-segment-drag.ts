@@ -11,11 +11,16 @@ import {
 
 /** Экранный порог примагничивания сегмента к краям/центрам узлов и соседним вершинам, px. */
 const SEGMENT_SNAP_PX = 6;
+/** Минимальный сдвиг указателя до старта перетаскивания сегмента (обычный клик не коммитит излом, W16-22). */
+const DRAG_THRESHOLD_PX = 4;
 
 interface DragSession {
   basePoints: readonly FlowPt[];
   segIndex: number;
   axis: 'x' | 'y';
+  startX: number;
+  startY: number;
+  moved: boolean;
   /** Идентификатор активного указателя (`undefined` в синтетических событиях jsdom). */
   pointerId: number | undefined;
   /** Координаты соседних вершин по оси перетаскивания для авто-выравнивания и схлопывания. */
@@ -67,6 +72,15 @@ export function useEdgeSegmentDrag({
 
   useEffect(() => () => stopListening(), [stopListening]);
 
+  // Снятие выделения связи или отзыв `onWaypoints` во время перетаскивания чисто отменяет жест (W16-22).
+  useEffect(() => {
+    if (!active) {
+      sessionRef.current = null;
+      stopListening();
+      setDragPoints(null);
+    }
+  }, [active, stopListening]);
+
   /** Вычисляет примагниченную координату курсора по оси перетаскивания сегмента. */
   const snappedCoord = useCallback(
     (clientX: number, clientY: number, session: DragSession): number => {
@@ -115,20 +129,35 @@ export function useEdgeSegmentDrag({
         basePoints,
         segIndex: seg.index,
         axis: seg.axis,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
         pointerId: event.pointerId,
         selfLines,
       };
       sessionRef.current = session;
-      setDragPoints([...basePoints]);
 
       const matchesPointer = (e: PointerEvent) =>
         session.pointerId === undefined ||
         e.pointerId === undefined ||
         e.pointerId === session.pointerId;
 
+      const cancelSession = () => {
+        if (!sessionRef.current) return;
+        sessionRef.current = null;
+        stopListening();
+        setDragPoints(null);
+      };
+
       const handleMove = (e: PointerEvent) => {
         const cur = sessionRef.current;
         if (!cur || !matchesPointer(e)) return;
+        if (!cur.moved) {
+          if (Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY) < DRAG_THRESHOLD_PX) {
+            return;
+          }
+          cur.moved = true;
+        }
         const { sSide: s, dSide: d } = latestRef.current;
         const coord = snappedCoord(e.clientX, e.clientY, cur);
         setDragPoints(dragEdgeSegment(cur.basePoints, cur.segIndex, coord, s, d));
@@ -140,7 +169,7 @@ export function useEdgeSegmentDrag({
         sessionRef.current = null;
         stopListening();
         const { sSide: s, dSide: d, onWaypoints: commit } = latestRef.current;
-        if (!commit) {
+        if (!commit || !cur.moved) {
           setDragPoints(null);
           return;
         }
@@ -156,18 +185,27 @@ export function useEdgeSegmentDrag({
 
       const handleCancel = (e: PointerEvent) => {
         if (!sessionRef.current || !matchesPointer(e)) return;
-        sessionRef.current = null;
-        stopListening();
-        setDragPoints(null);
+        cancelSession();
+      };
+
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || !sessionRef.current) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancelSession();
       };
 
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
       window.addEventListener('pointercancel', handleCancel);
+      window.addEventListener('blur', cancelSession);
+      window.addEventListener('keydown', handleKeyDown, true);
       cleanupRef.current = () => {
         window.removeEventListener('pointermove', handleMove);
         window.removeEventListener('pointerup', handleUp);
         window.removeEventListener('pointercancel', handleCancel);
+        window.removeEventListener('blur', cancelSession);
+        window.removeEventListener('keydown', handleKeyDown, true);
       };
     },
     onDoubleClick: (event: React.MouseEvent) => {

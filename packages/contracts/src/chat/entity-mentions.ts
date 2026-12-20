@@ -48,18 +48,83 @@ export interface ExtractedEntityMention {
   entityId: string;
 }
 
-const PORTAL_OR_CARDS_RE = new RegExp(
-  `portal://([a-z_]+)/(${ENTITY_UUID_PATTERN})|https?://\\S*cards=\\S*`,
-  'g',
-);
-const CARDS_PAIR_RE = new RegExp(`([a-z_]+):(${ENTITY_UUID_PATTERN})`, 'g');
-const TRAILING_PUNCT_RE = /[.,;:!?)\]}'>"]+$/;
+/** Длина канонического UUID в текстовом представлении (`8-4-4-4-12`). */
+const UUID_LENGTH = 36;
+
+/** Символы хвостовой пунктуации, обрезаемые с конца URL при извлечении `?cards=` (W16-34). */
+const TRAILING_URL_PUNCT = new Set(['.', ',', ';', ':', '!', '?', ')', ']', '}', "'", '>', '"']);
+
+/** Проверяет, является ли код символа шестнадцатеричной цифрой ASCII (`0-9`, `a-f`, `A-F`). */
+function isAsciiHex(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+/** Проверяет, является ли код символа допустимым для вида сущности (`a-z`, `_`). */
+function isKindChar(code: number): boolean {
+  return (code >= 97 && code <= 122) || code === 95;
+}
+
+/** Проверяет, находится ли на позиции `start` валидный 36-символьный UUID без regex-бэктрекинга. */
+function isUuidAt(text: string, start: number): boolean {
+  if (start + UUID_LENGTH > text.length) return false;
+  for (let i = 0; i < UUID_LENGTH; i += 1) {
+    const code = text.charCodeAt(start + i);
+    if (i === 8 || i === 13 || i === 18 || i === 23) {
+      if (code !== 45 /* '-' */) return false;
+    } else if (!isAsciiHex(code)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Линейно срезает хвостовую пунктуацию с конца URL (`O(N)` вместо бэктрекингового regex, W16-34). */
+function stripTrailingUrlPunct(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && TRAILING_URL_PUNCT.has(raw[end - 1]!)) {
+    end -= 1;
+  }
+  return end === raw.length ? raw : raw.slice(0, end);
+}
+
+/** Проверяет, является ли код символа пробельным (`\s`). */
+function isWhitespaceChar(ch: string): boolean {
+  return /\s/.test(ch);
+}
+
+/** Линейно извлекает пары `<kind>:<uuid>` из значения параметра `cards=...` без regex-бэктрекинга. */
+function extractCardsPairs(
+  cards: string,
+  push: (rawKind: string, rawId: string) => boolean,
+): boolean {
+  let pos = 0;
+  while (pos < cards.length) {
+    const colon = cards.indexOf(':', pos);
+    if (colon === -1) break;
+    if (isUuidAt(cards, colon + 1)) {
+      let kindStart = colon;
+      while (kindStart > 0 && isKindChar(cards.charCodeAt(kindStart - 1))) {
+        kindStart -= 1;
+      }
+      if (kindStart < colon) {
+        const rawKind = cards.slice(kindStart, colon);
+        const rawId = cards.slice(colon + 1, colon + 1 + UUID_LENGTH);
+        if (push(rawKind, rawId)) return true;
+        pos = colon + 1 + UUID_LENGTH;
+        continue;
+      }
+    }
+    pos = colon + 1;
+  }
+  return false;
+}
 
 /**
  * Извлекает уникальные упоминания сущностей (`task | letter | project | project_node`)
- * из текста сообщения: игнорирует блоки кода (`stripCodeFromMarkdown`), распознаёт
- * канонический URI `portal://<kind>/<uuid>` и веб deep-link `?cards=<kind>:<uuid>,...`,
- * сохраняет порядок первого появления и ограничивает список капом `maxPerMessage` (50).
+ * из текста сообщения за линейное время `O(N)` (W16-34): игнорирует блоки кода
+ * (`stripCodeFromMarkdown`), распознаёт канонический URI `portal://<kind>/<uuid>` и веб
+ * deep-link `?cards=<kind>:<uuid>,...`, сохраняет порядок первого появления и ограничивает
+ * список капом `maxPerMessage` (50).
  */
 export function extractEntityMentions(text: string): ExtractedEntityMention[] {
   if (!text || (!text.includes('portal://') && !text.includes('cards='))) {
@@ -85,23 +150,77 @@ export function extractEntityMentions(text: string): ExtractedEntityMention[] {
     return result.length >= ENTITY_MENTION_LIMITS.maxPerMessage;
   };
 
-  for (const match of cleanText.matchAll(PORTAL_OR_CARDS_RE)) {
-    const [matched, portalKind, portalId] = match;
-    if (portalKind && portalId) {
-      if (push(portalKind, portalId)) return result;
+  // Монотонные курсоры всех маркеров + кэш конца текущего непробельного токена:
+  // гарантирует строго линейное O(N) время и O(1) доп. аллокаций на любых комбинациях
+  // `http://`, `https://`, `portal://` и `cards=` (W16-34).
+  let pos = 0;
+  let nextPortal = cleanText.indexOf('portal://', 0);
+  let nextHttpPlain = cleanText.indexOf('http://', 0);
+  let nextHttps = cleanText.indexOf('https://', 0);
+  let nextCards = cleanText.indexOf('cards=', 0);
+  let cachedTokenEnd = -1;
+
+  while (pos < cleanText.length) {
+    if (nextPortal !== -1 && nextPortal < pos) nextPortal = cleanText.indexOf('portal://', pos);
+    if (nextHttpPlain !== -1 && nextHttpPlain < pos)
+      nextHttpPlain = cleanText.indexOf('http://', pos);
+    if (nextHttps !== -1 && nextHttps < pos) nextHttps = cleanText.indexOf('https://', pos);
+    const nextHttp =
+      nextHttpPlain === -1
+        ? nextHttps
+        : nextHttps === -1
+          ? nextHttpPlain
+          : Math.min(nextHttpPlain, nextHttps);
+
+    if (nextPortal === -1 && nextHttp === -1) break;
+
+    const takePortal = nextPortal !== -1 && (nextHttp === -1 || nextPortal < nextHttp);
+    if (takePortal) {
+      const kindStart = nextPortal + 'portal://'.length;
+      let kindEnd = kindStart;
+      while (kindEnd < cleanText.length && isKindChar(cleanText.charCodeAt(kindEnd))) {
+        kindEnd += 1;
+      }
+      if (
+        kindEnd > kindStart &&
+        cleanText.charCodeAt(kindEnd) === 47 /* '/' */ &&
+        isUuidAt(cleanText, kindEnd + 1)
+      ) {
+        const rawKind = cleanText.slice(kindStart, kindEnd);
+        const rawId = cleanText.slice(kindEnd + 1, kindEnd + 1 + UUID_LENGTH);
+        if (push(rawKind, rawId)) return result;
+        pos = kindEnd + 1 + UUID_LENGTH;
+      } else {
+        pos = kindStart;
+      }
       continue;
     }
-    const cleanRaw = matched.replace(TRAILING_PUNCT_RE, '');
-    const cardsIdx = cleanRaw.indexOf('cards=');
-    if (cardsIdx === -1) continue;
-    const cards = cleanRaw.slice(cardsIdx + 'cards='.length);
-    for (const pair of cards.matchAll(CARDS_PAIR_RE)) {
-      const pairKind = pair[1];
-      const pairId = pair[2];
-      if (pairKind && pairId && push(pairKind, pairId)) {
-        return result;
+
+    // Границу непробельного URL-токена сканируем не чаще одного раза на непрерывный фрагмент.
+    if (cachedTokenEnd <= nextHttp) {
+      let end = nextHttp;
+      while (end < cleanText.length && !isWhitespaceChar(cleanText[end]!)) {
+        end += 1;
       }
+      cachedTokenEnd = end;
     }
+    const tokenEnd = cachedTokenEnd;
+    if (nextCards !== -1 && nextCards < nextHttp) {
+      nextCards = cleanText.indexOf('cards=', nextHttp);
+    }
+    if (nextCards !== -1 && nextCards < tokenEnd) {
+      const cleanRaw = stripTrailingUrlPunct(cleanText.slice(nextHttp, tokenEnd));
+      const cleanCardsIdx = cleanRaw.indexOf('cards=');
+      if (cleanCardsIdx !== -1) {
+        if (extractCardsPairs(cleanRaw.slice(cleanCardsIdx + 'cards='.length), push)) {
+          return result;
+        }
+      }
+      pos = tokenEnd;
+      continue;
+    }
+    // Если внутри URL без `cards=` встретился `portal://`, передаём управление ему.
+    pos = nextPortal !== -1 && nextPortal < tokenEnd ? nextPortal : tokenEnd;
   }
 
   return result;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   activateTab,
+  activateTabById,
   closeTab,
   createCardTabsState,
   mergeGroups,
@@ -176,6 +177,14 @@ describe('activateTab / nextGroupId', () => {
   it('id не пересекается с занятыми', () => {
     expect(nextGroupId([A(['a'], 'a', 'area-2')])).toBe('area-1');
     expect(nextGroupId([A(['a'], 'a', 'area-1'), A(['b'], 'b', 'area-2')])).toBe('area-3');
+  });
+
+  it('activateTabById активирует вкладку из area-2 и переводит focusGroupId (W16-26)', () => {
+    const state = createCardTabsState([A(['a']), A(['b', 'c'], 'b', 'area-2')]);
+    const next = activateTabById(state, 'c');
+    expect(next.focusGroupId).toBe('area-2');
+    expect(next.groups[1]?.active).toBe('c');
+    expect(next.visited.c).toBe(true);
   });
 });
 

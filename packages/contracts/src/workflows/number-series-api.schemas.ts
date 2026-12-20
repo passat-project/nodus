@@ -173,7 +173,7 @@ export const numberBackfillBodySchema = z
   .object({
     /** Сколько записей видел администратор в предпросмотре: изменилось —
      *  409 `NUMBER_BACKFILL_STALE`, окно показывает свежий предпросмотр. */
-    expectedTotal: z.number().int().min(1),
+    expectedTotal: z.number().int().min(1).max(2_147_483_647),
     /** Выдать и тем, у кого поле-вставка пусто (иначе они пропускаются). */
     confirmEmptyNumberParts: z.literal(true).optional(),
   })

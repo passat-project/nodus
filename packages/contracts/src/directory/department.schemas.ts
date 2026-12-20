@@ -76,7 +76,7 @@ export const createDepartmentSchema = z.object({
   headId: z.uuid().nullable().default(null),
   /** Ни одного: пустой массив — «без заместителей» (значение по умолчанию). */
   deputyIds: z.array(z.uuid()).default([]),
-  sortOrder: z.number().int().min(0).default(0),
+  sortOrder: z.number().int().min(0).max(2_147_483_647).default(0),
 });
 
 export type CreateDepartmentDto = z.infer<typeof createDepartmentSchema>;
@@ -103,7 +103,7 @@ export const updateDepartmentSchema = z
     parentId: z.uuid().nullable().optional(),
     headId: z.uuid().nullable().optional(),
     deputyIds: z.array(z.uuid()).optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: z.number().int().min(0).max(2_147_483_647).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field required' });
 

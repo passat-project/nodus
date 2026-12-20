@@ -139,4 +139,43 @@ describe('WebPushToggle', () => {
     await waitFor(() => expect(screen.queryByText('iPhone · Safari')).toBeNull());
     expect(screen.getByText(ui.mobile.push.deviceUnnamed)).toBeTruthy();
   });
+
+  it('отзыв текущего устройства снимает локальную подписку даже при наличии других устройств (W16-24)', async () => {
+    const currentId = '11111111-1111-4111-8111-111111111111';
+    const otherId = '22222222-2222-4222-8222-222222222222';
+    vi.spyOn(webPush, 'getWebPushSupport').mockReturnValue('supported');
+    vi.spyOn(webPush, 'fetchWebPushConfig').mockResolvedValue({ enabled: true, publicKey: 'BPub' });
+    vi.spyOn(webPush, 'getCurrentPushSubscription').mockResolvedValue({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/this-pc',
+    } as PushSubscription);
+    vi.spyOn(webPush, 'getRememberedSubscriptionId').mockReturnValue(currentId);
+    vi.spyOn(webPush, 'listWebPushSubscriptions').mockResolvedValue([
+      {
+        id: currentId,
+        userAgent: 'Windows · Chrome',
+        createdAt: '2026-12-07T10:00:00.000Z',
+        updatedAt: '2026-12-07T10:00:00.000Z',
+      },
+      {
+        id: otherId,
+        userAgent: 'iPhone · Safari',
+        createdAt: '2026-12-07T11:00:00.000Z',
+        updatedAt: '2026-12-07T11:00:00.000Z',
+      },
+    ]);
+    const revokeSpy = vi.spyOn(webPush, 'revokeWebPushSubscription').mockResolvedValue();
+    const unsubSpy = vi.spyOn(webPush, 'unsubscribeLocalWebPush').mockResolvedValue();
+
+    render(<WebPushToggle variant="compact" />);
+    const toggle = await screen.findByRole('switch', { name: ui.mobile.push.title });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: `${ui.mobile.push.revokeDevice}: Windows · Chrome` }),
+    );
+
+    await waitFor(() => expect(revokeSpy).toHaveBeenCalledWith(currentId));
+    await waitFor(() => expect(unsubSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+  });
 });

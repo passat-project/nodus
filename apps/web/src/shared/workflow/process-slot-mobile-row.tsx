@@ -15,13 +15,16 @@ export function MobileSlotSheetRow({
   return (
     <button
       type="button"
+      disabled={Boolean(item.running)}
+      aria-busy={item.running || undefined}
       data-blocked={item.blocked || undefined}
       data-slot-row-id={item.id}
       onClick={() => {
+        if (item.running) return;
         onClose();
         item.onSelect();
       }}
-      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
+      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent disabled:cursor-wait disabled:opacity-70"
     >
       {item.running ? (
         <Loader2

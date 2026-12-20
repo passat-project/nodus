@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { AbsenceStatusLine } from '../../shared/absences/absence-badge.js';
@@ -6,12 +6,10 @@ import { ProjectIdentityIcon } from '../../shared/ui/project-identity-icon.js';
 import { useCounterpartyCard } from '../../shared/counterparties/queries.js';
 import { LetterCard } from '../../features/correspondence/components/card/letter-card.js';
 import { LetterTitle } from '../../features/correspondence/components/card/letter-title.js';
-import { CounterpartyCard } from '../../features/crm/components/counterparty-card.js';
 import { MessengerBody } from '../../features/chat/components/messenger-body.js';
 import { MessengerTabs } from '../../features/chat/components/messenger-tabs.js';
 import { useConversationTab } from '../../features/chat/components/use-conversation-tab.js';
 import { useUsersList } from '../../features/directory/api/directory-api.js';
-import { EmployeeCard } from '../../features/directory/components/employee-card.js';
 import {
   subscribeMessengerNavigation,
   subscribeMessengerThread,
@@ -26,36 +24,18 @@ import { ProjectTitle } from '../../features/projects/components/project-title.j
 import '../../features/tasks/components/task-link-preview.js';
 import { TaskTitle } from '../../features/tasks/components/task-title.js';
 import type { CardRef } from './card-stack.js';
+import {
+  LazyBookingCard,
+  LazyCounterpartyCard,
+  LazyEmployeeCard,
+  LazyKbProjectTab,
+  LazyMeetingCard,
+  LazyTaskCard,
+} from './card-stack-lazy.js';
 import { TypeCardEntry } from './card-type-entry.js';
 import { SliderPanel, type SourceRect } from './slider-panel.js';
 import { useShellStore } from './shell-store.js';
-import { useCardStack, useCloseCard } from './use-card-stack.js';
-
-/** Вкладка «База знаний» проекта грузится ленивым чанком, чтобы не тянуть Tiptap в стартовый бандл (#1208). */
-const LazyKbProjectTab = lazy(() =>
-  import('../../features/kb/components/kb-project-tab.js').then((m) => ({
-    default: m.KbProjectTab,
-  })),
-);
-
-const LazyTaskCard = lazy(() =>
-  import('../../features/tasks/components/task-card.js').then((m) => ({
-    default: m.TaskCard,
-  })),
-);
-
-const LazyMeetingCard = lazy(() =>
-  import('../../features/calendar/components/card/meeting-card.js').then((m) => ({
-    default: m.MeetingCard,
-  })),
-);
-
-/** Карточка бронирования ресурса грузится ленивым чанком (#470). */
-const LazyBookingCard = lazy(() =>
-  import('../../features/calendar/components/card/booking-card.js').then((m) => ({
-    default: m.BookingCard,
-  })),
-);
+import { useCardStack, useCloseCardAt } from './use-card-stack.js';
 
 /**
  * Хост стека карточек сущностей (ADR-0009): читает стек из `?cards=` и
@@ -87,14 +67,14 @@ interface EntryProps {
 function TaskEntry({ id, source, onClose, dormant }: EntryProps) {
   return (
     <SliderPanel
-      title={<TaskTitle taskId={id} />}
+      title={<TaskTitle key={id} taskId={id} />}
       onClose={onClose}
       sourceRect={source}
       fadeContent={false}
       dormant={dormant}
     >
       <Suspense fallback={null}>
-        <LazyTaskCard taskId={id} />
+        <LazyTaskCard key={id} taskId={id} />
       </Suspense>
     </SliderPanel>
   );
@@ -107,7 +87,7 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
       title={
         <span className="flex min-w-0 items-center gap-2">
           {project ? <ProjectIdentityIcon color={project.color} /> : null}
-          <ProjectTitle projectId={id} />
+          <ProjectTitle key={id} projectId={id} />
         </span>
       }
       onClose={onClose}
@@ -116,6 +96,7 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
       dormant={dormant}
     >
       <ProjectCard
+        key={id}
         projectId={id}
         renderKbTab={(projectId) => (
           <Suspense fallback={null}>
@@ -130,13 +111,13 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
 function LetterEntry({ id, source, onClose, dormant }: EntryProps) {
   return (
     <SliderPanel
-      title={<LetterTitle letterId={id} />}
+      title={<LetterTitle key={id} letterId={id} />}
       onClose={onClose}
       sourceRect={source}
       fadeContent={false}
       dormant={dormant}
     >
-      <LetterCard letterId={id} />
+      <LetterCard key={id} letterId={id} />
     </SliderPanel>
   );
 }
@@ -159,7 +140,9 @@ function EmployeeEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <EmployeeCard userId={id} dormant={dormant} />
+      <Suspense fallback={null}>
+        <LazyEmployeeCard key={id} userId={id} dormant={dormant} />
+      </Suspense>
     </SliderPanel>
   );
 }
@@ -173,7 +156,9 @@ function CounterpartyEntry({ id, source, onClose, dormant }: EntryProps) {
       sourceRect={source}
       dormant={dormant}
     >
-      <CounterpartyCard counterpartyId={id} />
+      <Suspense fallback={null}>
+        <LazyCounterpartyCard key={id} counterpartyId={id} />
+      </Suspense>
     </SliderPanel>
   );
 }
@@ -322,7 +307,12 @@ function CardStackEntry({
       // а не в полноэкранном SliderPanel (вердикт 13.12.2026, эталон — `AbsenceDialog`).
       return (
         <Suspense fallback={null}>
-          <LazyBookingCard bookingId={cardRef.id} open={!dormant} onClose={onClose} />
+          <LazyBookingCard
+            key={cardRef.id}
+            bookingId={cardRef.id}
+            open={!dormant}
+            onClose={onClose}
+          />
         </Suspense>
       );
     case 'messenger':
@@ -332,6 +322,7 @@ function CardStackEntry({
       // Каркас — в стартовом пакете, тела (редактор маршрута) — ленивым куском.
       return (
         <TypeCardEntry
+          key={cardRef.id}
           kind={cardRef.kind}
           id={cardRef.id}
           source={source}
@@ -345,7 +336,7 @@ function CardStackEntry({
 
 export function CardStackHost() {
   const stack = useCardStack();
-  const closeCard = useCloseCard();
+  const closeCardAt = useCloseCardAt();
   // DORMANCY нижних карточек (issue #63): у стека уровней/смещений нет — всё
   // кроме верхней полностью накрыто, но его тяжёлое поддерево (чаты, таблицы)
   // продолжало перекладываться на каждый кадр width-перехода полосы.
@@ -359,13 +350,13 @@ export function CardStackHost() {
     // index+kind в ключе (без id): одна сущность может встречаться в стеке
     // дважды (цепочка задача → подзадача); замена верхней (режим «Навигация»
     // ветки, useReplaceTopCard) подменяет id БЕЗ ремаунта панели — карточка
-    // стоит на месте, меняется только содержимое.
+    // стоит на месте, меняется только содержимое (заголовки и тела имеют `key={id}`, W16-06).
     <CardStackEntry
       key={`${index}:${cardRef.kind}`}
       cardRef={cardRef}
       dormant={index < revealFrom}
       top={index === stack.length - 1}
-      onClose={closeCard}
+      onClose={() => closeCardAt(index, cardRef)}
     />
   ));
 }

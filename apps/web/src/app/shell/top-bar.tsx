@@ -163,7 +163,7 @@ export function TopBar() {
                   if (inShell && event.button === 1) event.preventDefault();
                 }}
                 onAuxClick={(event) => {
-                  if (!inShell || event.button !== 1) return;
+                  if (event.defaultPrevented || !inShell || event.button !== 1) return;
                   event.preventDefault();
                   openInNewTab(tabUrl(module, tab), { focus: false });
                 }}

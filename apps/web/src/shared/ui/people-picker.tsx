@@ -141,6 +141,9 @@ export function PeoplePicker({
       searchPlaceholder={ui.common.searchPlaceholder}
       searchAriaLabel={ariaLabel}
       triggerAriaLabel={ariaLabel}
+      isLoading={desktopSearch.isPending && people.length === 0}
+      isError={desktopSearch.isError && people.length === 0}
+      onRetry={() => void desktopSearch.refetch()}
       isEmpty={people.length === 0}
       emptyText={ui.filters.notFound}
       trigger={children}

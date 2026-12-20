@@ -4,6 +4,8 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { calendarAvailableForModules } from '../../shared/api/calendar-available.js';
 import { browserAllowsWarmup } from '../../shared/lib/network-warmup.js';
 import { queryClient } from '../../shared/lib/query-client.js';
+import { registerSessionReset } from '../../shared/session-reset.js';
+import { withBackgroundPreload } from '../chunk-reload.js';
 import { PAGE_IMPORTS, type PageImportKey } from '../page-imports.js';
 import { useUiPrefsStore } from '../../shared/preferences/ui-prefs-store.js';
 import { RAIL_MODULES, type NavModuleDef } from './nav-registry.js';
@@ -62,18 +64,27 @@ export function warmupPlan(
   return [...new Set<WarmupKey>([...pages, 'pdf'])];
 }
 
+/** Эпоха прогрева: инкрементируется при сбросе сессии, чтобы остановить цикл `runModuleWarmup` (W16-23). */
+let warmupEpoch = 0;
+
 /** Прогрев по плану: чанк — только в свободный момент, по одному за раз. */
 export async function runModuleWarmup(env: WarmupEnv): Promise<void> {
   if (!env.allowed()) return;
+  const epoch = warmupEpoch;
+  const initialUserId = useAuthStore.getState().user?.id ?? null;
   const { navOrder, navHidden } = useUiPrefsStore.getState().personal;
   const activeModules = useAuthStore.getState().user?.modules;
+  const isStale = (): boolean =>
+    epoch !== warmupEpoch || (useAuthStore.getState().user?.id ?? null) !== initialUserId;
   for (const key of warmupPlan(navOrder, navHidden, activeModules)) {
     await env.idle();
+    if (isStale()) return;
     try {
       await env.load(key);
     } catch {
       /* чанк устарел — перезагрузит guard роутера при реальном входе */
     }
+    if (isStale()) return;
     // Данные раздела грузятся и при устаревшем чанке: страница следующей
     // сборки возьмёт их из кэша. Отказ глотается — страница спросит сама.
     await env.data?.(key).catch(() => undefined);
@@ -125,16 +136,25 @@ export function browserEnv(): WarmupEnv {
       });
     },
     allowed: browserAllowsWarmup,
-    load: (key) => (key === 'pdf' ? PDF_VIEWER_IMPORT() : PAGE_IMPORTS[key]()),
+    load: (key) =>
+      withBackgroundPreload<unknown>(() =>
+        key === 'pdf' ? PDF_VIEWER_IMPORT() : PAGE_IMPORTS[key](),
+      ),
     data: (key) => DATA_WARMUP[key]?.() ?? Promise.resolve(),
   };
 }
 
 let started = false;
 
-/** Запуск из оболочки (один раз за страницу). */
+/** Запуск из оболочки (один раз за сессию). */
 export function startModuleWarmup(): Promise<void> {
   if (started) return Promise.resolve();
   started = true;
   return runModuleWarmup(browserEnv());
 }
+
+// Сбрасываем прогрев и останавливаем активный цикл при logout/смене аккаунта (AUD-005, W16-23).
+registerSessionReset(() => {
+  started = false;
+  warmupEpoch += 1;
+});

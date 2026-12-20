@@ -102,7 +102,7 @@ export function MobileBottomNav() {
 
   type NavRouteItem = {
     id: string;
-    to: '/tasks' | '/letters' | '/chat';
+    to: '/tasks' | '/projects' | '/letters' | '/chat';
     label: string;
     icon: typeof ListTodo;
     active: boolean;
@@ -113,8 +113,9 @@ export function MobileBottomNav() {
   const leftItems: NavRouteItem[] = [
     {
       id: 'tasks',
-      to: '/tasks' as const,
-      label: ui.mobile.nav.tasks,
+      // При выключенных задачах и включённых проектах ведём сразу в `/projects` (I10, W16-07).
+      to: tasksEnabled ? ('/tasks' as const) : ('/projects' as const),
+      label: tasksEnabled ? ui.mobile.nav.tasks : ui.nav.projects,
       icon: ListTodo,
       active:
         !assistantOpen &&
@@ -159,7 +160,7 @@ export function MobileBottomNav() {
    * Переходит на корневую вкладку без накопления браузерной истории (#1619):
    * схлопывает текущий локальный стек раздела до глубины 0 и заменяет корень (`replace: true`).
    */
-  const switchRootTab = (to: '/tasks' | '/letters' | '/chat' | '/menu') => {
+  const switchRootTab = (to: '/tasks' | '/projects' | '/letters' | '/chat' | '/menu') => {
     resetMobileStackAndNavigate(() => {
       void navigate({ to, replace: true });
     });

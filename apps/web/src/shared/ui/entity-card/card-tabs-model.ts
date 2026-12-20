@@ -152,6 +152,13 @@ export function activateTab(state: CardTabsState, groupId: string, tabId: string
   return visitTab({ ...state, groups, focusGroupId: groupId }, tabId);
 }
 
+/** Активирует вкладку в её реальной группе внутри `state` (нужно при свёрнутой `area-2`, W16-26). */
+export function activateTabById(state: CardTabsState, tabId: string): CardTabsState {
+  const owner = state.groups.find((entry) => entry.tabs.includes(tabId));
+  if (!owner) return state;
+  return activateTab(state, owner.id, tabId);
+}
+
 /** Перестановка внутри полосы (индекс — позиция вставки ДО удаления). */
 export function reorderTab(
   groups: readonly CardTabGroup[],

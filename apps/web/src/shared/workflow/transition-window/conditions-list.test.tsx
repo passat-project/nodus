@@ -119,4 +119,17 @@ describe('ConditionsList: формулировки условий окна пе�
     expect(screen.getByText('Смета согласована')).toBeTruthy();
     expect(screen.getByText('Проверка по записям пройдена')).toBeTruthy();
   });
+
+  it('отображает внешние блокеры без собственного валидатора (decider_vacant / scheme_milestone, W16-18)', () => {
+    render(
+      <ConditionsList
+        lines={[]}
+        reasons={[
+          { kind: 'decider_vacant' },
+          { kind: 'scheme_milestone', title: 'Веха не пройдена' },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Веха не пройдена')).toBeTruthy();
+  });
 });

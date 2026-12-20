@@ -88,7 +88,7 @@ export const createResourceTypeBodySchema = z
     linkedResourceOptional: z.boolean().optional(),
     form: attributeFormSchema.optional(),
     access: resourceTypeAccessSchema.optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: z.number().int().min(0).max(2_147_483_647).optional(),
   })
   .strict();
 export type CreateResourceTypeBody = z.infer<typeof createResourceTypeBodySchema>;
@@ -107,7 +107,7 @@ export const updateResourceTypeBodySchema = z
     linkedResourceOptional: z.boolean().optional(),
     form: attributeFormSchema.optional(),
     access: resourceTypeAccessSchema.optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: z.number().int().min(0).max(2_147_483_647).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });

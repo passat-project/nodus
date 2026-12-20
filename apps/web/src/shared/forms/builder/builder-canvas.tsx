@@ -15,6 +15,7 @@ import {
   isBuilderBlock,
   isBuilderField,
   itemId,
+  leadingFixedCount,
   moveItem,
   newDecor,
   patchBlock,
@@ -71,7 +72,11 @@ export function BuilderCanvas<X>({
     },
     setLock: (key, editors) => onChange({ ...value, locks: setLock(value.locks, key, editors) }),
     beginDrag: begin,
-    moveBy: (index, delta) => setItems(moveItem(items, index, delta < 0 ? index - 1 : index + 2)),
+    moveBy: (index, delta) => {
+      // Пропускаем клавиатурный сдвиг через `clampInsert`, чтобы соблюдать границы `blocksStart` и `fixed` (W16-21).
+      const target = clampInsert(items, index, delta < 0 ? index - 1 : index + 2, allowInterleaved);
+      setItems(moveItem(items, index, target));
+    },
   };
 
   const fieldsFull = fieldCount(items, host.countsTowardFieldLimit) >= host.limits.fields;
@@ -83,42 +88,50 @@ export function BuilderCanvas<X>({
       !items.some((item) => isBuilderBlock(item) && item.block === option.block),
   );
   const boundary = blocksStart(items);
-  const insertAt = (index: number) => (
-    <InsertPoint
-      available={allowInterleaved || index <= boundary ? available : []}
-      blocks={allowInterleaved || index >= boundary ? availableBlocks : []}
-      fieldsFull={fieldsFull}
-      countsTowardFieldLimit={host.countsTowardFieldLimit}
-      decorFull={decorFull}
-      decorAllowed={allowInterleaved || index <= boundary}
-      hiddenDecorKinds={host.hiddenDecorKinds}
-      readOnly={readOnly}
-      onField={(key) =>
-        setItems(
-          insertItem(
-            items,
-            allowInterleaved ? index : Math.min(index, boundary),
-            host.makeField(key),
-          ),
-        )
-      }
-      onBlock={(block) => {
-        if (!host.makeBlock) return;
-        setItems(
-          insertItem(
-            items,
-            allowInterleaved ? index : Math.max(index, boundary),
-            host.makeBlock(block),
-          ),
-        );
-      }}
-      onDecor={(kind) =>
-        setItems(
-          insertItem(items, allowInterleaved ? index : Math.min(index, boundary), newDecor(kind)),
-        )
-      }
-    />
-  );
+  const fixedPrefix = leadingFixedCount(items);
+  const insertAt = (index: number) => {
+    if (index < fixedPrefix) return null;
+    return (
+      <InsertPoint
+        available={allowInterleaved || index <= boundary ? available : []}
+        blocks={allowInterleaved || index >= boundary ? availableBlocks : []}
+        fieldsFull={fieldsFull}
+        countsTowardFieldLimit={host.countsTowardFieldLimit}
+        decorFull={decorFull}
+        decorAllowed={allowInterleaved || index <= boundary}
+        hiddenDecorKinds={host.hiddenDecorKinds}
+        readOnly={readOnly}
+        onField={(key) =>
+          setItems(
+            insertItem(
+              items,
+              Math.max(fixedPrefix, allowInterleaved ? index : Math.min(index, boundary)),
+              host.makeField(key),
+            ),
+          )
+        }
+        onBlock={(block) => {
+          if (!host.makeBlock) return;
+          setItems(
+            insertItem(
+              items,
+              Math.max(fixedPrefix, allowInterleaved ? index : Math.max(index, boundary)),
+              host.makeBlock(block),
+            ),
+          );
+        }}
+        onDecor={(kind) =>
+          setItems(
+            insertItem(
+              items,
+              Math.max(fixedPrefix, allowInterleaved ? index : Math.min(index, boundary)),
+              newDecor(kind),
+            ),
+          )
+        }
+      />
+    );
+  };
 
   const indexed = items.map((item, index) => ({ item, index }));
   // Порядковый номер страницы для каждого элемента `page_break` (2, 3, ...).

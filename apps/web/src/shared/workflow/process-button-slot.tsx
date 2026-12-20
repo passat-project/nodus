@@ -219,11 +219,14 @@ function SlotButton({
   const button = (
     <button
       type="button"
+      disabled={Boolean(item.running)}
       aria-busy={item.running || undefined}
       data-blocked={item.blocked || undefined}
       aria-label={item.name}
       title={tooltipText ? undefined : (item.title ?? item.name)}
-      onClick={item.onSelect}
+      onClick={() => {
+        if (!item.running) item.onSelect();
+      }}
       onMouseEnter={() => item.onHoverChange?.(true)}
       onMouseLeave={() => item.onHoverChange?.(false)}
       onFocus={() => item.onHoverChange?.(true)}
@@ -233,6 +236,7 @@ function SlotButton({
         // Без shrink-0 (#1356): в тесном баре кнопка сжимается (min-w-0 из base),
         // подпись усекается — слот не вылезает за границу колонки.
         attached ? 'rounded-l-md' : 'rounded-md',
+        'disabled:cursor-wait disabled:opacity-70',
         item.blocked
           ? attached
             ? 'h-[calc(2.25rem-2px)] text-muted-foreground hover:bg-muted/70 hover:text-foreground'
@@ -305,11 +309,14 @@ export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
   );
   return (
     <DropdownMenuItem
+      disabled={Boolean(item.running)}
       data-blocked={item.blocked || undefined}
       data-slot-row-id={item.id}
       className="h-auto min-h-[calc(2.25rem-2px)] w-full cursor-pointer items-center gap-2 rounded-none px-3 py-1.5 text-sm font-medium transition-colors"
       title={reasons ? undefined : (item.title ?? item.name)}
-      onSelect={item.onSelect}
+      onSelect={() => {
+        if (!item.running) item.onSelect();
+      }}
       onMouseEnter={() => item.onHoverChange?.(true)}
       onMouseLeave={() => item.onHoverChange?.(false)}
       onFocus={() => item.onHoverChange?.(true)}

@@ -156,4 +156,28 @@ describe('useEdgeSegmentDrag (#1378)', () => {
     );
     expect(queryByTestId('seg-0')).toBeNull();
   });
+
+  it('клик меньше порога DRAG_THRESHOLD_PX не коммитит, а Escape и blur отменяют драг (W16-22)', () => {
+    const onWaypoints = vi.fn();
+    const base: FlowPt[] = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 120 },
+    ];
+    const { getByTestId } = render(<SegmentHarness points={base} onWaypoints={onWaypoints} />);
+    const seg1 = getByTestId('seg-1');
+
+    // Микросдвиг 2px (меньше порога 4px) — клик, не коммитит waypoints.
+    fireEvent.pointerDown(seg1, { button: 0, pointerId: 2, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 102, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: 102, clientY: 60 });
+    expect(onWaypoints).not.toHaveBeenCalled();
+
+    // Escape во время драга отменяет коммит.
+    fireEvent.pointerDown(seg1, { button: 0, pointerId: 3, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 160, clientY: 60 });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.pointerUp(window, { pointerId: 3, clientX: 160, clientY: 60 });
+    expect(onWaypoints).not.toHaveBeenCalled();
+  });
 });

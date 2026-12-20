@@ -94,10 +94,21 @@ export function useKanbanFeeds({
   const stageSignature = stageList.map((s) => s.id).join('|');
   const queryKeySignature = JSON.stringify(queryKey);
   const boardSignature = `${queryKeySignature}::${stageSignature}`;
+  const boardSignatureRef = useRef(boardSignature);
+  boardSignatureRef.current = boardSignature;
+  /** Эпоха сессии доски: инкрементируется при смене доски/полной пересборке, чтобы отбросить устаревший `loadMore` (W16-27). */
+  const sessionEpochRef = useRef(0);
   const stageListRef = useRef(stageList);
   stageListRef.current = stageList;
   /** Подпись доски, данные которой уже применены в `board` (для бесшовного перехода). */
   const [committedSignature, setCommittedSignature] = useState<string | null>(null);
+
+  useEffect(() => {
+    sessionEpochRef.current += 1;
+    failedRef.current = {};
+    loadingMoreRef.current = {};
+    setLoadingMore({});
+  }, [boardSignature]);
 
   const columns = useQueries({
     queries: stageList.map((s) => ({
@@ -183,6 +194,11 @@ export function useKanbanFeeds({
     });
     if (fresh.size === 0) return;
     if (full) {
+      // Полная пересборка новой доски/фильтра отменяет незавершённые догрузки прошлой доски (W16-27).
+      sessionEpochRef.current += 1;
+      failedRef.current = {};
+      loadingMoreRef.current = {};
+      setLoadingMore({});
       applied.at = Object.fromEntries(
         stages.map((s, i) => {
           const col = current[i]!;
@@ -206,26 +222,41 @@ export function useKanbanFeeds({
    *  каждый рендер пересоздавала бы IntersectionObserver во время drag. */
   const loadMore = useCallback(
     (stageId: string) => {
+      // Пока новая доска не синхронизирована в `board`, старые курсоры не запускают догрузку (W16-27).
+      if (appliedRef.current.signature !== boardSignatureRef.current) return;
       const cursor = cursorsRef.current[stageId];
       if (cursor === null || cursor === undefined || loadingMoreRef.current[stageId]) return;
       if (failedRef.current[stageId]) return;
       const url = feedUrlRef.current(stageId, cursor, feedLimit);
       if (!url) return;
+      const startedSignature = boardSignatureRef.current;
+      const startedEpoch = sessionEpochRef.current;
+      const isStale = () =>
+        boardSignatureRef.current !== startedSignature || sessionEpochRef.current !== startedEpoch;
       setLoadingMore((prev) => ({ ...prev, [stageId]: true }));
       loadingMoreRef.current = { ...loadingMoreRef.current, [stageId]: true };
       const settle = () => {
+        if (isStale()) return;
         setLoadingMore((prev) => ({ ...prev, [stageId]: false }));
         loadingMoreRef.current = { ...loadingMoreRef.current, [stageId]: false };
       };
       api<Paginated<TaskListItem>>(url).then(
         (page) => {
-          setBoard((prev) => [...(prev ?? []), ...page.items]);
+          if (isStale()) return;
+          // Дедупликация по `id` защищает от дублей карточек при пересечении курсора и WS/переноса (W16-27).
+          setBoard((prev) => {
+            const base = prev ?? [];
+            const seen = new Set(base.map((item) => item.id));
+            const unique = page.items.filter((item) => !seen.has(item.id));
+            return unique.length > 0 ? [...base, ...unique] : base;
+          });
           consumeTaskItems(page.items.map((t) => t.id));
           setCursors((prev) => ({ ...prev, [stageId]: page.nextCursor }));
           cursorsRef.current = { ...cursorsRef.current, [stageId]: page.nextCursor };
           settle();
         },
         () => {
+          if (isStale()) return;
           // Ошибка догрузки: флаг сбрасывается (иначе вечный скелетон и
           // unhandled rejection), колонка помечается сбойной — sentinel
           // пересоздаёт observer при смене loadingMore и сразу дёрнул бы

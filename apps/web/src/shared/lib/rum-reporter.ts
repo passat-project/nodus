@@ -1,6 +1,7 @@
 import type { RumMetric, RumRating } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
+import { registerSessionReset } from '../session-reset.js';
 
 /** Порог фиксации медленного взаимодействия (INP, мс). */
 const INP_THRESHOLD_MS = 200;
@@ -148,6 +149,11 @@ export class RumMetricBuffer {
     this.flush();
   }
 
+  /** Очищает накопленные метрики без отправки (при смене/сбросе сессии, W16-23). */
+  clear(): void {
+    this.queue = [];
+  }
+
   /** Отправляет накопленные метрики, если пользователь авторизован. */
   flush(): void {
     if (this.queue.length === 0) return;
@@ -287,8 +293,16 @@ export function startRumReporter(options: RumReporterOptions = {}): () => void {
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
+  // При смене или завершении сессии очищаем буфер RUM и LCP, чтобы метрики
+  // пользователя A не улетели под токеном пользователя B (AUD-005, W16-23).
+  const unregisterReset = registerSessionReset(() => {
+    buffer.clear();
+    latestLcpMs = 0;
+    lcpReported = true;
+  });
 
   activeStop = () => {
+    unregisterReset();
     window.removeEventListener('pagehide', flushOnHide);
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibilityChange);

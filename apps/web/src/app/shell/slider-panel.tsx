@@ -19,11 +19,11 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { inputModality } from '../../shared/lib/input-modality.js';
 import { hasOpenPopperLayer, isEscapePassthrough } from '../../shared/lib/overlay-layers.js';
-import { isModalLayerOpen } from '../../shared/attention/modal-layers.js';
 import { PanelExpandedContext } from '../../shared/lib/panel-expanded.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { shellPanelHeight } from '../../shared/desktop/desktop-bridge.js';
 import { CardHeaderActionsContext } from './card-header-actions.js';
+import { handleSliderTabKey, hasOpenModalOverlay } from './slider-panel-focus.js';
 import { SliderPanelHeader } from './slider-panel-header.js';
 import { useRailHidden } from './rail-visibility.js';
 import { EDGE_W_COLLAPSED } from './right-rail.js';
@@ -165,10 +165,35 @@ export function SliderPanel({
   // (#735/#746) — хост стека не знает их состояния.
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
   const closingRef = useRef(false);
+  /** Активная WAAPI-анимация закрытия: отменяется, если поверх открыли новую карточку (`dormant`, W16-03). */
+  const closeAnimRef = useRef<Animation | null>(null);
+  /** Признак отмены закрытия при переходе в `dormant`: `oncancel` не должен вызывать `onClose`. */
+  const abortedByDormantRef = useRef(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const closeGuardRef = useRef(closeGuard);
   closeGuardRef.current = closeGuard;
+
+  // Если за 300 мс анимации закрытия C1 поверх открыли C2 (`dormant: false → true`),
+  // отменяем локальное схлопывание без вызова `onClose`, чтобы C1 не зависла призраком (W16-03).
+  useEffect(() => {
+    if (!dormant || !closingRef.current) return;
+    abortedByDormantRef.current = true;
+    const anim = closeAnimRef.current;
+    closeAnimRef.current = null;
+    if (anim) {
+      // Отвязываем колбэки до `cancel()`, чтобы отменённая анимация гарантированно не дернула `onClose`.
+      anim.onfinish = null;
+      anim.oncancel = null;
+      anim.cancel();
+    }
+    closingRef.current = false;
+    setClosing(false);
+    if (panelRef.current) {
+      panelRef.current.style.willChange = '';
+    }
+    useShellStore.getState().setCardClosing(false);
+  }, [dormant]);
   // Правый край карточки = правый край мягкой рамы = левый край служебной
   // полосы (план R4): полоса ЗА пределами рамы, карточка её не накрывает и
   // сужается синхронно с рамой при раскрытии полосы кнопкой (transition-[right] той
@@ -224,6 +249,7 @@ export function SliderPanel({
       return;
     }
     closingRef.current = true;
+    abortedByDormantRef.current = false;
     setClosing(true);
     // Промоушен на время схлопывания: композитор не пересоздаёт слой
     // каждый кадр, закрытие остаётся плавным; после — снимаем (#969).
@@ -237,15 +263,20 @@ export function SliderPanel({
       ],
       { duration: CLOSE_MS, delay: CONTENT_FADE_MS, easing: CLOSE_EASE, fill: 'both' },
     );
+    closeAnimRef.current = anim;
     // Отменённая анимация (cancel() извне, display:none у предка) onfinish
     // НЕ стреляет — без oncancel панель зависала бы в closing навсегда
     // (контент погашен, клики глотаются). Закрытие — строго однократно:
     // cancel уже доигравшей (fill: both) анимации не должен закрыть второй раз.
+    // Если отмена вызвана переходом в `dormant` (поверх открылась C2, W16-03),
+    // `onClose` НЕ вызываем.
     let closed = false;
     const finishClose = () => {
       if (closed) return;
       closed = true;
+      if (closeAnimRef.current === anim) closeAnimRef.current = null;
       el.style.willChange = '';
+      if (abortedByDormantRef.current) return;
       closeRef.current();
     };
     anim.onfinish = finishClose;
@@ -270,22 +301,7 @@ export function SliderPanel({
     const onKey = (event: KeyboardEvent) => {
       if (stack[stack.length - 1] !== id) return;
       if (event.key === 'Tab') {
-        const el = panelRef.current;
-        if (!el) return;
-        const focusables = el.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0]!;
-        const last = focusables[focusables.length - 1]!;
-        const active = document.activeElement;
-        if (event.shiftKey && (active === first || !el.contains(active))) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && (active === last || !el.contains(active))) {
-          event.preventDefault();
-          first.focus();
-        }
+        handleSliderTabKey(event, panelRef.current, hasOpenPopperLayer());
         return;
       }
       if (event.key !== 'Escape') return;
@@ -296,7 +312,7 @@ export function SliderPanel({
       // на каждом Escape (keyCode === 27), даже если редактор его не обрабатывал —
       // такие события помечены `markEscapePassthrough` и должны закрывать слайдер.
       if (event.defaultPrevented && !isEscapePassthrough(event)) return;
-      if (hasOpenPopperLayer() || isModalLayerOpen()) return;
+      if (hasOpenPopperLayer() || hasOpenModalOverlay()) return;
       requestCloseRef.current();
     };
     window.addEventListener('keydown', onKey);

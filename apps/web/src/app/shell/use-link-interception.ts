@@ -25,9 +25,11 @@ import { resolveLinkTarget, type LinkTarget } from './link-target.js';
  *    намерение «новая вкладка», не отнимаем; адреса портала встречает мост
  *    «браузер → приложение» (`browser-handoff.ts`).
  *
- * Capture-фаза на document: перехватываем раньше React-обработчиков пузыря
- * (`UrlLink` останавливает всплытие, но не отменяет переход). Если событие уже
- * отменено (диалог/меню) или ссылка `download` — не вмешиваемся.
+ * Bubble-фаза на document (W16-08): выполняется ПОСЛЕ React-обработчиков на
+ * `#root`, поэтому честно уважает React `e.preventDefault()` (диалоги, меню,
+ * кастомные `<Link>` и `TopBar.onAuxClick`), при этом перехватывает `UrlLink`
+ * (React `stopPropagation()` не останавливает всплытие нативного DOM-события до
+ * `document`). Если событие уже отменено или ссылка `download` — не вмешиваемся.
  */
 export function useLinkInterception(
   openCards: (refs: readonly CardRef[]) => void,
@@ -47,11 +49,14 @@ export function useLinkInterception(
       return resolveLinkTarget(href, window.location.href);
     };
 
-    /** Внутренний адрес портала под событием (только в десктопе). */
-    const internalUnder = (event: Event): string | null => {
+    /** Внутренний адрес портала (страница или карточка) для открытия в новой вкладке десктопа (W16-08). */
+    const newTabUrlUnder = (event: Event): string | null => {
       if (!isDesktopShell()) return null;
       const link = linkUnder(event);
-      return link?.kind === 'internal' ? link.url : null;
+      if (!link) return null;
+      if (link.kind === 'internal') return link.url;
+      if (link.kind === 'cards' && link.url) return link.url;
+      return null;
     };
 
     function onClick(event: MouseEvent) {
@@ -61,10 +66,15 @@ export function useLinkInterception(
 
       const desktop = isDesktopShell();
       if (link.kind === 'cards') {
+        const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
         // В браузере Ctrl/Cmd/Shift-клик — просьба открыть в новой вкладке.
-        if (!desktop && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
+        if (!desktop && newTab) return;
         event.preventDefault();
-        openCards(link.cards);
+        if (desktop && newTab && link.url) {
+          openInNewTab(link.url);
+        } else {
+          openCards(link.cards);
+        }
         return;
       }
 
@@ -84,8 +94,9 @@ export function useLinkInterception(
     }
 
     function onAuxClick(event: MouseEvent) {
-      const url = internalUnder(event);
-      if (!url || event.defaultPrevented || event.button !== 1) return;
+      if (event.defaultPrevented || event.button !== 1) return;
+      const url = newTabUrlUnder(event);
+      if (!url) return;
       // Средний клик — фоновая вкладка портала; отменённый auxclick не даёт
       // оболочке открыть адрес новым окном (то есть системным браузером).
       event.preventDefault();
@@ -94,16 +105,17 @@ export function useLinkInterception(
 
     function onMouseDown(event: MouseEvent) {
       // Средний клик по внутреннему адресу: без «компаса» автоскролла.
-      if (event.button === 1 && internalUnder(event) !== null) event.preventDefault();
+      if (event.defaultPrevented) return;
+      if (event.button === 1 && newTabUrlUnder(event) !== null) event.preventDefault();
     }
 
-    document.addEventListener('click', onClick, true);
-    document.addEventListener('auxclick', onAuxClick, true);
-    document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('click', onClick, false);
+    document.addEventListener('auxclick', onAuxClick, false);
+    document.addEventListener('mousedown', onMouseDown, false);
     return () => {
-      document.removeEventListener('click', onClick, true);
-      document.removeEventListener('auxclick', onAuxClick, true);
-      document.removeEventListener('mousedown', onMouseDown, true);
+      document.removeEventListener('click', onClick, false);
+      document.removeEventListener('auxclick', onAuxClick, false);
+      document.removeEventListener('mousedown', onMouseDown, false);
     };
   }, [navigate, openCards]);
 }

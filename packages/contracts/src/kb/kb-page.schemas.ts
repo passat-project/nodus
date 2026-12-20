@@ -127,14 +127,14 @@ export const updateKbPageSchema = z.object({
   curatorId: z.uuid().nullable().optional(),
   changeNote: z.string().trim().max(KB_LIMITS.changeNoteMax).nullable().optional(),
   /** Оптимистичная блокировка: сверяется сервером при изменении текста или заголовка. */
-  expectedVersion: z.number().int().positive().optional(),
+  expectedVersion: z.number().int().positive().max(2_147_483_647).optional(),
 });
 export type UpdateKbPageInput = z.infer<typeof updateKbPageSchema>;
 
 /** Тело перемещения/переупорядочивания узла в дереве (`POST /api/v1/kb/pages/:pageId/move`). */
 export const moveKbPageSchema = z.object({
   parentId: z.uuid().nullable(),
-  position: z.number().int().min(0),
+  position: z.number().int().min(0).max(2_147_483_647),
 });
 export type MoveKbPageInput = z.infer<typeof moveKbPageSchema>;
 

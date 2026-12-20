@@ -130,6 +130,46 @@ describe('web-push client (#1283)', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  it('откатывает свежесозданную подписку при ошибке сохранения на сервере и переподписывается при смене VAPID (W16-24)', async () => {
+    const oldUnsubscribe = vi.fn().mockResolvedValue(true);
+    const newUnsubscribe = vi.fn().mockResolvedValue(true);
+    const oldKey = urlBase64ToUint8Array('T0xELUtFWQ').buffer;
+    const oldSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/old-vapid',
+      options: { applicationServerKey: oldKey },
+      unsubscribe: oldUnsubscribe,
+      toJSON: () => ({ keys: { p256dh: 'p256dh-old', auth: 'auth-old' } }),
+    };
+    const newSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/new-vapid',
+      options: { applicationServerKey: urlBase64ToUint8Array('TkVXLUtFWQ').buffer },
+      unsubscribe: newUnsubscribe,
+      toJSON: () => ({ keys: { p256dh: 'p256dh-new', auth: 'auth-new' } }),
+    };
+    const subscribe = vi.fn().mockResolvedValue(newSub);
+    const reg = {
+      active: {},
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(oldSub),
+        subscribe,
+      },
+    };
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: vi.fn().mockResolvedValue(reg), ready: Promise.resolve(reg) },
+    });
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: { permission: 'granted', requestPermission: vi.fn() },
+    });
+    mockApi.mockRejectedValueOnce(new Error('500'));
+
+    await expect(enableWebPush({ enabled: true, publicKey: 'TkVXLUtFWQ' })).rejects.toThrow('500');
+    expect(oldUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(newUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('unsubscribeLocalWebPush снимает только локальную подписку без запроса к API', async () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
     const reg = {

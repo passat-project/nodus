@@ -1,7 +1,10 @@
 import { Search } from 'lucide-react';
 import { useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
+import { Spinner } from '@nodus/ui/components/spinner';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
@@ -62,6 +65,9 @@ export function EntityPickerPopover({
   searchAriaLabel,
   triggerAriaLabel,
   header,
+  isLoading = false,
+  isError = false,
+  onRetry,
   isEmpty = false,
   emptyText,
   footer,
@@ -83,6 +89,12 @@ export function EntityPickerPopover({
   triggerAriaLabel?: string;
   /** Закреплённая шапка над поиском (например, «назад к проектам»). */
   header?: ReactNode;
+  /** Загрузка списка (показывает индикатор вместо ложного «Ничего не найдено», W16-29). */
+  isLoading?: boolean;
+  /** Ошибка загрузки списка (показывает сообщение и кнопку «Повторить», W16-29). */
+  isError?: boolean;
+  /** Повторный запрос при ошибке загрузки. */
+  onRetry?: () => void;
   /** Пустой результат — заглушка внутри той же фиксированной высоты. */
   isEmpty?: boolean;
   emptyText?: string;
@@ -165,7 +177,20 @@ export function EntityPickerPopover({
           className="flex h-[16rem] min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5 outline-none"
           data-no-scrollbar
         >
-          {isEmpty ? (
+          {isLoading ? (
+            <div className="flex h-full items-center justify-center">
+              <Spinner className="size-4 text-muted-foreground" />
+            </div>
+          ) : isError ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-3 text-center">
+              <p className="text-xs text-muted-foreground">{ui.common.loadError}</p>
+              {onRetry ? (
+                <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+                  {ui.common.retry}
+                </Button>
+              ) : null}
+            </div>
+          ) : isEmpty ? (
             <p className="px-2 py-3 text-center text-xs text-muted-foreground">{emptyText}</p>
           ) : (
             children

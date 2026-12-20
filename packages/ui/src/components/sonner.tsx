@@ -27,9 +27,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       style={
         {
           // Лестница z шелла: контент 0–40 · слайдеры 50 · служебная колонка
-          // 60 · оверлей-порталы и тосты 70 (вердикт 14.09.2026: меню профиля
-          // просвечивало аватарками колонки).
-          zIndex: 70,
+          // 60 · оверлей-порталы 70 · мобильные шторки 80–85 · тосты 90 (W16-35:
+          // тосты всегда видны и кликабельны поверх диалогов и шторок).
+          zIndex: 90,
           '--normal-bg': 'var(--popover)',
           '--normal-text': 'var(--popover-foreground)',
           '--normal-border': 'var(--border)',
@@ -38,7 +38,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }
       toastOptions={{
         classNames: {
-          toast: 'cn-toast',
+          // pointer-events-auto: Radix DismissableLayer ставит `body { pointer-events: none }`,
+          // поэтому тостам нужен явный `pointer-events-auto` для кликов и «Отменить» (W16-35).
+          toast: 'cn-toast pointer-events-auto',
           // Действие тоста («Отменить», #1092) — тихая ghost-кнопка канона, не
           // инвертированная плашка sonner по умолчанию (важность — sonner задаёт
           // фон атрибутным селектором сильнее класса).

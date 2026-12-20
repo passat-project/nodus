@@ -13,6 +13,7 @@ import {
 import { gateReasonsText } from '../../tasks/transition-error.js';
 import { ConditionsList } from './conditions-list.js';
 import type { GateDetailsHost } from './gate-details.js';
+import { extraUnvalidatedBlockers } from './override-confirm-dialog.js';
 import type { WindowConditionLine } from './window-conditions.js';
 import { missingLabel } from './window-labels.js';
 
@@ -85,7 +86,8 @@ export function TransitionWindowFooter({
 }) {
   const isMultiPage = pageCount > 1;
   const isLastPage = pageIndex >= pageCount - 1;
-  const hasExternalBlocker = lines.some((line) => !line.fixable && !line.ok);
+  const hasExternalBlocker =
+    lines.some((line) => !line.fixable && !line.ok) || extraUnvalidatedBlockers(reasons).length > 0;
   const canPressPrimary = canSubmit || canOverride;
   const showMissingFieldsTooltip =
     !canPressPrimary && !submitting && !isPreview && !hasExternalBlocker;

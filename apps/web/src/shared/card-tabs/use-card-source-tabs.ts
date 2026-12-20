@@ -11,6 +11,7 @@ import {
   type CardTabRelatedTask,
   type ResolvedSourceTab,
 } from './card-tabs-model.js';
+import { useProjectReportOptions } from './use-project-report-options.js';
 
 /** Результат хука `useCardSourceTabs`: готовые вкладки, runtime-id и быстрый доступ по id. */
 export interface CardSourceTabsBundle {
@@ -45,9 +46,17 @@ export function useCardSourceTabs({
     defaultTabs.some((t) => t.source.kind === 'registry') ||
     customTabs.some((t) => t.source.kind === 'registry');
   const hasPersonalSavedViewTab = customTabs.some((t) => t.source.kind === 'saved_view');
+  const hasReportTab =
+    host.hostKind === 'project' &&
+    (defaultTabs.some((t) => t.source.kind === 'report') ||
+      customTabs.some((t) => t.source.kind === 'report'));
 
   const registriesQuery = useRegistries({ enabled: hasRegistryTab });
   const catalogViewsQuery = useCatalogSavedViews(undefined, hasPersonalSavedViewTab);
+  const projectReportsQuery = useProjectReportOptions({
+    enabled: hasReportTab,
+    projectId: host.hostKind === 'project' ? host.recordId : undefined,
+  });
 
   const availableRegistryIds = useMemo(() => {
     if (!hasRegistryTab || !registriesQuery.isSuccess) return undefined;
@@ -59,6 +68,12 @@ export function useCardSourceTabs({
     return new Set(catalogViewsQuery.data.map((view) => view.id));
   }, [catalogViewsQuery.data, catalogViewsQuery.isSuccess, hasPersonalSavedViewTab]);
 
+  // Фильтруем проектные отчёты по текущему `projectId` (W16-10): чужие отчёты скрываются из полосы.
+  const availableReportIds = useMemo(() => {
+    if (!hasReportTab || !projectReportsQuery.isSuccess) return undefined;
+    return new Set(projectReportsQuery.data.map((report) => report.id));
+  }, [hasReportTab, projectReportsQuery.data, projectReportsQuery.isSuccess]);
+
   const resolved = useMemo(
     () =>
       resolveVisibleSourceTabs({
@@ -67,9 +82,18 @@ export function useCardSourceTabs({
         customTabs,
         availableRegistryIds,
         availableSavedViewIds,
+        availableReportIds,
         relatedTasks,
       }),
-    [availableRegistryIds, availableSavedViewIds, customTabs, defaultTabs, host, relatedTasks],
+    [
+      availableRegistryIds,
+      availableReportIds,
+      availableSavedViewIds,
+      customTabs,
+      defaultTabs,
+      host,
+      relatedTasks,
+    ],
   );
 
   const tabDefs = useMemo(() => buildSourceTabDefs(resolved), [resolved]);

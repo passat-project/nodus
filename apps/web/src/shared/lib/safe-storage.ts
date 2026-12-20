@@ -20,6 +20,15 @@ export function safeLocalSet(key: string, value: string): void {
   }
 }
 
+/** Безопасно удаляет ключ из `localStorage` без исключений в приватном режиме. */
+export function safeLocalRemove(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    /* хранилище недоступно */
+  }
+}
+
 export function safeSessionGet(key: string): string | null {
   try {
     return window.sessionStorage.getItem(key);

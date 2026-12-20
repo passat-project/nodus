@@ -1,6 +1,7 @@
 import { getApiMockConfig } from '../api/api-mock-config.js';
 import { markUserInteraction } from '../attention/attention-store.js';
 import { isDesktopShell } from '../desktop/desktop-bridge.js';
+import { registerSessionReset } from '../session-reset.js';
 
 /** Префиксы Web Push тегов сущностей (согласовано с `web-push-payload.ts`, #1624). */
 const ENTITY_PUSH_TAG_PREFIXES = [
@@ -123,6 +124,36 @@ export function dismissPwaNotifications(tagsOrSourceId: string | readonly string
     }
   });
 }
+/**
+ * Закрывает ВСЕ системные уведомления портала в шторке ОС при выходе или смене
+ * аккаунта, чтобы на общем устройстве следующий сотрудник не видел чужие пуши (W16-23).
+ */
+export function dismissAllPwaNotifications(): void {
+  if (isDesktopShell() || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return;
+  }
+  const controller = navigator.serviceWorker.controller;
+  if (controller) {
+    try {
+      controller.postMessage({ type: 'DISMISS_ALL_NOTIFICATIONS' });
+      return;
+    } catch {
+      // Fallback через активную регистрацию ниже.
+    }
+  }
+  void currentRegistration().then((reg) => {
+    try {
+      reg?.active?.postMessage({ type: 'DISMISS_ALL_NOTIFICATIONS' });
+    } catch {
+      // ignore
+    }
+  });
+}
+
+registerSessionReset(() => {
+  dismissAllPwaNotifications();
+});
+
 /** Текущая регистрация SW (сохранённая при регистрации или найденная по scope). */
 async function currentRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;

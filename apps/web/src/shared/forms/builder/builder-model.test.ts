@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { FORM_DECOR_ID_PATTERN } from '@nodus/contracts';
 
 import {
+  appendItemsToRegion,
   clampInsert,
   itemId,
+  leadingFixedCount,
   lockOf,
   moveItem,
   newDecor,
@@ -12,12 +14,13 @@ import {
   patchField,
   removeItem,
   setLock,
+  type BuilderField,
   type BuilderItem,
 } from './builder-model.js';
 
 /** Модель редактора окна (#496): перестановка, правки, оформление, замки. */
 
-const field = (key: string): BuilderItem<{ required: boolean }> => ({
+const field = (key: string): BuilderField<{ required: boolean }> => ({
   kind: 'field',
   key,
   label: null,
@@ -98,5 +101,27 @@ describe('редактор окна: список элементов', () => {
     // Без allowInterleavedBlocks поле не проходит за границу блоков; с флагом — проходит
     expect(clampInsert(list, 0, 3, false)).toBe(1);
     expect(clampInsert(list, 0, 3, true)).toBe(3);
+  });
+
+  it('ведущие fixed-поля не двигаются, не удаляются, а палитра вставляет поля до блоков (W16-21)', () => {
+    const fixedTitle: BuilderItem<unknown> = { ...field('title'), fixed: true };
+    const block: BuilderItem<unknown> = {
+      kind: 'block',
+      block: 'time',
+      label: null,
+      hint: null,
+      extra: {},
+    };
+    const list: BuilderItem<unknown>[] = [fixedTitle, field('a'), block];
+    expect(leadingFixedCount(list)).toBe(1);
+    expect(clampInsert(list, 1, 0, false)).toBe(1);
+    expect(clampInsert(list, 0, 2, false)).toBe(0);
+    expect(keys(removeItem(list, 'f:title'))).toEqual(['f:title', 'f:a', 'b:time']);
+    expect(keys(appendItemsToRegion(list, [field('b')], false))).toEqual([
+      'f:title',
+      'f:a',
+      'f:b',
+      'b:time',
+    ]);
   });
 });

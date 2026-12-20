@@ -1,3 +1,5 @@
+import { registerSessionReset } from '../session-reset.js';
+
 /**
  * Прогрев фото аватара в memory cache браузера (#1299):
  * после F5 или смены фото картинка начинает загружаться и декодироваться сразу
@@ -20,3 +22,8 @@ export function preloadAvatarImage(url: string | null | undefined): void {
 export function resetPreloadedAvatars(): void {
   preloadedUrls.clear();
 }
+
+// Сбрасываем кэш аватаров при любом завершении сессии, а не только ручном logout (W16-23).
+registerSessionReset(() => {
+  resetPreloadedAvatars();
+});

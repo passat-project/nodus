@@ -109,4 +109,29 @@ describe('ProcessButtonSlot: геометрия меню split-кнопки (#13
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  it('running=true блокирует повторный клик в SlotButton и MobileSlotSheetRow (W16-02)', () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <>
+        <ProcessButtonSlot
+          items={[makeItem('go', 'Отправить', { running: true, onSelect })]}
+          slotLabel="Главная"
+        />
+        <MobileSlotSheetRow
+          item={makeItem('go-m', 'Отправить мобил', { running: true, onSelect })}
+          onClose={onClose}
+        />
+      </>,
+    );
+    const desktopBtn = screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement;
+    const mobileBtn = screen.getByRole('button', { name: /Отправить мобил/ }) as HTMLButtonElement;
+    expect(desktopBtn.disabled).toBe(true);
+    expect(mobileBtn.disabled).toBe(true);
+    fireEvent.click(desktopBtn);
+    fireEvent.click(mobileBtn);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

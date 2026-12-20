@@ -108,6 +108,8 @@ export interface ResolveVisibleSourceTabsInput {
   availableRegistryIds?: ReadonlySet<string>;
   /** Множество id доступных сохранённых списков (`undefined`, пока каталог грузится). */
   availableSavedViewIds?: ReadonlySet<string>;
+  /** Множество id доступных отчётов для этого проекта (`undefined`, пока каталог грузится, W16-10). */
+  availableReportIds?: ReadonlySet<string>;
   /** Видимые связанные задачи текущей задачи (для `related_chat`). */
   relatedTasks?: readonly CardTabRelatedTask[];
 }
@@ -127,6 +129,7 @@ export function resolveVisibleSourceTabs(
     customTabs = [],
     availableRegistryIds,
     availableSavedViewIds,
+    availableReportIds,
     relatedTasks,
   } = input;
 
@@ -150,7 +153,10 @@ export function resolveVisibleSourceTabs(
       return true;
     }
     if (source.kind === 'report') {
-      return reportsAvailable() && host.hostKind === 'project';
+      if (!reportsAvailable() || host.hostKind !== 'project') return false;
+      // Отсекаем удалённые, недоступные и чужие проектные отчёты других проектов (W16-10).
+      if (availableReportIds && !availableReportIds.has(source.reportId)) return false;
+      return true;
     }
     if (source.kind === 'related_chat') {
       if (relatedTasks === undefined) return origin === 'pinned';

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type {
+  CustomFieldRef,
   CustomFieldValue,
   LetterConfirmActorInput,
   LetterDeliveryMailInput,
@@ -134,10 +135,25 @@ export function draftAttachmentIds(draft: WindowDraft): string[] {
  * (пессимистичная отправка). Переключение выбранного файла в пикере —
  * добавление/снятие конкретного вложения, а не сообщения целиком (#965).
  */
+/** Сливает ссылки значений пользовательских полей без дублей (приоритет у новых, W16-19). */
+export function mergeFieldRefs(
+  prev: readonly CustomFieldRef[],
+  added: readonly CustomFieldRef[],
+): CustomFieldRef[] {
+  if (added.length === 0) return [...prev];
+  const byKey = new Map<string, CustomFieldRef>();
+  for (const ref of prev) byKey.set(`${ref.kind}:${ref.id}`, ref);
+  for (const ref of added) byKey.set(`${ref.kind}:${ref.id}`, ref);
+  return [...byKey.values()];
+}
+
 export function useWindowDraft(
   context: TransitionWindowContext | null,
   prefill?: Readonly<Record<string, CustomFieldValue>>,
 ) {
+  // Ссылки выбранных в окне значений хранятся на уровне сессии черновика, чтобы переживать
+  // переключение страниц многошагового окна перехода (W16-19).
+  const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
   const [draft, setDraft] = useState<WindowDraft>(() =>
     context
       ? emptyDraft(context, prefill)
@@ -268,6 +284,13 @@ export function useWindowDraft(
         carried: prev.carried.filter((id) => id !== messageId),
         carriedAttachments: prev.carriedAttachments.filter((id) => !allAttachmentIds.includes(id)),
       })),
-    reset: () => context && setDraft(emptyDraft(context, prefill)),
+    reset: () => {
+      setPickedRefs([]);
+      if (context) setDraft(emptyDraft(context, prefill));
+    },
+    pickedRefs,
+    addFieldRefs: (added: readonly CustomFieldRef[]) => {
+      if (added.length > 0) setPickedRefs((prev) => mergeFieldRefs(prev, added));
+    },
   };
 }

@@ -170,4 +170,26 @@ describe('упоминание «Все» (#224, сентинел user:all)', ()
       value: '@[Х](user:allx))',
     });
   });
+
+  it('линейно O(N) обрабатывает длинный ввод с незакрытыми @[ и далёким ](user: даже после прогрева JIT (#1705, W16-34)', () => {
+    const unclosed = '@['.repeat(50_000);
+    const closedBracketsWithTail = `${'@[a]'.repeat(30_000)}](user:all)`;
+    const newlinesWithTail = `${'@[\n'.repeat(30_000)}](user:all)`;
+    // Прогреваем JIT (V8 TurboFan) на небольших входах перед замером.
+    const warmup = `${'@[a]'.repeat(200)}](user:all)`;
+    for (let i = 0; i < 300; i += 1) {
+      parseMentionSegments(warmup);
+    }
+    const started = performance.now();
+    expect(parseMentionSegments(unclosed)).toEqual([{ kind: 'text', value: unclosed }]);
+    expect(extractMentionIds(unclosed)).toEqual([]);
+    expect(stripMentionTokens(unclosed)).toBe(unclosed);
+    expect(parseMentionSegments(closedBracketsWithTail)).toEqual([
+      { kind: 'text', value: closedBracketsWithTail },
+    ]);
+    expect(parseMentionSegments(newlinesWithTail)).toEqual([
+      { kind: 'text', value: newlinesWithTail },
+    ]);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
 });

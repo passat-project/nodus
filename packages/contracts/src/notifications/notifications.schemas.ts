@@ -219,8 +219,8 @@ export const listNotificationsQuerySchema = cursorQuerySchema.extend({
   filter: notificationFilterSchema.default('attention'),
   /** Подстрока по превью (поиск Главной). */
   q: z.string().trim().max(200).optional(),
-  /** Дельта после reconnect: только записи журнала с seq > afterSeq. */
-  afterSeq: z.number().int().nonnegative().optional(),
+  /** Дельта после reconnect: только записи журнала с seq > afterSeq (query-строка → число, W16-32). */
+  afterSeq: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 export type ListNotificationsQuery = z.infer<typeof listNotificationsQuerySchema>;
 

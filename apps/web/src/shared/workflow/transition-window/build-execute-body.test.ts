@@ -279,4 +279,17 @@ describe('поля процесса в теле перехода (#431, Р7)', (
       }),
     ).toEqual({});
   });
+
+  it('при обязательном result_messages отправляет form.result даже если id совпали с прежней ревизией (W16-17)', () => {
+    const body = buildExecuteBody({
+      sections: sections({ kind: 'result_messages', required: true, origin: 'form' }),
+      context,
+      draft: draft({ messages: ['m-old'], carried: [] }),
+    });
+    expect(body.form?.result).toEqual({
+      text: 'Прошлый итог',
+      messageIds: ['m-old'],
+      attachmentIds: [],
+    });
+  });
 });

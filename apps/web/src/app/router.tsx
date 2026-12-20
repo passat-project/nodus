@@ -6,6 +6,7 @@ import {
   redirect,
 } from '@tanstack/react-router';
 
+import { withModuleGuard } from './module-guard.js';
 import { pageLoader, type PreloadablePage } from './page-loader.js';
 import { AppShell } from './shell/app-shell.js';
 import { automationBeforeLoad } from './legacy-automation-search.js';
@@ -14,6 +15,7 @@ import { RAIL_MODULES } from './shell/nav-registry.js';
 import { RootNotFoundScreen, RootRouterErrorScreen } from './shell/system-screens.js';
 import { resolveHidden, resolveOrder } from './shell/ui-prefs.js';
 import { useUiPrefsStore } from '../shared/preferences/ui-prefs-store.js';
+import { calendarAvailableForModules } from '../shared/api/calendar-available.js';
 import { isModuleEnabledFor } from '../shared/api/module-available.js';
 import { useAuthStore } from '../shared/auth-store.js';
 import { useRemoveBootSplash } from './boot-splash.js';
@@ -38,12 +40,25 @@ const InviteAcceptPage = pageLoader(PAGE_IMPORTS.inviteAccept);
 const PasswordResetPage = pageLoader(PAGE_IMPORTS.passwordReset);
 const HomePage = pageLoader(PAGE_IMPORTS.home);
 const MenuPage = pageLoader(PAGE_IMPORTS.menu);
-const TasksPage = pageLoader(PAGE_IMPORTS.tasks);
-const LettersPage = pageLoader(PAGE_IMPORTS.letters);
-const CounterpartiesPage = pageLoader(PAGE_IMPORTS.crm);
-const ProjectsPage = pageLoader(PAGE_IMPORTS.projects);
-const CalendarPage = pageLoader(PAGE_IMPORTS.calendar);
-const ChatPage = pageLoader(PAGE_IMPORTS.chat);
+const TasksPage = withModuleGuard(pageLoader(PAGE_IMPORTS.tasks), (m) =>
+  isModuleEnabledFor('tasks', 'tasks', m),
+);
+const LettersPage = withModuleGuard(pageLoader(PAGE_IMPORTS.letters), (m) =>
+  isModuleEnabledFor('correspondence', 'letters', m),
+);
+const CounterpartiesPage = withModuleGuard(pageLoader(PAGE_IMPORTS.crm), (m) =>
+  isModuleEnabledFor('crm', 'crm', m),
+);
+const ProjectsPage = withModuleGuard(pageLoader(PAGE_IMPORTS.projects), (m) =>
+  isModuleEnabledFor('projects', 'projects', m),
+);
+const CalendarPage = withModuleGuard(
+  pageLoader(PAGE_IMPORTS.calendar),
+  calendarAvailableForModules,
+);
+const ChatPage = withModuleGuard(pageLoader(PAGE_IMPORTS.chat), (m) =>
+  isModuleEnabledFor('chat', 'chat', m),
+);
 const CompanyPage = pageLoader(PAGE_IMPORTS.company);
 const ReportsPage = pageLoader(PAGE_IMPORTS.reports);
 const AutomationPage = pageLoader(PAGE_IMPORTS.automation);
@@ -163,7 +178,7 @@ const mobileMenuRoute = createRoute({
 const indexRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
-  beforeLoad: () => {
+  beforeLoad: ({ search }) => {
     const { personal } = useUiPrefsStore.getState();
     const activeModules = useAuthStore.getState().user?.modules;
     const enabledRail = RAIL_MODULES.filter((m) => !m.enabled || m.enabled(activeModules));
@@ -171,9 +186,10 @@ const indexRoute = createRoute({
     const order = resolveOrder(ids, personal.navOrder);
     const hidden = resolveHidden(ids, personal.navHidden);
     // Стартовый экран — первый ВИДИМЫЙ модуль (скрытый «с верху» не считается).
+    // Сохраняем query-параметры (`?cards=`, `?occ=`, `?wsdebug=`, W16-05).
     const firstId = order.find((id) => !hidden.includes(id));
     const first = enabledRail.find((m) => m.id === firstId);
-    throw redirect({ to: first?.to ?? '/home', replace: true });
+    throw redirect({ to: first?.to ?? '/home', search, replace: true });
   },
   component: () => null,
 });
@@ -264,8 +280,8 @@ const reportsRoute = createRoute({
 const reportsIndexRoute = createRoute({
   getParentRoute: () => reportsRoute,
   path: '/',
-  beforeLoad: () => {
-    throw redirect({ to: '/reports/shared', replace: true });
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: '/reports/shared', search, replace: true });
   },
 });
 /** Создаёт вложенный маршрут раздела «Отчёты» с сохранением литерального типа пути (#1466). */

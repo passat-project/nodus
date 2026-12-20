@@ -1,3 +1,5 @@
+import { registerSessionReset } from '../session-reset.js';
+
 /** Ссылка на карточку сущности (структурно совместима с CardRef каркаса). */
 export interface CardBridgeRef {
   kind: string;
@@ -101,6 +103,11 @@ export function replaceTopMessengerCard(target: MessengerCardTarget): boolean {
 /** Отложенный фокус папки проекта при переходе из гейта или закрытой задачи (#557). */
 const pendingFolderFocus = new Map<string, string>();
 const folderFocusListeners = new Map<string, Set<(nodeId: string) => void>>();
+
+// Отложенный фокус папки не должен переноситься в чужую сессию после перелогина (AUD-005, W16-23).
+registerSessionReset(() => {
+  pendingFolderFocus.clear();
+});
 
 /** Открывает карточку проекта и передаёт фокус конкретной папке структуры (#557). */
 export function openProjectFolderViaBridge(

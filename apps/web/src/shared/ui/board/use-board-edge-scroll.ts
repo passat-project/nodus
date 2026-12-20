@@ -160,8 +160,14 @@ export function useBoardEdgeScroll(
   const endPan = () => {
     const pan = panRef.current;
     panRef.current = null;
-    if (pan?.active) {
-      ref.current?.releasePointerCapture(pan.pointerId);
+    if (!pan?.active) return;
+    try {
+      const el = ref.current;
+      // Захват мог уже сняться браузером до `onLostPointerCapture` — проверяем `hasPointerCapture` (W16-28).
+      if (el && el.hasPointerCapture?.(pan.pointerId)) {
+        el.releasePointerCapture(pan.pointerId);
+      }
+    } finally {
       setPanning(false);
     }
   };
@@ -183,11 +189,21 @@ export function useBoardEdgeScroll(
       const pan = panRef.current;
       const el = ref.current;
       if (!pan || !el) return trackEdge(e);
+      if (e.pointerId !== pan.pointerId) return;
+      // Если левую кнопку отпустили за пределами окна — завершаем панорамирование чисто (W16-28).
+      if ((e.buttons & 1) === 0) {
+        endPan();
+        return;
+      }
       const dx = e.clientX - pan.startX;
       if (!pan.active) {
         if (Math.abs(dx) < PAN_THRESHOLD_PX) return;
         pan.active = true;
-        el.setPointerCapture(pan.pointerId);
+        try {
+          el.setPointerCapture?.(pan.pointerId);
+        } catch {
+          // Указатель уже неактивен — продолжаем без броска исключения.
+        }
         window.getSelection()?.removeAllRanges();
         setPanning(true);
       }
@@ -198,6 +214,8 @@ export function useBoardEdgeScroll(
     onLostPointerCapture: endPan,
     onPointerLeave: () => {
       if (hitRef.current) stop();
+      // Уход указателя до преодоления порога отменяет ожидание панорамирования (W16-28).
+      if (panRef.current && !panRef.current.active) panRef.current = null;
     },
   };
 

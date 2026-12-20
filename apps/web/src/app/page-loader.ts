@@ -1,6 +1,6 @@
 import { createElement, type ComponentType, type FunctionComponent } from 'react';
 
-import { markChunkLoaded, reloadOnceOnChunkError } from './chunk-reload.js';
+import { markChunkLoaded, reloadOnceOnChunkError, withBackgroundPreload } from './chunk-reload.js';
 
 /**
  * Канон ленивой загрузки кода — и страницы разделов, и куски вне страниц
@@ -74,10 +74,11 @@ export function pageLoader<Props extends object = object>(
     if (!loaded) throw enter();
     return createElement<Props>(loaded, props);
   };
-  // Провал предзагрузки не рвёт страницу и не перезагружает её: вход повторит
-  // импорт сам — и уже его guard решает, перезагружать ли.
+  // Провал предзагрузки не рвёт страницу и не перезагружает её (в т.ч. через
+  // глобальный `vite:preloadError`): вход повторит импорт сам — и уже его guard
+  // решает, перезагружать ли (W16-01).
   Page.preload = () =>
-    importPage().then(
+    withBackgroundPreload(() => importPage()).then(
       () => undefined,
       () => undefined,
     );

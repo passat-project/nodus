@@ -20,6 +20,7 @@ import { useCardTabGeometry } from './use-card-tab-geometry.js';
 import { useCardTabKeyboard } from './use-card-tab-keyboard.js';
 import {
   activateTab,
+  activateTabById,
   mergeGroups,
   type CardTabGroup,
   type CardTabsState,
@@ -217,10 +218,13 @@ export function CardTabAreas({
   });
 
   const openContextMenu = (groupId: string, tabId: string, x: number, y: number) => {
-    setMenu({ groupId, tabId, label: tabById.get(tabId)?.label ?? tabId, x, y });
+    // При свёрнутой `area-2` вкладка отображается в `area-1`, но принадлежит `area-2` в `state` (W16-26).
+    const ownerGroupId = state.groups.find((entry) => entry.tabs.includes(tabId))?.id ?? groupId;
+    setMenu({ groupId: ownerGroupId, tabId, label: tabById.get(tabId)?.label ?? tabId, x, y });
   };
   const onStripKeyDown = useCardTabKeyboard({
     state,
+    visibleState: renderState,
     onApply: apply,
     onFocusTab: focusTab,
     onOpenMenu: openContextMenu,
@@ -242,7 +246,9 @@ export function CardTabAreas({
         hint={stripHint}
         onCloseTab={onCloseTab}
         onActivate={(groupId, tabId) => {
-          if (!drag.suppressClick()) apply(activateTab(state, groupId, tabId));
+          if (!drag.suppressClick()) {
+            apply(collapsed ? activateTabById(state, tabId) : activateTab(state, groupId, tabId));
+          }
         }}
         onTabPointerDown={(groupId, tabId, event) =>
           drag.start(groupId, tabId, event, event.currentTarget)

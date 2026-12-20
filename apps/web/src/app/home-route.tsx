@@ -16,11 +16,19 @@ export function HomeRoute() {
   const navigate = useNavigate();
   const chatEnabled = useModuleEnabled('chat', 'chat');
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
-  const mobileStartTo = chatEnabled ? '/chat' : tasksEnabled ? '/tasks' : '/company';
+  const projectsEnabled = useModuleEnabled('projects', 'projects');
+  const mobileStartTo = chatEnabled
+    ? '/chat'
+    : tasksEnabled
+      ? '/tasks'
+      : projectsEnabled
+        ? '/projects'
+        : '/company';
 
   useEffect(() => {
     if (!isMobile) return;
-    void navigate({ to: mobileStartTo, replace: true });
+    // Сохраняем `?cards=` / `?occ=` при мобильном редиректе с Главной (W16-05).
+    void navigate({ to: mobileStartTo, search: (prev) => prev, replace: true });
   }, [isMobile, mobileStartTo, navigate]);
 
   if (isMobile) return null;

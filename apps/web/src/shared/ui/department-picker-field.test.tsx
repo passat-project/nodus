@@ -5,11 +5,62 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DepartmentPickerField } from './department-picker-field.js';
 
 vi.mock('../api/departments-list.js', () => ({
-  useDepartmentsList: () => [
-    { id: 'd1', name: 'Архитектурный отдел', depth: 0, isActive: true },
-    { id: 'd2', name: 'Конструкторский отдел', depth: 1, isActive: true },
-    { id: 'd3', name: 'Архивный отдел', depth: 0, isActive: false },
-  ],
+  useDepartmentTreeManagement: () => ({
+    data: [
+      {
+        id: 'd1',
+        name: 'Архитектурный отдел',
+        isActive: true,
+        headId: null,
+        deputyIds: [],
+        children: [
+          {
+            id: 'd2',
+            name: 'Конструкторский отдел',
+            isActive: true,
+            headId: null,
+            deputyIds: [],
+            children: [],
+          },
+        ],
+      },
+      {
+        id: 'd3',
+        name: 'Архивный отдел',
+        isActive: false,
+        headId: null,
+        deputyIds: [],
+        children: [],
+      },
+    ],
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  flattenDepartments: (
+    nodes: Array<{ id: string; name: string; isActive: boolean; children?: unknown[] }>,
+    depth = 0,
+  ): unknown[] =>
+    nodes.flatMap((n) => [
+      { id: n.id, name: n.name, depth, isActive: n.isActive, headId: null, deputyIds: [] },
+      ...(Array.isArray(n.children)
+        ? (
+            n.children as Array<{
+              id: string;
+              name: string;
+              isActive: boolean;
+              children?: unknown[];
+            }>
+          ).map((c) => ({
+            id: c.id,
+            name: c.name,
+            depth: depth + 1,
+            isActive: c.isActive,
+            headId: null,
+            deputyIds: [],
+          }))
+        : []),
+    ]),
 }));
 
 describe('DepartmentPickerField (#38)', () => {

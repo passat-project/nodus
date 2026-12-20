@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react';
 
+import { withBackgroundPreload } from './chunk-reload.js';
+
 /**
  * Импорты страниц разделов — ОДНА таблица для lazy-роутера (`router.tsx`) и
  * загрузки чанков заранее: чанк раздела грузится по тому же спецификатору, и
@@ -90,7 +92,7 @@ export async function preloadPage(pathname: string): Promise<void> {
   const load = pageImportForPath(pathname);
   if (!load) return;
   try {
-    await load();
+    await withBackgroundPreload(load);
   } catch {
     /* чанк устарел — перезагрузит guard роутера при реальном входе */
   }

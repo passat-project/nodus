@@ -1,4 +1,4 @@
-import type { EffectiveSection, TransitionWindowFieldKey } from '@nodus/contracts';
+import type { CustomFieldRef, EffectiveSection, TransitionWindowFieldKey } from '@nodus/contracts';
 import { customFieldIdOfKey, formFieldWidth, isFormDecor, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -36,6 +36,7 @@ export function FieldsSection({
   context,
   draft,
   setFields,
+  onAddFieldRefs,
   disabled,
   lockKeys = [],
   requiredFieldKeys,
@@ -45,6 +46,8 @@ export function FieldsSection({
   context: TransitionWindowContext;
   draft: WindowDraft;
   setFields: (fields: WindowFieldValues) => void;
+  /** Сохраняет ссылки выбранных значений на уровне сессии окна (переживает смену страниц, W16-19). */
+  onAddFieldRefs?: (refs: readonly CustomFieldRef[]) => void;
   disabled: boolean;
   /** Ключи, которые кнопка закрепит после нажатия (#496, Р4) — метка у поля. */
   lockKeys?: readonly string[];
@@ -140,7 +143,10 @@ export function FieldsSection({
               refs={context.customFieldRefs}
               disabled={!editable}
               variant="form"
-              onCommit={(value) => {
+              onCommit={(value, committedRefs) => {
+                if (committedRefs && committedRefs.length > 0) {
+                  onAddFieldRefs?.(committedRefs);
+                }
                 const next = { ...draft.fields.customFields };
                 if (value === null) delete next[definition.id];
                 else next[definition.id] = value;

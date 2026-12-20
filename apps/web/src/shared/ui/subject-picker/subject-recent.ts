@@ -1,4 +1,5 @@
-import { actorTokenKey, type ActorToken } from '@nodus/contracts';
+import { z } from 'zod';
+import { actorTokenKey, actorTokenSchema, type ActorToken } from '@nodus/contracts';
 
 import { getCurrentUserId } from '../../lib/current-user-id.js';
 import { subjectPickerRecentKey } from '../../views/list-filters-storage.js';
@@ -11,13 +12,28 @@ export interface RecentSubjectEntry {
 
 const MAX_RECENT = 8;
 
-/** Читает список недавних субъектов текущего пользователя. */
+/** Схема валидации записей LRU из `localStorage` (защита от повреждённых данных, W16-30). */
+const recentSubjectEntrySchema = z.object({
+  token: actorTokenSchema,
+  label: z.string().min(1).max(200),
+});
+
+/** Читает список недавних субъектов текущего пользователя, отбрасывая битые записи. */
 export function loadRecentSubjects(userId = getCurrentUserId()): RecentSubjectEntry[] {
   try {
     const raw = localStorage.getItem(subjectPickerRecentKey(userId));
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as RecentSubjectEntry[]).slice(0, MAX_RECENT) : [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: RecentSubjectEntry[] = [];
+    for (const item of parsed) {
+      const checked = recentSubjectEntrySchema.safeParse(item);
+      if (checked.success) {
+        valid.push(checked.data);
+        if (valid.length >= MAX_RECENT) break;
+      }
+    }
+    return valid;
   } catch {
     return [];
   }

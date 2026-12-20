@@ -117,4 +117,82 @@ describe('TransitionWindow — variant="press" с stepInputs (#1109)', () => {
     }) as HTMLButtonElement;
     expect(submitButton.disabled).toBe(true);
   });
+
+  it('синхронный submittingRef блокирует двойной клик в одном тике до ре-рендера (W16-02)', () => {
+    const onSubmit = vi.fn();
+    render(
+      <TransitionWindow
+        open
+        mode="live"
+        variant="press"
+        transition={TRANSITION}
+        context={CONTEXT}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    const submitButton = screen.getByRole('button', { name: 'Согласовать' });
+    fireEvent.click(submitButton);
+    fireEvent.click(submitButton);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape во время submitting не закрывает окно перехода (W16-13)', () => {
+    const onCancel = vi.fn();
+    render(
+      <TransitionWindow
+        open
+        mode="live"
+        variant="press"
+        submitting
+        transition={TRANSITION}
+        context={CONTEXT}
+        onCancel={onCancel}
+        onSubmit={vi.fn()}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('повторное открытие сбрасывает черновик окна перехода (W16-14)', () => {
+    const { rerender } = render(
+      <TransitionWindow
+        open
+        mode="live"
+        variant="press"
+        transition={TRANSITION}
+        context={CONTEXT}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Черновик прошлой сессии' } });
+    expect(textarea.value).toBe('Черновик прошлой сессии');
+
+    rerender(
+      <TransitionWindow
+        open={false}
+        mode="live"
+        variant="press"
+        transition={TRANSITION}
+        context={CONTEXT}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    rerender(
+      <TransitionWindow
+        open
+        mode="live"
+        variant="press"
+        transition={TRANSITION}
+        context={CONTEXT}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+  });
 });

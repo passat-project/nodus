@@ -1,6 +1,12 @@
 import { useAuthStore } from '../auth-store.js';
 import { isDomainMocked } from './api-mock-config.js';
 
+/** Проверка доступности ИИ-агента по списку включённых модулей (I10, W16-07). */
+export function assistantAvailableForModules(modules: readonly string[] | undefined): boolean {
+  if (isDomainMocked('assistant')) return true;
+  return modules?.includes('assistant') ?? false;
+}
+
 /**
  * Доступен ли ИИ-агент (#889): флаг модуля `assistant` пришёл в `/auth/me`
  * (I10), в мок-режиме домен объявлен на моках. Потребители: вход в окно
@@ -9,7 +15,5 @@ import { isDomainMocked } from './api-mock-config.js';
  * (без него окно не открывается, даже если флаг включён).
  */
 export function assistantAvailable(): boolean {
-  if (isDomainMocked('assistant')) return true;
-  const modules = useAuthStore.getState().user?.modules;
-  return modules?.includes('assistant') ?? false;
+  return assistantAvailableForModules(useAuthStore.getState().user?.modules);
 }
