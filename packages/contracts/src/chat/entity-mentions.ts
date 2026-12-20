@@ -92,15 +92,6 @@ function isWhitespaceChar(ch: string): boolean {
   return /\s/.test(ch);
 }
 
-/** Находит ближайшую позицию `http://` или `https://` начиная с `from` (или `-1`). */
-function findNextHttp(text: string, from: number): number {
-  const a = text.indexOf('http://', from);
-  const b = text.indexOf('https://', from);
-  if (a === -1) return b;
-  if (b === -1) return a;
-  return a < b ? a : b;
-}
-
 /** Линейно извлекает пары `<kind>:<uuid>` из значения параметра `cards=...` без regex-бэктрекинга. */
 function extractCardsPairs(
   cards: string,
@@ -159,10 +150,28 @@ export function extractEntityMentions(text: string): ExtractedEntityMention[] {
     return result.length >= ENTITY_MENTION_LIMITS.maxPerMessage;
   };
 
+  // Монотонные курсоры всех маркеров + кэш конца текущего непробельного токена:
+  // гарантирует строго линейное O(N) время и O(1) доп. аллокаций на любых комбинациях
+  // `http://`, `https://`, `portal://` и `cards=` (W16-34).
   let pos = 0;
+  let nextPortal = cleanText.indexOf('portal://', 0);
+  let nextHttpPlain = cleanText.indexOf('http://', 0);
+  let nextHttps = cleanText.indexOf('https://', 0);
+  let nextCards = cleanText.indexOf('cards=', 0);
+  let cachedTokenEnd = -1;
+
   while (pos < cleanText.length) {
-    const nextPortal = cleanText.indexOf('portal://', pos);
-    const nextHttp = findNextHttp(cleanText, pos);
+    if (nextPortal !== -1 && nextPortal < pos) nextPortal = cleanText.indexOf('portal://', pos);
+    if (nextHttpPlain !== -1 && nextHttpPlain < pos)
+      nextHttpPlain = cleanText.indexOf('http://', pos);
+    if (nextHttps !== -1 && nextHttps < pos) nextHttps = cleanText.indexOf('https://', pos);
+    const nextHttp =
+      nextHttpPlain === -1
+        ? nextHttps
+        : nextHttps === -1
+          ? nextHttpPlain
+          : Math.min(nextHttpPlain, nextHttps);
+
     if (nextPortal === -1 && nextHttp === -1) break;
 
     const takePortal = nextPortal !== -1 && (nextHttp === -1 || nextPortal < nextHttp);
@@ -187,14 +196,20 @@ export function extractEntityMentions(text: string): ExtractedEntityMention[] {
       continue;
     }
 
-    let tokenEnd = nextHttp;
-    while (tokenEnd < cleanText.length && !isWhitespaceChar(cleanText[tokenEnd]!)) {
-      tokenEnd += 1;
+    // Границу непробельного URL-токена сканируем не чаще одного раза на непрерывный фрагмент.
+    if (cachedTokenEnd <= nextHttp) {
+      let end = nextHttp;
+      while (end < cleanText.length && !isWhitespaceChar(cleanText[end]!)) {
+        end += 1;
+      }
+      cachedTokenEnd = end;
     }
-    const token = cleanText.slice(nextHttp, tokenEnd);
-    const cardsIdx = token.indexOf('cards=');
-    if (cardsIdx !== -1) {
-      const cleanRaw = stripTrailingUrlPunct(token);
+    const tokenEnd = cachedTokenEnd;
+    if (nextCards !== -1 && nextCards < nextHttp) {
+      nextCards = cleanText.indexOf('cards=', nextHttp);
+    }
+    if (nextCards !== -1 && nextCards < tokenEnd) {
+      const cleanRaw = stripTrailingUrlPunct(cleanText.slice(nextHttp, tokenEnd));
       const cleanCardsIdx = cleanRaw.indexOf('cards=');
       if (cleanCardsIdx !== -1) {
         if (extractCardsPairs(cleanRaw.slice(cleanCardsIdx + 'cards='.length), push)) {

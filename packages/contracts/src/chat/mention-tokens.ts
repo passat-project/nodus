@@ -62,11 +62,17 @@ function forEachMentionToken(
   onToken: (start: number, end: number, id: string, label: string) => void,
 ): void {
   let pos = 0;
-  while (pos < text.length) {
+  // Монотонный курсор ближайшего `](user:` — гарантирует строго линейное O(N) сканирование
+  // даже на входах с десятками тысяч ложных `@[]` перед единственным `](user:` в хвосте (W16-34).
+  let nextClose = text.indexOf(TOKEN_MID, 0);
+  while (pos < text.length && nextClose !== -1) {
     const open = text.indexOf('@[', pos);
     if (open === -1) break;
-    const close = text.indexOf(TOKEN_MID, open + 2);
-    if (close === -1) break;
+    if (nextClose < open + 2) {
+      nextClose = text.indexOf(TOKEN_MID, open + 2);
+      if (nextClose === -1) break;
+    }
+    const close = nextClose;
     const invalidIdx = findInvalidLabelChar(text, open + 2, close);
     if (invalidIdx !== -1) {
       pos = invalidIdx + 1;

@@ -181,7 +181,12 @@ export function SliderPanel({
     abortedByDormantRef.current = true;
     const anim = closeAnimRef.current;
     closeAnimRef.current = null;
-    anim?.cancel();
+    if (anim) {
+      // Отвязываем колбэки до `cancel()`, чтобы отменённая анимация гарантированно не дернула `onClose`.
+      anim.onfinish = null;
+      anim.oncancel = null;
+      anim.cancel();
+    }
     closingRef.current = false;
     setClosing(false);
     if (panelRef.current) {

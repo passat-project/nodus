@@ -25,6 +25,9 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
   const setLastSource = useShellStore((s) => s.setLastSource);
   return useCallback(
     (ref: CardRef, sourceRect?: SourceRect) => {
+      // Если поверх закрывающейся карточки C1 сразу открывается C2, сбрасываем `cardClosing`,
+      // чтобы C1 немедленно получила `dormant=true` и отменила анимацию закрытия (W16-03).
+      useShellStore.getState().setCardClosing(false);
       setLastSource(sourceRect ?? null);
       void navigate({
         to: '.',
@@ -55,6 +58,8 @@ export function useOpenCards(): (refs: readonly CardRef[]) => void {
   return useCallback(
     (refs: readonly CardRef[]) => {
       if (refs.length === 0) return;
+      // Сбрасываем `cardClosing`, чтобы закрывающаяся карточка ниже сразу ушла в `dormant` (W16-03).
+      useShellStore.getState().setCardClosing(false);
       void navigate({
         to: '.',
         state: isMobileViewport()

@@ -43,7 +43,7 @@ describe('chunk-reload: один reload на сессию', () => {
     expect(sessionStorage.getItem('nodus-chunk-reload')).toBe('1');
   });
 
-  it('после перезагрузки документа повторная ошибка снимает флаг и отдаёт false', () => {
+  it('после перезагрузки документа повторная ошибка снимает флаг и отдаёт false (даже при двойном вызове)', () => {
     const reload = vi.fn();
 
     expect(reloadOnceOnChunkError(reload)).toBe(true);
@@ -51,6 +51,9 @@ describe('chunk-reload: один reload на сессию', () => {
 
     // Имитация новой загрузки документа: in-memory состояние сброшено, sessionStorage сохранён.
     resetChunkReloadState();
+    // Первый вызов (vite:preloadError) снимает ключ и ставит reloadExhausted;
+    // второй вызов (pageLoader.enter() в том же документе) тоже обязан вернуть false без цикла.
+    expect(reloadOnceOnChunkError(reload)).toBe(false);
     expect(reloadOnceOnChunkError(reload)).toBe(false);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem('nodus-chunk-reload')).toBeNull();

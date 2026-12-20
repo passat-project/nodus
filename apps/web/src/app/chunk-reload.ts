@@ -24,6 +24,14 @@ const CHUNK_RELOAD_KEY = 'nodus-chunk-reload';
 let reloadTriggered = false;
 
 /**
+ * Признак исчерпанной попытки перезагрузки в текущем документе (W16-01):
+ * если после reload ключ `sessionStorage` уже был `'1'` и снят первым обработчиком
+ * (`vite:preloadError`), следом идущий `pageLoader.enter()` в этом же документе не
+ * должен запускать второй цикл перезагрузок. Сбрасывается при успешной загрузке чанка.
+ */
+let reloadExhausted = false;
+
+/**
  * Глубина активных фоновых предзагрузок (прогрев модулей / hover `preload`):
  * пока счётчик > 0, `vite:preloadError` не вызывает `reload()`, чтобы обновление
  * на сервере не сбрасывало несохранённый ввод пользователя под руками (W16-01).
@@ -33,12 +41,14 @@ let backgroundPreloadDepth = 0;
 /** Успешная загрузка чанка: цепочка «ошибка → reload → успех» завершена. */
 export function markChunkLoaded(): void {
   reloadTriggered = false;
+  reloadExhausted = false;
   safeSessionRemove(CHUNK_RELOAD_KEY);
 }
 
 /** Сбрасывает in-memory состояние модуля (исключительно для изоляции unit-тестов). */
 export function resetChunkReloadState(): void {
   reloadTriggered = false;
+  reloadExhausted = false;
   backgroundPreloadDepth = 0;
 }
 
@@ -78,7 +88,11 @@ export function reloadOnceOnChunkError(
   if (reloadTriggered) {
     return true;
   }
+  if (reloadExhausted) {
+    return false;
+  }
   if (safeSessionGet(CHUNK_RELOAD_KEY) === '1') {
+    reloadExhausted = true;
     safeSessionRemove(CHUNK_RELOAD_KEY);
     return false;
   }

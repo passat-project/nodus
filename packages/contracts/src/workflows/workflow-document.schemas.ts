@@ -209,7 +209,7 @@ export type WorkflowMigration = z.infer<typeof workflowMigrationSchema>;
 /** `POST /workflows/:id/publish` — публикация с оптимистичной
  *  версией (несовпадение → 409 WORKFLOW_VERSION_CONFLICT). */
 export const publishWorkflowBodySchema = z.object({
-  baseVersion: z.number().int().min(1),
+  baseVersion: z.number().int().min(1).max(2_147_483_647),
   document: workflowDocumentSchema,
   migrations: z.array(workflowMigrationSchema).max(20).default([]),
 });

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type {
+  CustomFieldRef,
   EffectiveSection,
   LetterConfirmActorInput,
   LetterDeliveryMailInput,
@@ -55,6 +56,8 @@ export interface WindowSectionApi {
   focusResult?: boolean;
   focusComment?: boolean;
   setFields: (fields: WindowFieldValues) => void;
+  /** Добавляет ссылки выбранных в окне значений пользовательских полей (W16-19). */
+  addFieldRefs?: (refs: readonly CustomFieldRef[]) => void;
   setTime: (time: TimeEntryDraft) => void;
   setResultText: (text: string) => void;
   setComment: (text: string) => void;
@@ -127,6 +130,7 @@ export function WindowSection({
           context={api.context}
           draft={api.draft}
           setFields={api.setFields}
+          onAddFieldRefs={api.addFieldRefs}
           disabled={api.disabled}
           lockKeys={api.lockKeys}
           requiredFieldKeys={api.requiredFieldKeys}

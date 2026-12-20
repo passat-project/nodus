@@ -111,9 +111,13 @@ export function OverrideConfirmDialog({
   // Синхронный замок от повторного подтверждения обхода в одном тике до `submitting=true` (W16-02).
   const submittingRef = useRef(false);
 
-  // При каждом новом открытии очищаем прошлую причину и синхронный замок.
+  // При каждом новом открытии очищаем прошлую причину (отдельно от `submitting`, чтобы не стирать ввод).
   useEffect(() => {
     if (open) setReason('');
+  }, [open]);
+
+  // Синхронный замок сбрасываем при закрытии или завершении отправки (W16-02).
+  useEffect(() => {
     if (!open || !submitting) submittingRef.current = false;
   }, [open, submitting]);
 

@@ -11,7 +11,7 @@ import { SubmissionBlock } from './submission-block.js';
 import { TransitionWindowError as TransitionWindowErrorView } from './transition-window-footer.js';
 import { sectionTitle } from './window-labels.js';
 import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
-import type { useWindowDraft } from './use-window-draft.js';
+import { mergeFieldRefs, type useWindowDraft } from './use-window-draft.js';
 import {
   WindowSection,
   type RenderWindowSection,
@@ -133,13 +133,22 @@ export function buildWindowSectionApi(params: {
   } = params;
   if (!context) return null;
   const { draft } = draftState;
+  // Подмешиваем выбранные в этой сессии окна ссылки, чтобы они переживали переключение страниц (W16-19).
+  const mergedContext =
+    draftState.pickedRefs.length > 0
+      ? {
+          ...context,
+          customFieldRefs: mergeFieldRefs(context.customFieldRefs, draftState.pickedRefs),
+        }
+      : context;
   return {
-    context,
+    context: mergedContext,
     draft,
     disabled: mode === 'preview' || Boolean(submitting),
     focusResult: sections.some((s) => s.kind === 'result') && !draft.resultText.trim(),
     focusComment: sections.some((s) => s.kind === 'comment' && s.required) && !draft.comment.trim(),
     setFields: draftState.setFields,
+    addFieldRefs: draftState.addFieldRefs,
     setTime: draftState.setTime,
     setResultText: draftState.setResultText,
     setComment: draftState.setComment,

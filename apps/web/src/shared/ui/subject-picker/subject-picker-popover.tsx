@@ -279,9 +279,10 @@ export function SubjectPicker({
                   (Boolean(q) && usersQuery.isError && users.length === 0)
                 }
                 onRetry={() => {
-                  if (activeTab === 'structure') void deptTreeQuery.refetch();
-                  else if (activeTab === 'roles') void rolesQuery.refetch();
-                  else void usersQuery.refetch();
+                  // Повторяем все упавшие справочники, включая поиск по сотрудникам с чужих вкладок (W16-29).
+                  if (usersQuery.isError) void usersQuery.refetch();
+                  if (canSeeOrg && deptTreeQuery.isError) void deptTreeQuery.refetch();
+                  if (canSeeOrg && rolesQuery.isError) void rolesQuery.refetch();
                 }}
                 onToggle={toggleToken}
               />

@@ -194,7 +194,11 @@ export function useKanbanFeeds({
     });
     if (fresh.size === 0) return;
     if (full) {
+      // Полная пересборка новой доски/фильтра отменяет незавершённые догрузки прошлой доски (W16-27).
       sessionEpochRef.current += 1;
+      failedRef.current = {};
+      loadingMoreRef.current = {};
+      setLoadingMore({});
       applied.at = Object.fromEntries(
         stages.map((s, i) => {
           const col = current[i]!;
@@ -218,6 +222,8 @@ export function useKanbanFeeds({
    *  каждый рендер пересоздавала бы IntersectionObserver во время drag. */
   const loadMore = useCallback(
     (stageId: string) => {
+      // Пока новая доска не синхронизирована в `board`, старые курсоры не запускают догрузку (W16-27).
+      if (appliedRef.current.signature !== boardSignatureRef.current) return;
       const cursor = cursorsRef.current[stageId];
       if (cursor === null || cursor === undefined || loadingMoreRef.current[stageId]) return;
       if (failedRef.current[stageId]) return;

@@ -1,4 +1,3 @@
-import { useMemo, useState } from 'react';
 import type { CustomFieldRef, EffectiveSection, TransitionWindowFieldKey } from '@nodus/contracts';
 import { customFieldIdOfKey, formFieldWidth, isFormDecor, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -24,18 +23,6 @@ import {
 import { AssigneeField } from './assignee-field.js';
 import { MinutesField } from './minutes-field.js';
 
-/** Сливает ссылки значений пользовательских полей без дублей (приоритет у новых, W16-19). */
-function mergeFieldRefs(
-  prev: readonly CustomFieldRef[],
-  added: readonly CustomFieldRef[],
-): CustomFieldRef[] {
-  if (added.length === 0) return [...prev];
-  const byKey = new Map<string, CustomFieldRef>();
-  for (const ref of prev) byKey.set(`${ref.kind}:${ref.id}`, ref);
-  for (const ref of added) byKey.set(`${ref.kind}:${ref.id}`, ref);
-  return [...byKey.values()];
-}
-
 /**
  * «Поля задачи»: текущие значения, меняются только выбранные в окне.
  * Раскладка окна (#496): общая сетка — половины рядом, подпись и подсказка
@@ -49,6 +36,7 @@ export function FieldsSection({
   context,
   draft,
   setFields,
+  onAddFieldRefs,
   disabled,
   lockKeys = [],
   requiredFieldKeys,
@@ -58,6 +46,8 @@ export function FieldsSection({
   context: TransitionWindowContext;
   draft: WindowDraft;
   setFields: (fields: WindowFieldValues) => void;
+  /** Сохраняет ссылки выбранных значений на уровне сессии окна (переживает смену страниц, W16-19). */
+  onAddFieldRefs?: (refs: readonly CustomFieldRef[]) => void;
   disabled: boolean;
   /** Ключи, которые кнопка закрепит после нажатия (#496, Р4) — метка у поля. */
   lockKeys?: readonly string[];
@@ -67,13 +57,6 @@ export function FieldsSection({
   transitionName?: string;
 }) {
   const patch = (next: Partial<WindowFieldValues>) => setFields({ ...draft.fields, ...next });
-  // Накапливаем refs выбранных значений (user/letter/record/counterparty), чтобы до ответа
-  // сервера поле отображало имя/аватар вместо «Запись недоступна» (W16-19).
-  const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
-  const refs = useMemo(
-    () => mergeFieldRefs(context.customFieldRefs, pickedRefs),
-    [context.customFieldRefs, pickedRefs],
-  );
   const editable = !disabled && context.access.canEdit;
   const hasFormula = (key: string) => Boolean(section.formulas?.[key]);
   const locked = new Set(lockKeys);
@@ -157,12 +140,12 @@ export function FieldsSection({
             <CustomFieldEditor
               definition={definition}
               value={draft.fields.customFields[definition.id]}
-              refs={refs}
+              refs={context.customFieldRefs}
               disabled={!editable}
               variant="form"
               onCommit={(value, committedRefs) => {
                 if (committedRefs && committedRefs.length > 0) {
-                  setPickedRefs((prev) => mergeFieldRefs(prev, committedRefs));
+                  onAddFieldRefs?.(committedRefs);
                 }
                 const next = { ...draft.fields.customFields };
                 if (value === null) delete next[definition.id];
