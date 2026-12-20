@@ -153,6 +153,11 @@ function ProcessTypeBody({ id, top, panel }: TypeCardPartProps) {
   const [askLeave, setAskLeave] = useState(false);
   // Согласие на уход: панель закрывается своей хореографией, страж пропускает.
   const leavingRef = useRef(false);
+  // При смене `id` сбрасываем локальный страж и диалог ухода (W16-06).
+  useEffect(() => {
+    leavingRef.current = false;
+    setAskLeave(false);
+  }, [id]);
   const closeGuard = (): boolean => {
     if (leavingRef.current || !top || !dirty) return true;
     setAskLeave(true);
@@ -197,6 +202,11 @@ function ProjectTypeBody({ id, top, panel }: TypeCardPartProps) {
   const dirty = useRouteDocStore((s) => s.dirty);
   const [askLeave, setAskLeave] = useState(false);
   const leavingRef = useRef(false);
+  // При смене `id` сбрасываем локальный страж и диалог ухода (W16-06).
+  useEffect(() => {
+    leavingRef.current = false;
+    setAskLeave(false);
+  }, [id]);
   const closeGuard = (): boolean => {
     if (leavingRef.current || !top || !dirty) return true;
     setAskLeave(true);

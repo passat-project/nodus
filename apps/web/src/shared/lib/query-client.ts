@@ -71,6 +71,26 @@ function bindToSession<TData, TError, TVariables, TContext>(
 }
 
 /**
+ * Проверяет, стоит ли повторять неудавшийся GET-запрос TanStack Query (W16-25):
+ * - максимум 1 повтор;
+ * - детерминированные клиентские ошибки `4xx` (`400`/`401`/`403`/`404`/`422`/`429`)
+ *   и отмена `AbortError` не повторяются, чтобы не задерживать показ ошибки и не усиливать rate-limit;
+ * - проверяем `ApiError` структурно, чтобы избежать циклического импорта с `api-client.ts`.
+ */
+export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  if (failureCount >= 1) return false;
+  if (error instanceof DOMException && error.name === 'AbortError') return false;
+  if (error instanceof Error) {
+    if (error.name === 'AbortError') return false;
+    if (error.name === 'ApiError') {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === 'number' && status >= 400 && status < 500) return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Единственный клиент кэша запросов SPA. Живёт в shared, а не в app:
  * сброс сессии (`shared/session-reset.ts`) обязан очищать кэш при выходе и
  * смене аккаунта, а слою shared нельзя импортировать app (boundaries).
@@ -91,7 +111,7 @@ export const queryClient = new QueryClient({
       // При живом WebSocket возврат фокуса окна не запускает залп 10–25 GET (#1431);
       // при отвале сокета вкладка освежается при возврате пользователя.
       refetchOnWindowFocus: () => !useSocketStatusStore.getState().connected,
-      retry: 1,
+      retry: shouldRetryQuery,
     },
   },
 });

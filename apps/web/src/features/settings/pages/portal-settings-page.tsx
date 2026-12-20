@@ -2,6 +2,7 @@ import { useSearch } from '@tanstack/react-router';
 import { Permission, ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
+import { assistantAvailableForModules } from '../../../shared/api/assistant-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
@@ -29,6 +30,8 @@ export function PortalSettingsPage() {
   // Возвращаем ссылку из стора без создания нового массива `[]` на каждом рендере (PERF-07).
   const canManage =
     useAuthStore((s) => s.user?.permissions)?.includes(Permission.PORTAL_SETTINGS_MANAGE) ?? false;
+  const modules = useAuthStore((s) => s.user?.modules);
+  const assistantEnabled = assistantAvailableForModules(modules);
 
   if (!canManage) {
     return (
@@ -45,8 +48,19 @@ export function PortalSettingsPage() {
   }
 
   if (search.tab === 'access') return <ModuleAccessMatrix module="settings" />;
-  // ИИ-агент (#894): провайдеры моделей и правила ассистента.
-  if (search.tab === 'ai') return <AiSettingsSection />;
+  // ИИ-агент (#894, W16-07): вкладка доступна только при включённом модуле `assistant` (I10).
+  if (search.tab === 'ai') {
+    if (!assistantEnabled) {
+      return (
+        <div className="flex h-full items-center justify-center">
+          <Empty>
+            <EmptyTitle>{ui.portalSettings.noAccess}</EmptyTitle>
+          </Empty>
+        </div>
+      );
+    }
+    return <AiSettingsSection />;
+  }
   // «Файловые серверы» (#558): белый список сетевых путей — редко используемая вкладка перед «Правами».
   if (search.tab === 'file-servers') return <FileServersSection />;
   // «Хранилище» (#1238, #1609): самая частая вкладка — открывается по умолчанию.

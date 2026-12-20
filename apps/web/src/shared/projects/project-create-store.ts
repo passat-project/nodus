@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /** Заполнение окна создания проекта (мастер #468 расширит набор). */
 export interface ProjectCreatePrefill {
   typeId?: string;
@@ -31,3 +33,8 @@ export function openProjectCreate(prefill: ProjectCreatePrefill = {}): void {
 export function closeProjectCreate(): void {
   useProjectCreateStore.getState().close();
 }
+
+// Сбрасываем предзаполнение окна создания проекта при выходе/смене аккаунта (AUD-005, W16-23).
+registerSessionReset(() => {
+  useProjectCreateStore.getState().close();
+});

@@ -13,13 +13,13 @@ import { cardRefFromString, isCardId, parseCardStack, type CardRef } from './car
  *  Функция чистая (задаётся base) — тестируется без DOM. */
 export type LinkTarget =
   | { kind: 'default' }
-  | { kind: 'cards'; cards: CardRef[] }
+  | { kind: 'cards'; cards: CardRef[]; url?: string }
   | { kind: 'internal'; url: string }
   | { kind: 'external'; url: string }
   | { kind: 'system'; url: string };
 
-/** Канонический URI сущности `portal://<вид>/<id>` (api-conventions). */
-const PORTAL_URI_RE = /^portal:\/\/([a-z_]+)\/(.+)$/i;
+/** Канонический URI сущности `portal://<вид>/<id>` (api-conventions; включает `process-type`/`project-type`, W16-08). */
+const PORTAL_URI_RE = /^portal:\/\/([a-z_-]+)\/(.+)$/i;
 
 /** Маршруты, которые остаются за браузером: вход, восстановление пароля, приглашение, сброс —
  *  «там, где ссылку открыли» (в приложении у сотрудника уже есть сессия). */
@@ -51,7 +51,13 @@ export function resolveLinkTarget(href: string, base: string): LinkTarget {
     const id = portal[2]!;
     if (!isCardId(id)) return { kind: 'default' };
     const ref = cardRefFromString(`${portal[1]!.toLowerCase()}:${id}`);
-    return ref ? { kind: 'cards', cards: [ref] } : { kind: 'default' };
+    return ref
+      ? {
+          kind: 'cards',
+          cards: [ref],
+          url: `/?cards=${encodeURIComponent(`${ref.kind}:${ref.id}`)}`,
+        }
+      : { kind: 'default' };
   }
 
   let url: URL;
@@ -76,7 +82,10 @@ export function resolveLinkTarget(href: string, base: string): LinkTarget {
 
   // parseCardStack уже отбрасывает не-UUID id (#908): второй проверки нет.
   const cards = parseCardStack(url.searchParams.get('cards'), url.searchParams.get('occ'));
-  if (cards.length > 0) return { kind: 'cards', cards };
+  if (cards.length > 0) {
+    const routeUrl = internalRouteOf(url);
+    return routeUrl ? { kind: 'cards', cards, url: routeUrl } : { kind: 'cards', cards };
+  }
   const internal = internalRouteOf(url);
   return internal === null ? { kind: 'default' } : { kind: 'internal', url: internal };
 }

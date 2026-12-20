@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 
 import { shellEnvelopeSchema, zodPersistMerge } from '../../shared/lib/persist-zod.js';
 import type { PortalBackdropId } from '../../shared/lib/portal-themes.js';
+import { registerSessionReset } from '../../shared/session-reset.js';
 import type { SourceRect } from './slider-panel.js';
 
 /** Продуктовые темы «Инструмента»: светлая (ДЕФОЛТ — вердикт владельца
@@ -63,3 +64,8 @@ export const useShellStore = create<ShellState>()(
     },
   ),
 );
+
+// Эфемерные флаги анимации карточки сбрасываются при выходе/смене сессии (AUD-005, W16-23).
+registerSessionReset(() => {
+  useShellStore.setState({ cardClosing: false, lastSource: null });
+});

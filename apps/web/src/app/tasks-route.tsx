@@ -9,6 +9,7 @@ import { useProjectCounters } from '../shared/api/projects-counters.js';
 import { useTaskCounters } from '../shared/api/tasks-counters.js';
 import { useIsMobile } from '../shared/lib/use-mobile.js';
 import { MobileTabPager, type MobileTabItem } from '../shared/ui/entity-card/mobile-tab-pager.js';
+import { NotFoundScreen } from './shell/system-screens.js';
 
 type TasksProjectsTab = 'tasks' | 'projects';
 
@@ -85,7 +86,9 @@ function MobileTasksProjectsPager({
 /** Страница `/tasks`: на десктопе — канонический журнал задач, на телефоне — «Задачи и проекты». */
 export function TasksRoute() {
   const isMobile = useIsMobile();
+  const tasksEnabled = useModuleEnabled('tasks', 'tasks');
   const projectsEnabled = useModuleEnabled('projects', 'projects');
+  if (!tasksEnabled) return <NotFoundScreen />;
   if (!isMobile || !projectsEnabled) return <TasksPage />;
   return <MobileTasksProjectsPager initialTab="tasks" routePath="/tasks" />;
 }
@@ -94,6 +97,8 @@ export function TasksRoute() {
 export function ProjectsRoute() {
   const isMobile = useIsMobile();
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
+  const projectsEnabled = useModuleEnabled('projects', 'projects');
+  if (!projectsEnabled) return <NotFoundScreen />;
   if (!isMobile || !tasksEnabled) return <ProjectsPage />;
   return <MobileTasksProjectsPager initialTab="projects" routePath="/projects" />;
 }

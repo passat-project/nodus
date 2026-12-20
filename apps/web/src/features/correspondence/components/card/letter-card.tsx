@@ -63,6 +63,13 @@ export function LetterCard({ letterId }: { letterId: string }) {
   const branch = useLetterBranch(letterId);
   const [spamOpen, setSpamOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  // При переключении письма в навигаторе ветки (replaceTopCard) сбрасываем диалоги (W16-06).
+  const [prevLetterId, setPrevLetterId] = useState(letterId);
+  if (prevLetterId !== letterId) {
+    setPrevLetterId(letterId);
+    setSpamOpen(false);
+    setInviteOpen(false);
+  }
   const { data: conversation } = useLetterConversation(
     letterId,
     Boolean(letter?.access.isParticipant),
@@ -227,6 +234,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             />
           ) : null}
           <LetterCardDataPane
+            key={letter.id}
             letter={letter}
             branchOpen={branch.open}
             onToggleBranch={branch.toggle}

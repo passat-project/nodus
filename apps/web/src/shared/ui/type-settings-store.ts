@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /**
  * Окно настроек типа (ревизия UI v3, #857) — один резидентный хост на раздел
  * «Автоматизация»: шестерёнка бара рамы, «⋯ → Настройки типа…» строки колонки
@@ -27,3 +29,8 @@ export const useTypeSettingsStore = create<TypeSettingsState>((set) => ({
   openSettings: (target) => set({ target }),
   closeSettings: () => set({ target: null }),
 }));
+
+// Закрываем открытое окно настроек типа при выходе/смене пользователя (AUD-005, W16-23).
+registerSessionReset(() => {
+  useTypeSettingsStore.getState().closeSettings();
+});

@@ -16,8 +16,12 @@ type SessionResetHandler = (previousUserId: string | null) => void;
 
 const handlers = new Set<SessionResetHandler>();
 
-export function registerSessionReset(handler: SessionResetHandler): void {
+/** Регистрирует обработчик сброса сессии и возвращает функцию отписки (W16-23). */
+export function registerSessionReset(handler: SessionResetHandler): () => void {
   handlers.add(handler);
+  return () => {
+    handlers.delete(handler);
+  };
 }
 
 /** previousUserId — кем была сессия до сброса: ключи личных данных этого

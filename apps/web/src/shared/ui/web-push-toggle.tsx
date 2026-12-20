@@ -10,6 +10,7 @@ import {
   enableWebPush,
   fetchWebPushConfig,
   getCurrentPushSubscription,
+  getRememberedSubscriptionId,
   getWebPushSupport,
   listWebPushSubscriptions,
   revokeWebPushSubscription,
@@ -27,6 +28,8 @@ export function WebPushToggle({ variant }: { variant: 'menuRow' | 'compact' }) {
   const [support] = useState<WebPushSupport>(() => getWebPushSupport());
   const [config, setConfig] = useState<PushVapidConfig | null>(null);
   const [subscribed, setSubscribed] = useState(false);
+  /** Серверный идентификатор подписки текущего браузера для точного отзыва (W16-24). */
+  const [currentSubId, setCurrentSubId] = useState<string | null>(null);
   const [devices, setDevices] = useState<PushSubscriptionSummary[]>([]);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermission>(() =>
@@ -42,6 +45,7 @@ export function WebPushToggle({ variant }: { variant: 'menuRow' | 'compact' }) {
         if (!alive) return;
         setConfig(cfg);
         setSubscribed(Boolean(sub));
+        setCurrentSubId(sub ? getRememberedSubscriptionId(sub.endpoint) : null);
         if ('Notification' in window) setPermission(Notification.permission);
         if (cfg.enabled) {
           const list = await listWebPushSubscriptions();
@@ -78,10 +82,13 @@ export function WebPushToggle({ variant }: { variant: 'menuRow' | 'compact' }) {
         if ('Notification' in window) setPermission(Notification.permission);
         if (result === 'enabled') {
           setSubscribed(true);
+          const freshSub = await getCurrentPushSubscription();
+          setCurrentSubId(freshSub ? getRememberedSubscriptionId(freshSub.endpoint) : null);
           toast.success(ui.mobile.push.enabledToast);
           setDevices(await listWebPushSubscriptions());
         } else if (result === 'denied') {
           setSubscribed(false);
+          setCurrentSubId(null);
           toast.error(ui.mobile.push.permissionDeniedToast);
         } else {
           toast.error(ui.mobile.push.failedToast);
@@ -89,6 +96,7 @@ export function WebPushToggle({ variant }: { variant: 'menuRow' | 'compact' }) {
       } else {
         await disableWebPush();
         setSubscribed(false);
+        setCurrentSubId(null);
         toast.success(ui.mobile.push.disabledToast);
         setDevices(await listWebPushSubscriptions());
       }
@@ -107,10 +115,13 @@ export function WebPushToggle({ variant }: { variant: 'menuRow' | 'compact' }) {
       await revokeWebPushSubscription(deviceId);
       const next = devices.filter((d) => d.id !== deviceId);
       setDevices(next);
-      // Если отозвана последняя подписка пользователя — сбрасываем локальную подписку этого браузера.
-      if (next.length === 0 && subscribed) {
+      // При отзыве текущего устройства (или последней подписки) обязательно снимаем
+      // локальную PushSubscription, иначе `syncExistingWebPush` на F5 воскресит её (W16-24).
+      const isCurrentDevice = currentSubId !== null && currentSubId === deviceId;
+      if ((isCurrentDevice || next.length === 0) && subscribed) {
         await unsubscribeLocalWebPush();
         setSubscribed(false);
+        setCurrentSubId(null);
       }
       toast.success(ui.mobile.push.deviceRevokedToast);
     } catch {

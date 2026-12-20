@@ -16,6 +16,7 @@ describe('resolveLinkTarget', () => {
     expect(resolveLinkTarget(`https://nodus.by/tasks?cards=task:${TASK}`, BASE)).toEqual({
       kind: 'cards',
       cards: [{ kind: 'task', id: TASK }],
+      url: `/tasks?cards=task:${TASK}`,
     });
   });
 
@@ -28,6 +29,7 @@ describe('resolveLinkTarget', () => {
         { kind: 'letter', id: LETTER },
         { kind: 'task', id: TASK },
       ],
+      url: `/?cards=letter:${LETTER},task:${TASK}`,
     });
   });
 
@@ -35,13 +37,25 @@ describe('resolveLinkTarget', () => {
     expect(resolveLinkTarget(`?cards=task:${TASK}`, BASE)).toEqual({
       kind: 'cards',
       cards: [{ kind: 'task', id: TASK }],
+      url: `/chat/direct/${CONV}?cards=task:${TASK}`,
     });
   });
 
-  it('канонический portal://<вид>/<id> — карточка', () => {
+  it('канонический portal://<вид>/<id> — карточка (включая process-type и project-type, W16-08)', () => {
     expect(resolveLinkTarget(`portal://task/${TASK}`, BASE)).toEqual({
       kind: 'cards',
       cards: [{ kind: 'task', id: TASK }],
+      url: `/?cards=${encodeURIComponent(`task:${TASK}`)}`,
+    });
+    expect(resolveLinkTarget(`portal://process-type/${TASK}`, BASE)).toEqual({
+      kind: 'cards',
+      cards: [{ kind: 'process-type', id: TASK }],
+      url: `/?cards=${encodeURIComponent(`process-type:${TASK}`)}`,
+    });
+    expect(resolveLinkTarget(`portal://project-type/${LETTER}`, BASE)).toEqual({
+      kind: 'cards',
+      cards: [{ kind: 'project-type', id: LETTER }],
+      url: `/?cards=${encodeURIComponent(`project-type:${LETTER}`)}`,
     });
   });
 

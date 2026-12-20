@@ -28,6 +28,17 @@ self.addEventListener('message', (event) => {
     void self.skipWaiting();
     return;
   }
+  if (data.type === 'DISMISS_ALL_NOTIFICATIONS') {
+    event.waitUntil(
+      self.registration
+        .getNotifications()
+        .then((list) => {
+          for (const n of list) n.close();
+        })
+        .catch(() => undefined),
+    );
+    return;
+  }
   if (data.type === 'DISMISS_NOTIFICATIONS' && Array.isArray(data.tags)) {
     const tags = data.tags.filter((t) => typeof t === 'string' && t.length > 0 && t.length <= 200);
     if (tags.length === 0) return;

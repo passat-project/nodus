@@ -5,7 +5,7 @@ import { api, ApiError } from './api-client.js';
 import { setCurrentUserId } from './lib/current-user-id.js';
 import { disableWebPush, unsubscribeLocalWebPush } from './lib/web-push.js';
 import { resetSessionState } from './session-reset.js';
-import { preloadAvatarImage, resetPreloadedAvatars } from './ui/avatar-preload.js';
+import { preloadAvatarImage } from './ui/avatar-preload.js';
 
 type AuthStatus = 'unknown' | 'authenticated' | 'anonymous';
 
@@ -115,7 +115,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await api('/auth/logout', { method: 'POST', auth: false });
     } finally {
       set(ANONYMOUS);
-      resetPreloadedAvatars();
       resetSessionState(userId);
     }
   },
@@ -139,6 +138,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           if (tokens.userId !== actorId) {
             set(ANONYMOUS);
             resetSessionState(actorId);
+            void unsubscribeLocalWebPush();
             return false;
           }
         }

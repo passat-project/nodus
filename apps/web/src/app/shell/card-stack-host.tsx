@@ -29,7 +29,7 @@ import type { CardRef } from './card-stack.js';
 import { TypeCardEntry } from './card-type-entry.js';
 import { SliderPanel, type SourceRect } from './slider-panel.js';
 import { useShellStore } from './shell-store.js';
-import { useCardStack, useCloseCard } from './use-card-stack.js';
+import { useCardStack, useCloseCardAt } from './use-card-stack.js';
 
 /** Вкладка «База знаний» проекта грузится ленивым чанком, чтобы не тянуть Tiptap в стартовый бандл (#1208). */
 const LazyKbProjectTab = lazy(() =>
@@ -87,7 +87,7 @@ interface EntryProps {
 function TaskEntry({ id, source, onClose, dormant }: EntryProps) {
   return (
     <SliderPanel
-      title={<TaskTitle taskId={id} />}
+      title={<TaskTitle key={id} taskId={id} />}
       onClose={onClose}
       sourceRect={source}
       fadeContent={false}
@@ -107,7 +107,7 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
       title={
         <span className="flex min-w-0 items-center gap-2">
           {project ? <ProjectIdentityIcon color={project.color} /> : null}
-          <ProjectTitle projectId={id} />
+          <ProjectTitle key={id} projectId={id} />
         </span>
       }
       onClose={onClose}
@@ -116,6 +116,7 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
       dormant={dormant}
     >
       <ProjectCard
+        key={id}
         projectId={id}
         renderKbTab={(projectId) => (
           <Suspense fallback={null}>
@@ -130,7 +131,7 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
 function LetterEntry({ id, source, onClose, dormant }: EntryProps) {
   return (
     <SliderPanel
-      title={<LetterTitle letterId={id} />}
+      title={<LetterTitle key={id} letterId={id} />}
       onClose={onClose}
       sourceRect={source}
       fadeContent={false}
@@ -159,7 +160,7 @@ function EmployeeEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <EmployeeCard userId={id} dormant={dormant} />
+      <EmployeeCard key={id} userId={id} dormant={dormant} />
     </SliderPanel>
   );
 }
@@ -173,7 +174,7 @@ function CounterpartyEntry({ id, source, onClose, dormant }: EntryProps) {
       sourceRect={source}
       dormant={dormant}
     >
-      <CounterpartyCard counterpartyId={id} />
+      <CounterpartyCard key={id} counterpartyId={id} />
     </SliderPanel>
   );
 }
@@ -322,7 +323,12 @@ function CardStackEntry({
       // а не в полноэкранном SliderPanel (вердикт 13.12.2026, эталон — `AbsenceDialog`).
       return (
         <Suspense fallback={null}>
-          <LazyBookingCard bookingId={cardRef.id} open={!dormant} onClose={onClose} />
+          <LazyBookingCard
+            key={cardRef.id}
+            bookingId={cardRef.id}
+            open={!dormant}
+            onClose={onClose}
+          />
         </Suspense>
       );
     case 'messenger':
@@ -332,6 +338,7 @@ function CardStackEntry({
       // Каркас — в стартовом пакете, тела (редактор маршрута) — ленивым куском.
       return (
         <TypeCardEntry
+          key={cardRef.id}
           kind={cardRef.kind}
           id={cardRef.id}
           source={source}
@@ -345,7 +352,7 @@ function CardStackEntry({
 
 export function CardStackHost() {
   const stack = useCardStack();
-  const closeCard = useCloseCard();
+  const closeCardAt = useCloseCardAt();
   // DORMANCY нижних карточек (issue #63): у стека уровней/смещений нет — всё
   // кроме верхней полностью накрыто, но его тяжёлое поддерево (чаты, таблицы)
   // продолжало перекладываться на каждый кадр width-перехода полосы.
@@ -359,13 +366,13 @@ export function CardStackHost() {
     // index+kind в ключе (без id): одна сущность может встречаться в стеке
     // дважды (цепочка задача → подзадача); замена верхней (режим «Навигация»
     // ветки, useReplaceTopCard) подменяет id БЕЗ ремаунта панели — карточка
-    // стоит на месте, меняется только содержимое.
+    // стоит на месте, меняется только содержимое (заголовки и тела имеют `key={id}`, W16-06).
     <CardStackEntry
       key={`${index}:${cardRef.kind}`}
       cardRef={cardRef}
       dormant={index < revealFrom}
       top={index === stack.length - 1}
-      onClose={closeCard}
+      onClose={() => closeCardAt(index, cardRef)}
     />
   ));
 }
