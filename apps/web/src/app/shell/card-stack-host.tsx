@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { AbsenceStatusLine } from '../../shared/absences/absence-badge.js';
@@ -6,12 +6,10 @@ import { ProjectIdentityIcon } from '../../shared/ui/project-identity-icon.js';
 import { useCounterpartyCard } from '../../shared/counterparties/queries.js';
 import { LetterCard } from '../../features/correspondence/components/card/letter-card.js';
 import { LetterTitle } from '../../features/correspondence/components/card/letter-title.js';
-import { CounterpartyCard } from '../../features/crm/components/counterparty-card.js';
 import { MessengerBody } from '../../features/chat/components/messenger-body.js';
 import { MessengerTabs } from '../../features/chat/components/messenger-tabs.js';
 import { useConversationTab } from '../../features/chat/components/use-conversation-tab.js';
 import { useUsersList } from '../../features/directory/api/directory-api.js';
-import { EmployeeCard } from '../../features/directory/components/employee-card.js';
 import {
   subscribeMessengerNavigation,
   subscribeMessengerThread,
@@ -26,36 +24,18 @@ import { ProjectTitle } from '../../features/projects/components/project-title.j
 import '../../features/tasks/components/task-link-preview.js';
 import { TaskTitle } from '../../features/tasks/components/task-title.js';
 import type { CardRef } from './card-stack.js';
+import {
+  LazyBookingCard,
+  LazyCounterpartyCard,
+  LazyEmployeeCard,
+  LazyKbProjectTab,
+  LazyMeetingCard,
+  LazyTaskCard,
+} from './card-stack-lazy.js';
 import { TypeCardEntry } from './card-type-entry.js';
 import { SliderPanel, type SourceRect } from './slider-panel.js';
 import { useShellStore } from './shell-store.js';
 import { useCardStack, useCloseCardAt } from './use-card-stack.js';
-
-/** Вкладка «База знаний» проекта грузится ленивым чанком, чтобы не тянуть Tiptap в стартовый бандл (#1208). */
-const LazyKbProjectTab = lazy(() =>
-  import('../../features/kb/components/kb-project-tab.js').then((m) => ({
-    default: m.KbProjectTab,
-  })),
-);
-
-const LazyTaskCard = lazy(() =>
-  import('../../features/tasks/components/task-card.js').then((m) => ({
-    default: m.TaskCard,
-  })),
-);
-
-const LazyMeetingCard = lazy(() =>
-  import('../../features/calendar/components/card/meeting-card.js').then((m) => ({
-    default: m.MeetingCard,
-  })),
-);
-
-/** Карточка бронирования ресурса грузится ленивым чанком (#470). */
-const LazyBookingCard = lazy(() =>
-  import('../../features/calendar/components/card/booking-card.js').then((m) => ({
-    default: m.BookingCard,
-  })),
-);
 
 /**
  * Хост стека карточек сущностей (ADR-0009): читает стек из `?cards=` и
@@ -94,7 +74,7 @@ function TaskEntry({ id, source, onClose, dormant }: EntryProps) {
       dormant={dormant}
     >
       <Suspense fallback={null}>
-        <LazyTaskCard taskId={id} />
+        <LazyTaskCard key={id} taskId={id} />
       </Suspense>
     </SliderPanel>
   );
@@ -137,7 +117,7 @@ function LetterEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <LetterCard letterId={id} />
+      <LetterCard key={id} letterId={id} />
     </SliderPanel>
   );
 }
@@ -160,7 +140,9 @@ function EmployeeEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <EmployeeCard key={id} userId={id} dormant={dormant} />
+      <Suspense fallback={null}>
+        <LazyEmployeeCard key={id} userId={id} dormant={dormant} />
+      </Suspense>
     </SliderPanel>
   );
 }
@@ -174,7 +156,9 @@ function CounterpartyEntry({ id, source, onClose, dormant }: EntryProps) {
       sourceRect={source}
       dormant={dormant}
     >
-      <CounterpartyCard key={id} counterpartyId={id} />
+      <Suspense fallback={null}>
+        <LazyCounterpartyCard key={id} counterpartyId={id} />
+      </Suspense>
     </SliderPanel>
   );
 }
