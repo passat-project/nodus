@@ -28,6 +28,7 @@ export class OrgStructureProvider implements OrgStructureReader {
             led AS (
               SELECT d.id FROM departments d
               WHERE d.is_active
+                AND d.kind = 'management'
                 AND (
                   d.head_id = ${userId}::uuid
                   OR EXISTS (
@@ -36,7 +37,8 @@ export class OrgStructureProvider implements OrgStructureReader {
                   )
                 )
               UNION
-              SELECT d.id FROM departments d JOIN led ON d.parent_id = led.id WHERE d.is_active
+              SELECT d.id FROM departments d JOIN led ON d.parent_id = led.id
+              WHERE d.is_active AND d.kind = 'management'
             ),
             chain AS (
               SELECT id FROM users WHERE manager_id = ${userId}::uuid

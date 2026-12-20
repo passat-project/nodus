@@ -84,4 +84,27 @@ describe('org-role-cache (#1431)', () => {
     ]);
     expect(freshLoader).toHaveBeenCalledTimes(1);
   });
+
+  it('не допускает отравления кэша после локального invalidateOrgRoleCache(prisma) во время in-flight SQL (W17-28)', async () => {
+    const prisma = {};
+    let resolveStale!: (val: string[]) => void;
+    const staleLoader = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    const freshLoader = vi.fn(async () => ['employee']);
+
+    const stalePromise = getOrLoadOrgRoleCache(prisma, 'role:roles:u1', staleLoader);
+    // Локальная инвалидация во время полёта старого SQL должна инкрементировать bucket.epoch.
+    invalidateOrgRoleCache(prisma);
+
+    resolveStale(['admin']);
+    expect(await stalePromise).toEqual(['admin']);
+
+    // Следующий запрос обязан перечитать БД, а не получить отравленный 'admin' из кэша.
+    expect(await getOrLoadOrgRoleCache(prisma, 'role:roles:u1', freshLoader)).toEqual(['employee']);
+    expect(freshLoader).toHaveBeenCalledTimes(1);
+  });
 });

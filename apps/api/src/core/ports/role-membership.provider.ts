@@ -40,6 +40,7 @@ export class RoleMembershipProvider implements RoleMembershipReader {
   async effectiveRoles(
     userId: string,
     tx?: TransactionClient,
+    opts?: { fresh?: boolean },
   ): Promise<{ id: string; code: string }[]> {
     const load = async (): Promise<{ id: string; code: string }[]> =>
       this.db(tx).$queryRaw<{ id: string; code: string }[]>(
@@ -50,7 +51,7 @@ export class RoleMembershipProvider implements RoleMembershipReader {
           ORDER BY r.code
         `,
       );
-    if (tx) return load();
+    if (tx || opts?.fresh) return load();
     return getOrLoadOrgRoleCache(this.prisma, `role:roles:${userId}`, load, (rows) =>
       rows.map((r) => ({ ...r })),
     );
@@ -99,16 +100,19 @@ export class RoleMembershipProvider implements RoleMembershipReader {
             JOIN roles r ON r.id = rp.role_id
             WHERE rp.permission = ${permission}
               AND NOT (rp.permission = 'core.admin' AND r.code <> 'admin')
-          ), subtree(id, role_id, depth) AS (
-            SELECT d.id, dr.role_id, 0
+          ), subtree(id, role_id, depth, visited) AS (
+            SELECT d.id, dr.role_id, 0, ARRAY[d.id]
             FROM department_roles dr
             JOIN departments d ON d.id = dr.department_id AND d.is_active AND d.kind = 'management'
             JOIN roles r ON r.id = dr.role_id AND r.code <> 'admin'
             JOIN perm_roles pr ON pr.role_id = dr.role_id
             UNION ALL
-            SELECT child.id, s.role_id, s.depth + 1
+            SELECT child.id, s.role_id, s.depth + 1, s.visited || child.id
             FROM departments child JOIN subtree s ON child.parent_id = s.id
             WHERE s.depth < ${MAX_DEPTH}
+              AND child.is_active
+              AND child.kind = 'management'
+              AND NOT (child.id = ANY(s.visited))
           )
           SELECT DISTINCT u.id AS id, u.display_name AS "displayName"
           FROM users u
@@ -149,16 +153,19 @@ export class RoleMembershipProvider implements RoleMembershipReader {
     const unique = [...new Set(roleIds)];
     if (unique.length === 0) return [];
     const rows = await this.db(tx).$queryRaw<{ id: string }[]>(Prisma.sql`
-      WITH RECURSIVE subtree(id, depth) AS (
-        SELECT d.id, 0
+      WITH RECURSIVE subtree(id, depth, visited) AS (
+        SELECT d.id, 0, ARRAY[d.id]
         FROM department_roles dr
         JOIN departments d ON d.id = dr.department_id AND d.is_active AND d.kind = 'management'
         JOIN roles r ON r.id = dr.role_id AND r.code <> 'admin'
         WHERE dr.role_id = ANY(${unique}::uuid[])
         UNION ALL
-        SELECT child.id, s.depth + 1
+        SELECT child.id, s.depth + 1, s.visited || child.id
         FROM departments child JOIN subtree s ON child.parent_id = s.id
         WHERE s.depth < ${MAX_DEPTH}
+          AND child.is_active
+          AND child.kind = 'management'
+          AND NOT (child.id = ANY(s.visited))
       )
       SELECT DISTINCT u.id::text AS id
       FROM users u
@@ -183,21 +190,27 @@ export class RoleMembershipProvider implements RoleMembershipReader {
     `;
   }
 
-  /** `chain` — управленческое подразделение сотрудника и все предки;
+  /** `chain` — активное управленческое подразделение сотрудника и все его активные
+   *  управленческие предки (с защитой `visited` от циклов, W17-29);
    *  `role_ids` — прямые роли ∪ роли активных управленческих привязок.
    *  По умолчанию учитывает только `u.status = 'active'`; `includeInactive = true`
    *  используется bind-проверкой для `invited`/перевода до активации (#1639). */
   private roleIdsCte(userId: string, includeInactive = false): Prisma.Sql {
     const activeOnly = includeInactive ? Prisma.empty : Prisma.sql`AND u.status = 'active'`;
     return Prisma.sql`
-      RECURSIVE chain(id, parent_id, depth) AS (
-        SELECT d.id, d.parent_id, 0
+      RECURSIVE chain(id, parent_id, depth, visited) AS (
+        SELECT d.id, d.parent_id, 0, ARRAY[d.id]
         FROM departments d JOIN users u ON u.department_id = d.id
         WHERE u.id = ${userId}::uuid ${activeOnly}
+          AND d.is_active
+          AND d.kind = 'management'
         UNION ALL
-        SELECT p.id, p.parent_id, c.depth + 1
+        SELECT p.id, p.parent_id, c.depth + 1, c.visited || p.id
         FROM departments p JOIN chain c ON p.id = c.parent_id
         WHERE c.depth < ${MAX_DEPTH}
+          AND p.is_active
+          AND p.kind = 'management'
+          AND NOT (p.id = ANY(c.visited))
       ), role_ids AS (
         SELECT ur.role_id
         FROM user_roles ur

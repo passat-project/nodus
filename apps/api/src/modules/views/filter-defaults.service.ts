@@ -181,7 +181,8 @@ export class FilterDefaultsService {
     user: AuthUser,
     body: ApplyCompanyFilterDefaultsBody,
   ): Promise<FilterWorkspaceResponse> {
-    if (!(await this.isSystemAdmin(user.id))) {
+    // На привилегированной мутации обходим 30-секундный кэш ролей (`fresh: true`, W17-28).
+    if (!(await this.isSystemAdmin(user.id, true))) {
       throw DomainException.forbidden('Only system administrator can apply defaults for all');
     }
 
@@ -253,8 +254,12 @@ export class FilterDefaultsService {
     });
   }
 
-  private async isSystemAdmin(userId: string): Promise<boolean> {
-    const roleList = await this.roles.effectiveRoles(userId);
+  private async isSystemAdmin(userId: string, fresh = false): Promise<boolean> {
+    const roleList = await this.roles.effectiveRoles(
+      userId,
+      undefined,
+      fresh ? { fresh: true } : undefined,
+    );
     return roleList.some((r) => r.code === SystemRole.ADMIN);
   }
 }

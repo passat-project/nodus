@@ -35,4 +35,17 @@ describe('maskTokenPath (#101)', () => {
     const once = maskTokenPath('/api/v1/invitations/abc123');
     expect(maskTokenPath(once)).toBe(once);
   });
+
+  it('маскирует токены при верхнем регистре и повторяющихся слэшах (W17-27)', () => {
+    expect(maskTokenPath('/api/v1/INVITATIONS/secret-tok')).toBe('/api/v1/INVITATIONS/[redacted]');
+    expect(maskTokenPath('//api/v1//invitations/secret-tok/accept')).toBe(
+      '/api/v1/invitations/[redacted]/accept',
+    );
+    expect(maskTokenPath('//api/v1/PASSWORD-RESETS/reset-tok?foo=1')).toBe(
+      '/api/v1/PASSWORD-RESETS/[redacted]?foo=1',
+    );
+    expect(maskTokenPath('/api/v1/PASSWORD-RESETS/REQUEST')).toBe(
+      '/api/v1/PASSWORD-RESETS/REQUEST',
+    );
+  });
 });
