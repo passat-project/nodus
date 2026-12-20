@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExecuteTransitionBody } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
 import { Dialog, DialogContent } from '@nodus/ui/components/dialog';
@@ -45,8 +45,19 @@ function userDirtySnapshot(draft: ReturnType<typeof emptyDraft>): string {
  * гейтам, живой список условий, пессимистичная отправка. `mode="preview"` —
  * настоящее окно без данных; `variant="press"` — окно своей отметки (#434):
  * те же разделы, но без гейтов (кворум проверяется при последнем нажатии).
+ *
+ * Монтирует сессию только при `open` с ключом `(transition.id, entityId, variant, mode)`,
+ * чтобы при закрытии/повторном открытии или смене кнопки черновик, страница и локальные
+ * флаги всегда сбрасывались начисто (W16-14).
  */
-export function TransitionWindow({
+export function TransitionWindow(props: TransitionWindowProps) {
+  if (!props.open) return null;
+  const sessionKey = `${props.transition.id}:${props.context?.entityId ?? ''}:${props.variant ?? 'transition'}:${props.mode}`;
+  return <TransitionWindowSession key={sessionKey} {...props} />;
+}
+
+/** Внутренняя смонтированная сессия открытого окна перехода. */
+function TransitionWindowSession({
   open,
   mode,
   transition,
@@ -69,6 +80,11 @@ export function TransitionWindow({
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [closeConfirm, setCloseConfirm] = useState(false);
+  // Синхронная блокировка повторного вызова `onSubmit` в одном тике до ре-рендера `submitting` (W16-02).
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    if (!submitting) submittingRef.current = false;
+  }, [submitting, error, open]);
   const initialDraftJson = useMemo(
     () =>
       effectiveContext
@@ -170,9 +186,10 @@ export function TransitionWindow({
         })
       : false);
 
-  /** Запрос закрытия окна: при несохранённом вводе спрашиваем подтверждение (#468). */
+  /** Запрос закрытия окна: блокируется во время отправки (W16-13), при несохранённом вводе спрашивает подтверждение (#468). */
   function requestCancel() {
-    if (isDirty && !submitting) {
+    if (submitting) return;
+    if (isDirty) {
       setCloseConfirm(true);
       return;
     }
@@ -200,13 +217,24 @@ export function TransitionWindow({
   };
 
   function submit() {
-    if (!api || !canSubmit || submitting || mode === 'preview') return;
+    if (!api || !canSubmit || submitting || submittingRef.current || mode === 'preview') return;
+    submittingRef.current = true;
     onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })));
   }
 
   function submitOverride(reason: string) {
-    if (!api || submitting || !reason.trim()) return;
+    if (
+      !api ||
+      !canOverride ||
+      mode === 'preview' ||
+      submitting ||
+      submittingRef.current ||
+      !reason.trim()
+    ) {
+      return;
+    }
     if (effectiveContext?.pressReturn && pressReturnUserIds.length === 0) return;
+    submittingRef.current = true;
     setOverrideOpen(false);
     onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })), {
       override: true,
@@ -230,6 +258,9 @@ export function TransitionWindow({
         <DialogContent
           showCloseButton={false}
           onInteractOutside={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            if (submitting) event.preventDefault();
+          }}
           // Ctrl/⌘+Enter — главная кнопка окна (на последней странице — отправка, иначе «Далее»).
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {

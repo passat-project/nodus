@@ -199,39 +199,60 @@ describe('поля процесса в условиях окна (#431, Р7)', (
   const CF = '50000000-0000-4000-8000-000000000001';
   const CF_MISSING = '50000000-0000-4000-8000-000000000002';
 
-  it('ключ cf.* считается по черновику; архивный/неизвестный не блокирует', () => {
+  it('ключ cf.* считается по черновику; архивный/неизвестный не блокирует (W16-15)', () => {
+    const cfContext: TransitionWindowContext = {
+      ...context,
+      customFieldDefinitions: [{ id: CF, name: 'Шифр', type: 'text' } as never],
+    };
     const t = transition({
       validators: [{ kind: 'fields_required', fields: [`cf.${CF}`, `cf.${CF_MISSING}`] }],
     });
     const empty = windowConditionLines({
       transition: t,
-      context,
-      draft: emptyDraft(context),
+      context: cfContext,
+      draft: emptyDraft(cfContext),
       attachmentCount: 0,
     });
     expect(empty[0]?.ok).toBe(false);
+    expect(empty[0]?.missingFields).toEqual([`cf.${CF}`]);
     const filled = windowConditionLines({
       transition: t,
-      context,
+      context: cfContext,
       draft: {
-        ...emptyDraft(context),
-        fields: { ...context.fields, customFields: { [CF]: '№ 12' } },
+        ...emptyDraft(cfContext),
+        fields: { ...cfContext.fields, customFields: { [CF]: '№ 12' } },
       },
       attachmentCount: 0,
     });
-    // Второй ключ неизвестен контексту — но окно считает его пустым; сервер
-    // пропускает неактивные определения, здесь проверяем заполнение первого.
-    expect(filled[0]?.ok).toBe(false);
-    const onlyKnown = windowConditionLines({
-      transition: transition({ validators: [{ kind: 'fields_required', fields: [`cf.${CF}`] }] }),
-      context,
+    // Архивный/неизвестный ключ не блокирует — гейт совпадает с сервером.
+    expect(filled[0]?.ok).toBe(true);
+    expect(filled[0]?.missingFields).toEqual([]);
+  });
+
+  it('fields_required проверяет полный validator.fields даже при частичном reason.fields (W16-16)', () => {
+    const prefilledCtx: TransitionWindowContext = {
+      ...context,
+      fields: { ...context.fields, description: 'Изначально заполнено', deadline: null },
+    };
+    const t = transition({
+      validators: [{ kind: 'fields_required', fields: ['description', 'deadline'] }],
+      blockedBy: [{ kind: 'fields_required', fields: ['deadline'] }],
+    });
+    const clearedDesc = windowConditionLines({
+      transition: t,
+      context: prefilledCtx,
       draft: {
-        ...emptyDraft(context),
-        fields: { ...context.fields, customFields: { [CF]: '№ 12' } },
+        ...emptyDraft(prefilledCtx),
+        fields: {
+          ...prefilledCtx.fields,
+          description: '',
+          deadline: '2026-10-30T10:00:00.000Z',
+        },
       },
       attachmentCount: 0,
     });
-    expect(onlyKnown[0]?.ok).toBe(true);
+    expect(clearedDesc[0]?.ok).toBe(false);
+    expect(clearedDesc[0]?.missingFields).toEqual(['description']);
   });
 
   it('fields_required проверяет системные поля резолюции письма (#465)', () => {

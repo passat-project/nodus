@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { CustomFieldDefinition, TransitionBlockReason } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -108,17 +108,21 @@ export function OverrideConfirmDialog({
   onConfirm: (reason: string) => void;
 }) {
   const [reason, setReason] = useState('');
+  // Синхронный замок от повторного подтверждения обхода в одном тике до `submitting=true` (W16-02).
+  const submittingRef = useRef(false);
 
-  // При каждом новом открытии очищаем прошлую причину.
+  // При каждом новом открытии очищаем прошлую причину и синхронный замок.
   useEffect(() => {
     if (open) setReason('');
-  }, [open]);
+    if (!open || !submitting) submittingRef.current = false;
+  }, [open, submitting]);
 
   const trimmed = reason.trim();
   const canConfirm = trimmed.length > 0 && !submitting;
 
   const submit = () => {
-    if (!canConfirm) return;
+    if (!canConfirm || submittingRef.current) return;
+    submittingRef.current = true;
     onConfirm(trimmed);
   };
 
@@ -133,6 +137,9 @@ export function OverrideConfirmDialog({
         className="sm:max-w-[520px]"
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          if (submitting) event.preventDefault();
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();

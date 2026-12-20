@@ -103,6 +103,9 @@ export function buildExecuteBody({
   const resultSection = sections.some(
     (s) => s.kind === 'result' || s.kind === 'result_files' || s.kind === 'result_messages',
   );
+  const hasRequiredResultMessages = sections.some(
+    (s) => s.kind === 'result_messages' && s.required,
+  );
   if (resultSection) {
     const text = sections.some((s) => s.kind === 'result')
       ? draft.resultText.trim()
@@ -116,7 +119,11 @@ export function buildExecuteBody({
       messageIds.some((id) => !(previous?.messageIds ?? []).includes(id)) ||
       attachmentIds.length !== (previous?.attachmentIds.length ?? 0) ||
       attachmentIds.some((id) => !(previous?.attachmentIds ?? []).includes(id));
-    if (changed) form.result = { text, messageIds, attachmentIds };
+    // При обязательном разделе `result_messages` передаём `form.result` всегда, когда выбраны
+    // сообщения — даже если их id совпали с прежней ревизией (W16-17, иначе сервер вернёт 422).
+    if (changed || (hasRequiredResultMessages && messageIds.length > 0)) {
+      form.result = { text, messageIds, attachmentIds };
+    }
   }
 
   // Регистрация (#55, Р1): ввод хоста уходит целиком — номер выдаёт сервер.

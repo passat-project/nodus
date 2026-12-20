@@ -48,6 +48,7 @@ export function BlockedTransitionDialog({
   }, [title]);
 
   const handleClose = () => {
+    if (submitting) return;
     setOverrideOpen(false);
     onClose();
   };
@@ -61,6 +62,9 @@ export function BlockedTransitionDialog({
           className="sm:max-w-lg"
           showCloseButton={false}
           onInteractOutside={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            if (submitting) event.preventDefault();
+          }}
         >
           <DialogHeader>
             <DialogTitle>

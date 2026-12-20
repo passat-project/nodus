@@ -57,7 +57,12 @@ function takeReasonFor(
 }
 
 /** Проверяет, заполнено ли конкретное поле черновика окна перехода. */
-function isFieldFilled(field: string, draft: WindowDraft): boolean {
+function isFieldFilled(
+  field: string,
+  draft: WindowDraft,
+  activeCustomFieldIds: ReadonlySet<string>,
+  serverMissingFields?: ReadonlySet<string>,
+): boolean {
   switch (field) {
     case 'description':
       return draft.fields.description.trim().length > 0;
@@ -82,18 +87,27 @@ function isFieldFilled(field: string, draft: WindowDraft): boolean {
     case 'readers':
       return (draft.fields.letter?.readerIds.length ?? 0) > 0;
     default: {
-      // Поле процесса (#431, Р7): неизвестный/архивный ключ не блокирует —
-      // гейт на сервере тоже пропускает неактивное определение.
+      // Поле процесса (#431, Р7, W16-15): архивное/неизвестное определение не блокирует —
+      // гейт на сервере пропускает неактивные поля; если же сервер явно вернул ключ в reason.fields
+      // (например, пока каталог определений грузится), проверяем его значение в черновике.
       const id = customFieldIdOfKey(field);
       if (id === null) return true;
+      if (!activeCustomFieldIds.has(id) && !serverMissingFields?.has(field)) return true;
       return isCustomFieldValueFilled(draft.fields.customFields[id]);
     }
   }
 }
 
 /** Возвращает незаполненные поля из списка `fields` по текущему черновику окна. */
-function missingFieldKeys(fields: readonly string[], draft: WindowDraft): string[] {
-  return fields.filter((field) => !isFieldFilled(field, draft));
+function missingFieldKeys(
+  fields: readonly string[],
+  draft: WindowDraft,
+  activeCustomFieldIds: ReadonlySet<string>,
+  serverMissingFields?: ReadonlySet<string>,
+): string[] {
+  return fields.filter(
+    (field) => !isFieldFilled(field, draft, activeCustomFieldIds, serverMissingFields),
+  );
 }
 
 /**
@@ -114,6 +128,7 @@ export function windowConditionLines({
   attachmentCount: number;
 }): WindowConditionLine[] {
   const usedReasons = new Set<number>();
+  const activeCustomFieldIds = new Set(context.customFieldDefinitions.map((def) => def.id));
   return transition.validators.map((validator) => {
     const reason = takeReasonFor(transition.blockedBy, validator, usedReasons);
     switch (validator.kind) {
@@ -126,8 +141,15 @@ export function windowConditionLines({
           ...(reason ? { reason } : {}),
         };
       case 'fields_required': {
-        const fields = reason?.fields ?? validator.fields;
-        const missing = missingFieldKeys(fields, draft);
+        // Всегда проверяем полный список `validator.fields` (W16-16): очистка ранее
+        // заполненного обязательного поля в окне должна снимать галочку до отправки.
+        const serverMissingFields = reason?.fields ? new Set(reason.fields) : undefined;
+        const missing = missingFieldKeys(
+          validator.fields,
+          draft,
+          activeCustomFieldIds,
+          serverMissingFields,
+        );
         return {
           validator,
           ok: missing.length === 0,
