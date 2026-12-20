@@ -1,85 +1,121 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ErrorCode } from '@nodus/contracts';
+import type { FastifyRequest } from 'fastify';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
-/** Верификация access-токена (делегирование в auth-модуль, см. openapi.setup). */
-export type VerifyAccessToken = (token: string) => Promise<unknown>;
+/** Верифицированный payload access-токена для проверки доступа к `/api/docs*`. */
+export interface DocsAuthPayload {
+  sub: string;
+  iat?: number;
+  permissions?: readonly string[];
+}
+
+/** Верификация access-токена с проверкой стоп-листа `RevokedUsersStore` (W17-14). */
+export type VerifyAccessToken = (token: string) => Promise<DocsAuthPayload | unknown>;
 
 /** Все варианты публикации спеки и UI: /api/docs, /api/docs-json, /api/docs-yaml, ассеты. */
 export const DOCS_URL_PREFIX = '/api/docs';
 
-/** Сырой запрос, как его передаёт middie (fastify кладёт `id` на req.raw перед запуском). */
-type RawRequest = IncomingMessage & { id: string };
+/** Опции нативного Fastify `onRequest`-хука защиты `/api/docs*` (W17-14). */
+export interface DocsAuthHookOptions {
+  /** Требовать право `Permission.CORE_ADMIN` (включается в `NODE_ENV=production`). */
+  requireAdmin?: boolean;
+}
 
 /**
- * Защита маршрутов документации (`/api/docs*`): только авторизованные (issue #19, I2).
- *
- * Реализован middie-посредником, а не гуардом: `SwaggerModule.setup` регистрирует
- * маршруты напрямую в HTTP-адаптере (`httpAdapter.get`), в обход конвейера Nest —
- * глобальный `JwtAuthGuard` на них не действует (подтверждено исходниками
- * @nestjs/swagger: serveSwaggerUi/serveDefinitions).
- *
- * ВАЖНО: на Fastify адаптер передаёт в посредники СЫРЫЕ объекты Node
- * (`req.raw`, `reply.raw`) — не `FastifyRequest`/`FastifyReply` (см.
- * `fastify-middie.js`: `this[kMiddie].run(req.raw, reply.raw, next)`).
- * Ответ поэтому пишется в `ServerResponse` напрямую; `next()` в отказе
- * не вызывается — запрос дальше маршрутов не идёт.
- *
- * Формат отказа — единый формат ошибок API (api-conventions.md):
- * `{ code: UNAUTHENTICATED, message, traceId }`, HTTP 401.
+ * Извлекает и нормализует путь URL синхронно с роутером Fastify (`find-my-way`, W17-14):
+ * - извлекает `pathname` из absolute-form (`GET http://host/api/docs-json`);
+ * - отрезает `?query` и `#fragment` ДО percent-декодирования (как `find-my-way`,
+ *   иначе `/api/%64ocs-json#%` падал бы в `URIError` и обходил проверку);
+ * - декодирует `%xx` один раз и сжимает повторяющиеся слэши.
  */
-export function createDocsAuthMiddleware(verifyAccessToken: VerifyAccessToken) {
-  return async (
-    request: RawRequest,
-    reply: ServerResponse,
-    next: (err?: Error) => void,
-  ): Promise<void> => {
-    if (!isDocsUrl(request.url)) {
-      next();
-      return;
-    }
-
-    const [scheme, token] = request.headers.authorization?.split(' ') ?? [];
-    if (scheme !== 'Bearer' || !token) {
-      rejectUnauthenticated(request, reply, 'Authentication required');
-      return;
-    }
-
+export function normalizeRequestPath(url: string | undefined): string {
+  if (!url) return '';
+  let raw = url.trim();
+  if (/^https?:\/\//i.test(raw)) {
     try {
-      await verifyAccessToken(token);
+      raw = new URL(raw).pathname;
     } catch {
-      rejectUnauthenticated(request, reply, 'Access token expired or invalid');
-      return;
+      // невалидный absolute URL — отсекаем только query/fragment ниже
     }
-    next();
-  };
+  }
+  const withoutQueryOrHash = raw.split(/[?#]/, 1)[0] ?? '';
+  let decoded = withoutQueryOrHash;
+  try {
+    decoded = decodeURIComponent(withoutQueryOrHash);
+  } catch {
+    // malformed percent-encoding — остаётся сырым
+  }
+  return decoded.replace(/\/+/g, '/');
+}
+
+/** Проверяет, относится ли запрос к маршрутам OpenAPI (`/api/docs*`). */
+export function isDocsRequest(
+  request: Pick<FastifyRequest, 'url'> & { routeOptions?: { url?: string } },
+): boolean {
+  const routeUrl = request.routeOptions?.url;
+  if (typeof routeUrl === 'string' && routeUrl.startsWith(DOCS_URL_PREFIX)) {
+    return true;
+  }
+  const normalized = normalizeRequestPath(request.url);
+  return normalized.startsWith(DOCS_URL_PREFIX);
 }
 
 /**
- * Относится ли URL к документации. Путь декодируется ОДИН раз — как это делает
- * роутер Fastify (find-my-way, `safeDecodeURI`): проверка по сырому `url`
- * обходилась бы одним `%64` (`/api/%64ocs-json` миновал бы посредника и попал
- * в маршрут) — обход найден валидацией, issue #19. Некорректный процент-код
- * оставляет сырым: роутер его тоже не декодирует и такие пути не матчит.
+ * Нативный Fastify `onRequest`-хук защиты маршрутов `/api/docs*` (W17-14, #19, I2).
+ *
+ * Заменяет raw `@fastify/middie`-посредник, чтобы использовать `request.routeOptions.url`
+ * и общую нормализацию пути без рассинхрона с `find-my-way`, проверять стоп-лист
+ * отозванных токенов (`RevokedUsersStore`) и требовать `Permission.CORE_ADMIN` в production.
  */
-function isDocsUrl(url: string | undefined): boolean {
-  const rawPath = url?.split('?')[0] ?? '';
-  let path = rawPath;
-  try {
-    path = decodeURIComponent(rawPath);
-  } catch {
-    // malformed percent-encoding — остаётся сырой
-  }
-  return path.startsWith(DOCS_URL_PREFIX);
+export interface DocsAuthReply {
+  code(statusCode: number): DocsAuthReply;
+  send(payload: unknown): unknown;
 }
 
-function rejectUnauthenticated(request: RawRequest, reply: ServerResponse, message: string): void {
-  reply.statusCode = 401;
-  reply.setHeader('Content-Type', 'application/json; charset=utf-8');
-  reply.end(
-    JSON.stringify({
-      code: ErrorCode.UNAUTHENTICATED,
-      message,
-      traceId: request.id,
-    }),
-  );
+export function createDocsAuthHook(
+  verifyAccessToken: VerifyAccessToken,
+  options: DocsAuthHookOptions = {},
+) {
+  return async (
+    request: Pick<FastifyRequest, 'url' | 'headers' | 'id'> & { routeOptions?: { url?: string } },
+    reply: DocsAuthReply,
+  ): Promise<void> => {
+    if (!isDocsRequest(request)) {
+      return;
+    }
+
+    const authHeader = request.headers.authorization;
+    const [scheme, token] = typeof authHeader === 'string' ? authHeader.split(' ') : [];
+    if (scheme !== 'Bearer' || !token) {
+      await reply.code(401).send({
+        code: ErrorCode.UNAUTHENTICATED,
+        message: 'Authentication required',
+        traceId: String(request.id),
+      });
+      return;
+    }
+
+    let payload: DocsAuthPayload | unknown;
+    try {
+      payload = await verifyAccessToken(token);
+    } catch {
+      await reply.code(401).send({
+        code: ErrorCode.UNAUTHENTICATED,
+        message: 'Access token expired or invalid',
+        traceId: String(request.id),
+      });
+      return;
+    }
+
+    if (options.requireAdmin) {
+      const perms = (payload as DocsAuthPayload | null | undefined)?.permissions;
+      if (!Array.isArray(perms) || !perms.includes(Permission.CORE_ADMIN)) {
+        await reply.code(403).send({
+          code: ErrorCode.FORBIDDEN,
+          message: 'Administrator permission required for OpenAPI docs',
+          traceId: String(request.id),
+        });
+        return;
+      }
+    }
+  };
 }

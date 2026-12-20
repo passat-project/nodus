@@ -1,5 +1,7 @@
 import { Injectable, type InjectionToken } from '@nestjs/common';
 
+import { parseBooleanEnv } from '../config/env-helpers.js';
+
 /** Параметры SMTP-подключения одного почтового профиля. */
 export interface SmtpProfileCredentials {
   host: string;
@@ -7,7 +9,7 @@ export interface SmtpProfileCredentials {
   user: string;
   password: string;
   /** Принудительный STARTTLS на порту 587 (fail-closed по умолчанию; `false` — явный opt-out). */
-  requireTls: boolean;
+  requireTls?: boolean;
 }
 
 /** Токен внедрения конфигурации общего почтового слоя `core/mail` (#991). */
@@ -73,7 +75,7 @@ export class CoreMailConfig {
   readonly systemReplyTo: string | null;
   /** Публичный URL портала для ссылок в письмах (`APP_PUBLIC_URL`). */
   readonly appPublicUrl: string | null;
-  /** Явный stub-режим (`SYSTEM_MAIL_MODE=stub` или `MAIL_SMTP_MODE=stub`). */
+  /** Явный stub-режим (`SYSTEM_MAIL_MODE=stub`, только вне production — W17-19). */
   readonly systemStub: boolean;
   /** Переадресация писем вне прода в единый тестовый ящик (`MAIL_TEST_REDIRECT`). */
   readonly testRedirectTo: string | null;
@@ -89,20 +91,19 @@ export class CoreMailConfig {
     const host = unquoteEnvValue(source.SYSTEM_MAIL_SMTP_HOST);
     const user = unquoteEnvValue(source.SYSTEM_MAIL_SMTP_USER);
     const password = unquoteEnvValue(source.SYSTEM_MAIL_SMTP_PASSWORD);
-    const port = Number(unquoteEnvValue(source.SYSTEM_MAIL_SMTP_PORT) ?? 587) || 587;
-    // Fail-closed STARTTLS (AppSec): на порту 587 шифрование требуется по умолчанию;
-    // отключение возможно только явным `SYSTEM_MAIL_REQUIRE_TLS=false` для локального релея.
-    const requireTls = unquoteEnvValue(source.SYSTEM_MAIL_REQUIRE_TLS) !== 'false';
+    const rawPort = Number(unquoteEnvValue(source.SYSTEM_MAIL_SMTP_PORT) ?? 587);
+    const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 587;
+    // Fail-closed STARTTLS (AppSec, W17-18): на порту 587 шифрование требуется по умолчанию.
+    const requireTls = parseBooleanEnv(unquoteEnvValue(source.SYSTEM_MAIL_REQUIRE_TLS), true);
 
     this.systemSmtp = host && user && password ? { host, port, user, password, requireTls } : null;
     this.systemFromAddress = unquoteEnvValue(source.SYSTEM_MAIL_FROM_ADDRESS) || null;
     this.systemFromName = unquoteEnvValue(source.SYSTEM_MAIL_FROM_NAME) || 'Nodus';
     this.systemReplyTo = unquoteEnvValue(source.SYSTEM_MAIL_REPLY_TO) || null;
-    this.systemStub =
-      unquoteEnvValue(source.SYSTEM_MAIL_MODE) === 'stub' ||
-      unquoteEnvValue(source.MAIL_SMTP_MODE) === 'stub';
+    // Полная независимость от ящика корреспонденции `MAIL_SMTP_MODE` и запрет stub в prod (W17-19).
+    this.systemStub = !this.isProduction && unquoteEnvValue(source.SYSTEM_MAIL_MODE) === 'stub';
     this.testRedirectTo = unquoteEnvValue(source.MAIL_TEST_REDIRECT) || null;
-    this.allowRealInNonProd = unquoteEnvValue(source.MAIL_SMTP_ALLOW_REAL) === 'true';
+    this.allowRealInNonProd = parseBooleanEnv(unquoteEnvValue(source.MAIL_SMTP_ALLOW_REAL), false);
 
     const parsedUrl = parsePublicUrl(source.APP_PUBLIC_URL, this.isProduction);
     // В dev/test при явном stub допускаем локальный fallback, в production URL обязателен.

@@ -3,6 +3,8 @@
  * валидация обязательных — zod-схемой в core/config/env.schema.ts при старте).
  */
 
+import { parseBooleanEnv } from '../../core/config/env-helpers.js';
+
 export interface AuthConfig {
   /** Секрет подписи access-JWT (минимум 32 символа — env.schema). */
   jwtSecret: string;
@@ -27,7 +29,7 @@ export function getAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig 
     jwtSecret,
     accessTtlSeconds: Number(env.JWT_ACCESS_TTL_SECONDS ?? 900),
     refreshTtlDays: Number(env.REFRESH_TOKEN_TTL_DAYS ?? 30),
-    cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
+    cookieSecure: parseBooleanEnv(env.COOKIE_SECURE, env.NODE_ENV === 'production'),
     refreshCookieName: 'nodus_refresh',
     refreshCookiePath: '/api/v1/auth',
   };

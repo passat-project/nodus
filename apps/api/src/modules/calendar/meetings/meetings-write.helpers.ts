@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { parsePublicUrl } from '../../../core/mail/core-mail.config.js';
 import { hasCalendarManageAll } from '../calendar-access.service.js';
 import type { ResolvedOccurrence } from './meeting-occurrence.helper.js';
 
@@ -103,7 +104,7 @@ export function formatMeetingChatWhen(occ: ResolvedOccurrence): string {
 
 /** Собирает ссылку на конкретное вхождение встречи для стартового сообщения чата. */
 export function buildMeetingCardUrl(eventId: string, occurrenceStart: string): string {
-  const base = (process.env.APP_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  const base = parsePublicUrl(process.env.APP_PUBLIC_URL, process.env.NODE_ENV === 'production');
   const path = `/calendar?cards=meeting:${eventId}&occ=${encodeURIComponent(occurrenceStart)}`;
   return base ? `${base}${path}` : path;
 }

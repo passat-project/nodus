@@ -158,7 +158,7 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
   private transport(): Transporter {
     if (!this.config.smtp) throw new Error('SMTP не настроен (MAIL_SMTP_*)');
     this.transporter ??= this.smtpClientFactory.createTransport(
-      { ...this.config.smtp, requireTls: false },
+      this.config.smtp,
       CORRESPONDENCE_SMTP_TIMEOUTS,
     );
     return this.transporter;

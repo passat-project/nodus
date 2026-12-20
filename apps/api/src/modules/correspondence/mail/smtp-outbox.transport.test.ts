@@ -130,8 +130,17 @@ describe('SmtpOutboxTransport: повторы и провалы (#56, Р7)', () 
         .useSafeStub,
     ).toBe(false);
     expect(new MailReceptionConfig({ NODE_ENV: 'production' }).useSafeStub).toBe(false);
+    // В production stub-режим запрещён fail-closed (W17-19).
     expect(
       new MailReceptionConfig({ NODE_ENV: 'production', MAIL_SMTP_MODE: 'stub' }).useSafeStub,
+    ).toBe(false);
+    // STARTTLS включён по умолчанию (W17-18).
+    expect(
+      new MailReceptionConfig({
+        MAIL_SMTP_HOST: 'smtp.corp.by',
+        MAIL_SMTP_USER: 'u',
+        MAIL_SMTP_PASSWORD: 'p',
+      }).smtp?.requireTls,
     ).toBe(true);
   });
 

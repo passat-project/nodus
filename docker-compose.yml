@@ -52,6 +52,8 @@ services:
     environment:
       API_PORT: '3001'
       NODE_ENV: 'production'
+      # OpenAPI (/api/docs*) выключен в production по умолчанию (W17-14).
+      OPENAPI_ENABLED: ${OPENAPI_ENABLED:-}
       # IP-rate-limit пробрасывается из .env (дефолт приложения 3000/мин — офис
       # за NAT; k6-прогоны поднимают планку). Не задан — код берёт свой дефолт.
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-3000}
@@ -128,6 +130,7 @@ services:
       MAIL_SMTP_MODE: ${MAIL_SMTP_MODE:-}
       MAIL_TEST_REDIRECT: ${MAIL_TEST_REDIRECT:-}
       MAIL_SMTP_ALLOW_REAL: ${MAIL_SMTP_ALLOW_REAL:-}
+      MAIL_SMTP_REQUIRE_TLS: ${MAIL_SMTP_REQUIRE_TLS:-true}
       # Системная почта портала (#991, #1486): отдельный служебный робот-ящик
       # (не зависит от флага mail-reception и делового ящика корреспонденции).
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
