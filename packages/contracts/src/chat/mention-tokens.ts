@@ -61,11 +61,14 @@ function forEachMentionToken(
   text: string,
   onToken: (start: number, end: number, id: string, label: string) => void,
 ): void {
-  let pos = 0;
   // Монотонный курсор ближайшего `](user:` — гарантирует строго линейное O(N) сканирование
   // даже на входах с десятками тысяч ложных `@[]` перед единственным `](user:` в хвосте (W16-34).
+  // Ранний выход ДО `while` обязателен: `&& nextClose !== -1` в заголовке цикла провоцирует
+  // повторный `indexOf` в V8 TurboFan (Node 24 / V8 13.6).
   let nextClose = text.indexOf(TOKEN_MID, 0);
-  while (pos < text.length && nextClose !== -1) {
+  if (nextClose === -1) return;
+  let pos = 0;
+  while (pos < text.length) {
     const open = text.indexOf('@[', pos);
     if (open === -1) break;
     if (nextClose < open + 2) {
