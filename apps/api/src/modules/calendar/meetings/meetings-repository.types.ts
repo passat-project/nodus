@@ -12,7 +12,11 @@ export function buildFindInWindowWhere(
     audienceFilters.push(
       { organizerId: { in: uniqueIds } },
       { attendees: { some: { userId: { in: uniqueIds } } } },
-      { exceptions: { some: { overrideAttendeeIds: { hasSome: uniqueIds } } } },
+      {
+        exceptions: {
+          some: { overrideAttendeesSet: true, overrideAttendeeIds: { hasSome: uniqueIds } },
+        },
+      },
     );
   }
   if (options.includeCompany) {

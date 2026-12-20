@@ -156,6 +156,29 @@ async def _acquire_semaphore_bounded(semaphore: asyncio.Semaphore, deadline: flo
         ) from exc
 
 
+async def _stream_multipart_bounded(
+    request: Request,
+    deadline: float,
+    *,
+    suffix: str,
+) -> tuple[str, bytes, dict[str, str]]:
+    """Потоково читает multipart-тело в пределах серверного дедлайна (иначе HTTP 504).
+
+    Исключает вечное удержание `ocr_semaphore` при полуоткрытом TCP-соединении клиента.
+    """
+    timeout = _remaining_timeout(deadline)
+    try:
+        return await asyncio.wait_for(
+            _stream_bounded_multipart(request, config.max_upload_bytes, suffix=suffix),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Превышено время ожидания загрузки файла",
+        ) from exc
+
+
 class PageOcrPayload(BaseModel):
     """Сериализованный результат OCR одной страницы."""
 
@@ -259,8 +282,8 @@ async def ocr_image(request: Request) -> OcrResponse | Response:
     try:
         if engine.cuda_failed:
             raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
-        tmp_path, _head, fields = await _stream_bounded_multipart(
-            request, config.max_upload_bytes, suffix=".img"
+        tmp_path, _head, fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".img"
         )
         prefilter = _parse_bool_field(fields.get("prefilter"), default=False)
         text_presence_only = _parse_bool_field(fields.get("text_presence_only"), default=False)
@@ -350,8 +373,8 @@ async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
     try:
         if engine.cuda_failed:
             raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
-        tmp_path, head, fields = await _stream_bounded_multipart(
-            request, config.max_upload_bytes, suffix=".pdf"
+        tmp_path, head, fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".pdf"
         )
         raw_pages = fields.get("pages")
         if raw_pages is None:
@@ -456,8 +479,8 @@ async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
     try:
         if engine.cuda_failed:
             raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
-        tmp_path, head, _fields = await _stream_bounded_multipart(
-            request, config.max_upload_bytes, suffix=".pdf"
+        tmp_path, head, _fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".pdf"
         )
         if not _has_pdf_header(head):
             raise HTTPException(status_code=422, detail="Файл не является корректным PDF")

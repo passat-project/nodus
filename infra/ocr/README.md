@@ -4,7 +4,7 @@
 
 ## Особенности
 
-- **100% офлайн-старт:** все веса (`ch_PP-OCRv5_det_server`, `ch_PP-OCRv5_det_mobile`, `cyrillic_PP-OCRv5_rec_mobile`, `eslav_PP-OCRv5_rec_mobile`, `PP-LCNet_x1_0_doc_ori`) предзагружаются на этапе `docker build`. В проде контейнер работает в изолированной сети `nodus_internal` без доступа в интернет.
+- **100% офлайн-старт и воспроизводимая сборка:** все Python-зависимости закреплены с SHA-256 хэшами в `requirements.lock` и устанавливаются через `pip install --require-hashes --no-deps` (W17-11), а все веса (`ch_PP-OCRv5_det_server`, `ch_PP-OCRv5_det_mobile`, `cyrillic_PP-OCRv5_rec_mobile`, `eslav_PP-OCRv5_rec_mobile`, `PP-LCNet_x1_0_doc_ori`) предзагружаются на этапе `docker build`. В проде контейнер работает в изолированной сети `nodus_internal` без доступа в интернет.
 - **Точность на документах и чертежах:** по умолчанию используется `det_server` (`limit_side_len=2048`) + `cyrillic_PP-OCRv5_rec_mobile` (русский + белорусский `і`/`ў` + английские шифры) с выключенным китайским `line_cls` и умным автоповоротом страниц `0°/90°/180°/270°` (с защитой от ложных переворотов на крупноформатных чертежах A2/A1).
 - **Форматы:** PDF (потоковый рендер только запрошенных страниц), JPG, PNG, WEBP, BMP, многостраничный TIFF, HEIC/HEIF.
 
@@ -28,6 +28,7 @@
 | `OCR_DEVICE`               | `cpu`        | Режим выполнения: `cpu` (`0 ГБ VRAM`) или `cuda`                                                                                 |
 | `OCR_CUDA_MEM_LIMIT_MB`    | `0`          | Потолок VRAM для CUDA-арены ONNX Runtime в МБ (`0` — без жёсткого лимита, #1663)                                                 |
 | `OCR_CUDA_EXIT_ON_FAILURE` | `true`       | Завершать воркер (`exit 1`) после отправки `500` при сбое CUDA для автоперезапуска Docker/Uvicorn (#1667)                        |
+| `OCR_REQUEST_TIMEOUT_SEC`  | `240.0`      | Серверный таймаут обработки одного OCR-запроса в секундах (`5..1800`, W17-09; при превышении ставит `cancel_event` и отдаёт 504) |
 
 ## Временный разгон OCR при массовых прогонах (#1499)
 

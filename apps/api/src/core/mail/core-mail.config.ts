@@ -113,7 +113,7 @@ export class CoreMailConfig {
 
   /**
    * Готовность системного почтового канала:
-   * - в `stub` (dev/test или production с валидным `APP_PUBLIC_URL`): `appPublicUrl !== null`;
+   * - в `stub` (только dev/test): `appPublicUrl !== null`;
    * - в реальном режиме: заполнены SMTP-креды, `SYSTEM_MAIL_FROM_ADDRESS` и валидный `APP_PUBLIC_URL`.
    */
   get isSystemAvailable(): boolean {

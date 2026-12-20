@@ -123,6 +123,8 @@ describe('createDocsAuthHook (W17-14)', () => {
   });
 
   it('normalizeRequestPath и isDocsRequest корректно обрабатывают неканонические пути', () => {
+    expect(normalizeRequestPath(undefined)).toBe('');
+    expect(normalizeRequestPath('http://[invalid/api/docs')).toBe('http:/[invalid/api/docs');
     expect(normalizeRequestPath('/api/%64ocs-json#%')).toBe('/api/docs-json');
     expect(normalizeRequestPath('http://host/api/docs-json?a=1')).toBe('/api/docs-json');
     expect(isDocsRequest({ url: '/api/v1/health/%zz' })).toBe(false);

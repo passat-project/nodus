@@ -71,6 +71,7 @@ ssh -L 8090:127.0.0.1:8090 <user>@<SERVER_IP>
 ### 3. Запуск локального агента (Docker stats через socket-proxy + опционально NVIDIA GPU)
 
 S.M.A.R.T. физических дисков собирается безопасным хостовым systemd-таймером `scripts/prod-disks-health.mjs` (раздел 7) — выдавать контейнеру `CAP_SYS_ADMIN` / `CAP_SYS_RAWIO` и `/dev/nvme*` не требуется.
+Docker-метрики читаются через локальный read-only `socket-proxy` (`127.0.0.1:2375`, `CONTAINERS=1`, `INFO=1`, `POST=0`, `EXEC=0`). Допущение доверия: `nodus-server` — выделенный хост без посторонних локальных пользователей; при необходимости дополнительной изоляции доступ к `127.0.0.1:2375` ограничивается правилом `iptables -m owner`.
 
 ```bash
 cd /srv/monitoring
@@ -105,7 +106,7 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
    - **Disk usage:** ≥ 80% — предупреждение заранее до переполнения диска;
    - **Memory usage:** ≥ 90% (5 мин) — риск OOM-killer;
    - **CPU usage:** ≥ 90% (10 мин) — затяжная перегрузка;
-   - **S.M.A.R.T. / Temperature:** раннее предупреждение о деградации SSD.
+   - **Temperature:** раннее предупреждение о перегреве хоста/GPU (S.M.A.R.T. дисков контролируется хостовым таймером в разделе 7 и вкладке «Хранилище» Nodus).
 
 ### 6. Подключение дополнительных серверов компании (опционально)
 
@@ -161,11 +162,11 @@ cat /srv/nodus/status/disks-health.json
 
 ## Проверка результата
 
-- `docker ps --filter name=nodus_beszel` — оба контейнера `nodus_beszel` и `nodus_beszel_agent` в статусе `Up (healthy)`.
-- Через SSH-туннель `http://localhost:8090` видны графики CPU, ОЗУ, свободное место на диске, вкладка S.M.A.R.T. (NVMe/SATA), GPU (при оверлее NVIDIA) и все контейнеры Nodus (без вывода их логов: `CONTAINER_DETAILS=false`).
+- `docker ps --filter name=nodus_beszel` — все три контейнера (`nodus_beszel_socket_proxy`, `nodus_beszel` и `nodus_beszel_agent`) в статусе `Up` / `Up (healthy)`.
+- Через SSH-туннель `http://localhost:8090` видны графики CPU, ОЗУ, свободное место на диске, GPU (при оверлее NVIDIA) и все контейнеры Nodus (без вывода их логов: `CONTAINER_DETAILS=false`); состояние S.M.A.R.T. физических дисков отображается во вкладке «Хранилище» Nodus (раздел 7).
 - Порт `8090` слушает только `127.0.0.1` (`ss -tlnp | grep 8090`), из интернета и общей LAN недоступен.
 - Доставлено тестовое письмо-алерт на корпоративную почту.
-- После `sudo reboot` оба контейнера поднимаются автоматически (`restart: unless-stopped`).
+- После `sudo reboot` все три контейнера поднимаются автоматически (`restart: unless-stopped`).
 
 ## Откат
 

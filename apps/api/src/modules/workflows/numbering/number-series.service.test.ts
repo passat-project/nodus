@@ -147,6 +147,40 @@ describe('NumberSeriesService (#55 → #630, модель v3)', () => {
     expect(tx.numberAssignment.create).not.toHaveBeenCalled();
   });
 
+  it('письмо с host: первичная выдача пишет строку в number_assignments с fieldId=null (W17-04)', async () => {
+    const tx = txOf({
+      typeConfig: { numbering: { seriesId: SERIES_ID } },
+      series: LETTER_SERIES,
+      rows: [{ last_value: 7 }],
+      existingAssignment: null,
+    });
+    const issued = await new NumberSeriesService().nextForType(
+      tx,
+      TYPE_ID,
+      new Date('2026-12-20T10:00:00.000Z'),
+      {
+        kind: 'letter',
+        id: TASK_ID,
+        fieldId: null,
+        actorId: null,
+        source: 'transition',
+        sourceLabel: 'Зарегистрировать',
+      },
+    );
+    expect(issued.display).toBe('Вх-2026/7');
+    expect(tx.numberAssignment.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.numberAssignment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          hostKind: 'letter',
+          hostId: TASK_ID,
+          fieldId: null,
+          display: 'Вх-2026/7',
+        }),
+      }),
+    );
+  });
+
   it('условие «папка»: ключ = id папки, журнал помнит место, запись, атрибут и способ', async () => {
     const tx = txOf({ series: IZM_SERIES, rows: [{ last_value: 3 }] });
     const number = await new NumberSeriesService().next(tx, SERIES_ID, {

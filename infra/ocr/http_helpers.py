@@ -32,6 +32,8 @@ T = TypeVar("T")
 MULTIPART_OVERHEAD_BYTES = 1_048_576
 # Потолок суммарного размера текстовых полей multipart-формы (64 КБ).
 MAX_FORM_FIELDS_BYTES = 65_536
+"""Максимальный суммарный размер заголовков одной multipart-части (защита RAM от аномального потока)."""
+MAX_MULTIPART_HEADERS_BYTES = 16_384
 
 # Реестр активных временных файлов текущего процесса для гарантированной очистки
 # перед экстренным `os._exit(1)` при фатальном сбое CUDA (#1667).
@@ -359,6 +361,7 @@ async def stream_bounded_multipart(
     cur_header_name = bytearray()
     cur_header_value = bytearray()
     cur_headers: dict[bytes, bytes] = {}
+    cur_headers_bytes = 0
     cur_part_name: str | None = None
     cur_is_file = False
     cur_field_buf = bytearray()
@@ -366,16 +369,39 @@ async def stream_bounded_multipart(
     parse_error: HTTPException | None = None
 
     def _on_part_begin() -> None:
-        nonlocal cur_headers, cur_part_name, cur_is_file
+        nonlocal cur_headers, cur_headers_bytes, cur_part_name, cur_is_file
         cur_headers = {}
+        cur_headers_bytes = 0
+        cur_header_name.clear()
+        cur_header_value.clear()
         cur_part_name = None
         cur_is_file = False
         cur_field_buf.clear()
 
     def _on_header_field(data: bytes, start: int, end: int) -> None:
+        nonlocal cur_headers_bytes, parse_error
+        if parse_error is not None:
+            return
+        cur_headers_bytes += end - start
+        if cur_headers_bytes > MAX_MULTIPART_HEADERS_BYTES:
+            parse_error = HTTPException(
+                status_code=413,
+                detail="Размер заголовков multipart-части превышает допустимый лимит",
+            )
+            return
         cur_header_name.extend(data[start:end])
 
     def _on_header_value(data: bytes, start: int, end: int) -> None:
+        nonlocal cur_headers_bytes, parse_error
+        if parse_error is not None:
+            return
+        cur_headers_bytes += end - start
+        if cur_headers_bytes > MAX_MULTIPART_HEADERS_BYTES:
+            parse_error = HTTPException(
+                status_code=413,
+                detail="Размер заголовков multipart-части превышает допустимый лимит",
+            )
+            return
         cur_header_value.extend(data[start:end])
 
     def _on_header_end() -> None:
@@ -450,6 +476,14 @@ async def stream_bounded_multipart(
             try:
                 parser.write(chunk)
             except Exception as exc:
+                if parse_error is not None:
+                    raise parse_error from exc
+                msg_lower = str(exc).lower()
+                if "header size" in msg_lower or "header count" in msg_lower:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Размер заголовков multipart-части превышает допустимый лимит",
+                    ) from exc
                 raise HTTPException(
                     status_code=400, detail=f"Некорректное multipart-тело: {type(exc).__name__}"
                 ) from exc
@@ -462,6 +496,14 @@ async def stream_bounded_multipart(
         try:
             parser.finalize()
         except Exception as exc:
+            if parse_error is not None:
+                raise parse_error from exc
+            msg_lower = str(exc).lower()
+            if "header size" in msg_lower or "header count" in msg_lower:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Размер заголовков multipart-части превышает допустимый лимит",
+                ) from exc
             raise HTTPException(
                 status_code=400, detail=f"Незавершённое multipart-тело: {type(exc).__name__}"
             ) from exc

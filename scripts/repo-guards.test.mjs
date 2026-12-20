@@ -167,3 +167,46 @@ describe('guard-local-only.mjs — защита кириллицы и локал
     ]);
   });
 });
+
+describe('infra/nginx/web.conf — закрытие внутренних маршрутов ONLYOFFICE (W17-16)', () => {
+  it('не пропускает S2S/служебные маршруты ONLYOFFICE ни напрямую, ни через версионный префикс', () => {
+    const conf = readFileSync(join(REPO_ROOT, 'infra/nginx/web.conf'), 'utf8');
+    const match = conf.match(/location\s+~\s+(\^\/[^\s{]+)\s*\{[^}]*nodus_documentserver/s);
+    assert.ok(match, 'Не найден location ~ для nodus_documentserver в infra/nginx/web.conf');
+    const re = new RegExp(match[1]);
+
+    // Разрешённые браузерные пути (с версионным префиксом и без).
+    for (const allowed of [
+      '/web-apps/apps/api/documents/api.js',
+      '/9.4.0-a1b2c3/web-apps/apps/api/documents/api.js',
+      '/sdkjs/word/sdk-all.js',
+      '/9.4.0-a1b2c3/sdkjs/word/sdk-all.js',
+      '/doc/key123/c/info',
+      '/9.4.0-a1b2c3/cache/files/data/abc/output.bin',
+      '/9.4.0-a1b2c3/fonts/arial.ttf',
+    ]) {
+      assert.ok(re.test(allowed), `Браузерный путь ONLYOFFICE должен проксироваться: ${allowed}`);
+    }
+
+    // Закрытые S2S и служебные пути — в т.ч. с версионным префиксом (регрессия обхода через |).
+    for (const blocked of [
+      '/converter',
+      '/9.4.0-a1b2c3/converter',
+      '/0.0.0-0/ConvertService.ashx',
+      '/coauthoring/CommandService.ashx',
+      '/9.4.0-a1b2c3/coauthoring/CommandService.ashx',
+      '/docbuilder',
+      '/9.4.0-a1b2c3/docbuilder',
+      '/healthcheck',
+      '/0.0.0-0/healthcheck',
+      '/welcome/',
+      '/9.4.0-a1b2c3/ai-proxy/v1/chat',
+    ]) {
+      assert.equal(
+        re.test(blocked),
+        false,
+        `Служебный/S2S путь ONLYOFFICE НЕ должен проксироваться наружу: ${blocked}`,
+      );
+    }
+  });
+});

@@ -29,6 +29,29 @@ describe('scripts/lib/fs-lock.mjs (W17-23, W17-24)', () => {
     }
   });
 
+  it('release() старого владельца не удаляет lock-файл, перехваченный новым процессом', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodus-fslock-token-'));
+    try {
+      const lockPath = join(dir, '.deploy.lock');
+      const releaseFirst = acquireFileLock(lockPath, { label: 'деплой' });
+      // Имитируем перехват lock-файла другим процессом после staleMs (другой token).
+      writeFileSync(
+        lockPath,
+        JSON.stringify({
+          pid: process.pid,
+          token: 'new-owner-token',
+          startedAt: new Date().toISOString(),
+        }),
+      );
+      releaseFirst();
+      assert.equal(existsSync(lockPath), true);
+      const current = JSON.parse(readFileSync(lockPath, 'utf8'));
+      assert.equal(current.token, 'new-owner-token');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('acquireFileLock автоматически снимает stale-lock мёртвого PID', () => {
     const dir = mkdtempSync(join(tmpdir(), 'nodus-fslock-stale-'));
     try {

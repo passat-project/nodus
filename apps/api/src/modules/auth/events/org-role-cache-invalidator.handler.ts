@@ -11,6 +11,7 @@ import { DIRECTORY_EVENTS, type DomainEventHandler } from '@nodus/contracts';
 import type { Redis } from 'ioredis';
 
 import { invalidateAllOrgRoleCaches } from '../../../core/ports/org-role-cache.js';
+import { runRedisCommand } from '../../../core/redis/redis-command.js';
 import { duplicateRedisClient } from '../../../core/redis/redis-connection.js';
 import { REDIS_CLIENT } from '../../../core/redis/redis.module.js';
 
@@ -22,6 +23,12 @@ export const ORG_ROLE_CACHE_INVALIDATE_CHANNEL = 'nodus:org-role-cache:invalidat
  * 30-секундный in-process кэш `OrgStructureProvider` / `RoleMembershipProvider`
  * при любых изменениях подразделений, должностных связей, статусов и прав и
  * рассылает сигнал инвалидации через Redis Pub/Sub остальным репликам API.
+ *
+ * Надёжность:
+ * - `publish` выполняется через fail-fast `runRedisCommand` (не зависает в offline-очереди
+ *   и не блокирует `EventDispatcher.runPass` при сбое Redis);
+ * - подписка не блокирует старт приложения и при повторном `ready` после reconnect
+ *   сбрасывает локальный кэш, чтобы не потерять сигналы за время обрыва связи.
  */
 @Injectable()
 export class OrgRoleCacheInvalidatorHandler
@@ -30,6 +37,8 @@ export class OrgRoleCacheInvalidatorHandler
   private readonly logger = new Logger(OrgRoleCacheInvalidatorHandler.name);
   private readonly instanceId = randomUUID();
   private subClient: Redis | null = null;
+  private destroyed = false;
+  private hasConnectedOnce = false;
 
   static readonly eventTypes = [
     DIRECTORY_EVENTS.USER_CREATED,
@@ -49,9 +58,9 @@ export class OrgRoleCacheInvalidatorHandler
 
   constructor(@Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis) {}
 
-  /** Подписывается на канал межпроцессной инвалидации кэша ролей при старте приложения. */
-  async onModuleInit(): Promise<void> {
-    if (!this.redis || typeof this.redis.duplicate !== 'function') return;
+  /** Инициирует неблокирующую подписку на канал межпроцессной инвалидации кэша ролей. */
+  onModuleInit(): void {
+    if (this.destroyed || !this.redis || typeof this.redis.duplicate !== 'function') return;
     try {
       const sub = duplicateRedisClient(this.redis, 'api:org-role-cache-sub');
       this.subClient = sub;
@@ -61,10 +70,23 @@ export class OrgRoleCacheInvalidatorHandler
         if (senderId === this.instanceId) return;
         invalidateAllOrgRoleCaches();
       });
-      await sub.subscribe(ORG_ROLE_CACHE_INVALIDATE_CHANNEL);
+      sub.on('ready', () => {
+        if (this.destroyed) return;
+        // После переподключения сбрасываем локальный кэш: Pub/Sub не буферизует пропущенные сигналы.
+        if (this.hasConnectedOnce) {
+          invalidateAllOrgRoleCaches();
+        }
+        this.hasConnectedOnce = true;
+        void this.subscribeChannel(sub);
+      });
+      // Если клиент уже в статусе ready (например, в юнит-тестах или синхронном моке), подписываемся сразу.
+      if (sub.status === 'ready' || sub.status === undefined) {
+        this.hasConnectedOnce = true;
+        void this.subscribeChannel(sub);
+      }
     } catch (error) {
       this.logger.warn(
-        `Не удалось подписаться на Redis Pub/Sub канал инвалидации org-role-cache: ${error instanceof Error ? error.message : String(error)}`,
+        `Не удалось инициализировать Redis Pub/Sub для org-role-cache: ${error instanceof Error ? error.message : String(error)}`,
       );
       this.cleanupSubClient();
     }
@@ -72,6 +94,7 @@ export class OrgRoleCacheInvalidatorHandler
 
   /** Отписывается и закрывает дубликат Redis-клиента при завершении работы. */
   onModuleDestroy(): void {
+    this.destroyed = true;
     this.cleanupSubClient();
   }
 
@@ -79,10 +102,24 @@ export class OrgRoleCacheInvalidatorHandler
     invalidateAllOrgRoleCaches();
     if (!this.redis || typeof this.redis.publish !== 'function') return;
     try {
-      await this.redis.publish(ORG_ROLE_CACHE_INVALIDATE_CHANNEL, this.instanceId);
+      await runRedisCommand(this.redis, () =>
+        this.redis!.publish(ORG_ROLE_CACHE_INVALIDATE_CHANNEL, this.instanceId),
+      );
     } catch (error) {
       this.logger.warn(
         `Сбой публикации инвалидации org-role-cache в Redis: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /** Выполняет подписку на канал без бросания необработанных отклонений. */
+  private async subscribeChannel(sub: Redis): Promise<void> {
+    if (this.destroyed || this.subClient !== sub) return;
+    try {
+      await sub.subscribe(ORG_ROLE_CACHE_INVALIDATE_CHANNEL);
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось подписаться на Redis Pub/Sub канал инвалидации org-role-cache: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
@@ -93,6 +130,7 @@ export class OrgRoleCacheInvalidatorHandler
     this.subClient = null;
     try {
       sub.removeAllListeners('message');
+      sub.removeAllListeners('ready');
       sub.disconnect();
     } catch {
       // Не мешаем штатному shutdown приложения при обрыве Redis.

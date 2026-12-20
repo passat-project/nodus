@@ -38,7 +38,8 @@ export function acquireFileLock(lockPath, { staleMs = 2 * 60 * 60_000, label = '
   mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
   const flags =
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
-  const payload = `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`;
+  const token = randomBytes(8).toString('hex');
+  const payload = `${JSON.stringify({ pid: process.pid, token, startedAt: new Date().toISOString() })}\n`;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -53,7 +54,11 @@ export function acquireFileLock(lockPath, { staleMs = 2 * 60 * 60_000, label = '
         if (released) return;
         released = true;
         try {
-          rmSync(lockPath, { force: true });
+          // Удаляем lock только если файл всё ещё принадлежит текущему владельцу (защита от гонки после staleMs).
+          const current = JSON.parse(readFileSync(lockPath, 'utf8'));
+          if (current?.token === token) {
+            rmSync(lockPath, { force: true });
+          }
         } catch {
           // Не маскируем исходную ошибку при освобождении lock-файла.
         }

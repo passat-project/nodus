@@ -9,12 +9,14 @@ import {
 } from './org-role-cache-invalidator.handler.js';
 
 /** Создаёт пару мок-клиентов Redis (publisher + subscriber) для проверки Pub/Sub инвалидации. */
-function makeRedisMock() {
+function makeRedisMock(status = 'ready') {
   const sub = Object.assign(new EventEmitter(), {
+    status,
     subscribe: vi.fn(async () => 1),
     disconnect: vi.fn(),
   });
   const pub = {
+    status,
     publish: vi.fn(async () => 1),
     duplicate: vi.fn(() => sub),
   };
@@ -22,10 +24,10 @@ function makeRedisMock() {
 }
 
 describe('OrgRoleCacheInvalidatorHandler (W17-28, Redis Pub/Sub)', () => {
-  it('рассылает сигнал инвалидации в Redis Pub/Sub, принимает сигнал другой реплики и отписывается при destroy', async () => {
-    const { pub, sub, pubMock } = makeRedisMock();
+  it('рассылает сигнал инвалидации через fail-fast runRedisCommand, сбрасывает кэш при reconnect ready и отписывается при destroy', async () => {
+    const { pub, sub, pubMock } = makeRedisMock('ready');
     const handler = new OrgRoleCacheInvalidatorHandler(pub);
-    await handler.onModuleInit();
+    handler.onModuleInit();
 
     expect(pubMock.duplicate).toHaveBeenCalledWith({ connectionName: 'api:org-role-cache-sub' });
     expect(sub.subscribe).toHaveBeenCalledWith(ORG_ROLE_CACHE_INVALIDATE_CHANNEL);
@@ -49,9 +51,40 @@ describe('OrgRoleCacheInvalidatorHandler (W17-28, Redis Pub/Sub)', () => {
     await getOrLoadOrgRoleCache(prisma, 'k', loader);
     expect(loader).toHaveBeenCalledTimes(3);
 
-    // 3. Корректная отписка при shutdown.
+    // 3. Повторное событие ready (после обрыва и переподключения Redis) сбрасывает локальный кэш.
+    sub.emit('ready');
+    await getOrLoadOrgRoleCache(prisma, 'k', loader);
+    expect(loader).toHaveBeenCalledTimes(4);
+
+    // 4. При недоступном Redis handle() не зависает и не бросает ошибку.
+    pubMock.status = 'reconnecting';
+    await expect(handler.handle()).resolves.toBeUndefined();
+    expect(pubMock.publish).toHaveBeenCalledTimes(1);
+
+    // 5. Корректная отписка при shutdown.
     handler.onModuleDestroy();
     expect(sub.disconnect).toHaveBeenCalledTimes(1);
     expect(sub.listenerCount('message')).toBe(0);
+    expect(sub.listenerCount('ready')).toBe(0);
+  });
+
+  it('не падает при ошибке подписки и ошибке инициализации duplicateRedisClient', async () => {
+    const { pub, sub } = makeRedisMock('ready');
+    sub.subscribe.mockRejectedValueOnce(new Error('sub failed'));
+    const h1 = new OrgRoleCacheInvalidatorHandler(pub);
+    expect(() => h1.onModuleInit()).not.toThrow();
+    await Promise.resolve();
+    h1.onModuleDestroy();
+
+    const brokenPub = {
+      status: 'ready',
+      publish: vi.fn(async () => 1),
+      duplicate: vi.fn(() => {
+        throw new Error('duplicate failed');
+      }),
+    } as unknown as Redis;
+    const h2 = new OrgRoleCacheInvalidatorHandler(brokenPub);
+    expect(() => h2.onModuleInit()).not.toThrow();
+    h2.onModuleDestroy();
   });
 });

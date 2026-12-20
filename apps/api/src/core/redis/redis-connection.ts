@@ -63,9 +63,14 @@ export function watchRedisClient(
   return client;
 }
 
-/** Дубликат клиента для BullMQ-worker: своё имя и обработчик ошибок, без
- *  heartbeat (соединение занято блокирующими командами). */
-export function duplicateRedisClient(client: Redis, name: string): Redis {
-  const duplicate = client.duplicate({ connectionName: name });
+/** Дубликат клиента для BullMQ-worker, Pub/Sub или fail-fast rate-limit: своё имя
+ *  и обработчик ошибок, без heartbeat по умолчанию (соединение может быть занято
+ *  блокирующими командами или работать в режиме fail-fast). */
+export function duplicateRedisClient(
+  client: Redis,
+  name: string,
+  options: RedisOptions = {},
+): Redis {
+  const duplicate = client.duplicate({ ...options, connectionName: name });
   return watchRedisClient(duplicate, name, { heartbeat: false });
 }

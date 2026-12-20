@@ -1471,6 +1471,77 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
         self.assertTrue(seen_cancelled.is_set())
         self.assertFalse(ocr_app.ocr_semaphore.locked())
 
+    def test_stalled_multipart_stream_times_out_with_504_and_releases_semaphore(self) -> None:
+        """Зависший multipart-стрим обрывается по дедлайну с HTTP 504 и освобождает ocr_semaphore."""
+
+        async def _run() -> int:
+            boundary = "stalled123"
+            sent_first = False
+
+            async def stalled_receive() -> dict[str, object]:
+                nonlocal sent_first
+                if not sent_first:
+                    sent_first = True
+                    return {
+                        "type": "http.request",
+                        "body": f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n\r\n".encode(),
+                        "more_body": True,
+                    }
+                # Имитация полуоткрытого соединения: клиент перестал слать чанки.
+                await asyncio.sleep(5.0)
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            req = Request(
+                {
+                    "type": "http",
+                    "method": "POST",
+                    "path": "/v1/ocr/image",
+                    "headers": [(b"content-type", f"multipart/form-data; boundary={boundary}".encode())],
+                },
+                receive=stalled_receive,
+            )
+            fast_cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 0.08})
+            with patch.object(ocr_app, "config", fast_cfg):
+                try:
+                    await ocr_app.ocr_image(req)
+                except HTTPException as exc:
+                    return exc.status_code
+                return 200
+
+        status = asyncio.run(_run())
+        self.assertEqual(status, 504)
+        self.assertFalse(ocr_app.ocr_semaphore.locked())
+
+    def test_oversized_multipart_part_headers_rejected_with_413(self) -> None:
+        """Аномально длинные заголовки multipart-части (> 16 КБ) отклоняются с HTTP 413."""
+        boundary = "hdrlimit123"
+        huge_header = b"X-Pad: " + (b"a" * 20_000) + b"\r\n"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="a.png"\r\n'
+        ).encode() + huge_header + f"\r\ndata\r\n--{boundary}--\r\n".encode()
+        sent = False
+
+        async def recv() -> dict[str, object]:
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        req = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/v1/ocr/image",
+                "headers": [(b"content-type", f"multipart/form-data; boundary={boundary}".encode())],
+            },
+            receive=recv,
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(ocr_app._stream_bounded_multipart(req, max_bytes=1024 * 1024, suffix=".img"))
+        self.assertEqual(ctx.exception.status_code, 413)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseBooleanEnv } from './env-helpers.js';
+import { isHttpsUrl, isHttpUrl, parseBooleanEnv, unquoteRaw } from './env-helpers.js';
 import { validateEnv } from './env.schema.js';
 
 const VALID = {
@@ -23,6 +23,11 @@ describe('env-helpers и production-инварианты (W17-17..W17-19)', () =
     expect(parseBooleanEnv('', true)).toBe(true);
     expect(parseBooleanEnv('   ', false)).toBe(false);
     expect(parseBooleanEnv(undefined, true)).toBe(true);
+    expect(parseBooleanEnv('unknown-bool', true)).toBe(true);
+    expect(unquoteRaw('"quoted"')).toBe('quoted');
+    expect(unquoteRaw("'single'")).toBe('single');
+    expect(isHttpsUrl('not-a-url')).toBe(false);
+    expect(isHttpUrl('not-a-url')).toBe(false);
   });
 
   it('в production запрещает COOKIE_SECURE=false, stub-почту, http APP_PUBLIC_URL и внешнее отключение STARTTLS', () => {
