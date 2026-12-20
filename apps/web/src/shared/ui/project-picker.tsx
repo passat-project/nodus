@@ -41,7 +41,7 @@ export function ProjectPicker({
    *  проекты скрываются из списка выбора (уже выбранный `value` в шапке сохраняется). */
   excludedProjectTypeIds?: readonly string[];
 }) {
-  const { data } = useProjectsList();
+  const { data, isPending, isError, refetch } = useProjectsList();
   const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -97,6 +97,9 @@ export function ProjectPicker({
       searchValue={query}
       onSearchChange={setQuery}
       searchPlaceholder={ui.common.searchPlaceholder}
+      isLoading={isPending && items.length === 0}
+      isError={isError && items.length === 0}
+      onRetry={() => void refetch()}
       isEmpty={filtered.length === 0}
       emptyText={ui.filters.notFound}
       trigger={

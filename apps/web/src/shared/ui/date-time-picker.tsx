@@ -5,6 +5,7 @@ import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { zonedFormatterFactory } from '../lib/format.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import {
   formatDateRu,
@@ -17,9 +18,10 @@ import {
 import { MobileDateTimeSheet } from './mobile-date-time-sheet.js';
 import { TimeSelect } from './time-select.js';
 
-const dayMonthFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
-const monthYearFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
-const weekdayDayFmt = new Intl.DateTimeFormat('ru-RU', {
+// Форматтеры пересоздаются при смене часового пояса в долгоживущей вкладке (W16-30).
+const dayMonthFmt = zonedFormatterFactory('ru-RU', { day: 'numeric', month: 'long' });
+const monthYearFmt = zonedFormatterFactory('ru-RU', { month: 'long', year: 'numeric' });
+const weekdayDayFmt = zonedFormatterFactory('ru-RU', {
   weekday: 'long',
   day: 'numeric',
   month: 'long',
@@ -99,6 +101,8 @@ export function DateTimePicker({
   showQuickOptions?: boolean;
 }) {
   const isMobile = useIsMobile();
+  // Нормализуем битую дату (`Invalid Date` → `null`), чтобы рендер и `Intl.format` не падали с RangeError (W16-30).
+  const validValue = value && !Number.isNaN(value.getTime()) ? value : null;
   const [open, setOpen] = useState(false);
   // «Сейчас» — на момент открытия поповера (подсветка today, быстрые варианты).
   const [now, setNow] = useState(() => new Date());
@@ -114,13 +118,13 @@ export function DateTimePicker({
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
-      const base = value ?? new Date();
+      const base = validValue ?? new Date();
       setNow(new Date());
       setView({ year: base.getFullYear(), month: base.getMonth() });
       setYearMode(false);
       setTimeStr(
-        value
-          ? `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`
+        validValue
+          ? `${String(validValue.getHours()).padStart(2, '0')}:${String(validValue.getMinutes()).padStart(2, '0')}`
           : '17:00',
       );
     }
@@ -152,9 +156,15 @@ export function DateTimePicker({
     const time = normalizeTimeInput(rawTimeStr);
     if (!time) return;
     setTimeStr(time.formatted);
-    if (!withTime || !value) return;
+    if (!withTime || !validValue) return;
     onChange(
-      new Date(value.getFullYear(), value.getMonth(), value.getDate(), time.hours, time.minutes),
+      new Date(
+        validValue.getFullYear(),
+        validValue.getMonth(),
+        validValue.getDate(),
+        time.hours,
+        time.minutes,
+      ),
     );
   }
 
@@ -192,16 +202,18 @@ export function DateTimePicker({
       )}
     >
       <Calendar className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-      <span className={cn('min-w-0 flex-1 truncate text-left', !value && 'text-muted-foreground')}>
-        {value
+      <span
+        className={cn('min-w-0 flex-1 truncate text-left', !validValue && 'text-muted-foreground')}
+      >
+        {validValue
           ? withTime
-            ? `${dayMonthFmt.format(value)} ${valueTime(value)}`
+            ? `${dayMonthFmt().format(validValue)} ${valueTime(validValue)}`
             : format === 'full'
-              ? formatDateRu(value)
-              : dayMonthFmt.format(value)
+              ? formatDateRu(validValue)
+              : dayMonthFmt().format(validValue)
           : placeholder}
       </span>
-      {value ? (
+      {validValue ? (
         <span
           role="button"
           tabIndex={-1}
@@ -236,7 +248,7 @@ export function DateTimePicker({
           open={open}
           onOpenChange={setOpen}
           title={ariaLabel || ui.mobile.sheet.pickDateTitle}
-          value={value}
+          value={validValue}
           now={now}
           view={view}
           yearMode={yearMode}
@@ -291,7 +303,7 @@ export function DateTimePicker({
               >
                 {yearMode
                   ? `${yearBlockStart} – ${yearBlockStart + 15}`
-                  : monthYearFmt.format(new Date(view.year, view.month, 1))}
+                  : monthYearFmt().format(new Date(view.year, view.month, 1))}
               </button>
               <button
                 type="button"
@@ -335,7 +347,7 @@ export function DateTimePicker({
                   </span>
                 ))}
                 {cells.map((cell) => {
-                  const selected = value !== null && sameDay(cell.date, value);
+                  const selected = validValue !== null && sameDay(cell.date, validValue);
                   const today = sameDay(cell.date, now);
                   const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
                   const iso = localDayIso(cell.date);
@@ -399,6 +411,20 @@ export function DateTimePicker({
                 />
               </div>
             ) : null}
+            {/* При скрытых быстрых вариантах кнопка очистки остаётся доступной под календарём (W16-30). */}
+            {!showQuickOptions && clearLabel && validValue ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(null);
+                  setOpen(false);
+                }}
+                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3.5" strokeWidth={1.75} />
+                {clearLabel}
+              </button>
+            ) : null}
           </div>
           {showQuickOptions ? (
             <div className="flex w-44 shrink-0 flex-col gap-1 border-l border-border pl-3">
@@ -423,12 +449,12 @@ export function DateTimePicker({
                   >
                     <span className="block text-sm">{q.label}</span>
                     <span className="block text-label text-muted-foreground first-letter:uppercase">
-                      {weekdayDayFmt.format(date)}
+                      {weekdayDayFmt().format(date)}
                     </span>
                   </button>
                 );
               })}
-              {clearLabel && value ? (
+              {clearLabel && validValue ? (
                 <button
                   type="button"
                   onClick={() => {

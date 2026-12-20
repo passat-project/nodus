@@ -52,6 +52,9 @@ export function SubjectPicker({
   const permissions = useAuthStore((st) => st.user?.permissions);
   const canSeeOrg =
     mode === 'filter_actors' && (permissions ?? []).includes(Permission.DIRECTORY_READ);
+  // Если право `DIRECTORY_READ` отозвано или режим сменился на `users_only`, не остаёмся на скрытой вкладке (W16-29).
+  const activeTab: SubjectTab =
+    !canSeeOrg && (tab === 'structure' || tab === 'roles') ? 'people' : tab;
   const s = filtersStrings.subjectPicker;
 
   // Загружаем справочники при открытии или когда уже выбраны токены, чтобы триггер сразу показывал имена и аватары.
@@ -186,7 +189,7 @@ export function SubjectPicker({
               .filter((t) => t.show)
               .map((t) => {
                 const Icon = t.icon;
-                const active = tab === t.id;
+                const active = activeTab === t.id;
                 return (
                   <Tooltip key={t.id}>
                     <TooltipTrigger asChild>
@@ -248,7 +251,7 @@ export function SubjectPicker({
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               <SubjectPickerResults
                 query={q}
-                tab={tab}
+                tab={activeTab}
                 mode={mode}
                 canSeeOrg={canSeeOrg}
                 users={users}
@@ -261,6 +264,25 @@ export function SubjectPicker({
                 recent={recent}
                 selectedKeys={selectedKeys}
                 resolvedLabels={resolvedLabels}
+                isLoading={
+                  (activeTab === 'people' && usersQuery.isPending && users.length === 0) ||
+                  (activeTab === 'structure' &&
+                    deptTreeQuery.isPending &&
+                    deptNodes.length === 0) ||
+                  (activeTab === 'roles' && rolesQuery.isPending && roles.length === 0) ||
+                  (Boolean(q) && usersQuery.isPending && users.length === 0)
+                }
+                isError={
+                  (activeTab === 'people' && usersQuery.isError && users.length === 0) ||
+                  (activeTab === 'structure' && deptTreeQuery.isError && deptNodes.length === 0) ||
+                  (activeTab === 'roles' && rolesQuery.isError && roles.length === 0) ||
+                  (Boolean(q) && usersQuery.isError && users.length === 0)
+                }
+                onRetry={() => {
+                  if (activeTab === 'structure') void deptTreeQuery.refetch();
+                  else if (activeTab === 'roles') void rolesQuery.refetch();
+                  else void usersQuery.refetch();
+                }}
                 onToggle={toggleToken}
               />
             </div>

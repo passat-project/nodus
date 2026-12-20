@@ -266,6 +266,8 @@ export function useKanbanBoard<S extends TaskStage>({
     const snapshot = snapshotRef.current;
     snapshotRef.current = null;
     if (!task || !event.over) {
+      // Живая сортировка в `onDragMove` уже сдвинула карточку — при сбросе вне колонки откатываем (W16-27).
+      if (snapshot) setBoard(snapshot);
       syncLock();
       return;
     }
@@ -277,6 +279,7 @@ export function useKanbanBoard<S extends TaskStage>({
     const placed = settled.find((t) => t.id === task.id) ?? task;
     const finalStage = stageById.get(axis.keyOf(placed) ?? '');
     if (!finalStage) {
+      if (snapshot) setBoard(snapshot);
       syncLock();
       return;
     }
@@ -306,12 +309,16 @@ export function useKanbanBoard<S extends TaskStage>({
     const settle = () => {
       if (settledOnce) return;
       settledOnce = true;
-      if (lockSafety.current) clearTimeout(lockSafety.current);
       // Свежие страницы — только теперь, после ответа сервера: летящий
       // перезапрос отменяется, новый идёт по состоянию сервера.
       markBoardMoveSettled();
       refetchBoardColumns(queryClient, queryKey);
       pendingMoves.current = Math.max(0, pendingMoves.current - 1);
+      // Страховочный таймер снимаем только когда все параллельные переносы завершились (W16-27).
+      if (pendingMoves.current === 0 && lockSafety.current) {
+        clearTimeout(lockSafety.current);
+        lockSafety.current = null;
+      }
       syncLock();
     };
     onMove(

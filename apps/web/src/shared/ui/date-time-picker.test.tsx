@@ -254,4 +254,32 @@ describe('DateTimePicker: пикер времени — колесо и вста
     expect(onChange).toHaveBeenCalledTimes(1);
     expect((onChange.mock.calls[0]?.[0] as Date).getDate()).toBe(15);
   });
+
+  it('не падает на Invalid Date и показывает clearLabel при showQuickOptions=false (W16-30)', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date('invalid')}
+        onChange={onChange}
+        ariaLabel="Битая дата"
+        placeholder="Без даты"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Битая дата' }).textContent).toContain('Без даты');
+
+    cleanup();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 20)}
+        onChange={onChange}
+        ariaLabel="Дата рождения"
+        withTime={false}
+        showQuickOptions={false}
+        clearLabel="Убрать дату"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Дата рождения' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать дату' }));
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
 });

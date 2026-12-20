@@ -172,11 +172,13 @@ export function formatDayShort(iso: string, now: Date = new Date()): string {
  *  границы дня — локальные (не UTC, #782); `now` инжектируется для
  *  детерминированных тестов. */
 export function formatListTimestamp(iso: string, now: Date = new Date()): string {
+  const day = new Date(iso);
+  // Защита от битой ISO-строки (W16-30): иначе `Intl.DateTimeFormat.format(Invalid Date)` бросает RangeError.
+  if (Number.isNaN(day.getTime()) || Number.isNaN(now.getTime())) return '';
   const diffDays = localDayDiff(iso, now);
   // Сегодня и «будущее» (расхождение часов пользователя и сервера) — время.
   if (diffDays <= 0) return formatTime(iso);
   if (diffDays === 1) return ui.common.dateYesterday;
-  const day = new Date(iso);
   if (diffDays < 7) {
     // Сокращённые дни недели — из i18n (I15): «Пн», «Вт», … (getDay: 0 — Вс).
     return ui.common.weekdaysShort[(day.getDay() + 6) % 7] ?? '';

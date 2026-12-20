@@ -130,6 +130,7 @@ describe('formatTime — время в мете строки ленты (#1134: 
   it('битая дата — строка «Invalid Date», без исключения (форматтер с ней бросает RangeError)', () => {
     expect(formatTime('')).toBe('Invalid Date');
     expect(formatTime('не дата')).toBe('Invalid Date');
+    expect(formatListTimestamp('не дата')).toBe('');
   });
 });
 

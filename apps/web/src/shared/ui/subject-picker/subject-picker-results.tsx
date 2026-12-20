@@ -2,11 +2,14 @@ import { Check, Network, Shield, UserCheck } from 'lucide-react';
 import {
   actorTokenKey,
   filtersStrings,
+  ui,
   type ActorToken,
   type DepartmentNode,
   type Role,
   type UserListItem,
 } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Spinner } from '@nodus/ui/components/spinner';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../absences/absence-badge.js';
@@ -35,6 +38,12 @@ export interface SubjectPickerResultsProps {
   recent: readonly RecentSubjectEntry[];
   selectedKeys: ReadonlySet<string>;
   resolvedLabels: Readonly<Record<string, string>>;
+  /** Идёт загрузка активного справочника (W16-29). */
+  isLoading?: boolean;
+  /** Ошибка загрузки активного справочника (W16-29). */
+  isError?: boolean;
+  /** Повторить загрузку при ошибке. */
+  onRetry?: () => void;
   onToggle: (token: ActorToken, label: string) => void;
 }
 
@@ -57,9 +66,32 @@ export function SubjectPickerResults({
   recent,
   selectedKeys,
   resolvedLabels,
+  isLoading = false,
+  isError = false,
+  onRetry,
   onToggle,
 }: SubjectPickerResultsProps) {
   const s = filtersStrings.subjectPicker;
+
+  if (isLoading) {
+    return (
+      <div className="flex h-36 items-center justify-center">
+        <Spinner className="size-4 text-muted-foreground" />
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div className="flex h-36 flex-col items-center justify-center gap-2 px-3 text-center">
+        <p className="text-xs text-muted-foreground">{ui.common.loadError}</p>
+        {onRetry ? (
+          <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+            {ui.common.retry}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
   // Без DIRECTORY_READ скрываем сохранённые в LRU org-токены отделов, руководителей и ролей.
   const visibleRecent = canSeeOrg
     ? recent

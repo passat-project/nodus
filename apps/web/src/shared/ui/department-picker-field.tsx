@@ -3,7 +3,7 @@ import { Building2, Check, ChevronDown } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useDepartmentsList } from '../api/departments-list.js';
+import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
 import { EntityPickerOption, EntityPickerPopover } from './entity-picker-popover.js';
 
 /**
@@ -23,7 +23,8 @@ export function DepartmentPickerField({
   disabled?: boolean;
   onChange: (departmentId: string) => void;
 }) {
-  const departments = useDepartmentsList();
+  const deptQuery = useDepartmentTreeManagement();
+  const departments = useMemo(() => flattenDepartments(deptQuery.data ?? []), [deptQuery.data]);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -70,6 +71,9 @@ export function DepartmentPickerField({
       searchValue={query}
       onSearchChange={setQuery}
       searchPlaceholder={ui.common.search}
+      isLoading={deptQuery.isPending && departments.length === 0}
+      isError={deptQuery.isError && departments.length === 0}
+      onRetry={() => void deptQuery.refetch()}
       isEmpty={filtered.length === 0}
       emptyText={ui.common.empty}
     >

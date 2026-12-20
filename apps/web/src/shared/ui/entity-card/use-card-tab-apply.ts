@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import {
   activateTab,
+  activateTabById,
   moveTab,
   reorderTab,
   splitTab,
@@ -30,7 +31,7 @@ export function useCardTabApply({
     (resolution: DropResolution) => {
       if (resolution.type === 'noop') return;
       if (resolution.type === 'activate') {
-        onApply(activateTab(state, resolution.groupId, resolution.tabId));
+        onApply(activateTabById(state, resolution.tabId));
         return;
       }
       if (resolution.type === 'reorder') {

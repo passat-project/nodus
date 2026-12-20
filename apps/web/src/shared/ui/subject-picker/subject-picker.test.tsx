@@ -7,7 +7,8 @@ import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 import { useAuthStore } from '../../auth-store.js';
 import { SubjectPicker } from './subject-picker-popover.js';
-import { pushRecentSubject } from './subject-recent.js';
+import { subjectPickerRecentKey } from '../../views/list-filters-storage.js';
+import { loadRecentSubjects, pushRecentSubject } from './subject-recent.js';
 
 const rolesSpy = vi.hoisted(() => vi.fn());
 
@@ -277,5 +278,19 @@ describe('SubjectPicker (#1319 / #1444)', () => {
     expect(screen.getByRole('button', { name: 'Ответственный' }).textContent).toContain(
       'Выбрано: 2',
     );
+  });
+
+  it('loadRecentSubjects отбрасывает повреждённые записи из localStorage (W16-30)', () => {
+    localStorage.setItem(
+      subjectPickerRecentKey('u-1'),
+      JSON.stringify([
+        { token: { kind: 'broken' }, label: 'Мусор' },
+        { token: { kind: 'user', id: '00000000-0000-4000-8000-000000000001' }, label: 'Иванов' },
+      ]),
+    );
+    const items = loadRecentSubjects('u-1');
+    expect(items).toEqual([
+      { token: { kind: 'user', id: '00000000-0000-4000-8000-000000000001' }, label: 'Иванов' },
+    ]);
   });
 });
