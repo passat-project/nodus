@@ -179,7 +179,8 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 - `components/assistant-markdown.tsx` — Markdown ответа (ADR-0045): GFM,
   санитайзер, без изображений, кнопка «Копировать».
 - `components/assistant-card-link.ts` — разбор внутреннего `?cards=kind:<uuid>`
-  для ссылок ответа и строк инструментов (внешний URL и не-UUID отсекаются).
+  и статьи БЗ (канон `/company/kb/pages/<uuid>` или легаси `/kb/pages/<uuid>` —
+  общий разбор `shared/lib/kb-page-link.ts`, #1561); внешний URL и не-UUID отсекаются.
 - `components/assistant-work-log.tsx` — ход работы: раскрыт вживую, одна
   строка-свёртка у готового ответа.
 - `components/assistant-compaction-chip.tsx` — живой чип «Сжатие контекста…» и
