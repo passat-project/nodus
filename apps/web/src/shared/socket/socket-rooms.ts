@@ -36,6 +36,7 @@ export function resetConversationRooms(): void {
 /** Повторно отправляет `conv:join` по всем активным беседам после `connect`. */
 export function rejoinAllConversations(getSocket: () => Socket | null): void {
   for (const conversationId of joinedConversations) {
+    clearJoinRetry(conversationId);
     emitConversationJoin(conversationId, getSocket);
   }
 }
@@ -81,15 +82,15 @@ function emitConversationJoin(conversationId: string, getSocket: () => Socket | 
         const attempt = joinRetryAttempts.get(conversationId) ?? 0;
         if (attempt < JOIN_RETRY_MAX_ATTEMPTS && !joinRetryTimers.has(conversationId)) {
           joinRetryAttempts.set(conversationId, attempt + 1);
-          const timer = setTimeout(
-            () => {
-              joinRetryTimers.delete(conversationId);
-              if (getSocket() === activeSocket && joinedConversations.has(conversationId)) {
-                emitConversationJoin(conversationId, getSocket);
-              }
-            },
-            JOIN_RETRY_BASE_MS * 2 ** attempt,
+          const delay = Math.round(
+            JOIN_RETRY_BASE_MS * 2 ** attempt * (0.75 + Math.random() * 0.5),
           );
+          const timer = setTimeout(() => {
+            joinRetryTimers.delete(conversationId);
+            if (getSocket() === activeSocket && joinedConversations.has(conversationId)) {
+              emitConversationJoin(conversationId, getSocket);
+            }
+          }, delay);
           joinRetryTimers.set(conversationId, timer);
         }
         return;

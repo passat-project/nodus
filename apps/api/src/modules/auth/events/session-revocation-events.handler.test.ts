@@ -38,7 +38,7 @@ describe('SessionRevocationEventsHandler', () => {
     expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sid-2');
     expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sid-3');
     expect(revokedUsers.revoke).toHaveBeenCalledWith('u1', new Date(createdAt), {
-      marginSeconds: 0,
+      marginSeconds: -1,
     });
 
     await handler.handle({

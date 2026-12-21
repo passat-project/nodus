@@ -28,6 +28,7 @@ vi.mock('socket.io-client', () => ({
 }));
 vi.mock('../api/api-mock-config.js', () => ({ isDomainMocked: () => false }));
 
+const storeListeners = new Set<(state: typeof auth, prev: typeof auth) => void>();
 const auth: {
   status: string;
   accessToken: string;
@@ -41,7 +42,20 @@ const auth: {
   tryRefresh: vi.fn<() => Promise<boolean>>(),
   refreshMe: vi.fn<() => Promise<void>>(async () => undefined),
 };
-vi.mock('../auth-store.js', () => ({ useAuthStore: { getState: () => auth } }));
+function emitAuthTokenUpdate(nextToken: string): void {
+  const prev = { ...auth };
+  auth.accessToken = nextToken;
+  for (const listener of storeListeners) listener({ ...auth }, prev);
+}
+vi.mock('../auth-store.js', () => ({
+  useAuthStore: {
+    getState: () => auth,
+    subscribe: (fn: (state: typeof auth, prev: typeof auth) => void) => {
+      storeListeners.add(fn);
+      return () => storeListeners.delete(fn);
+    },
+  },
+}));
 
 const { resetSessionState } = await import('../session-reset.js');
 const { connectChatSocket, disconnectChatSocket, getChatSocket, joinConversation } =
@@ -169,11 +183,30 @@ describe('socket-client: повтор хендшейка после refresh', ()
     await rejectHandshake();
     expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
 
-    // 2-й unauthorized подряд (свежий JWT снова отвергнут) → НЕ немедленно, а через backoff!
+    // 2-й unauthorized подряд (даже если subscribe видит смену accessToken внутри tryRefresh!) → уходит в backoff.
+    auth.tryRefresh.mockImplementation(async () => {
+      emitAuthTokenUpdate(`t-${Math.random()}`);
+      return true;
+    });
     await rejectHandshake();
     expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(2_000);
     expect(fakeSocket.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('W1-03: в half-open cooldown после 8 unavailable пробует tryRefresh при unauthorized', async () => {
+    for (let i = 0; i < 8; i += 1) {
+      handlers.get('connect_error')!(new Error('unavailable'));
+      vi.advanceTimersByTime(35_000);
+    }
+    fakeSocket.connect.mockClear();
+    auth.tryRefresh.mockImplementationOnce(async () => {
+      emitAuthTokenUpdate('fresh-after-outage');
+      return true;
+    });
+    handlers.get('connect_error')!(new Error('unauthorized'));
+    await vi.waitFor(() => expect(auth.tryRefresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fakeSocket.connect).toHaveBeenCalledTimes(1));
   });
 
   it('W1-03: после 8 подряд unavailable уходит в half-open cooldown (90 с), не умирает навсегда', () => {

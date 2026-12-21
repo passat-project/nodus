@@ -67,7 +67,7 @@ export function routeRevocationEvent(
           }
         }
       }
-      localRevocations?.markUserRevoked(payload.userId, isSoftReauth ? eventSec : eventSec + 5);
+      localRevocations?.markUserRevoked(payload.userId, isSoftReauth ? eventSec - 1 : eventSec + 5);
       const room = userRoom(payload.userId);
       if (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true) {
         io.to(room).emit('auth:reauth', { reason: 'password_changed' });

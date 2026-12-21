@@ -136,13 +136,14 @@ describe('RedisStreamPublisher', () => {
     expect(queryRaw).not.toHaveBeenCalled();
   });
 
-  it('W1-07: откладывает ревокацию до доставки критичного обработчика и будит диспетчер', async () => {
-    const dispatchPending = vi.fn(async () => undefined);
+  it('W1-07: откладывает ревокацию до доставки критичного обработчика и будит диспетчер через wakeUp', async () => {
+    const wakeUp = vi.fn();
     const dispatcher = {
       getCriticalHandlers: vi.fn((type: string) =>
         type === 'directory.role.access_changed' ? ['RoleAccessChangedHandler'] : [],
       ),
-      dispatchPending,
+      wakeUp,
+      dispatchPending: vi.fn(async () => undefined),
     };
     const eventDeliveryFindMany = vi.fn<() => Promise<{ eventId: string; handler: string }[]>>(
       async () => [],
@@ -172,7 +173,7 @@ describe('RedisStreamPublisher', () => {
       },
     ]);
     await pub.publishPending();
-    expect(dispatchPending).toHaveBeenCalledTimes(1);
+    expect(wakeUp).toHaveBeenCalledWith(['rev-1']);
     expect(redis.xadd).not.toHaveBeenCalled();
     expect(eRaw).not.toHaveBeenCalled();
 

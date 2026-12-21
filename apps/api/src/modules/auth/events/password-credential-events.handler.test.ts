@@ -26,7 +26,7 @@ describe('PasswordCredentialEventsHandler (#101)', () => {
     ]);
   });
 
-  it('смена пароля: гасит сессии (в т.ч. по sid) и ставит стоп-лист с marginSeconds=0 (#1486, W1-03)', async () => {
+  it('смена пароля: гасит сессии (в т.ч. по sid) и ставит стоп-лист с marginSeconds=-1 (#1486, W1-03)', async () => {
     const auth = { revokeSessionsBefore: vi.fn(async () => ['sid-old-1']) };
     const revokedUsers = {
       revoke: vi.fn(async () => undefined),
@@ -45,8 +45,31 @@ describe('PasswordCredentialEventsHandler (#101)', () => {
     expect(auth.revokeSessionsBefore).toHaveBeenCalledWith('user-1', new Date(createdAt));
     expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sid-old-1');
     expect(revokedUsers.revoke).toHaveBeenCalledWith('user-1', new Date(createdAt), {
-      marginSeconds: 0,
+      marginSeconds: -1,
     });
+  });
+
+  it('ретрай после сбоя Redis повторно отзывает sid, возвращённые revokeSessionsBefore', async () => {
+    const auth = { revokeSessionsBefore: vi.fn(async () => ['sid-old-1']) };
+    const revokedUsers = {
+      revoke: vi.fn(async () => undefined),
+      revokeSession: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('redis down'))
+        .mockResolvedValueOnce(undefined),
+    };
+    const handler = new PasswordCredentialEventsHandler(auth as never, revokedUsers as never);
+    const event = {
+      id: 'event-retry',
+      type: DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+      payload: { userId: 'user-1' },
+      createdAt: '2026-11-23T10:00:00.000Z',
+    };
+
+    await expect(handler.handle(event as never)).rejects.toThrow('redis down');
+    await handler.handle(event as never);
+    expect(revokedUsers.revokeSession).toHaveBeenCalledTimes(2);
+    expect(revokedUsers.revokeSession).toHaveBeenLastCalledWith('sid-old-1');
   });
 
   it('пустой payload — no-op', async () => {

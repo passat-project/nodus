@@ -189,7 +189,9 @@ export class AuthRepository {
     return rows.map((row) => row.id);
   }
 
-  /** Отзыв сессий, созданных ДО момента `before` (смена пароля, #101). Возвращает отозванные id. */
+  /** Отзыв сессий, созданных ДО момента `before` (смена пароля, #101).
+   *  Идемпотентно возвращает также уже отозванные в окне жизни access-JWT (20 мин)
+   *  сессии, чтобы ретрай критичного outbox-обработчика после сбоя Redis не потерял их `sid`. */
   async revokeSessionsBefore(
     userId: string,
     before: Date,
@@ -197,11 +199,21 @@ export class AuthRepository {
   ): Promise<string[]> {
     const client = tx ?? this.prisma;
     const now = new Date();
+    const recentCutoff = new Date(Math.min(before.getTime(), now.getTime()) - 20 * 60_000);
     const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
-      UPDATE sessions
-      SET revoked_at = ${now}
-      WHERE user_id = ${userId}::uuid AND revoked_at IS NULL AND created_at <= ${before}
-      RETURNING id
+      WITH newly_revoked AS (
+        UPDATE sessions
+        SET revoked_at = ${now}
+        WHERE user_id = ${userId}::uuid AND revoked_at IS NULL AND created_at <= ${before}
+        RETURNING id
+      )
+      SELECT id FROM newly_revoked
+      UNION
+      SELECT id FROM sessions
+      WHERE user_id = ${userId}::uuid
+        AND created_at <= ${before}
+        AND revoked_at >= ${recentCutoff}
+        AND expires_at > ${now}
     `);
     return rows.map((row) => row.id);
   }

@@ -43,7 +43,8 @@ export class SessionRevocationEventsHandler implements DomainEventHandler<Sessio
         await this.revokedUsers.revokeSession(sid);
       }
       if (typeof payload.userId === 'string' && payload.userId.length > 0) {
-        const marginSeconds = payload.allowReauth === true ? 0 : 5;
+        // При allowReauth=true чужие сессии уже отозваны по sid; -1 с сохраняет текущую сессию.
+        const marginSeconds = payload.allowReauth === true ? -1 : 5;
         await this.revokedUsers.revoke(payload.userId, new Date(event.createdAt), {
           marginSeconds,
         });

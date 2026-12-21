@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DomainEvent } from '@nodus/contracts';
 
 import type { PrismaService } from '../database/prisma.service.js';
+import { acquireDispatcherLock } from './event-dispatcher.config.js';
 import { EventDispatcher } from './event-dispatcher.js';
 
 const BASE_EVENT = {
@@ -157,5 +158,44 @@ describe('EventDispatcher: пакетный дедуп и drain-цикл (#1278)
         where: { publishedAt: null, id: { notIn: ['fail-1'] } },
       }),
     );
+  });
+
+  it('wakeUp не запускает проход после onModuleDestroy и схлопывается при активном pass', async () => {
+    const prisma = createBatchPrisma(() => []);
+    const { dispatcher } = createDispatcher([], prisma);
+    // createDispatcher уже вызвал onModuleDestroy → destroyed === true.
+    dispatcher.wakeUp(['e-1']);
+    await Promise.resolve();
+    expect(prisma.event.findMany).not.toHaveBeenCalled();
+
+    // На живом диспетчере без onModuleDestroy wakeUp запускает ровно один проход.
+    const live = new EventDispatcher(
+      prisma as unknown as PrismaService,
+      { getProviders: () => [] } as never,
+      { setContext: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as never,
+    );
+    live.wakeUp(['e-2']);
+    live.wakeUp(['e-2']);
+    await vi.waitFor(() => expect(prisma.event.findMany).toHaveBeenCalledTimes(1));
+  });
+
+  it('acquireDispatcherLock: отдаёт release при OK, null при занятом замке и fail-open при сбое Redis', async () => {
+    const set = vi.fn();
+    const evalFn = vi.fn(async () => 1);
+    const fakeRedis = { status: 'ready', set, eval: evalFn } as never;
+
+    set.mockResolvedValueOnce('OK');
+    const release = await acquireDispatcherLock(fakeRedis);
+    expect(release).not.toBeNull();
+    await release!();
+    expect(evalFn).toHaveBeenCalledTimes(1);
+
+    set.mockResolvedValueOnce(null);
+    expect(await acquireDispatcherLock(fakeRedis)).toBeNull();
+
+    set.mockRejectedValueOnce(new Error('redis down'));
+    const failOpen = await acquireDispatcherLock(fakeRedis);
+    expect(failOpen).not.toBeNull();
+    await failOpen!();
   });
 });

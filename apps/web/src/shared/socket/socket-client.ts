@@ -3,20 +3,19 @@ import { io, type Socket } from 'socket.io-client';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { rolesKeys } from '../api/roles.js';
-import { absencesKeys } from '../absences/absences-keys.js';
-import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { registerSessionReset } from '../session-reset.js';
-import { chatKeys } from '../chat/chat-keys.js';
-import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
 import { usePresenceStore } from './presence-store.js';
-import { bindSocketDataListeners } from './socket-data-listeners.js';
+import {
+  bindSocketDataListeners,
+  invalidateAfterReconnect,
+  invalidateOpenConversations,
+} from './socket-data-listeners.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
-import { bindWindowOnlineReconnect, notifySocketReconnect } from './socket-reconnect.js';
+import { bindWindowOnlineReconnect } from './socket-reconnect.js';
 import {
-  getJoinedConversations,
   joinConversationRoom,
   leaveConversationRoom,
   rejoinAllConversations,
@@ -62,6 +61,10 @@ let onlineCleanup: (() => void) | null = null;
 let authTokenUnsubscribe: (() => void) | null = null;
 /** Токен, переданный в последнем WS-хендшейке (защита от лишнего `/auth/refresh` на 2+ вкладках). */
 let lastHandshakeToken: string | null = null;
+/** Флаг собственного `tryRefresh()` в полёте (исключает синхронный рекурсивный сброс backoff). */
+let isSocketRefreshing = false;
+/** Разрешена одна попытка `tryRefresh()` на цикл half-open cooldown (восстановление после долгого простоя). */
+let halfOpenRefreshed = false;
 
 function clearReconnectSync(): void {
   if (reconnectSyncTimer !== null) clearTimeout(reconnectSyncTimer);
@@ -133,17 +136,18 @@ export function connectChatSocket(queryClient: QueryClient): void {
     () => {
       authRetryAttempt = 0;
       clearAuthRetry();
-      for (const conversationId of getJoinedConversations()) {
-        void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
-        void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
-      }
+      invalidateOpenConversations(queryClient);
     },
   );
-  // Приход свежего `accessToken` в стор (от HTTP-клиента или другой вкладки) выводит WS из cooldown.
+  // Внешнее обновление `accessToken` (HTTP-клиент / другая вкладка) будит WS из cooldown,
+  // но не сбрасывает `authRetryAttempt` до фактического `connect` и не срывает свой refresh/reauthTimer.
   authTokenUnsubscribe =
     useAuthStore.subscribe?.((state, prev) => {
       if (
         socket === client &&
+        authRetryAttempt >= AUTH_RETRY_MAX_ATTEMPTS &&
+        reauthTimer === null &&
+        !isSocketRefreshing &&
         state.status === 'authenticated' &&
         state.user?.id === socketUserId &&
         state.accessToken !== null &&
@@ -151,7 +155,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
         state.accessToken !== lastHandshakeToken &&
         !client.connected
       ) {
-        authRetryAttempt = 0;
+        halfOpenRefreshed = false;
         clearAuthRetry();
         client.connect();
       }
@@ -162,6 +166,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
   client.on('connect', () => {
     if (socket !== client) return;
     pendingReauthReason = null;
+    halfOpenRefreshed = false;
     status.setConnected(true);
     clearAuthRetry();
     authRetryAttempt = 0;
@@ -183,16 +188,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
       reconnectSyncTimer = setTimeout(() => {
         reconnectSyncTimer = null;
         if (socket !== client) return;
-        invalidateConversationLists(queryClient);
-        for (const conversationId of getJoinedConversations()) {
-          void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
-          void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
-        }
-        void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-        void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
-        void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
-        void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
-        notifySocketReconnect();
+        invalidateAfterReconnect(queryClient);
       }, delay);
     }
   });
@@ -219,36 +215,38 @@ export function connectChatSocket(queryClient: QueryClient): void {
     }, delay);
   };
   /** Обновляет токен только если он не успел смениться после последнего хендшейка. */
-  const refreshAndReconnect = (onSuccess?: () => void) => {
-    const currentToken = useAuthStore.getState().accessToken;
-    if (currentToken !== null && currentToken !== lastHandshakeToken) {
-      if (authRetryAttempt === 0) {
-        authRetryAttempt = 1;
+  const refreshAndReconnect = (onSuccess?: () => void, immediateConnect = false) => {
+    const reconnectNowOrBackoff = () => {
+      if (immediateConnect || authRetryAttempt === 0) {
+        if (authRetryAttempt === 0) authRetryAttempt = 1;
         client.connect();
       } else {
         scheduleRetry();
       }
       onSuccess?.();
+    };
+    const currentToken = useAuthStore.getState().accessToken;
+    if (currentToken !== null && currentToken !== lastHandshakeToken) {
+      reconnectNowOrBackoff();
       return;
     }
+    isSocketRefreshing = true;
     void useAuthStore
       .getState()
       .tryRefresh()
       .then((refreshed) => {
         if (socket !== client) return;
         if (refreshed) {
-          if (authRetryAttempt === 0) {
-            authRetryAttempt = 1;
-            client.connect();
-          } else {
-            scheduleRetry();
-          }
-          onSuccess?.();
+          reconnectNowOrBackoff();
         } else if (useAuthStore.getState().status === 'authenticated') {
+          halfOpenRefreshed = false;
           scheduleRetry();
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        isSocketRefreshing = false;
+      });
   };
   client.on('disconnect', (reason) => {
     clearReconnectSync();
@@ -290,7 +288,14 @@ export function connectChatSocket(queryClient: QueryClient): void {
     wsDebugLog('connect_error:', error.message, (error as { description?: unknown }).description);
     if (error.message === 'unauthorized') {
       if (authRetryAttempt >= AUTH_RETRY_MAX_ATTEMPTS) {
-        scheduleRetry(true);
+        // На half-open пробе после долгого простоя пробуем один раз обновить протухший JWT.
+        if (!halfOpenRefreshed) {
+          halfOpenRefreshed = true;
+          refreshAndReconnect(undefined, true);
+        } else {
+          halfOpenRefreshed = false;
+          scheduleRetry(true);
+        }
         return;
       }
       refreshAndReconnect();
@@ -322,6 +327,8 @@ export function disconnectChatSocket(): void {
   socket = null;
   socketUserId = null;
   lastHandshakeToken = null;
+  isSocketRefreshing = false;
+  halfOpenRefreshed = false;
   if (prevSocket === null) {
     return;
   }

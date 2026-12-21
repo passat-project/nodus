@@ -17,9 +17,9 @@ interface PasswordEventPayload {
  * сотрудник теряет доступ сразу, а не через 15 минут.
  *
  * Смена пароля (`USER_PASSWORD_CHANGED`): гасим все сессии ДО события (включая их `sid`
- * в Redis) и ставим стоп-лист access-токенов с отсечкой `marginSeconds: 0` (чтобы закрыть
- * старые access-JWT и при самостоятельном сбросе «Забыли пароль?» #1486, не мешая
- * авто-входу после принятия ссылки).
+ * в Redis, идемпотентно на ретраях) и ставим стоп-лист access-токенов с отсечкой `marginSeconds: -1`,
+ * чтобы ранее выданные сессии были заблокированы по `sid`, а немедленный авто-вход после сброса
+ * пароля в ту же секунду не получал 401 (#1486, W1-03).
  * Идемпотентен: повторный updateMany — no-op, маркер пишется только вперёд.
  */
 @Injectable()
@@ -52,7 +52,7 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
       return;
     }
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_CHANGED) {
-      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: 0 });
+      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: -1 });
     }
   }
 }

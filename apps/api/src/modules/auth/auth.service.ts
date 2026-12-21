@@ -301,9 +301,11 @@ export class AuthService {
             []
           );
         })();
-    // SEC-06 / W1-03: best-effort после коммита (marginSeconds: 0 + отзыв sid чужих сессий);
-    // критичный outbox-обработчик гарантирует доставку при мигании Redis.
-    await bestEffortRevokeUser(this.revokedUsers, userId, revokedIds, { marginSeconds: 0 });
+    // SEC-06 / W1-03: best-effort после коммита — чужие сессии уже отозваны по sid,
+    // при наличии текущей сессии отсечка -1 с сохраняет её, без текущей — +5 с.
+    await bestEffortRevokeUser(this.revokedUsers, userId, revokedIds, {
+      marginSeconds: currentSessionId ? -1 : 5,
+    });
   }
 
   /** Отзывает одиночную сессию в БД + outbox `USER_SESSION_REVOKED` + стоп-лист `sid` в Redis (W1-04). */

@@ -9,11 +9,17 @@ import {
   type RealtimeEnvelope,
 } from '@nodus/contracts';
 
+import { absencesKeys } from '../absences/absences-keys.js';
+import { tasksKeys } from '../api/tasks-keys.js';
+import { chatKeys } from '../chat/chat-keys.js';
+import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
 import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
 import { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
 import type { RealtimeInvalidator } from './socket-invalidation.js';
+import { notifySocketReconnect } from './socket-reconnect.js';
+import { getJoinedConversations } from './socket-rooms.js';
 import { useTypingStore } from './typing-store.js';
 import { wsDebugLog } from './ws-debug.js';
 
@@ -86,4 +92,23 @@ export function bindSocketDataListeners(
       presence.setStatus(payload.user.id, parsedStatus.data satisfies PresenceStatus);
     }
   });
+}
+
+/** Инвалидирует сообщения и треды открытых бесед после восстановления сети. */
+export function invalidateOpenConversations(queryClient: QueryClient): void {
+  for (const conversationId of getJoinedConversations()) {
+    void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
+  }
+}
+
+/** Выполняет догон кэша после реального WS-переподключения (PERF-14). */
+export function invalidateAfterReconnect(queryClient: QueryClient): void {
+  invalidateConversationLists(queryClient);
+  invalidateOpenConversations(queryClient);
+  void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+  void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
+  void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+  notifySocketReconnect();
 }

@@ -58,7 +58,7 @@ describe('AuthService session revocation (SEC-06)', () => {
     await service.changePassword('u1', 'old', 'new', 'sess-1');
     expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u1', 'sess-1', { tx: true });
     expect(revokedUsers.revoke).toHaveBeenCalledWith('u1', expect.any(Date), {
-      marginSeconds: 0,
+      marginSeconds: -1,
     });
     expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sess-other');
     expect(eventBus.emit).toHaveBeenCalledWith(
