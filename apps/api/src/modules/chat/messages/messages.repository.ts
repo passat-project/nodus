@@ -223,4 +223,25 @@ export class MessagesRepository {
     `);
     return new Map(rows.map((r) => [r.id, r.type]));
   }
+
+  /**
+   * Батч-проверка участия зрителя в беседах-источниках пересылки (#1560):
+   * Set доступных ID — один запрос, без N+1. Не-участник источника не
+   * получает указатели на него (I8: чужие ID не утекают через DTO).
+   */
+  async accessibleConversationIds(
+    userId: string,
+    conversationIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(conversationIds)];
+    if (unique.length === 0) return new Set();
+    const client = tx ?? this.prisma;
+    const rows = await client.$queryRaw<{ conversationId: string }[]>(Prisma.sql`
+      SELECT conversation_id AS "conversationId"
+      FROM conversation_members
+      WHERE user_id = ${userId}::uuid AND conversation_id = ANY(${unique}::uuid[])
+    `);
+    return new Set(rows.map((r) => r.conversationId));
+  }
 }

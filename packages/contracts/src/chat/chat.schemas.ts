@@ -100,11 +100,13 @@ export const replyPreviewSchema = z.object({
 export type ReplyPreview = z.infer<typeof replyPreviewSchema>;
 
 /** Источник пересланного сообщения: атрибуция «Переслано от X» + переход
- *  к оригиналу (с проверкой прав на сервере). */
+ *  к оригиналу (с проверкой прав на сервере, #1560).
+ *  Если зрителю недоступна беседа-источник — указатели null (#1560: не светим
+ *  чужие ID; клиент показывает тост «Исходная беседа недоступна»). */
 export const forwardedFromSchema = z.object({
   author: userRefSchema,
-  conversationId: z.uuid(),
-  messageId: z.uuid(),
+  conversationId: z.uuid().nullable(),
+  messageId: z.uuid().nullable(),
   /** Оригинал жил в треде канала — переход целится в окно треда. */
   threadRootId: z.uuid().nullable(),
 });

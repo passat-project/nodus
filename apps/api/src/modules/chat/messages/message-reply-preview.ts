@@ -91,10 +91,18 @@ export function buildReplyPreview(
 export function buildForwardedFrom(
   row: MessageRow,
   refs: Map<string, UserRef>,
+  /** false — зритель не участник беседы-источника (#1560): автор сохраняется
+   *  (он и так виден в ленте цели), указатели на источник скрываются (I8:
+   *  чужие ID не утекают); клиент по null-ам показывает тост недоступности. */
+  sourceAccessible = true,
 ): ChatMessage['forwardedFrom'] {
   if (!row.fwdMessageId || !row.fwdAuthorId || !row.fwdConversationId) return null;
+  const author = refs.get(row.fwdAuthorId) ?? fallbackRef(row.fwdAuthorId);
+  if (!sourceAccessible) {
+    return { author, conversationId: null, messageId: null, threadRootId: null };
+  }
   return {
-    author: refs.get(row.fwdAuthorId) ?? fallbackRef(row.fwdAuthorId),
+    author,
     conversationId: row.fwdConversationId,
     messageId: row.fwdMessageId,
     threadRootId: row.fwdThreadRootId,

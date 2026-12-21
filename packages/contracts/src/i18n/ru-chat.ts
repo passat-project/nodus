@@ -426,6 +426,8 @@ export const chatStrings = {
   filterChannels: 'Каналы',
   forwardedFrom: 'Переслано от',
   jumpNotFound: 'Сообщение недоступно',
+  /** «Переслано от» ведёт к оригиналу, но зритель не участник беседы-источника (#1560). */
+  forwardedSourceUnavailable: 'Исходная беседа недоступна',
   quotePhoto: 'Фото',
   quoteVideo: 'Видео',
   quoteFile: 'Файл',

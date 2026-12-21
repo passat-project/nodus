@@ -4,7 +4,6 @@ import type { ForwardedFrom, ReplyPreview } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { openEmployeeCardFromChat, useChatEmployeeCardStartTab } from './employee-card-nav.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { personTone, personToneVar } from '../ui/person-tone.js';
 import { MentionSnippet } from './mention-chip.js';
@@ -157,35 +156,30 @@ function QuoteSnippet({
 }
 
 /** «Переслано от X» (канон Telegram lng_forwarded): имя источника —
- *  ПЕРСОНАЛЬНЫЙ цвет автора пересылки (#180); клик по имени — КАРТОЧКА
- *  СОТРУДНИКА (#1560, канон Telegram: имя пересланного — профиль человека,
- *  а не «Выберите беседу»; ревью владельца 17.12). */
-export function ForwardedHeader({ from }: { from: ForwardedFrom }) {
-  const startTab = useChatEmployeeCardStartTab();
+ *  ПЕРСОНАЛЬНЫЙ цвет автора пересылки (#180); клик — переход к оригиналу,
+ *  при недоступности источника — тост без экрана «Выберите беседу» (#1560,
+ *  решение владельца 19.12: карточку сотрудника отсюда не открываем). */
+export function ForwardedHeader({ from, onClick }: { from: ForwardedFrom; onClick?: () => void }) {
   return (
     <span className="flex min-w-0 items-center gap-1 text-xs">
       <Forward className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
       <span className="shrink-0 text-muted-foreground">{ui.chat.forwardedFrom}</span>
-      <button
-        type="button"
-        data-slot="forwarded-author"
-        aria-label={`${from.author.displayName}, ${ui.chat.openEmployeeCard}`}
-        title={from.author.displayName}
-        onClick={(event) => {
-          event.stopPropagation();
-          openEmployeeCardFromChat(
-            from.author.id,
-            event.currentTarget.getBoundingClientRect(),
-            startTab,
-          );
-        }}
-        className={cn(
-          'min-w-0 truncate cursor-pointer font-semibold transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40',
-          personTone(from.author.id),
-        )}
-      >
-        {withoutPatronymic(from.author.displayName)}
-      </button>
+      {onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          className={cn(
+            'min-w-0 truncate cursor-pointer font-semibold transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40',
+            personTone(from.author.id),
+          )}
+        >
+          {withoutPatronymic(from.author.displayName)}
+        </button>
+      ) : (
+        <span className={cn('min-w-0 truncate font-semibold', personTone(from.author.id))}>
+          {withoutPatronymic(from.author.displayName)}
+        </span>
+      )}
     </span>
   );
 }

@@ -118,6 +118,16 @@ export class MessageDtoMapper {
         : undefined;
     const readByRows = await resolveReadByBatch(rows, ctx, cursorsFor, loadTypes);
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
+    // Источники пересылки: батч-проверка участия зрителя (#1560) — не-участнику
+    // источника указатели скрываются (I8), клиент показывает тост недоступности.
+    const fwdSourceIds = new Set<string>();
+    for (const row of rows) {
+      if (row.fwdConversationId) fwdSourceIds.add(row.fwdConversationId);
+    }
+    const accessibleSources =
+      fwdSourceIds.size > 0
+        ? await this.messages.accessibleConversationIds(ctx.viewerId, [...fwdSourceIds])
+        : null;
     // Реакции и снимки опросов читаются ДО refs: их userId попадают в общий батч (#100, #1359).
     const pollMessageIds = rows.filter((r) => r.kind === 'poll').map((r) => r.id);
     const [reactions, polls] = await Promise.all([
@@ -228,7 +238,11 @@ export class MessageDtoMapper {
         editNotifiedAt: row.editNotifiedAt?.toISOString() ?? null,
         deletedAt: row.deletedAt?.toISOString() ?? null,
         pinned: pinnedIds.has(row.id),
-        forwardedFrom: buildForwardedFrom(row, refs),
+        forwardedFrom: buildForwardedFrom(
+          row,
+          refs,
+          accessibleSources === null || accessibleSources.has(row.fwdConversationId),
+        ),
         readAt: computeReadAt(row, cursorsFor(row), ctx.viewerId, {
           soloConversation: isSoloFeedMessage(row, membersFor(ctx, row.conversationId)),
         }),
@@ -320,7 +334,10 @@ export class MessageDtoMapper {
       editNotifiedAt: null,
       deletedAt: null,
       pinned: false,
-      forwardedFrom: buildForwardedFrom(row, refs),
+      // Broadcast без привязки к зрителю: указатели на источник не светим —
+      // участники цели могли не иметь доступа к беседе-источнику (#1560);
+      // персонализированный переход вернёт REST-загрузка ленты (toDtos).
+      forwardedFrom: buildForwardedFrom(row, refs, false),
       readAt: computeFreshReadAt(row, ctx.members, ctx.viewerId),
       readBy: [],
       urgent: row.urgent,

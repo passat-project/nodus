@@ -4,6 +4,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 
+import { jumpToForwardSource } from './forward-source-jump.js';
+import { useChatHostNavigation } from './chat-host.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { AuthorNameRow } from './chat-message-author.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
@@ -108,6 +110,13 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   showDate?: boolean;
 }) {
   const { avatarSlot, atEnd } = useMessagePlacement(mine, requestedSlot, alignProp);
+  // Хозяин чата (вердикт 25.09): мессенджер навигирует внутренне, у чатов
+  // карточек сущностей контекста нет — их переход к чужой беседе идёт
+  // карточкой мессенджера (слайдер поверх сущности).
+  const host = useChatHostNavigation();
+  // Клик по «Переслано от» — к оригиналу (forward-source-jump.ts, #1560:
+  // недоступный источник — тост без экрана «Выберите беседу»).
+  const jumpForwardSource = () => jumpToForwardSource(message, host);
 
   // Чужой пузырь — вариант card: БЕЗ рамки, контур ступенью тона поверх зоны
   // (вердикт владельца 14.09.2026, рефы Битрикс24; рамка + SVG-обводка хвоста
@@ -213,6 +222,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             showName={showName}
             finSide={finSide}
             onJumpToReply={jumpToReply}
+            onJumpToForwardSource={jumpForwardSource}
             reactionsRow={reactionsRow}
             receiptsHidden={receiptsHidden}
           >
@@ -290,7 +300,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {showName ? <AuthorNameRow message={message} nameSuffix={nameSuffix} /> : null}
             {/* Атрибуция пересылки — следующая строка пузыря (канон
                 Telegram lng_forwarded). */}
-            {message.forwardedFrom ? <ForwardedHeader from={message.forwardedFrom} /> : null}
+            {message.forwardedFrom ? (
+              <ForwardedHeader from={message.forwardedFrom} onClick={jumpForwardSource} />
+            ) : null}
             {/* Цитата ответа (A2): замороженный снапшот — клик ведёт к
                 оригиналу (актуальная версия + «изменено» там же). */}
             {message.reply ? (

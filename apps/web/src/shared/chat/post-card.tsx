@@ -7,6 +7,8 @@ import { snapDevicePx } from '../ui/ui-scale.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
 import { AuthorMentionButton } from './chat-message-author.js';
 import { MessageReactions } from './chat-message.js';
+import { useChatHostNavigation } from './chat-host.js';
+import { jumpToForwardSource } from './forward-source-jump.js';
 import { ForwardedHeader } from './message-headers.js';
 import { messageSurface } from './message-surface.js';
 import {
@@ -89,6 +91,8 @@ export function PostCard({
   onToggleThread: () => void;
 }) {
   const surface = messageSurface(mine);
+  // Хозяин чата: переход к оригиналу пересланных постов (#1072/#1560).
+  const host = useChatHostNavigation();
   const sticker = stickerAttachmentOf(message);
   const layout = attachmentsLayout(message.attachments);
   const media = (layout.mode === 'single' || layout.mode === 'gallery') && !sticker;
@@ -225,7 +229,10 @@ export function PostCard({
                 media ? 'pb-[9px]' : 'pb-[2px]',
               )}
             >
-              <ForwardedHeader from={message.forwardedFrom} />
+              <ForwardedHeader
+                from={message.forwardedFrom}
+                onClick={() => jumpToForwardSource(message, host)}
+              />
             </span>
           ) : null}
           {/* Плотность (#181): поля карточки одинаковые сверху/слева/справа для
