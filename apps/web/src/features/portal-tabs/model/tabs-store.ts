@@ -13,6 +13,14 @@ import {
   readScopedPortalTabs,
   withSuppressedPortalTabsPersist,
 } from './tabs-persist.js';
+import {
+  clearPendingNavigation,
+  pendingBefore,
+  rememberPendingNavigation,
+  snapshotTabs,
+  takePendingAfter,
+  takePendingBefore,
+} from './tabs-pending.js';
 import { computeSanitizedTabs } from './tabs-sanitize.js';
 
 export {
@@ -80,6 +88,14 @@ export interface TabsState {
   replaceActiveUrl(url: string): void;
   back(): void;
   forward(): void;
+  /** Показан блокер ухода: временно вернуть полосу к состоянию до намерения (#1544). */
+  rollbackPendingNavigation(): void;
+  /** Уход подтверждён: применить отложенное состояние намерения (#1544). */
+  applyPendingNavigation(): void;
+  /** Уход отменён: вернуть состояние до намерения и забыть его (#1544). */
+  discardPendingNavigation(): void;
+  /** Навигация дошла до адреса: намерение исполнено, снимок больше не нужен. */
+  settlePendingNavigation(): void;
 }
 
 function makeTabId(): string {
@@ -122,8 +138,29 @@ export const usePortalTabsStore = create<TabsState>()(
       histories: {},
       navSeq: 0,
 
+      rollbackPendingNavigation() {
+        const before = pendingBefore();
+        if (before) set(before);
+      },
+
+      applyPendingNavigation() {
+        const after = takePendingAfter();
+        if (after) set(after);
+      },
+
+      discardPendingNavigation() {
+        const before = takePendingBefore();
+        if (before) set(before);
+      },
+
+      settlePendingNavigation() {
+        clearPendingNavigation();
+      },
+
       seedFromLocation(url) {
-        if (get().tabs.length > 0) return;
+        const state = get();
+        if (state.tabs.length > 0) return;
+        clearPendingNavigation();
         const id = makeTabId();
         set({
           tabs: [{ id, url, pinned: false }],
@@ -134,19 +171,24 @@ export const usePortalTabsStore = create<TabsState>()(
       },
 
       activate(id) {
-        if (!get().tabs.some((t) => t.id === id) || get().activeId === id) return;
+        const state = get();
+        if (!state.tabs.some((t) => t.id === id) || state.activeId === id) return;
+        const before = snapshotTabs(state);
         set({ activeId: id });
+        rememberPendingNavigation(before, get());
       },
 
       switchTab(id) {
-        const { activate } = get();
-        const before = get().activeId;
-        activate(id);
-        if (get().activeId === before) return;
-        set((s) => ({ navSeq: s.navSeq + 1 }));
+        const state = get();
+        const target = state.tabs.find((t) => t.id === id);
+        if (!target || state.activeId === id) return;
+        const before = snapshotTabs(state);
+        set({ activeId: id, navSeq: state.navSeq + 1 });
+        rememberPendingNavigation(before, get());
       },
 
       recordNavigation(url) {
+        clearPendingNavigation();
         const state = get();
         const tab = activeTabOf(state);
         if (!tab) return;
@@ -170,11 +212,13 @@ export const usePortalTabsStore = create<TabsState>()(
         // Новая вкладка — СПРАВА, в конец полосы (закреплённые — всегда
         // ведущая группа, новая идёт после них); фокус решает активацию.
         const tabs = [...state.tabs, { id, url, pinned: false }];
+        const before = focus ? snapshotTabs(state) : null;
         set({
           tabs,
           histories: { ...state.histories, [id]: { entries: [url], index: 0 } },
           ...(focus ? { activeId: id, navSeq: state.navSeq + 1 } : {}),
         });
+        if (before) rememberPendingNavigation(before, get());
         return id;
       },
 
@@ -189,15 +233,23 @@ export const usePortalTabsStore = create<TabsState>()(
           set({ tabs, histories });
           return;
         }
+        const before = snapshotTabs(state);
         // Активную закрываем: сосед слева, нет — сосед справа; вкладок нет —
         // новая вкладка с дефолтным адресом.
         const neighbor = tabs[index - 1] ?? tabs[index];
         if (neighbor) {
           set({ tabs, histories, activeId: neighbor.id, navSeq: state.navSeq + 1 });
+          rememberPendingNavigation(before, get());
           return;
         }
-        set({ tabs, histories, activeId: null });
-        get().openTab('/home', { focus: true });
+        const nextId = makeTabId();
+        set({
+          tabs: [{ id: nextId, url: '/home', pinned: false }],
+          histories: { [nextId]: { entries: ['/home'], index: 0 } },
+          activeId: nextId,
+          navSeq: state.navSeq + 1,
+        });
+        rememberPendingNavigation(before, get());
       },
 
       togglePin(id) {
@@ -235,7 +287,10 @@ export const usePortalTabsStore = create<TabsState>()(
 
       sanitizeTabs(isValidUrl, fallbackUrl) {
         const sanitized = computeSanitizedTabs(get(), isValidUrl, fallbackUrl, makeTabId);
-        if (sanitized) set(sanitized);
+        if (sanitized) {
+          clearPendingNavigation();
+          set(sanitized);
+        }
       },
 
       replaceActiveUrl(url) {
@@ -243,6 +298,7 @@ export const usePortalTabsStore = create<TabsState>()(
         const tab = activeTabOf(state);
         if (!tab) return;
         // Снимаем сессионный title (например «Чат·Имя» при выходе из 404/ошибки).
+        clearPendingNavigation();
         set({
           tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, url, title: undefined } : t)),
           histories: { ...state.histories, [tab.id]: { entries: [url], index: 0 } },
@@ -256,11 +312,13 @@ export const usePortalTabsStore = create<TabsState>()(
         if (!tab || !history || history.index <= 0) return;
         const url = history.entries[history.index - 1];
         if (url === undefined) return;
+        const before = snapshotTabs(state);
         set({
           tabs: withCurrentUrl(state.tabs, tab.id, url),
           histories: { ...state.histories, [tab.id]: { ...history, index: history.index - 1 } },
           navSeq: state.navSeq + 1,
         });
+        rememberPendingNavigation(before, get());
       },
 
       forward() {
@@ -270,11 +328,13 @@ export const usePortalTabsStore = create<TabsState>()(
         if (!tab || !history || history.index >= history.entries.length - 1) return;
         const url = history.entries[history.index + 1];
         if (url === undefined) return;
+        const before = snapshotTabs(state);
         set({
           tabs: withCurrentUrl(state.tabs, tab.id, url),
           histories: { ...state.histories, [tab.id]: { ...history, index: history.index + 1 } },
           navSeq: state.navSeq + 1,
         });
+        rememberPendingNavigation(before, get());
       },
     }),
     {

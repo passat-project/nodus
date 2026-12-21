@@ -17,6 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 
+import { registerTabBridge } from '../../../../shared/lib/tab-bridge.js';
 import { isCardsOnlyChange, NavigationGuard, UnsavedDialog } from './editor-parts.js';
 
 type Location = { pathname: string; search: Record<string, unknown> };
@@ -105,6 +106,29 @@ describe('блокер ухода с черновиком: карточки по
   it('вопрос показывается только в заблокированном состоянии', () => {
     render(<NavigationGuard dirty />);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('передаёт в мост вкладок блокировку, отмену и подтверждение ухода (#1544)', () => {
+    const decisions: string[] = [];
+    blocker.reset.mockClear();
+    blocker.proceed.mockClear();
+    const unregister = registerTabBridge({
+      openInNewTab: () => {},
+      openOrFocusTab: () => {},
+      setActiveTabTitle: () => {},
+      onNavigationGuardDecision: (decision) => decisions.push(decision),
+    });
+    try {
+      blocker.status = 'blocked';
+      render(<NavigationGuard dirty />);
+      fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
+      fireEvent.click(screen.getByRole('button', { name: ui.automation.discard }));
+      expect(decisions).toEqual(['blocked', 'cancel', 'proceed']);
+      expect(blocker.reset).toHaveBeenCalledTimes(1);
+      expect(blocker.proceed).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
   });
 });
 

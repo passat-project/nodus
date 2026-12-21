@@ -22,6 +22,7 @@ function strip(): string {
 }
 
 function resetStore(): void {
+  usePortalTabsStore.getState().settlePendingNavigation();
   usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
 }
 
@@ -141,6 +142,56 @@ describe('tabs-store: состав вкладок (#1038)', () => {
     );
     expect(usePortalTabsStore.getState().activeId).toBe(id);
     expect(usePortalTabsStore.getState().navSeq).toBe(seqBefore + 1);
+  });
+
+  it('блокировка ухода откатывает открытие активной вкладки, подтверждение — применяет (#1544)', () => {
+    seedThree();
+    const store = usePortalTabsStore.getState();
+    const id = store.openTab('/letters?tab=incoming');
+    expect(usePortalTabsStore.getState().activeId).toBe(id);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(4);
+    store.rollbackPendingNavigation();
+    expect(usePortalTabsStore.getState().activeId).toBe('b');
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(3);
+    store.applyPendingNavigation();
+    expect(usePortalTabsStore.getState().activeId).toBe(id);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(4);
+  });
+
+  it('отмена закрытия активной вкладки возвращает её на прежнее место и в историю (#1544)', () => {
+    seedThree();
+    const store = usePortalTabsStore.getState();
+    store.closeTab('b');
+    expect(usePortalTabsStore.getState().activeId).toBe('a');
+    expect(usePortalTabsStore.getState().tabs.map((t) => t.id)).toEqual(['a', 'c']);
+    store.discardPendingNavigation();
+    const state = usePortalTabsStore.getState();
+    expect(state.activeId).toBe('b');
+    expect(state.tabs.map((t) => t.id)).toEqual(['a', 'b', 'c']);
+    expect(state.histories['b']).toEqual({
+      entries: ['/home', '/tasks?view=kanban'],
+      index: 1,
+    });
+  });
+
+  it('блокировка back/switchTab откатывает активную вкладку/историю, navSeq остаётся монотонным (#1544)', () => {
+    seedThree();
+    const store = usePortalTabsStore.getState();
+    store.back();
+    expect(usePortalTabsStore.getState().histories['b']!.index).toBe(0);
+    const seq = usePortalTabsStore.getState().navSeq;
+    store.rollbackPendingNavigation();
+    expect(usePortalTabsStore.getState().histories['b']!.index).toBe(1);
+    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'b')?.url).toBe(
+      '/tasks?view=kanban',
+    );
+    expect(usePortalTabsStore.getState().navSeq).toBe(seq);
+    store.switchTab('c');
+    expect(usePortalTabsStore.getState().activeId).toBe('c');
+    store.rollbackPendingNavigation();
+    expect(usePortalTabsStore.getState().activeId).toBe('b');
+    store.discardPendingNavigation();
+    expect(usePortalTabsStore.getState().activeId).toBe('b');
   });
 
   it('openTab focus:false — фоновая вкладка без активации', () => {

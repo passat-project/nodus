@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { LayoutGrid, Lock, Redo2, Undo2 } from 'lucide-react';
 import { ControlButton } from '@xyflow/react';
 import { useBlocker } from '@tanstack/react-router';
@@ -6,6 +7,8 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { cn } from '@nodus/ui/lib/utils';
+
+import { notifyNavigationGuardDecision } from '../../../../shared/lib/tab-bridge.js';
 
 /** Составные части редактора маршрута (#378): плавающие баннеры черновика
  *  (поверх холста сверху или поверх формы создания снизу — без сдвига раскладки)
@@ -258,11 +261,20 @@ export function NavigationGuard({ dirty }: { dirty: boolean }) {
     shouldBlockFn: ({ current, next }) => dirty && !isCardsOnlyChange(current, next),
     withResolver: true,
   });
+  useEffect(() => {
+    if (blocker.status === 'blocked') notifyNavigationGuardDecision('blocked');
+  }, [blocker.status]);
   return (
     <UnsavedDialog
       open={blocker.status === 'blocked'}
-      onCancel={() => blocker.reset?.()}
-      onDiscard={() => blocker.proceed?.()}
+      onCancel={() => {
+        blocker.reset?.();
+        notifyNavigationGuardDecision('cancel');
+      }}
+      onDiscard={() => {
+        blocker.proceed?.();
+        notifyNavigationGuardDecision('proceed');
+      }}
     />
   );
 }
