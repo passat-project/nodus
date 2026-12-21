@@ -5,6 +5,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import type { DepartmentsRepository } from './departments.repository.js';
 import type { ManagerDerivationService } from './manager-derivation.service.js';
+import type { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import type { RoleAudienceRepository } from './role-audience.repository.js';
 import type { UsersRepository } from './users.repository.js';
 
@@ -16,6 +17,7 @@ export interface DepartmentDeleteDeps {
   audience: RoleAudienceRepository;
   managers: ManagerDerivationService;
   eventBus: EventBus;
+  guard: RoleAssignmentGuard;
 }
 
 /**
@@ -31,10 +33,11 @@ export async function deleteDepartmentWithTransfer(
   tx: TransactionClient,
   deps: DepartmentDeleteDeps,
 ): Promise<void> {
-  if (!(await deps.departments.lockForUpdate(id, tx))) {
+  const deptId = id.toLowerCase();
+  if (!(await deps.departments.lockForUpdate(deptId, tx))) {
     throw DomainException.notFound('Department not found');
   }
-  const node = await deps.departments.findById(id, tx);
+  const node = await deps.departments.findById(deptId, tx);
   if (!node) {
     throw DomainException.notFound('Department not found');
   }
@@ -42,7 +45,7 @@ export async function deleteDepartmentWithTransfer(
     throw new DomainException(
       ErrorCode.DIRECTORY_DEPARTMENT_LEGAL_FORBIDDEN,
       'Legal department cannot be deleted',
-      { id },
+      { id: deptId },
     );
   }
   // Главная карточка компании — единственный management-корень (#982).
@@ -51,25 +54,38 @@ export async function deleteDepartmentWithTransfer(
     throw new DomainException(
       ErrorCode.DIRECTORY_DEPARTMENT_ROOT_FORBIDDEN,
       'Management department root cannot be deleted',
-      { id, reason: 'root' },
+      { id: deptId, reason: 'root' },
     );
   }
   const parentId = node.parentId;
-  // Снимки ДО мутаций: роли и активная аудитория поддерева нужны для отзыва
-  // access-токенов, прямые сотрудники — для переезда и search.
-  const childIds = await deps.departments.findDirectChildIds(id, tx);
-  const userIds = await deps.users.findIdsByDepartmentId(id, tx);
-  const roleIds = await deps.audience.roleIdsOfDepartments([id], tx);
-  const subtreeUserIds = await deps.audience.departmentUserIds(id, tx);
+  // Снимки ДО мутаций: роли, активная аудитория и bind-снимок поддерева (W9-01).
+  const childIds = await deps.departments.findDirectChildIds(deptId, tx);
+  const userIds = await deps.users.findIdsByDepartmentId(deptId, tx);
+  const roleIds = await deps.audience.roleIdsOfDepartments([deptId], tx);
+  const subtreeUserIds = await deps.audience.departmentUserIds(deptId, tx);
+
+  let bindIds: string[] = [];
+  let beforeByIds: Map<string, string[]> | null = null;
+  if (childIds.length > 0 || userIds.length > 0) {
+    const subtreeIds = await deps.departments.findSubtreeIds(deptId, tx);
+    const activeIds = await deps.users.findActiveIdsByDepartmentIds(subtreeIds, tx);
+    const invitedIds = await deps.users.findInvitedIdsByDepartmentIds(subtreeIds, tx);
+    bindIds = [...activeIds, ...invitedIds];
+    if (bindIds.length > 0) {
+      // Порядок замков DAG: tree → department → adminRole → users ДО bind-снимка (исключает TOCTOU).
+      await deps.guard.lockAdminRole(tx);
+      beforeByIds = await deps.guard.snapshotEffectiveRoles(bindIds, tx, { includeInactive: true });
+    }
+  }
 
   if (childIds.length > 0) {
-    await deps.departments.reparentChildren(id, parentId, tx);
+    await deps.departments.reparentChildren(deptId, parentId, tx);
   }
   if (userIds.length > 0) {
     await deps.users.moveDepartment(userIds, parentId, tx);
   }
   // Роли/замы узла уходят каскадом FK; сама строка исчезает.
-  await deps.departments.deleteById(id, tx);
+  await deps.departments.deleteById(deptId, tx);
   // Руководитель — производное поле (#923): у переехавших сотрудников и
   // поддерева детей ближайший глава мог измениться.
   if (userIds.length > 0) {
@@ -78,12 +94,18 @@ export async function deleteDepartmentWithTransfer(
   if (childIds.length > 0) {
     await deps.managers.recomputeDepartments(childIds, tx);
   }
+  // W9-01: подъём поддерева к родителю не должен давать эскалацию прав (вкл. приглашённых).
+  if (beforeByIds !== null) {
+    await deps.guard.assertNoEscalationForUsers(actor, bindIds, beforeByIds, tx, {
+      includeInactive: true,
+    });
+  }
 
   await deps.eventBus.emit(
     tx,
     DIRECTORY_EVENTS.DEPARTMENT_DELETED,
-    { departmentId: id, name: node.name, parentId, childDepartmentIds: childIds, userIds },
-    { actorId: actor.id, aggregateType: 'department', aggregateId: id },
+    { departmentId: deptId, name: node.name, parentId, childDepartmentIds: childIds, userIds },
+    { actorId: actor.id, aggregateType: 'department', aggregateId: deptId },
   );
   if (subtreeUserIds.length === 0) return;
   for (const roleId of roleIds) {

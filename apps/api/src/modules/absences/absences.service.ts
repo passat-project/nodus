@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
+  ABSENCE_TYPES,
   DEFAULT_ABSENCE_SETTINGS,
   ErrorCode,
   canAddAbsence,
@@ -184,14 +185,8 @@ export class AbsencesService {
       return this.dtoOf(before, scope);
     }
     validateAbsencePatch(scope, before, prePatch);
-    if (prePatch.substituteId) {
-      await assertActiveAbsenceEmployees(
-        this.profiles,
-        before.userId,
-        prePatch.substituteId,
-        false,
-      );
-    }
+    const preSub = prePatch.substituteId;
+    if (preSub) await assertActiveAbsenceEmployees(this.profiles, before.userId, preSub, false);
     const approverRecipients =
       before.status === 'planned' || prePatch.status === 'planned'
         ? await this.access.resolveApproverRecipients(before.userId, actor.id)
@@ -210,38 +205,35 @@ export class AbsencesService {
           return this.dtoOf(fresh, scope, tx);
         }
         const next = validateAbsencePatch(scope, fresh, patch);
-        const checkUserActive = fresh.status !== 'confirmed' && next.status === 'confirmed';
-        const subToCheck =
-          patch.substituteId && patch.substituteId !== prePatch.substituteId
-            ? patch.substituteId
-            : null;
-        if (checkUserActive || subToCheck) {
-          await assertActiveAbsenceEmployees(
-            this.profiles,
-            fresh.userId,
-            subToCheck,
-            checkUserActive,
-            tx,
-          );
+        const checkUser = fresh.status !== 'confirmed' && next.status === 'confirmed';
+        const sub = patch.substituteId && patch.substituteId !== preSub ? patch.substituteId : null;
+        if (checkUser || sub) {
+          await assertActiveAbsenceEmployees(this.profiles, fresh.userId, sub, checkUser, tx);
         }
         if (next.endDate === null) await this.assertNoOpenEnded(fresh.userId, id, tx);
 
+        const now = new Date();
         const settings = await this.readSettings(tx);
         const effects = applyAbsenceStatusAndUrgencyPatch(
           fresh,
           next,
           patch,
           actor.id,
-          new Date(),
+          now,
           settings,
         );
         const updated = await this.absences.update(id, patch, tx);
+        // Перевод плановой non-restricted заявки в `confirmed` через PATCH фиксируется в истории как `approve`.
+        const isApproval =
+          fresh.status === 'planned' &&
+          updated.status === 'confirmed' &&
+          !ABSENCE_TYPES[updated.type].restricted;
         await this.history.append(
           {
             absenceId: id,
             userId: updated.userId,
             actorId: actor.id,
-            action: 'update',
+            action: isApproval ? 'approve' : 'update',
             before: fresh,
             after: updated,
           },

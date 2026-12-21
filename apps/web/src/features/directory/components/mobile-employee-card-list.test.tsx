@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { UserListItem } from '@nodus/contracts';
+import { ui, type UserListItem } from '@nodus/contracts';
 
 vi.mock('../../../shared/absences/absence-badge.js', () => ({
   AbsenceBadge: () => null,
@@ -66,5 +66,21 @@ describe('MobileEmployeeCardList', () => {
 
     rerender(<MobileEmployeeCardList users={[]} isLoading={false} onOpenEmployee={vi.fn()} />);
     expect(screen.getByText('Ничего не найдено')).toBeTruthy();
+  });
+
+  it('показывает состояние ошибки и кнопку «Повторить» при isError (W9-18)', () => {
+    const onRetry = vi.fn();
+    render(
+      <MobileEmployeeCardList
+        users={[]}
+        isLoading={false}
+        isError
+        onRetry={onRetry}
+        onOpenEmployee={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(ui.common.loadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

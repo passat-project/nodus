@@ -9,7 +9,13 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UserCard } from '@nodus/contracts';
 
-import { directoryKeys, useUpdateUser } from './directory-api.js';
+import { rolesKeys } from '../../../shared/api/roles.js';
+import {
+  directoryKeys,
+  useActivateUser,
+  useDeactivateUser,
+  useUpdateUser,
+} from './directory-api.js';
 
 /**
  * Оптимистичность правки сотрудника (#441, I4/patterns.md): патч карточки
@@ -186,5 +192,46 @@ describe('useUpdateUser — кастомные атрибуты (#814)', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     const rolledBack = client.getQueryData(directoryKeys.userCard(USER_ID)) as UserCard;
     expect(rolledBack.customFields).toEqual({ 'cf-a': 'А', 'cf-b': 'Б' });
+  });
+});
+
+describe('инвалидация кэша ролей при мутациях сотрудника (W9-14)', () => {
+  it('useUpdateUser, useDeactivateUser и useActivateUser инвалидируют rolesKeys.all в onSettled', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(card()), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+
+    const updateHook = renderHook(() => useUpdateUser(USER_ID), { wrapper: makeWrapper(client) });
+    await act(async () => {
+      await updateHook.result.current.mutateAsync({ body: { city: 'Минск' } });
+    });
+    expect(spy).toHaveBeenCalledWith({ queryKey: rolesKeys.all });
+
+    spy.mockClear();
+    const deactivateHook = renderHook(() => useDeactivateUser(USER_ID), {
+      wrapper: makeWrapper(client),
+    });
+    await act(async () => {
+      await deactivateHook.result.current.mutateAsync();
+    });
+    expect(spy).toHaveBeenCalledWith({ queryKey: rolesKeys.all });
+
+    spy.mockClear();
+    const activateHook = renderHook(() => useActivateUser(USER_ID), {
+      wrapper: makeWrapper(client),
+    });
+    await act(async () => {
+      await activateHook.result.current.mutateAsync();
+    });
+    expect(spy).toHaveBeenCalledWith({ queryKey: rolesKeys.all });
   });
 });

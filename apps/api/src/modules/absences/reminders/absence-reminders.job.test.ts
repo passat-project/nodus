@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const {
   queueAddMock,
   queueCloseMock,
+  queueOnMock,
   upsertJobSchedulerMock,
   workerCloseMock,
   workerOnMock,
@@ -14,6 +15,7 @@ const {
 } = vi.hoisted(() => ({
   queueAddMock: vi.fn(async () => undefined),
   queueCloseMock: vi.fn(async () => undefined),
+  queueOnMock: vi.fn(),
   upsertJobSchedulerMock: vi.fn(async () => undefined),
   workerCloseMock: vi.fn(async () => undefined),
   workerOnMock: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock('bullmq', () => ({
   Queue: class MockQueue {
     add = queueAddMock;
     close = queueCloseMock;
+    on = queueOnMock;
     upsertJobScheduler = upsertJobSchedulerMock;
   },
   Worker: class MockWorker {
@@ -276,5 +279,27 @@ describe('AbsenceRemindersService и AbsenceRemindersJob (#1485)', () => {
     expect(workerCloseMock).toHaveBeenCalledTimes(1);
     expect(queueCloseMock).toHaveBeenCalledTimes(1);
     expect(redisDisconnectMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('AbsenceRemindersJob: подписывается на событие error очереди и логирует warn (W9-08)', async () => {
+    delete process.env.NODUS_WORKERS_DISABLED;
+    process.env.REDIS_URL = 'redis://localhost:6379';
+    const logger = { setContext: vi.fn(), warn: vi.fn() };
+    const job = new AbsenceRemindersJob(
+      { sweepOnce: vi.fn(async () => ({ scanned: 0, notified: 0 })) } as never,
+      logger as never,
+    );
+
+    await job.onModuleInit();
+
+    const errorCall = queueOnMock.mock.calls.find(([event]) => event === 'error');
+    expect(errorCall).toBeDefined();
+    const queueError = new Error('redis connection lost');
+    (errorCall![1] as (err: Error) => void)(queueError);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { err: queueError },
+      'Ошибка очереди напоминаний отсутствий',
+    );
+    await job.onModuleDestroy();
   });
 });

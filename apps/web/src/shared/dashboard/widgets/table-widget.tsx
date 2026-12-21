@@ -49,11 +49,11 @@ export function TableWidget({ data, isEditing }: TableWidgetProps) {
             </tr>
           </thead>
           <tbody>
-            {data.rows.map((row) => {
+            {data.rows.map((row, rowIdx) => {
               const clickable = !isEditing && Boolean(runtime.onOpenEntityCard || row.route);
               return (
                 <tr
-                  key={row.id}
+                  key={`${row.id}:${rowIdx}`}
                   onClick={clickable ? () => handleOpenRow(row) : undefined}
                   className={cn(
                     'group/row border-b border-border/50 last:border-b-0 transition-colors',

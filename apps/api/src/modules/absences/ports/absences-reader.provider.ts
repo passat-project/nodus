@@ -59,7 +59,13 @@ export class AbsencesReaderProvider implements AbsencesReader {
     if (userIds && userIds.length === 0) return new Set();
     if (!(await this.featureFlags.isEnabled('absences'))) return new Set();
     const today = companyDate(now);
-    const records = await this.absences.findWindow(today, today, {}, tx);
+    // Отсекаем плановые записи и уволенных сотрудников прямо в запросе к БД (W9-12).
+    const records = await this.absences.findWindow(
+      today,
+      today,
+      { ...(userIds ? { userIds } : {}), status: 'confirmed', activeUsersOnly: true },
+      tx,
+    );
     const allowed = userIds ? new Set(userIds) : null;
     const absent = new Set<string>();
     for (const record of records) {

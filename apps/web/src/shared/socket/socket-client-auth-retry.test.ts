@@ -2,6 +2,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { absencesKeys } from '../absences/absences-keys.js';
+
 /**
  * Хендшейк отвергнут (access истёк) → refresh (ревью #317): удачный —
  * немедленный повтор; неудачный при живой сессии (сеть/5xx/429) — только
@@ -132,7 +134,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
     expect(fakeSocket.connect).toHaveBeenCalledTimes(2);
   });
 
-  it('auth:reauth (role_access_changed) вызывает refreshMe и точечно инвалидирует роли и карточки профилей (#1639)', async () => {
+  it('auth:reauth (role_access_changed) вызывает refreshMe и точечно инвалидирует роли, профили и отсутствия (#1639, W9-21)', async () => {
     auth.tryRefresh.mockResolvedValue(true);
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
@@ -145,6 +147,11 @@ describe('socket-client: повтор хендшейка после refresh', ()
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['directory', 'user'] }),
     );
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['roles'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.scope() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.current() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.counters() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.requestsRoot() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.windows() });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['directory'] });
   });
 

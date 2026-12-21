@@ -9,6 +9,7 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DepartmentNode, Paginated, UserListItem } from '@nodus/contracts';
 
+import { rolesKeys } from '../../../shared/api/roles.js';
 import { usersListKey } from '../../../shared/api/users-list.js';
 import {
   useDeleteDepartment,
@@ -108,6 +109,23 @@ describe('useDeleteDepartment (#881)', () => {
       node('root', null, [node('child', 'root')]),
     ]);
   });
+
+  it('инвалидирует кэш ролей после удаления подразделения (W9-14)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    const { result } = renderHook(() => useDeleteDepartment('management'), {
+      wrapper: makeWrapper(client),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync('child');
+    });
+    expect(spy).toHaveBeenCalledWith({ queryKey: rolesKeys.all });
+  });
 });
 
 describe('useTransferEmployee (#881)', () => {
@@ -179,6 +197,29 @@ describe('useTransferEmployee (#881)', () => {
       );
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  });
+
+  it('инвалидирует кэш ролей после перевода сотрудника (W9-14)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    );
+    const { result } = renderHook(() => useTransferEmployee(), {
+      wrapper: makeWrapper(client),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ userId: 'u1', departmentId: 'new' });
+    });
+    expect(spy).toHaveBeenCalledWith({ queryKey: rolesKeys.all });
   });
 });
 

@@ -21,14 +21,20 @@ vi.mock('../../../shared/api/error-toast.js', () => ({
   toastApiError: (...args: unknown[]) => toastApiErrorMock(...args),
 }));
 
+import { absencesKeys } from '../../../shared/absences/absences-keys.js';
 import { AbsenceSettingsDialog } from './absence-settings-dialog.js';
 
 /** Обёртка с чистым `QueryClient` без ретраев для детерминированного теста. */
-function renderWithClient(node: ReactNode) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+function renderWithClient(node: ReactNode, client?: QueryClient) {
+  const queryClient =
+    client ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+  return {
+    client: queryClient,
+    ...render(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>),
+  };
 }
 
 describe('AbsenceSettingsDialog и absence-settings-api (#1485)', () => {
@@ -134,5 +140,148 @@ describe('AbsenceSettingsDialog и absence-settings-api (#1485)', () => {
 
     await waitFor(() => expect(toastApiErrorMock).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('обновляет stale-кэш после фонового рефетча, пока пользователь не трогал поля (W9-19)', async () => {
+    const stale: AbsenceSettings = {
+      ...structuredClone(DEFAULT_ABSENCE_SETTINGS),
+      notifyEmployee: true,
+      rules: {
+        ...structuredClone(DEFAULT_ABSENCE_SETTINGS.rules),
+        vacation: { reminderDays: 14, urgentWorkdays: 3 },
+      },
+      updatedAt: '2026-06-01T10:00:00Z',
+    };
+    const fresh: AbsenceSettings = {
+      ...structuredClone(stale),
+      notifyEmployee: false,
+      rules: {
+        ...stale.rules,
+        vacation: { reminderDays: 21, urgentWorkdays: 5 },
+      },
+      updatedAt: '2026-06-02T10:00:00Z',
+    };
+    let resolveFresh!: (data: AbsenceSettings) => void;
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise<AbsenceSettings>((resolve) => {
+          resolveFresh = resolve;
+        }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    // Кладём устаревший кэш (старше staleTime), чтобы при открытии сработал фоновый refetch.
+    client.setQueryData(absencesKeys.settings(), stale, { updatedAt: Date.now() - 120_000 });
+
+    renderWithClient(<AbsenceSettingsDialog open onClose={vi.fn()} />, client);
+
+    const vacationInput = screen.getByRole('spinbutton', {
+      name: `${ui.absences.types.vacation}: ${ui.absences.settings.colReminder}`,
+    }) as HTMLInputElement;
+    const notifySwitch = screen.getByRole('switch', {
+      name: ui.absences.settings.notifyEmployeeLabel,
+    });
+    expect(vacationInput.value).toBe('14');
+    expect(notifySwitch.getAttribute('aria-checked')).toBe('true');
+
+    resolveFresh(fresh);
+
+    await waitFor(() => expect(vacationInput.value).toBe('21'));
+    expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
+    expect(
+      (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('не затирает пользовательский ввод при фоновом рефетче настроек (W9-19)', async () => {
+    const stale: AbsenceSettings = {
+      ...structuredClone(DEFAULT_ABSENCE_SETTINGS),
+      rules: {
+        ...structuredClone(DEFAULT_ABSENCE_SETTINGS.rules),
+        vacation: { reminderDays: 14, urgentWorkdays: 3 },
+      },
+      updatedAt: '2026-06-01T10:00:00Z',
+    };
+    const fresh: AbsenceSettings = {
+      ...structuredClone(stale),
+      rules: {
+        ...stale.rules,
+        vacation: { reminderDays: 30, urgentWorkdays: 5 },
+      },
+      updatedAt: '2026-06-02T10:00:00Z',
+    };
+    let resolveFresh!: (data: AbsenceSettings) => void;
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise<AbsenceSettings>((resolve) => {
+          resolveFresh = resolve;
+        }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    client.setQueryData(absencesKeys.settings(), stale, { updatedAt: Date.now() - 120_000 });
+
+    renderWithClient(<AbsenceSettingsDialog open onClose={vi.fn()} />, client);
+
+    const vacationInput = screen.getByRole('spinbutton', {
+      name: `${ui.absences.types.vacation}: ${ui.absences.settings.colReminder}`,
+    }) as HTMLInputElement;
+    fireEvent.change(vacationInput, { target: { value: '18' } });
+    expect(vacationInput.value).toBe('18');
+
+    resolveFresh(fresh);
+
+    // Ждём завершения рефетча: кэш обновился, но поле сохранило ввод пользователя.
+    await waitFor(() => expect(client.getQueryData(absencesKeys.settings())).toEqual(fresh));
+    expect(vacationInput.value).toBe('18');
+    expect(
+      (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it('сбрасывает черновик и подтягивает серверные данные после закрытия и повторного открытия (W9-19)', async () => {
+    const initial: AbsenceSettings = {
+      ...structuredClone(DEFAULT_ABSENCE_SETTINGS),
+      rules: {
+        ...structuredClone(DEFAULT_ABSENCE_SETTINGS.rules),
+        vacation: { reminderDays: 14, urgentWorkdays: 3 },
+      },
+      updatedAt: '2026-06-01T10:00:00Z',
+    };
+    apiMock.mockResolvedValue(initial);
+
+    const onClose = vi.fn();
+    const { client, rerender } = renderWithClient(<AbsenceSettingsDialog open onClose={onClose} />);
+    await waitFor(() => expect(screen.getByText(ui.absences.types.vacation)).toBeTruthy());
+
+    const vacationInput = screen.getByRole('spinbutton', {
+      name: `${ui.absences.types.vacation}: ${ui.absences.settings.colReminder}`,
+    }) as HTMLInputElement;
+    fireEvent.change(vacationInput, { target: { value: '25' } });
+    expect(vacationInput.value).toBe('25');
+
+    // Закрываем и снова открываем диалог: несохранённый ввод должен сброситься к серверному значению.
+    rerender(
+      <QueryClientProvider client={client}>
+        <AbsenceSettingsDialog open={false} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <AbsenceSettingsDialog open onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    const reopenedInput = (await screen.findByRole('spinbutton', {
+      name: `${ui.absences.types.vacation}: ${ui.absences.settings.colReminder}`,
+    })) as HTMLInputElement;
+    await waitFor(() => expect(reopenedInput.value).toBe('14'));
+    expect(
+      (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

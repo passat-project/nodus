@@ -75,6 +75,12 @@ function openMenu() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  hooks.deactivate.isPending = false;
+  hooks.activate.isPending = false;
+  hooks.update.isPending = false;
+  hooks.reset.isPending = false;
+  hooks.reissue.isPending = false;
+  hooks.cancel.isPending = false;
   useAuthStore.setState({
     user: {
       id: ME,
@@ -255,5 +261,80 @@ describe('EmployeeActionsMenu (#923)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteCancelConfirm }));
     await waitFor(() => expect(hooks.cancel.mutateAsync).toHaveBeenCalledTimes(1));
     expect(onCloseCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('activate.isPending блокирует пункты меню (W9-17)', () => {
+    hooks.activate.isPending = true;
+    render(<EmployeeActionsMenu card={card({ status: 'deactivated' })} />);
+    openMenu();
+    const item = screen.getByRole('menuitem', { name: ui.employees.activateEmployee });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(item);
+    expect(hooks.activate.mutate).not.toHaveBeenCalled();
+  });
+
+  it('reset и cancel-invitation: диалог закрывается после ответа, двойной клик игнорируется, смена карточки гасит устаревший ответ (W9-17)', async () => {
+    let resolveReset!: (value: unknown) => void;
+    hooks.reset.mutateAsync.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveReset = resolve;
+        }),
+    );
+
+    const { rerender } = render(<EmployeeActionsMenu card={card({ id: 'user-1' })} />);
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: ui.employees.resetLink }));
+    const confirmBtn = screen.getByRole('button', { name: ui.employees.resetLink });
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    // Замок inFlightRef не пускает повторный вызов, а диалог остаётся открытым до завершения запроса.
+    expect(hooks.reset.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(ui.employees.resetConfirmText)).not.toBeNull();
+
+    // Подмена сотрудника в той же карточке сбрасывает confirm, а прилетевший позже ответ игнорируется.
+    rerender(
+      <EmployeeActionsMenu card={card({ id: 'user-2', displayName: 'Другой Сотрудник' })} />,
+    );
+    expect(screen.queryByText(ui.employees.resetConfirmText)).toBeNull();
+
+    resolveReset({
+      id: 'user-1',
+      token: 'r'.repeat(64),
+      path: `/reset/${'r'.repeat(64)}`,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      mailDelivery: { status: 'sent' },
+    });
+    await waitFor(() => expect(hooks.reset.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(ui.employees.resetLinkDone)).toBeNull();
+  });
+
+  it('размонтирование меню до ответа cancel-invitation не закрывает чужую верхнюю карточку (W9-17)', async () => {
+    let resolveCancel!: () => void;
+    hooks.cancel.mutateAsync.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const onCloseCard = vi.fn();
+
+    const { unmount } = render(
+      <EmployeeActionsMenu
+        card={card({ id: 'user-invited', status: 'invited' })}
+        onCloseCard={onCloseCard}
+      />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: ui.employees.inviteCancel }));
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteCancelConfirm }));
+    expect(hooks.cancel.mutateAsync).toHaveBeenCalledTimes(1);
+
+    // Смена карточки через key={card.id} размонтирует экземпляр A до ответа сервера.
+    unmount();
+    resolveCancel();
+    await Promise.resolve();
+    expect(onCloseCard).not.toHaveBeenCalled();
   });
 });

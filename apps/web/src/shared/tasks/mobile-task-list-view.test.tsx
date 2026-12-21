@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TaskListItem } from '@nodus/contracts';
+import { ui, type TaskListItem } from '@nodus/contracts';
 
 import { MobileTaskListView } from './mobile-task-list-view.js';
 
@@ -88,5 +88,24 @@ describe('MobileTaskListView', () => {
       />,
     );
     expect(screen.getByText('Нет задач')).toBeTruthy();
+  });
+
+  it('показывает состояние ошибки и кнопку «Повторить» при isError (W9-18)', () => {
+    const onRetry = vi.fn();
+    render(
+      <MobileTaskListView
+        tasks={[]}
+        isLoading={false}
+        isFetchingNextPage={false}
+        isError
+        onRetry={onRetry}
+        onOpenTask={vi.fn()}
+        containerRef={createRef<HTMLDivElement>()}
+        sentinelRef={createRef<HTMLDivElement>()}
+      />,
+    );
+    expect(screen.getByText(ui.common.loadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

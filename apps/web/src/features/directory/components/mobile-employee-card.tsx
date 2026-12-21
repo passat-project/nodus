@@ -169,7 +169,9 @@ export function MobileEmployeeCard({
                 <Pencil className="size-4" strokeWidth={1.75} />
                 {ui.employees.editProfile}
               </Button>
-              {canManage ? <EmployeeActionsMenu card={card} onCloseCard={onCloseCard} /> : null}
+              {canManage ? (
+                <EmployeeActionsMenu key={card.id} card={card} onCloseCard={onCloseCard} />
+              ) : null}
             </div>
           ) : !isInvited ? (
             <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2.5">
@@ -207,6 +209,7 @@ export function MobileEmployeeCard({
               ) : null}
               {canManage ? (
                 <EmployeeActionsMenu
+                  key={card.id}
                   card={card}
                   onEdit={() => setEditOpen(true)}
                   onCloseCard={onCloseCard}

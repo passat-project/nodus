@@ -124,6 +124,7 @@ model Department {
   id        String      @id @default(uuid()) @db.Uuid
   name      String
   kind      OrgUnitKind @default(management)
+  /// Запрет самоцикла (`parent_id IS DISTINCT FROM id`) закреплён CHECK-ограничением `departments_parent_not_self_check` в SQL-миграции (W9-02).
   parentId     String?     @map("parent_id") @db.Uuid
   headId       String?     @map("head_id") @db.Uuid
   sortOrder    Int         @default(0) @map("sort_order")

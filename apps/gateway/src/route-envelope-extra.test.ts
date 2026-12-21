@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
-import type { RealtimeEnvelope } from '@nodus/contracts';
+import {
+  DIRECTORY_BROADCAST_EVENTS,
+  DIRECTORY_EVENTS,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
 
 import {
   ROLE_ACCESS_CHANGED_EVENT,
@@ -213,5 +217,42 @@ describe('routeEnvelope (дополнительные домены: стикер
     expect(calls.map((c) => [c.type, c.room])).toEqual([
       ['chat.user_state_changed', `user:${USER_A}`],
     ]);
+  });
+
+  it('DIRECTORY_BROADCAST_EVENTS (W9-14): роли, приглашения и перестановка дерева уходят в presence обезличенными', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const sampleEvents = [
+      DIRECTORY_EVENTS.INVITATION_CREATED,
+      DIRECTORY_EVENTS.DEPARTMENT_REORDERED,
+      DIRECTORY_EVENTS.ROLE_CREATED,
+      DIRECTORY_EVENTS.ROLE_UPDATED,
+      DIRECTORY_EVENTS.ROLE_DELETED,
+      DIRECTORY_EVENTS.ROLE_PERMISSIONS_CHANGED,
+      DIRECTORY_EVENTS.ROLE_MEMBERS_CHANGED,
+    ];
+
+    for (const type of sampleEvents) {
+      expect(DIRECTORY_BROADCAST_EVENTS).toContain(type);
+      await routeEnvelope(io, store, {
+        ...envelope(type, { userId: USER_A, email: 'secret@nodus.by', roleId: 'r-1' }),
+        actorId: USER_B,
+      });
+    }
+
+    expect(calls).toHaveLength(sampleEvents.length);
+    for (const [idx, type] of sampleEvents.entries()) {
+      expect(calls[idx]).toEqual({
+        room: 'presence',
+        type,
+        envelope: {
+          type,
+          payload: {},
+          seq: 1,
+          ts: '2026-09-25T00:00:00.000Z',
+        },
+      });
+      expect(calls[idx]!.envelope).not.toHaveProperty('actorId');
+    }
   });
 });

@@ -10,8 +10,7 @@ import { permissionSchema } from '../auth/permission.js';
  *
  * Подписчики: auth (отзыв сессий деактивированного, сброс пароля — #101),
  * search (индекс сотрудника по created/updated/deactivated/activated/deleted),
- * gateway (разрыв WS-сокетов деактивированного, #317). `role.permissions_changed`
- * gateway пока не маршрутизирует: подписчиков у клиентов нет — их добавит #382.
+ * gateway (разрыв WS-сокетов и обезличенная инвалидация кэшей справочника/ролей в `PRESENCE_ROOM`).
  * `user.activated` парен деактивации (AUD-016): сессии не восстанавливаются
  * (сотрудник входит заново), search переиндексирует запись.
  */
@@ -71,19 +70,26 @@ export const DIRECTORY_EVENTS = {
   ROLE_ACCESS_CHANGED: 'directory.role.access_changed',
 } as const;
 
-/** События справочника людей и оргструктуры, обновляющие клиентский кэш сотрудников (`PRESENCE_ROOM`, #1589). */
+/** События справочника людей, оргструктуры и ролей, обновляющие клиентский кэш (`PRESENCE_ROOM`, #1589, W9-14). */
 export const DIRECTORY_BROADCAST_EVENTS = [
   DIRECTORY_EVENTS.USER_CREATED,
   DIRECTORY_EVENTS.USER_UPDATED,
   DIRECTORY_EVENTS.USER_ACTIVATED,
   DIRECTORY_EVENTS.USER_DEACTIVATED,
   DIRECTORY_EVENTS.USER_DELETED,
+  DIRECTORY_EVENTS.INVITATION_CREATED,
   DIRECTORY_EVENTS.DEPARTMENT_CREATED,
   DIRECTORY_EVENTS.DEPARTMENT_UPDATED,
+  DIRECTORY_EVENTS.DEPARTMENT_REORDERED,
   DIRECTORY_EVENTS.DEPARTMENT_DELETED,
   DIRECTORY_EVENTS.POSITION_CREATED,
   DIRECTORY_EVENTS.POSITION_UPDATED,
   DIRECTORY_EVENTS.POSITION_DELETED,
+  DIRECTORY_EVENTS.ROLE_CREATED,
+  DIRECTORY_EVENTS.ROLE_UPDATED,
+  DIRECTORY_EVENTS.ROLE_DELETED,
+  DIRECTORY_EVENTS.ROLE_PERMISSIONS_CHANGED,
+  DIRECTORY_EVENTS.ROLE_MEMBERS_CHANGED,
 ] as const;
 
 export const userDeactivatedPayloadSchema = z.object({

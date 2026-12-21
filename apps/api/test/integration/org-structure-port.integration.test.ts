@@ -162,4 +162,54 @@ describe('Порт оргструктуры: решающие (#441)', () => {
     expect(managers.has(chat.users.c.id)).toBe(false);
     expect(await port.managersOf([])).toEqual(new Map());
   });
+
+  it('subordinateIds: зам не получает начальника и другого зама своего отдела, но видит дочерний отдел и только active (W9-07)', async () => {
+    // a — начальник родительского отдела, b — зам родительского, c — второй зам родительского, d — начальник дочернего.
+    for (const user of [chat.users.a, chat.users.b, chat.users.c, chat.users.d]) {
+      await chat.prisma.user.update({
+        where: { id: user.id },
+        data: { status: 'active', managerId: null, departmentId: null },
+      });
+    }
+    const parent = await department('Родитель зам-теста', chat.users.a.id);
+    const child = await department('Дочерний зам-теста', chat.users.d.id, parent);
+    await chat.prisma.user.update({
+      where: { id: chat.users.a.id },
+      data: { departmentId: parent },
+    });
+    await chat.prisma.user.update({
+      where: { id: chat.users.b.id },
+      data: { departmentId: parent },
+    });
+    await chat.prisma.user.update({
+      where: { id: chat.users.c.id },
+      data: { departmentId: parent },
+    });
+    await chat.prisma.user.update({
+      where: { id: chat.users.d.id },
+      data: { departmentId: child },
+    });
+    await chat.prisma.departmentDeputy.createMany({
+      data: [
+        { departmentId: parent, userId: chat.users.b.id, sortOrder: 0 },
+        { departmentId: parent, userId: chat.users.c.id, sortOrder: 1 },
+      ],
+    });
+
+    // Заместитель b не видит начальника a и со-зама c, но видит начальника дочернего отдела d.
+    expect(await port.subordinateIds(chat.users.b.id)).toEqual([chat.users.d.id]);
+
+    // Начальник a видит всех активных в своём и дочернем отделе.
+    expect((await port.subordinateIds(chat.users.a.id)).sort()).toEqual(
+      [chat.users.b.id, chat.users.c.id, chat.users.d.id].sort(),
+    );
+
+    // Деактивированный сотрудник исключается и из ветки отделов, и из цепочки manager_id.
+    invalidateAllOrgRoleCaches();
+    await chat.prisma.user.update({
+      where: { id: chat.users.d.id },
+      data: { status: 'deactivated', managerId: chat.users.b.id },
+    });
+    expect(await port.subordinateIds(chat.users.b.id)).toEqual([]);
+  });
 });

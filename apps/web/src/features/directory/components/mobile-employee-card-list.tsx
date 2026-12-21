@@ -1,6 +1,13 @@
-import { Mail, Users } from 'lucide-react';
+import { AlertCircle, Mail, Users } from 'lucide-react';
 import { ui, type UserListItem } from '@nodus/contracts';
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
+import { Button } from '@nodus/ui/components/button';
+import {
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
@@ -12,6 +19,10 @@ export interface MobileEmployeeCardListProps {
   users: readonly UserListItem[];
   /** Идёт ли загрузка справочника. */
   isLoading: boolean;
+  /** Ошибка загрузки справочника (W9-18). */
+  isError?: boolean;
+  /** Повторный запрос при ошибке загрузки (W9-18). */
+  onRetry?: () => void;
   /** Открытие карточки сотрудника. */
   onOpenEmployee: (user: UserListItem) => void;
 }
@@ -24,6 +35,8 @@ export interface MobileEmployeeCardListProps {
 export function MobileEmployeeCardList({
   users,
   isLoading,
+  isError = false,
+  onRetry,
   onOpenEmployee,
 }: MobileEmployeeCardListProps) {
   if (isLoading) {
@@ -32,6 +45,28 @@ export function MobileEmployeeCardList({
         {[0, 1, 2, 3, 4].map((i) => (
           <Skeleton key={i} className="h-20 w-full rounded-xl" />
         ))}
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="flex h-full items-center justify-center p-4">
+        <Empty className="border-0">
+          <EmptyMedia variant="icon">
+            <AlertCircle className="size-4" />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>{ui.common.loadError}</EmptyTitle>
+          </EmptyHeader>
+          {onRetry ? (
+            <EmptyContent>
+              <Button variant="ghost" size="sm" onClick={onRetry}>
+                {ui.common.retry}
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
       </div>
     );
   }

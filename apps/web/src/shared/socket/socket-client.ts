@@ -2,7 +2,6 @@ import type { QueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
-import { rolesKeys } from '../api/roles.js';
 import { useAuthStore } from '../auth-store.js';
 import { registerSessionReset } from '../session-reset.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
@@ -10,6 +9,7 @@ import { usePresenceStore } from './presence-store.js';
 import {
   bindSocketDataListeners,
   invalidateAfterReconnect,
+  invalidateAfterRoleAccessChanged,
   invalidateOpenConversations,
 } from './socket-data-listeners.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
@@ -267,13 +267,12 @@ export function connectChatSocket(queryClient: QueryClient): void {
         reauthTimer = null;
         if (socket !== client) return;
         refreshAndReconnect(() => {
-          // После смены прав роли перечитываем `/auth/me` и точечно инвалидируем роли и карточки (#1639).
+          // После смены прав роли перечитываем `/auth/me` и точечно инвалидируем зависимые кэши (#1639).
           if (reauthReason === 'role_access_changed') {
             const refreshMe = useAuthStore.getState().refreshMe;
             void (refreshMe ? refreshMe() : Promise.resolve()).then(() => {
               if (socket !== client) return;
-              void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
-              void queryClient.invalidateQueries({ queryKey: ['directory', 'user'] });
+              invalidateAfterRoleAccessChanged(queryClient);
             });
           }
         });

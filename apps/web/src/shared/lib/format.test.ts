@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   firstNameOf,
+  formatDate,
   formatDateWithYear,
   formatDateTimeCompact,
   formatListTimestamp,
@@ -44,6 +45,37 @@ describe('shortPersonName', () => {
 describe('formatDateTimeCompact (превью ссылки на задачу)', () => {
   it('день.месяц + время без года', () => {
     expect(formatDateTimeCompact(new Date(2026, 10, 12, 14, 5).toISOString())).toBe('12.11, 14:05');
+  });
+});
+
+describe('formatDate — календарные даты YYYY-MM-DD в UTC (W9-20)', () => {
+  it('форматирует date-only строки в UTC без сдвига на −1 день в западных часовых поясах', () => {
+    const usedTimeZones: string[] = [];
+    const descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, 'format');
+    const origGetter = descriptor?.get as
+      ((this: Intl.DateTimeFormat) => (date?: Date | number) => string) | undefined;
+    expect(origGetter).toBeDefined();
+    Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', {
+      configurable: true,
+      get(this: Intl.DateTimeFormat) {
+        usedTimeZones.push(this.resolvedOptions().timeZone);
+        return origGetter!.call(this);
+      },
+    });
+    try {
+      expect(formatDate('2026-12-01')).toBe('1 декабря');
+      expect(formatDate('2026-01-01')).toBe('1 января');
+      expect(usedTimeZones).toEqual(['UTC', 'UTC']);
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', descriptor);
+      }
+    }
+  });
+
+  it('корректно обрабатывает полную ISO-строку и битую дату', () => {
+    expect(formatDate(new Date(2026, 8, 3, 12, 0).toISOString())).toBe('3 сентября');
+    expect(formatDate('не дата')).toBe('Invalid Date');
   });
 });
 

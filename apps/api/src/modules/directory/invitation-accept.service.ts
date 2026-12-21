@@ -48,14 +48,13 @@ export class InvitationAcceptService implements OnModuleDestroy {
     await this.assertNotThrottled(tokenHash);
     const entry = await this.invitations.findByHash('invite', tokenHash);
     if (!entry || entry.revokedAt !== null || entry.expiresAt <= new Date()) {
-      return this.invalidInvite(tokenHash);
+      return await this.invalidInvite(tokenHash);
     }
     if (entry.usedAt !== null) {
       await this.throttle.recordFailure(tokenHash);
       throw new DomainException(ErrorCode.INVITATION_ALREADY_USED, 'Invitation already used');
     }
-    if (entry.user.status !== 'invited') return this.invalidInvite(tokenHash);
-    await this.throttle.reset(tokenHash);
+    if (entry.user.status !== 'invited') return await this.invalidInvite(tokenHash);
     return {
       kind: 'invite',
       displayName: entry.user.displayName,
@@ -140,7 +139,7 @@ export class InvitationAcceptService implements OnModuleDestroy {
     await this.assertNotThrottled(tokenHash);
     const entry = await this.invitations.findByHash('reset', tokenHash);
     if (!entry || entry.revokedAt !== null || entry.expiresAt <= new Date()) {
-      return this.invalidReset(tokenHash);
+      return await this.invalidReset(tokenHash);
     }
     if (entry.usedAt !== null) {
       await this.throttle.recordFailure(tokenHash);
@@ -149,8 +148,7 @@ export class InvitationAcceptService implements OnModuleDestroy {
         'Password reset link already used',
       );
     }
-    if (entry.user.status !== 'active') return this.invalidReset(tokenHash);
-    await this.throttle.reset(tokenHash);
+    if (entry.user.status !== 'active') return await this.invalidReset(tokenHash);
     return {
       kind: 'reset',
       displayName: entry.user.displayName,
@@ -213,6 +211,10 @@ export class InvitationAcceptService implements OnModuleDestroy {
           'Password reset link already used',
         );
       }
+      // W9-03: гасим прочие активные reset-ссылки того же пользователя (defense-in-depth).
+      if (typeof this.invitations.revokeActive === 'function') {
+        await this.invitations.revokeActive(locked.id, 'reset', tx);
+      }
       await this.users.update(locked.id, { passwordHash }, tx);
       await this.eventBus.emit(
         tx,
@@ -261,13 +263,13 @@ export class InvitationAcceptService implements OnModuleDestroy {
     void task.finally(() => this.pendingDeliveries.delete(task));
   }
 
-  private invalidInvite(tokenHash: string): never {
-    void this.throttle.recordFailure(tokenHash);
+  private async invalidInvite(tokenHash: string): Promise<never> {
+    await this.throttle.recordFailure(tokenHash);
     throw new DomainException(ErrorCode.INVITATION_INVALID, 'Invitation token is invalid');
   }
 
-  private invalidReset(tokenHash: string): never {
-    void this.throttle.recordFailure(tokenHash);
+  private async invalidReset(tokenHash: string): Promise<never> {
+    await this.throttle.recordFailure(tokenHash);
     throw new DomainException(ErrorCode.PASSWORD_RESET_INVALID, 'Password reset token is invalid');
   }
 

@@ -3,6 +3,7 @@ import { ErrorCode } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../database/prisma.service.js';
+import { executeBiTable } from './bi-query-drilldown.js';
 import { executeBiDrilldown, joinWhereSql } from './bi-query-executor.js';
 import {
   buildBiEntitySchema,
@@ -188,5 +189,60 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
       'IN (SELECT di."id"::text FROM "dictionary_items" di WHERE di."name" =',
     );
     expect(countSql).not.toContain('COALESCE((SELECT p."name"');
+  });
+
+  it('executeBiTable отдаёт drilldownIdExpr как row_id, сохраняя COUNT и ORDER BY по idExpr (W9-11)', async () => {
+    const spec: BiEntitySqlSpec = {
+      ...makeSpec(),
+      drilldownIdExpr: Prisma.sql`t."assignee_id"`,
+      drilldownEntityKind: 'user',
+    };
+    let idx = 0;
+    const results = [
+      [{ cnt: 2 }],
+      [
+        { row_id: 'u-1', c_0: 'in_progress' },
+        { row_id: 'u-1', c_0: 'done' },
+      ],
+    ];
+    const capturedSql: Prisma.Sql[] = [];
+    const tx = {
+      $queryRaw: vi.fn((first: TemplateStringsArray | Prisma.Sql, ...rest: unknown[]) => {
+        const built = Array.isArray(first)
+          ? Prisma.sql(first as TemplateStringsArray, ...rest)
+          : (first as Prisma.Sql);
+        capturedSql.push(built);
+        return Promise.resolve(results[idx++] ?? []);
+      }),
+    };
+
+    const res = await executeBiTable(
+      tx as never,
+      {
+        entity: 'tasks',
+        measures: [{ fn: 'count' }],
+        columns: ['status'],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+      spec,
+      Prisma.sql`true`,
+      10,
+      '2026-12-01T00:00:00.000Z',
+    );
+
+    expect(res.status).toBe('ok');
+    expect(res.data).toMatchObject({
+      kind: 'table',
+      total: 2,
+      rows: [
+        { id: 'u-1', entityKind: 'user', cells: { status: 'in_progress' } },
+        { id: 'u-1', entityKind: 'user', cells: { status: 'done' } },
+      ],
+    });
+    expect(capturedSql[0]?.sql).toContain('COUNT(DISTINCT t."id")');
+    expect(capturedSql[1]?.sql).toContain('SELECT (t."assignee_id")::text AS row_id');
+    expect(capturedSql[1]?.sql).toContain(', t."id" ASC');
   });
 });

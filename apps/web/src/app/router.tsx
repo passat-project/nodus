@@ -132,18 +132,25 @@ const forgotPasswordRoute = createRoute({
   component: ForgotPasswordPage,
 });
 
+/** Фоновый прогрев текущей сессии на публичных страницах токена (W9-16). */
+const warmPublicAuth = () => {
+  void useAuthStore.getState().bootstrap();
+};
+
 /** Публичные страницы одноразовых ссылок (#101): доступны и анониму, и
  *  вошедшему — смена учётки подтверждается на самой странице. */
 const inviteAcceptRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/invite/$token',
   component: InviteAcceptPage,
+  beforeLoad: warmPublicAuth,
 });
 
 const passwordResetRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reset/$token',
   component: PasswordResetPage,
+  beforeLoad: warmPublicAuth,
 });
 
 const shellRoute = createRoute({

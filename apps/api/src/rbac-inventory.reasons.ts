@@ -17,8 +17,6 @@ const OWN_FAVORITES = 'своё «Избранное» — только запи
 const STICKER_OWNER = 'владелец личного пака; корпоративный — право sticker.manage в сервисе';
 const TASK_ACCESS = 'участие в задаче — политика доступа задач в сервисе (по задаче)';
 const CATALOG = 'общий справочник/каталог для всех сотрудников, без персональных данных (I15)';
-const ABSENCE_OWNER =
-  'своё отсутствие ведёт сам сотрудник; чужие — absence.manage и absence.manage_subordinates';
 const COUNTERPARTIES =
   'общий справочник контрагентов (контакты внешних лиц — ADR-0033); мутации — crm.create/crm.manage';
 const CUSTOM_FIELDS =
@@ -173,9 +171,6 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/stickers/packs/:id': STICKER_BY_ID,
   'GET /chat/urgent/policy': SELF,
   'GET /dictionaries': CATALOG,
-  'POST /absences': ABSENCE_OWNER,
-  'PATCH /absences/:id': ABSENCE_OWNER,
-  'DELETE /absences/:id': ABSENCE_OWNER,
   'PATCH /absences/settings':
     'настройки согласования и напоминаний меняют absence.manage или absence.approve (проверка в сервисе, #1485)',
   'GET /counterparties': COUNTERPARTIES,

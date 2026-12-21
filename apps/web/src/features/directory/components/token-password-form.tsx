@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import type { AcceptInvitationDto, InvitationInfo, PasswordResetInfo } from '@nodus/contracts';
 import {
@@ -75,11 +75,25 @@ export function TokenPasswordForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [switchConfirmed, setSwitchConfirmed] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const [loginFailed, setLoginFailed] = useState(false);
+  /** Синхронный замок от повторного сабмита до перерисовки состояния `pending` (W9-16). */
+  const submittingRef = useRef(false);
 
   const otherUser =
     current !== null && current.email.trim().toLowerCase() !== info.email.trim().toLowerCase();
 
+  /** Завершает вход под целевой учёткой после успешного погашения одноразового токена (W9-16). */
+  async function completeAutoLogin(): Promise<void> {
+    if (useAuthStore.getState().user !== null) {
+      await logout().catch(() => undefined);
+    }
+    await login(info.email, password);
+    await navigate({ to: '/' });
+  }
+
   async function submit(): Promise<void> {
+    if (submittingRef.current) return;
     setPasswordError(null);
     setRepeatError(null);
     setFormError(null);
@@ -92,13 +106,21 @@ export function TokenPasswordForm({
       setPasswordError(policyError);
       return;
     }
+    submittingRef.current = true;
     setPending(true);
+    let didAccept = false;
     try {
-      if (current) await logout();
       await onAccept({ email: email.trim().toLowerCase(), password });
-      await login(info.email, password);
-      await navigate({ to: '/' });
+      didAccept = true;
+      setAccepted(true);
+      await completeAutoLogin();
     } catch (err) {
+      if (didAccept) {
+        setLoginFailed(true);
+        const code = err instanceof ApiError ? err.code : ErrorCode.INTERNAL_ERROR;
+        setFormError(errorMessages[code as ErrorCode] ?? ui.auth.fallbackError);
+        return;
+      }
       if (err instanceof ApiError && isPasswordValidationError(err)) {
         setPasswordError(ui.employees.passwordInvalid);
         return;
@@ -106,11 +128,55 @@ export function TokenPasswordForm({
       const code = err instanceof ApiError ? err.code : ErrorCode.INTERNAL_ERROR;
       setFormError(errorMessages[code as ErrorCode] ?? ui.auth.fallbackError);
     } finally {
+      submittingRef.current = false;
       setPending(false);
     }
   }
 
-  if (otherUser && !switchConfirmed) {
+  /** Повторный вход без повторного вызова `onAccept` для уже погашенного токена (W9-16). */
+  async function retryLogin(): Promise<void> {
+    if (submittingRef.current) return;
+    setFormError(null);
+    submittingRef.current = true;
+    setPending(true);
+    try {
+      await completeAutoLogin();
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : ErrorCode.INTERNAL_ERROR;
+      setFormError(errorMessages[code as ErrorCode] ?? ui.auth.fallbackError);
+    } finally {
+      submittingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  if (accepted && loginFailed) {
+    const doneTitle =
+      mode === 'invite' ? ui.employees.invitePageActivatedTitle : ui.employees.resetPageSavedTitle;
+    return (
+      <div className="flex flex-col gap-4 text-center">
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-semibold text-foreground">{doneTitle}</h1>
+          <p className="text-sm text-muted-foreground">{ui.employees.tokenLoginFailedHint}</p>
+        </div>
+        {formError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {formError}
+          </p>
+        ) : null}
+        <div className="flex flex-col gap-2">
+          <Button type="button" disabled={pending} onClick={() => void retryLogin()}>
+            {ui.employees.tokenRetryLogin}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void navigate({ to: '/login' })}>
+            {ui.auth.forgotPasswordBackToLogin}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (otherUser && !switchConfirmed && !accepted) {
     return (
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">

@@ -15,7 +15,6 @@ import { useAssigneeTasks, useMemberProjects } from '../../../shared/api/user-re
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileTaskListView } from '../../../shared/tasks/mobile-task-list-view.js';
-import { ProjectIdentityIcon } from '../../../shared/ui/project-identity-icon.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
@@ -31,11 +30,7 @@ import {
   projectSearchText,
   useProjectFilterDefs,
 } from '../../../shared/views/project-filter-fields.js';
-import {
-  ProjectRoleChip,
-  ProjectStatusChip,
-  useProjectTableFields,
-} from '../../../shared/views/project-table-fields.js';
+import { useProjectTableFields } from '../../../shared/views/project-table-fields.js';
 import {
   TASK_EXCLUDE_FROM_SERVER_TREE,
   taskBuiltinPresets,
@@ -44,6 +39,7 @@ import {
 } from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
+import { MobileEmployeeProjectsList } from './mobile-employee-projects-list.js';
 
 /**
  * Вкладки «Задачи»/«Проекты» карточки сотрудника — ПОЛНОЦЕННЫЕ журналы по
@@ -89,7 +85,7 @@ export function EmployeeTasksTab({
     }),
     [toolbar.serverFilter],
   );
-  const { data, isLoading, isError } = useAssigneeTasks(userId, search, extParams);
+  const { data, isLoading, isError, refetch } = useAssigneeTasks(userId, search, extParams);
   const tasks = data?.items ?? [];
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
   const fields = useTaskTableFields();
@@ -136,6 +132,8 @@ export function EmployeeTasksTab({
             tasks={rows}
             isLoading={isLoading}
             isFetchingNextPage={false}
+            isError={isError}
+            onRetry={() => void refetch()}
             onOpenTask={(taskId) => openCard({ kind: 'task', id: taskId })}
             containerRef={containerRef}
             sentinelRef={sentinelRef}
@@ -153,6 +151,7 @@ export function EmployeeTasksTab({
             rowKey={(task) => task.id}
             isLoading={isLoading}
             isError={isError}
+            onRetry={() => void refetch()}
             emptyTitle={ui.employees.noTasks}
             onOpenRow={(task, rowEl) =>
               openCard({ kind: 'task', id: task.id }, rowEl.getBoundingClientRect())
@@ -209,7 +208,7 @@ export function EmployeeProjectsTab({ userId }: { userId: string }) {
     (activeSavedView && hasArchivedRule(effectiveFilterTree(activeSavedView)))
       ? 'all'
       : undefined);
-  const { data, isLoading, isError } = useMemberProjects(userId, {
+  const { data, isLoading, isError, refetch } = useMemberProjects(userId, {
     enabled: projectsAvailable(),
     search,
     ext: extParams,
@@ -247,44 +246,13 @@ export function EmployeeProjectsTab({ userId }: { userId: string }) {
       </CardTabToolbar>
       <div className="min-h-0 flex-1">
         {isMobile ? (
-          rows.length === 0 && !isLoading ? (
-            <div className="flex h-full items-center justify-center p-4">
-              <p className="text-center text-sm text-muted-foreground">{ui.employees.noProjects}</p>
-            </div>
-          ) : (
-            <div className="h-full overflow-y-auto px-3 py-2">
-              <div className="flex flex-col gap-2">
-                {rows.map((project) => (
-                  <button
-                    key={project.id}
-                    type="button"
-                    onClick={() => openCard({ kind: 'project', id: project.id })}
-                    className="flex w-full flex-col gap-1.5 rounded-xl border border-border bg-card p-3 text-left transition-colors active:bg-accent/50"
-                  >
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <ProjectIdentityIcon color={project.color} className="size-4 shrink-0" />
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {project.name}
-                        </span>
-                      </div>
-                      <ProjectStatusChip project={project} />
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      {project.code ? (
-                        <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {project.code}
-                        </span>
-                      ) : (
-                        <span />
-                      )}
-                      <ProjectRoleChip project={project} />
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )
+          <MobileEmployeeProjectsList
+            projects={rows}
+            isLoading={isLoading}
+            isError={isError}
+            onRetry={() => void refetch()}
+            onOpenProject={(projectId) => openCard({ kind: 'project', id: projectId })}
+          />
         ) : (
           <DataTable
             viewKey="directory.projects"
@@ -295,6 +263,7 @@ export function EmployeeProjectsTab({ userId }: { userId: string }) {
             rowKey={(project) => project.id}
             isLoading={isLoading}
             isError={isError}
+            onRetry={() => void refetch()}
             emptyTitle={ui.employees.noProjects}
             onOpenRow={(project, rowEl) =>
               openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect())

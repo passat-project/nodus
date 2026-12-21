@@ -7,9 +7,9 @@ export function deputyIdsOf(row: DepartmentRow): string[] {
   return (row.deputies ?? []).map((deputy) => deputy.userId);
 }
 
-/** Уникальные id с сохранением порядка первого вхождения. */
+/** Уникальные канонические UUID (lowercase) с сохранением порядка первого вхождения (W9-02). */
 export function uniqueIds(ids: readonly string[]): string[] {
-  return [...new Set(ids)];
+  return [...new Set(ids.map((id) => id.toLowerCase()))];
 }
 
 /** DTO узла дерева: денормализованные имена и заместители (#817). */

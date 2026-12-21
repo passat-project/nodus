@@ -3,6 +3,7 @@ import {
   DIRECTORY_EVENTS,
   ErrorCode,
   Permission,
+  SystemRole,
   type AuthUser,
   type Role,
   type RoleMembers,
@@ -17,10 +18,12 @@ import {
   type RoleMembershipReader,
 } from '../../core/ports/role-membership.port.js';
 import { avatarUrlOf } from './avatar-url.js';
+import { DepartmentsRepository } from './departments.repository.js';
 import { toRoleDto } from './role-dto.js';
 import { RoleAudienceRepository } from './role-audience.repository.js';
 import { catalogPermissions, isLockedRole, notHeld } from './role-permission-rules.js';
 import { RolesRepository, type RoleRecord } from './roles.repository.js';
+import { UsersRepository } from './users.repository.js';
 
 type MemberKind = 'user' | 'department';
 
@@ -42,6 +45,8 @@ export class RoleMembersService {
     private readonly signedUrls: SignedUrlService,
     private readonly audience: RoleAudienceRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    private readonly departments: DepartmentsRepository,
+    private readonly users: UsersRepository,
   ) {}
 
   async listMembers(roleId: string): Promise<RoleMembers> {
@@ -81,6 +86,19 @@ export class RoleMembersService {
     actor: AuthUser,
   ): Promise<Role> {
     return this.tx.run(async (tx) => {
+      // Глобальный порядок замков DAG (W9-05):
+      // department: tree → department → adminRole → role
+      // user:       adminRole → user → role (согласовано с users-update/users-lifecycle)
+      if (kind === 'department') {
+        await this.departments.lockTree(tx);
+        if (add) {
+          await this.departments.lockForUpdate(targetId, tx);
+        }
+        await this.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx);
+      } else {
+        await this.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx);
+        await this.users.lockForUpdate(targetId, tx);
+      }
       if (!(await this.roles.lockForUpdate(roleId, tx))) {
         throw DomainException.notFound('Role not found');
       }

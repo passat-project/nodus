@@ -18,6 +18,9 @@ const MAX_DEPTH = 32;
 export class OrgStructureProvider implements OrgStructureReader {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Все активные подчинённые сотрудника по оргструктуре и цепочке `manager_id`:
+   *  для руководителя и дочерних отделов — весь активный состав, для заместителя
+   *  в собственном отделе — без начальника и других заместителей того же отдела. */
   async subordinateIds(userId: string): Promise<string[]> {
     return getOrLoadOrgRoleCache(
       this.prisma,
@@ -25,29 +28,53 @@ export class OrgStructureProvider implements OrgStructureReader {
       async () => {
         const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
           WITH RECURSIVE
-            led AS (
+            own_head AS (
               SELECT d.id FROM departments d
-              WHERE d.is_active
-                AND d.kind = 'management'
+              WHERE d.is_active AND d.kind = 'management' AND d.head_id = ${userId}::uuid
+            ),
+            own_deputy AS (
+              SELECT d.id, d.head_id FROM departments d
+              WHERE d.is_active AND d.kind = 'management'
+                AND EXISTS (
+                  SELECT 1 FROM department_deputies dd
+                  WHERE dd.department_id = d.id AND dd.user_id = ${userId}::uuid
+                )
+            ),
+            descendants AS (
+              SELECT d.id FROM departments d
+              WHERE d.is_active AND d.kind = 'management'
                 AND (
-                  d.head_id = ${userId}::uuid
-                  OR EXISTS (
-                    SELECT 1 FROM department_deputies dd
-                    WHERE dd.department_id = d.id AND dd.user_id = ${userId}::uuid
-                  )
+                  d.parent_id IN (SELECT id FROM own_head)
+                  OR d.parent_id IN (SELECT id FROM own_deputy)
                 )
               UNION
-              SELECT d.id FROM departments d JOIN led ON d.parent_id = led.id
+              SELECT d.id FROM departments d JOIN descendants ds ON d.parent_id = ds.id
               WHERE d.is_active AND d.kind = 'management'
+            ),
+            full_depts AS (
+              SELECT id FROM own_head
+              UNION
+              SELECT id FROM descendants
             ),
             chain AS (
               SELECT id FROM users WHERE manager_id = ${userId}::uuid
               UNION
               SELECT u.id FROM users u JOIN chain ON u.manager_id = chain.id
             )
-          SELECT id FROM chain
+          SELECT u.id FROM chain JOIN users u ON u.id = chain.id AND u.status = 'active'
           UNION
-          SELECT u.id FROM users u WHERE u.department_id IN (SELECT id FROM led)
+          SELECT u.id FROM users u
+          WHERE u.status = 'active' AND u.department_id IN (SELECT id FROM full_depts)
+          UNION
+          SELECT u.id FROM own_deputy od
+          JOIN users u ON u.department_id = od.id
+          WHERE u.status = 'active'
+            AND od.id NOT IN (SELECT id FROM full_depts)
+            AND (od.head_id IS NULL OR u.id <> od.head_id)
+            AND NOT EXISTS (
+              SELECT 1 FROM department_deputies dd
+              WHERE dd.department_id = od.id AND dd.user_id = u.id
+            )
         `);
         return rows.map((r) => r.id).filter((id) => id !== userId);
       },

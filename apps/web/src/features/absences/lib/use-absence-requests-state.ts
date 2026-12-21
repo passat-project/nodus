@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Permission,
   ui,
   type Absence,
   type AbsenceRequestItem,
@@ -12,6 +13,7 @@ import {
 import { toast } from 'sonner';
 
 import { useAbsenceCounters } from '../../../shared/api/absence-counters.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
@@ -43,7 +45,10 @@ export function useAbsenceRequestsState({
   scrollRoot: HTMLDivElement | null;
 }) {
   const { data: counters } = useAbsenceCounters();
-  const canApprove = counters?.canApprove ?? false;
+  const hasApprovePermission = useAuthStore(
+    (s) => s.user?.permissions?.includes(Permission.ABSENCE_APPROVE) ?? false,
+  );
+  const canApprove = counters?.canApprove ?? hasApprovePermission;
 
   const resolveDefaultTab = useCallback(
     (requested?: AbsenceRequestsTab): AbsenceRequestsTab => {

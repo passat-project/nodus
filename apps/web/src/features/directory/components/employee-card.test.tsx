@@ -3,8 +3,9 @@
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UserCard, UserListItem } from '@nodus/contracts';
+import { ErrorCode, errorMessages, ui, type UserCard, type UserListItem } from '@nodus/contracts';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { stageEmployeeCardTab } from '../../../shared/chat/employee-card-nav.js';
 import { EmployeeCard } from './employee-card.js';
@@ -21,6 +22,22 @@ const THIRD = '33333333-3333-4333-8333-333333333333';
 
 const state = vi.hoisted(() => ({
   loading: false,
+  isError: false,
+  error: null as unknown,
+  refetchCard: vi.fn(),
+  users: null as UserListItem[] | null,
+  usersFetching: false,
+  refetchUsers: vi.fn(),
+  departments: [] as {
+    id: string;
+    name: string;
+    depth: number;
+    isActive: boolean;
+    headId: string | null;
+    deputyIds: string[];
+  }[],
+  positions: [] as { id: string; name: string }[],
+  lastProfileListItem: null as UserListItem | null,
   directEnabled: [] as boolean[],
   directData: undefined as { id: string } | null | undefined,
   resetQueries: vi.fn(),
@@ -42,7 +59,7 @@ const USERS = [user(ME, 'Я Сам'), user(OTHER, 'Иван Петров'), user
 
 vi.mock('../api/directory-api.js', () => ({
   useUserCard: (id: string) => ({
-    data: (state.loading
+    data: (state.loading || state.isError
       ? undefined
       : id === THIRD
         ? OTHER_CARD
@@ -50,12 +67,22 @@ vi.mock('../api/directory-api.js', () => ({
           ? { ...CARD, id: ME, displayName: 'Я Сам' }
           : CARD) as UserCard | undefined,
     isLoading: state.loading,
+    isError: state.isError,
+    error: state.error,
+    refetch: state.refetchCard,
   }),
-  useUsersList: () => ({ data: { items: USERS } }),
+  useUsersList: () => ({
+    data: { items: state.users ?? USERS },
+    isFetching: state.usersFetching,
+    refetch: state.refetchUsers,
+  }),
+  usePositions: () => ({ data: state.positions }),
   useEmployeePresence: () => 'online',
 }));
 vi.mock('../lib/use-can-manage-directory.js', () => ({ useCanManageDirectory: () => false }));
-vi.mock('../../../shared/api/departments-list.js', () => ({ useDepartmentsList: () => [] }));
+vi.mock('../../../shared/api/departments-list.js', () => ({
+  useDepartmentsList: () => state.departments,
+}));
 vi.mock('../../../shared/api/user-relations.js', () => ({
   useAssigneeTasks: () => ({ data: { items: [] }, isLoading: false }),
   useMemberProjects: () => ({ data: { items: [] }, isLoading: false }),
@@ -74,7 +101,10 @@ vi.mock('../../../shared/chat/conversation-pane.js', () => ({
   ConversationPane: () => <div>лента диалога</div>,
 }));
 vi.mock('./employee-profile-tab.js', () => ({
-  EmployeeProfileTab: () => <div>поля профиля</div>,
+  EmployeeProfileTab: ({ listItem }: { listItem: UserListItem }) => {
+    state.lastProfileListItem = listItem;
+    return <div>поля профиля</div>;
+  },
 }));
 vi.mock('./employee-journal-tabs.js', () => ({
   EmployeeTasksTab: () => <div>журнал задач</div>,
@@ -102,6 +132,15 @@ vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
 
 beforeEach(() => {
   state.loading = false;
+  state.isError = false;
+  state.error = null;
+  state.refetchCard = vi.fn();
+  state.users = null;
+  state.usersFetching = false;
+  state.refetchUsers = vi.fn();
+  state.departments = [];
+  state.positions = [];
+  state.lastProfileListItem = null;
   state.directEnabled = [];
   useAuthStore.setState({
     user: { id: ME, email: 'me@nodus.by', displayName: 'Я Сам', permissions: [] },
@@ -255,5 +294,55 @@ describe('EmployeeCard — анатомия #750', () => {
     } finally {
       state.directData = undefined;
     }
+  });
+
+  it('ошибки 404/403 без retry и 5xx с кнопкой «Повторить» (W9-15)', () => {
+    state.isError = true;
+    state.error = new ApiError(ErrorCode.NOT_FOUND, 'Not found', 404);
+    const { rerender } = render(<EmployeeCard userId={OTHER} />);
+    expect(screen.getByText(ui.employees.employeeNotFound)).not.toBeNull();
+    expect(screen.queryByRole('button', { name: ui.common.retry })).toBeNull();
+
+    state.error = new ApiError(ErrorCode.FORBIDDEN, 'Forbidden', 403);
+    rerender(<EmployeeCard userId={OTHER} />);
+    expect(screen.getByText(errorMessages[ErrorCode.FORBIDDEN])).not.toBeNull();
+    expect(screen.queryByRole('button', { name: ui.common.retry })).toBeNull();
+
+    state.error = new ApiError(ErrorCode.INTERNAL_ERROR, 'Server error', 500);
+    rerender(<EmployeeCard userId={OTHER} />);
+    expect(screen.getByText(ui.common.loadError)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(state.refetchCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('отсутствие строки в usersList не блокирует карточку: собирает fallback и однократно рефетчит список (W9-15)', () => {
+    state.users = [user(ME, 'Я Сам')];
+    const dep = {
+      id: 'dep-1',
+      name: 'Проектный отдел',
+      depth: 0,
+      isActive: true,
+      headId: null,
+      deputyIds: [],
+    };
+    state.departments = [dep];
+    state.positions = [{ id: 'pos-1', name: 'Инженер' }];
+    Object.assign(CARD, {
+      email: 'ivan@nodus.by',
+      status: 'active',
+      departmentId: 'dep-1',
+      positionId: 'pos-1',
+    });
+    const { rerender } = render(<EmployeeCard userId={OTHER} />);
+    expect(screen.getByText('поля профиля')).not.toBeNull();
+    expect(state.lastProfileListItem).toMatchObject({
+      id: OTHER,
+      displayName: 'Иван Петров',
+      departmentName: 'Проектный отдел',
+      positionName: 'Инженер',
+    });
+    expect(state.refetchUsers).toHaveBeenCalledTimes(1);
+    rerender(<EmployeeCard userId={OTHER} />);
+    expect(state.refetchUsers).toHaveBeenCalledTimes(1);
   });
 });
