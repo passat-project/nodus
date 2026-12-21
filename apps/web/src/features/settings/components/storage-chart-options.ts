@@ -120,7 +120,15 @@ export function buildCategoryBarsOption(
   return {
     animationDuration: 240,
     animationEasing: 'cubicOut',
-    grid: { left: 4, right: 56, top: 6, bottom: 6, containLabel: true },
+    // Подписи оси внутри границ сетки (канон ECharts 6, containLabel deprecated, #1647).
+    grid: {
+      left: 4,
+      right: 56,
+      top: 6,
+      bottom: 6,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
     tooltip: {
       ...baseTooltip(palette),
       trigger: 'axis',
@@ -189,7 +197,15 @@ export function buildMonthlyGrowthOption(
   return {
     animationDuration: 240,
     animationEasing: 'cubicOut',
-    grid: { left: 6, right: 10, top: 14, bottom: 4, containLabel: true },
+    // Подписи оси внутри границ сетки (канон ECharts 6, containLabel deprecated, #1647).
+    grid: {
+      left: 6,
+      right: 10,
+      top: 14,
+      bottom: 4,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
     tooltip: {
       ...baseTooltip(palette),
       trigger: 'axis',
