@@ -261,7 +261,14 @@ describe('AiProviderDialog: правка', () => {
 
     expect(screen.getByText(`${strings.apiKeyStored} (…abcd)`)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: strings.apiKeyReplace }));
-    fireEvent.change(screen.getByLabelText(strings.apiKey), { target: { value: 'sk-new' } });
+    const keyInput = screen.getByLabelText(strings.apiKey) as HTMLInputElement;
+    const toggle = screen.getByRole('button', { name: ui.auth.showPassword });
+    expect(keyInput.type).toBe('password');
+    fireEvent.click(toggle);
+    expect(keyInput.type).toBe('text');
+    fireEvent.click(toggle);
+    expect(keyInput.type).toBe('password');
+    fireEvent.change(keyInput, { target: { value: 'sk-new' } });
 
     submit(ui.common.save);
 

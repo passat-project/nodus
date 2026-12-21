@@ -1089,6 +1089,12 @@
       overscroll-behavior: none;
     }
   }
+  /* Нативный глазик и кнопка очистки пароля в Edge / WebView2: скрываем,
+     чтобы рядом с единым переключателем PasswordInput не появлялся второй глазик (#1722). */
+  input[type='password']::-ms-reveal,
+  input[type='password']::-ms-clear {
+    display: none;
+  }
   /* Едва заметный скроллбар (3px), не спорящий с контуром связи. */
   * {
     scrollbar-width: thin;
