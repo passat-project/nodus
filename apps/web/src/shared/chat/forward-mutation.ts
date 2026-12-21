@@ -5,12 +5,19 @@ import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
+import { currentSessionEpoch } from '../lib/session-epoch.js';
 import { chatKeys } from './chat-keys.js';
 import { cachedConversation } from './chat-queries.js';
 import { invalidateChatConversationMutation } from './conversation-list-invalidation.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 import { patchConversationLastMessage } from './ws-apply-conversations.js';
 import { applyBufferedReadsToMessage } from './ws-apply-read-by.js';
+
+/** Итог синхронного применения пересланной пачки в кэши ленты и треда. */
+export interface ForwardApplyResult {
+  needListRefetch: boolean;
+  needThreadRefetch: boolean;
+}
 
 /** Переменные мутации пересылки сообщений. */
 export interface ForwardMessagesVars {
@@ -82,16 +89,18 @@ function mergeConfirmedBatch(
 /**
  * Синхронно применяет ответ пересылки (`ChatMessage[]`) в кэши ленты и открытого
  * треда, чтобы `ScrollEndResponder` считал прокрутку уже по новым сообщениям, а не
- * по старому `scrollHeight` до завершения `invalidateQueries`. Возвращает `true`,
- * если целевой кэш уже актуален без дополнительного рефеча.
+ * по старому `scrollHeight` до завершения `invalidateQueries`. Возвращает флаги
+ * необходимости точечного рефеча основной ленты и/или открытого треда.
  */
 export function applyForwardedMessages(
   qc: QueryClient,
   targetId: string,
   threadRootId: string | null,
   created: readonly ChatMessage[],
-): boolean {
-  if (created.length === 0) return false;
+): ForwardApplyResult {
+  if (created.length === 0) {
+    return { needListRefetch: true, needThreadRefetch: threadRootId !== null };
+  }
   const meId = useAuthStore.getState().user?.id ?? null;
   const isDirect = cachedConversation(qc, targetId)?.type === 'direct';
   const sorted = [...created]
@@ -112,24 +121,26 @@ export function applyForwardedMessages(
   }
 
   if (threadRootId === null) {
-    return listMerged !== null;
+    return { needListRefetch: listMerged === null, needThreadRefetch: false };
   }
 
   const threadKey = chatKeys.thread(targetId, threadRootId);
   const threadOld = qc.getQueryData<Paginated<ChatMessage>>(threadKey);
+  const needListRefetch = listOld !== undefined && listMerged === null;
   if (!threadOld) {
-    return listMerged !== null;
+    return { needListRefetch, needThreadRefetch: false };
   }
   const threadMerged = mergeConfirmedBatch(threadOld, sorted, null);
   if (threadMerged && threadMerged.addedCount > 0) {
     qc.setQueryData<Paginated<ChatMessage>>(threadKey, threadMerged.next);
   }
-  return threadMerged !== null && (listOld === undefined || listMerged !== null);
+  return { needListRefetch, needThreadRefetch: threadMerged === null };
 }
 
 /**
  * Пересылка сообщений (линия A #87): после ответа сервера синхронно кладёт
- * созданные копии в кэш (при дыре по `seq` ждёт рефеч) и ровно один раз
+ * созданные копии в кэш (при дыре по `seq` точечно перезапрашивает только
+ * отставшую ленту/тред без блокировки `onSuccess` композера) и ровно один раз
  * запрашивает докрутку ленты-приёмника в самый низ.
  */
 export function useForwardMessages() {
@@ -141,17 +152,38 @@ export function useForwardMessages() {
         body: vars.body,
       }),
 
-    onSuccess: async (created, vars) => {
+    onSuccess: (created, vars) => {
       const threadRootId = vars.body.threadRootId ?? null;
       const scope = resolveForwardScrollScope(qc, vars.targetId, threadRootId, vars.scrollScope);
-      const applied = applyForwardedMessages(qc, vars.targetId, threadRootId, created);
+      const status = applyForwardedMessages(qc, vars.targetId, threadRootId, created);
       invalidateChatConversationMutation(qc, vars.targetId);
-      if (!applied) {
-        // При дыре в `seq` или не прогретом кэше докручиваем строго ПОСЛЕ рефеча,
-        // иначе ScrollEndResponder сработает по старому scrollHeight вхолостую.
-        await qc.invalidateQueries({ queryKey: chatKeys.messages(vars.targetId) });
+
+      const refetchTasks: Promise<void>[] = [];
+      if (status.needListRefetch) {
+        refetchTasks.push(
+          qc.invalidateQueries({ queryKey: chatKeys.messages(vars.targetId), exact: true }),
+        );
       }
-      useScrollEndStore.getState().request(scope, 'smooth');
+      if (status.needThreadRefetch && threadRootId) {
+        refetchTasks.push(
+          qc.invalidateQueries({ queryKey: chatKeys.thread(vars.targetId, threadRootId) }),
+        );
+      }
+      if (refetchTasks.length === 0) {
+        useScrollEndStore.getState().request(scope, 'smooth');
+      } else {
+        // Не делаем onSuccess async, чтобы ForwardBanner и тост успеха не висели
+        // на медленном GET /messages; докрутку ждём только для нужного ключа с проверкой сессии.
+        const epoch = currentSessionEpoch();
+        void Promise.all(refetchTasks).then(
+          () => {
+            if (currentSessionEpoch() === epoch) {
+              useScrollEndStore.getState().request(scope, 'smooth');
+            }
+          },
+          () => undefined,
+        );
+      }
       // Тостов здесь нет: пересылка одиночная (вердикт 24.09); тост успеха —
       // в композере-инициаторе (use-composer-submit).
     },

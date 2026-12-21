@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, ConversationListItem, Paginated } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
+import { nextSessionEpoch } from '../lib/session-epoch.js';
 import { chatKeys } from './chat-keys.js';
 import { getMessageEnterKind, resetFeedEnterRegistry } from './feed-enter-motion.js';
 import {
@@ -203,25 +204,22 @@ describe('useForwardMessages и порядок докрутки ленты', () 
     const unsubQuery = observer.subscribe(() => {});
 
     const { result } = renderHook(() => useForwardMessages(), { wrapper: makeWrapper(client) });
-    let done = false;
     await act(async () => {
-      void result.current
-        .mutateAsync({
-          targetId: CONV_ID,
-          body: { sourceConversationId: SOURCE_ID, messageIds: ['s1'], threadRootId: null },
-        })
-        .then(() => {
-          done = true;
-        });
+      // Мутация НЕ блокируется ожиданием фонового рефеча ленты.
+      await result.current.mutateAsync({
+        targetId: CONV_ID,
+        body: { sourceConversationId: SOURCE_ID, messageIds: ['s1'], threadRootId: null },
+      });
     });
 
     expect(useScrollEndStore.getState().requests[`conversation:${CONV_ID}`]).toBeUndefined();
-    expect(done).toBe(false);
 
     await act(async () => {
       resolveRefetch(jsonRes({ items: fullPage, nextCursor: null }));
     });
-    await waitFor(() => expect(done).toBe(true));
+    await waitFor(() =>
+      expect(useScrollEndStore.getState().requests[`conversation:${CONV_ID}`]?.nonce).toBe(1),
+    );
 
     expect(cachedIds(client, chatKeys.messages(CONV_ID))).toEqual([
       'm1',
@@ -230,7 +228,49 @@ describe('useForwardMessages и порядок докрутки ленты', () 
       'm4',
       'fwd-5',
     ]);
-    expect(useScrollEndStore.getState().requests[`conversation:${CONV_ID}`]?.nonce).toBe(1);
+    unsubQuery();
+  });
+
+  it('не запрашивает докрутку после рефеча, если во время ожидания сменилась эпоха сессии', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seed(client, chatKeys.messages(CONV_ID), [makeMsg({ id: 'm1', seq: 1 })]);
+    let resolveRefetch!: (res: Response) => void;
+    const refetchPromise = new Promise<Response>((res) => {
+      resolveRefetch = res;
+    });
+    const created = [makeMsg({ id: 'fwd-5', seq: 5 })];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') return jsonRes(created, 201);
+        if (String(input).includes(`/chat/conversations/${CONV_ID}/messages`))
+          return refetchPromise;
+        return jsonRes({ items: [], nextCursor: null });
+      }),
+    );
+    const observer = new QueryObserver<Paginated<ChatMessage>>(client, {
+      queryKey: chatKeys.messages(CONV_ID),
+      staleTime: Infinity,
+      queryFn: async () =>
+        (await (
+          await fetch(`/api/v1/chat/conversations/${CONV_ID}/messages?limit=100`)
+        ).json()) as Paginated<ChatMessage>,
+    });
+    const unsubQuery = observer.subscribe(() => {});
+
+    const { result } = renderHook(() => useForwardMessages(), { wrapper: makeWrapper(client) });
+    await act(async () => {
+      await result.current.mutateAsync({
+        targetId: CONV_ID,
+        body: { sourceConversationId: SOURCE_ID, messageIds: ['s1'], threadRootId: null },
+      });
+    });
+    nextSessionEpoch();
+    await act(async () => {
+      resolveRefetch(jsonRes({ items: created, nextCursor: null }));
+    });
+    await Promise.resolve();
+    expect(useScrollEndStore.getState().requests[`conversation:${CONV_ID}`]).toBeUndefined();
     unsubQuery();
   });
 
@@ -242,7 +282,10 @@ describe('useForwardMessages и порядок докрутки ленты', () 
 
     const reply1 = makeMsg({ id: 'r1', seq: 2, threadRootId: ROOT_ID });
     const reply2 = makeMsg({ id: 'r2', seq: 3, threadRootId: ROOT_ID });
-    expect(applyForwardedMessages(client, CONV_ID, ROOT_ID, [reply1, reply2])).toBe(true);
+    expect(applyForwardedMessages(client, CONV_ID, ROOT_ID, [reply1, reply2])).toEqual({
+      needListRefetch: false,
+      needThreadRefetch: false,
+    });
 
     const listPage = client.getQueryData<Paginated<ChatMessage>>(chatKeys.messages(CONV_ID));
     expect(listPage?.items[0]?.threadRepliesCount).toBe(2);
@@ -268,7 +311,7 @@ describe('useForwardMessages и порядок докрутки ленты', () 
     expect(getMessageEnterKind(stableMessageKey(otherNew))).toBe('incoming');
   });
 
-  it('при дыре в открытом треде возвращает false (чтобы докрутка ждала рефеч треда)', () => {
+  it('при дыре только в открытом треде помечает точечный рефеч треда без рефеча ленты', () => {
     const client = new QueryClient();
     const root = makeMsg({ id: ROOT_ID, seq: 1 });
     seed(client, chatKeys.messages(CONV_ID), [
@@ -279,7 +322,10 @@ describe('useForwardMessages и порядок докрутки ленты', () 
     seed(client, chatKeys.thread(CONV_ID, ROOT_ID), [root]);
 
     const reply = makeMsg({ id: 'r4', seq: 4, threadRootId: ROOT_ID });
-    expect(applyForwardedMessages(client, CONV_ID, ROOT_ID, [reply])).toBe(false);
+    expect(applyForwardedMessages(client, CONV_ID, ROOT_ID, [reply])).toEqual({
+      needListRefetch: false,
+      needThreadRefetch: true,
+    });
     expect(cachedIds(client, chatKeys.messages(CONV_ID))).toEqual([
       ROOT_ID,
       'other-2',
