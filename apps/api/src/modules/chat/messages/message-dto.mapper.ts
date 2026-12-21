@@ -241,7 +241,7 @@ export class MessageDtoMapper {
         forwardedFrom: buildForwardedFrom(
           row,
           refs,
-          accessibleSources === null || accessibleSources.has(row.fwdConversationId),
+          accessibleSources === null || accessibleSources.has(row.fwdConversationId ?? ''),
         ),
         readAt: computeReadAt(row, cursorsFor(row), ctx.viewerId, {
           soloConversation: isSoloFeedMessage(row, membersFor(ctx, row.conversationId)),
