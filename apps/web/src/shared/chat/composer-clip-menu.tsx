@@ -8,6 +8,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useIsTouchOrMobile } from '../lib/use-mobile.js';
 import { ComposerClipMobileSheet } from './composer-clip-mobile-sheet.js';
 import { addFiles } from './composer-files.js';
+import { focusComposerWhenFree } from './composer-focus.js';
 import { captureComposerSelection } from './composer-insert-registry.js';
 import { useEntityLinkPickerDialog, usePollDialog } from './dialog-stores.js';
 
@@ -138,6 +139,9 @@ export function ComposerClipMenu({
   function onPickFiles(event: React.ChangeEvent<HTMLInputElement>) {
     addFiles(draftKey, Array.from(event.target.files ?? []));
     event.target.value = '';
+    // Возврат каретки в текст после проводника (#1558 п.4): диалог забрал
+    // фокус — продолжать печатать можно сразу, без клика в поле.
+    focusComposerWhenFree(draftKey);
   }
 
   function onPickType(input: HTMLInputElement | null) {
