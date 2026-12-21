@@ -95,6 +95,7 @@ export function useComposerSubmit({
       forward.mutate(
         {
           targetId: target.conversationId,
+          scrollScope: focusId,
           body: {
             sourceConversationId: target.sourceConversationId,
             messageIds: target.messageIds,
@@ -107,9 +108,8 @@ export function useComposerSubmit({
           onSuccess: () => {
             useForwardPending.getState().clear(focusId);
             toast.success(ui.chat.forwardDone);
-            // Догон и фокус приёмника — ПОСЛЕ успеха (раунд 3): раньше нонс
-            // ставился до ответа сервера и гасился о невставшие сообщения.
-            useScrollEndStore.getState().request(focusId, 'smooth');
+            // Догон ленты запрашивает useForwardMessages строго ПОСЛЕ попадания
+            // пересланной пачки в кэш; здесь только возвращаем фокус в композер.
             focusComposer(focusId);
           },
           onError: () => {
