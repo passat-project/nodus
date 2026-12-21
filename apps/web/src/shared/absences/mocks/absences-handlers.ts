@@ -270,10 +270,12 @@ export const absencesHandlers = [
       ...(comment !== undefined ? { comment } : {}),
     };
     if (parsed.data.status === 'confirmed') {
-      const canConfirm =
-        record.status === 'planned' && !ABSENCE_TYPES[next.type].restricted
-          ? canApproveAbsence(scope, record.userId)
-          : canCreateConfirmedAbsence(scope, record.userId);
+      const requiresApproval =
+        record.status === 'planned' &&
+        (!ABSENCE_TYPES[record.type].restricted || !ABSENCE_TYPES[next.type].restricted);
+      const canConfirm = requiresApproval
+        ? canApproveAbsence(scope, record.userId)
+        : canCreateConfirmedAbsence(scope, record.userId);
       if (!canConfirm) return fail(403, ErrorCode.ABSENCE_APPROVAL_REQUIRED);
     }
     if (

@@ -72,9 +72,9 @@ export async function deleteDepartmentWithTransfer(
     const invitedIds = await deps.users.findInvitedIdsByDepartmentIds(subtreeIds, tx);
     bindIds = [...activeIds, ...invitedIds];
     if (bindIds.length > 0) {
-      beforeByIds = await deps.guard.snapshotEffectiveRoles(bindIds, tx, { includeInactive: true });
-      // Порядок замков DAG: tree → department → adminRole → users (W9-06).
+      // Порядок замков DAG: tree → department → adminRole → users ДО bind-снимка (исключает TOCTOU).
       await deps.guard.lockAdminRole(tx);
+      beforeByIds = await deps.guard.snapshotEffectiveRoles(bindIds, tx, { includeInactive: true });
     }
   }
 

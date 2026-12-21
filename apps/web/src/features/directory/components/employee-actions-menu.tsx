@@ -129,8 +129,8 @@ export function EmployeeActionsMenu({
   const grant = useUpdateUser(card.id, { successMessage: ui.employees.grantAdminDone });
   const revoke = useUpdateUser(card.id, { successMessage: ui.employees.revokeAdminDone });
   const [confirm, setConfirm] = useState<EmployeeConfirmAction | null>(null);
-  /** Текущий id карточки для отбрасывания устаревших ответов после подмены сотрудника (W9-17). */
-  const activeCardIdRef = useRef(card.id);
+  /** Текущий id карточки для отбрасывания устаревших ответов после подмены/размонтирования (W9-17). */
+  const activeCardIdRef = useRef<string | null>(card.id);
   /** Синхронный замок против повторного запуска асинхронного действия до перерисовки `pending` (W9-17). */
   const inFlightRef = useRef(false);
   const [prevCardId, setPrevCardId] = useState(card.id);
@@ -142,6 +142,9 @@ export function EmployeeActionsMenu({
   }
   useEffect(() => {
     activeCardIdRef.current = card.id;
+    return () => {
+      activeCardIdRef.current = null;
+    };
   }, [card.id]);
   const pending =
     deactivate.isPending ||

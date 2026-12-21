@@ -35,11 +35,13 @@ export function validateAbsencePatch(
     throw typeNotAllowed(next.type);
   }
   if (patch.status === 'confirmed') {
-    // Одобрение плановой заявки (не-restricted) требует права `absence.approve` в области.
-    const canConfirm =
-      current.status === 'planned' && !ABSENCE_TYPES[next.type].restricted
-        ? canApproveAbsence(scope, current.userId)
-        : canCreateConfirmedAbsence(scope, current.userId);
+    // Одобрение плановой заявки (если исходная или итоговая причина не-restricted) требует `absence.approve` в области.
+    const requiresApproval =
+      current.status === 'planned' &&
+      (!ABSENCE_TYPES[current.type].restricted || !ABSENCE_TYPES[next.type].restricted);
+    const canConfirm = requiresApproval
+      ? canApproveAbsence(scope, current.userId)
+      : canCreateConfirmedAbsence(scope, current.userId);
     if (!canConfirm) {
       throw new DomainException(
         ErrorCode.ABSENCE_APPROVAL_REQUIRED,

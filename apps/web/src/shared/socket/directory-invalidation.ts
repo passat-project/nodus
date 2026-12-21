@@ -47,8 +47,9 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
     batcher.push(DEPARTMENTS_PREFIX, 'list');
   }
   if (isDepartmentEvent || isUserEvent) {
-    // Изменение оргструктуры или привязки сотрудника меняет область ведения отсутствий (W9-21).
+    // Изменение оргструктуры или статуса сотрудника меняет область ведения и текущие значки отсутствий (W9-21).
     batcher.push(absencesKeys.scope(), 'list');
+    batcher.push(absencesKeys.current(), 'list');
   }
   if (type.startsWith('directory.position.')) {
     batcher.push(positionsKeys.all, 'list');

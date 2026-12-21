@@ -82,10 +82,10 @@ export class InvitationsService {
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
-        // W9-06: замок `admin` ДО `prepareCreateEmployeeFields` (`lockRegistry`) — единый DAG.
-        if (dto.departmentId != null) {
-          await this.guard.lockAdminRole(tx);
-        }
+        // W9-06: замок `admin` ДО `prepareCreateEmployeeFields` (`lockRegistry`) — единый DAG,
+        // и проверка живых прав `directory.manage` актора в БД под замками транзакции.
+        await this.guard.lockAdminRole(tx);
+        await this.assertLivePermissions(actor, [Permission.DIRECTORY_MANAGE], tx);
         // Атрибуты сотрудника (#815): валидация и проверка обязательных под
         // локом реестра (порядок локов: tree → department → positions → adminRole → registry → user).
         const customFields = await prepareCreateEmployeeFields(

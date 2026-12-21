@@ -148,6 +148,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
     );
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['roles'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.scope() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.current() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.counters() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.requestsRoot() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: absencesKeys.windows() });

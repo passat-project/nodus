@@ -198,6 +198,9 @@ describe('DepartmentsService: удаление подразделения с п�
       code: ErrorCode.ROLE_PERMISSION_NOT_HELD,
     });
     expect(roles.lockByCodeForUpdate).toHaveBeenCalledWith('admin', 'tx-handle');
+    expect(roles.lockByCodeForUpdate.mock.invocationCallOrder[0]!).toBeLessThan(
+      membership.effectiveRoleIds.mock.invocationCallOrder[0]!,
+    );
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });

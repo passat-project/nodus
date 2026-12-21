@@ -109,4 +109,56 @@ describe('InvitationsService: защита RoleAssignmentGuard (SEC-01)', () => 
     });
     expect(invitations.createToken).not.toHaveBeenCalled();
   });
+
+  it('W9-06: createInvitation отклоняется с 403, если у актора отозван живой directory.manage в БД', async () => {
+    const invitations = {
+      lockUser: vi.fn(),
+      findUserById: vi.fn(),
+      revokeActive: vi.fn(),
+      createToken: vi.fn(),
+    };
+    const users = { emailExists: vi.fn().mockResolvedValue(false), create: vi.fn() };
+    const references = {
+      lockDepartmentTree: vi.fn(),
+      ensureDepartment: vi.fn(),
+      lockPositions: vi.fn(),
+      ensurePosition: vi.fn(),
+    };
+    const guard = {
+      assertEffectiveRolesHeld: vi.fn(),
+      lockAdminRole: vi.fn(),
+      liveActorPermissions: vi.fn().mockResolvedValue([]),
+    };
+    const service = new InvitationsService(
+      invitations as never,
+      users as never,
+      { hash: vi.fn(), generateSecureToken: vi.fn(() => 'tok') } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      { emit: vi.fn() } as never,
+      references as never,
+      { recomputeUsers: vi.fn() } as never,
+      guard as never,
+      { lockRegistry: vi.fn(), prepareUpdate: vi.fn(), definitions: vi.fn() } as never,
+      { isAvailable: () => false, publicUrl: () => null, send: vi.fn() } as never,
+    );
+
+    await expect(
+      service.createInvitation(
+        {
+          email: 'new@nodus.by',
+          lastName: 'Тестов',
+          firstName: 'Иван',
+          middleName: null,
+          positionId: 'pos-1',
+          departmentId: 'dep-1',
+          workRate: 1,
+          hiredAt: null,
+        },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(guard.lockAdminRole).toHaveBeenCalled();
+    expect(users.create).not.toHaveBeenCalled();
+    expect(invitations.createToken).not.toHaveBeenCalled();
+  });
 });

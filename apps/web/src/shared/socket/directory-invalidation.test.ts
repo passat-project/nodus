@@ -15,7 +15,7 @@ function fakeBatcher() {
 }
 
 describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
-  it('события создания и удаления пользователя обновляют список, карточки, дерево и область отсутствий', () => {
+  it('события создания и удаления пользователя обновляют список, карточки, дерево и кэш отсутствий', () => {
     for (const type of [DIRECTORY_EVENTS.USER_CREATED, DIRECTORY_EVENTS.USER_DELETED]) {
       const { batcher, push } = fakeBatcher();
       expect(pushDirectoryKeys(batcher, type)).toBe(true);
@@ -24,6 +24,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'user'], 'list'],
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
+        [absencesKeys.current(), 'list'],
       ]);
     }
   });
@@ -41,6 +42,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'user'], 'list'],
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
+        [absencesKeys.current(), 'list'],
         [rolesKeys.all, 'list'],
       ]);
     }
@@ -69,6 +71,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'user'], 'list'],
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
+        [absencesKeys.current(), 'list'],
       ]);
     }
 
@@ -79,6 +82,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
       [['directory', 'user'], 'list'],
       [['directory', 'departments'], 'list'],
       [absencesKeys.scope(), 'list'],
+      [absencesKeys.current(), 'list'],
       [rolesKeys.all, 'list'],
     ]);
   });

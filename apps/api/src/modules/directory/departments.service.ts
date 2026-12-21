@@ -209,6 +209,13 @@ export class DepartmentsService {
         headId !== undefined ? headId : locked.headId,
         nextDeputies ?? deputyIdsOf(locked),
       );
+      // W9-06: порядок замков DAG `tree → department → adminRole → user` ДО bind-снимка и мутаций.
+      if (
+        locked.kind === 'management' &&
+        (parentId !== undefined || headId !== undefined || dto.deputyIds !== undefined)
+      ) {
+        await this.guard.lockAdminRole(tx);
+      }
       const snapshot = await collectDepartmentEscalationSnapshot(
         { departments: this.departments, users: this.users, guard: this.guard },
         deptId,
@@ -216,13 +223,6 @@ export class DepartmentsService {
         normalizedDto,
         tx,
       );
-      // W9-06: порядок замков DAG `tree → department → adminRole → user` до мутации лидеров/пользователей.
-      if (
-        locked.kind === 'management' &&
-        (parentId !== undefined || headId !== undefined || dto.deputyIds !== undefined)
-      ) {
-        await this.guard.lockAdminRole(tx);
-      }
       const oldParentId = locked.parentId;
       const fields: Omit<UpdateDepartmentDto, 'deputyIds'> & { layoutColumn?: null } = {
         ...normalizedDto,

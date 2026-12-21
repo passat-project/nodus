@@ -99,7 +99,9 @@ export function absenceFormItems({
           <TypeField
             value={form.type}
             types={types}
-            onChange={(type) => setForm((prev) => withType(prev, type, canCreateConfirmed))}
+            onChange={(type) =>
+              setForm((prev) => withType(prev, type, canCreateConfirmed && !isEditingPlanned))
+            }
           />
         </FormFieldShell>
       ),

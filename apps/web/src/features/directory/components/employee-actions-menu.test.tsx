@@ -309,4 +309,32 @@ describe('EmployeeActionsMenu (#923)', () => {
     await waitFor(() => expect(hooks.reset.mutateAsync).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(ui.employees.resetLinkDone)).toBeNull();
   });
+
+  it('размонтирование меню до ответа cancel-invitation не закрывает чужую верхнюю карточку (W9-17)', async () => {
+    let resolveCancel!: () => void;
+    hooks.cancel.mutateAsync.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const onCloseCard = vi.fn();
+
+    const { unmount } = render(
+      <EmployeeActionsMenu
+        card={card({ id: 'user-invited', status: 'invited' })}
+        onCloseCard={onCloseCard}
+      />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: ui.employees.inviteCancel }));
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteCancelConfirm }));
+    expect(hooks.cancel.mutateAsync).toHaveBeenCalledTimes(1);
+
+    // Смена карточки через key={card.id} размонтирует экземпляр A до ответа сервера.
+    unmount();
+    resolveCancel();
+    await Promise.resolve();
+    expect(onCloseCard).not.toHaveBeenCalled();
+  });
 });

@@ -122,6 +122,7 @@ export function invalidateAfterRoleAccessChanged(queryClient: QueryClient): void
   void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
   void queryClient.invalidateQueries({ queryKey: ['directory', 'user'] });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.scope() });
+  void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
