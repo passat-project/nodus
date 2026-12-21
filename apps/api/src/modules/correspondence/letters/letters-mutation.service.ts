@@ -204,6 +204,12 @@ export class LettersMutationService {
       );
       if (attachedRows !== null) await this.attached.replace(tx, id, attachedRows);
       const routing = this.audience ? await this.audience.routingFor(updatedForRouting, tx) : {};
+      const projectChanged = changes.some((change) => change.field === 'projectId');
+      const needFileIds =
+        body.confidential === true ||
+        (confidentialChanged && body.confidential === false) ||
+        projectChanged;
+      const letterFileIds = needFileIds ? await this.repo.fileIds(id, tx) : undefined;
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
@@ -212,15 +218,9 @@ export class LettersMutationService {
           changes,
           ...(body.counterpartyId !== undefined ? { counterpartyId: body.counterpartyId } : {}),
           ...(signerChange ? { signerId: signerChange.to as string | null } : {}),
-          // Включение конфиденциальности: подписчики (files) удаляют кэш
-          // текста вложений — ИИ больше не должен получать его даже из БД.
-          // Явное снятие конфиденциальности (#1275): передаём `fileIds`, чтобы
-          // `files` автоматически вернул вложения в OCR и поисковый индекс.
-          ...(body.confidential === true || (confidentialChanged && body.confidential === false)
-            ? { confidential: body.confidential, fileIds: await this.repo.fileIds(id, tx) }
-            : body.confidential === false
-              ? { confidential: false }
-              : {}),
+          // Передаём `fileIds` при смене грифа или привязки к проекту (ADR-0050, #1275, #1709).
+          ...(body.confidential !== undefined ? { confidential: body.confidential } : {}),
+          ...(letterFileIds !== undefined ? { fileIds: letterFileIds } : {}),
           ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: id },

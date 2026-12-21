@@ -1,0 +1,128 @@
+import { CORRESPONDENCE_EVENTS, PROJECT_EVENTS, type DomainEvent } from '@nodus/contracts';
+import { describe, expect, it, vi } from 'vitest';
+
+import { collectDispatcherHandlers } from '../../../core/events/event-dispatcher.config.js';
+import { LetterProjectPrivacyHandler } from './letter-project-privacy.handler.js';
+
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+const LETTER_ID = '22222222-2222-4222-8222-222222222222';
+const FILE_IDS = ['33333333-3333-4333-8333-333333333333'];
+
+function makeEvent(
+  type: string,
+  payload: Record<string, unknown>,
+): DomainEvent<Record<string, unknown>> {
+  return {
+    id: '00000000-0000-4000-8000-000000000001',
+    type,
+    actorId: '00000000-0000-4000-8000-000000000002',
+    occurredAt: new Date('2026-12-21T10:00:00.000Z').toISOString(),
+    payload,
+  } as unknown as DomainEvent<Record<string, unknown>>;
+}
+
+function makeSetup(opts?: {
+  visibility?: 'open' | 'secret' | null;
+  hasProjects?: boolean;
+  hasPurger?: boolean;
+  fileIds?: string[];
+}) {
+  const attachments = {
+    findFileIdsByProjectId: vi.fn(async () => opts?.fileIds ?? FILE_IDS),
+    findFileIdsByLetterId: vi.fn(async () => opts?.fileIds ?? FILE_IDS),
+  };
+  const logger = { setContext: vi.fn(), info: vi.fn() };
+  const projects =
+    opts?.hasProjects === false
+      ? undefined
+      : {
+          knowledgeStates: vi.fn(async () =>
+            opts?.visibility === null
+              ? new Map()
+              : new Map([
+                  [
+                    PROJECT_ID,
+                    {
+                      status: 'active',
+                      visibility: opts?.visibility ?? 'secret',
+                      name: 'Проект',
+                    },
+                  ],
+                ]),
+          ),
+        };
+  const textPurger =
+    opts?.hasPurger === false
+      ? undefined
+      : { purgeByFileIds: vi.fn(async (ids: readonly string[]) => ids.length) };
+  const handler = new LetterProjectPrivacyHandler(
+    attachments as never,
+    logger as never,
+    projects as never,
+    textPurger as never,
+  );
+  return { handler, attachments, logger, projects, textPurger };
+}
+
+/** Юнит-тесты `LetterProjectPrivacyHandler` (#1709): очистка кэша текста вложений писем при смене приватности проекта. */
+describe('LetterProjectPrivacyHandler (#1709)', () => {
+  it('регистрируется в EventDispatcher на PROJECT_EVENTS.UPDATED и CORRESPONDENCE_EVENTS.LETTER_UPDATED', () => {
+    const { handler } = makeSetup();
+    const { handlers } = collectDispatcherHandlers([{ instance: handler }]);
+    expect(handlers.get(PROJECT_EVENTS.UPDATED)).toContain(handler);
+    expect(handlers.get(CORRESPONDENCE_EVENTS.LETTER_UPDATED)).toContain(handler);
+  });
+
+  it('чистит кэш текста вложений писем при переводе проекта в secret (и fail-closed при отсутствии проекта)', async () => {
+    const secret = makeSetup({ visibility: 'secret' });
+    await secret.handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['visibility'] }),
+    );
+    expect(secret.attachments.findFileIdsByProjectId).toHaveBeenCalledWith(PROJECT_ID);
+    expect(secret.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
+
+    const open = makeSetup({ visibility: 'open' });
+    await open.handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['visibility'] }),
+    );
+    expect(open.textPurger?.purgeByFileIds).not.toHaveBeenCalled();
+
+    const failClosed = makeSetup({ visibility: null });
+    await failClosed.handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['visibility'] }),
+    );
+    expect(failClosed.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
+  });
+
+  it('чистит кэш текста вложений при переносе письма в секретный проект (из payload и fallback из БД)', async () => {
+    const withPayload = makeSetup({ visibility: 'secret' });
+    await withPayload.handler.handle(
+      makeEvent(CORRESPONDENCE_EVENTS.LETTER_UPDATED, {
+        letterId: LETTER_ID,
+        changes: [{ field: 'projectId', from: null, to: PROJECT_ID }],
+        fileIds: FILE_IDS,
+      }),
+    );
+    expect(withPayload.attachments.findFileIdsByLetterId).not.toHaveBeenCalled();
+    expect(withPayload.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
+
+    const fromDb = makeSetup({ visibility: 'secret' });
+    await fromDb.handler.handle(
+      makeEvent(CORRESPONDENCE_EVENTS.LETTER_UPDATED, {
+        letterId: LETTER_ID,
+        changes: [{ field: 'projectId', from: null, to: PROJECT_ID }],
+      }),
+    );
+    expect(fromDb.attachments.findFileIdsByLetterId).toHaveBeenCalledWith(LETTER_ID);
+    expect(fromDb.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
+
+    const toOpen = makeSetup({ visibility: 'open' });
+    await toOpen.handler.handle(
+      makeEvent(CORRESPONDENCE_EVENTS.LETTER_UPDATED, {
+        letterId: LETTER_ID,
+        changes: [{ field: 'projectId', from: null, to: PROJECT_ID }],
+      }),
+    );
+    expect(toOpen.textPurger?.purgeByFileIds).not.toHaveBeenCalled();
+  });
+});

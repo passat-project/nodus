@@ -3,12 +3,19 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Permission, PROJECT_EVENTS, searchRequestSchema, type AuthUser } from '@nodus/contracts';
+import {
+  KB_EVENTS,
+  Permission,
+  PROJECT_EVENTS,
+  searchRequestSchema,
+  type AuthUser,
+} from '@nodus/contracts';
 
 import { AppModule } from '../../src/app.module.js';
 import { truncateAndNormalizeVector } from '../../src/core/ai-search/vector-math.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
+import { FileAccessRegistry } from '../../src/core/ports/file-access.registry.js';
 import { Prisma } from '../../src/generated/prisma/client.js';
 import { TaskChatService } from '../../src/modules/chat/task-chat/task-chat.service.js';
 import { KbProjectPrivacyHandler } from '../../src/modules/kb/events/kb-project-privacy.handler.js';
@@ -49,6 +56,7 @@ describe('Волна 4B: изоляция секретных проектов, A
   let kbPrivacyHandler: KbProjectPrivacyHandler;
   let taskChat: TaskChatService;
   let flags: FeatureFlagService;
+  let fileAccess: FileAccessRegistry;
 
   let member: AuthUser;
   let outsider: AuthUser;
@@ -88,6 +96,7 @@ describe('Волна 4B: изоляция секретных проектов, A
     chunksRepo = module.get(SearchChunksRepository);
     runner = module.get(SearchIndexRunner);
     kbPrivacyHandler = module.get(KbProjectPrivacyHandler);
+    fileAccess = module.get(FileAccessRegistry);
     taskChat = module.get(TaskChatService);
     flags = module.get(FeatureFlagService);
 
@@ -457,7 +466,15 @@ describe('Волна 4B: изоляция секретных проектов, A
   });
 
   it('4) перевод проекта open → secret чистит file_text_pages БЗ и удаляет чанки kb_page (W11-01 + W11-03)', async () => {
-    // Сначала (пока проект `open`) вставляем чанк БЗ и убеждаемся, что `file_text_pages` существует.
+    // Сначала (пока проект `open`) проверяем DI `KbFileAccessContributor`: файл открытой проектной БЗ
+    // НЕ запрещён для OCR/поиска (`isTextDenied === false`), а `attachment_file_ids` его содержит.
+    expect(await fileAccess.isTextDenied(ids.kbFile)).toBe(false);
+    const openDocRow = await prisma.$queryRaw<{ attachment_file_ids: string[] }[]>(
+      Prisma.sql`SELECT attachment_file_ids FROM search_documents WHERE source_type = 'kb_page' AND source_id = ${ids.kbPage}::uuid`,
+    );
+    expect(openDocRow[0]?.attachment_file_ids).toContain(ids.kbFile);
+
+    // Вставляем чанк БЗ и убеждаемся, что `file_text_pages` существует.
     const insertRes = await chunksRepo.syncSourceChunks(
       [
         {
@@ -505,6 +522,35 @@ describe('Волна 4B: изоляция секретных проектов, A
       Prisma.sql`SELECT confidential, ai_excluded FROM search_documents WHERE source_type = 'kb_page' AND source_id = ${ids.kbPage}::uuid`,
     );
     expect(docRow[0]).toEqual({ confidential: true, ai_excluded: true });
+    expect(await fileAccess.isTextDenied(ids.kbFile)).toBe(true);
+  });
+
+  it('6) архивация и восстановление БЗ (SPACE_ARCHIVED → SPACE_RESTORED) возвращает статьи без блокировки search_tombstones', async () => {
+    await prisma.kbSpace.update({
+      where: { id: ids.kbSpace },
+      data: { archivedAt: new Date() },
+    });
+    await runner.run({
+      type: KB_EVENTS.SPACE_ARCHIVED,
+      payload: { spaceId: ids.kbSpace },
+    } as never);
+    const afterArchive = await prisma.$queryRaw<{ cnt: number }[]>(
+      Prisma.sql`SELECT count(*)::int AS cnt FROM search_documents WHERE source_type = 'kb_page' AND source_id = ${ids.kbPage}::uuid`,
+    );
+    expect(afterArchive[0]?.cnt).toBe(0);
+
+    await prisma.kbSpace.update({
+      where: { id: ids.kbSpace },
+      data: { archivedAt: null },
+    });
+    await runner.run({
+      type: KB_EVENTS.SPACE_RESTORED,
+      payload: { spaceId: ids.kbSpace },
+    } as never);
+    const afterRestore = await prisma.$queryRaw<{ cnt: number }[]>(
+      Prisma.sql`SELECT count(*)::int AS cnt FROM search_documents WHERE source_type = 'kb_page' AND source_id = ${ids.kbPage}::uuid`,
+    );
+    expect(afterRestore[0]?.cnt).toBe(1);
   });
 
   it('5) TEXT_PURGED, удаление не-якорного M3 в эпизоде и search_tombstones блокируют гонки (W11-05..W11-07)', async () => {

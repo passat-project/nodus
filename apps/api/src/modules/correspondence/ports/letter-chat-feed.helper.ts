@@ -169,11 +169,17 @@ export async function resolveTextDeniedLetterIds(
     if (!row || row.deletedAt !== null || row.confidential) denied.add(id);
     else if (row.projectId) projectIds.push(row.projectId);
   }
-  if (projectIds.length > 0 && projects) {
-    const states = await projects.knowledgeStates([...new Set(projectIds)], tx);
-    for (const id of unique) {
-      const pid = denied.has(id) ? null : (byId.get(id)?.projectId ?? null);
-      if (pid && states.get(pid)?.visibility !== 'open') denied.add(id);
+  if (projectIds.length > 0) {
+    if (!projects) {
+      for (const id of unique) {
+        if (!denied.has(id) && byId.get(id)?.projectId) denied.add(id);
+      }
+    } else {
+      const states = await projects.knowledgeStates([...new Set(projectIds)], tx);
+      for (const id of unique) {
+        const pid = denied.has(id) ? null : (byId.get(id)?.projectId ?? null);
+        if (pid && states.get(pid)?.visibility !== 'open') denied.add(id);
+      }
     }
   }
   return denied;

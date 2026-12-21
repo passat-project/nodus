@@ -264,14 +264,17 @@ export class TaskChatService {
     });
   }
 
-  /** Пересинхронизирует состав всех существующих бесед задач проекта (смена видимости/состава проекта, W11-02, #1709). */
-  async syncByProject(projectId: string, actorId: string | null): Promise<void> {
-    const taskIds = await this.txRunner.run((tx) => this.repo.findTaskIdsByProject(projectId, tx));
-    const CONCURRENCY = 4;
-    for (let i = 0; i < taskIds.length; i += CONCURRENCY) {
-      await Promise.all(
-        taskIds.slice(i, i + CONCURRENCY).map((taskId) => this.sync(taskId, actorId)),
-      );
+  /** Последовательно пересинхронизирует беседы задач секретного проекта без перегрузки пула БД (W11-02, #1709). */
+  async syncByProject(
+    projectId: string,
+    actorId: string | null,
+    memberUserIds?: readonly string[],
+  ): Promise<void> {
+    const taskIds = await this.txRunner.run((tx) =>
+      this.repo.findTaskIdsByProject(projectId, tx, memberUserIds),
+    );
+    for (const taskId of taskIds) {
+      await this.sync(taskId, actorId);
     }
   }
 

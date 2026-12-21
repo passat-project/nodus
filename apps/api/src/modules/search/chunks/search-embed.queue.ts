@@ -106,18 +106,32 @@ export class SearchEmbedQueue implements OnModuleDestroy {
     );
   }
 
-  /** Батчево ставит пачку источников в `search-embed` с ограниченной конкурентностью (W11-08, #1709). */
+  /** Батчево ставит пачку источников в `search-embed` с ограниченной конкурентностью и fail-fast по Redis (W11-08, #1709). */
   async enqueueSourcesBulk(
     items: readonly { sourceType: SearchSourceType; sourceId: string }[],
     priority: number = SEARCH_EMBED_PRIORITY.fresh,
   ): Promise<number> {
     if (!this.queue || items.length === 0) return 0;
+    if (this.connection && this.connection.status !== 'ready') {
+      this.logger.warn(
+        { count: items.length, redisStatus: this.connection.status },
+        'SearchEmbedQueue: Redis not ready, skipping bulk enqueue',
+      );
+      return 0;
+    }
     const deduped = [
       ...new Map(items.map((item) => [`${item.sourceType}:${item.sourceId}`, item])).values(),
     ];
     const CONCURRENCY = 8;
     let enqueued = 0;
     for (let i = 0; i < deduped.length; i += CONCURRENCY) {
+      if (this.connection && this.connection.status !== 'ready') {
+        this.logger.warn(
+          { enqueued, remaining: deduped.length - i, redisStatus: this.connection.status },
+          'SearchEmbedQueue: Redis disconnected mid-bulk, stopping enqueue',
+        );
+        break;
+      }
       const results = await Promise.all(
         deduped
           .slice(i, i + CONCURRENCY)

@@ -15,6 +15,7 @@ import type {
 } from '../../core/ports/search-source.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import {
+  effectiveKbUpdatedAt,
   hasOnlyPublishedAncestors,
   isSecretProjectKbRow,
   searchPageSelect,
@@ -85,7 +86,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
           type: 'kb_page',
           id,
           deleted: true,
-          sourceUpdatedAt: row?.updatedAt ?? new Date(),
+          sourceUpdatedAt: row ? effectiveKbUpdatedAt(row, tree) : new Date(),
         });
         continue;
       }
@@ -158,11 +159,12 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     await this.forEachPagesWhere({ kind: 'page', space: { projectId } }, onBatch);
   }
 
-  /** Курсорный обход статей БЗ по `id ASC` с предзагруженными деревьями пространств. */
+  /** Курсорный обход статей БЗ по `id ASC` с кэшированием деревьев пространств на проход (#1709). */
   private async forEachPagesWhere(
     where: Record<string, unknown>,
     onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
   ): Promise<void> {
+    const treeCache = new Map<string, Map<string, KbSearchTreeNode>>();
     let afterId: string | null = null;
     for (;;) {
       const rows: SearchPageRow[] = await this.prisma.kbPage.findMany({
@@ -172,18 +174,24 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
         take: KB_STREAM_BATCH_SIZE,
       });
       if (rows.length === 0) break;
-      await onBatch(await this.buildDocuments(rows));
+      await onBatch(await this.buildDocuments(rows, treeCache));
       if (rows.length < KB_STREAM_BATCH_SIZE) break;
       afterId = rows[rows.length - 1]!.id;
     }
   }
 
   /** Батчевая сборка поисковых строк и tombstones для списка загруженных страниц БЗ. */
-  private async buildDocuments(rows: readonly SearchPageRow[]): Promise<SearchSourceDocument[]> {
+  private async buildDocuments(
+    rows: readonly SearchPageRow[],
+    treeCache?: Map<string, Map<string, KbSearchTreeNode>>,
+  ): Promise<SearchSourceDocument[]> {
     const activeRows = rows.filter((row) => this.isIndexable(row));
     const secretProjectIds = await this.resolveSecretProjectIds(activeRows);
     const [trees, attachmentsMeta] = await Promise.all([
-      this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId)),
+      this.loadTreesBySpaceIds(
+        activeRows.map((row) => row.spaceId),
+        treeCache,
+      ),
       this.loadAttachmentsMeta(activeRows, secretProjectIds),
     ]);
     return rows.map((row): SearchSourceDocument => {
@@ -193,7 +201,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
           type: 'kb_page',
           id: row.id,
           deleted: true,
-          sourceUpdatedAt: row.updatedAt,
+          sourceUpdatedAt: effectiveKbUpdatedAt(row, tree),
         };
       }
       return toKbSearchRow(row, tree, attachmentsMeta, secretProjectIds);
@@ -271,24 +279,40 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     return row.kind === 'page' && row.status === 'published' && row.space.archivedAt === null;
   }
 
-  /** Загружает плоские карты узлов дерева (включая статус) для пачки баз знаний (без N+1). */
+  /** Загружает плоские карты узлов дерева (статус и `updatedAt`) для пачки БЗ с опциональным кэшем. */
   private async loadTreesBySpaceIds(
     spaceIds: readonly string[],
+    cache?: Map<string, Map<string, KbSearchTreeNode>>,
   ): Promise<Map<string, Map<string, KbSearchTreeNode>>> {
     const unique = [...new Set(spaceIds)];
     const result = new Map<string, Map<string, KbSearchTreeNode>>();
-    if (unique.length === 0) return result;
+    const toFetch: string[] = [];
+    for (const id of unique) {
+      const hit = cache?.get(id);
+      if (hit) result.set(id, hit);
+      else toFetch.push(id);
+    }
+    if (toFetch.length === 0) return result;
 
     const nodes = await this.prisma.kbPage.findMany({
-      where: { spaceId: { in: unique } },
-      select: { id: true, spaceId: true, parentId: true, kind: true, title: true, status: true },
+      where: { spaceId: { in: toFetch } },
+      select: {
+        id: true,
+        spaceId: true,
+        parentId: true,
+        kind: true,
+        title: true,
+        status: true,
+        updatedAt: true,
+      },
     });
+    for (const id of toFetch) {
+      const empty = new Map<string, KbSearchTreeNode>();
+      result.set(id, empty);
+      cache?.set(id, empty);
+    }
     for (const node of nodes) {
-      let byId = result.get(node.spaceId);
-      if (!byId) {
-        byId = new Map();
-        result.set(node.spaceId, byId);
-      }
+      const byId = result.get(node.spaceId)!;
       byId.set(node.id, node);
     }
     return result;

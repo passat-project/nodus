@@ -219,9 +219,10 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     );
   }
 
-  /** Определяет секретные/недоступные проекты среди привязанных к письмам (fail-closed при подключённом порте). */
+  /** Определяет секретные/недоступные проекты среди привязанных к письмам (fail-closed при отсутствии порта). */
   private async resolveSecretProjectIds(projectIds: readonly string[]): Promise<Set<string>> {
-    if (projectIds.length === 0 || !this.projects) return new Set();
+    if (projectIds.length === 0) return new Set();
+    if (!this.projects) return new Set(projectIds);
     const states = await this.projects.knowledgeStates(projectIds);
     const secret = new Set<string>();
     for (const id of projectIds) {

@@ -20,6 +20,7 @@ import type {
   KbSemanticSearchInput,
 } from '../../../core/ports/kb-semantic-reader.port.js';
 import { SearchSourceRegistry } from '../../../core/ports/search-source.registry.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { syncChatChunksInBoundedTxs } from './chat-episode-embed.helpers.js';
 import { buildDocumentChunks, MAX_CHUNKS_PER_SOURCE } from './search-chunker.js';
 import {
@@ -63,6 +64,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     private readonly logger: PinoLogger,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
     @Optional() @Inject(AI_SEARCH_TIMEOUTS) private readonly timeouts?: AiSearchTimeouts,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {
     this.logger.setContext(SearchEmbedService.name);
   }
@@ -277,10 +279,16 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     const effectiveSignal = input.signal
       ? AbortSignal.any([input.signal, timeoutSignal])
       : timeoutSignal;
-    const queryVector = await this.embeddings.embedQuery(query, effectiveSignal);
+    const [queryVector, secretProjectIds] = await Promise.all([
+      this.embeddings.embedQuery(query, effectiveSignal),
+      this.projects?.allSecretProjectIds
+        ? this.projects.allSecretProjectIds()
+        : Promise.resolve<string[]>([]),
+    ]);
     return this.chunksRepo.searchKbChunksByVector({
       queryVector,
       spaceIds: input.readableSpaceIds,
+      ...(secretProjectIds.length > 0 ? { secretProjectIds } : {}),
       embeddingModel: this.embeddings.modelName(),
       limit: input.limit,
     });

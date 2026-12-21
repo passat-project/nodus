@@ -154,6 +154,46 @@ export class KbAccessRepository {
     return rows.map((row) => row.fileId);
   }
 
+  /** Возвращает уникальные `fileId` всех вложений указанной базы знаний (ADR-0050, #1709). */
+  async findFileIdsBySpaceId(spaceId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT DISTINCT pf.file_id AS "fileId"
+      FROM kb_page_files pf
+      JOIN kb_pages p ON p.id = pf.page_id
+      WHERE p.space_id = ${spaceId}::uuid
+    `);
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает уникальные `fileId` страницы и всех её потомков по `parent_id` (ADR-0050, #1709). */
+  async findFileIdsByPageSubtree(pageId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      WITH RECURSIVE subtree(id, depth, visited) AS (
+        SELECT p.id, 0, ARRAY[p.id]
+        FROM kb_pages p
+        WHERE p.id = ${pageId}::uuid
+        UNION ALL
+        SELECT c.id, s.depth + 1, s.visited || c.id
+        FROM kb_pages c
+        JOIN subtree s ON c.parent_id = s.id
+        WHERE s.depth < 32 AND NOT (c.id = ANY(s.visited))
+      )
+      SELECT DISTINCT pf.file_id AS "fileId"
+      FROM kb_page_files pf
+      JOIN subtree s ON s.id = pf.page_id
+    `);
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает статус страницы БЗ по `id` (`null`, если удалена, #1709). */
+  async findPageStatusById(pageId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await (tx ?? this.prisma).kbPage.findUnique({
+      where: { id: pageId },
+      select: { status: true },
+    });
+    return row?.status ?? null;
+  }
+
   /**
    * Загружает цепочки предков (без самого узла) для пачки страниц одним рекурсивным CTE.
    * Используется `KbFileAccessContributor`, чтобы вложения опубликованных статей под

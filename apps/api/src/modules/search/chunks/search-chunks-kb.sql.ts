@@ -45,12 +45,18 @@ export function mapKbChunkRows(rows: readonly KbChunkRawRow[]): KbSemanticChunkH
 export function buildSearchKbChunksByVectorSql(opts: {
   vectorLiteral: string;
   uniqueSpaces: readonly string[];
+  secretProjectIds?: readonly string[];
   embeddingModel?: string;
   safeLimit: number;
 }): Prisma.Sql {
   const modelClause = opts.embeddingModel
     ? Prisma.sql`AND sc.embedding_model = ${opts.embeddingModel}`
     : Prisma.empty;
+  // Query-time defense-in-depth (ADR-0050, #1709): исключаем чанки секретных проектов даже в окне лага outbox.
+  const secretClause =
+    opts.secretProjectIds && opts.secretProjectIds.length > 0
+      ? Prisma.sql`AND (doc.project_id IS NULL OR doc.project_id <> ALL(${[...opts.secretProjectIds]}::uuid[]))`
+      : Prisma.empty;
   return Prisma.sql`
     WITH candidates AS MATERIALIZED (
       SELECT sc.source_id AS page_id,
@@ -72,6 +78,7 @@ export function buildSearchKbChunksByVectorSql(opts: {
         AND doc.confidential = false
         AND doc.ai_excluded = false
         AND doc.space_id = ANY(${[...opts.uniqueSpaces]}::uuid[])
+        ${secretClause}
         AND (
           sc.file_id IS NULL
           OR (
@@ -112,6 +119,7 @@ export async function executeSearchKbChunksByVector(
   opts: {
     queryVector: readonly number[];
     spaceIds: readonly string[];
+    secretProjectIds?: readonly string[];
     embeddingModel?: string;
     limit?: number;
     efSearch?: number;
@@ -134,6 +142,7 @@ export async function executeSearchKbChunksByVector(
         buildSearchKbChunksByVectorSql({
           vectorLiteral,
           uniqueSpaces,
+          secretProjectIds: opts.secretProjectIds,
           embeddingModel: opts.embeddingModel,
           safeLimit,
         }),

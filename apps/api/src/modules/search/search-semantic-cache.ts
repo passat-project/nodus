@@ -228,6 +228,7 @@ export class SearchSemanticCache {
       params.conversationId ?? null,
       params.restrictToKbSpaces ?? false,
       params.excludeConfidential ?? false,
+      params.secretProjectIds ?? [],
       params.from?.toISOString() ?? null,
       params.toExclusive?.toISOString() ?? null,
       params.counterpartyIds,

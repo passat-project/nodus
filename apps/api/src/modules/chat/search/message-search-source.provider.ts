@@ -126,27 +126,31 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     return docs;
   }
 
-  /** Потоковый курсорный обход сообщений всех бесед проекта пачками по 500 (W11-01/W11-08, #1709). */
+  /** Потоковый курсорный обход сообщений всех бесед проекта по индексу `(conversation_id, seq)` (W11-01/W11-08, #1709). */
   async forEachByProject(
     projectId: string,
     onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
   ): Promise<void> {
+    const conversations = await this.prisma.conversation.findMany({
+      where: { projectId },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
     const PAGE = 500;
-    let afterId: string | null = null;
-    for (;;) {
-      const rows: MessageRow[] = await this.prisma.message.findMany({
-        where: {
-          conversation: { projectId },
-          ...(afterId ? { id: { gt: afterId } } : {}),
-        },
-        orderBy: { id: 'asc' },
-        take: PAGE,
-        select: messageSelect,
-      });
-      if (rows.length === 0) break;
-      await onBatch(await this.toDocumentsBatch(rows));
-      if (rows.length < PAGE) break;
-      afterId = rows[rows.length - 1]!.id;
+    for (const { id: conversationId } of conversations) {
+      let afterSeq: bigint | null = null;
+      for (;;) {
+        const rows: MessageRow[] = await this.prisma.message.findMany({
+          where: afterSeq !== null ? { conversationId, seq: { gt: afterSeq } } : { conversationId },
+          orderBy: { seq: 'asc' },
+          take: PAGE,
+          select: messageSelect,
+        });
+        if (rows.length === 0) break;
+        await onBatch(await this.toDocumentsBatch(rows));
+        if (rows.length < PAGE) break;
+        afterSeq = rows[rows.length - 1]!.seq;
+      }
     }
   }
 

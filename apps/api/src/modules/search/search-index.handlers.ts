@@ -202,7 +202,11 @@ export class SearchIndexRunner {
           projectFields.includes('status') ||
           projectFields.includes('archivedAt')
         ) {
-          await this.index.indexNodesByProject(projectId);
+          if (payload['archived'] === true) {
+            await this.index.indexNodesByProject(projectId);
+          } else {
+            await this.index.indexNodesByProject(projectId, { clearTombstones: true });
+          }
         }
         return;
       }
@@ -281,11 +285,23 @@ export class SearchIndexRunner {
       case KB_EVENTS.PAGE_MOVED:
       case KB_EVENTS.PAGE_ARCHIVED:
       case KB_EVENTS.PAGE_RESTORED: {
+        const clearTombstones = event.type !== KB_EVENTS.PAGE_ARCHIVED;
         const ids = stringArray(payload['affectedPageIds']);
         if (ids.length > 0) {
-          await this.index.indexIds('kb_page', ids);
+          await this.index.indexIds(
+            'kb_page',
+            ids,
+            clearTombstones ? { clearTombstones: true } : undefined,
+          );
         } else {
-          await this.one('kb_page', text(payload['pageId']));
+          const pageId = text(payload['pageId']);
+          if (pageId) {
+            await this.index.indexIds(
+              'kb_page',
+              [pageId],
+              clearTombstones ? { clearTombstones: true } : undefined,
+            );
+          }
         }
         return;
       }
@@ -306,7 +322,7 @@ export class SearchIndexRunner {
 
       case KB_EVENTS.SPACE_RESTORED: {
         const spaceId = text(payload['spaceId']);
-        if (spaceId) await this.index.indexBySpace(spaceId);
+        if (spaceId) await this.index.indexBySpace(spaceId, { clearTombstones: true });
         return;
       }
 

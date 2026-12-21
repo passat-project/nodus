@@ -24,7 +24,7 @@ const projectNodeSelect = {
   customFields: true,
   createdAt: true,
   updatedAt: true,
-  project: { select: { status: true, visibility: true } },
+  project: { select: { status: true, visibility: true, updatedAt: true } },
   kind: { select: { name: true, icon: true, color: true } },
 } as const;
 
@@ -132,12 +132,17 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
     const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
 
     return rows.map((row, index) => {
+      // Учитываем `project.updatedAt`, чтобы разархивация проекта перевешивала старый tombstone папки (#1709).
+      const effectiveUpdatedAt =
+        row.project.updatedAt && row.project.updatedAt.getTime() > row.updatedAt.getTime()
+          ? row.project.updatedAt
+          : row.updatedAt;
       if (row.project.status === 'archived') {
         return {
           type: 'project_node',
           id: row.id,
           deleted: true,
-          sourceUpdatedAt: row.updatedAt,
+          sourceUpdatedAt: effectiveUpdatedAt,
         };
       }
       const cf = asCustomFieldValues(row.customFields);
@@ -173,7 +178,7 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
           ...(extractedAttrs.attrs.length > 0 ? { attrs: extractedAttrs.attrs } : {}),
         },
         sourceCreatedAt: row.createdAt,
-        sourceUpdatedAt: row.updatedAt,
+        sourceUpdatedAt: effectiveUpdatedAt,
       };
     });
   }

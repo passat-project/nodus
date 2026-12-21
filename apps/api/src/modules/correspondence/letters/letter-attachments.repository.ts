@@ -162,4 +162,24 @@ export class LetterAttachmentsRepository {
       projectId: row.letter.projectId,
     }));
   }
+
+  /** Возвращает уникальные `fileId` вложений всех писем указанного проекта (ADR-0050, #1709). */
+  async findFileIdsByProjectId(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
+      where: { letter: { projectId } },
+      select: { fileId: true },
+      distinct: ['fileId'],
+    });
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает уникальные `fileId` вложений указанного письма (ADR-0050, #1709). */
+  async findFileIdsByLetterId(letterId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
+      where: { letterId },
+      select: { fileId: true },
+      distinct: ['fileId'],
+    });
+    return rows.map((row) => row.fileId);
+  }
 }

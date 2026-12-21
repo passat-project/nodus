@@ -35,12 +35,32 @@ WHERE d."source_type" = 'message'
   AND p."visibility" = 'secret'
   AND (d."confidential" = false OR d."ai_excluded" = false OR d."project_id" IS NULL);
 
+-- Синхронизируем инвариант `confidential = true => ai_excluded = true` для всех исторических строк.
+UPDATE "search_documents"
+SET "ai_excluded" = true
+WHERE "confidential" = true
+  AND "ai_excluded" = false;
+
 -- Очистка векторных чанков для всех документов, исключённых из ИИ или конфиденциальных (ADR-0050).
 DELETE FROM "search_chunks" AS sc
 USING "search_documents" AS d
 WHERE sc."source_type" = d."source_type"
   AND sc."source_id" = d."source_id"
   AND (d."confidential" = true OR d."ai_excluded" = true);
+
+-- Очистка возможных остаточных чанков и водяных знаков бэкфилла бесед секретных проектов.
+DELETE FROM "search_chunks" AS sc
+USING "conversations" AS c
+JOIN "projects" AS p ON p."id" = c."project_id"
+WHERE sc."source_type" = 'message'
+  AND sc."conversation_id" = c."id"
+  AND p."visibility" = 'secret';
+
+DELETE FROM "search_chat_backfill_state" AS s
+USING "conversations" AS c
+JOIN "projects" AS p ON p."id" = c."project_id"
+WHERE s."conversation_id" = c."id"
+  AND p."visibility" = 'secret';
 
 -- Таблица надгробий (tombstones) с TTL-очисткой для защиты от воскрешения удалённых документов при гонке с reindex.
 CREATE TABLE IF NOT EXISTS "search_tombstones" (

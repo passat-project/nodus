@@ -139,9 +139,7 @@ export class TaskSearchSourceProvider implements SearchSourceProvider {
     });
     const [extracted, secretProjectIds] = await Promise.all([
       extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues),
-      this.projects
-        ? loadSecretProjectIdsFailClosed(this.projects, activeProjectIds)
-        : Promise.resolve(new Set<string>()),
+      loadSecretProjectIdsFailClosed(this.projects, activeProjectIds),
     ]);
     const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
     return rows.map((row, index) => toDocument(row, attrsByIndex.get(index), secretProjectIds));

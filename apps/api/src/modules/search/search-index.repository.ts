@@ -15,16 +15,25 @@ import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
  * excluded.source_updated_at >= search_documents.source_updated_at` — повтор
  * и перестановка событий не откатывают строку назад.
  */
+/** Минимальный интервал фоновой очистки просроченных tombstones в рантайме (1 ч, #1709). */
+const TOMBSTONE_PRUNE_INTERVAL_MS = 3_600_000;
+
 @Injectable()
 export class SearchIndexRepository {
+  private lastTombstonePruneAt = 0;
+
   constructor(private readonly prisma: PrismaService) {}
 
   /**
    * Одна транзакция на пачку: 100 строк — атомарно.
    * Детерминированный порядок `(type ASC, id ASC)` совпадает с `FOR SHARE OF d` в
-   * `buildLockNonConfidentialDocsSql` и исключает deadlock `40P01` (#1269).
+   * `buildLockNonConfidentialDocsSql`, а транзакционные advisory-локи исключают write skew
+   * между параллельными `apply` и `remove` под `READ COMMITTED` (#1269, #1709).
    */
-  async apply(documents: readonly SearchSourceRow[]): Promise<void> {
+  async apply(
+    documents: readonly SearchSourceRow[],
+    opts?: { clearTombstones?: boolean },
+  ): Promise<void> {
     if (documents.length === 0) return;
     // Дедупликация по (type, id) обязательна для multi-row INSERT ... ON CONFLICT DO UPDATE:
     // повтор одного ключа в одном операторе вызывает в PostgreSQL ошибку 21000 (#1431).
@@ -43,6 +52,18 @@ export class SearchIndexRepository {
     );
     await this.prisma.$transaction(
       async (tx) => {
+        await this.lockDocKeys(
+          tx,
+          sorted.map((doc) => `${doc.type}:${doc.id}`),
+        );
+        if (opts?.clearTombstones) {
+          const pairs = sorted.map((doc) => Prisma.sql`(${doc.type}::text, ${doc.id}::uuid)`);
+          await tx.$executeRaw(Prisma.sql`
+            DELETE FROM search_tombstones t
+            USING (VALUES ${Prisma.join(pairs, ', ')}) AS v(source_type, source_id)
+            WHERE t.source_type = v.source_type AND t.source_id = v.source_id
+          `);
+        }
         // Единый многострочный INSERT с сохранением детерминированного порядка (type ASC, id ASC) (#1431)
         // и проверкой `search_tombstones` (#1709): устаревший снимок reindex не воскрешает удалённую строку.
         const values = sorted.map(
@@ -104,10 +125,11 @@ export class SearchIndexRepository {
     );
   }
 
-  /** Tombstone: источника больше нет — фиксируем надгробие (TTL 24 ч, #1709) и удаляем
-   *  строку проекции, если она не новее tombstone. Защищает от воскрешения при гонке с reindex. */
+  /** Tombstone: источника больше нет — фиксируем надгробие (TTL 24 ч, #1709) под advisory-локом
+   *  и удаляем строку проекции, если она не новее tombstone. Защищает от воскрешения при гонке с reindex. */
   async remove(type: SearchSourceType, id: string, sourceUpdatedAt: Date): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      await this.lockDocKeys(tx, [`${type}:${id}`]);
       await tx.$executeRaw(Prisma.sql`
         INSERT INTO search_tombstones (source_type, source_id, deleted_at)
         VALUES (${type}, ${id}::uuid, ${sourceUpdatedAt})
@@ -120,6 +142,7 @@ export class SearchIndexRepository {
           AND source_updated_at <= ${sourceUpdatedAt}
       `);
     });
+    this.maybePruneExpiredTombstones();
   }
 
   /**
@@ -129,8 +152,17 @@ export class SearchIndexRepository {
    * (в отличие от single-snapshot data-modifying CTE в PG §7.8.2) и гарантированно сносит все чанки без сирот в HNSW.
    */
   async removeBySpace(spaceId: string): Promise<string[]> {
-    return this.prisma.$transaction(
+    const removedIds = await this.prisma.$transaction(
       async (tx) => {
+        const preview = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
+          SELECT source_id FROM search_documents
+          WHERE source_type = 'kb_page' AND space_id = ${spaceId}::uuid
+          ORDER BY source_id ASC
+        `);
+        await this.lockDocKeys(
+          tx,
+          preview.map((row) => `kb_page:${row.source_id}`),
+        );
         const rows = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
           WITH doomed AS (
             SELECT source_id
@@ -144,24 +176,26 @@ export class SearchIndexRepository {
           WHERE d.source_type = 'kb_page' AND d.source_id = doomed.source_id
           RETURNING d.source_id
         `);
-        const removedIds = rows.map((row) => row.source_id);
-        if (removedIds.length > 0) {
+        const ids = rows.map((row) => row.source_id);
+        if (ids.length > 0) {
           await tx.$executeRaw(Prisma.sql`
             INSERT INTO search_tombstones (source_type, source_id, deleted_at)
             SELECT 'kb_page', id, CURRENT_TIMESTAMP
-            FROM unnest(${removedIds}::uuid[]) AS id
+            FROM unnest(${ids}::uuid[]) AS id
             ON CONFLICT (source_type, source_id) DO UPDATE SET
               deleted_at = GREATEST(search_tombstones.deleted_at, EXCLUDED.deleted_at)
           `);
           await tx.$executeRaw(Prisma.sql`
             DELETE FROM search_chunks
-            WHERE source_type = 'kb_page' AND source_id = ANY(${removedIds}::uuid[])
+            WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
           `);
         }
-        return removedIds;
+        return ids;
       },
       { timeout: 30_000 },
     );
+    this.maybePruneExpiredTombstones();
+    return removedIds;
   }
 
   /**
@@ -172,8 +206,19 @@ export class SearchIndexRepository {
    * (закрывает гонку `FOR SHARE` с параллельным `syncSourceChunks`).
    */
   async removeByConversation(conversationId: string): Promise<number> {
-    return this.prisma.$transaction(
+    const removedCount = await this.prisma.$transaction(
       async (tx) => {
+        const preview = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
+          Prisma.sql`
+            SELECT source_type, source_id FROM search_documents
+            WHERE conversation_id = ${conversationId}::uuid
+            ORDER BY source_type ASC, source_id ASC
+          `,
+        );
+        await this.lockDocKeys(
+          tx,
+          preview.map((row) => `${row.source_type}:${row.source_id}`),
+        );
         const rows = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
           Prisma.sql`
             WITH doomed AS (
@@ -214,6 +259,8 @@ export class SearchIndexRepository {
       },
       { timeout: 30_000 },
     );
+    this.maybePruneExpiredTombstones();
+    return removedCount;
   }
 
   async count(): Promise<number> {
@@ -244,6 +291,24 @@ export class SearchIndexRepository {
       DELETE FROM search_tombstones
       WHERE deleted_at < ${cutoff}
     `);
+  }
+
+  /** Берёт транзакционные advisory-локи по отсортированным ключам `type:id` для сериализации `apply` и `remove` (#1709). */
+  private async lockDocKeys(tx: Prisma.TransactionClient, keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    const sorted = [...new Set(keys)].sort();
+    await tx.$executeRaw(Prisma.sql`
+      SELECT pg_advisory_xact_lock(hashtext('search_doc:' || k))
+      FROM unnest(${sorted}::text[]) AS k
+    `);
+  }
+
+  /** Запускает best-effort очистку просроченных tombstones не чаще раза в час (#1709). */
+  private maybePruneExpiredTombstones(): void {
+    const now = Date.now();
+    if (now - this.lastTombstonePruneAt < TOMBSTONE_PRUNE_INTERVAL_MS) return;
+    this.lastTombstonePruneAt = now;
+    void this.pruneExpiredTombstones().catch(() => undefined);
   }
 
   /** Единый array-параметр `$1::uuid[]` (#1264). */

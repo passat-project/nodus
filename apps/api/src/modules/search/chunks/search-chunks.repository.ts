@@ -332,10 +332,11 @@ export class SearchChunksRepository {
     `);
   }
 
-  /** Векторный HNSW-поиск чанков БЗ (pre-filter `spaceIds`, `confidential/ai_excluded`, вложения и модель). */
+  /** Векторный HNSW-поиск чанков БЗ (pre-filter `spaceIds`, `confidential/ai_excluded`, `secretProjectIds`, вложения и модель). */
   searchKbChunksByVector(opts: {
     queryVector: readonly number[];
     spaceIds: readonly string[];
+    secretProjectIds?: readonly string[];
     embeddingModel?: string;
     limit?: number;
     efSearch?: number;

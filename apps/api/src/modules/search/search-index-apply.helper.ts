@@ -116,3 +116,112 @@ export function partitionSearchDocumentsForApply(
     sourcesToEnqueue,
   };
 }
+
+/** Минимальные зависимости пост-применения чанков и очереди векторизации после `SearchIndexRepository.apply`. */
+export interface SearchApplyPostDeps {
+  repository: { remove(type: SearchSourceType, id: string, sourceUpdatedAt: Date): Promise<void> };
+  chunksRepo?: {
+    deleteStaleAttachmentChunksBatch?(
+      entries: readonly {
+        sourceType: SearchSourceType;
+        sourceId: string;
+        activeFileIds: readonly string[];
+      }[],
+    ): Promise<number>;
+    deleteStaleAttachmentChunks(
+      sourceType: SearchSourceType,
+      sourceId: string,
+      activeFileIds: readonly string[],
+    ): Promise<number>;
+    deleteBySources?(type: SearchSourceType, ids: readonly string[]): Promise<number>;
+    deleteBySource(type: SearchSourceType, id: string): Promise<number>;
+    deleteMessageTextByMessageIds(ids: readonly string[]): Promise<number>;
+    deleteByConversation(conversationId: string): Promise<number>;
+  };
+  embedQueue?: {
+    enqueueSourcesBulk?(
+      items: readonly { sourceType: SearchSourceType; sourceId: string }[],
+      priority: number,
+    ): Promise<number>;
+    enqueueSource(type: SearchSourceType, id: string, priority: number): Promise<boolean>;
+    enqueueChatConversationBackfill(conversationId: string, priority: number): Promise<boolean>;
+  };
+}
+
+/** Синхронизирует `search_chunks`, tombstones и очередь `search-embed` после записи пачки в `search_documents`. */
+export async function applySearchChunkSideEffects(
+  batch: PartitionedSearchApplyBatch,
+  deps: SearchApplyPostDeps,
+  embedPriority: number,
+  tombstoneConcurrency: number,
+  deferredConversations?: { confidential: Set<string>; active: Set<string> },
+): Promise<void> {
+  if (batch.staleAttachmentChecks.length > 0 && deps.chunksRepo) {
+    if (typeof deps.chunksRepo.deleteStaleAttachmentChunksBatch === 'function') {
+      await deps.chunksRepo.deleteStaleAttachmentChunksBatch(batch.staleAttachmentChecks);
+    } else {
+      for (const item of batch.staleAttachmentChecks) {
+        await deps.chunksRepo.deleteStaleAttachmentChunks(
+          item.sourceType,
+          item.sourceId,
+          item.activeFileIds,
+        );
+      }
+    }
+  }
+  if (batch.sourcesToEnqueue.length > 0 && deps.embedQueue) {
+    if (typeof deps.embedQueue.enqueueSourcesBulk === 'function') {
+      await deps.embedQueue.enqueueSourcesBulk(batch.sourcesToEnqueue, embedPriority);
+    } else {
+      for (const item of batch.sourcesToEnqueue) {
+        await deps.embedQueue.enqueueSource(item.sourceType, item.sourceId, embedPriority);
+      }
+    }
+  }
+  for (let i = 0; i < batch.tombstones.length; i += tombstoneConcurrency) {
+    await Promise.all(
+      batch.tombstones
+        .slice(i, i + tombstoneConcurrency)
+        .map((t) => deps.repository.remove(t.type, t.id, t.sourceUpdatedAt)),
+    );
+  }
+  for (const [type, ids] of batch.deleteByType) {
+    if (deps.chunksRepo?.deleteBySources) {
+      await deps.chunksRepo.deleteBySources(type, ids);
+    } else if (deps.chunksRepo) {
+      for (const id of ids) await deps.chunksRepo.deleteBySource(type, id);
+    }
+  }
+  if (batch.deletedOrConfMsgIds.length > 0) {
+    await deps.chunksRepo?.deleteMessageTextByMessageIds(batch.deletedOrConfMsgIds);
+  }
+  if (deferredConversations) {
+    for (const id of batch.confidentialConversations) deferredConversations.confidential.add(id);
+    for (const id of batch.activeConversations) deferredConversations.active.add(id);
+    return;
+  }
+  for (const conversationId of batch.confidentialConversations) {
+    await deps.chunksRepo?.deleteByConversation(conversationId);
+  }
+  for (const conversationId of batch.activeConversations) {
+    if (!batch.confidentialConversations.has(conversationId)) {
+      await deps.embedQueue?.enqueueChatConversationBackfill(conversationId, embedPriority);
+    }
+  }
+}
+
+/** Выполняет однократный снос/бэкфилл для накопленных бесед после потокового обхода (#1709). */
+export async function flushDeferredConversations(
+  deferred: { confidential: ReadonlySet<string>; active: ReadonlySet<string> },
+  deps: Pick<SearchApplyPostDeps, 'chunksRepo' | 'embedQueue'>,
+  embedPriority: number,
+): Promise<void> {
+  for (const conversationId of deferred.confidential) {
+    await deps.chunksRepo?.deleteByConversation(conversationId);
+  }
+  for (const conversationId of deferred.active) {
+    if (!deferred.confidential.has(conversationId)) {
+      await deps.embedQueue?.enqueueChatConversationBackfill(conversationId, embedPriority);
+    }
+  }
+}

@@ -45,18 +45,22 @@ export class LetterFileAccess implements FileAccessContributor {
     // загрузившего.
     const alive = letters.filter((letter) => letter.deletedAt === null);
     if (alive.length === 0) return { canView: false, canEdit: false, deny: true };
-    // Конфиденциальное вложение или вложение письма секретного проекта не читает ИИ (ADR-0050).
+    // Конфиденциальное вложение или вложение письма секретного проекта не читает ИИ (ADR-0050, fail-closed).
     let textDenied = alive.some((letter) => letter.confidential);
-    if (!textDenied && this.projects) {
+    if (!textDenied) {
       const projectIds = [
         ...new Set(alive.map((l) => l.projectId).filter((id): id is string => Boolean(id))),
       ];
       if (projectIds.length > 0) {
-        const states = await this.projects.knowledgeStates(projectIds);
-        textDenied = projectIds.some((id) => {
-          const state = states.get(id);
-          return !state || state.visibility === 'secret';
-        });
+        if (!this.projects) {
+          textDenied = true;
+        } else {
+          const states = await this.projects.knowledgeStates(projectIds);
+          textDenied = projectIds.some((id) => {
+            const state = states.get(id);
+            return !state || state.visibility === 'secret';
+          });
+        }
       }
     }
     const visible = alive.some((letter) =>
@@ -132,17 +136,23 @@ export class LetterFileAccess implements FileAccessContributor {
         }
       }
     }
-    if (projectIdsToCheck.length > 0 && this.projects) {
-      const uniqueProjects = [...new Set(projectIdsToCheck)];
-      const states = await this.projects.knowledgeStates(uniqueProjects, tx);
-      for (const [fileId, list] of byFile) {
-        if (denied.has(fileId)) continue;
-        const hasSecretProject = list.some((l) => {
-          if (l.deletedAt !== null || !l.projectId) return false;
-          const state = states.get(l.projectId);
-          return !state || state.visibility === 'secret';
-        });
-        if (hasSecretProject) denied.add(fileId);
+    if (projectIdsToCheck.length > 0) {
+      if (!this.projects) {
+        for (const [fileId, list] of byFile) {
+          if (list.some((l) => l.deletedAt === null && l.projectId)) denied.add(fileId);
+        }
+      } else {
+        const uniqueProjects = [...new Set(projectIdsToCheck)];
+        const states = await this.projects.knowledgeStates(uniqueProjects, tx);
+        for (const [fileId, list] of byFile) {
+          if (denied.has(fileId)) continue;
+          const hasSecretProject = list.some((l) => {
+            if (l.deletedAt !== null || !l.projectId) return false;
+            const state = states.get(l.projectId);
+            return !state || state.visibility === 'secret';
+          });
+          if (hasSecretProject) denied.add(fileId);
+        }
       }
     }
     return denied;

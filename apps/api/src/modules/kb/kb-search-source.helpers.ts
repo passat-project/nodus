@@ -24,6 +24,7 @@ export const searchPageSelect = {
       kind: true,
       projectId: true,
       archivedAt: true,
+      updatedAt: true,
     },
   },
 } as const;
@@ -44,12 +45,42 @@ export type SearchPageRow = {
     kind: string;
     projectId: string | null;
     archivedAt: Date | null;
+    updatedAt?: Date;
   };
 };
 
-/** Узел дерева БЗ со статусом для проверки цепочки опубликованных предков в поиске. */
+/** Узел дерева БЗ со статусом и временем обновления для проверки предков и версии в поиске. */
 export interface KbSearchTreeNode extends KbPathNode {
   status: string;
+  updatedAt?: Date;
+}
+
+/**
+ * Вычисляет эффективную метку времени статьи БЗ с учётом `space.updatedAt` и предков дерева,
+ * чтобы восстановление пространства или публикация родительской папки перевешивали старый tombstone (#1709).
+ */
+export function effectiveKbUpdatedAt(
+  row: SearchPageRow,
+  treeById: ReadonlyMap<string, KbSearchTreeNode> | undefined,
+): Date {
+  let latest = row.updatedAt;
+  if (row.space.updatedAt && row.space.updatedAt.getTime() > latest.getTime()) {
+    latest = row.space.updatedAt;
+  }
+  if (!treeById) return latest;
+  const visited = new Set<string>([row.id]);
+  let current = treeById.get(row.id);
+  while (current?.parentId) {
+    if (visited.has(current.parentId)) break;
+    visited.add(current.parentId);
+    const parent = treeById.get(current.parentId);
+    if (!parent) break;
+    if (parent.updatedAt && parent.updatedAt.getTime() > latest.getTime()) {
+      latest = parent.updatedAt;
+    }
+    current = parent;
+  }
+  return latest;
 }
 
 /**
@@ -85,7 +116,7 @@ export function isSecretProjectKbRow(
 /** Преобразует опубликованную статью БЗ в строку поисковой проекции `SearchSourceRow`. */
 export function toKbSearchRow(
   row: SearchPageRow,
-  treeById: ReadonlyMap<string, KbPathNode> | undefined,
+  treeById: ReadonlyMap<string, KbSearchTreeNode> | undefined,
   attachmentsMeta: {
     names: ReadonlyMap<string, string>;
     excerpts: ReadonlyMap<string, string>;
@@ -149,6 +180,6 @@ export function toKbSearchRow(
       pathLabel,
     },
     sourceCreatedAt: row.createdAt,
-    sourceUpdatedAt: row.updatedAt,
+    sourceUpdatedAt: effectiveKbUpdatedAt(row, treeById),
   };
 }

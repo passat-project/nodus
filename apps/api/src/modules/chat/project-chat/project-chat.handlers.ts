@@ -1,7 +1,8 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PROJECT_EVENTS, SYSTEM_FIELD_IDS, type DomainEvent } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TaskChatService } from '../task-chat/task-chat.service.js';
 import { ProjectChatService } from './project-chat.service.js';
 
@@ -15,7 +16,15 @@ export class ProjectChatHandlers {
     private readonly chat: ProjectChatService,
     private readonly flags: FeatureFlagService,
     @Optional() private readonly taskChat?: TaskChatService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
+
+  /** Проверяет, требует ли проект пересинхронизации чатов задач (только для секретных или недоступных — fail-closed). */
+  private async needsTaskChatPrivacySync(projectId: string): Promise<boolean> {
+    if (!this.projects) return true;
+    const states = await this.projects.knowledgeStates([projectId]);
+    return states.get(projectId)?.visibility !== 'open';
+  }
 
   async created(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.flags.isEnabled('chat'))) return;
@@ -28,8 +37,17 @@ export class ProjectChatHandlers {
     const { projectId } = event.payload as { projectId?: string };
     if (typeof projectId !== 'string') return;
     await this.chat.sync(projectId, event.actorId);
-    // При смене состава проекта пересинхронизируем беседы задач проекта (W11-02, #1709).
-    await this.taskChat?.syncByProject(projectId, event.actorId);
+    // Для открытых проектов ростер чатов задач не зависит от участников проекта — не нагружаем пул БД (#1709).
+    if (!this.taskChat || !(await this.needsTaskChatPrivacySync(projectId))) return;
+    const rawRemoved =
+      (event.payload as { removedUserIds?: unknown; removed?: unknown }).removedUserIds ??
+      (event.payload as { removed?: unknown }).removed;
+    const removedUserIds = Array.isArray(rawRemoved)
+      ? rawRemoved.filter((id): id is string => typeof id === 'string' && id !== '')
+      : undefined;
+    // Если событие явно прислало пустой список снятых (только добавления) — удалять из чатов задач некого.
+    if (Array.isArray(rawRemoved) && removedUserIds!.length === 0) return;
+    await this.taskChat.syncByProject(projectId, event.actorId, removedUserIds);
   }
 
   async updated(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -45,10 +63,12 @@ export class ProjectChatHandlers {
     await this.chat.syncStatus(projectId, event.actorId);
     // При переводе проекта в секретный пересинхронизируем беседы его задач (W11-02, #1709).
     if (
-      fields?.includes('visibility') ||
-      typeof (event.payload as { visibility?: unknown }).visibility === 'string'
+      (fields?.includes('visibility') ||
+        typeof (event.payload as { visibility?: unknown }).visibility === 'string') &&
+      this.taskChat &&
+      (await this.needsTaskChatPrivacySync(projectId))
     ) {
-      await this.taskChat?.syncByProject(projectId, event.actorId);
+      await this.taskChat.syncByProject(projectId, event.actorId);
     }
     if (fields?.some((field) => PROJECT_VISUAL_FIELDS.has(field))) {
       await this.chat.emitProjectActivity(projectId, event.actorId);

@@ -17,8 +17,9 @@ describe('SearchIndexRepository.removeByConversation (#1688)', () => {
     const removed = await repo.removeByConversation('c1');
 
     expect(removed).toBe(2);
-    expect($queryRaw).toHaveBeenCalledTimes(1);
-    // 4 вызова: по conversation_id, запись search_tombstones, по messageIds и очистка search_chat_backfill_state.
-    expect($executeRaw).toHaveBeenCalledTimes(4);
+    // 2 вызова: предварительный SELECT для advisory-лока и DELETE ... RETURNING.
+    expect($queryRaw).toHaveBeenCalledTimes(2);
+    // 5 вызовов: advisory-лок, по conversation_id, search_tombstones, по messageIds и search_chat_backfill_state.
+    expect($executeRaw).toHaveBeenCalledTimes(5);
   });
 });

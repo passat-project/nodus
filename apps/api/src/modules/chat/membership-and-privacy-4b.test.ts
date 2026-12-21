@@ -203,12 +203,16 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
       const syncSpy = vi.spyOn(service, 'sync').mockResolvedValue(null);
 
       await service.syncByProject(PROJECT_ID, USER_ID);
-      expect(repo.findTaskIdsByProject).toHaveBeenCalledWith(PROJECT_ID, expect.anything());
+      expect(repo.findTaskIdsByProject).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.anything(),
+        undefined,
+      );
       expect(syncSpy).toHaveBeenCalledWith(TASK_1, USER_ID);
       expect(syncSpy).toHaveBeenCalledWith(TASK_2, USER_ID);
     });
 
-    it('TaskUpdatedChatHandler (fields: [projectId]) и ProjectChatHandlers (participantsChanged, updated)', async () => {
+    it('TaskUpdatedChatHandler (fields: [projectId]) и ProjectChatHandlers (только для секретных проектов)', async () => {
       const taskChatMock = {
         sync: vi.fn(async () => 'conv-1'),
         touch: vi.fn(async () => undefined),
@@ -229,19 +233,38 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
         emitProjectActivity: vi.fn(),
       };
       const taskChatSync = { syncByProject: vi.fn(async () => undefined) };
-      const handlers = new ProjectChatHandlers(
+      const projectsWith = (visibility: 'open' | 'secret') => ({
+        knowledgeStates: vi.fn(
+          async () => new Map([[PROJECT_ID, { status: 'active', visibility, name: 'P' }]]),
+        ),
+      });
+      const openHandlers = new ProjectChatHandlers(
         projectChat as never,
         flags as never,
         taskChatSync as never,
+        projectsWith('open') as never,
       );
-
-      await handlers.participantsChanged({
+      await openHandlers.participantsChanged({
         type: PROJECT_EVENTS.PARTICIPANTS_CHANGED,
         actorId: USER_ID,
         payload: { projectId: PROJECT_ID },
       } as unknown as DomainEvent<Record<string, unknown>>);
       expect(projectChat.sync).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
-      expect(taskChatSync.syncByProject).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
+      expect(taskChatSync.syncByProject).not.toHaveBeenCalled();
+
+      const handlers = new ProjectChatHandlers(
+        projectChat as never,
+        flags as never,
+        taskChatSync as never,
+        projectsWith('secret') as never,
+      );
+
+      await handlers.participantsChanged({
+        type: PROJECT_EVENTS.PARTICIPANTS_CHANGED,
+        actorId: USER_ID,
+        payload: { projectId: PROJECT_ID, removedUserIds: [USER_ID] },
+      } as unknown as DomainEvent<Record<string, unknown>>);
+      expect(taskChatSync.syncByProject).toHaveBeenCalledWith(PROJECT_ID, USER_ID, [USER_ID]);
 
       taskChatSync.syncByProject.mockClear();
       await handlers.updated({
@@ -269,27 +292,21 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
         letterId: null,
         projectId: PROJECT_ID,
       };
-      const openProjects = {
+      const stateOf = (visibility: 'open' | 'secret') => ({
         knowledgeStates: vi.fn(
-          async () =>
-            new Map([[PROJECT_ID, { status: 'active', visibility: 'open' as const, name: 'A' }]]),
+          async () => new Map([[PROJECT_ID, { status: 'active', visibility, name: 'P' }]]),
         ),
-      };
-      expect(await resolveChatConversationMeta(conv, { projects: openProjects as never })).toEqual({
+      });
+      expect(
+        await resolveChatConversationMeta(conv, { projects: stateOf('open') as never }),
+      ).toEqual({
         type: 'project_channel',
         label: 'Канал проекта',
         confidential: false,
         deleted: false,
       });
-
-      const secretProjects = {
-        knowledgeStates: vi.fn(
-          async () =>
-            new Map([[PROJECT_ID, { status: 'active', visibility: 'secret' as const, name: 'S' }]]),
-        ),
-      };
       expect(
-        (await resolveChatConversationMeta(conv, { projects: secretProjects as never }))
+        (await resolveChatConversationMeta(conv, { projects: stateOf('secret') as never }))
           .confidential,
       ).toBe(true);
       expect(

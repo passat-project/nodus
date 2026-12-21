@@ -148,15 +148,28 @@ export class TaskChatRepository {
     return rows.map((row) => row.file_id);
   }
 
-  /** Возвращает уникальные `taskId` всех существующих бесед задач указанного проекта (#1709). */
-  async findTaskIdsByProject(projectId: string, tx?: TransactionClient): Promise<string[]> {
+  /** Возвращает уникальные `taskId` бесед задач проекта (опционально сужая до бесед с участниками `memberUserIds`, #1709). */
+  async findTaskIdsByProject(
+    projectId: string,
+    tx?: TransactionClient,
+    memberUserIds?: readonly string[],
+  ): Promise<string[]> {
     if (!tx) return [];
+    const uniqueMembers = memberUserIds ? [...new Set(memberUserIds)] : [];
+    const memberClause =
+      uniqueMembers.length > 0
+        ? Prisma.sql`AND EXISTS (
+            SELECT 1 FROM conversation_members cm
+            WHERE cm.conversation_id = c.id AND cm.user_id = ANY(${uniqueMembers}::uuid[])
+          )`
+        : Prisma.empty;
     const rows = await tx.$queryRaw<{ task_id: string }[]>(Prisma.sql`
-      SELECT DISTINCT task_id
-      FROM conversations
-      WHERE type = 'task'
-        AND project_id = ${projectId}::uuid
-        AND task_id IS NOT NULL
+      SELECT DISTINCT c.task_id
+      FROM conversations c
+      WHERE c.type = 'task'
+        AND c.project_id = ${projectId}::uuid
+        AND c.task_id IS NOT NULL
+        ${memberClause}
     `);
     return rows.map((row) => row.task_id);
   }
