@@ -73,6 +73,18 @@ export function broadcastAuthTabMessage(message: AuthTabMessage): void {
   }
 }
 
+/** Сбрасывает и закрывает кэшированный BroadcastChannel (для изоляции unit-тестов). */
+export function resetAuthTabSyncChannel(): void {
+  if (channel) {
+    try {
+      channel.close();
+    } catch {
+      // Игнорируем ошибку закрытия заглушек.
+    }
+    channel = null;
+  }
+}
+
 /** Выполняет `fn` под кросс-вкладочной блокировкой `navigator.locks` (если доступна). */
 export async function runWithRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks =

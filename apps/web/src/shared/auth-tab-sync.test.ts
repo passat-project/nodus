@@ -5,6 +5,7 @@ import { api } from './api-client.js';
 import { useAuthStore } from './auth-store.js';
 import {
   broadcastAuthTabMessage,
+  resetAuthTabSyncChannel,
   runWithRefreshLock,
   subscribeAuthTabSync,
   type AuthTabMessage,
@@ -13,6 +14,8 @@ import {
 /** Unit-тесты кросс-вкладочной координации auth (W1-06). */
 describe('auth-tab-sync (W1-06)', () => {
   afterEach(() => {
+    resetAuthTabSyncChannel();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -44,7 +47,9 @@ describe('auth-tab-sync (W1-06)', () => {
         capturedOnMessage = fn;
       }
       postMessage = postMessage;
+      close = vi.fn();
     }
+    resetAuthTabSyncChannel();
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
 
     const received: AuthTabMessage[] = [];
