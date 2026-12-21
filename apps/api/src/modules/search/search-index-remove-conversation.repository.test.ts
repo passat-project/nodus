@@ -22,4 +22,27 @@ describe('SearchIndexRepository.removeByConversation (#1688)', () => {
     // 5 вызовов: advisory-лок, по conversation_id, search_tombstones, по messageIds и search_chat_backfill_state.
     expect($executeRaw).toHaveBeenCalledTimes(5);
   });
+
+  it('продолжает батч-цикл по preview.length === 200 даже при параллельном удалении части строк (#1709)', async () => {
+    const batch1 = Array.from({ length: 200 }, (_, i) => ({
+      source_type: 'message',
+      source_id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    }));
+    const batch2 = [{ source_type: 'message', source_id: '00000000-0000-4000-8000-000000000999' }];
+    const $queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce(batch1) // preview 1 (200)
+      .mockResolvedValueOnce(batch1.slice(0, 199)) // RETURNING 1 (199 из-за параллельного удаления)
+      .mockResolvedValueOnce(batch2) // preview 2 (1 < 200)
+      .mockResolvedValueOnce(batch2); // RETURNING 2 (1)
+    const $executeRaw = vi.fn().mockResolvedValue(1);
+    const tx = { $queryRaw, $executeRaw };
+    const $transaction = vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx));
+    const repo = new SearchIndexRepository({ $transaction } as unknown as PrismaService);
+
+    const removed = await repo.removeByConversation('c-large');
+    expect(removed).toBe(200);
+    // 2 батч-транзакции + 1 финальная очистка direct/backfill_state.
+    expect($transaction).toHaveBeenCalledTimes(3);
+  });
 });

@@ -88,10 +88,18 @@ export class KbProjectPrivacyHandler {
     await this.purge(fileIds, { projectId });
   }
 
-  /** При откате статьи в непубличный статус (`draft`/`archived`) чистит кэш текста её поддерева. */
+  /** При откате статьи из опубликованного статуса в черновик/архив чистит кэш текста её поддерева. */
   private async handlePageUpdated(payload: Record<string, unknown>): Promise<void> {
     const pageId = nonEmptyString(payload['pageId']);
     if (!pageId) return;
+    // Избегаем лишнего каскада `TEXT_PURGED` на каждое автосохранение черновика без смены статуса (#1709).
+    if (payload['statusChanged'] === false) return;
+    if (
+      typeof payload['previousStatus'] === 'string' &&
+      payload['previousStatus'] !== 'published'
+    ) {
+      return;
+    }
     const status = await this.repository.findPageStatusById(pageId);
     if (status === 'published') return;
     await this.purge(await this.repository.findFileIdsByPageSubtree(pageId), { pageId });

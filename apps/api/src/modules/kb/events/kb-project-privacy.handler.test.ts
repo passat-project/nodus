@@ -134,8 +134,22 @@ describe('KbProjectPrivacyHandler (#1709)', () => {
     expect(pageArc.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
 
     const draftUpd = makeSetup({ pageStatus: 'draft' });
-    await draftUpd.handler.handle(makeEvent({ pageId: PAGE_ID }, KB_EVENTS.PAGE_UPDATED));
+    await draftUpd.handler.handle(
+      makeEvent(
+        { pageId: PAGE_ID, statusChanged: true, previousStatus: 'published' },
+        KB_EVENTS.PAGE_UPDATED,
+      ),
+    );
     expect(draftUpd.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
+
+    const draftAutoSave = makeSetup({ pageStatus: 'draft' });
+    await draftAutoSave.handler.handle(
+      makeEvent(
+        { pageId: PAGE_ID, statusChanged: false, previousStatus: 'draft' },
+        KB_EVENTS.PAGE_UPDATED,
+      ),
+    );
+    expect(draftAutoSave.textPurger?.purgeByFileIds).not.toHaveBeenCalled();
 
     const pubUpd = makeSetup({ pageStatus: 'published' });
     await pubUpd.handler.handle(makeEvent({ pageId: PAGE_ID }, KB_EVENTS.PAGE_UPDATED));

@@ -185,25 +185,25 @@ export class KbPagesService {
       );
 
       let affectedPageIds = [row.id];
-      const titleOrStatusChanged =
-        plan.nextTitle !== current.title ||
-        (input.status !== undefined && input.status !== current.status);
-      if (titleOrStatusChanged) {
-        const subtree = await this.repository.subtreeWithDepth(tx, row.id);
-        affectedPageIds = subtree.map((item) => item.id);
+      const statusChanged = input.status !== undefined && input.status !== current.status;
+      if (plan.nextTitle !== current.title || statusChanged) {
+        affectedPageIds = (await this.repository.subtreeWithDepth(tx, row.id)).map((i) => i.id);
       }
-
       await this.eventBus.emit(
         tx,
         plan.publishedJustNow ? KB_EVENTS.PAGE_PUBLISHED : KB_EVENTS.PAGE_UPDATED,
-        { pageId: row.id, spaceId: row.spaceId, affectedPageIds },
+        {
+          pageId: row.id,
+          spaceId: row.spaceId,
+          affectedPageIds,
+          previousStatus: current.status,
+          statusChanged,
+        },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: row.id },
       );
       return row;
     });
-
-    const breadcrumbs = await this.loadBreadcrumbs(updated.id);
-    return this.mapper.toPageDetail(updated, spaceAccess, breadcrumbs);
+    return this.mapper.toPageDetail(updated, spaceAccess, await this.loadBreadcrumbs(updated.id));
   }
 
   /** Рекурсивно архивирует узел и всех его активных потомков с обновлением поиска. */

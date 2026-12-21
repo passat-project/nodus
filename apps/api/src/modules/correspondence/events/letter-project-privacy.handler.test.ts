@@ -71,6 +71,7 @@ describe('LetterProjectPrivacyHandler (#1709)', () => {
     const { handlers } = collectDispatcherHandlers([{ instance: handler }]);
     expect(handlers.get(PROJECT_EVENTS.UPDATED)).toContain(handler);
     expect(handlers.get(CORRESPONDENCE_EVENTS.LETTER_UPDATED)).toContain(handler);
+    expect(handlers.get(CORRESPONDENCE_EVENTS.LETTER_REGISTERED)).toContain(handler);
   });
 
   it('чистит кэш текста вложений писем при переводе проекта в secret (и fail-closed при отсутствии проекта)', async () => {
@@ -124,5 +125,15 @@ describe('LetterProjectPrivacyHandler (#1709)', () => {
       }),
     );
     expect(toOpen.textPurger?.purgeByFileIds).not.toHaveBeenCalled();
+
+    const regSecret = makeSetup({ visibility: 'secret' });
+    await regSecret.handler.handle(
+      makeEvent(CORRESPONDENCE_EVENTS.LETTER_REGISTERED, {
+        letterId: LETTER_ID,
+        projectId: PROJECT_ID,
+      }),
+    );
+    expect(regSecret.attachments.findFileIdsByLetterId).toHaveBeenCalledWith(LETTER_ID);
+    expect(regSecret.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
   });
 });

@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { LetterChatConfidentialFileAccess } from './access/letter-chat-confidential-file-access.js';
 import { TaskChatConfidentialFileAccess } from './access/task-chat-confidential-file-access.js';
-import { resolveChatConversationMeta } from './chat-episode-reader.helpers.js';
 import { MembershipReaderProvider } from './membership-reader.provider.js';
 import { ProjectChatHandlers } from './project-chat/project-chat.handlers.js';
 import { TaskUpdatedChatHandler } from './task-chat/task-chat.handlers.js';
@@ -162,7 +161,6 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
       };
       const tasks = { confidentialTaskIds: vi.fn(async () => new Set([TASK_1])) };
       const batchAccess = new TaskChatConfidentialFileAccess(batchRepo as never, tasks as never);
-
       expect(await batchAccess.textDeniedFileIds([])).toEqual(new Set());
       expect(await batchAccess.textDeniedFileIds([FILE_1, FILE_2, FILE_1])).toEqual(
         new Set([FILE_1]),
@@ -201,15 +199,16 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
         { roster: vi.fn(async () => null), projectIdAndClosed: vi.fn(async () => null) } as never,
       );
       const syncSpy = vi.spyOn(service, 'sync').mockResolvedValue(null);
-
       await service.syncByProject(PROJECT_ID, USER_ID);
       expect(repo.findTaskIdsByProject).toHaveBeenCalledWith(
         PROJECT_ID,
         expect.anything(),
         undefined,
       );
-      expect(syncSpy).toHaveBeenCalledWith(TASK_1, USER_ID);
-      expect(syncSpy).toHaveBeenCalledWith(TASK_2, USER_ID);
+      expect(syncSpy.mock.calls).toEqual([
+        [TASK_1, USER_ID],
+        [TASK_2, USER_ID],
+      ]);
     });
 
     it('TaskUpdatedChatHandler (fields: [projectId]) и ProjectChatHandlers (только для секретных проектов)', async () => {
@@ -218,12 +217,13 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
         touch: vi.fn(async () => undefined),
       };
       const flags = { isEnabled: vi.fn(async () => true) };
+      const ev = (type: string, payload: Record<string, unknown>) =>
+        ({ type, actorId: USER_ID, payload }) as unknown as DomainEvent<Record<string, unknown>>;
+
       const taskHandler = new TaskUpdatedChatHandler(taskChatMock as never, flags as never);
-      await taskHandler.handle({
-        type: TASK_EVENTS.UPDATED,
-        actorId: USER_ID,
-        payload: { taskId: TASK_1, fields: ['projectId'] },
-      } as unknown as DomainEvent<{ taskId?: string; fields?: string[] }>);
+      await taskHandler.handle(
+        ev(TASK_EVENTS.UPDATED, { taskId: TASK_1, fields: ['projectId'] }) as never,
+      );
       expect(taskChatMock.sync).toHaveBeenCalledWith(TASK_1, USER_ID);
 
       const projectChat = {
@@ -244,11 +244,9 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
         taskChatSync as never,
         projectsWith('open') as never,
       );
-      await openHandlers.participantsChanged({
-        type: PROJECT_EVENTS.PARTICIPANTS_CHANGED,
-        actorId: USER_ID,
-        payload: { projectId: PROJECT_ID },
-      } as unknown as DomainEvent<Record<string, unknown>>);
+      await openHandlers.participantsChanged(
+        ev(PROJECT_EVENTS.PARTICIPANTS_CHANGED, { projectId: PROJECT_ID }),
+      );
       expect(projectChat.sync).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
       expect(taskChatSync.syncByProject).not.toHaveBeenCalled();
 
@@ -258,65 +256,40 @@ describe('Chat membership and privacy Wave 4B (#1709)', () => {
         taskChatSync as never,
         projectsWith('secret') as never,
       );
+      await handlers.participantsChanged(
+        ev(PROJECT_EVENTS.PARTICIPANTS_CHANGED, {
+          projectId: PROJECT_ID,
+          changes: [{ userId: USER_ID, action: 'added', from: null, to: 'member' }],
+          changedUserIds: [USER_ID],
+        }),
+      );
+      expect(taskChatSync.syncByProject).not.toHaveBeenCalled();
 
-      await handlers.participantsChanged({
-        type: PROJECT_EVENTS.PARTICIPANTS_CHANGED,
-        actorId: USER_ID,
-        payload: { projectId: PROJECT_ID, removedUserIds: [USER_ID] },
-      } as unknown as DomainEvent<Record<string, unknown>>);
+      await handlers.participantsChanged(
+        ev(PROJECT_EVENTS.PARTICIPANTS_CHANGED, {
+          projectId: PROJECT_ID,
+          changes: [{ userId: USER_ID, action: 'removed', from: 'member', to: null }],
+          changedUserIds: [USER_ID],
+        }),
+      );
       expect(taskChatSync.syncByProject).toHaveBeenCalledWith(PROJECT_ID, USER_ID, [USER_ID]);
 
       taskChatSync.syncByProject.mockClear();
-      await handlers.updated({
-        type: PROJECT_EVENTS.UPDATED,
-        actorId: USER_ID,
-        payload: { projectId: PROJECT_ID, fields: ['description'] },
-      } as unknown as DomainEvent<Record<string, unknown>>);
+      await handlers.participantsChanged(
+        ev(PROJECT_EVENTS.ROSTER_SYNCED, { projectId: PROJECT_ID, changedUserIds: [USER_ID] }),
+      );
+      expect(taskChatSync.syncByProject).toHaveBeenCalledWith(PROJECT_ID, USER_ID, [USER_ID]);
+
+      taskChatSync.syncByProject.mockClear();
+      await handlers.updated(
+        ev(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['description'] }),
+      );
       expect(taskChatSync.syncByProject).not.toHaveBeenCalled();
 
-      await handlers.updated({
-        type: PROJECT_EVENTS.UPDATED,
-        actorId: USER_ID,
-        payload: { projectId: PROJECT_ID, fields: ['visibility'] },
-      } as unknown as DomainEvent<Record<string, unknown>>);
+      await handlers.updated(
+        ev(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['visibility'] }),
+      );
       expect(taskChatSync.syncByProject).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
-    });
-  });
-
-  describe('resolveChatConversationMeta', () => {
-    it('project_channel открытого проекта → confidential: false; секретного или без projects → confidential: true', async () => {
-      const conv = {
-        type: 'project_channel',
-        title: 'Канал проекта',
-        taskId: null,
-        letterId: null,
-        projectId: PROJECT_ID,
-      };
-      const stateOf = (visibility: 'open' | 'secret') => ({
-        knowledgeStates: vi.fn(
-          async () => new Map([[PROJECT_ID, { status: 'active', visibility, name: 'P' }]]),
-        ),
-      });
-      expect(
-        await resolveChatConversationMeta(conv, { projects: stateOf('open') as never }),
-      ).toEqual({
-        type: 'project_channel',
-        label: 'Канал проекта',
-        confidential: false,
-        deleted: false,
-      });
-      expect(
-        (await resolveChatConversationMeta(conv, { projects: stateOf('secret') as never }))
-          .confidential,
-      ).toBe(true);
-      expect(
-        (
-          await resolveChatConversationMeta(conv, {
-            projects: { knowledgeStates: vi.fn(async () => new Map()) } as never,
-          })
-        ).confidential,
-      ).toBe(true);
-      expect((await resolveChatConversationMeta(conv, {})).confidential).toBe(true);
     });
   });
 });

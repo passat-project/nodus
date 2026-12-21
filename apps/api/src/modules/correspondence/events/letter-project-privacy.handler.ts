@@ -21,6 +21,7 @@ export class LetterProjectPrivacyHandler {
   static readonly eventTypes = [
     PROJECT_EVENTS.UPDATED,
     CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+    CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
   ] as const;
 
   constructor(
@@ -41,6 +42,10 @@ export class LetterProjectPrivacyHandler {
     }
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_UPDATED) {
       await this.handleLetterUpdated(event.payload);
+      return;
+    }
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_REGISTERED) {
+      await this.handleLetterRegistered(event.payload);
     }
   }
 
@@ -77,6 +82,16 @@ export class LetterProjectPrivacyHandler {
     const fileIds =
       fromPayload.length > 0 ? fromPayload : await this.attachments.findFileIdsByLetterId(letterId);
     await this.purge(fileIds, { letterId, projectId: nextProjectId });
+  }
+
+  /** Defense-in-depth при регистрации письма с привязкой к секретному проекту (#1709). */
+  private async handleLetterRegistered(payload: Record<string, unknown>): Promise<void> {
+    const letterId = nonEmptyString(payload['letterId']);
+    const projectId = nonEmptyString(payload['projectId']);
+    if (!letterId || !projectId) return;
+    if (await this.isOpenProject(projectId)) return;
+    const fileIds = await this.attachments.findFileIdsByLetterId(letterId);
+    await this.purge(fileIds, { letterId, projectId });
   }
 
   /** Проверяет, что проект гарантированно открытый (fail-closed при отсутствии порта/строки). */

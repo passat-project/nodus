@@ -34,20 +34,33 @@ export class ProjectChatHandlers {
 
   async participantsChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.flags.isEnabled('chat'))) return;
-    const { projectId } = event.payload as { projectId?: string };
+    const { projectId, changes, changedUserIds } = event.payload as {
+      projectId?: string;
+      changes?: Array<{ userId?: unknown; action?: unknown }>;
+      changedUserIds?: unknown[];
+    };
     if (typeof projectId !== 'string') return;
     await this.chat.sync(projectId, event.actorId);
     // Для открытых проектов ростер чатов задач не зависит от участников проекта — не нагружаем пул БД (#1709).
     if (!this.taskChat || !(await this.needsTaskChatPrivacySync(projectId))) return;
-    const rawRemoved =
-      (event.payload as { removedUserIds?: unknown; removed?: unknown }).removedUserIds ??
-      (event.payload as { removed?: unknown }).removed;
-    const removedUserIds = Array.isArray(rawRemoved)
-      ? rawRemoved.filter((id): id is string => typeof id === 'string' && id !== '')
-      : undefined;
-    // Если событие явно прислало пустой список снятых (только добавления) — удалять из чатов задач некого.
-    if (Array.isArray(rawRemoved) && removedUserIds!.length === 0) return;
-    await this.taskChat.syncByProject(projectId, event.actorId, removedUserIds);
+    // Читаем реальный контракт `PROJECT_EVENTS.PARTICIPANTS_CHANGED` (`changes`) и `ROSTER_SYNCED` (`changedUserIds`).
+    if (Array.isArray(changes)) {
+      const removed = changes
+        .filter((c) => c?.action === 'removed' && typeof c.userId === 'string' && c.userId !== '')
+        .map((c) => c.userId as string);
+      if (removed.length === 0) return;
+      await this.taskChat.syncByProject(projectId, event.actorId, removed);
+      return;
+    }
+    if (Array.isArray(changedUserIds)) {
+      const affected = changedUserIds.filter(
+        (id): id is string => typeof id === 'string' && id !== '',
+      );
+      if (affected.length === 0) return;
+      await this.taskChat.syncByProject(projectId, event.actorId, affected);
+      return;
+    }
+    await this.taskChat.syncByProject(projectId, event.actorId);
   }
 
   async updated(event: DomainEvent<Record<string, unknown>>): Promise<void> {

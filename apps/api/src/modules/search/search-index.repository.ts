@@ -17,6 +17,8 @@ import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
  */
 /** Минимальный интервал фоновой очистки просроченных tombstones в рантайме (1 ч, #1709). */
 const TOMBSTONE_PRUNE_INTERVAL_MS = 3_600_000;
+/** Максимум строк (и advisory-локов) за одну транзакцию массового удаления (`max_locks_per_transaction`, #1709). */
+const REMOVE_BATCH_LIMIT = 200;
 
 @Injectable()
 export class SearchIndexRepository {
@@ -146,121 +148,130 @@ export class SearchIndexRepository {
   }
 
   /**
-   * Атомарно и идемпотентно удаляет индексированные статьи БЗ и их векторные чанки (при архивации БЗ, #1208, #1269):
-   * два отдельных SQL-оператора в одной `READ COMMITTED` транзакции — первый лочит `ORDER BY source_id ASC FOR UPDATE`
-   * и сносит `search_documents`, а второй получает свежий MVCC-снимок ПОСЛЕ коммита всех ожидающих `syncSourceChunks`
-   * (в отличие от single-snapshot data-modifying CTE в PG §7.8.2) и гарантированно сносит все чанки без сирот в HNSW.
+   * Атомарно и идемпотентно удаляет индексированные статьи БЗ и их векторные чанки (при архивации БЗ, #1208, #1269, #1709):
+   * батчами по `REMOVE_BATCH_LIMIT` строк на транзакцию берёт отсортированные `lockDocKeys`, удаляет
+   * пачку из `search_documents`, пишет `search_tombstones` и сносит соответствующие `search_chunks`.
    */
   async removeBySpace(spaceId: string): Promise<string[]> {
-    const removedIds = await this.prisma.$transaction(
-      async (tx) => {
-        const preview = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
-          SELECT source_id FROM search_documents
-          WHERE source_type = 'kb_page' AND space_id = ${spaceId}::uuid
-          ORDER BY source_id ASC
-        `);
-        await this.lockDocKeys(
-          tx,
-          preview.map((row) => `kb_page:${row.source_id}`),
-        );
-        const rows = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
-          WITH doomed AS (
-            SELECT source_id
-            FROM search_documents
+    const allRemoved: string[] = [];
+    for (;;) {
+      const { previewCount, ids: batchIds } = await this.prisma.$transaction(
+        async (tx) => {
+          const preview = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
+            SELECT source_id FROM search_documents
             WHERE source_type = 'kb_page' AND space_id = ${spaceId}::uuid
             ORDER BY source_id ASC
-            FOR UPDATE
-          )
-          DELETE FROM search_documents d
-          USING doomed
-          WHERE d.source_type = 'kb_page' AND d.source_id = doomed.source_id
-          RETURNING d.source_id
-        `);
-        const ids = rows.map((row) => row.source_id);
-        if (ids.length > 0) {
-          await tx.$executeRaw(Prisma.sql`
-            INSERT INTO search_tombstones (source_type, source_id, deleted_at)
-            SELECT 'kb_page', id, CURRENT_TIMESTAMP
-            FROM unnest(${ids}::uuid[]) AS id
-            ON CONFLICT (source_type, source_id) DO UPDATE SET
-              deleted_at = GREATEST(search_tombstones.deleted_at, EXCLUDED.deleted_at)
+            LIMIT ${REMOVE_BATCH_LIMIT}
           `);
-          await tx.$executeRaw(Prisma.sql`
-            DELETE FROM search_chunks
-            WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
+          if (preview.length === 0) return { previewCount: 0, ids: [] as string[] };
+          const candidateIds = preview.map((row) => row.source_id);
+          await this.lockDocKeys(
+            tx,
+            candidateIds.map((id) => `kb_page:${id}`),
+          );
+          const rows = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
+            DELETE FROM search_documents
+            WHERE source_type = 'kb_page'
+              AND space_id = ${spaceId}::uuid
+              AND source_id = ANY(${candidateIds}::uuid[])
+            RETURNING source_id
           `);
-        }
-        return ids;
-      },
-      { timeout: 30_000 },
-    );
+          const ids = rows.map((row) => row.source_id);
+          if (ids.length > 0) {
+            await tx.$executeRaw(Prisma.sql`
+              INSERT INTO search_tombstones (source_type, source_id, deleted_at)
+              SELECT 'kb_page', id, CURRENT_TIMESTAMP
+              FROM unnest(${ids}::uuid[]) AS id
+              ON CONFLICT (source_type, source_id) DO UPDATE SET
+                deleted_at = GREATEST(search_tombstones.deleted_at, EXCLUDED.deleted_at)
+            `);
+            await tx.$executeRaw(Prisma.sql`
+              DELETE FROM search_chunks
+              WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
+            `);
+          }
+          return { previewCount: preview.length, ids };
+        },
+        { timeout: 30_000 },
+      );
+      allRemoved.push(...batchIds);
+      if (previewCount < REMOVE_BATCH_LIMIT) break;
+    }
     this.maybePruneExpiredTombstones();
-    return removedIds;
+    return allRemoved;
   }
 
   /**
    * Полная очистка поисковых документов, векторных чанков и состояния бэкфилла
-   * для удалённой администратором беседы (#1688): зеркально `removeBySpace` —
-   * сначала лочит и удаляет `search_documents` (`FOR UPDATE`), затем в свежих
-   * операторах транзакции сносит чанки по partial-индексу и возвращённым ID
-   * (закрывает гонку `FOR SHARE` с параллельным `syncSourceChunks`).
+   * для удалённой администратором беседы (#1688, #1709): батчи по `REMOVE_BATCH_LIMIT`
+   * исключают исчерпание `max_locks_per_transaction` на крупных беседах.
    */
   async removeByConversation(conversationId: string): Promise<number> {
-    const removedCount = await this.prisma.$transaction(
-      async (tx) => {
-        const preview = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
-          Prisma.sql`
-            SELECT source_type, source_id FROM search_documents
-            WHERE conversation_id = ${conversationId}::uuid
-            ORDER BY source_type ASC, source_id ASC
-          `,
-        );
-        await this.lockDocKeys(
-          tx,
-          preview.map((row) => `${row.source_type}:${row.source_id}`),
-        );
-        const rows = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
-          Prisma.sql`
-            WITH doomed AS (
-              SELECT source_type, source_id
-              FROM search_documents
+    let totalRemoved = 0;
+    for (;;) {
+      const { previewCount, count: batchCount } = await this.prisma.$transaction(
+        async (tx) => {
+          const preview = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
+            Prisma.sql`
+              SELECT source_type, source_id FROM search_documents
               WHERE conversation_id = ${conversationId}::uuid
               ORDER BY source_type ASC, source_id ASC
-              FOR UPDATE
-            )
-            DELETE FROM search_documents d
-            USING doomed
-            WHERE d.source_type = doomed.source_type AND d.source_id = doomed.source_id
-            RETURNING d.source_type, d.source_id
-          `,
-        );
+              LIMIT ${REMOVE_BATCH_LIMIT}
+            `,
+          );
+          if (preview.length === 0) return { previewCount: 0, count: 0 };
+          await this.lockDocKeys(
+            tx,
+            preview.map((row) => `${row.source_type}:${row.source_id}`),
+          );
+          const pairs = preview.map(
+            (row) => Prisma.sql`(${row.source_type}::text, ${row.source_id}::uuid)`,
+          );
+          const rows = await tx.$queryRaw<Array<{ source_type: string; source_id: string }>>(
+            Prisma.sql`
+              DELETE FROM search_documents d
+              USING (VALUES ${Prisma.join(pairs, ', ')}) AS v(source_type, source_id)
+              WHERE d.source_type = v.source_type
+                AND d.source_id = v.source_id
+                AND d.conversation_id = ${conversationId}::uuid
+              RETURNING d.source_type, d.source_id
+            `,
+          );
+          const messageIds = rows
+            .filter((row) => row.source_type === 'message')
+            .map((row) => row.source_id);
+          if (messageIds.length > 0) {
+            await tx.$executeRaw(Prisma.sql`
+              INSERT INTO search_tombstones (source_type, source_id, deleted_at)
+              SELECT 'message', id, CURRENT_TIMESTAMP
+              FROM unnest(${messageIds}::uuid[]) AS id
+              ON CONFLICT (source_type, source_id) DO UPDATE SET
+                deleted_at = GREATEST(search_tombstones.deleted_at, EXCLUDED.deleted_at)
+            `);
+            await tx.$executeRaw(Prisma.sql`
+              DELETE FROM search_chunks
+              WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
+            `);
+          }
+          return { previewCount: preview.length, count: rows.length };
+        },
+        { timeout: 30_000 },
+      );
+      totalRemoved += batchCount;
+      if (previewCount < REMOVE_BATCH_LIMIT) break;
+    }
+    await this.prisma.$transaction(
+      async (tx) => {
         await tx.$executeRaw(buildDeleteByConversationDirectSql(conversationId));
-        const messageIds = rows
-          .filter((row) => row.source_type === 'message')
-          .map((row) => row.source_id);
-        if (messageIds.length > 0) {
-          await tx.$executeRaw(Prisma.sql`
-            INSERT INTO search_tombstones (source_type, source_id, deleted_at)
-            SELECT 'message', id, CURRENT_TIMESTAMP
-            FROM unnest(${messageIds}::uuid[]) AS id
-            ON CONFLICT (source_type, source_id) DO UPDATE SET
-              deleted_at = GREATEST(search_tombstones.deleted_at, EXCLUDED.deleted_at)
-          `);
-          await tx.$executeRaw(Prisma.sql`
-            DELETE FROM search_chunks
-            WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
-          `);
-        }
         await tx.$executeRaw(Prisma.sql`
           DELETE FROM search_chat_backfill_state
           WHERE conversation_id = ${conversationId}::uuid
         `);
-        return rows.length;
       },
       { timeout: 30_000 },
     );
     this.maybePruneExpiredTombstones();
-    return removedCount;
+    return totalRemoved;
   }
 
   async count(): Promise<number> {
