@@ -14,10 +14,18 @@ const fakeSocket = {
   on: vi.fn((event: string, fn: Handler) => handlers.set(event, fn)),
   connect: vi.fn(),
   disconnect: vi.fn(),
+  removeAllListeners: vi.fn(),
   emit: vi.fn(),
+  connected: false,
   io: { opts: {}, engine: { transport: { name: 'websocket' }, once: vi.fn() } },
 };
-vi.mock('socket.io-client', () => ({ io: () => fakeSocket }));
+let lastAuthCb: ((cb: (data: { token: string | null }) => void) => void) | undefined;
+vi.mock('socket.io-client', () => ({
+  io: (opts?: { auth?: (cb: (data: { token: string | null }) => void) => void }) => {
+    lastAuthCb = opts?.auth;
+    return fakeSocket;
+  },
+}));
 vi.mock('../api/api-mock-config.js', () => ({ isDomainMocked: () => false }));
 
 const auth: {
@@ -36,7 +44,7 @@ const auth: {
 vi.mock('../auth-store.js', () => ({ useAuthStore: { getState: () => auth } }));
 
 const { resetSessionState } = await import('../session-reset.js');
-const { connectChatSocket, disconnectChatSocket, getChatSocket } =
+const { connectChatSocket, disconnectChatSocket, getChatSocket, joinConversation } =
   await import('./socket-client.js');
 
 async function rejectHandshake(): Promise<void> {
@@ -56,10 +64,12 @@ describe('socket-client: повтор хендшейка после refresh', ()
     handlers.clear();
     vi.clearAllMocks();
     auth.status = 'authenticated';
+    auth.accessToken = 't';
     auth.user = { id: 'user-a' };
     auth.refreshMe.mockResolvedValue(undefined);
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     connectChatSocket(queryClient);
+    lastAuthCb?.(() => undefined);
   });
 
   afterEach(() => {
@@ -114,7 +124,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
 
     handlers.get('auth:reauth')!({ reason: 'role_access_changed' });
     handlers.get('disconnect')!('io server disconnect');
-    vi.advanceTimersByTime(3_000);
+    vi.advanceTimersByTime(4_000);
 
     await vi.waitFor(() => expect(auth.refreshMe).toHaveBeenCalledTimes(1));
     await vi.waitFor(() =>
@@ -130,7 +140,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
 
     handlers.get('auth:reauth')!({ reason: 'password_changed' });
     handlers.get('disconnect')!('io server disconnect');
-    vi.advanceTimersByTime(3_000);
+    vi.advanceTimersByTime(4_000);
 
     await vi.waitFor(() => expect(fakeSocket.connect).toHaveBeenCalledTimes(1));
     await Promise.resolve();
@@ -164,5 +174,33 @@ describe('socket-client: повтор хендшейка после refresh', ()
     expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(2_000);
     expect(fakeSocket.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('W1-03: после 8 подряд unavailable уходит в half-open cooldown (90 с), не умирает навсегда', () => {
+    for (let i = 0; i < 8; i += 1) {
+      handlers.get('connect_error')!(new Error('unavailable'));
+      vi.advanceTimersByTime(35_000);
+    }
+    const beforeCooldown = fakeSocket.connect.mock.calls.length;
+    handlers.get('connect_error')!(new Error('unavailable'));
+    vi.advanceTimersByTime(35_000);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(beforeCooldown);
+    vi.advanceTimersByTime(60_000);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(beforeCooldown + 1);
+  });
+
+  it('W1-12: emitJoin при rate_limited планирует повторный conv:join с backoff', () => {
+    let calls = 0;
+    fakeSocket.emit.mockImplementation(
+      (event: string, _payload: unknown, ack?: (res: { ok?: boolean; error?: string }) => void) => {
+        if (event !== 'conv:join') return;
+        calls += 1;
+        ack?.(calls === 1 ? { ok: false, error: 'rate_limited' } : { ok: true });
+      },
+    );
+    joinConversation('conv-1');
+    expect(calls).toBe(1);
+    vi.advanceTimersByTime(250);
+    expect(calls).toBe(2);
   });
 });

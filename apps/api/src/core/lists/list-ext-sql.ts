@@ -508,14 +508,16 @@ export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sq
     if (!numeric) invalid(total.field, 'sum_of_non_numeric');
     return Prisma.sql`sum(${field.expr})::float8`;
   }
+  // Явный allowlist агрегата у SQL-стока (защита на случай внутренних вызовов мимо zod).
+  const agg = total.fn === 'max' ? 'max' : 'min';
   if (numeric) {
-    return Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::float8`;
+    return Prisma.sql`${Prisma.raw(agg)}(${field.expr})::float8`;
   }
   // Для `timestamptz` агрегируем как момент времени, а для `uuid`/`text` — приводим аргумент к `::text`,
   // т.к. PostgreSQL не имеет `min(uuid)`/`max(uuid)` (42883, W1-15).
   return field.cast === 'timestamptz'
-    ? Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::text`
-    : Prisma.sql`${Prisma.raw(total.fn)}((${field.expr})::text)`;
+    ? Prisma.sql`${Prisma.raw(agg)}(${field.expr})::text`
+    : Prisma.sql`${Prisma.raw(agg)}((${field.expr})::text)`;
 }
 
 /** Предикат «значение поля заполнено» для итога `fn: 'filled'` (#469). */

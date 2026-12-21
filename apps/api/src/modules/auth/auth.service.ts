@@ -10,6 +10,7 @@ import { companyTimeZone } from '../../core/time/company-time.js';
 import { AUTH_PROVIDER, type AuthProvider } from './auth-provider.js';
 import { AuthRepository, type SessionRow } from './auth.repository.js';
 import {
+  bestEffortRevokeUser,
   issueSessionTokens,
   mapActiveSessionRow,
   matchesSessionRefreshHash,
@@ -147,10 +148,13 @@ export class AuthService {
           presentedHash,
           session.refreshTokenHash,
         );
-        if (!cachedRefresh) throw sessionInvalidError();
+        // Сессия жива (выигравший запрос уже выдал новую cookie) — не стираем cookie.
+        if (!cachedRefresh) throw sessionInvalidError(true);
         return issueSessionTokens(this.tokenService, session.id, cachedRefresh, identity);
       }
 
+      // Пишем grace-кэш ДО CAS: ключ `sid:prevHash:newHash` уникален, окно гонки PG↔Redis равно нулю.
+      await this.refreshGraceCache?.set(session.id, session.refreshTokenHash, hash, token);
       const rotated = await this.authRepository.rotateSessionIfCurrent(
         session.id,
         session.refreshTokenHash,
@@ -159,11 +163,10 @@ export class AuthService {
       );
       if (!rotated) continue;
 
-      await this.refreshGraceCache?.set(session.id, session.refreshTokenHash, hash, token);
       return issueSessionTokens(this.tokenService, session.id, token, identity);
     }
-    // Сверх потолка — отказ этому запросу (сессия жива, cookie выдал выигравший).
-    throw sessionInvalidError();
+    // Сверх потолка — отказ этому запросу без очистки cookie (сессия жива, cookie выдал выигравший).
+    throw sessionInvalidError(true);
   }
 
   /**
@@ -215,21 +218,21 @@ export class AuthService {
   }
 
   async logoutAll(userId: string): Promise<void> {
-    await this.authRepository.revokeAllSessions(userId);
-    // SEC-06: немедленный отзыв действующих access-токенов и разрыв активных WS-сокетов.
-    if (this.revokedUsers) {
-      await this.revokedUsers.revoke(userId);
-    }
-    if (this.eventBus && this.txRunner) {
-      await this.txRunner.run((tx) =>
-        this.eventBus!.emit(
-          tx,
-          DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-          { userId },
-          { actorId: userId, aggregateType: 'user', aggregateId: userId },
-        ),
-      );
-    }
+    const revokedIds =
+      this.txRunner && this.eventBus
+        ? await this.txRunner.run(async (tx) => {
+            const ids = (await this.authRepository.revokeAllSessions(userId, undefined, tx)) ?? [];
+            await this.eventBus!.emit(
+              tx,
+              DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+              { userId, revokedSessionIds: ids },
+              { actorId: userId, aggregateType: 'user', aggregateId: userId },
+            );
+            return ids;
+          })
+        : ((await this.authRepository.revokeAllSessions(userId)) ?? []);
+    // Best-effort после коммита: при сбое Redis критичный outbox-обработчик допишет стоп-лист с ретраями.
+    await bestEffortRevokeUser(this.revokedUsers, userId, revokedIds);
   }
 
   async listSessions(userId: string, currentSessionId: string | null) {
@@ -272,27 +275,35 @@ export class AuthService {
       throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
     }
     const hash = await this.passwordService.hash(newPassword);
-    if (this.txRunner) {
-      await this.txRunner.run(async (tx) => {
-        await this.authRepository.updatePassword(userId, hash, tx);
-        await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined, tx);
-        if (this.eventBus) {
-          await this.eventBus.emit(
-            tx,
-            DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-            { userId, allowReauth: Boolean(currentSessionId) },
-            { actorId: userId, aggregateType: 'user', aggregateId: userId },
+    const revokedIds = this.txRunner
+      ? await this.txRunner.run(async (tx) => {
+          await this.authRepository.updatePassword(userId, hash, tx);
+          const ids =
+            (await this.authRepository.revokeAllSessions(
+              userId,
+              currentSessionId ?? undefined,
+              tx,
+            )) ?? [];
+          if (this.eventBus) {
+            await this.eventBus.emit(
+              tx,
+              DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+              { userId, allowReauth: Boolean(currentSessionId), revokedSessionIds: ids },
+              { actorId: userId, aggregateType: 'user', aggregateId: userId },
+            );
+          }
+          return ids;
+        })
+      : await (async () => {
+          await this.authRepository.updatePassword(userId, hash);
+          return (
+            (await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined)) ??
+            []
           );
-        }
-      });
-    } else {
-      await this.authRepository.updatePassword(userId, hash);
-      await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined);
-    }
-    // SEC-06 / W1-03: отсечка -1 с гасит прежние access-токены без самоотзыва свежего refresh.
-    if (this.revokedUsers) {
-      await this.revokedUsers.revoke(userId, new Date(), { marginSeconds: -1 });
-    }
+        })();
+    // SEC-06 / W1-03: best-effort после коммита (marginSeconds: 0 + отзыв sid чужих сессий);
+    // критичный outbox-обработчик гарантирует доставку при мигании Redis.
+    await bestEffortRevokeUser(this.revokedUsers, userId, revokedIds, { marginSeconds: 0 });
   }
 
   /** Отзывает одиночную сессию в БД + outbox `USER_SESSION_REVOKED` + стоп-лист `sid` в Redis (W1-04). */

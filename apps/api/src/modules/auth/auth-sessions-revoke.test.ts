@@ -10,13 +10,16 @@ describe('AuthService session revocation (SEC-06)', () => {
       findProfileById: vi.fn().mockResolvedValue({ email: 'u@nodus.by' }),
       findCredentialsByEmail: vi.fn().mockResolvedValue({ passwordHash: 'old-hash' }),
       updatePassword: vi.fn().mockResolvedValue(undefined),
-      revokeAllSessions: vi.fn().mockResolvedValue(undefined),
+      revokeAllSessions: vi.fn().mockResolvedValue(['sess-other']),
     };
     const passwordService = {
       verify: vi.fn().mockResolvedValue(true),
       hash: vi.fn().mockResolvedValue('new-hash'),
     };
-    const revokedUsers = { revoke: vi.fn().mockResolvedValue(undefined) };
+    const revokedUsers = {
+      revoke: vi.fn().mockResolvedValue(undefined),
+      revokeSession: vi.fn().mockResolvedValue(undefined),
+    };
     const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
     const txRunner = { run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({ tx: true })) };
     const service = new AuthService(
@@ -36,15 +39,16 @@ describe('AuthService session revocation (SEC-06)', () => {
     return { service, authRepository, revokedUsers, eventBus };
   };
 
-  it('logoutAll отзывает access-токены и эмитит USER_SESSIONS_REVOKED без allowReauth', async () => {
+  it('logoutAll отзывает access-токены и эмитит USER_SESSIONS_REVOKED без allowReauth в транзакции', async () => {
     const { service, authRepository, revokedUsers, eventBus } = makeService();
     await service.logoutAll('u1');
-    expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u1');
+    expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u1', undefined, { tx: true });
     expect(revokedUsers.revoke).toHaveBeenCalledWith('u1');
+    expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sess-other');
     expect(eventBus.emit).toHaveBeenCalledWith(
       { tx: true },
       DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-      { userId: 'u1' },
+      { userId: 'u1', revokedSessionIds: ['sess-other'] },
       expect.objectContaining({ aggregateId: 'u1' }),
     );
   });
@@ -54,12 +58,13 @@ describe('AuthService session revocation (SEC-06)', () => {
     await service.changePassword('u1', 'old', 'new', 'sess-1');
     expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u1', 'sess-1', { tx: true });
     expect(revokedUsers.revoke).toHaveBeenCalledWith('u1', expect.any(Date), {
-      marginSeconds: -1,
+      marginSeconds: 0,
     });
+    expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sess-other');
     expect(eventBus.emit).toHaveBeenCalledWith(
       { tx: true },
       DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-      { userId: 'u1', allowReauth: true },
+      { userId: 'u1', allowReauth: true, revokedSessionIds: ['sess-other'] },
       expect.objectContaining({ aggregateId: 'u1' }),
     );
   });

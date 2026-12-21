@@ -26,9 +26,12 @@ describe('PasswordCredentialEventsHandler (#101)', () => {
     ]);
   });
 
-  it('смена пароля: гасит сессии и ставит стоп-лист access-токенов с marginSeconds=-1 (не бьёт авто-вход, #1486, W1-03)', async () => {
-    const auth = { revokeSessionsBefore: vi.fn(async () => undefined) };
-    const revokedUsers = { revoke: vi.fn(async () => undefined) };
+  it('смена пароля: гасит сессии (в т.ч. по sid) и ставит стоп-лист с marginSeconds=0 (#1486, W1-03)', async () => {
+    const auth = { revokeSessionsBefore: vi.fn(async () => ['sid-old-1']) };
+    const revokedUsers = {
+      revoke: vi.fn(async () => undefined),
+      revokeSession: vi.fn(async () => undefined),
+    };
     const handler = new PasswordCredentialEventsHandler(auth as never, revokedUsers as never);
     const createdAt = '2026-11-23T10:00:00.000Z';
 
@@ -40,8 +43,9 @@ describe('PasswordCredentialEventsHandler (#101)', () => {
     } as never);
 
     expect(auth.revokeSessionsBefore).toHaveBeenCalledWith('user-1', new Date(createdAt));
+    expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sid-old-1');
     expect(revokedUsers.revoke).toHaveBeenCalledWith('user-1', new Date(createdAt), {
-      marginSeconds: -1,
+      marginSeconds: 0,
     });
   });
 

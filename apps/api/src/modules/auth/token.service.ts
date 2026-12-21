@@ -38,11 +38,14 @@ export class TokenService {
       permissions: user.permissions,
       sid: sessionId,
     };
-    return this.jwt.signAsync(payload, { expiresIn: this.config.accessTtlSeconds });
+    return this.jwt.signAsync(payload, {
+      algorithm: 'HS256',
+      expiresIn: this.config.accessTtlSeconds,
+    });
   }
 
   verifyAccessToken(token: string): Promise<AccessTokenPayload> {
-    return this.jwt.verifyAsync<AccessTokenPayload>(token);
+    return this.jwt.verifyAsync<AccessTokenPayload>(token, { algorithms: ['HS256'] });
   }
 
   /** Новая refresh-пара: сырой токен (в cookie) и его хэш (в БД). */

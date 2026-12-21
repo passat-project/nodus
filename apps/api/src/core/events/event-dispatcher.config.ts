@@ -41,6 +41,8 @@ export const CRITICAL_DELIVERY_BEFORE_FANOUT_EVENTS: ReadonlySet<string> = new S
   DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
   DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
   DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+  DIRECTORY_EVENTS.USER_SESSION_REVOKED,
+  DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
 ]);
 
 /** Тип NestJS-обработчика доменного события с декларативной подпиской `eventType`/`eventTypes`. */
@@ -176,4 +178,32 @@ export function collectDispatcherHandlers(providers: ReadonlyArray<{ instance?: 
     }
   }
   return { handlers, criticalByType };
+}
+
+/** Собирает id событий, чей бэкофф ещё не истёк (ограничено `DISPATCHER_MAX_EXCLUDED_PER_QUERY`). */
+export function collectDeferredRetryIds(
+  retries: ReadonlyMap<string, DispatcherRetryState>,
+  now: number,
+): string[] {
+  const ids: string[] = [];
+  for (const [id, state] of retries) {
+    if (state.retryAt > now) {
+      ids.push(id);
+      if (ids.length >= DISPATCHER_MAX_EXCLUDED_PER_QUERY) break;
+    }
+  }
+  return ids;
+}
+
+/** Проверяет, что все указанные `eventIds` уже находятся на активном бэкоффе. */
+export function areAllEventsDeferred(
+  retries: ReadonlyMap<string, DispatcherRetryState>,
+  eventIds: readonly string[] | undefined,
+  now: number,
+): boolean {
+  if (!eventIds || eventIds.length === 0) return false;
+  return eventIds.every((id) => {
+    const state = retries.get(id);
+    return state !== undefined && state.retryAt > now;
+  });
 }

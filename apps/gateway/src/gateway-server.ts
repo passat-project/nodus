@@ -102,8 +102,13 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
         return next(new Error('unavailable'));
       }
       if (!active) return next(new Error('unauthorized'));
+      // Повторная проверка локального стоп-листа после await БД (закрывает TOCTOU-гонку хендшейка).
+      if (localRevocations.isRevoked(identity.userId, identity.issuedAtSeconds, identity.sid)) {
+        return next(new Error('unauthorized'));
+      }
       socket.data.userId = identity.userId;
       socket.data.sid = identity.sid;
+      socket.data.issuedAtSeconds = identity.issuedAtSeconds;
       socket.data.expiresAtMs =
         identity.expiresAtSeconds !== undefined ? identity.expiresAtSeconds * 1000 : null;
       next();
@@ -127,9 +132,18 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       typing.forget(socket.data.userId as string);
     });
     void (async () => {
-      await socket.join(userRoom(socket.data.userId as string));
-      if (typeof socket.data.sid === 'string' && socket.data.sid.length > 0) {
-        await socket.join(sessionRoom(socket.data.sid));
+      const userId = socket.data.userId as string;
+      const sid =
+        typeof socket.data.sid === 'string' && socket.data.sid.length > 0 ? socket.data.sid : null;
+      const issuedAtSeconds = socket.data.issuedAtSeconds as number | undefined;
+      await socket.join(userRoom(userId));
+      if (sid) {
+        await socket.join(sessionRoom(sid));
+      }
+      // TOCTOU-проверка после входа в комнаты: если отзыв пришёл, пока сокет ещё не был в комнате, рвём сразу.
+      if (localRevocations.isRevoked(userId, issuedAtSeconds, sid)) {
+        socket.disconnect(true);
+        return;
       }
       await presence.connect(socket);
     })().catch((error: unknown) => {

@@ -136,25 +136,33 @@ export function formatXlsxDateTime(at: Date): string {
 }
 
 /**
- * Удаляет символы, недопустимые в XML 1.0 (C0-управляющие кроме `\t`, `\n`, `\r`,
- * `0x7F`, `0xFFFD..0xFFFF`), и невидимые zero-width/BOM символы ДО проверки формул:
- * иначе `write-excel-file` вырезал бы префикс при сериализации XML, оставляя чистую формулу.
+ * Удаляет символы, недопустимые или вырезаемые `write-excel-file` (`removeInvalidXmlCharacters.js`):
+ * C0 кроме `\t`/`\n`/`\r`, C1 (`0x7F..0x9F`), непарные суррогаты (`0xD800..0xDFFF`),
+ * noncharacters (`0xFDD0..0xFDEF`, `0xFFFD`, `(cp & 0xFFFF) >= 0xFFFE`) и zero-width/BOM/bidi
+ * ДО проверки формул, чтобы префикс не вырезался сериализатором с оставлением чистой формулы.
  */
 function stripUnsafeXlsxChars(value: string): string {
   let out = '';
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    const isInvalidXmlControl =
-      code <= 0x08 ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      code === 0x7f ||
-      (code >= 0xfffd && code <= 0xffff);
+  for (const ch of value) {
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) continue;
+    const isRemovedByXml =
+      cp <= 0x08 ||
+      cp === 0x0b ||
+      cp === 0x0c ||
+      (cp >= 0x0e && cp <= 0x1f) ||
+      (cp >= 0x7f && cp <= 0x9f) ||
+      (cp >= 0xd800 && cp <= 0xdfff) ||
+      (cp >= 0xfdd0 && cp <= 0xfdef) ||
+      cp === 0xfffd ||
+      (cp & 0xffff) >= 0xfffe;
     const isInvisiblePrefix =
-      (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff;
-    if (!isInvalidXmlControl && !isInvisiblePrefix) {
-      out += value[i];
+      (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2060 && cp <= 0x206f) ||
+      cp === 0xfeff;
+    if (!isRemovedByXml && !isInvisiblePrefix) {
+      out += ch;
     }
   }
   return out;
@@ -164,7 +172,7 @@ function stripUnsafeXlsxChars(value: string): string {
  * Excel Formula Injection (SEC-13): текст, начинающийся с = + - @ | (в т.ч. после
  * любых пробельных символов и полноширинных форм), исполняется Excel как формула.
  */
-const FORMULA_START = /^\s*[=+\-@|＝＋－＠]/u;
+const FORMULA_START = /^\s*[=+\-@|＝＋－＠｜]/u;
 
 /** Нейтрализует пользовательский текст от исполнения как Excel-формулы. */
 export function excelSafeText(value: string): string {

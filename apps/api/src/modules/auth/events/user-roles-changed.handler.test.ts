@@ -24,7 +24,7 @@ describe('UserRolesChangedHandler', () => {
       await handler.handle(event(['displayName', field]));
 
       expect(revoked.revoke).toHaveBeenCalledWith('u1', new Date('2026-11-16T10:00:00.000Z'), {
-        marginSeconds: -1,
+        marginSeconds: 0,
       });
     },
   );

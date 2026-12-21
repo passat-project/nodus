@@ -69,8 +69,10 @@ describe('createTokenRevokedChecker', () => {
     expect(cache.isRevoked('user-1', 500, null, t0 + 1000)).toBe(true);
     expect(cache.isRevoked('user-1', 501, null, t0 + 1000)).toBe(false);
     expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 1000)).toBe(true);
-    // После истечения 60 с watermark очищается.
-    expect(cache.isRevoked('user-1', 500, null, t0 + 61_000)).toBe(false);
-    expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 61_000)).toBe(false);
+    // В пределах 16 мин (TTL access-JWT + запас) watermark активен, после истечения очищается.
+    expect(cache.isRevoked('user-1', 500, null, t0 + 61_000)).toBe(true);
+    expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 61_000)).toBe(true);
+    expect(cache.isRevoked('user-1', 500, null, t0 + 961_000)).toBe(false);
+    expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 961_000)).toBe(false);
   });
 });

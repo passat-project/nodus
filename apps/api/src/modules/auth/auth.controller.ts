@@ -46,6 +46,7 @@ import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { SYSTEM_MAILER, type SystemMailer } from '../../core/ports/system-mailer.port.js';
 import { AuthService, type IssuedSession } from './auth.service.js';
+import { REQUEST_SESSION_ID_KEY } from './jwt-auth.guard.js';
 import { TokenService } from './token.service.js';
 
 function clientIp(request: FastifyRequest): string {
@@ -132,8 +133,13 @@ export class AuthController {
         userAgent(request),
       );
     } catch (error) {
-      // Очищаем мёртвую/повреждённую httpOnly cookie, но НЕ при временной 5xx ошибке БД (W1-05).
-      if (error instanceof DomainException && error.code === ErrorCode.AUTH_SESSION_INVALID) {
+      // Очищаем мёртвую/повреждённую httpOnly cookie, но НЕ при временной 5xx ошибке БД (W1-05)
+      // и НЕ при preserveCookie: true (гонка мультитаба — сессия жива, cookie выдал выигравший).
+      if (
+        error instanceof DomainException &&
+        error.code === ErrorCode.AUTH_SESSION_INVALID &&
+        error.details?.preserveCookie !== true
+      ) {
         this.clearRefreshCookie(reply);
       }
       throw error;
@@ -245,8 +251,13 @@ export class AuthController {
     );
   }
 
-  /** sid текущей сессии из refresh-cookie (для пометки current в списке). */
+  /** sid текущей сессии: приоритетно из верифицированного access-JWT (`payload.sid`),
+   *  с fallback на refresh-cookie для совместимости вызовов без гарда. */
   private currentSessionId(request: FastifyRequest): string | null {
+    const tokenSid = (request as FastifyRequest & { [REQUEST_SESSION_ID_KEY]?: string })[
+      REQUEST_SESSION_ID_KEY
+    ];
+    if (tokenSid) return tokenSid.toLowerCase();
     return this.tokenService.parseRefreshCookie(this.readRefreshCookie(request))?.sessionId ?? null;
   }
 

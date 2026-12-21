@@ -58,7 +58,16 @@ export function routeRevocationEvent(
       const isSoftReauth =
         envelope.type === USER_PASSWORD_CHANGED_EVENT ||
         (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true);
-      localRevocations?.markUserRevoked(payload.userId, isSoftReauth ? eventSec - 1 : eventSec + 5);
+      // Отзываем конкретные чужие сессии по sid (если переданы) — закрывает 1-секундное окно iat.
+      if (Array.isArray(payload.revokedSessionIds)) {
+        for (const sid of payload.revokedSessionIds) {
+          if (typeof sid === 'string' && sid.length > 0) {
+            localRevocations?.markSessionRevoked(sid);
+            io.in(sessionRoom(sid)).disconnectSockets(true);
+          }
+        }
+      }
+      localRevocations?.markUserRevoked(payload.userId, isSoftReauth ? eventSec : eventSec + 5);
       const room = userRoom(payload.userId);
       if (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true) {
         io.to(room).emit('auth:reauth', { reason: 'password_changed' });
@@ -79,7 +88,7 @@ export function routeRevocationEvent(
       ? payload.userIds.filter((id): id is string => typeof id === 'string')
       : [];
     for (const userId of new Set(userIds)) {
-      localRevocations?.markUserRevoked(userId, eventSec - 1);
+      localRevocations?.markUserRevoked(userId, eventSec);
       const room = userRoom(userId);
       io.to(room).emit('auth:reauth', { reason: 'role_access_changed' });
       io.in(room).disconnectSockets(true);

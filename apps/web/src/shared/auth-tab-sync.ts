@@ -85,7 +85,8 @@ export function resetAuthTabSyncChannel(): void {
   }
 }
 
-/** Выполняет `fn` под кросс-вкладочной блокировкой `navigator.locks` (если доступна). */
+/** Выполняет `fn` под кросс-вкладочной блокировкой `navigator.locks` (если доступна).
+ *  При отказе самого `locks.request` (напр. `SecurityError` в WebView2/iframe) безопасно откатывается на `fn()`. */
 export async function runWithRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks =
     typeof window !== 'undefined'
@@ -98,5 +99,16 @@ export async function runWithRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   if (!locks || typeof locks.request !== 'function') {
     return fn();
   }
-  return locks.request(AUTH_REFRESH_LOCK_NAME, fn);
+  let entered = false;
+  try {
+    return await locks.request(AUTH_REFRESH_LOCK_NAME, () => {
+      entered = true;
+      return fn();
+    });
+  } catch (error) {
+    if (!entered) {
+      return fn();
+    }
+    throw error;
+  }
 }

@@ -16,8 +16,8 @@ interface PasswordEventPayload {
  * И ставим стоп-лист access-токенов (момент события + штатный запас, #333) —
  * сотрудник теряет доступ сразу, а не через 15 минут.
  *
- * Смена пароля (`USER_PASSWORD_CHANGED`): гасим все сессии ДО события и ставим
- * стоп-лист access-токенов с отсечкой `floor(eventTime / 1000) - 1` (чтобы закрыть
+ * Смена пароля (`USER_PASSWORD_CHANGED`): гасим все сессии ДО события (включая их `sid`
+ * в Redis) и ставим стоп-лист access-токенов с отсечкой `marginSeconds: 0` (чтобы закрыть
  * старые access-JWT и при самостоятельном сбросе «Забыли пароль?» #1486, не мешая
  * авто-входу после принятия ссылки).
  * Идемпотентен: повторный updateMany — no-op, маркер пишется только вперёд.
@@ -43,13 +43,16 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
     // Гасим только сессии, существовавшие до события: авто-вход после
     // установки пароля (#101) создаёт новую сессию ПОЗЖЕ и не должна быть
     // отозвана повторной доставкой password_changed.
-    await this.authRepository.revokeSessionsBefore(userId, eventAt);
+    const revokedIds = (await this.authRepository.revokeSessionsBefore(userId, eventAt)) ?? [];
+    for (const sid of revokedIds) {
+      await this.revokedUsers.revokeSession(sid);
+    }
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED) {
       await this.revokedUsers.revoke(userId, eventAt);
       return;
     }
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_CHANGED) {
-      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: -1 });
+      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: 0 });
     }
   }
 }

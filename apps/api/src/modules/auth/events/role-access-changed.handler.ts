@@ -27,8 +27,8 @@ export class RoleAccessChangedHandler implements DomainEventHandler<RoleAccessCh
     const at = new Date(event.createdAt);
     for (const userId of new Set(event.payload?.userIds ?? [])) {
       if (!userId) continue;
-      // marginSeconds: -1 исключает 5-секундный шторм самоотзыва свежего refresh-JWT (W1-03).
-      await this.revokedUsers.revoke(userId, at, { marginSeconds: -1 });
+      // marginSeconds: 0 закрывает 1-секундное окно обхода и убирает 5-секундный шторм (W1-03).
+      await this.revokedUsers.revoke(userId, at, { marginSeconds: 0 });
     }
   }
 }

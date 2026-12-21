@@ -19,6 +19,13 @@ describe('excelSafeText (W1-20)', () => {
     expect(excelSafeText('\ufffd=HYPERLINK("http://evil")')).toBe('\'=HYPERLINK("http://evil")');
     expect(excelSafeText('\u200b=1+1')).toBe("'=1+1");
     expect(excelSafeText('\ufeff@SUM(1,2)')).toBe("'@SUM(1,2)");
+    // Диапазоны, удаляемые write-excel-file/removeInvalidXmlCharacters.js: C1, noncharacters, суррогаты, ｜.
+    expect(excelSafeText('\u0080=1+1')).toBe("'=1+1");
+    expect(excelSafeText('\u009f=HYPERLINK("http://evil")')).toBe('\'=HYPERLINK("http://evil")');
+    expect(excelSafeText('\ufdd0=1+1')).toBe("'=1+1");
+    expect(excelSafeText('\ud800=1+1')).toBe("'=1+1");
+    expect(excelSafeText('\ud83f\udffe=1+1')).toBe("'=1+1");
+    expect(excelSafeText('｜CMD|calc')).toBe("'｜CMD|calc");
     // Переводы строк и табуляции допустимы в XML и сохраняются.
     expect(excelSafeText('Строка 1\nСтрока 2\tOK')).toBe('Строка 1\nСтрока 2\tOK');
   });

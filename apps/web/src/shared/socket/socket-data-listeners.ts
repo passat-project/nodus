@@ -25,12 +25,14 @@ export function bindSocketDataListeners(
   client: Socket,
   queryClient: QueryClient,
   getInvalidator: () => RealtimeInvalidator | null,
+  isActiveClient: () => boolean,
 ): void {
   const typing = useTypingStore.getState();
   const presence = usePresenceStore.getState();
 
   for (const event of DOMAIN_EVENTS) {
     client.on(event, (raw: unknown) => {
+      if (!isActiveClient()) return;
       const parsed = realtimeEnvelopeSchema.safeParse(raw);
       if (parsed.success) {
         getInvalidator()?.handle(parsed.data satisfies RealtimeEnvelope);
@@ -46,6 +48,7 @@ export function bindSocketDataListeners(
   }
 
   client.on(REALTIME_EVENTS.TYPING, (raw: unknown) => {
+    if (!isActiveClient()) return;
     const payload = raw as {
       conversationId?: unknown;
       userId?: unknown;
@@ -61,6 +64,7 @@ export function bindSocketDataListeners(
   });
 
   client.on(REALTIME_EVENTS.PRESENCE_SNAPSHOT, (raw: unknown) => {
+    if (!isActiveClient()) return;
     const payload = raw as { entries?: unknown };
     if (!Array.isArray(payload.entries)) return;
     const entries: PresenceSnapshotItem[] = [];
@@ -75,6 +79,7 @@ export function bindSocketDataListeners(
   });
 
   client.on(REALTIME_EVENTS.PRESENCE_UPDATED, (raw: unknown) => {
+    if (!isActiveClient()) return;
     const payload = raw as { user?: { id?: unknown }; status?: unknown };
     const parsedStatus = presenceStatusSchema.safeParse(payload.status);
     if (typeof payload.user?.id === 'string' && parsedStatus.success) {

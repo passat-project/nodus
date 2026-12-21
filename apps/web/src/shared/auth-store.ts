@@ -93,6 +93,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
 
   async login(email, password) {
+    const prevUserId = get().user?.id ?? null;
     const tokens = await api<AuthTokens>('/auth/login', {
       method: 'POST',
       body: { email, password },
@@ -101,8 +102,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Атомарно: токен попадает в стор ВМЕСТЕ с карточкой me — упавший /auth/me
     // не оставляет «полувход» (токен без пользователя и статуса).
     const user = await api<AuthUser>('/auth/me', { bearer: tokens.accessToken });
+    if (prevUserId && prevUserId !== user.id) {
+      resetSessionState(prevUserId);
+    }
     preloadAvatarImage(user.avatarUrl);
     set({ status: 'authenticated', accessToken: tokens.accessToken, user });
+    broadcastAuthTabMessage({
+      type: 'refreshed',
+      userId: user.id,
+      accessToken: tokens.accessToken,
+    });
   },
 
   updateProfile(patch) {
@@ -144,6 +153,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             return true;
           }
           if (beforeCall.status === 'anonymous') return false;
+          if (
+            actorId !== null &&
+            beforeCall.status === 'authenticated' &&
+            beforeCall.user?.id !== actorId
+          ) {
+            return false;
+          }
 
           const tokens = await api<AuthTokens>('/auth/refresh', { method: 'POST', auth: false });
           const current = get();
@@ -179,6 +195,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           set(ANONYMOUS);
           resetSessionState(actorId);
           void unsubscribeLocalWebPush();
+          if (actorId !== null) {
+            broadcastAuthTabMessage({ type: 'logout', userId: actorId });
+          }
         }
         return false;
       } finally {
@@ -230,6 +249,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!alive) return;
         try {
           const user = await api<AuthUser>('/auth/me');
+          // Если пока шёл /auth/me, соседняя вкладка прислала logout — не завершаем вход.
+          if (get().status !== 'unknown') return;
           preloadAvatarImage(user.avatarUrl);
           set({ status: 'authenticated', user });
         } catch (error) {
@@ -257,8 +278,19 @@ useAuthStore.subscribe((state) => setCurrentUserId(state.user?.id ?? null));
 subscribeAuthTabSync((message) => {
   const current = useAuthStore.getState();
   if (message.type === 'logout') {
-    if (current.status === 'authenticated') {
-      const actorId = current.user?.id ?? null;
+    if (
+      message.userId !== null &&
+      current.user?.id !== undefined &&
+      current.user.id !== message.userId
+    ) {
+      // Запоздалый logout прежнего аккаунта не должен разлогинивать уже вошедшего другого пользователя.
+      return;
+    }
+    if (
+      current.status === 'authenticated' ||
+      (current.status === 'unknown' && current.accessToken !== null)
+    ) {
+      const actorId = current.user?.id ?? message.userId;
       useAuthStore.setState(ANONYMOUS);
       resetSessionState(actorId);
     }

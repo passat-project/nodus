@@ -190,8 +190,12 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (deferred.size > 0) {
-      // Будим диспетчер немедленно, чтобы не ждать 250 мс тика.
-      void this.dispatcher.dispatchPending().catch(() => undefined);
+      // Будим диспетчер без накопления очереди (coalescing, W1-07).
+      if (typeof this.dispatcher.wakeUp === 'function') {
+        this.dispatcher.wakeUp([...deferred]);
+      } else {
+        void this.dispatcher.dispatchPending().catch(() => undefined);
+      }
     }
     return deferred.size === 0 ? rows : rows.filter((r) => !deferred.has(r.id));
   }

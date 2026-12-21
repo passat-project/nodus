@@ -6,8 +6,8 @@ const USER_KEY_PREFIX = 'nodus:auth:revoked-before:';
 const SID_KEY_PREFIX = 'nodus:auth:revoked-sid:';
 /** Потолок горячего пути хендшейка: Redis не должен вешать подключение. */
 const COMMAND_TIMEOUT_MS = 300;
-/** TTL и потолок локального in-memory watermark-кэша ревокаций (страховка от гонки, W1-07). */
-const LOCAL_WATERMARK_TTL_MS = 60_000;
+/** TTL и потолок локального in-memory watermark-кэша ревокаций: перекрывает 15-мин TTL access-JWT + запас (W1-07). */
+const LOCAL_WATERMARK_TTL_MS = 16 * 60 * 1_000;
 const LOCAL_WATERMARK_MAX = 10_000;
 
 export type TokenRevokedChecker = (

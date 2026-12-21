@@ -31,6 +31,18 @@ describe('auth-tab-sync (W1-06)', () => {
 
     Object.defineProperty(globalThis.navigator, 'locks', {
       configurable: true,
+      value: {
+        request: vi.fn(async () => {
+          throw new DOMException('Blocked in restricted context', 'SecurityError');
+        }),
+      },
+    });
+    await expect(runWithRefreshLock(async () => 'security-fallback')).resolves.toBe(
+      'security-fallback',
+    );
+
+    Object.defineProperty(globalThis.navigator, 'locks', {
+      configurable: true,
       value: undefined,
     });
     await expect(runWithRefreshLock(async () => 'fallback')).resolves.toBe('fallback');

@@ -30,7 +30,7 @@ export class UserRolesChangedHandler implements DomainEventHandler<UserUpdatedPa
   async handle(event: DomainEvent<UserUpdatedPayload>): Promise<void> {
     const { userId, changedFields } = event.payload ?? {};
     if (!userId || !changedFields?.some((field) => ACCESS_CHANGING_FIELDS.has(field))) return;
-    // marginSeconds: -1 исключает 5-секундный шторм самоотзыва свежего refresh-JWT (W1-03).
-    await this.revokedUsers.revoke(userId, new Date(event.createdAt), { marginSeconds: -1 });
+    // marginSeconds: 0 закрывает 1-секундное окно обхода и убирает 5-секундный шторм (W1-03).
+    await this.revokedUsers.revoke(userId, new Date(event.createdAt), { marginSeconds: 0 });
   }
 }

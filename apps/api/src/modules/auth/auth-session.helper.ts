@@ -1,6 +1,7 @@
 import { ErrorCode, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
+import type { RevokedUsersStore } from './revoked-users.store.js';
 import type { SessionRow } from './auth.repository.js';
 import type { TokenService } from './token.service.js';
 
@@ -19,9 +20,14 @@ export function toAuthUser(identity: {
   };
 }
 
-/** Возвращает доменную ошибку недействительной или отозванной сессии. */
-export function sessionInvalidError(): DomainException {
-  return new DomainException(ErrorCode.AUTH_SESSION_INVALID, 'Session expired or revoked');
+/** Возвращает доменную ошибку недействительной или отозванной сессии.
+ *  `preserveCookie: true` сохраняет httpOnly cookie при живой сессии (гонка мультитаба). */
+export function sessionInvalidError(preserveCookie = false): DomainException {
+  return new DomainException(
+    ErrorCode.AUTH_SESSION_INVALID,
+    'Session expired or revoked',
+    preserveCookie ? { preserveCookie: true } : undefined,
+  );
 }
 
 /** Форматирует строку активной сессии для ответа `GET /auth/sessions`. */
@@ -66,6 +72,23 @@ export async function issueSessionTokens(
 /** Вычисляет срок истечения refresh-сессии в днях от текущего момента. */
 export function refreshExpiryDate(refreshTtlDays: number): Date {
   return new Date(Date.now() + refreshTtlDays * 24 * 60 * 60 * 1000);
+}
+
+/** Best-effort запись отзыва пользователя и конкретных `sid` в Redis после коммита транзакции. */
+export async function bestEffortRevokeUser(
+  revokedUsers: RevokedUsersStore | undefined,
+  userId: string,
+  revokedIds: readonly string[],
+  options?: { marginSeconds?: number },
+): Promise<void> {
+  if (!revokedUsers) return;
+  const revokeCall = options
+    ? revokedUsers.revoke(userId, new Date(), options)
+    : revokedUsers.revoke(userId);
+  await revokeCall.catch(() => undefined);
+  for (const sid of revokedIds) {
+    await revokedUsers.revokeSession(sid).catch(() => undefined);
+  }
 }
 
 /** Проверяет, совпадает ли хеш предъявленного токена с текущим или предыдущим токеном сессии. */
