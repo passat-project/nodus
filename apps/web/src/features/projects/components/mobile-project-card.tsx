@@ -1,8 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ui, type ConversationListItem, type ProjectDetail } from '@nodus/contracts';
 
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { ChatPanelToggle, ChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
+import {
+  hasPendingProjectFolderFocus,
+  subscribeProjectFolderActivation,
+} from '../../../shared/lib/card-bridge.js';
 import type { CardTabDef } from '../../../shared/ui/entity-card/card-tab-strip.js';
 import { MobileCardTabs } from '../../../shared/ui/entity-card/mobile-card-tabs.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
@@ -33,10 +37,19 @@ export function MobileProjectCard({
   conversation,
   renderPanel,
 }: MobileProjectCardProps) {
-  const [mobileTab, setMobileTab] = useState<string>(initialTab ?? tabDefs[0]?.id ?? 'structure');
+  const [mobileTab, setMobileTab] = useState<string>(() =>
+    hasPendingProjectFolderFocus(project.id)
+      ? 'structure'
+      : (initialTab ?? tabDefs[0]?.id ?? 'structure'),
+  );
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
   const mobileTabs = tabDefs.map((t) => ({ id: t.id, label: t.label, badge: t.badge }));
   const conversationId = conversation?.id ?? null;
+
+  useEffect(
+    () => subscribeProjectFolderActivation(project.id, () => setMobileTab('structure')),
+    [project.id],
+  );
 
   return (
     <div className="relative flex h-full min-w-0 flex-col bg-card">
@@ -44,6 +57,7 @@ export function MobileProjectCard({
         label={ui.projects.tabsLabel}
         tabs={mobileTabs}
         initial={initialTab}
+        activeTab={mobileTab}
         onActiveChange={setMobileTab}
         trailing={
           mobileTab === 'channel' && conversationId ? (

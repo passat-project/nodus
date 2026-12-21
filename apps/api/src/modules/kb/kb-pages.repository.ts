@@ -43,19 +43,23 @@ export class KbPagesRepository {
   async lockPage(
     tx: TransactionClient,
     pageId: string,
-  ): Promise<{ id: string; version: number; updatedById: string; updatedAt: Date } | null> {
+  ): Promise<{
+    id: string;
+    status: string;
+    version: number;
+    updatedById: string;
+    updatedAt: Date;
+  } | null> {
     const rows = await tx.$queryRaw<
-      { id: string; version: number; updated_by_id: string; updated_at: Date }[]
-    >(Prisma.sql`
-      SELECT id, version, updated_by_id, updated_at
-      FROM kb_pages
-      WHERE id = ${pageId}::uuid
-      FOR UPDATE
-    `);
+      { id: string; status: string; version: number; updated_by_id: string; updated_at: Date }[]
+    >(
+      Prisma.sql`SELECT id, status, version, updated_by_id, updated_at FROM kb_pages WHERE id = ${pageId}::uuid FOR UPDATE`,
+    );
     const row = rows[0];
     return row
       ? {
           id: row.id,
+          status: row.status,
           version: row.version,
           updatedById: row.updated_by_id,
           updatedAt: row.updated_at,
@@ -329,10 +333,7 @@ export class KbPagesRepository {
     return new Set(rows.map((row) => row.fileId));
   }
 
-  /**
-   * Ищет статьи (`kind = 'page'`) внутри одной базы знаний с ранжированием:
-   * совпадение в заголовке идёт выше совпадения в теле. Спецсимволы LIKE экранированы (`ESCAPE '\\'`).
-   */
+  /** Ищет статьи (`kind = 'page'`) внутри одной базы знаний с ранжированием по заголовку. */
   async searchInSpace(
     spaceId: string,
     query: string,
@@ -344,18 +345,12 @@ export class KbPagesRepository {
     const statusFilter = includeDrafts
       ? Prisma.sql`status IN ('published', 'draft')`
       : Prisma.sql`(status = 'published' OR (status = 'draft' AND author_id = ${actorId}::uuid))`;
-
     return this.prisma.$queryRaw<KbSpaceSearchRow[]>(Prisma.sql`
       SELECT id, title, content_markdown AS "contentMarkdown", status, updated_at AS "updatedAt"
       FROM kb_pages
-      WHERE space_id = ${spaceId}::uuid
-        AND kind = 'page'
-        AND ${statusFilter}
+      WHERE space_id = ${spaceId}::uuid AND kind = 'page' AND ${statusFilter}
         AND (title ILIKE ${pattern} ESCAPE '\\' OR content_markdown ILIKE ${pattern} ESCAPE '\\')
-      ORDER BY
-        CASE WHEN title ILIKE ${pattern} ESCAPE '\\' THEN 0 ELSE 1 END,
-        updated_at DESC,
-        id DESC
+      ORDER BY CASE WHEN title ILIKE ${pattern} ESCAPE '\\' THEN 0 ELSE 1 END, updated_at DESC, id DESC
       LIMIT ${limit}
     `);
   }

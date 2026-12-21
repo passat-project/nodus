@@ -59,9 +59,9 @@ describe('SearchIndexRepository.apply батчевый multi-row INSERT (#1431)'
       },
     ]);
 
-    // Ровно 1 пакетный SQL-оператор на всю пачку.
+    // 2 SQL-оператора в одной транзакции: advisory-локи по ключам + пакетный multi-row INSERT.
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(executeRaw).toHaveBeenCalledTimes(1);
+    expect(executeRaw).toHaveBeenCalledTimes(2);
   });
 
   it('дедуплицирует повторный (type, id) в одном батче, оставляя более свежую запись', async () => {
@@ -103,8 +103,8 @@ describe('SearchIndexRepository.apply батчевый multi-row INSERT (#1431)'
       { ...base, title: 'Устаревшая', sourceUpdatedAt: older },
     ]);
 
-    expect(executeRaw).toHaveBeenCalledTimes(1);
-    const sqlArg = calls[0] as { values?: unknown[] } | undefined;
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+    const sqlArg = calls[1] as { values?: unknown[] } | undefined;
     expect(sqlArg?.values).toContain('Свежая');
     expect(sqlArg?.values).not.toContain('Устаревшая');
   });

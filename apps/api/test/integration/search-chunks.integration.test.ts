@@ -67,6 +67,12 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
         scanStatus: 'clean',
       },
     });
+    // Создаём готовую страницу в `file_text_pages`: DB-гарда `buildUpsertChunksBatchSql` (W11-05, #1709)
+    // требует живой незаражённый файл с готовым OCR/текстом.
+    await prisma.$executeRaw(Prisma.sql`
+      INSERT INTO file_text_pages (file_id, version, page, text, source, ocr_status)
+      VALUES (${fileAttachment}::uuid, 1, 1, 'Схема пожарной безопасности эвакуационный выход', 'ocr', 'ready')
+    `);
     const docs = [
       {
         id: pageFire,

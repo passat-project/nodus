@@ -1,7 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
+import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import type {
   ChatConversationRef,
@@ -9,6 +10,7 @@ import type {
   ChatMemberState,
   ChatMembershipReader,
   ChatThreadReadCursor,
+  ReadableConversationsOptions,
 } from './membership-reader.port.js';
 
 interface MemberStateRow {
@@ -40,6 +42,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     private readonly prisma: PrismaService,
     // Гейтованный набор решающего (#952) — через порт задач, не таблицу.
     @Inject(TASK_CHAT_READER) private readonly taskChat: TaskChatReader,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
   async conversationState(conversationId: string): Promise<ChatConversationState | null> {
@@ -136,21 +139,79 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     return result;
   }
 
-  /** Читаемые беседы (#952): членство без hidden (архив доступен) ∪ чаты
-   *  задач, где пользователь — решающий и задача ему видима. */
-  async readableConversationIds(userId: string): Promise<string[]> {
+  /** Читаемые беседы (#952, #1709): членство без hidden (архив доступен) ∪ чаты
+   *  задач, где пользователь — решающий и задача ему видима; с исключением
+   *  скрытых секретных проектов и отключённых доменных модулей (I10). */
+  async readableConversationIds(
+    userId: string,
+    opts?: ReadableConversationsOptions,
+  ): Promise<string[]> {
+    const [tasksEnabled, correspondenceEnabled, projectsEnabled] = await Promise.all([
+      opts?.enabledDomains?.tasks !== undefined
+        ? opts.enabledDomains.tasks
+        : this.flags
+          ? this.flags.isEnabled('tasks')
+          : true,
+      opts?.enabledDomains?.correspondence !== undefined
+        ? opts.enabledDomains.correspondence
+        : this.flags
+          ? this.flags.isEnabled('correspondence')
+          : true,
+      opts?.enabledDomains?.projects !== undefined
+        ? opts.enabledDomains.projects
+        : this.flags
+          ? this.flags.isEnabled('projects')
+          : true,
+    ]);
+    const excludedTypes: string[] = [];
+    if (!tasksEnabled) excludedTypes.push('task');
+    if (!correspondenceEnabled) excludedTypes.push('letter');
+    if (!projectsEnabled) excludedTypes.push('project_channel', 'project_chat', 'project_node');
+
+    const hiddenProjectIds = [...new Set(opts?.hiddenProjectIds ?? [])];
     const memberships = await this.prisma.conversationMember.findMany({
-      where: { userId },
+      where: {
+        userId,
+        ...(excludedTypes.length > 0 || hiddenProjectIds.length > 0
+          ? {
+              conversation: {
+                ...(excludedTypes.length > 0 ? { type: { notIn: excludedTypes } } : {}),
+                // Явный `OR` с веткой `projectId: null` (без `NOT (...)`) исключает SQL 3-valued NULL-ловушку
+                // для бесед задач без проекта (`project_id IS NULL`).
+                ...(hiddenProjectIds.length > 0
+                  ? {
+                      OR: [
+                        {
+                          type: {
+                            notIn: ['task', 'project_channel', 'project_chat', 'project_node'],
+                          },
+                        },
+                        { projectId: null },
+                        { projectId: { notIn: hiddenProjectIds } },
+                      ],
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+      },
       select: { conversationId: true },
     });
     const ids = new Set(memberships.map((m) => m.conversationId));
-    const deciderTaskIds = await this.taskChat.deciderTaskIds(userId);
-    if (deciderTaskIds.length > 0) {
-      const taskChats = await this.prisma.conversation.findMany({
-        where: { taskId: { in: deciderTaskIds } },
-        select: { id: true },
-      });
-      for (const chat of taskChats) ids.add(chat.id);
+    if (tasksEnabled) {
+      const deciderTaskIds = await this.taskChat.deciderTaskIds(userId);
+      if (deciderTaskIds.length > 0) {
+        const taskChats = await this.prisma.conversation.findMany({
+          where: {
+            taskId: { in: deciderTaskIds },
+            ...(hiddenProjectIds.length > 0
+              ? { OR: [{ projectId: null }, { projectId: { notIn: hiddenProjectIds } }] }
+              : {}),
+          },
+          select: { id: true },
+        });
+        for (const chat of taskChats) ids.add(chat.id);
+      }
     }
     return [...ids];
   }

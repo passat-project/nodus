@@ -24,11 +24,12 @@ export interface SyncSourceChunksResult {
   skippedStaleAttachments?: number;
 }
 
-/** Строка статуса родителя из `search_documents` под `FOR SHARE OF d` (ADR-0050, #1269). */
+/** Строка статуса родителя из `search_documents` под `FOR SHARE OF d` (ADR-0050, #1269, #1709). */
 export type LockedDocRow = {
   source_type: string;
   source_id: string;
   confidential: boolean;
+  ai_excluded?: boolean;
   attachment_file_ids?: string[] | null;
 };
 

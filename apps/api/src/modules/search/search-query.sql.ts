@@ -54,8 +54,10 @@ export interface SearchSqlParams {
   conversationId?: string;
   /** Если `spaceIds` переданы без других типов — ограничиваем выборку только `kb_page` (#1250). */
   restrictToKbSpaces?: boolean;
-  /** Исключить конфиденциальные сущности (`doc.confidential = false`, ADR-0050; используется в `mode=semantic`, #1252). */
+  /** Исключить конфиденциальные и ИИ-запрещённые сущности (`doc.confidential = false AND doc.ai_excluded = false`, ADR-0050; `mode=semantic` и ИИ). */
   excludeConfidential?: boolean;
+  /** Список ID всех секретных проектов для query-time defense-in-depth при `excludeConfidential = true` (#1709). */
+  secretProjectIds?: readonly string[];
   /** Предвычисленные кандидаты мягкого `pg_trgm` fallback по `file_text_pages` (#1250). */
   attachmentTrgmHits?: readonly AttachmentTrgmCandidate[];
   /** Отключить `trgm_leg` по `doc.title` для длинных естественных вопросов (`> 4` слов, #1269). */
@@ -83,7 +85,15 @@ export function baseFilter(
     ${p.projectId ? Prisma.sql`AND doc.project_id = ${p.projectId}::uuid` : Prisma.empty}
     ${p.conversationId ? Prisma.sql`AND doc.conversation_id = ${p.conversationId}::uuid` : Prisma.empty}
     ${p.restrictToKbSpaces ? Prisma.sql`AND doc.source_type = 'kb_page'` : Prisma.empty}
-    ${p.excludeConfidential ? Prisma.sql`AND doc.confidential = false` : Prisma.empty}
+    ${
+      p.excludeConfidential
+        ? Prisma.sql`AND doc.confidential = false AND doc.ai_excluded = false ${
+            p.secretProjectIds && p.secretProjectIds.length > 0
+              ? Prisma.sql`AND (doc.project_id IS NULL OR doc.project_id <> ALL(${[...p.secretProjectIds]}::uuid[]))`
+              : Prisma.empty
+          }`
+        : Prisma.empty
+    }
     ${p.from ? Prisma.sql`AND doc.source_created_at >= ${p.from}` : Prisma.empty}
     ${p.toExclusive ? Prisma.sql`AND doc.source_created_at < ${p.toExclusive}` : Prisma.empty}
     ${dates ? Prisma.sql`AND doc.source_type <> 'employee'` : Prisma.empty}
@@ -255,7 +265,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
     , scored AS (
       SELECT doc.source_type, doc.source_id, doc.title, doc.body, doc.payload,
              doc.source_created_at, doc.author_id, doc.participant_ids,
-             doc.confidential, doc.attachment_file_ids,
+             doc.confidential, doc.ai_excluded, doc.attachment_file_ids,
              m.exact_leg, m.fts_leg, m.trgm_leg, m.cp_leg,
              LEAST(100000, GREATEST(0, round(
                10000.0
@@ -315,7 +325,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                END
            ) AS recent_hit,
            CASE
-             WHEN s.confidential = false AND cardinality(s.attachment_file_ids) > 0
+             WHEN s.confidential = false AND s.ai_excluded = false AND cardinality(s.attachment_file_ids) > 0
              THEN COALESCE(
                NULLIF(${attachmentHeadlineSql(HEADLINE_OPTIONS)}, ''),
                CASE

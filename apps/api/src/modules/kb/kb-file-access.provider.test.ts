@@ -117,6 +117,7 @@ describe('KbFileAccessContributor', () => {
       canView: false,
       canEdit: false,
       deny: true,
+      textDenied: true,
     });
 
     flags.isEnabled.mockResolvedValueOnce(false);
@@ -124,6 +125,7 @@ describe('KbFileAccessContributor', () => {
       canView: false,
       canEdit: false,
       deny: true,
+      textDenied: true,
     });
   });
 
@@ -169,6 +171,113 @@ describe('KbFileAccessContributor', () => {
       canView: false,
       canEdit: false,
       deny: true,
+      textDenied: true,
     });
+  });
+
+  it('isTextDenied и textDeniedFileIds fail-closed блокируют секретные проекты, архив и черновики (#1709)', async () => {
+    const fOpen = '00000000-0000-4000-8000-00000000f010';
+    const fSecret = '00000000-0000-4000-8000-00000000f011';
+    const fDraft = '00000000-0000-4000-8000-00000000f012';
+    const fArchivedSpace = '00000000-0000-4000-8000-00000000f013';
+    const fOther = '00000000-0000-4000-8000-00000000f014';
+
+    const bindingsMap = new Map([
+      [
+        fOpen,
+        [
+          {
+            pageId: 'p-open',
+            status: 'published',
+            authorId: 'a1',
+            space: { id: 's-open', kind: 'project', projectId: 'proj-open', archivedAt: null },
+          },
+        ],
+      ],
+      [
+        fSecret,
+        [
+          {
+            pageId: 'p-secret',
+            status: 'published',
+            authorId: 'a1',
+            space: { id: 's-secret', kind: 'project', projectId: 'proj-secret', archivedAt: null },
+          },
+        ],
+      ],
+      [
+        fDraft,
+        [
+          {
+            pageId: 'p-draft',
+            status: 'draft',
+            authorId: 'a1',
+            space: { id: 's-corp', kind: 'corporate', projectId: null, archivedAt: null },
+          },
+        ],
+      ],
+      [
+        fArchivedSpace,
+        [
+          {
+            pageId: 'p-arch',
+            status: 'published',
+            authorId: 'a1',
+            space: {
+              id: 's-arch',
+              kind: 'corporate',
+              projectId: null,
+              archivedAt: new Date(),
+            },
+          },
+        ],
+      ],
+    ]);
+    const repo = {
+      findPageBindingsByFileId: vi.fn(async (id: string) => bindingsMap.get(id) ?? []),
+      findPageBindingsByFileIds: vi.fn(async (ids: string[]) => {
+        const res = new Map();
+        for (const id of ids) {
+          const list = bindingsMap.get(id);
+          if (list) res.set(id, list);
+        }
+        return res;
+      }),
+      findPageAncestorsByIds: vi.fn().mockResolvedValue(new Map()),
+    };
+    const access = { resolveSpacesAccess: vi.fn(), canReadPage: vi.fn() };
+    const flags = { isEnabled: vi.fn().mockResolvedValue(true) };
+    const roles = { effectivePermissions: vi.fn() };
+    const projects = {
+      knowledgeStates: vi.fn().mockResolvedValue(
+        new Map([
+          ['proj-open', { status: 'active', visibility: 'open', name: 'Open' }],
+          ['proj-secret', { status: 'active', visibility: 'secret', name: 'Secret' }],
+        ]),
+      ),
+    };
+
+    const contributor = new KbFileAccessContributor(
+      repo as never,
+      access as never,
+      flags as never,
+      roles as never,
+      projects as never,
+    );
+
+    const denied = await contributor.textDeniedFileIds([
+      fOpen,
+      fSecret,
+      fDraft,
+      fArchivedSpace,
+      fOther,
+    ]);
+    expect(denied.has(fOpen)).toBe(false);
+    expect(denied.has(fOther)).toBe(false);
+    expect(denied.has(fSecret)).toBe(true);
+    expect(denied.has(fDraft)).toBe(true);
+    expect(denied.has(fArchivedSpace)).toBe(true);
+    expect(await contributor.isTextDenied(fSecret)).toBe(true);
+    expect(await contributor.isTextDenied(fOpen)).toBe(false);
   });
 });

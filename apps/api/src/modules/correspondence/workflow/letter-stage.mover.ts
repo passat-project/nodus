@@ -158,24 +158,41 @@ export class LetterStageMover {
       aggregateId: letter.id,
     });
 
-    // Окно регистрации/перехода могло включить или снять «Конфиденциально» (#461, #1275):
-    // PATCH-путь эмитит letter_updated сам, а смена стадии — нет. При включении files чистит
-    // кэш текста вложений (ADR-0050), при снятии — возвращает вложения в OCR и переиндексирует чат.
+    // Окно регистрации/перехода могло включить/снять «Конфиденциально» или привязать письмо к проекту
+    // (#461, #1275, #1709): PATCH-путь эмитит `letter_updated` сам, а смена стадии — нет.
     const confidential = meta.fieldChanges?.confidential;
-    if (
+    const confidentialChanged = Boolean(
       confidential &&
       typeof confidential.to === 'boolean' &&
-      confidential.to !== Boolean(confidential.from)
-    ) {
+      confidential.to !== Boolean(confidential.from),
+    );
+    const projectChange = meta.fieldChanges?.projectId;
+    const projectChanged = Boolean(
+      projectChange && String(projectChange.from ?? '') !== String(projectChange.to ?? ''),
+    );
+    if (confidentialChanged || projectChanged) {
+      const changes: Array<{ field: string; from: unknown; to: unknown }> = [];
+      if (confidentialChanged && confidential) {
+        changes.push({
+          field: 'confidential',
+          from: Boolean(confidential.from),
+          to: confidential.to,
+        });
+      }
+      if (projectChanged && projectChange) {
+        changes.push({
+          field: 'projectId',
+          from: projectChange.from ?? null,
+          to: projectChange.to ?? null,
+        });
+      }
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
         {
           letterId: letter.id,
-          changes: [
-            { field: 'confidential', from: Boolean(confidential.from), to: confidential.to },
-          ],
-          confidential: confidential.to,
+          changes,
+          ...(confidentialChanged && confidential ? { confidential: confidential.to } : {}),
           fileIds: await this.letters.fileIds(letter.id, tx),
           ...routing,
         },

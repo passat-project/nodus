@@ -123,6 +123,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
    *  же видимость, что список задач, — конфиденциальная вне участия и
    *  скрытый секретный проект не открывают чат через поиск. */
   async deciderTaskIds(userId: string): Promise<string[]> {
+    if (this.flags && !(await this.flags.isEnabled('tasks'))) return [];
     const candidates = await this.deciders.taskIdsFor(userId);
     if (candidates.length === 0) return [];
     const viewer = await this.viewers.resolve({ id: userId, permissions: [] });

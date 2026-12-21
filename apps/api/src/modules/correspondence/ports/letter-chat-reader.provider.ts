@@ -13,6 +13,7 @@ import {
   COUNTERPARTY_READER,
   type CounterpartyReader,
 } from '../../crm/ports/counterparty-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -23,6 +24,7 @@ import {
   joinLetterAsObserverTx,
   loadLetterFeedMeta,
   loadLetterPrivacyStates,
+  resolveTextDeniedLetterIds,
 } from './letter-chat-feed.helper.js';
 import type {
   LetterChatReader,
@@ -50,6 +52,7 @@ export class LetterChatReaderProvider implements LetterChatReader {
     @Optional() private readonly flags?: FeatureFlagService,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
     @Optional() @Inject(COUNTERPARTY_READER) private readonly counterparties?: CounterpartyReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
@@ -219,22 +222,9 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return canInviteLetterParticipants(viewer, row, 'observer');
   }
 
-  /** Возвращает id конфиденциальных, удалённых или отсутствующих писем (ADR-0050, #1250). */
-  async textDeniedLetterIds(ids: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
-    const unique = [...new Set(ids)];
-    if (unique.length === 0) return new Set();
-    const rows = tx
-      ? await this.letters.visibilityRows(unique, tx)
-      : await this.letters.visibilityRows(unique);
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const denied = new Set<string>();
-    for (const id of unique) {
-      const row = byId.get(id);
-      if (!row || row.deletedAt !== null || row.confidential) {
-        denied.add(id);
-      }
-    }
-    return denied;
+  /** Возвращает id конфиденциальных, удалённых, отсутствующих писем ИЛИ писем секретных проектов (ADR-0050, #1250, #1709). */
+  textDeniedLetterIds(ids: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
+    return resolveTextDeniedLetterIds(this.letters, ids, this.projects, tx);
   }
 
   /** Батчево возвращает состояние приватности писем для `ChatStorageUsageContributor` (#1709). */

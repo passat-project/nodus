@@ -20,6 +20,7 @@ import type {
   KbSemanticSearchInput,
 } from '../../../core/ports/kb-semantic-reader.port.js';
 import { SearchSourceRegistry } from '../../../core/ports/search-source.registry.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { syncChatChunksInBoundedTxs } from './chat-episode-embed.helpers.js';
 import { buildDocumentChunks, MAX_CHUNKS_PER_SOURCE } from './search-chunker.js';
 import {
@@ -63,6 +64,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     private readonly logger: PinoLogger,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
     @Optional() @Inject(AI_SEARCH_TIMEOUTS) private readonly timeouts?: AiSearchTimeouts,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {
     this.logger.setContext(SearchEmbedService.name);
   }
@@ -86,8 +88,8 @@ export class SearchEmbedService implements KbSemanticChunkReader {
 
     const docs = await provider.load([sourceId]);
     const doc = docs[0];
-    // Удалённый, отсутствующий или конфиденциальный документ (ADR-0050) — сносим все чанки.
-    if (!doc || 'deleted' in doc || doc.confidential) {
+    // Удалённый, отсутствующий, конфиденциальный или исключённый из ИИ документ (ADR-0050) — сносим все чанки.
+    if (!doc || 'deleted' in doc || doc.confidential || doc.aiExcluded) {
       return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, doc);
     }
 
@@ -148,10 +150,10 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     }
 
     // Защита от TOCTOU (ADR-0050): пока шёл расчёт эмбеддингов, источник мог стать
-    // конфиденциальным, удалиться или сменить список вложений — перепроверяем строго ДО записи.
+    // конфиденциальным, исключённым из ИИ, удалиться или потерять текст вложения — перепроверяем ДО записи.
     if (toEmbed.length > 0) {
       const fresh = (await provider.load([sourceId]))[0];
-      if (!fresh || 'deleted' in fresh || fresh.confidential) {
+      if (!fresh || 'deleted' in fresh || fresh.confidential || fresh.aiExcluded) {
         return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, fresh);
       }
       if (!isSameSourceSnapshot(doc, fresh)) {
@@ -162,6 +164,25 @@ export class SearchEmbedService implements KbSemanticChunkReader {
         throw new Error(
           `Concurrent source update during embedding for ${sourceType}:${sourceId} after ${attempt + 1} attempts`,
         );
+      }
+      // Перепроверка живых страниц вложений после GPU (W11-05, #1709):
+      // если за время расчёта эмбеддингов сработал `TEXT_PURGED` или удаление файла, не пишем чанки этого файла.
+      const embeddedFileIds = [
+        ...new Set(toEmbed.map((chunk) => chunk.fileId).filter((id): id is string => id !== null)),
+      ];
+      if (embeddedFileIds.length > 0 && this.fileTexts?.readyPages) {
+        const freshAttachments = await this.fileTexts.readyPages(embeddedFileIds);
+        const readyIds = new Set(
+          freshAttachments.filter((a) => a.pages.length > 0).map((a) => a.fileId),
+        );
+        const missingFileIds = embeddedFileIds.filter((id) => !readyIds.has(id));
+        if (missingFileIds.length > 0) {
+          await this.chunksRepo.deleteByFileIds(missingFileIds);
+          if (attempt < MAX_TOCTOU_RETRIES) {
+            return this.processSource(sourceType, sourceId, signal, attempt + 1, vectorCache);
+          }
+          return { status: 'deleted', embedded: 0, skipped, deleted: missingFileIds.length };
+        }
       }
     }
 
@@ -186,7 +207,8 @@ export class SearchEmbedService implements KbSemanticChunkReader {
       if (
         !freshAfterConflict ||
         'deleted' in freshAfterConflict ||
-        freshAfterConflict.confidential
+        freshAfterConflict.confidential ||
+        freshAfterConflict.aiExcluded
       ) {
         return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, freshAfterConflict);
       }
@@ -221,15 +243,23 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     };
   }
 
-  /** Сносит чанки удалённого или конфиденциального источника (для конфиденциального сообщения — всю беседу, ADR-0050). */
+  /** Сносит чанки удалённого, конфиденциального или ИИ-исключённого источника (ADR-0050). */
   private async purgeRemovedOrConfidentialSource(
     sourceType: SearchSourceType,
     sourceId: string,
-    doc: { confidential?: boolean; conversationId?: string | null } | { deleted: true } | undefined,
+    doc:
+      | { confidential?: boolean; aiExcluded?: boolean; conversationId?: string | null }
+      | { deleted: true }
+      | undefined,
   ): Promise<ProcessSourceEmbedResult> {
     let deleted = await this.chunksRepo.deleteBySource(sourceType, sourceId);
     if (sourceType === 'message') {
-      if (doc && !('deleted' in doc) && doc.confidential && doc.conversationId) {
+      if (
+        doc &&
+        !('deleted' in doc) &&
+        (doc.confidential || doc.aiExcluded) &&
+        doc.conversationId
+      ) {
         deleted += await this.chunksRepo.deleteByConversation(doc.conversationId);
       } else {
         deleted += await this.chunksRepo.deleteMessageTextByMessageIds([sourceId]);
@@ -249,10 +279,16 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     const effectiveSignal = input.signal
       ? AbortSignal.any([input.signal, timeoutSignal])
       : timeoutSignal;
-    const queryVector = await this.embeddings.embedQuery(query, effectiveSignal);
+    const [queryVector, secretProjectIds] = await Promise.all([
+      this.embeddings.embedQuery(query, effectiveSignal),
+      this.projects?.allSecretProjectIds
+        ? this.projects.allSecretProjectIds()
+        : Promise.resolve<string[]>([]),
+    ]);
     return this.chunksRepo.searchKbChunksByVector({
       queryVector,
       spaceIds: input.readableSpaceIds,
+      ...(secretProjectIds.length > 0 ? { secretProjectIds } : {}),
       embeddingModel: this.embeddings.modelName(),
       limit: input.limit,
     });

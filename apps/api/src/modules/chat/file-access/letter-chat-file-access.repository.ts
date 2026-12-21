@@ -113,6 +113,60 @@ export class LetterChatFileAccessRepository {
     return out;
   }
 
+  /** Батчево возвращает `fileId -> letterIds[]` бесед писем (без N+1, W11-08, #1709). */
+  async letterIdsByFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (fileIds.length === 0) return out;
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string; letterId: string }[]>(
+      Prisma.sql`
+        SELECT DISTINCT a.file_id AS "fileId", c.letter_id AS "letterId"
+        FROM message_attachments a
+        JOIN messages m ON m.id = a.message_id
+        JOIN conversations c ON c.id = m.conversation_id
+        WHERE a.file_id = ANY(${fileIds}::uuid[])
+          AND a.message_id IS NOT NULL
+          AND c.type = 'letter'
+          AND c.letter_id IS NOT NULL
+      `,
+    );
+    for (const row of rows) {
+      const list = out.get(row.fileId) ?? [];
+      list.push(row.letterId);
+      out.set(row.fileId, list);
+    }
+    return out;
+  }
+
+  /** Батчево возвращает `fileId -> taskIds[]` бесед задач (без N+1, W11-08, #1709). */
+  async taskIdsByFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (fileIds.length === 0) return out;
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string; taskId: string }[]>(
+      Prisma.sql`
+        SELECT DISTINCT a.file_id AS "fileId", c.task_id AS "taskId"
+        FROM message_attachments a
+        JOIN messages m ON m.id = a.message_id
+        JOIN conversations c ON c.id = m.conversation_id
+        WHERE a.file_id = ANY(${fileIds}::uuid[])
+          AND a.message_id IS NOT NULL
+          AND c.type = 'task'
+          AND c.task_id IS NOT NULL
+      `,
+    );
+    for (const row of rows) {
+      const list = out.get(row.fileId) ?? [];
+      list.push(row.taskId);
+      out.set(row.fileId, list);
+    }
+    return out;
+  }
+
   /** Возвращает уникальные `fileId` всех вложений сообщений проектных бесед указанного проекта (ADR-0050, #1709). */
   async fileIdsByProjectId(projectId: string, tx?: TransactionClient): Promise<string[]> {
     const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`

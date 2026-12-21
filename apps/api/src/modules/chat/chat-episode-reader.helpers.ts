@@ -1,6 +1,7 @@
 import { stripMentionTokens, stripRichTextToPlain } from '@nodus/contracts';
 
 import type { LetterChatReader } from '../correspondence/ports/letter-chat-reader.port.js';
+import type { ProjectReader } from '../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import {
@@ -215,8 +216,9 @@ export async function resolveChatConversationMeta(
     title: string | null;
     taskId: string | null;
     letterId: string | null;
+    projectId?: string | null;
   } | null,
-  deps: { taskChat?: TaskChatReader; letterChat?: LetterChatReader },
+  deps: { taskChat?: TaskChatReader; letterChat?: LetterChatReader; projects?: ProjectReader },
 ): Promise<ChatConversationMeta> {
   if (!conv) return { type: 'group', label: '', confidential: false, deleted: true };
   if (!ALLOWED_CHAT_CONVERSATION_TYPES.has(conv.type as ChatConversationMeta['type'])) {
@@ -226,6 +228,17 @@ export async function resolveChatConversationMeta(
   // #456 (N2): до подключения векторной индексации (#1269) fail-closed защищает секретные проекты.
   if (type === 'project_chat' || type === 'project_node') {
     return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
+  }
+  // W11-01 (#1709): `project_channel` секретного или недоступного проекта — fail-closed `confidential: true`.
+  if (type === 'project_channel') {
+    if (!conv.projectId || !deps.projects) {
+      return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
+    }
+    const states = await deps.projects.knowledgeStates([conv.projectId]);
+    const state = states.get(conv.projectId);
+    if (!state || state.visibility === 'secret') {
+      return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
+    }
   }
 
   if (type === 'letter') {

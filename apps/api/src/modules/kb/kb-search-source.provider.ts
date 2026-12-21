@@ -1,90 +1,33 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { extractMarkdownToc, extractPlainTextFromMarkdown } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
+import { FileAccessRegistry } from '../../core/ports/file-access.registry.js';
 import {
   FILE_OBJECT_READER,
   type FileObjectReader,
 } from '../../core/ports/file-object-reader.port.js';
 import { FILE_TEXT_READER, type FileTextReader } from '../../core/ports/file-text-reader.port.js';
-import {
-  SEARCH_SOURCE_LIMITS,
-  type SearchScanCursor,
-  type SearchScanPage,
-  type SearchSourceDocument,
-  type SearchSourceProvider,
+import type {
+  SearchScanCursor,
+  SearchScanPage,
+  SearchSourceDocument,
+  SearchSourceProvider,
 } from '../../core/ports/search-source.port.js';
-import { buildBreadcrumbsForNode, formatPathLabel, type KbPathNode } from './kb-content.utils.js';
-
-/** Выборка страницы БЗ для построения строки поисковой проекции (включая вложения `#1250`). */
-const searchPageSelect = {
-  id: true,
-  spaceId: true,
-  kind: true,
-  title: true,
-  contentMarkdown: true,
-  status: true,
-  authorId: true,
-  createdAt: true,
-  updatedAt: true,
-  files: { select: { fileId: true } },
-  space: {
-    select: {
-      id: true,
-      kind: true,
-      projectId: true,
-      archivedAt: true,
-    },
-  },
-} as const;
-
-type SearchPageRow = {
-  id: string;
-  spaceId: string;
-  kind: string;
-  title: string;
-  contentMarkdown: string;
-  status: string;
-  authorId: string;
-  createdAt: Date;
-  updatedAt: Date;
-  files?: readonly { fileId: string }[];
-  space: {
-    id: string;
-    kind: string;
-    projectId: string | null;
-    archivedAt: Date | null;
-  };
-};
+import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
+import {
+  effectiveKbUpdatedAt,
+  hasOnlyPublishedAncestors,
+  isSecretProjectKbRow,
+  searchPageSelect,
+  toKbSearchRow,
+  type KbSearchTreeNode,
+  type SearchPageRow,
+} from './kb-search-source.helpers.js';
 
 /** Потолок знаков выдержки вложения статьи БЗ в `search_documents.body`. */
 const KB_ATTACHMENT_EXCERPT_CHARS = 1_500;
-
-/** Узел дерева БЗ со статусом для проверки цепочки опубликованных предков в поиске. */
-interface KbSearchTreeNode extends KbPathNode {
-  status: string;
-}
-
-/**
- * Проверяет, что все предки узла `nodeId` в дереве базы знаний имеют статус `published`.
- * Исключает индексацию статей под черновыми/архивными родителями и утечку их названий в `pathLabel`.
- */
-function hasOnlyPublishedAncestors(
-  nodeId: string,
-  treeById: ReadonlyMap<string, KbSearchTreeNode> | undefined,
-): boolean {
-  if (!treeById) return true;
-  const visited = new Set<string>([nodeId]);
-  let current = treeById.get(nodeId);
-  while (current?.parentId) {
-    if (visited.has(current.parentId)) return false;
-    visited.add(current.parentId);
-    const parent = treeById.get(current.parentId);
-    if (!parent || parent.status !== 'published') return false;
-    current = parent;
-  }
-  return true;
-}
+/** Размер пачки потокового обхода статей БЗ по базе или проекту (W11-08, #1709). */
+const KB_STREAM_BATCH_SIZE = 200;
 
 /**
  * Источник поисковой проекции `search_documents` для статей модуля «База знаний» (#1208, ADR-0052).
@@ -104,6 +47,8 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     private readonly prisma: PrismaService,
     @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly fileAccess?: FileAccessRegistry,
   ) {}
 
   /** Переиндексация опубликованных статей БЗ, к которым прикреплён файл после OCR (#1250). */
@@ -126,9 +71,10 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
     const activeRows = rows.filter((row) => this.isIndexable(row));
+    const secretProjectIds = await this.resolveSecretProjectIds(activeRows);
     const [trees, attachmentsMeta] = await Promise.all([
       this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId)),
-      this.loadAttachmentsMeta(activeRows),
+      this.loadAttachmentsMeta(activeRows, secretProjectIds),
     ]);
 
     const docs: SearchSourceDocument[] = [];
@@ -140,20 +86,16 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
           type: 'kb_page',
           id,
           deleted: true,
-          sourceUpdatedAt: row?.updatedAt ?? new Date(),
+          sourceUpdatedAt: row ? effectiveKbUpdatedAt(row, tree) : new Date(),
         });
         continue;
       }
-      docs.push(this.toSearchRow(row, tree, attachmentsMeta));
+      docs.push(toKbSearchRow(row, tree, attachmentsMeta, secretProjectIds));
     }
     return docs;
   }
 
-  /**
-   * Полный проход по статьям БЗ (`kind = 'page'`) для `pnpm search:reindex`:
-   * опубликованные статьи с опубликованными предками идут в индекс, а черновики/архив/ветки под
-   * черновиками возвращаются как tombstone `deleted: true` (не прерывая курсор сканирования).
-   */
+  /** Полный проход по статьям БЗ (`kind = 'page'`) для `pnpm search:reindex`. */
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
     const rows = await this.prisma.kbPage.findMany({
       where: {
@@ -185,20 +127,72 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
 
   /** Возвращает актуальные документы (или tombstones) для всех статей указанной базы знаний. */
   async loadBySpace(spaceId: string): Promise<SearchSourceDocument[]> {
-    const rows = await this.prisma.kbPage.findMany({
-      where: { spaceId, kind: 'page' },
-      select: searchPageSelect,
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachBySpace(spaceId, async (batch) => {
+      docs.push(...batch);
     });
-    if (rows.length === 0) return [];
-    return this.buildDocuments(rows);
+    return docs;
+  }
+
+  /** Потоково обходит статьи базы знаний `spaceId` пачками по 200 без загрузки всех документов в RAM (W11-08, #1709). */
+  async forEachBySpace(
+    spaceId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    await this.forEachPagesWhere({ spaceId, kind: 'page' }, onBatch);
+  }
+
+  /** Возвращает документы всех статей проектных БЗ указанного проекта (W11-01, #1709). */
+  async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByProject(projectId, async (batch) => {
+      docs.push(...batch);
+    });
+    return docs;
+  }
+
+  /** Потоково обходит статьи всех проектных БЗ проекта `projectId` пачками по 200 (W11-01/W11-08, #1709). */
+  async forEachByProject(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    await this.forEachPagesWhere({ kind: 'page', space: { projectId } }, onBatch);
+  }
+
+  /** Курсорный обход статей БЗ по `id ASC` с кэшированием деревьев пространств на проход (#1709). */
+  private async forEachPagesWhere(
+    where: Record<string, unknown>,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const treeCache = new Map<string, Map<string, KbSearchTreeNode>>();
+    let afterId: string | null = null;
+    for (;;) {
+      const rows: SearchPageRow[] = await this.prisma.kbPage.findMany({
+        where: afterId ? { ...where, id: { gt: afterId } } : where,
+        select: searchPageSelect,
+        orderBy: { id: 'asc' },
+        take: KB_STREAM_BATCH_SIZE,
+      });
+      if (rows.length === 0) break;
+      await onBatch(await this.buildDocuments(rows, treeCache));
+      if (rows.length < KB_STREAM_BATCH_SIZE) break;
+      afterId = rows[rows.length - 1]!.id;
+    }
   }
 
   /** Батчевая сборка поисковых строк и tombstones для списка загруженных страниц БЗ. */
-  private async buildDocuments(rows: readonly SearchPageRow[]): Promise<SearchSourceDocument[]> {
+  private async buildDocuments(
+    rows: readonly SearchPageRow[],
+    treeCache?: Map<string, Map<string, KbSearchTreeNode>>,
+  ): Promise<SearchSourceDocument[]> {
     const activeRows = rows.filter((row) => this.isIndexable(row));
+    const secretProjectIds = await this.resolveSecretProjectIds(activeRows);
     const [trees, attachmentsMeta] = await Promise.all([
-      this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId)),
-      this.loadAttachmentsMeta(activeRows),
+      this.loadTreesBySpaceIds(
+        activeRows.map((row) => row.spaceId),
+        treeCache,
+      ),
+      this.loadAttachmentsMeta(activeRows, secretProjectIds),
     ]);
     return rows.map((row): SearchSourceDocument => {
       const tree = trees.get(row.spaceId);
@@ -207,33 +201,76 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
           type: 'kb_page',
           id: row.id,
           deleted: true,
-          sourceUpdatedAt: row.updatedAt,
+          sourceUpdatedAt: effectiveKbUpdatedAt(row, tree),
         };
       }
-      return this.toSearchRow(row, tree, attachmentsMeta);
+      return toKbSearchRow(row, tree, attachmentsMeta, secretProjectIds);
     });
   }
 
-  /** Батчево загружает имена и текстовые выдержки вложений через порты модуля `files` (I3/I6). */
-  private async loadAttachmentsMeta(rows: readonly SearchPageRow[]): Promise<{
+  /** Определяет секретные/недоступные проекты среди проектных БЗ (fail-closed, ADR-0050, #1709). */
+  private async resolveSecretProjectIds(rows: readonly SearchPageRow[]): Promise<Set<string>> {
+    const projectIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.space.kind === 'project' || row.space.projectId !== null)
+          .map((row) => row.space.projectId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (projectIds.length === 0) return new Set();
+    if (!this.projects) return new Set(projectIds);
+    const states = await this.projects.knowledgeStates(projectIds);
+    const secret = new Set<string>();
+    for (const id of projectIds) {
+      const state = states.get(id);
+      if (!state || state.visibility === 'secret') secret.add(id);
+    }
+    return secret;
+  }
+
+  /** Батчево загружает имена и текстовые выдержки живых незапрещённых вложений через порты (I3/I6, ADR-0050). */
+  private async loadAttachmentsMeta(
+    rows: readonly SearchPageRow[],
+    secretProjectIds: ReadonlySet<string>,
+  ): Promise<{
     names: ReadonlyMap<string, string>;
     excerpts: ReadonlyMap<string, string>;
+    allowedAttachmentIds: ReadonlySet<string>;
   }> {
-    const fileIds = [
+    const allFileIds = [
       ...new Set(rows.flatMap((row) => (row.files ?? []).map((entry) => entry.fileId))),
     ];
-    if (fileIds.length === 0) {
-      return { names: new Map(), excerpts: new Map() };
+    if (allFileIds.length === 0) {
+      return { names: new Map(), excerpts: new Map(), allowedAttachmentIds: new Set() };
     }
-    const [refs, excerptRows] = await Promise.all([
-      this.files ? this.files.refs(fileIds) : Promise.resolve([]),
-      this.fileTexts
-        ? this.fileTexts.excerpts(fileIds, KB_ATTACHMENT_EXCERPT_CHARS)
-        : Promise.resolve([]),
+    const openRows = rows.filter((row) => !isSecretProjectKbRow(row, secretProjectIds));
+    const candidateOcrIds = [
+      ...new Set(openRows.flatMap((row) => (row.files ?? []).map((entry) => entry.fileId))),
+    ];
+    const [refs, deniedIds] = await Promise.all([
+      this.files ? this.files.refs(allFileIds) : Promise.resolve([]),
+      candidateOcrIds.length > 0 && this.fileAccess
+        ? this.fileAccess.filterTextDenied(candidateOcrIds)
+        : Promise.resolve(new Set<string>()),
     ]);
+    const liveCleanIds = this.files
+      ? new Set(refs.filter((file) => file.scanStatus !== 'infected').map((file) => file.id))
+      : null;
+    const allowedAttachmentIds = new Set(
+      candidateOcrIds.filter(
+        (id) => !deniedIds.has(id) && (liveCleanIds === null || liveCleanIds.has(id)),
+      ),
+    );
+    const allowedList = [...allowedAttachmentIds];
+    const excerptRows =
+      this.fileTexts && allowedList.length > 0
+        ? await this.fileTexts.excerpts(allowedList, KB_ATTACHMENT_EXCERPT_CHARS)
+        : [];
     return {
       names: new Map(refs.map((file) => [file.id, file.name])),
       excerpts: new Map(excerptRows.map((entry) => [entry.fileId, entry.excerpt])),
+      allowedAttachmentIds,
     };
   }
 
@@ -242,88 +279,40 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     return row.kind === 'page' && row.status === 'published' && row.space.archivedAt === null;
   }
 
-  /** Преобразует опубликованную статью БЗ в строку поисковой проекции `SearchSourceRow`. */
-  private toSearchRow(
-    row: SearchPageRow,
-    treeById: ReadonlyMap<string, KbPathNode> | undefined,
-    attachmentsMeta: {
-      names: ReadonlyMap<string, string>;
-      excerpts: ReadonlyMap<string, string>;
-    },
-  ): SearchSourceDocument {
-    const pathLabel = treeById ? formatPathLabel(buildBreadcrumbsForNode(row.id, treeById)) : '';
-    const headings = extractMarkdownToc(row.contentMarkdown)
-      .map((item) => item.title)
-      .join(' ');
-    const attachmentFileIds = [...new Set((row.files ?? []).map((entry) => entry.fileId))];
-    const fileNames = attachmentFileIds
-      .map((id) => attachmentsMeta.names.get(id))
-      .filter((name): name is string => Boolean(name));
-    const attachmentTexts = attachmentFileIds
-      .map((id) => attachmentsMeta.excerpts.get(id))
-      .filter((text): text is string => Boolean(text));
-    const safeCut = (value: string, max: number): string => {
-      if (value.length <= max) return value;
-      const end =
-        max > 0 && value.charCodeAt(max - 1) >= 0xd800 && value.charCodeAt(max - 1) <= 0xdbff
-          ? max - 1
-          : max;
-      return value.slice(0, end);
-    };
-    const plainBody = safeCut(
-      [extractPlainTextFromMarkdown(row.contentMarkdown), ...fileNames, ...attachmentTexts]
-        .filter(Boolean)
-        .join('\n'),
-      SEARCH_SOURCE_LIMITS.body,
-    );
-    const keywords = safeCut([pathLabel, headings].filter(Boolean).join(' '), 1_000);
-
-    return {
-      type: 'kb_page',
-      id: row.id,
-      title: safeCut(row.title, SEARCH_SOURCE_LIMITS.title),
-      body: plainBody,
-      keywords,
-      projectId: row.space.projectId,
-      spaceId: row.spaceId,
-      conversationId: null,
-      counterpartyId: null,
-      authorId: row.authorId,
-      participantIds: [],
-      attachmentFileIds,
-      chunkMarkdown: row.contentMarkdown,
-      confidential: false,
-      registered: true,
-      aclKind: 'kb',
-      payload: {
-        spaceId: row.spaceId,
-        spaceKind: row.space.kind,
-        projectId: row.space.projectId,
-        pathLabel,
-      },
-      sourceCreatedAt: row.createdAt,
-      sourceUpdatedAt: row.updatedAt,
-    };
-  }
-
-  /** Загружает плоские карты узлов дерева (включая статус) для пачки баз знаний (без N+1). */
+  /** Загружает плоские карты узлов дерева (статус и `updatedAt`) для пачки БЗ с опциональным кэшем. */
   private async loadTreesBySpaceIds(
     spaceIds: readonly string[],
+    cache?: Map<string, Map<string, KbSearchTreeNode>>,
   ): Promise<Map<string, Map<string, KbSearchTreeNode>>> {
     const unique = [...new Set(spaceIds)];
     const result = new Map<string, Map<string, KbSearchTreeNode>>();
-    if (unique.length === 0) return result;
+    const toFetch: string[] = [];
+    for (const id of unique) {
+      const hit = cache?.get(id);
+      if (hit) result.set(id, hit);
+      else toFetch.push(id);
+    }
+    if (toFetch.length === 0) return result;
 
     const nodes = await this.prisma.kbPage.findMany({
-      where: { spaceId: { in: unique } },
-      select: { id: true, spaceId: true, parentId: true, kind: true, title: true, status: true },
+      where: { spaceId: { in: toFetch } },
+      select: {
+        id: true,
+        spaceId: true,
+        parentId: true,
+        kind: true,
+        title: true,
+        status: true,
+        updatedAt: true,
+      },
     });
+    for (const id of toFetch) {
+      const empty = new Map<string, KbSearchTreeNode>();
+      result.set(id, empty);
+      cache?.set(id, empty);
+    }
     for (const node of nodes) {
-      let byId = result.get(node.spaceId);
-      if (!byId) {
-        byId = new Map();
-        result.set(node.spaceId, byId);
-      }
+      const byId = result.get(node.spaceId)!;
       byId.set(node.id, node);
     }
     return result;

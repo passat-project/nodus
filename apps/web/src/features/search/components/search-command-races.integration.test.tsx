@@ -29,6 +29,7 @@ vi.mock('../../../shared/api/projects-list.js', () => ({
   useProjectsList: () => ({ data: { items: [] } }),
 }));
 
+import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useSearchStore } from '../model/search-store.js';
 import { SearchCommand } from './search-command.js';
@@ -212,7 +213,7 @@ describe('SearchCommand — гонки состояний с реальным д
     mocks.api
       .mockResolvedValueOnce(respMessages)
       .mockImplementationOnce(() => pendingSemantic.promise)
-      .mockRejectedValueOnce(new Error('network down'))
+      .mockRejectedValueOnce(new ApiError('SEARCH_UNAVAILABLE', 'network down', 400))
       .mockImplementationOnce(() => pendingRetry.promise);
 
     mountRealSearch();
@@ -257,5 +258,33 @@ describe('SearchCommand — гонки состояний с реальным д
     await flushTimers(350);
     expect(screen.getByTestId('search-semantic-skeleton')).toBeTruthy();
     expect(screen.queryByText(ui.search.errorTitle)).toBeNull();
+  });
+
+  it('правка текста сразу после Умного поиска не шлёт фантомный mode=instant по старому запросу', async () => {
+    mocks.api.mockResolvedValue(respTasks);
+    mountRealSearch();
+    const input = screen.getByRole('combobox', { name: ui.search.title });
+
+    // Вводим «договор», ждём дебаунс и запускаем Умный поиск.
+    fireEvent.change(input, { target: { value: 'договор' } });
+    await flushTimers(220);
+    fireEvent.click(screen.getByTestId('search-smart-button'));
+    await flushTimers(20);
+
+    mocks.api.mockClear();
+
+    // Начинаем править текст на «договор 2»: до истечения 200 мс debounced ещё держит «договор»,
+    // но фантомный instant-запрос по «договор» уйти не должен.
+    fireEvent.change(input, { target: { value: 'договор 2' } });
+    await flushTimers(50);
+    expect(mocks.api).not.toHaveBeenCalled();
+
+    // По истечении дебаунса уходит ровно один instant-запрос по новому «договор 2».
+    await flushTimers(200);
+    expect(mocks.api).toHaveBeenCalledTimes(1);
+    expect(mocks.api).toHaveBeenCalledWith(
+      expect.stringContaining('q=%D0%B4%D0%BE%D0%B3%D0%BE%D0%B2%D0%BE%D1%80+2'),
+      expect.any(Object),
+    );
   });
 });

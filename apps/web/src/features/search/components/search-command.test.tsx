@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SearchHit } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { SEARCH_LIMITS, ui } from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   openHit: vi.fn(),
@@ -190,7 +190,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация', mode: 'semantic' }),
-      { enabled: true },
+      expect.objectContaining({ enabled: true }),
     );
     expect(document.querySelector('[data-smart-active="true"]')).not.toBeNull();
     const scoreBadge = screen.getByText('0.78');
@@ -202,14 +202,14 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.change(input, { target: { value: 'эвакуация выход' } });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация выход', mode: 'instant' }),
-      { enabled: true },
+      expect.objectContaining({ enabled: true }),
     );
     expect(screen.queryByText('0.95')).toBeNull();
 
     fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация выход', mode: 'semantic' }),
-      { enabled: true },
+      expect.objectContaining({ enabled: true }),
     );
   });
 
@@ -217,6 +217,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     vi.useFakeTimers();
     render(<SearchCommand />);
     const input = screen.getByPlaceholderText(ui.search.placeholder);
+    expect(input.getAttribute('maxlength')).toBe(String(SEARCH_LIMITS.queryMax));
     fireEvent.change(input, { target: { value: 'расторжение договора' } });
 
     const empty = screen.getByTestId('search-empty-state');
@@ -228,7 +229,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'расторжение договора', mode: 'instant' }),
-      { enabled: true },
+      expect.objectContaining({ enabled: true }),
     );
   });
 

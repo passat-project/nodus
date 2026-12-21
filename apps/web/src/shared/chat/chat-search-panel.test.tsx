@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ui } from '@nodus/contracts';
+import { SEARCH_LIMITS, ui } from '@nodus/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CONV = '8f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e11';
@@ -84,6 +84,7 @@ function mount(isFavorites = false) {
 
 function searchWith(text: string) {
   const input = screen.getByRole('textbox');
+  expect(input.getAttribute('maxlength')).toBe(String(SEARCH_LIMITS.queryMax));
   fireEvent.change(input, { target: { value: text } });
   return input;
 }

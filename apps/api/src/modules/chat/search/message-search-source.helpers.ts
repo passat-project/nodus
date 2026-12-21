@@ -30,7 +30,12 @@ export interface MessageSearchRow {
   editedAt: Date | null;
   deletedAt: Date | null;
   obliterated: boolean;
-  conversation: { type: string; letterId: string | null; taskId: string | null } | null;
+  conversation: {
+    type: string;
+    letterId: string | null;
+    taskId: string | null;
+    projectId?: string | null;
+  } | null;
   attachments: readonly {
     fileId: string | null;
     name: string;
@@ -46,6 +51,7 @@ export interface ParentPrivacySets {
   deletedLetters: ReadonlySet<string>;
   confidentialTasks: ReadonlySet<string>;
   deletedTasks: ReadonlySet<string>;
+  secretProjects?: ReadonlySet<string>;
   deniedFileIds: ReadonlySet<string>;
 }
 
@@ -55,10 +61,14 @@ export interface ParentPrivacySets {
  * индексация с учётом секретных проектов вынесена в #1269, ADR-0050, #456).
  */
 export function isFailClosedConversation(
-  conv: { type: string; letterId: string | null; taskId: string | null } | null | undefined,
+  conv:
+    | { type: string; letterId: string | null; taskId: string | null; projectId?: string | null }
+    | null
+    | undefined,
 ): boolean {
   if (!conv || !ALLOWED_CHAT_CONVERSATION_TYPES.has(conv.type)) return true;
   if (conv.type === 'project_chat' || conv.type === 'project_node') return true;
+  if (conv.type === 'project_channel' && !conv.projectId) return true;
   if (conv.type === 'letter' && !conv.letterId) return true;
   if (conv.type === 'task' && !conv.taskId) return true;
   return false;
@@ -104,10 +114,12 @@ export function mapMessageRowToSearchDocuments(
       },
     ];
   }
+  const projectId = row.conversation?.projectId ?? null;
   const isConfidential =
     isFailClosedConversation(row.conversation) ||
     (letterId !== null && parents.confidentialLetters.has(letterId)) ||
-    (taskId !== null && parents.confidentialTasks.has(taskId));
+    (taskId !== null && parents.confidentialTasks.has(taskId)) ||
+    (projectId !== null && Boolean(parents.secretProjects?.has(projectId)));
   const attachmentFileIds = isConfidential
     ? []
     : collectOcrAttachmentFileIds(row.attachments).filter(
@@ -149,7 +161,7 @@ export function mapMessageRowToSearchDocuments(
       title: '',
       body,
       keywords: '',
-      projectId: null,
+      projectId,
       conversationId: row.conversationId,
       counterpartyId: null,
       authorId: row.authorId,
@@ -157,6 +169,7 @@ export function mapMessageRowToSearchDocuments(
       attachmentFileIds,
       chunkPrimaryText: primaryText,
       confidential: isConfidential,
+      aiExcluded: isConfidential,
       registered: true,
       aclKind: 'conversation',
       payload: {

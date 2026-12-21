@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, KB_FILE_TOKEN_PREFIX, KB_LIMITS } from '@nodus/contracts';
+import { ErrorCode, FILE_EVENTS, KB_FILE_TOKEN_PREFIX, KB_LIMITS } from '@nodus/contracts';
 
 import { KbFilesService } from './kb-files.service.js';
 
@@ -177,5 +177,120 @@ describe('KbFilesService', () => {
     await expect(hiddenService.deleteFile(actor, pageId, fileId)).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+  });
+
+  it('uploadFile: не эмитит FILE_EVENTS.OCR_REQUESTED для черновика и секретного проекта, эмитит для открытого проекта (#1709)', async () => {
+    const makeOcrSetup = (opts: {
+      pageStatus: 'draft' | 'published';
+      space: { id: string; kind: string; projectId: string | null; archivedAt: Date | null };
+      projectState?: { status: string; visibility: 'open' | 'secret'; name: string } | null;
+    }) => {
+      const repo = {
+        findById: vi.fn().mockResolvedValue({
+          id: pageId,
+          status: opts.pageStatus,
+          spaceId: opts.space.id,
+          space: opts.space,
+        }),
+        countPageFiles: vi.fn().mockResolvedValue(0),
+        lockPage: vi.fn().mockResolvedValue({ id: pageId, version: 1, status: opts.pageStatus }),
+        attachFile: vi.fn().mockResolvedValue({ createdAt: new Date('2026-12-21T10:00:00.000Z') }),
+        ancestorChain: vi.fn().mockResolvedValue([
+          {
+            id: pageId,
+            parentId: null,
+            kind: 'page',
+            title: 'Статья',
+            status: opts.pageStatus,
+            authorId: actor.id,
+          },
+        ]),
+      };
+      const access = {
+        resolveSpaceAccess: vi.fn().mockResolvedValue(writableAccess),
+        assertSpaceWritable: vi.fn(),
+        canReadPage: vi.fn().mockReturnValue(true),
+      };
+      const txRunner = { run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+      const signedUrls = {
+        fileContentUrl: vi.fn((id: string) => `/api/v1/files/${id}/content`),
+      };
+      const storage = {
+        save: vi.fn().mockResolvedValue({ fileId }),
+        remove: vi.fn().mockResolvedValue(undefined),
+      };
+      const eventBus = { emit: vi.fn(async () => undefined) };
+      const projects = {
+        knowledgeStates: vi.fn(async () => {
+          const map = new Map<
+            string,
+            { status: string; visibility: 'open' | 'secret'; name: string }
+          >();
+          if (opts.projectState && opts.space.projectId) {
+            map.set(opts.space.projectId, opts.projectState);
+          }
+          return map;
+        }),
+      };
+
+      const service = new KbFilesService(
+        repo as never,
+        access as never,
+        txRunner as never,
+        signedUrls as never,
+        storage as never,
+        eventBus as never,
+        projects as never,
+      );
+      return { service, eventBus };
+    };
+
+    const uploadArgs = [
+      actor,
+      pageId,
+      { name: 'doc.pdf', mime: 'application/pdf', size: 256 },
+    ] as const;
+
+    // 1. Черновик в открытом проекте — OCR не запускается
+    const draftSetup = makeOcrSetup({
+      pageStatus: 'draft',
+      space: { id: 's1', kind: 'project', projectId: 'proj-open', archivedAt: null },
+      projectState: { status: 'active', visibility: 'open', name: 'Open' },
+    });
+    await draftSetup.service.uploadFile(...uploadArgs, Readable.from([Buffer.from('pdf')]));
+    expect(draftSetup.eventBus.emit).not.toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.OCR_REQUESTED,
+      expect.anything(),
+      expect.anything(),
+    );
+
+    // 2. Опубликованная статья в секретном проекте — OCR не запускается (fail-closed)
+    const secretSetup = makeOcrSetup({
+      pageStatus: 'published',
+      space: { id: 's2', kind: 'project', projectId: 'proj-secret', archivedAt: null },
+      projectState: { status: 'active', visibility: 'secret', name: 'Secret' },
+    });
+    await secretSetup.service.uploadFile(...uploadArgs, Readable.from([Buffer.from('pdf')]));
+    expect(secretSetup.eventBus.emit).not.toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.OCR_REQUESTED,
+      expect.anything(),
+      expect.anything(),
+    );
+
+    // 3. Опубликованная статья в открытом активном проекте — OCR запускается
+    const openSetup = makeOcrSetup({
+      pageStatus: 'published',
+      space: { id: 's3', kind: 'project', projectId: 'proj-open', archivedAt: null },
+      projectState: { status: 'active', visibility: 'open', name: 'Open' },
+    });
+    await openSetup.service.uploadFile(...uploadArgs, Readable.from([Buffer.from('pdf')]));
+    expect(openSetup.eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.OCR_REQUESTED,
+      { fileId, sourceKind: 'document' },
+      { aggregateType: 'file', aggregateId: fileId },
+    );
   });
 });

@@ -35,6 +35,7 @@ export class FileObjectReaderProvider implements FileObjectReader {
       mime: row.mime,
       size: row.size,
       version: row.version,
+      scanStatus: row.scanStatus,
     }));
   }
 

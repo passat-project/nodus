@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PROJECT_EVENTS, SYSTEM_FIELD_IDS, type DomainEvent } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TaskChatService } from '../task-chat/task-chat.service.js';
 import { ProjectChatService } from './project-chat.service.js';
 
 /** Поля проекта, обновление которых меняет его карточку/вид в мессенджере без смены имени (#1585). */
@@ -13,7 +15,16 @@ export class ProjectChatHandlers {
   constructor(
     private readonly chat: ProjectChatService,
     private readonly flags: FeatureFlagService,
+    @Optional() private readonly taskChat?: TaskChatService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
+
+  /** Проверяет, требует ли проект пересинхронизации чатов задач (только для секретных или недоступных — fail-closed). */
+  private async needsTaskChatPrivacySync(projectId: string): Promise<boolean> {
+    if (!this.projects) return true;
+    const states = await this.projects.knowledgeStates([projectId]);
+    return states.get(projectId)?.visibility !== 'open';
+  }
 
   async created(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.flags.isEnabled('chat'))) return;
@@ -23,8 +34,33 @@ export class ProjectChatHandlers {
 
   async participantsChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.flags.isEnabled('chat'))) return;
-    const { projectId } = event.payload as { projectId?: string };
-    if (typeof projectId === 'string') await this.chat.sync(projectId, event.actorId);
+    const { projectId, changes, changedUserIds } = event.payload as {
+      projectId?: string;
+      changes?: Array<{ userId?: unknown; action?: unknown }>;
+      changedUserIds?: unknown[];
+    };
+    if (typeof projectId !== 'string') return;
+    await this.chat.sync(projectId, event.actorId);
+    // Для открытых проектов ростер чатов задач не зависит от участников проекта — не нагружаем пул БД (#1709).
+    if (!this.taskChat || !(await this.needsTaskChatPrivacySync(projectId))) return;
+    // Читаем реальный контракт `PROJECT_EVENTS.PARTICIPANTS_CHANGED` (`changes`) и `ROSTER_SYNCED` (`changedUserIds`).
+    if (Array.isArray(changes)) {
+      const removed = changes
+        .filter((c) => c?.action === 'removed' && typeof c.userId === 'string' && c.userId !== '')
+        .map((c) => c.userId as string);
+      if (removed.length === 0) return;
+      await this.taskChat.syncByProject(projectId, event.actorId, removed);
+      return;
+    }
+    if (Array.isArray(changedUserIds)) {
+      const affected = changedUserIds.filter(
+        (id): id is string => typeof id === 'string' && id !== '',
+      );
+      if (affected.length === 0) return;
+      await this.taskChat.syncByProject(projectId, event.actorId, affected);
+      return;
+    }
+    await this.taskChat.syncByProject(projectId, event.actorId);
   }
 
   async updated(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -38,6 +74,15 @@ export class ProjectChatHandlers {
     if (typeof name === 'string') await this.chat.renamed(projectId, name, event.actorId);
     await this.chat.sync(projectId, event.actorId);
     await this.chat.syncStatus(projectId, event.actorId);
+    // При переводе проекта в секретный пересинхронизируем беседы его задач (W11-02, #1709).
+    if (
+      (fields?.includes('visibility') ||
+        typeof (event.payload as { visibility?: unknown }).visibility === 'string') &&
+      this.taskChat &&
+      (await this.needsTaskChatPrivacySync(projectId))
+    ) {
+      await this.taskChat.syncByProject(projectId, event.actorId);
+    }
     if (fields?.some((field) => PROJECT_VISUAL_FIELDS.has(field))) {
       await this.chat.emitProjectActivity(projectId, event.actorId);
     }

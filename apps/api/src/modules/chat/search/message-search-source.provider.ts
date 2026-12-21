@@ -9,6 +9,10 @@ import {
 } from './message-search-source.helpers.js';
 import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import {
   FILE_TEXT_READER,
   type FileTextReader,
 } from '../../../core/ports/file-text-reader.port.js';
@@ -16,6 +20,7 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type {
   SearchScanCursor,
@@ -38,7 +43,7 @@ const messageSelect = {
   deletedAt: true,
   obliterated: true,
   conversation: {
-    select: { type: true, letterId: true, taskId: true },
+    select: { type: true, letterId: true, taskId: true, projectId: true },
   },
   attachments: {
     select: { fileId: true, name: true, kind: true, mime: true, transcriptText: true },
@@ -65,6 +70,8 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() private readonly fileAccess?: FileAccessRegistry,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileObjects?: FileObjectReader,
   ) {}
 
   /** Переиндексация сообщений чата, к которым прикреплён файл после завершения OCR (#1250). */
@@ -78,20 +85,81 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
 
   /** Переиндексация сообщений беседы письма при смене флага конфиденциальности (постранично I7, ADR-0050, #1250). */
   async loadByLetter(letterId: string): Promise<SearchSourceDocument[]> {
-    return this.loadByConversationWhere({ type: 'letter', letterId });
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByLetter(letterId, async (batch) => {
+      docs.push(...batch);
+    });
+    return docs;
+  }
+
+  /** Потоковый курсорный обход сообщений беседы письма без накопления в RAM (W11-08, #1709). */
+  async forEachByLetter(
+    letterId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    await this.forEachByConversationWhere({ type: 'letter', letterId }, onBatch);
   }
 
   /** Переиндексация сообщений беседы задачи при смене конфиденциальности или удалении (постранично I7, ADR-0050, #1251). */
   async loadByTask(taskId: string): Promise<SearchSourceDocument[]> {
-    return this.loadByConversationWhere({ type: 'task', taskId });
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByTask(taskId, async (batch) => {
+      docs.push(...batch);
+    });
+    return docs;
   }
 
-  /** Курсорно читает сообщения беседы пачками по 500 строк по индексированному `seq ASC` (I7, #1269). */
-  private async loadByConversationWhere(
-    conversation: { type: 'letter'; letterId: string } | { type: 'task'; taskId: string },
-  ): Promise<SearchSourceDocument[]> {
-    const PAGE = 500;
+  /** Потоковый курсорный обход сообщений беседы задачи без накопления в RAM (W11-08, #1709). */
+  async forEachByTask(
+    taskId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    await this.forEachByConversationWhere({ type: 'task', taskId }, onBatch);
+  }
+
+  /** Переиндексация сообщений всех бесед проекта при смене `visibility` (W11-01, #1709). */
+  async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
     const docs: SearchSourceDocument[] = [];
+    await this.forEachByProject(projectId, async (batch) => {
+      docs.push(...batch);
+    });
+    return docs;
+  }
+
+  /** Потоковый курсорный обход сообщений всех бесед проекта по индексу `(conversation_id, seq)` (W11-01/W11-08, #1709). */
+  async forEachByProject(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const conversations = await this.prisma.conversation.findMany({
+      where: { projectId },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    const PAGE = 500;
+    for (const { id: conversationId } of conversations) {
+      let afterSeq: bigint | null = null;
+      for (;;) {
+        const rows: MessageRow[] = await this.prisma.message.findMany({
+          where: afterSeq !== null ? { conversationId, seq: { gt: afterSeq } } : { conversationId },
+          orderBy: { seq: 'asc' },
+          take: PAGE,
+          select: messageSelect,
+        });
+        if (rows.length === 0) break;
+        await onBatch(await this.toDocumentsBatch(rows));
+        if (rows.length < PAGE) break;
+        afterSeq = rows[rows.length - 1]!.seq;
+      }
+    }
+  }
+
+  /** Курсорно читает сообщения беседы пачками по 500 строк по индексированному `seq ASC` (I7, #1269, #1709). */
+  private async forEachByConversationWhere(
+    conversation: { type: 'letter'; letterId: string } | { type: 'task'; taskId: string },
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const PAGE = 500;
     let afterSeq: bigint | null = null;
     for (;;) {
       const rows: MessageRow[] = await this.prisma.message.findMany({
@@ -101,11 +169,10 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
         select: messageSelect,
       });
       if (rows.length === 0) break;
-      docs.push(...(await this.toDocumentsBatch(rows)));
+      await onBatch(await this.toDocumentsBatch(rows));
       if (rows.length < PAGE) break;
       afterSeq = rows[rows.length - 1]!.seq;
     }
-    return docs;
   }
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
@@ -148,22 +215,27 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Батчево загружает статус конфиденциальности писем/задач и выдержки OCR вложений (без N+1). */
+  /** Батчево загружает статус конфиденциальности писем/задач/проектов и выдержки OCR живых вложений (без N+1). */
   private async toDocumentsBatch(rows: readonly MessageRow[]): Promise<SearchSourceDocument[]> {
     const letterIdSet = new Set<string>();
     const taskIdSet = new Set<string>();
+    const projectIdSet = new Set<string>();
     for (const row of rows) {
       if (row.conversation?.type === 'letter' && row.conversation.letterId) {
         letterIdSet.add(row.conversation.letterId);
       } else if (row.conversation?.type === 'task' && row.conversation.taskId) {
         taskIdSet.add(row.conversation.taskId);
       }
+      if (row.conversation?.projectId) {
+        projectIdSet.add(row.conversation.projectId);
+      }
     }
     const letterIds = [...letterIdSet];
     const taskIds = [...taskIdSet];
-    // ADR-0050 fail-closed (#1269): если порт проверки конфиденциальности отсутствует при наличии
-    // ссылок на письма/задачи, считаем их конфиденциальными, а не открытыми.
-    const [confidentialLetters, deletedLetters, confidentialTasks, deletedTasks] =
+    const projectIds = [...projectIdSet];
+    // ADR-0050 fail-closed (#1269, #1709): если порт проверки конфиденциальности отсутствует при наличии
+    // ссылок на письма/задачи/проекты, считаем их конфиденциальными, а не открытыми.
+    const [confidentialLetters, deletedLetters, confidentialTasks, deletedTasks, secretProjects] =
       await Promise.all([
         letterIds.length === 0
           ? new Set<string>()
@@ -181,6 +253,7 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
         this.taskChat?.deletedTaskIds && taskIds.length > 0
           ? this.taskChat.deletedTaskIds(taskIds)
           : new Set<string>(),
+        this.resolveSecretProjectsFailClosed(projectIds),
       ]);
 
     const ocrFileIds = [
@@ -193,19 +266,31 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
             if (lid && (confidentialLetters.has(lid) || deletedLetters.has(lid))) return false;
             const tid = row.conversation?.type === 'task' ? row.conversation.taskId : null;
             if (tid && (confidentialTasks.has(tid) || deletedTasks.has(tid))) return false;
+            const pid = row.conversation?.projectId ?? null;
+            if (pid && secretProjects.has(pid)) return false;
             return true;
           })
           .flatMap((row) => collectOcrAttachmentFileIds(row.attachments)),
       ),
     ];
-    // ADR-0050 fail-closed (#1264, #1269): отсекаем файлы, запрещённые хотя бы в одном конфиденциальном
-    // контексте; при отсутствующем `fileAccess` запрещаем OCR-выдержки всех вложений fail-closed.
-    const deniedFileIds =
+    // ADR-0050 fail-closed (#1264, #1269, #1709): отсекаем файлы с вето, удалённые и заражённые.
+    const [rawDeniedFileIds, fileRefs] = await Promise.all([
       ocrFileIds.length === 0
         ? new Set<string>()
         : this.fileAccess
-          ? await this.fileAccess.filterTextDenied(ocrFileIds)
-          : new Set(ocrFileIds);
+          ? this.fileAccess.filterTextDenied(ocrFileIds)
+          : new Set(ocrFileIds),
+      ocrFileIds.length > 0 && this.fileObjects ? this.fileObjects.refs(ocrFileIds) : null,
+    ]);
+    const deniedFileIds = new Set(rawDeniedFileIds);
+    if (fileRefs !== null) {
+      const liveClean = new Set(
+        fileRefs.filter((file) => file.scanStatus !== 'infected').map((file) => file.id),
+      );
+      for (const id of ocrFileIds) {
+        if (!liveClean.has(id)) deniedFileIds.add(id);
+      }
+    }
     const allowedOcrFileIds =
       deniedFileIds.size > 0 ? ocrFileIds.filter((id) => !deniedFileIds.has(id)) : ocrFileIds;
     const excerptRows =
@@ -218,8 +303,24 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
       deletedLetters,
       confidentialTasks,
       deletedTasks,
+      secretProjects,
       deniedFileIds,
     };
     return rows.flatMap((row) => mapMessageRowToSearchDocuments(row, excerpts, privacy));
+  }
+
+  /** Определяет секретные/недоступные проекты бесед (fail-closed, ADR-0050, #1709). */
+  private async resolveSecretProjectsFailClosed(
+    projectIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (projectIds.length === 0) return new Set();
+    if (!this.projects) return new Set(projectIds);
+    const states = await this.projects.knowledgeStates(projectIds);
+    const secret = new Set<string>();
+    for (const id of projectIds) {
+      const state = states.get(id);
+      if (!state || state.visibility === 'secret') secret.add(id);
+    }
+    return secret;
   }
 }
