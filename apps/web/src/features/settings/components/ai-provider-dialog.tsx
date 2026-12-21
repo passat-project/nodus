@@ -133,6 +133,15 @@ export function AiProviderDialog({
         isDefault,
         pickedModel,
       });
+      const nextKey = keyDraft.trim();
+      // «Заменить» и «Удалить ключ» взаимоисключающие: введённый ключ сильнее
+      // нажатого ранее «Удалить» — иначе ввод молча терялся, а сохранённый
+      // ключ удалялся (#1723, как в окне MCP).
+      const keyPatch = nextKey
+        ? { apiKey: nextKey, clearKey: false }
+        : clearKey
+          ? { clearKey: true, apiKey: undefined, hasKey: false, keyHint: null }
+          : {};
       onApply(
         editing.id,
         {
@@ -142,8 +151,7 @@ export function AiProviderDialog({
           headers: form.headers,
           enabled: form.enabled,
           models: form.models,
-          ...(keyDraft.trim() ? { apiKey: keyDraft.trim(), clearKey: false } : {}),
-          ...(clearKey ? { clearKey: true, apiKey: undefined, hasKey: false, keyHint: null } : {}),
+          ...keyPatch,
         },
         defaults,
         rules,
