@@ -402,6 +402,42 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: сообщения (integratio
     expect(dstFeed.items).toHaveLength(0);
   });
 
+  it('пересылка: не-участник источника видит копию без указателей; участник — с ними (#1560)', async () => {
+    const srcRes = await fx.api(alice, 'POST', '/chat/conversations', {
+      body: {
+        type: 'group',
+        title: `Источник ${fx.runId}-src-fwd`,
+        memberIds: [bob.id], // carol НЕ в источнике
+      },
+    });
+    expect(srcRes.status).toBe(201);
+    const src = ((await srcRes.json()) as { id: string }).id;
+    const dst = await makeGroup();
+    const original = await send(alice, src, { text: 'внутреннее' });
+    const res = await fx.api(alice, 'POST', `/chat/conversations/${dst}/forward`, {
+      body: { sourceConversationId: src, messageIds: [original.id] },
+    });
+    expect(res.status).toBe(201);
+
+    // carol — участник цели, НЕ источника: ID чужой беседы не утекают (I8),
+    // автор сохранён; клиент по null-ам покажет тост недоступности.
+    const hidden = await feed(carol, dst, '?limit=50');
+    const copy = hidden.items.find((m) => m.forwardedFrom);
+    expect(copy?.forwardedFrom).toMatchObject({
+      conversationId: null,
+      messageId: null,
+      threadRootId: null,
+    });
+    expect(copy?.forwardedFrom?.author.id).toBe(alice.id);
+
+    // alice — участник источника: указатели на месте (переход к оригиналу).
+    const visible = await feed(alice, dst, '?limit=50');
+    expect(visible.items.find((m) => m.forwardedFrom)?.forwardedFrom).toMatchObject({
+      conversationId: src,
+      messageId: original.id,
+    });
+  });
+
   it('частичная цитата: фрагмент оригинала сохраняется, подделка отбрасывается (#346)', async () => {
     const conv = await makeGroup();
     const orig = await send(alice, conv, { text: 'Сдам отчёт в пятницу' });

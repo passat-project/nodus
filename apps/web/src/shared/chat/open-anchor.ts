@@ -6,7 +6,7 @@ import { JUMP_TTL_MS, type JumpTarget } from './jump-store.js';
 export interface OpenAnchorDecision {
   /** true — авто-догон выключен, пока якорь не встал (снимает исполнитель якоря). */
   anchoring: boolean;
-  /** Jump-цель открытия (цитата/пин-бар): побеждает остальные
+  /** Jump-цель открытия (цитата/пин-бар/«Переслано от»): побеждает остальные
    *  якоря — ленту ведёт ОДИН механизм. null — jump-запроса нет. */
   jump: Pick<JumpTarget, 'messageId' | 'nonce'> | null;
   /** Запомненное место чтения (#1135): лента открывается на нём. null — места нет. */
