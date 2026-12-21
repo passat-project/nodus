@@ -54,7 +54,9 @@ export function withSlotPatched(
     fields: form.fields.map((slot) => {
       if (!isCreationSlot(slot) || slot.key !== key) return slot;
       const next: CreationFieldSlot = { ...slot, ...patch };
-      if ('label' in patch) next.label = patch.label?.trim() ? patch.label.trim() : null;
+      if ('label' in patch) {
+        next.label = patch.label && patch.label.trim().length > 0 ? patch.label : null;
+      }
       // Взаимоисключающие состояния (Р2): скрытое не бывает обязательным,
       // обязательное не бывает скрытым — включение одного снимает другое
       // (что именно включили, решает патч).
