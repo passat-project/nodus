@@ -106,23 +106,22 @@ export function useRichChatEntityMentions({
         }
       },
       // Упоминание по клику на имя автора в пузыре (#1560): в позицию курсора.
-      // Пробел после чипа вставляет сама команда insertMention; ПЕРЕД чипом —
-      // ведущий пробел, если слева от курсора есть непробельный символ
-      // («Привет,@Имя» → «Привет, @Имя», ревью #1656 п.7).
-      // Если селекция — NodeSelection на чипе (клик по чипу открывал поповер),
-      // сводим её в каретку: иначе вставка по диапазону чипа заменила бы его
-      // пробелом/упоминанием (ревью #1656, волна 2).
+      // ПЕРЕД чипом — ведущий пробел, если слева от курсора есть непробельный
+      // символ («Привет,@Имя» → «Привет, @Имя», ревью #1656 п.7).
+      // NodeSelection на чипе сводится в каретку (selection.to) — иначе вставка
+      // по диапазону чипа заменила бы его (ревью #1656, волна 2). Все команды —
+      // в ОДНОЙ цепочке: одна транзакция, Ctrl+Z откатывает одним нажатием
+      // (ревью #1656 п.7 ТЗ). Пробел после чипа вставляет сама insertMention.
       insertMention: (payload: MentionInsertPayload) => {
         const { selection } = editor.state;
-        if (selection.empty === false) {
-          editor.commands.setTextSelection(selection.to);
-        }
-        const { $from } = editor.state.selection;
+        const caret = selection.empty ? selection.from : selection.to;
+        const $from = editor.state.doc.resolve(caret);
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
+        const chain = editor.chain().focus().setTextSelection(caret);
         if (textBefore.length > 0 && !/\s$/.test(textBefore)) {
-          editor.chain().focus().insertContent(' ').run();
+          chain.insertContent(' ');
         }
-        editor.chain().focus().insertMention({ id: payload.id, label: payload.label }).run();
+        chain.insertMention({ id: payload.id, label: payload.label }).run();
       },
     };
     registerComposerInsert(focusId, target);

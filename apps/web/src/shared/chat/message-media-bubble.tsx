@@ -117,7 +117,7 @@ export function MediaMessage({
               <AuthorMentionButton
                 message={message}
                 className={cn(
-                  '-mt-[3px] text-sm leading-[19px] font-semibold',
+                  '-mt-[3px] self-start max-w-full truncate text-sm leading-[19px] font-semibold',
                   personTone(message.author.id),
                 )}
               />

@@ -8,6 +8,7 @@ import { ui } from '@nodus/contracts';
 
 import { ChatMessageItem } from './chat-message.js';
 import { MentionTargetProvider } from './chat-message-author.js';
+import { useJumpStore } from './jump-store.js';
 import { PostCard } from './post-card.js';
 import {
   registerComposerInsert,
@@ -66,7 +67,11 @@ const makeTarget = (insertMention: (payload: MentionInsertPayload) => void) => (
 const mentionButton = () =>
   screen.getByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // Прыжки (цитата/пересылка) не перетекают между тестами.
+  useJumpStore.setState({ target: null });
+});
 
 describe('клик по имени автора — упоминание через контекст хоста (#1560, ревью #1656)', () => {
   it('беседа: провайдер conversation:id → клик вставляет упоминание', () => {
@@ -124,6 +129,26 @@ describe('клик по имени автора — упоминание чер�
     unregisterComposerInsert('conversation:conv-1', target);
   });
 
+  it('провайдер с focusId=null (readOnly&&!canJoin беседы, !canPost канала) — кнопки нет (ТЗ #1656 п.6)', () => {
+    // Хосты без права вставки передают ЯВНЫЙ null (conversation-pane.tsx,
+    // channel-feed.tsx) — тот же код-путь, что и отсутствие провайдера.
+    const insertMention = vi.fn();
+    const target = makeTarget(insertMention);
+    registerComposerInsert('conversation:conv-1', target);
+    renderMessage(
+      <TooltipProvider>
+        <MentionTargetProvider focusId={null}>
+          <ChatMessageItem message={message()} mine={false} showName />
+        </MentionTargetProvider>
+      </TooltipProvider>,
+    );
+    expect(
+      screen.queryByRole('button', { name: new RegExp(`^${ui.chat.mentionAuthorHint}`) }),
+    ).toBeNull();
+    expect(insertMention).not.toHaveBeenCalled();
+    unregisterComposerInsert('conversation:conv-1', target);
+  });
+
   it('клик по цитате ответа исполняет переход к оригиналу (строка onClick ReplyHeader)', () => {
     const replyMessage = message({
       reply: {
@@ -146,8 +171,13 @@ describe('клик по имени автора — упоминание чер�
       </TooltipProvider>,
     );
     const replyHeader = screen.getByText('оригинал').closest('button');
-    if (replyHeader) fireEvent.click(replyHeader);
-    expect(screen.getByText('оригинал')).toBeTruthy();
+    expect(replyHeader).toBeTruthy();
+    fireEvent.click(replyHeader!);
+    // Прыжок реально запрошен: jump-store получил цель — оригинал цитаты.
+    expect(useJumpStore.getState().target).toMatchObject({
+      conversationId: 'conv-1',
+      messageId: 'reply-1',
+    });
   });
 
   it('канал: пост (PostCard) внутри провайдера feed:id → упоминание (ревью #1656 п.1)', () => {

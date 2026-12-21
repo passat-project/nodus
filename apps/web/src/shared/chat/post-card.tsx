@@ -207,14 +207,22 @@ export function PostCard({
             чата (pb-9px, раунд 6 п.2 — консистентность хостов); текстовый пост
             держит плотный ритм (2px несёт блок текста ниже). */}
           {showName ? (
-            <AuthorMentionButton
-              message={message}
+            <div
               className={cn(
-                '-mt-[3px] block w-full px-2.5 pt-2.5 text-sm leading-[19px] font-semibold',
+                '-mt-[3px] px-2.5 pt-2.5',
                 media && !message.forwardedFrom && 'pb-[9px]',
-                personTone(message.author.id),
               )}
-            />
+            >
+              {/* Кликабельна ТОЛЬКО строка имени, не пустота справа (ревью #1656 п.2):
+                  w-full растягивал фокус-кольцо на всю ширину поста. */}
+              <AuthorMentionButton
+                message={message}
+                className={cn(
+                  'block max-w-full truncate text-sm leading-[19px] font-semibold',
+                  personTone(message.author.id),
+                )}
+              />
+            </div>
           ) : (
             <span className="sr-only">{message.author.displayName}: </span>
           )}
@@ -232,7 +240,7 @@ export function PostCard({
             >
               <ForwardedHeader
                 from={message.forwardedFrom}
-                onClick={() => jumpToForwardSource(message, host)}
+                onClick={() => void jumpToForwardSource(message, host)}
               />
             </span>
           ) : null}

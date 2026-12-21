@@ -116,7 +116,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const host = useChatHostNavigation();
   // Клик по «Переслано от» — к оригиналу (forward-source-jump.ts, #1560:
   // недоступный источник — тост без экрана «Выберите беседу»).
-  const jumpForwardSource = () => jumpToForwardSource(message, host);
+  const jumpForwardSource = () => void jumpToForwardSource(message, host);
 
   // Чужой пузырь — вариант card: БЕЗ рамки, контур ступенью тона поверх зоны
   // (вердикт владельца 14.09.2026, рефы Битрикс24; рамка + SVG-обводка хвоста

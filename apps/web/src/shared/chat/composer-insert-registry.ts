@@ -20,7 +20,7 @@ export interface ComposerInsertTarget {
   /** Вставить живой чип `NodusEntityLink` + пробел в сохранённую (или текущую) позицию. */
   insertEntityLink: (payload: EntityLinkInsertPayload) => void;
   /** Вставить упоминание сотрудника в позицию курсора (#1560). Опционально:
-   *  регистранты до #1565-know не обязаны уметь. */
+   *  регистранты, добавленные до появления метода (#1560), не обязаны уметь. */
   insertMention?: (payload: MentionInsertPayload) => void;
 }
 
