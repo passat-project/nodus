@@ -56,7 +56,12 @@ describe('KbFilePurgedHandler', () => {
     await handler.handle(makePurgedEvent({ fileIds: ['f-1', '', 'f-2'] }));
     expect(tx.kbPageFile.findMany).toHaveBeenCalledWith({
       where: { fileId: { in: ['f-1', 'f-2'] } },
-      select: { pageId: true, page: { select: { spaceId: true, status: true } } },
+      select: expect.objectContaining({
+        pageId: true,
+        page: expect.objectContaining({
+          select: expect.objectContaining({ spaceId: true, status: true }),
+        }),
+      }),
     });
     expect(tx.kbPageFile.deleteMany).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
@@ -110,6 +115,104 @@ describe('KbFilePurgedHandler', () => {
       KB_EVENTS.PAGE_UPDATED,
       { pageId: 'page-pub', spaceId: 'space-a', affectedPageIds: ['page-pub'] },
       { actorId: null, aggregateType: 'kb_page', aggregateId: 'page-pub' },
+    );
+  });
+
+  it('изолирует статьи под черновым предком и передаёт null вместо actorId чужого модуля в KbAudienceService (#1709)', async () => {
+    const space = {
+      id: 'space-a',
+      kind: 'corporate',
+      projectId: null,
+      name: 'Общая',
+      readMode: 'all',
+      editMode: 'restricted',
+      projectEditMode: 'participants',
+      curatorId: 'u-curator',
+      isSystem: false,
+      createdById: 'u-curator',
+      archivedAt: null,
+      accessRules: [],
+    };
+    const tx = {
+      kbPageFile: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            pageId: 'page-public',
+            page: { spaceId: 'space-a', status: 'published', authorId: 'u-1', space },
+          },
+          {
+            pageId: 'page-under-draft',
+            page: { spaceId: 'space-a', status: 'published', authorId: 'u-2', space },
+          },
+        ]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
+      },
+    };
+    const txRunner = { run: vi.fn(async (cb: (t: typeof tx) => Promise<void>) => cb(tx)) };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const audience = {
+      forPage: vi
+        .fn()
+        .mockResolvedValueOnce({ realtimeBroadcast: true })
+        .mockResolvedValueOnce({ audience: ['u-curator'] }),
+    };
+    const accessRepo = {
+      findPageAncestorsByIds: vi.fn().mockResolvedValue(
+        new Map([
+          ['page-public', []],
+          ['page-under-draft', [{ id: 'anc-1', status: 'draft', authorId: 'u-draft' }]],
+        ]),
+      ),
+    };
+    const handler = new KbFilePurgedHandler(
+      txRunner as never,
+      eventBus as never,
+      audience as never,
+      accessRepo as never,
+    );
+
+    await handler.handle(makePurgedEvent({ fileIds: ['f-99'], actorId: 'u-storage-admin' }));
+
+    expect(audience.forPage).toHaveBeenNthCalledWith(
+      1,
+      space,
+      { status: 'published', authorId: 'u-1' },
+      null,
+      tx,
+      { ancestors: [] },
+    );
+    expect(audience.forPage).toHaveBeenNthCalledWith(
+      2,
+      space,
+      { status: 'published', authorId: 'u-2' },
+      null,
+      tx,
+      { ancestors: [{ id: 'anc-1', status: 'draft', authorId: 'u-draft' }] },
+    );
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
+    expect(eventBus.emit).toHaveBeenNthCalledWith(
+      1,
+      tx,
+      KB_EVENTS.PAGE_UPDATED,
+      {
+        pageId: 'page-public',
+        spaceId: 'space-a',
+        affectedPageIds: ['page-public'],
+        realtimeBroadcast: true,
+      },
+      { actorId: 'u-storage-admin', aggregateType: 'kb_page', aggregateId: 'page-public' },
+    );
+    expect(eventBus.emit).toHaveBeenNthCalledWith(
+      2,
+      tx,
+      KB_EVENTS.PAGE_UPDATED,
+      {
+        pageId: 'page-under-draft',
+        spaceId: 'space-a',
+        affectedPageIds: ['page-under-draft'],
+        audience: ['u-curator'],
+      },
+      { actorId: 'u-storage-admin', aggregateType: 'kb_page', aggregateId: 'page-under-draft' },
     );
   });
 });

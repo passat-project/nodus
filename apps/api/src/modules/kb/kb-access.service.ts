@@ -339,7 +339,9 @@ export class KbAccessService {
         return false;
       });
 
-    const canEdit = canManage || space.editMode === 'all' || matchesRule('edit');
+    // Защита в глубину (#1709): при ограниченном чтении режим `editMode = 'all'` не открывает правку всем.
+    const canEdit =
+      canManage || (space.readMode === 'all' && space.editMode === 'all') || matchesRule('edit');
     const canRead = canEdit || space.readMode === 'all' || matchesRule('read');
     if (!canRead) return NO_ACCESS;
 

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   KB_EVENTS,
@@ -16,8 +16,10 @@ import {
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
+import { KbAudienceService } from './kb-audience.service.js';
 import {
   buildBreadcrumbsForNode,
   buildKbSearchSnippet,
@@ -43,6 +45,8 @@ export class KbPagesTreeService {
     private readonly mapper: KbPagesMapper,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly users?: UserProfileReader,
+    @Optional() private readonly audience?: KbAudienceService,
   ) {}
 
   /**
@@ -60,12 +64,19 @@ export class KbPagesTreeService {
       await this.repository.lockSpaceTree(tx, existing.spaceId);
       const current = await this.repository.findById(pageId, tx);
       if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+      if (current.space.archivedAt) {
+        throw new DomainException(ErrorCode.KB_SPACE_ARCHIVED, 'Knowledge base is archived');
+      }
+      if (current.status === 'archived') {
+        throw new DomainException(ErrorCode.CONFLICT, 'Archived node cannot be moved');
+      }
 
       const nextParentId = input.parentId;
       if (nextParentId === pageId) {
         throw new DomainException(ErrorCode.KB_PAGE_CYCLE, 'Cannot move node into itself');
       }
 
+      const oldChain = this.audience ? await this.repository.ancestorChain(pageId, tx) : [];
       const subtree = await this.repository.subtreeWithDepth(tx, pageId);
       const subtreeIds = new Set(subtree.map((item) => item.id));
       const maxOffset = subtree.reduce((max, item) => Math.max(max, item.depthOffset), 0);
@@ -120,6 +131,18 @@ export class KbPagesTreeService {
         await this.repository.rewriteSortOrder(tx, newSiblings);
       }
 
+      const newChain = this.audience ? await this.repository.ancestorChain(pageId, tx) : [];
+      const oldAncestors = oldChain.slice(1);
+      const newAncestors = newChain.slice(1);
+      // Если хотя бы одна из позиций (до или после переноса) видна читателям, учитываем обе ветки.
+      const hadVisiblePosition =
+        oldAncestors.every((a) => a.status === 'published') ||
+        newAncestors.every((a) => a.status === 'published');
+      const routing =
+        (await this.audience?.forPage(current.space, current, actor.id, tx, {
+          previousStatus: current.status,
+          ancestors: hadVisiblePosition ? [] : [...oldAncestors, ...newAncestors],
+        })) ?? {};
       await this.eventBus.emit(
         tx,
         KB_EVENTS.PAGE_MOVED,
@@ -127,6 +150,7 @@ export class KbPagesTreeService {
           pageId,
           spaceId: current.spaceId,
           affectedPageIds: subtree.map((item) => item.id),
+          ...routing,
         },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
       );
@@ -176,7 +200,12 @@ export class KbPagesTreeService {
   }
 
   /** Восстанавливает статью до указанной версии (append-only: создаётся версия `current + 1`). */
-  async restoreRevision(actor: KbActor, pageId: string, version: number): Promise<KbPageDetail> {
+  async restoreRevision(
+    actor: KbActor,
+    pageId: string,
+    version: number,
+    expectedVersion?: number,
+  ): Promise<KbPageDetail> {
     const { existing, spaceAccess } = await this.pages.loadWritablePage(actor, pageId);
 
     if (existing.status === 'archived') {
@@ -190,8 +219,29 @@ export class KbPagesTreeService {
     if (!revision) throw new DomainException(ErrorCode.NOT_FOUND, 'Revision not found');
 
     const restored = await this.txRunner.run(async (tx) => {
+      await this.repository.lockSpaceTree(tx, existing.spaceId);
       const locked = await this.repository.lockPage(tx, pageId);
       if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+
+      const current = await this.repository.findById(pageId, tx);
+      if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+      if (current.space.archivedAt) {
+        throw new DomainException(ErrorCode.KB_SPACE_ARCHIVED, 'Knowledge base is archived');
+      }
+      if (current.status === 'archived') {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          'Archived page must be restored before reverting',
+        );
+      }
+      if (expectedVersion !== undefined && locked.version !== expectedVersion) {
+        const updaterRefs = this.users ? await this.users.findRefs([locked.updatedById], tx) : [];
+        throw new DomainException(ErrorCode.KB_VERSION_CONFLICT, 'Page version conflict', {
+          currentVersion: locked.version,
+          updatedBy: updaterRefs[0]?.displayName ?? null,
+          updatedAt: locked.updatedAt.toISOString(),
+        });
+      }
 
       const nextVersion = locked.version + 1;
       const contentMarkdown = revision.contentMarkdown;
@@ -209,16 +259,27 @@ export class KbPagesTreeService {
           version: nextVersion,
           title: revision.title,
           contentMarkdown,
-          status: existing.status,
+          status: current.status,
           changeNote: `Восстановлено из версии v${version}`,
           authorId: actor.id,
         },
       );
 
+      // При смене заголовка пересчитываем `pathLabel` всех потомков в поисковом индексе (#1709).
+      const affectedPageIds =
+        revision.title !== current.title
+          ? (await this.repository.subtreeWithDepth(tx, row.id)).map((item) => item.id)
+          : [row.id];
+      const chain = this.audience ? await this.repository.ancestorChain(row.id, tx) : [];
+      const routing =
+        (await this.audience?.forPage(row.space, row, actor.id, tx, {
+          previousStatus: current.status,
+          ancestors: chain.slice(1),
+        })) ?? {};
       await this.eventBus.emit(
         tx,
         KB_EVENTS.PAGE_UPDATED,
-        { pageId: row.id, spaceId: row.spaceId, affectedPageIds: [row.id] },
+        { pageId: row.id, spaceId: row.spaceId, affectedPageIds, ...routing },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: row.id },
       );
       return row;

@@ -7,6 +7,7 @@ import { KbAccessCoreModule } from './kb-access-core.module.js';
 import { KbDashboardProvider } from './dashboard/kb-dashboard.provider.js';
 import { KbFilePurgedHandler } from './events/kb-file-purged.handler.js';
 import { KbProjectPrivacyHandler } from './events/kb-project-privacy.handler.js';
+import { KbAudienceService } from './kb-audience.service.js';
 import { KbFilesController } from './kb-files.controller.js';
 import { KbFilesService } from './kb-files.service.js';
 import { KbGuideSyncRepository } from './kb-guide-sync.repository.js';
@@ -39,6 +40,7 @@ import { KbSpacesService } from './kb-spaces.service.js';
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     KbSpacesRepository,
     KbSpacesMapper,
+    KbAudienceService,
     KbSpacesService,
     KbProjectLinksService,
     KbPagesRepository,

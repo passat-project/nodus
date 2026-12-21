@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Archive, RotateCcw } from 'lucide-react';
 import {
   KB_LIMITS,
@@ -67,9 +67,17 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
   const updateSpace = useUpdateKbSpace(space?.id ?? '');
   const updateAccess = useUpdateKbSpaceAccess(space?.id ?? '');
   const toggleArchive = useToggleArchiveKbSpace(space?.id ?? '');
+  /** Ключ последней инициализации формы: защищает введённые поля от сброса фоновым WS-рефетчем (#1709). */
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const initKey = space ? `edit:${space.id}` : 'create';
+    if (initializedKeyRef.current === initKey) return;
+    initializedKeyRef.current = initKey;
     if (space) {
       setName(space.name);
       setDescription(space.description);
@@ -77,7 +85,9 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
       setTone(space.tone);
       setCuratorId(space.curator?.id ?? '');
       setReadMode(space.readMode);
-      setEditMode(space.editMode);
+      setEditMode(
+        space.readMode === 'restricted' && space.editMode === 'all' ? 'restricted' : space.editMode,
+      );
       setProjectEditMode(space.projectEditMode);
       setRules(
         space.accessRules.map((r) => ({
@@ -235,8 +245,16 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
               roles={roles}
               departments={departments}
               users={users}
-              onReadModeChange={setReadMode}
-              onEditModeChange={setEditMode}
+              onReadModeChange={(nextReadMode) => {
+                setReadMode(nextReadMode);
+                if (nextReadMode === 'restricted' && editMode === 'all') {
+                  setEditMode('restricted');
+                }
+              }}
+              onEditModeChange={(nextEditMode) => {
+                if (readMode === 'restricted' && nextEditMode === 'all') return;
+                setEditMode(nextEditMode);
+              }}
               onProjectEditModeChange={setProjectEditMode}
               onAddRule={handleAddRule}
               onRemoveRule={handleRemoveRule}

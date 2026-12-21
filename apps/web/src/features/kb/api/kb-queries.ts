@@ -176,6 +176,25 @@ export function useMoveKbPage(spaceId: string) {
   });
 }
 
+/** Собирает ID узла и всех его потомков в плоском списке дерева БЗ (#1709). */
+function collectSubtreeIds(
+  items: readonly KbTreeResponse['items'][number][],
+  rootId: string,
+): Set<string> {
+  const result = new Set<string>([rootId]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const item of items) {
+      if (item.parentId && result.has(item.parentId) && !result.has(item.id)) {
+        result.add(item.id);
+        expanded = true;
+      }
+    }
+  }
+  return result;
+}
+
 /** Архивация, восстановление и удаление страницы/папки. */
 export function useKbPageLifecycle(spaceId: string) {
   const qc = useQueryClient();
@@ -187,7 +206,26 @@ export function useKbPageLifecycle(spaceId: string) {
     mutationFn: (pageId: string) => archiveKbPage(pageId),
     onSuccess: (updated) => {
       qc.setQueryData(kbKeys.page(updated.id), updated);
+      // Синхронно убираем архивированную ветку из активного дерева до рефетча, чтобы автовыбор не вернулся на неё (#1709).
+      qc.setQueryData<KbTreeResponse>(kbKeys.tree(spaceId, false), (prev) => {
+        if (!prev) return prev;
+        const hidden = collectSubtreeIds(prev.items, updated.id);
+        return { ...prev, items: prev.items.filter((item) => !hidden.has(item.id)) };
+      });
+      qc.setQueryData<KbTreeResponse>(kbKeys.tree(spaceId, true), (prev) => {
+        if (!prev) return prev;
+        const archivedIds = collectSubtreeIds(prev.items, updated.id);
+        return {
+          ...prev,
+          items: prev.items.map((item) =>
+            archivedIds.has(item.id) ? { ...item, status: 'archived' as const } : item,
+          ),
+        };
+      });
       invalidate(updated.id);
+      void qc.invalidateQueries({ queryKey: kbKeys.pages() });
+      void qc.invalidateQueries({ queryKey: kbKeys.tree(spaceId, false) });
+      void qc.invalidateQueries({ queryKey: kbKeys.tree(spaceId, true) });
     },
     onError: (err) => toastApiError(err),
   });
@@ -196,12 +234,23 @@ export function useKbPageLifecycle(spaceId: string) {
     onSuccess: (updated) => {
       qc.setQueryData(kbKeys.page(updated.id), updated);
       invalidate(updated.id);
+      void qc.invalidateQueries({ queryKey: kbKeys.pages() });
+      void qc.invalidateQueries({ queryKey: kbKeys.tree(spaceId, false) });
+      void qc.invalidateQueries({ queryKey: kbKeys.tree(spaceId, true) });
     },
     onError: (err) => toastApiError(err),
   });
   const remove = useMutation({
     mutationFn: (pageId: string) => deleteKbPage(pageId),
     onSuccess: (_res, pageId) => {
+      // Синхронно вырезаем удалённый узел из кэша дерева ДО сброса `selectedPageId`,
+      // чтобы автовыбор первой статьи не перешёл обратно на уже удалённый ID (#1709).
+      qc.setQueryData<KbTreeResponse>(kbKeys.tree(spaceId, false), (prev) =>
+        prev ? { ...prev, items: prev.items.filter((item) => item.id !== pageId) } : prev,
+      );
+      qc.setQueryData<KbTreeResponse>(kbKeys.tree(spaceId, true), (prev) =>
+        prev ? { ...prev, items: prev.items.filter((item) => item.id !== pageId) } : prev,
+      );
       // Не удаляем активный подписчик до навигации на обзор — иначе React Query сразу шлёт GET и получает 404.
       void qc.cancelQueries({ queryKey: kbKeys.page(pageId) });
       qc.removeQueries({ queryKey: kbKeys.page(pageId), type: 'inactive' });
@@ -214,11 +263,14 @@ export function useKbPageLifecycle(spaceId: string) {
   return { archive, restore, remove };
 }
 
-/** Восстановление версии статьи из истории ревизий. */
+/** Восстановление версии статьи из истории ревизий (с проверкой `expectedVersion`, #1709). */
 export function useRestoreKbRevision(pageId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (version: number) => restoreKbRevision(pageId, version),
+    mutationFn: (arg: number | { version: number; expectedVersion?: number }) =>
+      typeof arg === 'number'
+        ? restoreKbRevision(pageId, arg)
+        : restoreKbRevision(pageId, arg.version, arg.expectedVersion),
     onSuccess: (updated) => {
       qc.setQueryData(kbKeys.page(pageId), updated);
       void qc.invalidateQueries({ queryKey: kbKeys.revisions(pageId) });

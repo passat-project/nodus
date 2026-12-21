@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ErrorCode, KB_EVENTS, type KbProjectKnowledge } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
+import { KbAudienceService } from './kb-audience.service.js';
 import { KbSpacesMapper } from './kb-spaces.mapper.js';
 import { KbSpacesRepository, type KbSpaceRow } from './kb-spaces.repository.js';
 
@@ -20,6 +21,7 @@ export class KbProjectLinksService {
     private readonly mapper: KbSpacesMapper,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() private readonly audience?: KbAudienceService,
   ) {}
 
   /** Возвращает собственную БЗ проекта (1-к-1) и видимые пользователю подключённые справочники. */
@@ -81,10 +83,11 @@ export class KbProjectLinksService {
 
     await this.txRunner.run(async (tx) => {
       await this.repository.upsertProjectLink(tx, projectId, spaceId, actor.id);
+      const routing = (await this.audience?.forProjectLink(projectId, space, actor.id, tx)) ?? {};
       await this.eventBus.emit(
         tx,
         KB_EVENTS.SPACE_LINKED,
-        { spaceId, projectId },
+        { spaceId, projectId, ...routing },
         { actorId: actor.id, aggregateType: 'kb_space', aggregateId: spaceId },
       );
     });
@@ -104,12 +107,14 @@ export class KbProjectLinksService {
     }
 
     await this.txRunner.run(async (tx) => {
+      const space = await this.repository.findById(spaceId, tx);
       const deleted = await this.repository.deleteProjectLink(tx, projectId, spaceId);
       if (deleted > 0) {
+        const routing = (await this.audience?.forProjectLink(projectId, space, actor.id, tx)) ?? {};
         await this.eventBus.emit(
           tx,
           KB_EVENTS.SPACE_UNLINKED,
-          { spaceId, projectId },
+          { spaceId, projectId, ...routing },
           { actorId: actor.id, aggregateType: 'kb_space', aggregateId: spaceId },
         );
       }

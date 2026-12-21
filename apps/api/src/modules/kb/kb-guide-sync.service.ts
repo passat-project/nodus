@@ -167,11 +167,12 @@ export class KbGuideSyncService implements OnApplicationBootstrap {
         if (existing.kind === 'page') archivedPageIds.push(existing.id);
       }
 
+      // Системное «Руководство по Nodus» общедоступно для чтения всем сотрудникам (realtimeBroadcast).
       for (const pageId of createdPageIds) {
         await this.eventBus.emit(
           tx,
           KB_EVENTS.PAGE_CREATED,
-          { pageId, spaceId: bundle.space.id, affectedPageIds: [pageId] },
+          { pageId, spaceId: bundle.space.id, affectedPageIds: [pageId], realtimeBroadcast: true },
           { actorId, aggregateType: 'kb_page', aggregateId: pageId },
         );
       }
@@ -179,7 +180,7 @@ export class KbGuideSyncService implements OnApplicationBootstrap {
         await this.eventBus.emit(
           tx,
           KB_EVENTS.PAGE_UPDATED,
-          { pageId, spaceId: bundle.space.id, affectedPageIds: [pageId] },
+          { pageId, spaceId: bundle.space.id, affectedPageIds: [pageId], realtimeBroadcast: true },
           { actorId, aggregateType: 'kb_page', aggregateId: pageId },
         );
       }
@@ -187,7 +188,7 @@ export class KbGuideSyncService implements OnApplicationBootstrap {
         await this.eventBus.emit(
           tx,
           KB_EVENTS.PAGE_ARCHIVED,
-          { pageId, spaceId: bundle.space.id, affectedPageIds: [pageId] },
+          { pageId, spaceId: bundle.space.id, affectedPageIds: [pageId], realtimeBroadcast: true },
           { actorId, aggregateType: 'kb_page', aggregateId: pageId },
         );
       }

@@ -23,6 +23,7 @@ const navMocks = vi.hoisted(() => ({
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navMocks.navigate,
   useParams: () => navMocks.params,
+  useBlocker: vi.fn(),
 }));
 
 const server = setupServer(

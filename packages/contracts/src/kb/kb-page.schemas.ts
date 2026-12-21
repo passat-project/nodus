@@ -163,6 +163,15 @@ export const kbPageRevisionDetailSchema = kbPageRevisionSummarySchema.extend({
 });
 export type KbPageRevisionDetail = z.infer<typeof kbPageRevisionDetailSchema>;
 
+/** Опциональное тело восстановления версии (`POST /api/v1/kb/pages/:pageId/revisions/:version/restore`). */
+export const restoreKbRevisionSchema = z
+  .object({
+    /** Оптимистичная блокировка: сверяется с текущей версией статьи перед откатом. */
+    expectedVersion: z.number().int().positive().max(2_147_483_647).optional(),
+  })
+  .optional();
+export type RestoreKbRevisionInput = z.infer<typeof restoreKbRevisionSchema>;
+
 /** Query-параметры поиска внутри одной базы знаний (`GET /api/v1/kb/spaces/:spaceId/search`). */
 export const searchKbSpaceQuerySchema = z.object({
   q: z.string().trim().min(KB_LIMITS.searchQueryMin).max(KB_LIMITS.searchQueryMax),

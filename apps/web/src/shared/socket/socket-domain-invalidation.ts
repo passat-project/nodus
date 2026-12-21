@@ -22,6 +22,7 @@ import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { pushDirectoryKeys } from './directory-invalidation.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
+import { pushKbKeys } from './kb-invalidation.js';
 
 import { pushViewsKeys } from './views-invalidation.js';
 import { pushLetterKeys } from './letter-invalidation.js';
@@ -152,6 +153,8 @@ export function dispatchDomainInvalidation(
   } else if (pushViewsKeys(batcher, envelope.type, envelope.payload)) {
     return;
   } else if (pushReportKeys(batcher, envelope.type, payload)) {
+    return;
+  } else if (pushKbKeys(batcher, envelope.type, payload)) {
     return;
   } else if (pushResourceKeys(batcher, envelope.type, payload)) {
     return;

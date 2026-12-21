@@ -147,9 +147,14 @@ export function fetchKbRevision(pageId: string, version: number): Promise<KbPage
 }
 
 /** Восстанавливает статью из указанной версии (создаёт новую версию). */
-export function restoreKbRevision(pageId: string, version: number): Promise<KbPageDetail> {
+export function restoreKbRevision(
+  pageId: string,
+  version: number,
+  expectedVersion?: number,
+): Promise<KbPageDetail> {
   return api<KbPageDetail>(`/kb/pages/${pageId}/revisions/${version}/restore`, {
     method: 'POST',
+    ...(expectedVersion !== undefined ? { body: { expectedVersion } } : {}),
   });
 }
 

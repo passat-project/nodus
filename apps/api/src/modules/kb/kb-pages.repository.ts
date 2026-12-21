@@ -25,6 +25,16 @@ export type {
   KbTreeNodeRow,
 } from './kb-pages.repository.types.js';
 
+/** Элемент цепочки предков узла дерева БЗ. */
+type KbAncestorRow = {
+  id: string;
+  parentId: string | null;
+  kind: string;
+  title: string;
+  status: string;
+  authorId: string;
+};
+
 /**
  * Единственная точка доступа к таблицам `kb_pages`, `kb_page_revisions` и `kb_page_files` (#1208).
  */
@@ -165,29 +175,8 @@ export class KbPagesRepository {
    * Рекурсивным CTE поднимается от `nodeId` вверх к корню базы знаний (включая сам `nodeId`).
    * Используется для проверки циклов, глубины вставки, видимости предков и построения крошек.
    */
-  async ancestorChain(
-    nodeId: string,
-    tx?: TransactionClient,
-  ): Promise<
-    {
-      id: string;
-      parentId: string | null;
-      kind: string;
-      title: string;
-      status: string;
-      authorId: string;
-    }[]
-  > {
-    return (tx ?? this.prisma).$queryRaw<
-      {
-        id: string;
-        parentId: string | null;
-        kind: string;
-        title: string;
-        status: string;
-        authorId: string;
-      }[]
-    >(Prisma.sql`
+  async ancestorChain(nodeId: string, tx?: TransactionClient): Promise<KbAncestorRow[]> {
+    return (tx ?? this.prisma).$queryRaw<KbAncestorRow[]>(Prisma.sql`
       WITH RECURSIVE chain(id, parent_id, kind, title, status, author_id, depth, visited) AS (
         SELECT p.id, p.parent_id, p.kind, p.title, p.status, p.author_id, 0, ARRAY[p.id]
         FROM kb_pages p
@@ -320,6 +309,18 @@ export class KbPagesRepository {
   /** Возвращает ID всех файлов, привязанных к странице (перед её физическим удалением). */
   async listPageFileIds(tx: TransactionClient, pageId: string): Promise<string[]> {
     const rows = await tx.kbPageFile.findMany({ where: { pageId }, select: { fileId: true } });
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает ID файлов страницы, которые не привязаны ни к одной другой странице БЗ (#1709). */
+  async listExclusivePageFileIds(pageId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT f.file_id AS "fileId" FROM kb_page_files f
+      WHERE f.page_id = ${pageId}::uuid
+        AND NOT EXISTS (
+          SELECT 1 FROM kb_page_files o WHERE o.file_id = f.file_id AND o.page_id <> ${pageId}::uuid
+        )
+    `);
     return rows.map((row) => row.fileId);
   }
 
