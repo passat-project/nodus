@@ -1,4 +1,4 @@
-import { statesOfPhase, type ListTasksQuery } from '@nodus/contracts';
+import { statesOfPhase, type ListTasksQuery, type ListTotalValue } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
@@ -24,20 +24,21 @@ export const DECIDED_JOIN = Prisma.sql`
 export function taskListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
+  const uuid = (expr: Prisma.Sql) => ({ expr, cast: 'uuid' as const });
   return {
     entity: 'task',
     defs,
     systemExpr: {
       number: { expr: Prisma.sql`t.number`, cast: 'numeric' },
       title: text(Prisma.sql`t.title`),
-      stage: text(Prisma.sql`t.stage_id`),
+      stage: uuid(Prisma.sql`t.stage_id`),
       deadline: ts(Prisma.sql`t.deadline`),
       createdAt: ts(Prisma.sql`t.created_at`),
-      assignee: text(Prisma.sql`t.assignee_id`),
-      type: text(Prisma.sql`t.type_id`),
-      project: text(Prisma.sql`t.project_id`),
-      folder: text(Prisma.sql`t.node_id`),
-      decidedBy: text(Prisma.sql`d.decided_by`),
+      assignee: uuid(Prisma.sql`t.assignee_id`),
+      type: uuid(Prisma.sql`t.type_id`),
+      project: uuid(Prisma.sql`t.project_id`),
+      folder: uuid(Prisma.sql`t.node_id`),
+      decidedBy: uuid(Prisma.sql`d.decided_by`),
       decidedAt: ts(Prisma.sql`d.decided_at`),
     },
     cfColumn: Prisma.sql`t.custom_fields`,
@@ -107,4 +108,33 @@ export function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
 /** Проверяет, ссылается ли SQL-условие `where` на колонки решения `d.decided_*` из `DECIDED_JOIN`. */
 export function whereNeedsDecided(where: Prisma.Sql): boolean {
   return where.strings.some((part) => part.includes('d.decided_'));
+}
+
+/** SQL-условие просроченных задач текущего пользователя (1:1 с `counters.overdue`). */
+export function buildMyOverdueTasksSql(userId: string, now: Date): Prisma.Sql {
+  return Prisma.sql`(
+    t.system_state IN ('backlog', 'active', 'paused')
+    AND t.deadline IS NOT NULL
+    AND t.deadline < ${now}
+    AND (
+      t.assignee_id = ${userId}::uuid
+      OR t.creator_id = ${userId}::uuid
+      OR EXISTS (
+        SELECT 1 FROM task_participants tp
+        WHERE tp.task_id = t.id AND tp.user_id = ${userId}::uuid AND tp.role = 'coexecutor'
+      )
+      OR EXISTS (
+        SELECT 1 FROM task_action_holders h
+        WHERE h.task_id = t.id AND h.user_id = ${userId}::uuid
+      )
+    )
+  )`;
+}
+
+/** Значение итога в DTO: float8/int — числа, текст/момент — строкой, null — null. */
+export function normalizeTaskTotalValue(raw: unknown): ListTotalValue['value'] {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) return raw.toISOString();
+  if (typeof raw === 'number' || typeof raw === 'string') return raw;
+  return String(raw);
 }

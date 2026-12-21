@@ -23,10 +23,17 @@ describe('NoopOcrProvider', () => {
 });
 
 describe('HttpRapidOcrProvider', () => {
+  it('отклоняет не-HTTP(S) схемы baseUrl в конструкторе (W1-21)', () => {
+    expect(
+      () => new HttpRapidOcrProvider({ baseUrl: 'file:///etc/passwd', timeoutMs: 5_000 }),
+    ).toThrow(/http: or https:/);
+  });
+
   it('отправляет растровое изображение с Bearer-токеном и разбирает результат', async () => {
     const fetchFn = vi.fn<typeof fetch>(async (url, init) => {
       expect(url).toBe('http://ocr:9008/v1/ocr/image');
       expect(init?.method).toBe('POST');
+      expect(init?.redirect).toBe('error');
       expect((init?.headers as Record<string, string>)?.Authorization).toBe(
         'Bearer secret-token-1234',
       );

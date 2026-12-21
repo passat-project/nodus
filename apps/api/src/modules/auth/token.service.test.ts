@@ -28,19 +28,28 @@ describe('TokenService', () => {
   });
 
   describe('parseRefreshCookie', () => {
-    it('парсит формат <sessionId>.<token>', () => {
-      expect(service.parseRefreshCookie('sid-123.tok-abc')).toEqual({
-        sessionId: 'sid-123',
+    const VALID_SID = '11111111-2222-4333-8444-555555555555';
+
+    it('парсит формат <uuid>.<token> и приводит UUID к нижнему регистру (W1-05)', () => {
+      expect(service.parseRefreshCookie(`${VALID_SID.toUpperCase()}.tok-abc`)).toEqual({
+        sessionId: VALID_SID,
         token: 'tok-abc',
       });
     });
 
-    it.each([undefined, '', 'no-delimiter', '.empty-sid', 'empty-token.'])(
-      'мусор → null: %s',
-      (raw) => {
-        expect(service.parseRefreshCookie(raw)).toBeNull();
-      },
-    );
+    it.each([
+      undefined,
+      '',
+      'no-delimiter',
+      '.empty-sid',
+      `${VALID_SID}.`,
+      'sid-123.tok-abc',
+      'not-a-uuid.tok-abc',
+      `${VALID_SID}.tok.extra`,
+      `${VALID_SID}.tok with space`,
+    ])('мусор или не-UUID → null: %s', (raw) => {
+      expect(service.parseRefreshCookie(raw)).toBeNull();
+    });
   });
 
   describe('access-JWT', () => {

@@ -5,6 +5,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import {
   assertListField,
   buildStageFlagIndex,
+  cursorSelectSql,
   filterSql,
   keysetAfterSql,
   orderSql,
@@ -249,6 +250,34 @@ describe('list-ext-sql: сортировка и курсор', () => {
       { field: 'title', dir: 'asc' },
     ];
     expect(() => keysetAfterSql({ o: [1], id: UUID }, sorts, ctx)).toThrowError(/cursor/i);
+  });
+
+  it('UUID-поля используют ::uuid в keysetAfterSql и (expr)::text в min/max (W1-15)', () => {
+    const base = ctxOf({});
+    const uuidCtx: ListSqlContext = {
+      ...base,
+      systemExpr: {
+        ...base.systemExpr,
+        assignee: { expr: Prisma.sql`t.assignee_id`, cast: 'uuid' },
+      },
+    };
+    const after = keysetAfterSql(
+      { o: [UUID], id: UUID },
+      [{ field: 'assignee', dir: 'asc' }],
+      uuidCtx,
+    );
+    expect(textOf(after)).toContain('> ?::uuid');
+    expect(textOf(after)).toContain('= ?::uuid AND');
+    expect(textOf(totalSelectSql({ fn: 'min', field: 'assignee' }, uuidCtx))).toContain(
+      'min((t.assignee_id)::text)',
+    );
+  });
+
+  it('cursorSelectSql форматирует timestamptz с микросекундами .US"Z" (W1-16)', () => {
+    const tsSql = textOf(cursorSelectSql({ expr: Prisma.sql`t.created_at`, cast: 'timestamptz' }));
+    expect(tsSql).toContain('YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
+    const txtSql = textOf(cursorSelectSql({ expr: Prisma.sql`t.title`, cast: 'text' }));
+    expect(txtSql).toBe('t.title');
   });
 });
 

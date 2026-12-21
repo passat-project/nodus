@@ -160,6 +160,10 @@ export class HttpRapidOcrProvider implements OcrProvider {
     config: HttpRapidOcrConfig,
     private readonly fetchFn: typeof fetch = fetch,
   ) {
+    const parsedUrl = new URL(config.baseUrl);
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new Error(`OCR baseUrl must use http: or https: protocol (got ${parsedUrl.protocol})`);
+    }
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.authToken = config.authToken;
     this.timeoutMs = config.timeoutMs;
@@ -241,6 +245,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
       headers,
       body: form,
       signal,
+      redirect: 'error',
     });
 
     if (!response.ok) {

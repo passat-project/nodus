@@ -1,9 +1,9 @@
 import type { Server, Socket } from 'socket.io';
 import type { MembershipStore } from './membership.ts';
 
-/** Комнаты: `conv:{conversationId}` — только члены беседы; `user:{userId}` — персональная. */
+/** Комната беседы (`conv:{uuid}` в нижнем регистре). */
 export function convRoom(conversationId: string): string {
-  return `conv:${conversationId}`;
+  return `conv:${conversationId.toLowerCase()}`;
 }
 
 /** Персональная комната пользователя (UUID нормализуется к нижнему регистру, #1639). */
@@ -11,17 +11,34 @@ export function userRoom(userId: string): string {
   return `user:${userId.toLowerCase()}`;
 }
 
+/** Комната одиночной сессии `sid` (для точечного разрыва при logout/revokeSession, W1-04). */
+export function sessionRoom(sessionId: string): string {
+  return `session:${sessionId.toLowerCase()}`;
+}
+
 /** Общая комната presence-обновлений (все аутентифицированные сокеты). */
 export const PRESENCE_ROOM = 'presence';
 
 /** Потолок бесед на сокет: страница мессенджера + карточки с чатами. */
 export const MAX_ROOMS_PER_SOCKET = 50;
+/** Потолок одновременных in-flight `conv:join` на один сокет (защита пула PG, W1-12). */
+export const MAX_INFLIGHT_JOINS_PER_SOCKET = 5;
+/** Rate-limit `conv:join` на сокет: максимум запросов в скользящем окне (W1-12, ≥ MAX_ROOMS_PER_SOCKET). */
+const JOIN_RATE_LIMIT = 60;
+const JOIN_RATE_WINDOW_MS = 10_000;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface JoinAck {
   ok: boolean;
-  error?: 'bad_request' | 'forbidden' | 'room_limit' | 'unavailable';
+  error?: 'bad_request' | 'forbidden' | 'room_limit' | 'rate_limited' | 'unavailable';
+}
+
+/** Безопасный вызов Socket.IO ack: защищает от TypeError при передаче не-функции (W1-12). */
+function safeAck(ack: unknown, result: JoinAck): void {
+  if (typeof ack === 'function') {
+    (ack as (r: JoinAck) => void)(result);
+  }
 }
 
 /** Комнаты, присоединённые сокетом через conv:join (typing без похода в БД). */
@@ -35,45 +52,78 @@ export function socketConvRooms(socket: Socket): Set<string> {
 
 /**
  * Протокол подписки: клиент шлёт `conv:join {conversationId}` при открытии
- * беседы и `conv:leave` при уходе. Членство проверяется в Postgres (READ-ONLY);
- * не-члену отказ (не раскрываем существование беседы), успех подтверждается ack.
+ * беседы и `conv:leave` при уходе. Резервирует слот до `await`, ограничивает
+ * параллельность и частоту запросов на сокет (W1-12).
  */
 export function registerRoomHandlers(socket: Socket, store: MembershipStore): void {
-  socket.on('conv:join', async (payload: unknown, ack?: (result: JoinAck) => void) => {
+  const inFlight = new Set<string>();
+  const leftDuringJoin = new Set<string>();
+  const joinTimestamps: number[] = [];
+
+  socket.on('conv:join', async (payload: unknown, ack?: unknown) => {
     const conversationId = readConversationId(payload);
     if (!conversationId) {
-      ack?.({ ok: false, error: 'bad_request' });
+      safeAck(ack, { ok: false, error: 'bad_request' });
       return;
     }
     const room = convRoom(conversationId);
     const rooms = socketConvRooms(socket);
     if (rooms.has(room)) {
-      ack?.({ ok: true });
+      safeAck(ack, { ok: true });
       return;
     }
-    if (rooms.size >= MAX_ROOMS_PER_SOCKET) {
-      ack?.({ ok: false, error: 'room_limit' });
+    if (inFlight.has(room)) {
+      safeAck(ack, { ok: false, error: 'unavailable' });
       return;
     }
+    if (rooms.size + inFlight.size >= MAX_ROOMS_PER_SOCKET) {
+      safeAck(ack, { ok: false, error: 'room_limit' });
+      return;
+    }
+    const now = Date.now();
+    while (joinTimestamps.length > 0 && now - joinTimestamps[0]! >= JOIN_RATE_WINDOW_MS) {
+      joinTimestamps.shift();
+    }
+    if (
+      joinTimestamps.length >= JOIN_RATE_LIMIT ||
+      inFlight.size >= MAX_INFLIGHT_JOINS_PER_SOCKET
+    ) {
+      safeAck(ack, { ok: false, error: 'rate_limited' });
+      return;
+    }
+
+    joinTimestamps.push(now);
+    inFlight.add(room);
+    leftDuringJoin.delete(room);
     try {
       const member = await store.isMember(socket.data.userId as string, conversationId);
       if (!member) {
-        ack?.({ ok: false, error: 'forbidden' });
+        safeAck(ack, { ok: false, error: 'forbidden' });
+        return;
+      }
+      if (socket.disconnected || leftDuringJoin.has(room)) {
+        safeAck(ack, { ok: false, error: 'unavailable' });
         return;
       }
       await socket.join(room);
       rooms.add(room);
-      // Гонка с ревокацией (#252): исключение могло закоммититься между
-      // проверкой и join — перепроверяем и откатываем вход.
-      if (!(await store.isMember(socket.data.userId as string, conversationId))) {
+      // Гонка с ревокацией (#252): исключение могло закоммититься между проверкой и join.
+      if (
+        socket.disconnected ||
+        leftDuringJoin.has(room) ||
+        !(await store.isMember(socket.data.userId as string, conversationId))
+      ) {
         rooms.delete(room);
         await socket.leave(room);
-        ack?.({ ok: false, error: 'forbidden' });
+        safeAck(ack, { ok: false, error: 'forbidden' });
         return;
       }
-      ack?.({ ok: true });
+      safeAck(ack, { ok: true });
     } catch {
-      ack?.({ ok: false, error: 'unavailable' });
+      safeAck(ack, { ok: false, error: 'unavailable' });
+    } finally {
+      inFlight.delete(room);
+      leftDuringJoin.delete(room);
     }
   });
 
@@ -83,20 +133,16 @@ export function registerRoomHandlers(socket: Socket, store: MembershipStore): vo
       return;
     }
     const room = convRoom(conversationId);
+    if (inFlight.has(room)) {
+      leftDuringJoin.add(room);
+    }
     socketConvRooms(socket).delete(room);
     void socket.leave(room);
   });
 }
 
 /**
- * Ревокация комнаты беседы у исключённого (security-гейт #252): членство
- * проверяется только на conv:join, поэтому без принудительного выхода
- * открытые сокеты снятого участника продолжали бы получать сообщения
- * беседы до переподключения. Сбрасывается и локальный реестр convRooms —
- * иначе повторное добавление отвечало бы на conv:join «ok» без join.
- * Адаптер in-memory: fetchSockets отдаёт живые сокеты. При переходе на
- * redis-адаптер data удалённых сокетов — копия, реестр надо сбрасывать
- * через serverSideEmit на их ноде.
+ * Ревокация комнаты беседы у исключённого (security-гейт #252).
  */
 export async function revokeConvRoom(
   io: Server,
@@ -115,5 +161,5 @@ function readConversationId(payload: unknown): string | null {
     return null;
   }
   const value = (payload as { conversationId?: unknown }).conversationId;
-  return typeof value === 'string' && UUID_RE.test(value) ? value : null;
+  return typeof value === 'string' && UUID_RE.test(value) ? value.toLowerCase() : null;
 }

@@ -55,6 +55,8 @@ export function watchRedisClient(
 
   if (heartbeat) {
     const timer = setInterval(() => {
+      // Шлём PING только при готовом соединении, чтобы не копить команды в offline-очереди (W1-18).
+      if (client.status !== 'ready') return;
       void client.ping().catch(() => undefined);
     }, REDIS_HEARTBEAT_MS);
     timer.unref();

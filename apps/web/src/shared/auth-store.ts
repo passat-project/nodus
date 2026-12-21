@@ -2,6 +2,11 @@ import { create } from 'zustand';
 import type { AuthTokens, AuthUser } from '@nodus/contracts';
 
 import { api, ApiError } from './api-client.js';
+import {
+  broadcastAuthTabMessage,
+  runWithRefreshLock,
+  subscribeAuthTabSync,
+} from './auth-tab-sync.js';
 import { setCurrentUserId } from './lib/current-user-id.js';
 import { disableWebPush, unsubscribeLocalWebPush } from './lib/web-push.js';
 import { resetSessionState } from './session-reset.js';
@@ -88,6 +93,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
 
   async login(email, password) {
+    const prevUserId = get().user?.id ?? null;
     const tokens = await api<AuthTokens>('/auth/login', {
       method: 'POST',
       body: { email, password },
@@ -96,8 +102,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Атомарно: токен попадает в стор ВМЕСТЕ с карточкой me — упавший /auth/me
     // не оставляет «полувход» (токен без пользователя и статуса).
     const user = await api<AuthUser>('/auth/me', { bearer: tokens.accessToken });
+    if (prevUserId && prevUserId !== user.id) {
+      resetSessionState(prevUserId);
+    }
     preloadAvatarImage(user.avatarUrl);
     set({ status: 'authenticated', accessToken: tokens.accessToken, user });
+    broadcastAuthTabMessage({
+      type: 'refreshed',
+      userId: user.id,
+      accessToken: tokens.accessToken,
+    });
   },
 
   updateProfile(patch) {
@@ -116,54 +130,74 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } finally {
       set(ANONYMOUS);
       resetSessionState(userId);
+      broadcastAuthTabMessage({ type: 'logout', userId });
     }
   },
 
   async tryRefresh() {
     refreshInFlight ??= (async () => {
       const actorId = get().user?.id ?? null;
+      const tokenBeforeLock = get().accessToken;
       try {
-        const tokens = await api<AuthTokens>('/auth/refresh', { method: 'POST', auth: false });
-        const current = get();
-        // Анонимную вкладку refresh не воскрешает: сессия погашена явно
-        // (logout или несовпадение аккаунта ниже).
-        if (current.status === 'anonymous') return false;
-        if (current.status === 'authenticated') {
-          // Пока шёл refresh, сессию сменили в этой вкладке — чужой ответ не
-          // применяем: вход/выход уже поставил актуальное состояние.
-          if (!actorId || current.user?.id !== actorId) return false;
-          // Refresh-cookie общая на браузер: в другой вкладке могли выйти из A
-          // и войти в B — сервер вернёт токен B. Токен чужого аккаунта не
-          // применяем, сессию этой вкладки считаем мёртвой (#747).
-          if (tokens.userId !== actorId) {
-            set(ANONYMOUS);
-            resetSessionState(actorId);
-            void unsubscribeLocalWebPush();
+        return await runWithRefreshLock(async () => {
+          // Если пока мы ждали кросс-вкладочную блокировку, соседняя вкладка уже прислала
+          // свежий токен для того же аккаунта — лишний POST /auth/refresh не нужен (W1-06).
+          const beforeCall = get();
+          if (
+            beforeCall.status === 'authenticated' &&
+            actorId !== null &&
+            beforeCall.user?.id === actorId &&
+            beforeCall.accessToken !== null &&
+            beforeCall.accessToken !== tokenBeforeLock
+          ) {
+            return true;
+          }
+          if (beforeCall.status === 'anonymous') return false;
+          if (
+            actorId !== null &&
+            beforeCall.status === 'authenticated' &&
+            beforeCall.user?.id !== actorId
+          ) {
             return false;
           }
-        }
-        // 'unknown' — bootstrap: cookie определяет сессию, актёра подтвердит /auth/me.
-        // Для уже авторизованной сессии сразу синхронизируем `user.permissions` из свежего
-        // JWT, чтобы снятые/выданные права применились в UI мгновенно без F5 (#1639).
-        const nextPermissions =
-          current.status === 'authenticated' && current.user
-            ? extractJwtPermissions(tokens.accessToken)
-            : null;
-        set({
-          accessToken: tokens.accessToken,
-          ...(nextPermissions && current.user
-            ? { user: { ...current.user, permissions: nextPermissions } }
-            : {}),
+
+          const tokens = await api<AuthTokens>('/auth/refresh', { method: 'POST', auth: false });
+          const current = get();
+          if (current.status === 'anonymous') return false;
+          if (current.status === 'authenticated') {
+            if (!actorId || current.user?.id !== actorId) return false;
+            if (tokens.userId !== actorId) {
+              set(ANONYMOUS);
+              resetSessionState(actorId);
+              void unsubscribeLocalWebPush();
+              return false;
+            }
+          }
+          const nextPermissions =
+            current.status === 'authenticated' && current.user
+              ? extractJwtPermissions(tokens.accessToken)
+              : null;
+          set({
+            accessToken: tokens.accessToken,
+            ...(nextPermissions && current.user
+              ? { user: { ...current.user, permissions: nextPermissions } }
+              : {}),
+          });
+          broadcastAuthTabMessage({
+            type: 'refreshed',
+            userId: tokens.userId,
+            accessToken: tokens.accessToken,
+          });
+          return true;
         });
-        return true;
       } catch (error) {
-        // Анонимом делает только мёртвая сессия; при недоступном сервере
-        // статус не трогаем (обрыв сети не выкидывает на /login). Поздний
-        // 401 прежней сессии не должен гасить уже новую (#747).
         if (isSessionDead(error) && (get().user?.id ?? null) === actorId) {
           set(ANONYMOUS);
           resetSessionState(actorId);
           void unsubscribeLocalWebPush();
+          if (actorId !== null) {
+            broadcastAuthTabMessage({ type: 'logout', userId: actorId });
+          }
         }
         return false;
       } finally {
@@ -215,6 +249,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!alive) return;
         try {
           const user = await api<AuthUser>('/auth/me');
+          // Если пока шёл /auth/me, соседняя вкладка прислала logout — не завершаем вход.
+          if (get().status !== 'unknown') return;
           preloadAvatarImage(user.avatarUrl);
           set({ status: 'authenticated', user });
         } catch (error) {
@@ -237,3 +273,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 // вошёл» через мост, не импортируя этот стор (AUD-005).
 setCurrentUserId(useAuthStore.getState().user?.id ?? null);
 useAuthStore.subscribe((state) => setCurrentUserId(state.user?.id ?? null));
+
+// Синхронизация свежего токена и выхода между вкладками одного браузера (W1-06).
+subscribeAuthTabSync((message) => {
+  const current = useAuthStore.getState();
+  if (message.type === 'logout') {
+    if (
+      message.userId !== null &&
+      current.user?.id !== undefined &&
+      current.user.id !== message.userId
+    ) {
+      // Запоздалый logout прежнего аккаунта не должен разлогинивать уже вошедшего другого пользователя.
+      return;
+    }
+    if (
+      current.status === 'authenticated' ||
+      (current.status === 'unknown' && current.accessToken !== null)
+    ) {
+      const actorId = current.user?.id ?? message.userId;
+      useAuthStore.setState(ANONYMOUS);
+      resetSessionState(actorId);
+    }
+    return;
+  }
+  if (current.status !== 'authenticated' || !current.user) return;
+  if (current.user.id !== message.userId) {
+    // В другой вкладке вошли под другим аккаунтом — гасим текущую вкладку (#747).
+    const actorId = current.user.id;
+    useAuthStore.setState(ANONYMOUS);
+    resetSessionState(actorId);
+    void unsubscribeLocalWebPush();
+    return;
+  }
+  const nextPermissions = extractJwtPermissions(message.accessToken);
+  useAuthStore.setState({
+    accessToken: message.accessToken,
+    ...(nextPermissions ? { user: { ...current.user, permissions: nextPermissions } } : {}),
+  });
+});

@@ -58,7 +58,11 @@ import {
   presetSql,
   requiresMyActionSql,
 } from './letter-journal-sql.js';
-import { letterListSqlContext, LettersExtRepository } from './letters-ext.repository.js';
+import {
+  letterListSqlContext,
+  LettersExtRepository,
+  letterSortSqlContext,
+} from './letters-ext.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -179,7 +183,9 @@ export class LettersExtService {
           useDefaultOrder ? defaultJournalCursor : extCursorSchema,
         ) as ListExtCursor)
       : undefined;
-    if (cursor && !useDefaultOrder) validateExtCursor(cursor, sorts, ctx, []);
+    if (cursor && !useDefaultOrder) {
+      validateExtCursor(cursor, sorts, letterSortSqlContext(ctx), []);
+    }
     const prioritySql =
       useDefaultOrder && (q.box === 'incoming' || q.box === 'outgoing')
         ? requiresMyActionSql(user.id, canRegister, journalStages.registrarStageIds)

@@ -9,16 +9,6 @@ interface PasswordEventPayload {
 }
 
 /**
- * Сдвиг отсечки для `USER_PASSWORD_CHANGED`: `RevokedUsersStore.revoke` добавляет
- * 5-секундный запас (`REVOKE_MARGIN_SECONDS = 5`), поэтому `-6_000 мс` выставляет
- * `revoked-before = floor(eventTime / 1000) - 1`. Старые access-токены мгновенно
- * гасятся (в т.ч. при самостоятельном сбросе #1486 без `USER_PASSWORD_RESET_ISSUED`),
- * а свежий авто-вход пользователя в ту же секунду не отклоняется (аналогично SEC-06
- * в `AuthService.changePassword`).
- */
-const PASSWORD_CHANGED_REVOKE_OFFSET_MS = 6_000;
-
-/**
  * Подписчик `directory.user.password_reset_issued` и
  * `directory.user.password_changed` (#101, #1486).
  *
@@ -26,10 +16,10 @@ const PASSWORD_CHANGED_REVOKE_OFFSET_MS = 6_000;
  * И ставим стоп-лист access-токенов (момент события + штатный запас, #333) —
  * сотрудник теряет доступ сразу, а не через 15 минут.
  *
- * Смена пароля (`USER_PASSWORD_CHANGED`): гасим все сессии ДО события и ставим
- * стоп-лист access-токенов с отсечкой `floor(eventTime / 1000) - 1` (чтобы закрыть
- * старые access-JWT и при самостоятельном сбросе «Забыли пароль?» #1486, не мешая
- * авто-входу после принятия ссылки).
+ * Смена пароля (`USER_PASSWORD_CHANGED`): гасим все сессии ДО события (включая их `sid`
+ * в Redis, идемпотентно на ретраях) и ставим стоп-лист access-токенов с отсечкой `marginSeconds: -1`,
+ * чтобы ранее выданные сессии были заблокированы по `sid`, а немедленный авто-вход после сброса
+ * пароля в ту же секунду не получал 401 (#1486, W1-03).
  * Идемпотентен: повторный updateMany — no-op, маркер пишется только вперёд.
  */
 @Injectable()
@@ -38,6 +28,8 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
     DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
     DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
   ] as const;
+  /** Критичный обработчик отзыва при смене/сбросе пароля: завершается до fanout (W1-07, W1-17). */
+  static readonly critical = true;
 
   constructor(
     private readonly authRepository: AuthRepository,
@@ -51,16 +43,16 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
     // Гасим только сессии, существовавшие до события: авто-вход после
     // установки пароля (#101) создаёт новую сессию ПОЗЖЕ и не должна быть
     // отозвана повторной доставкой password_changed.
-    await this.authRepository.revokeSessionsBefore(userId, eventAt);
+    const revokedIds = (await this.authRepository.revokeSessionsBefore(userId, eventAt)) ?? [];
+    for (const sid of revokedIds) {
+      await this.revokedUsers.revokeSession(sid);
+    }
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED) {
       await this.revokedUsers.revoke(userId, eventAt);
       return;
     }
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_CHANGED) {
-      await this.revokedUsers.revoke(
-        userId,
-        new Date(eventAt.getTime() - PASSWORD_CHANGED_REVOKE_OFFSET_MS),
-      );
+      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: -1 });
     }
   }
 }

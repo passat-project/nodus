@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type { Redis } from 'ioredis';
@@ -8,19 +8,23 @@ import { DOMAIN_EVENTS_STREAM, type RealtimeEnvelope } from '@nodus/contracts';
 import { PrismaService } from '../database/prisma.service.js';
 import { isWorkersDisabled } from '../redis/bullmq-helpers.js';
 import { REDIS_CLIENT } from '../redis/redis.module.js';
+import {
+  awaitWithTimeout,
+  CRITICAL_DELIVERY_BEFORE_FANOUT_EVENTS,
+  DISPATCHER_SHUTDOWN_WAIT_MS,
+} from './event-dispatcher.config.js';
+import { EventDispatcher } from './event-dispatcher.js';
 
-/** Период опроса outbox: бюджет p95 доставки <200 мс (НФТ #104); раунд 2 —
- * 50 мс (вдвое лучше бюджет доставки «commit → браузер», владелец видел
- * задержки; приборная правда была <200 мс, но запас не лишний). */
+/** Период опроса outbox: бюджет p95 доставки <200 мс (НФТ #104). */
 const POLL_INTERVAL_MS = 50;
 /** Страница чтения: 500 сообщ/мин пик — с запасом на пачки правок/прочтений. */
 const BATCH_LIMIT = 200;
-/**
- * Хвост стрима: история в стриме не нужна (клиент ресинхронизируется рефечем),
- * 10 000 записей перекрывают > 6 мин пикового шторма при рестарте gateway и
- * жёстко ограничивают расход RAM Redis Stream даже при пакетных событиях (#1281).
- */
+/** Потолок длины стрима Redis (ограничение RAM даже при пакетных событиях, #1281). */
 const STREAM_MAXLEN = 10_000;
+/** Таймаут выполнения `pipeline.exec()` (защита от зависания при `maxRetriesPerRequest: null`, W1-18). */
+const PUBLISH_EXEC_TIMEOUT_MS = 5_000;
+/** Максимум ожидания критичного обработчика перед отправкой ревокации в gateway (W1-07). */
+const CRITICAL_DELIVERY_MAX_WAIT_MS = 5_000;
 
 interface PendingEventRow {
   id: string;
@@ -30,55 +34,35 @@ interface PendingEventRow {
   createdAt: Date;
   /** Автор действия (`events.actor_id`); null — системное событие. */
   actorId: string | null;
+  /** Момент завершения всех outbox-обработчиков (для проверки готовности ревокации, W1-07). */
+  publishedAt?: Date | null;
 }
 
 /**
- * Издатель realtime-фанута (#104, #100): читает хвост outbox `events` со ВСЕМИ
- * доменными событиями (фильтр `chat.%` снят #100 — модуль notifications
- * расходует тот же конвейер; gateway неизвестные ему типы игнорирует) и
- * публикует их в Redis Stream `nodus:domain:events` (consumer — WS-gateway).
- * Это отдельный лёгкий поллер, а не EventDispatcher: тот доставляет события
- * внутрибоксовым обработчикам (1 с), здесь бюджет — <200 мс до браузера.
+ * Издатель realtime-фанута (#104, #100): читает хвост outbox `events` с `fanout_at IS NULL`
+ * и публикует их в Redis Stream `nodus:domain:events` (consumer — WS-gateway).
  *
- * Курсор — множество строк с `fanout_at IS NULL`, а НЕ `seq > checkpoint`:
- * seq выделяется последовательностью БД ВНУТРИ незакоммиченной транзакции,
- * поэтому событие, закоммиченное позже соседа с большим seq, seq-курсор
- * перепрыгивает навсегда («отправил, а не пришло» без следов в логах —
- * аудит #123). Метка `fanout_at` ставится ПОСЛЕ успешного XADD: поздно
- * закоммиченное событие подберётся следующим тиком, а нормальные идут с
- * бюджетом 50 мс. Порядок выдачи — по seq; инверсию порядка приёма клиент
- * ловит «дырой» seq и откатывается к рефечу (ws-apply).
- *
- * Гарантии: at-least-once (крэш между XADD и меткой → повторная публикация
- * батча; дубли для gateway безвредны). Bootstrap: история до max(seq)
- * помечается опубликованной разом — в стрим льётся только живой хвост;
- * закоммиченное «в щель» bootstrap-а событие метки не получает и доедет.
+ * Для событий отзыва доступа (`CRITICAL_DELIVERY_BEFORE_FANOUT_EVENTS`) ждёт доставки
+ * критичных security-обработчиков `EventDispatcher` (с мгновенным wake-up и потолком 5 с),
+ * чтобы исключить гонку 50 мс vs 250 мс (W1-07). Проверяет `redis.status === 'ready'`,
+ * таймаут и полноту `pipeline.exec()` (W1-18).
  */
 @Injectable()
 export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
-  /** In-flight проход публикации (null — прохода нет). Параллельный вызов
-   *  ЖДЁТ чужой проход и делает свой, а не уходит молча no-op'ом: ручной
-   *  прогон поверх фонового тикера читал «пусто» до записи свежих событий —
-   *  тот же класс гонки, что у диспетчера (#212), флейк интеграционных CI
-   *  (#358). */
   private pass: Promise<void> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly logger: PinoLogger,
+    @Optional() private readonly dispatcher?: EventDispatcher,
   ) {
     this.logger.setContext(RedisStreamPublisher.name);
   }
 
   async onModuleInit(): Promise<void> {
-    // В обслуживающих CLI (`search:reindex`, `NODUS_WORKERS_DISABLED=1`) запрещено
-    // запускать bootstrap UPDATE fanout_at = now() — иначе пропадут живые WS-события прода (#1264).
     if (isWorkersDisabled()) return;
-    // DATA-09: помечаем опубликованной только старую историю старше 5 минут —
-    // свежие события (вкл. `user.deactivated`, `member_removed`, произошедшие
-    // прямо перед рестартом API) не теряются и уедут в Redis Stream на первом тике.
     const marked = await this.prisma.$executeRaw(
       Prisma.sql`UPDATE events SET fanout_at = now()
                  WHERE fanout_at IS NULL
@@ -87,23 +71,22 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
     );
     this.logger.info({ marked }, 'fanout bootstrap: stale history (>5m) marked published');
     this.timer = setInterval(() => {
-      // Фоновый тик при живом проходе — пропуск, не очередь: иначе при
-      // зависшем Redis (offline-очередь ioredis) копились бы тысячи
-      // ожидающих тиков. Ждёт чужой проход только ручной вход (тесты).
       if (!this.pass) void this.publishPending();
     }, POLL_INTERVAL_MS);
     this.timer.unref();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
+      this.timer = null;
+    }
+    if (this.pass) {
+      await awaitWithTimeout(this.pass, DISPATCHER_SHUTDOWN_WAIT_MS);
     }
   }
 
-  /** Один проход публикации (также используется интеграционными тестами).
-   *  Проходы не накладываются, но конкурентный вызов ДОЖИДАЕТСЯ чужого прохода
-   *  и стартует свой — вызов никогда не «пустой». */
+  /** Один проход публикации (также используется интеграционными тестами). */
   async publishPending(): Promise<void> {
     while (this.pass) {
       await this.pass;
@@ -118,18 +101,23 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
 
   private async runPass(): Promise<void> {
     try {
+      // Не накапливаем команды в offline-очереди ioredis при обрыве Redis (W1-18).
+      if (this.redis.status !== 'ready') return;
       const rows = await this.prisma.$queryRaw<PendingEventRow[]>(
-        Prisma.sql`SELECT id, seq, type, payload, created_at AS "createdAt", actor_id AS "actorId"
+        Prisma.sql`SELECT id, seq, type, payload, created_at AS "createdAt",
+                          actor_id AS "actorId", published_at AS "publishedAt"
                    FROM events
                    WHERE fanout_at IS NULL
                    ORDER BY seq ASC
                    LIMIT ${BATCH_LIMIT}`,
       );
-      if (rows.length === 0) {
-        return;
-      }
+      if (rows.length === 0) return;
+
+      const readyRows = await this.filterReadyForFanout(rows);
+      if (readyRows.length === 0) return;
+
       const pipeline = this.redis.multi();
-      for (const row of rows) {
+      for (const row of readyRows) {
         const envelope: RealtimeEnvelope = {
           type: row.type,
           payload: row.payload,
@@ -147,20 +135,92 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
           JSON.stringify(envelope),
         );
       }
-      const results = await pipeline.exec();
-      const failed = results?.findIndex(([err]) => err !== null) ?? -1;
-      if (failed >= 0) {
-        // Метки не ставим: батч повторится целиком (дубликаты отстреляют
-        // в gateway как лишние инвалидации — безвредно).
-        throw results![failed]![0];
+      const results = await this.execWithTimeout(pipeline.exec());
+      if (!results || results.length !== readyRows.length) {
+        throw new Error(
+          `Redis pipeline exec returned incomplete results (${results?.length ?? 'null'} of ${readyRows.length})`,
+        );
       }
-      const ids = rows.map((row) => row.id);
+      const failed = results.findIndex(([err]) => err !== null);
+      if (failed >= 0) {
+        throw results[failed]![0];
+      }
+      const ids = readyRows.map((row) => row.id);
       await this.prisma.$executeRaw(
         Prisma.sql`UPDATE events SET fanout_at = now()
                    WHERE id = ANY(${ids}::uuid[]) AND fanout_at IS NULL`,
       );
     } catch (error) {
       this.logger.error({ err: error }, 'chat fanout publish failed, will retry');
+    }
+  }
+
+  /** Откладывает события отзыва доступа до доставки критичных security-обработчиков (W1-07). */
+  private async filterReadyForFanout(rows: PendingEventRow[]): Promise<PendingEventRow[]> {
+    if (!this.dispatcher) return rows;
+    const now = Date.now();
+    const pendingCritical = rows.filter((row) => {
+      if (row.publishedAt) return false;
+      if (!CRITICAL_DELIVERY_BEFORE_FANOUT_EVENTS.has(row.type)) return false;
+      if (this.dispatcher!.getCriticalHandlers(row.type).length === 0) return false;
+      // Предохранитель: если критичный обработчик застрял > 5 с (напр. Redis стоп-листа упал),
+      // всё равно отправляем ревокацию в gateway (там сработает in-memory watermark).
+      return now - row.createdAt.getTime() < CRITICAL_DELIVERY_MAX_WAIT_MS;
+    });
+    if (pendingCritical.length === 0) return rows;
+
+    const eventIds = pendingCritical.map((r) => r.id);
+    const deliveries = await this.prisma.eventDelivery.findMany({
+      where: { eventId: { in: eventIds } },
+      select: { eventId: true, handler: true },
+    });
+    const deliveredByEvent = new Map<string, Set<string>>();
+    for (const d of deliveries) {
+      const set = deliveredByEvent.get(d.eventId) ?? new Set<string>();
+      set.add(d.handler);
+      deliveredByEvent.set(d.eventId, set);
+    }
+
+    const deferred = new Set<string>();
+    for (const row of pendingCritical) {
+      const required = this.dispatcher.getCriticalHandlers(row.type);
+      const done = deliveredByEvent.get(row.id);
+      if (!required.every((h) => done?.has(h))) {
+        deferred.add(row.id);
+      }
+    }
+    if (deferred.size > 0) {
+      // Будим диспетчер без накопления очереди (coalescing, W1-07).
+      if (typeof this.dispatcher.wakeUp === 'function') {
+        this.dispatcher.wakeUp([...deferred]);
+      } else {
+        void this.dispatcher.dispatchPending().catch(() => undefined);
+      }
+    }
+    return deferred.size === 0 ? rows : rows.filter((r) => !deferred.has(r.id));
+  }
+
+  /** Выполняет `pipeline.exec()` с конечным таймаутом (W1-18). */
+  private async execWithTimeout(
+    execPromise: Promise<[Error | null, unknown][] | null>,
+  ): Promise<[Error | null, unknown][] | null> {
+    let timer: NodeJS.Timeout | null = null;
+    try {
+      return await Promise.race([
+        execPromise,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error(`Redis stream publish timed out after ${PUBLISH_EXEC_TIMEOUT_MS}ms`),
+              ),
+            PUBLISH_EXEC_TIMEOUT_MS,
+          );
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 }

@@ -8,9 +8,12 @@ import { ChatEventsConsumer } from './fanout.ts';
 import { buildHealthPayload } from './health-payload.ts';
 import type { MembershipStore, UserStatusReader } from './membership.ts';
 import { PresenceTracker, type PresenceOnlineStore } from './presence.ts';
-import type { TokenRevokedChecker } from './revoked.ts';
-import { registerRoomHandlers, userRoom } from './rooms.ts';
+import { LocalRevocationCache, type TokenRevokedChecker } from './revoked.ts';
+import { registerRoomHandlers, sessionRoom, userRoom } from './rooms.ts';
 import { TypingThrottler } from './typing.ts';
+
+/** Период проверки истечения `exp` на открытых WS-сокетах (30 с, W1-04). */
+const EXP_SWEEP_INTERVAL_MS = 30_000;
 
 export interface GatewayDeps {
   jwtSecret: string;
@@ -60,25 +63,35 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
   const io = new Server(httpServer);
   const verify: AccessTokenVerifier = createAccessTokenVerifier(deps.jwtSecret);
   const isTokenRevoked = deps.isTokenRevoked;
+  const localRevocations = new LocalRevocationCache();
   const typing = new TypingThrottler(io, deps.store);
   const presence = new PresenceTracker(deps.store, io, {
     onlineStore: deps.presenceOnlineStore,
   });
 
+  // Периодическая проверка `exp` на открытых сокетах (W1-04): протухший JWT
+  // получает `auth:reauth` и разрыв (живой клиент бесшовно обновит токен через refresh).
+  const expSweepTimer = setInterval(() => {
+    const now = Date.now();
+    for (const socket of io.sockets.sockets.values()) {
+      const expiresAtMs = (socket.data as { expiresAtMs?: number | null }).expiresAtMs;
+      if (typeof expiresAtMs === 'number' && now >= expiresAtMs) {
+        socket.emit('auth:reauth', { reason: 'token_expired' });
+        socket.disconnect(true);
+      }
+    }
+  }, EXP_SWEEP_INTERVAL_MS);
+  expSweepTimer.unref();
+
   io.use((socket, next) => {
-    // Middleware socket.io ждёт void: промис проверки разворачиваем сами.
-    // 'unauthorized' — токен не годен или учётка деактивирована (#320: access-
-    // JWT живёт до 15 мин, статус перечитывается на каждом хендшейке) —
-    // клиент делает refresh, у деактивированного он не проходит;
-    // 'unavailable' — сбой БД: хендшейк закрыт (fail-closed), клиент
-    // повторяет с экспонентой, без шторма refresh.
     void (async () => {
       const identity = await verify(socket.handshake.auth?.token);
       if (!identity) return next(new Error('unauthorized'));
-      // Стоп-лист access-токенов (#333/#101): деактивация, смена ролей, выпуск
-      // reset-ссылки. Старый токен не должен пустить обратно в WS после того,
-      // как HTTP уже отвечает 401. Redis недоступен — fail-open внутри чека.
-      if (isTokenRevoked && (await isTokenRevoked(identity.userId, identity.issuedAtSeconds))) {
+      if (
+        localRevocations.isRevoked(identity.userId, identity.issuedAtSeconds, identity.sid) ||
+        (isTokenRevoked &&
+          (await isTokenRevoked(identity.userId, identity.issuedAtSeconds, identity.sid)))
+      ) {
         return next(new Error('unauthorized'));
       }
       let active: boolean;
@@ -89,21 +102,23 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
         return next(new Error('unavailable'));
       }
       if (!active) return next(new Error('unauthorized'));
+      // Повторная проверка локального стоп-листа после await БД (закрывает TOCTOU-гонку хендшейка).
+      if (localRevocations.isRevoked(identity.userId, identity.issuedAtSeconds, identity.sid)) {
+        return next(new Error('unauthorized'));
+      }
       socket.data.userId = identity.userId;
+      socket.data.sid = identity.sid;
+      socket.data.issuedAtSeconds = identity.issuedAtSeconds;
+      socket.data.expiresAtMs =
+        identity.expiresAtSeconds !== undefined ? identity.expiresAtSeconds * 1000 : null;
       next();
     })().catch((error: unknown) => {
-      // Страховка: неожиданный сбой проверки — отказ, а не unhandled
-      // rejection (Node роняет процесс — gateway лёг бы для всех).
       console.error('[gateway] handshake check failed:', error);
       next(new Error('unauthorized'));
     });
   });
 
   io.on('connection', (socket: Socket) => {
-    // Обработчики и регистрация сокета в presence выполняются СИНХРОННО:
-    // клиент может прислать conv:join или presence.activity раньше, чем
-    // завершится async-подготовка (user-комната, presence с PG-запросом) —
-    // без этого раннее событие теряется безвозвратно (#772).
     registerRoomHandlers(socket, deps.store);
     presence.register(socket);
     socket.on(REALTIME_EVENTS.PRESENCE_ACTIVITY, (payload: unknown) => {
@@ -117,18 +132,29 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       typing.forget(socket.data.userId as string);
     });
     void (async () => {
-      await socket.join(userRoom(socket.data.userId as string));
+      const userId = socket.data.userId as string;
+      const sid =
+        typeof socket.data.sid === 'string' && socket.data.sid.length > 0 ? socket.data.sid : null;
+      const issuedAtSeconds = socket.data.issuedAtSeconds as number | undefined;
+      await socket.join(userRoom(userId));
+      if (sid) {
+        await socket.join(sessionRoom(sid));
+      }
+      // TOCTOU-проверка после входа в комнаты: если отзыв пришёл, пока сокет ещё не был в комнате, рвём сразу.
+      if (localRevocations.isRevoked(userId, issuedAtSeconds, sid)) {
+        socket.disconnect(true);
+        return;
+      }
       await presence.connect(socket);
     })().catch((error: unknown) => {
       console.error('[gateway] connection setup failed:', error);
-      // Закрываем только транспорт, а не шлём server disconnect: на `io server disconnect`
-      // клиент Socket.IO отключает автореконнект, тогда как сбой БД при подключении — транзиентный.
       socket.conn.close();
     });
   });
 
   const consumerInstance = new ChatEventsConsumer(deps.redis, io, deps.store, {
     group: deps.consumerGroup,
+    localRevocations,
   });
   consumer = consumerInstance;
 
@@ -140,10 +166,9 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       return consumerInstance.start();
     },
     async close() {
+      clearInterval(expSweepTimer);
       presence.stop();
       await consumer.stop();
-      // io.close() закрывает и привязанный httpServer; явный close ниже —
-      // страховка (на уже закрытом сервере колбэк получит ошибку — игнор).
       await io.close();
       await new Promise<void>((resolve) => {
         httpServer.close(() => {

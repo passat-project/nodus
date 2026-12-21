@@ -106,4 +106,33 @@ describe('registerRoomHandlers (conv:join/leave)', () => {
     expect(socketConvRooms(socket).size).toBe(0);
     await expect(join(handlers, { conversationId: CONV })).resolves.toEqual({ ok: true });
   });
+
+  it('W1-12: невалидный ack не бросает TypeError, а параллельная пачка ограничена MAX_INFLIGHT и MAX_ROOMS', async () => {
+    const { socket, handlers } = fakeSocket();
+    let release!: () => void;
+    const gate = new Promise<boolean>((r) => {
+      release = () => r(true);
+    });
+    const store: MembershipStore = {
+      isMember: vi.fn(() => gate),
+      memberIds: vi.fn(async () => []),
+      userRef: vi.fn(),
+    };
+    registerRoomHandlers(socket, store);
+
+    // Невалидный ack (число вместо функции) не падает.
+    expect(() =>
+      handlers.get('conv:join')!({ conversationId: 'bad' }, 123 as unknown as (r: unknown) => void),
+    ).not.toThrow();
+
+    // 6 параллельных conv:join: первые 5 занимают in-flight слоты, 6-й получает rate_limited.
+    const pending = Array.from({ length: 6 }, (_, i) =>
+      join(handlers, { conversationId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}` }),
+    );
+    const sixth = await pending[5];
+    expect(sixth).toEqual({ ok: false, error: 'rate_limited' });
+    release();
+    const settled = await Promise.all(pending.slice(0, 5));
+    expect(settled.every((r) => (r as { ok: boolean }).ok)).toBe(true);
+  });
 });

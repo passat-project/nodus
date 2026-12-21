@@ -74,9 +74,9 @@ WebSocket-gateway портала (I1: отдельный процесс): Socket
 
 | Направление     | Событие                               | Payload                                                                                                                                                                                                                                    |
 | --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| клиент → сервер | `conv:join`                           | `{conversationId}` + ack `{ok, error?}` — подписка на комнату беседы (только член; `bad_request`/`forbidden`/`room_limit`/`unavailable`)                                                                                                   |
+| клиент → сервер | `conv:join`                           | `{conversationId}` + ack `{ok, error?}` — подписка на комнату беседы (только член; `bad_request`/`forbidden`/`room_limit`/`rate_limited`/`unavailable`; лимит in-flight 5, rate-limit 60/10 с, отдельный PG-пул)                           |
 | клиент → сервер | `conv:leave`                          | `{conversationId}`                                                                                                                                                                                                                         |
-| клиент → сервер | `chat.typing`                         | `{conversationId, threadRootId?}` — троттл ~3 с на пользователя-беседу(-тред); рассылка: conv-комната + user-комнаты участников без автора (threadRootId — печать в трэде: ТОЛЬКО conv-комната, раунд 3)                                   |
+| клиент → сервер | `chat.typing`                         | `{conversationId, threadRootId?}` — троттл ~3 с на `(userId, conversationId)` + per-user rate-limit 20/10 с; рассылка: conv-комната + user-комнаты участников без автора (threadRootId — печать в трэде: ТОЛЬКО conv-комната, раунд 3)     |
 | клиент → сервер | `presence.activity`                   | `{active: boolean}` — сигнал активности/неактивности сокета (#772; антифлуд 20/10 с на пользователя по всем сокетам); клиент шлёт при connect, смене `presenceActive` и heartbeat раз в 60 с; порог `away` — 5 мин, фоновый `sweep` — 30 с |
 | сервер → клиент | `chat.*` (каталог api-conventions.md) | envelope `{type, payload, seq, ts, actorId?}`                                                                                                                                                                                              |
 | сервер → клиент | `chat.typing`                         | `{conversationId, userId, threadRootId?}` — кроме сокетов автора; threadRootId показывает шапка окна треда, списки бесед его игнорируют                                                                                                    |
@@ -84,7 +84,7 @@ WebSocket-gateway портала (I1: отдельный процесс): Socket
 | сервер → клиент | `presence.updated`                    | `PresenceEntry` — всем (комната `presence`)                                                                                                                                                                                                |
 
 Комнаты: `conv:{conversationId}` — join только членам, потолок 50/сокет;
-`user:{userId}` — автоматически после auth; `presence` — все аутентифицированные.
+`user:{userId}` и `session:{sid}` — автоматически после auth; `presence` — все аутентифицированные.
 
 Роутинг событий: беседа → `conv:{id}`; `message_sent/edited/deleted` → плюс
 user-комнаты участников (список бесед); `message_read` → `conv:{id}` +
@@ -124,22 +124,7 @@ emit для ВСЕХ событий (#328); доменные составы со
 - **Reconnect-догрузка по seq**: клиент хранит seq (в envelope), но REST-эндпоинт
   `/events?after_seq=` ещё не нужен — после reconnect клиент инвалидирует всё
   чат-дерево ключей и рефечит. Появится при масштабировании истории.
-- **Auth**: stateless HS256 (тот же формат, что apps/api); сессии (sid) не
-  проверяются — отозванная сессия живёт ≤ TTL access-токена (15 мин).
-  Деактивация и выпуск reset-ссылки рвут уже открытые сокеты (см. выше), а
-  **хендшейк читает стоп-лист access-токенов** (`nodus:auth:revoked-before:<userId>`,
-  тот же ключ, что пишет apps/api, `revoked.ts`) на ОТДЕЛЬНОМ неблокирующем
-  Redis-соединении (`gateway:auth`; fanout занят `XREADGROUP BLOCK`): старым
-  токеном после деактивации/сброса пароля переподключиться нельзя. Redis не
-  ready или не ответил за 300 мс — fail-open (портал не встаёт), статус учётки
-  всё равно проверяется.
-  **Статус учётки
-  перечитывается на каждом хендшейке** (#320, `isActiveUser` — один SELECT
-  без кэша): новый хендшейк деактивированного с ещё живым access-токеном
-  (перезагрузка вкладки) отклоняется `unauthorized` — refresh у него не
-  проходит, клиент остаётся анонимом. Сбой БД на проверке — отказ
-  `unavailable` (fail-closed); клиент повторяет с экспонентой без refresh
-  (Socket.IO после отказа middleware сам не переподключается).
+- **Auth**: HS256 (алгоритм закреплён явно), проверка стоп-листа `nodus:auth:revoked-before:<userId>` и `nodus:auth:revoked-sid:<sid>` одним `MGET` на неблокирующем `gateway:auth`, плюс локальный 16-минутный in-memory watermark (`LocalRevocationCache`, перекрывает 15-мин TTL access-JWT с запасом) с TOCTOU-перепроверкой после `isActiveUser` и `socket.join`. Одиночный отзыв (`directory.user.session_revoked`) рвёт сокеты в `session:{sid}`, а фоновый sweep каждые 30 с проверяет `exp` на открытых сокетах и отправляет `auth:reauth` при истечении JWT. Статус учётки перечитывается на каждом хендшейке (#320, `isActiveUser`). `/health` отдаёт `503`, если fanout не запущен или consumer group не создана.
 - **Presence**: состояния `online` / `away` / `offline` (#772: `online`, если есть активный сокет ≤ 5 мин; `away`, если сокеты есть, но все неактивны; `offline`, если сокетов нет); эфемерно в памяти процесса gateway (в БД не хранится; общий Redis-слой для нескольких инстансов — отдельный issue). Дополнительно состояние `online` зеркалируется в Redis-ключ `nodus:presence:online:<userId>` (`EX 150`, троттлинг `SET` 30 с со сбросом при `DEL` на переходе в `away`/`offline`) через неблокирующее соединение `authRedis` (fail-open, #1624) — `apps/api` читает его одним `MGET` для мультидевайсной паузы Web Push. Снимок (`presence.snapshot`) приходит подключению и включает `away`; `presence.updated` рассылается всем только при смене агрегированного статуса.
 - Структурное логирование (pino) — вместе с core-механизмами (issue #2/#3).
 

@@ -33,7 +33,10 @@ const MEMBER_IDS_CACHE_MAX = 5_000;
 /** Короткий TTL кэша участников беседы (#1431): снимает нагрузку PG на LIST_EVENTS/typing;
  *  инвалидируется мгновенно по событиям chat.member_added/member_removed. */
 const MEMBER_IDS_TTL_MS = 30_000;
-const POOL_MAX = 10;
+/** Пул fanout/хендшейков/presence (изолирован от клиентского `conv:join`, W1-12). */
+const POOL_MAX = 8;
+/** Выделенный пул для клиентских проверок `conv:join` (`isMember`), чтобы флуд не стопорил fanout (W1-12). */
+const JOIN_POOL_MAX = 4;
 /** Таймауты пула Postgres в gateway: сбой БД не должен бесконечно вешать хендшейки. */
 const POOL_CONNECTION_TIMEOUT_MS = 5_000;
 const POOL_STATEMENT_TIMEOUT_MS = 5_000;
@@ -45,6 +48,7 @@ interface UserRefRow {
 }
 
 export class PgMembershipStore implements MembershipStore, UserStatusReader {
+  private readonly joinPool: Pool;
   private readonly pool: Pool;
   private readonly refCache = new Map<string, { ref: UserRef | null; expiresAt: number }>();
   /** Singleflight для профилей пользователей: исключает дубли SELECT при рестарте. */
@@ -57,6 +61,15 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
   private readonly memberEpochs = new Map<string, number>();
 
   constructor(databaseUrl: string) {
+    this.joinPool = new Pool({
+      connectionString: databaseUrl,
+      max: JOIN_POOL_MAX,
+      connectionTimeoutMillis: POOL_CONNECTION_TIMEOUT_MS,
+      statement_timeout: POOL_STATEMENT_TIMEOUT_MS,
+    });
+    this.joinPool.on('error', (error: unknown) => {
+      console.error('[gateway] pg joinPool idle error:', error);
+    });
     this.pool = new Pool({
       connectionString: databaseUrl,
       max: POOL_MAX,
@@ -71,7 +84,7 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
   }
 
   async isMember(userId: string, conversationId: string): Promise<boolean> {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.joinPool.query(
       'SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2 LIMIT 1',
       [conversationId, userId],
     );
@@ -197,6 +210,6 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    await Promise.all([this.pool.end(), this.joinPool.end()]);
   }
 }

@@ -5,6 +5,7 @@ import { createRedisClient } from './redis-connection.js';
 
 /** Токен подключения Redis (конвенция ключей — `nodus:<module>:*`). */
 export const REDIS_CLIENT = 'REDIS_CLIENT';
+const REDIS_QUIT_TIMEOUT_MS = 2_000;
 
 /**
  * Общий клиент Redis: идемпотентность (ADR-0005), кэши; позже — BullMQ.
@@ -32,8 +33,25 @@ export const REDIS_CLIENT = 'REDIS_CLIENT';
 export class RedisModule implements OnModuleDestroy {
   constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
 
-  /** Явно закрывает общий клиент Redis и его heartbeat-таймер при shutdown. */
-  onModuleDestroy(): void {
-    this.redis.disconnect();
+  /** Мягко завершает соединение Redis (`quit`) с таймаутом и fallback на `disconnect` (W1-18). */
+  async onModuleDestroy(): Promise<void> {
+    if (this.redis.status !== 'ready') {
+      this.redis.disconnect();
+      return;
+    }
+    let timer: NodeJS.Timeout | null = null;
+    try {
+      await Promise.race([
+        this.redis.quit(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Redis quit timeout')), REDIS_QUIT_TIMEOUT_MS);
+          timer.unref();
+        }),
+      ]);
+    } catch {
+      this.redis.disconnect();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 }

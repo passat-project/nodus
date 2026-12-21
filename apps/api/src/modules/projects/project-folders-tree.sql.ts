@@ -122,9 +122,11 @@ export function resolvedKeysetAfterSql(
         ? Prisma.sql`${val}::numeric`
         : field.cast === 'timestamptz'
           ? Prisma.sql`${val}::timestamptz`
-          : cCollate
-            ? Prisma.sql`(${val}::text COLLATE "C")`
-            : Prisma.sql`${val}::text`;
+          : field.cast === 'uuid'
+            ? Prisma.sql`${val}::uuid`
+            : cCollate
+              ? Prisma.sql`(${val}::text COLLATE "C")`
+              : Prisma.sql`${val}::text`;
     const op = Prisma.raw(dir === 'desc' ? '<' : '>');
     return Prisma.sql`(${field.expr} IS NULL OR ${field.expr} ${op} ${param} OR (${field.expr} = ${param} AND ${rest}))`;
   };

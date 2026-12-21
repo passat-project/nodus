@@ -11,11 +11,14 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { isValidIsoCalendarDate } from '../../../core/lists/list-ext-cursor.js';
 import {
+  cursorSelectSql,
   fieldSql,
   groupKeySql,
   keysetAfterSql,
   orderSql,
+  timestamptzCursorSql,
   totalSelectSql,
   type ListExtCursor,
   type ListSqlContext,
@@ -78,11 +81,12 @@ export class TasksExtRepository {
     let keyset: Prisma.Sql | null = null;
     if (cursor) {
       if (useActivity && typeof cursor.o[0] === 'string') {
-        const dt = new Date(cursor.o[0]);
-        if (Number.isNaN(dt.getTime())) {
+        if (!isValidIsoCalendarDate(cursor.o[0])) {
           throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
         }
-        keyset = Prisma.sql`((t.updated_at < ${dt}::timestamptz) OR (t.updated_at = ${dt}::timestamptz AND t.id < ${cursor.id}::uuid))`;
+        // Передаём ISO-строку напрямую в `::timestamptz`, сохраняя микросекунды (W1-16).
+        const ts = cursor.o[0];
+        keyset = Prisma.sql`((t.updated_at < ${ts}::timestamptz) OR (t.updated_at = ${ts}::timestamptz AND t.id < ${cursor.id}::uuid))`;
       } else if (useStage && typeof cursor.o[0] === 'string') {
         keyset = Prisma.sql`((t.stage_order > ${cursor.o[0]}::text) OR (t.stage_order = ${cursor.o[0]}::text AND t.id > ${cursor.id}::uuid))`;
       } else {
@@ -93,14 +97,14 @@ export class TasksExtRepository {
       sorts.some((s) => s.field === 'decidedBy' || s.field === 'decidedAt') ||
       whereNeedsDecided(where);
     const extraSortSelect = useActivity
-      ? Prisma.sql`, t.updated_at AS s0`
+      ? Prisma.sql`, (${timestamptzCursorSql(Prisma.sql`t.updated_at`)}) AS s0`
       : useStage
         ? Prisma.sql`, t.stage_order AS s0`
         : sorts.length > 0
           ? Prisma.sql`, ${Prisma.join(
               sorts.map(
                 (sort, i) =>
-                  Prisma.sql`(${fieldSql(sort.field, ctx).expr}) AS s${Prisma.raw(String(i))}`,
+                  Prisma.sql`(${cursorSelectSql(fieldSql(sort.field, ctx))}) AS s${Prisma.raw(String(i))}`,
               ),
               ', ',
             )}`
@@ -268,7 +272,7 @@ export class TasksExtRepository {
             ? Prisma.sql`, ${Prisma.join(
                 sorts.map(
                   (sort, i) =>
-                    Prisma.sql`(${fieldSql(sort.field, ctx).expr}) AS s${Prisma.raw(String(i))}`,
+                    Prisma.sql`(${cursorSelectSql(fieldSql(sort.field, ctx))}) AS s${Prisma.raw(String(i))}`,
                 ),
                 ', ',
               )}`

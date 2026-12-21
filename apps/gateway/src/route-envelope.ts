@@ -6,7 +6,6 @@ import {
   CUSTOM_FIELD_CATALOG_EVENTS,
   CUSTOM_FIELD_EVENTS,
   DICTIONARY_CATALOG_EVENTS,
-  DIRECTORY_EVENTS,
   HOME_BROADCAST_EVENTS,
   NOTIFICATION_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
@@ -31,24 +30,26 @@ import {
   routeTaskEvent,
   stripServiceAudience as withoutAudience,
 } from './route-task-event.ts';
+import type { LocalRevocationCache } from './revoked.ts';
+import {
+  ROLE_ACCESS_CHANGED_EVENT,
+  routeRevocationEvent,
+  USER_DEACTIVATED_EVENT,
+  USER_PASSWORD_CHANGED_EVENT,
+  USER_PASSWORD_RESET_ISSUED_EVENT,
+  USER_SESSION_REVOKED_EVENT,
+  USER_SESSIONS_REVOKED_EVENT,
+} from './route-revocation-events.ts';
 import { convRoom, PRESENCE_ROOM, userRoom } from './rooms.ts';
 
-/** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
-export const USER_DEACTIVATED_EVENT = DIRECTORY_EVENTS.USER_DEACTIVATED;
-
-/** Выпуск reset-ссылки: старые access-токены уже в стоп-листе API (#101) —
- *  открытые сокеты пользователя тоже рвём (клиент войдёт заново). */
-export const USER_PASSWORD_RESET_ISSUED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED;
-
-/** Фактическая смена пароля: сокеты, открытые по старому паролю, не должны
- *  жить после ротации (легитимный клиент переподключится после входа). */
-export const USER_PASSWORD_CHANGED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_CHANGED;
-
-/** Массовый отзыв сессий (`logout-all` / смена пароля в профиле, SEC-06). */
-export const USER_SESSIONS_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSIONS_REVOKED;
-
-/** Смена прав или состава роли (SEC-18): клиенты обязаны перепройти хендшейк со свежим JWT. */
-export const ROLE_ACCESS_CHANGED_EVENT = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
+export {
+  ROLE_ACCESS_CHANGED_EVENT,
+  USER_DEACTIVATED_EVENT,
+  USER_PASSWORD_CHANGED_EVENT,
+  USER_PASSWORD_RESET_ISSUED_EVENT,
+  USER_SESSION_REVOKED_EVENT,
+  USER_SESSIONS_REVOKED_EVENT,
+};
 
 /** Каталожные события без персональных данных — широковещательно в presence (#428, #431, #556, #1319). */
 const CATALOG_BROADCAST = new Set<string>([
@@ -117,47 +118,14 @@ export async function routeEnvelope(
   io: Server,
   store: MembershipStore,
   incoming: RealtimeEnvelope,
+  localRevocations?: LocalRevocationCache,
 ): Promise<void> {
   // Адресация читается из исходного payload, клиенту уходит envelope без
   // служебного `audience` (#328, #318): список адресатов — для gateway.
   const payload = (incoming.payload ?? {}) as Record<string, unknown>;
   const envelope = withoutAudience(incoming, payload);
 
-  if (
-    envelope.type === USER_DEACTIVATED_EVENT ||
-    envelope.type === USER_PASSWORD_RESET_ISSUED_EVENT ||
-    envelope.type === USER_PASSWORD_CHANGED_EVENT ||
-    envelope.type === USER_SESSIONS_REVOKED_EVENT
-  ) {
-    if (typeof payload.userId === 'string') {
-      const room = userRoom(payload.userId);
-      // При смене пароля с сохранением текущей сессии разрешаем клиенту
-      // попытаться обновить токен: чужие сессии получат 401 и вылетят на логин,
-      // текущая вкладка переподключится бесшовно (SEC-06).
-      if (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true) {
-        io.to(room).emit('auth:reauth', { reason: 'password_changed' });
-      }
-      // close=true: DISCONNECT-пакет уходит до закрытия транспорта (engine.io
-      // дожидается drain), клиент получает `io server disconnect` без автореконнекта.
-      io.in(room).disconnectSockets(true);
-    }
-    if (DIRECTORY_BROADCAST.has(envelope.type)) {
-      io.to(PRESENCE_ROOM).emit(envelope.type, toAnonymizedDirectoryBroadcast(envelope));
-    }
-    return;
-  }
-
-  // SEC-18: смена прав роли отзывает access-токены в API и требует нового
-  // WS-хендшейка со свежим токеном (старые комнаты сбрасываются).
-  if (envelope.type === ROLE_ACCESS_CHANGED_EVENT) {
-    const userIds = Array.isArray(payload.userIds)
-      ? payload.userIds.filter((id): id is string => typeof id === 'string')
-      : [];
-    for (const userId of new Set(userIds)) {
-      const room = userRoom(userId);
-      io.to(room).emit('auth:reauth', { reason: 'role_access_changed' });
-      io.in(room).disconnectSockets(true);
-    }
+  if (routeRevocationEvent(io, envelope, payload, localRevocations)) {
     return;
   }
 

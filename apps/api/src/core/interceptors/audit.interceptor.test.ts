@@ -197,4 +197,21 @@ describe('AuditInterceptor', () => {
     expect(result).toEqual({ id: 't1' });
     expect(audit.append).not.toHaveBeenCalled();
   });
+
+  it('маскирует percent-encoded токен и отрезает #fragment в details.path (W1-10)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'directory.invitation_accepted',
+      entity: 'user',
+    });
+    const context = createContext({
+      url: '/api/v1/%69nvitations/raw-secret-token/accept#frag?x=1',
+    });
+    await lastValueFrom(interceptor.intercept(context, createNext({ id: 'u1' })));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({ path: '/api/v1/invitations/[redacted]/accept' }),
+      }),
+    );
+  });
 });

@@ -53,6 +53,7 @@ gateway.httpServer.listen(config.GATEWAY_PORT, '0.0.0.0', () => {
     .catch((error: unknown) => {
       console.error('gateway: fanout не стартовал:', error);
       process.exitCode = 1;
+      void shutdown('STARTUP_FAILED');
     });
 });
 

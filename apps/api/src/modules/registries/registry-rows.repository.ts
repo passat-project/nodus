@@ -5,6 +5,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import {
+  cursorSelectSql,
   fieldSql,
   groupKeySql,
   keysetAfterSql,
@@ -58,7 +59,9 @@ export class RegistryRowsRepository {
   ): Promise<{ ids: string[]; sortValues: (string | number | null)[][] }> {
     const effectiveSorts: readonly ListSort[] =
       sorts.length > 0 ? sorts : [{ field: 'createdAt', dir: 'desc' }];
-    const sortCols = effectiveSorts.map((s, i) => aliasAs(fieldSql(s.field, ctx).expr, `s${i}`));
+    const sortCols = effectiveSorts.map((s, i) =>
+      aliasAs(cursorSelectSql(fieldSql(s.field, ctx)), `s${i}`),
+    );
     const after = cursor ? keysetAfterSql(cursor, effectiveSorts, ctx) : null;
     const fullWhere = after ? Prisma.sql`(${where}) AND (${after})` : where;
     const orderBy = orderSql(effectiveSorts, ctx);
