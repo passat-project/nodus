@@ -548,6 +548,11 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     const type = await this.projectTypes.findActive(typeId);
     return type !== null;
   }
+
+  /** Возвращает ID всех секретных проектов независимо от флага `projects` (fail-closed для защиты ИИ, #1709). */
+  async allSecretProjectIds(tx?: TransactionClient): Promise<string[]> {
+    return this.projects.secretProjectIds(tx);
+  }
 }
 
 /** Значения строки ссылки с наложением формульного состояния (#657). */

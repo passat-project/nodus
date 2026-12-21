@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PROJECT_EVENTS, SYSTEM_FIELD_IDS, type DomainEvent } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import { TaskChatService } from '../task-chat/task-chat.service.js';
 import { ProjectChatService } from './project-chat.service.js';
 
 /** Поля проекта, обновление которых меняет его карточку/вид в мессенджере без смены имени (#1585). */
@@ -13,6 +14,7 @@ export class ProjectChatHandlers {
   constructor(
     private readonly chat: ProjectChatService,
     private readonly flags: FeatureFlagService,
+    @Optional() private readonly taskChat?: TaskChatService,
   ) {}
 
   async created(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -24,7 +26,10 @@ export class ProjectChatHandlers {
   async participantsChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.flags.isEnabled('chat'))) return;
     const { projectId } = event.payload as { projectId?: string };
-    if (typeof projectId === 'string') await this.chat.sync(projectId, event.actorId);
+    if (typeof projectId !== 'string') return;
+    await this.chat.sync(projectId, event.actorId);
+    // При смене состава проекта пересинхронизируем беседы задач проекта (W11-02, #1709).
+    await this.taskChat?.syncByProject(projectId, event.actorId);
   }
 
   async updated(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -38,6 +43,13 @@ export class ProjectChatHandlers {
     if (typeof name === 'string') await this.chat.renamed(projectId, name, event.actorId);
     await this.chat.sync(projectId, event.actorId);
     await this.chat.syncStatus(projectId, event.actorId);
+    // При переводе проекта в секретный пересинхронизируем беседы его задач (W11-02, #1709).
+    if (
+      fields?.includes('visibility') ||
+      typeof (event.payload as { visibility?: unknown }).visibility === 'string'
+    ) {
+      await this.taskChat?.syncByProject(projectId, event.actorId);
+    }
     if (fields?.some((field) => PROJECT_VISUAL_FIELDS.has(field))) {
       await this.chat.emitProjectActivity(projectId, event.actorId);
     }

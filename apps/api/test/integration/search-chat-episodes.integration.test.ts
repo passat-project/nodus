@@ -70,6 +70,11 @@ describe('Эпизоды и треды чата в search_chunks на PG 18 (#12
         scanStatus: 'clean',
       },
     });
+    // Создаём готовую страницу в `file_text_pages` для DB-гарды вложений в `buildUpsertChunksBatchSql` (W11-05, #1709).
+    await prisma.$executeRaw(Prisma.sql`
+      INSERT INTO file_text_pages (file_id, version, page, text, source, ocr_status)
+      VALUES (${filePdf}::uuid, 1, 1, 'Спецификация насоса Grundfos CR 32-4', 'ocr', 'ready')
+    `);
 
     const now = new Date();
     const docs = [

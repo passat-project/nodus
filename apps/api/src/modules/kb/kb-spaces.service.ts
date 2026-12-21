@@ -167,10 +167,13 @@ export class KbSpacesService {
           : {}),
         ...(input.curatorId !== undefined ? { curatorId: input.curatorId } : {}),
       });
+      const updatedFields = Object.keys(input).filter(
+        (key) => input[key as keyof UpdateKbSpaceInput] !== undefined,
+      );
       await this.eventBus.emit(
         tx,
         KB_EVENTS.SPACE_UPDATED,
-        { spaceId: row.id, projectId: row.projectId },
+        { spaceId: row.id, projectId: row.projectId, fields: updatedFields },
         { actorId: actor.id, aggregateType: 'kb_space', aggregateId: row.id },
       );
       return row;

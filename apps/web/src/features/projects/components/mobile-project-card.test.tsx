@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem, ProjectDetail } from '@nodus/contracts';
+
+import { openProjectFolderViaBridge } from '../../../shared/lib/card-bridge.js';
 
 vi.mock('../../../app/shell/card-header-actions.js', () => ({
   CardHeaderActionsPortal: ({ children }: { children: React.ReactNode }) => (
@@ -60,5 +62,30 @@ describe('MobileProjectCard', () => {
 
     fireEvent.click(toggle);
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-open')).toBe('true');
+  });
+
+  it('переход к папке через openProjectFolderViaBridge переключает мобильную карточку на Структура', () => {
+    render(
+      <MobileProjectCard
+        project={project}
+        tabDefs={[
+          { id: 'structure', label: 'Структура' },
+          { id: 'channel', label: 'Канал', badge: 2 },
+        ]}
+        initialTab="channel"
+        conversation={conversation}
+        renderPanel={(tabId) => <div>Панель {tabId}</div>}
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: /Канал/ }).getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      openProjectFolderViaBridge(project.id, 'node-99');
+    });
+
+    expect(screen.getByRole('tab', { name: /Структура/ }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
   });
 });

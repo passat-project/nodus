@@ -83,21 +83,30 @@ export class SearchVisibilityService {
         ? options.types.filter((t) => enabled.includes(t))
         : enabled;
     const needTasks = active.includes('task');
+    const needMessages = active.includes('message');
     const needProjects =
       options.needProjectScope === true ||
+      needMessages ||
       active.includes('task') ||
       active.includes('project') ||
       active.includes('project_node');
-    const needMessages = active.includes('message');
     const needKb = active.includes('kb_page');
-    const [taskScope, projectScope, readableConversations, allReadableKbSpaces] = await Promise.all(
-      [
-        needTasks ? this.tasks.resolve(actor) : Promise.resolve(null),
-        needProjects ? this.projects.viewScopeFor(actor) : Promise.resolve(null),
-        needMessages ? this.chat.readableConversationIds(actor.id) : Promise.resolve<string[]>([]),
-        needKb ? this.kb.readableSpaceIds(actor) : Promise.resolve<string[]>([]),
-      ],
-    );
+    const [taskScope, projectScope, allReadableKbSpaces] = await Promise.all([
+      needTasks ? this.tasks.resolve(actor) : Promise.resolve(null),
+      needProjects ? this.projects.viewScopeFor(actor) : Promise.resolve(null),
+      needKb ? this.kb.readableSpaceIds(actor) : Promise.resolve<string[]>([]),
+    ]);
+    const hiddenProjectIds = projectScope?.hiddenProjectIds ?? [];
+    const readableConversations = needMessages
+      ? await this.chat.readableConversationIds(actor.id, {
+          hiddenProjectIds,
+          enabledDomains: {
+            tasks: enabled.includes('task'),
+            correspondence: enabled.includes('letter'),
+            projects: enabled.includes('project'),
+          },
+        })
+      : [];
     // Пересечение запрошенных `spaceIds` с доступными БЗ строго в pre-filter (#1250):
     // передача чужого UUID никогда не раскрывает недоступную базу знаний.
     const readableKbSpaces =
@@ -118,7 +127,7 @@ export class SearchVisibilityService {
         enabled,
         taskScope,
         visibleProjectIds,
-        hiddenProjectIds: projectScope?.hiddenProjectIds ?? [],
+        hiddenProjectIds,
         readableConversations: scopedConversations,
         readableKbSpaces,
       }),
@@ -172,12 +181,12 @@ export class SearchVisibilityService {
     const task = ctx.taskScope;
     const restrictedTypes = task?.restrictedTypeIds ?? [];
     const allowedRestrictedTypes = task?.typeRoleAllowedTypeIds ?? [];
-    // Гейт «тип задачи не ограничен для смотрящего» (#437): совпадает с
-    // `visibleTasksSql` (NULL не режется — старые документы до бэкфилла).
+    // Гейт «тип задачи не ограничен для смотрящего» (#437, #1709): строгий fail-closed —
+    // записи без `typeId` в JSONB не допускаются при наличии ограниченных типов.
     const taskTypeNotRestricted =
       restrictedTypes.length === 0
         ? Prisma.sql`TRUE`
-        : Prisma.sql`((doc.payload->>'typeId') IS NULL OR (doc.payload->>'typeId') <> ALL(${[...restrictedTypes]}::text[]))`;
+        : Prisma.sql`((doc.payload->>'typeId') IS NOT NULL AND (doc.payload->>'typeId') <> ALL(${[...restrictedTypes]}::text[]))`;
     const taskTypeRoleAllowed =
       allowedRestrictedTypes.length === 0
         ? Prisma.sql`FALSE`

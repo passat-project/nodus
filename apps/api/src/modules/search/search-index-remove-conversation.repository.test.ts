@@ -18,7 +18,7 @@ describe('SearchIndexRepository.removeByConversation (#1688)', () => {
 
     expect(removed).toBe(2);
     expect($queryRaw).toHaveBeenCalledTimes(1);
-    // 3 вызова: по conversation_id, по messageIds и очистка search_chat_backfill_state.
-    expect($executeRaw).toHaveBeenCalledTimes(3);
+    // 4 вызова: по conversation_id, запись search_tombstones, по messageIds и очистка search_chat_backfill_state.
+    expect($executeRaw).toHaveBeenCalledTimes(4);
   });
 });

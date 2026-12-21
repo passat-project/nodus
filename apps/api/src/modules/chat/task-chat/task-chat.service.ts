@@ -264,6 +264,17 @@ export class TaskChatService {
     });
   }
 
+  /** Пересинхронизирует состав всех существующих бесед задач проекта (смена видимости/состава проекта, W11-02, #1709). */
+  async syncByProject(projectId: string, actorId: string | null): Promise<void> {
+    const taskIds = await this.txRunner.run((tx) => this.repo.findTaskIdsByProject(projectId, tx));
+    const CONCURRENCY = 4;
+    for (let i = 0; i < taskIds.length; i += CONCURRENCY) {
+      await Promise.all(
+        taskIds.slice(i, i + CONCURRENCY).map((taskId) => this.sync(taskId, actorId)),
+      );
+    }
+  }
+
   /** Беседа задачи для карточки: задача видна И пользователь — её участник
    *  ЛИБО решающий текущего шага (#433): решающему чат открывается read-only
    *  (sync не добавляет его в состав, писать он не сможет). Руководитель по

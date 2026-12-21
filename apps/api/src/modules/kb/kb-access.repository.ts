@@ -97,10 +97,28 @@ export class KbAccessRepository {
    * Находит все привязки файла `fileId` к страницам БЗ вместе с контекстом базы знаний.
    * Пустой массив означает, что файл не относится к модулю БЗ.
    */
-  async findPageBindingsByFileId(fileId: string): Promise<KbFilePageBinding[]> {
-    const rows = await this.prisma.kbPageFile.findMany({
-      where: { fileId },
+  async findPageBindingsByFileId(
+    fileId: string,
+    tx?: TransactionClient,
+  ): Promise<KbFilePageBinding[]> {
+    const byFile = await this.findPageBindingsByFileIds([fileId], tx);
+    return byFile.get(fileId) ?? [];
+  }
+
+  /**
+   * Батчево находит привязки пачки `fileIds` к страницам БЗ (без N+1, ADR-0050, #1709).
+   */
+  async findPageBindingsByFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, KbFilePageBinding[]>> {
+    const result = new Map<string, KbFilePageBinding[]>();
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return result;
+    const rows = await (tx ?? this.prisma).kbPageFile.findMany({
+      where: { fileId: { in: unique } },
       select: {
+        fileId: true,
         page: {
           select: {
             id: true,
@@ -111,12 +129,29 @@ export class KbAccessRepository {
         },
       },
     });
-    return rows.map((row) => ({
-      pageId: row.page.id,
-      status: row.page.status,
-      authorId: row.page.authorId,
-      space: row.page.space,
-    }));
+    for (const row of rows) {
+      const list = result.get(row.fileId) ?? [];
+      list.push({
+        pageId: row.page.id,
+        status: row.page.status,
+        authorId: row.page.authorId,
+        space: row.page.space,
+      });
+      result.set(row.fileId, list);
+    }
+    return result;
+  }
+
+  /** Возвращает уникальные `fileId` всех вложений проектных БЗ указанного проекта (ADR-0050, #1709). */
+  async findFileIdsByProjectId(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT DISTINCT pf.file_id AS "fileId"
+      FROM kb_page_files pf
+      JOIN kb_pages p ON p.id = pf.page_id
+      JOIN kb_spaces s ON s.id = p.space_id
+      WHERE s.project_id = ${projectId}::uuid
+    `);
+    return rows.map((row) => row.fileId);
   }
 
   /**
@@ -126,12 +161,13 @@ export class KbAccessRepository {
    */
   async findPageAncestorsByIds(
     pageIds: readonly string[],
+    tx?: TransactionClient,
   ): Promise<Map<string, { id: string; status: string; authorId: string }[]>> {
     const result = new Map<string, { id: string; status: string; authorId: string }[]>();
     const uniqueIds = [...new Set(pageIds)];
     if (uniqueIds.length === 0) return result;
 
-    const rows = await this.prisma.$queryRaw<
+    const rows = await (tx ?? this.prisma).$queryRaw<
       { originId: string; id: string; status: string; authorId: string }[]
     >(Prisma.sql`
       WITH RECURSIVE chain(origin_id, id, parent_id, status, author_id, depth, visited) AS (

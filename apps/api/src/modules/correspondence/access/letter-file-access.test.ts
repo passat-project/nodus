@@ -25,12 +25,40 @@ const CONFIDENTIAL = [
   },
 ];
 
-type Row = { registeredAt: Date | null; deletedAt: Date | null; confidential?: boolean };
+type Row = {
+  registeredAt: Date | null;
+  deletedAt: Date | null;
+  confidential?: boolean;
+  projectId?: string | null;
+};
 
-function setup(letters: Row[], permissions: string[]) {
+function setup(
+  letters: Row[],
+  permissions: string[],
+  projectVisibilities?: Record<string, 'open' | 'secret'>,
+) {
   const repo = { visibilityByFile: vi.fn(async () => letters) };
   const membership = { effectivePermissions: vi.fn(async () => permissions) };
-  return { access: new LetterFileAccess(repo as never, membership as never), repo, membership };
+  const projects = projectVisibilities
+    ? {
+        knowledgeStates: vi.fn(async (ids: string[]) => {
+          const map = new Map<
+            string,
+            { status: string; visibility: 'open' | 'secret'; name: string }
+          >();
+          for (const id of ids) {
+            const vis = projectVisibilities[id];
+            if (vis) map.set(id, { status: 'active', visibility: vis, name: 'P' });
+          }
+          return map;
+        }),
+      }
+    : undefined;
+  return {
+    access: new LetterFileAccess(repo as never, membership as never, undefined, projects as never),
+    repo,
+    membership,
+  };
 }
 
 describe('LetterFileAccess (#55, B5; #461 конфиденциальность и надгробия)', () => {
@@ -96,5 +124,107 @@ describe('LetterFileAccess (#55, B5; #461 конфиденциальность �
     const { access, membership } = setup([], []);
     expect(await access.check('file-1', 'u1')).toBeNull();
     expect(membership.effectivePermissions).not.toHaveBeenCalled();
+  });
+
+  it('check для письма секретного проекта выставляет textDenied: true (и fail-closed без state)', async () => {
+    const secretProjectLetter: Row[] = [
+      {
+        registeredAt: new Date('2026-10-01T08:00:00.000Z'),
+        deletedAt: null,
+        confidential: false,
+        projectId: 'proj-secret',
+      },
+    ];
+    const secret = setup(secretProjectLetter, [], { 'proj-secret': 'secret' });
+    expect(await secret.access.check('file-1', 'u1')).toEqual({
+      canView: true,
+      canEdit: false,
+      immutable: true,
+      textDenied: true,
+    });
+
+    const missingState = setup(secretProjectLetter, [], {});
+    expect(await missingState.access.check('file-1', 'u1')).toEqual({
+      canView: true,
+      canEdit: false,
+      immutable: true,
+      textDenied: true,
+    });
+
+    const openProjectLetter: Row[] = [
+      {
+        registeredAt: new Date('2026-10-01T08:00:00.000Z'),
+        deletedAt: null,
+        confidential: false,
+        projectId: 'proj-open',
+      },
+    ];
+    const open = setup(openProjectLetter, [], { 'proj-open': 'open' });
+    expect(await open.access.check('file-1', 'u1')).toEqual({
+      canView: true,
+      canEdit: false,
+      immutable: true,
+      textDenied: false,
+    });
+  });
+
+  it('textDeniedFileIds выявляет confidential, deletedAt и письма секретного проекта (батч и фолбэк)', async () => {
+    const rows = [
+      { fileId: 'f-open', deletedAt: null, confidential: false, projectId: 'proj-open' },
+      { fileId: 'f-conf', deletedAt: null, confidential: true, projectId: 'proj-open' },
+      { fileId: 'f-deleted', deletedAt: new Date(), confidential: false, projectId: 'proj-open' },
+      { fileId: 'f-secret', deletedAt: null, confidential: false, projectId: 'proj-secret' },
+    ];
+    const batchRepo = {
+      visibilityByFile: vi.fn(),
+      textPrivacyByFileIds: vi.fn(async () => rows),
+    };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () =>
+          new Map([
+            ['proj-open', { status: 'active', visibility: 'open' as const, name: 'Open' }],
+            ['proj-secret', { status: 'active', visibility: 'secret' as const, name: 'Secret' }],
+          ]),
+      ),
+    };
+    const batchAccess = new LetterFileAccess(
+      batchRepo as never,
+      { effectivePermissions: vi.fn() } as never,
+      undefined,
+      projects as never,
+    );
+
+    expect(await batchAccess.textDeniedFileIds([])).toEqual(new Set());
+    const denied = await batchAccess.textDeniedFileIds([
+      'f-open',
+      'f-conf',
+      'f-deleted',
+      'f-secret',
+      'f-open',
+    ]);
+    expect(denied).toEqual(new Set(['f-conf', 'f-deleted', 'f-secret']));
+    expect(batchRepo.textPrivacyByFileIds).toHaveBeenCalledWith(
+      ['f-open', 'f-conf', 'f-deleted', 'f-secret'],
+      undefined,
+    );
+
+    // Фолбэк без textPrivacyByFileIds через visibilityByFile
+    const fallbackRepo = {
+      visibilityByFile: vi.fn(async (id: string) =>
+        id === 'f-secret'
+          ? [{ deletedAt: null, confidential: false, projectId: 'proj-secret' }]
+          : [{ deletedAt: null, confidential: false, projectId: 'proj-open' }],
+      ),
+    };
+    const fallbackAccess = new LetterFileAccess(
+      fallbackRepo as never,
+      { effectivePermissions: vi.fn() } as never,
+      undefined,
+      projects as never,
+    );
+    expect(await fallbackAccess.textDeniedFileIds(['f-open', 'f-secret'])).toEqual(
+      new Set(['f-secret']),
+    );
   });
 });

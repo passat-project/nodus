@@ -147,6 +147,8 @@ describe('SearchCommand — закалка поведения и доступн�
     fireEvent.change(input, { target: { value: 'админ' } });
 
     expect(screen.queryByRole('button', { name: ui.search.showMore })).toBeNull();
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(mocks.openHit).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(mocks.openHit).not.toHaveBeenCalled();
 
@@ -277,7 +279,7 @@ describe('SearchCommand — закалка поведения и доступн�
       fireEvent.change(input, { target: { value: 'смета' } });
       expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
         expect.objectContaining({ projectId: undefined }),
-        { enabled: true },
+        { enabled: true, cycle: 1 },
       );
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScroll;

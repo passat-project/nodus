@@ -61,6 +61,7 @@ export class LetterAttachmentsRepository {
       registeredAt: Date | null;
       deletedAt: Date | null;
       confidential: boolean;
+      projectId: string | null;
       registrarId: string | null;
       addresseeId: string | null;
       executorId: string | null;
@@ -83,6 +84,7 @@ export class LetterAttachmentsRepository {
             registeredAt: true,
             deletedAt: true,
             confidential: true,
+            projectId: true,
             registrarId: true,
             addresseeId: true,
             executorId: true,
@@ -109,6 +111,7 @@ export class LetterAttachmentsRepository {
       registeredAt: letter.registeredAt,
       deletedAt: letter.deletedAt,
       confidential: letter.confidential,
+      projectId: letter.projectId,
       registrarId: letter.registrarId,
       addresseeId: letter.addresseeId,
       executorId: letter.executorId,
@@ -122,6 +125,41 @@ export class LetterAttachmentsRepository {
           (participant) => participant.letterId === letter.id && participant.role === 'participant',
         )
         .map((participant) => participant.userId),
+    }));
+  }
+
+  /** Батчево возвращает поля приватности писем по списку `fileIds` (без N+1, W11-08, #1709). */
+  async textPrivacyByFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<
+    {
+      fileId: string;
+      deletedAt: Date | null;
+      confidential: boolean;
+      projectId: string | null;
+    }[]
+  > {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return [];
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
+      where: { fileId: { in: unique } },
+      select: {
+        fileId: true,
+        letter: {
+          select: {
+            deletedAt: true,
+            confidential: true,
+            projectId: true,
+          },
+        },
+      },
+    });
+    return rows.map((row) => ({
+      fileId: row.fileId,
+      deletedAt: row.letter.deletedAt,
+      confidential: row.letter.confidential,
+      projectId: row.letter.projectId,
     }));
   }
 }

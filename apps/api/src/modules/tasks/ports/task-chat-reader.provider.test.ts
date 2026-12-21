@@ -126,4 +126,46 @@ describe('TaskChatReaderProvider.canInviteObservers (#440)', () => {
       },
     ]);
   });
+
+  it('deciderTaskIds возвращает [] при выключенном флаге tasks (#1709)', async () => {
+    const deciders = { taskIdsFor: vi.fn(async () => [TASK_ID]) };
+    const reads = { visibleIds: vi.fn(async () => [TASK_ID]) };
+    const viewers = {
+      resolve: vi.fn(async () => ({
+        id: CREATOR,
+        permissions: [],
+        subordinateIds: [],
+        visibleProjectIds: [],
+        hiddenProjectIds: [],
+      })),
+    };
+    const disabledFlags = { isEnabled: vi.fn(async () => false) };
+
+    const providerDisabled = new TaskChatReaderProvider(
+      reads as never,
+      {} as never,
+      viewers as never,
+      deciders as never,
+      undefined,
+      undefined,
+      disabledFlags as never,
+    );
+
+    expect(await providerDisabled.deciderTaskIds(CREATOR)).toEqual([]);
+    expect(disabledFlags.isEnabled).toHaveBeenCalledWith('tasks');
+    expect(deciders.taskIdsFor).not.toHaveBeenCalled();
+
+    const enabledFlags = { isEnabled: vi.fn(async () => true) };
+    const providerEnabled = new TaskChatReaderProvider(
+      reads as never,
+      {} as never,
+      viewers as never,
+      deciders as never,
+      undefined,
+      undefined,
+      enabledFlags as never,
+    );
+    expect(await providerEnabled.deciderTaskIds(CREATOR)).toEqual([TASK_ID]);
+    expect(deciders.taskIdsFor).toHaveBeenCalledWith(CREATOR);
+  });
 });

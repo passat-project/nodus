@@ -1,4 +1,4 @@
-import type { AuthUser, SearchResponse } from '@nodus/contracts';
+import type { AuthUser, SearchResponse, SearchSourceType } from '@nodus/contracts';
 
 import type { KbVisibilityReader } from '../../core/ports/kb-visibility.port.js';
 import type { UserProfileReader } from '../../core/ports/user-profile.port.js';
@@ -27,6 +27,7 @@ export async function hydrateSearchHits(
   actor: AuthUser,
   rows: readonly SearchResultRow[],
   query: string,
+  enabledTypes?: readonly SearchSourceType[],
 ): Promise<SearchResponse['items']> {
   const projectIds = new Set<string>();
   const counterpartyIds = new Set<string>();
@@ -64,11 +65,17 @@ export async function hydrateSearchHits(
   const conversationMap = new Map<string, ChatConversationRef>(
     conversations.map((ref) => [ref.id, ref]),
   );
-  const taskIds = conversations.flatMap((ref) => (ref.taskId ? [ref.taskId] : []));
-  const letterIds = conversations.flatMap((ref) => (ref.letterId ? [ref.letterId] : []));
+  const tasksEnabled = !enabledTypes || enabledTypes.includes('task');
+  const lettersEnabled = !enabledTypes || enabledTypes.includes('letter');
+  const taskIds = tasksEnabled
+    ? conversations.flatMap((ref) => (ref.taskId ? [ref.taskId] : []))
+    : [];
+  const letterIds = lettersEnabled
+    ? conversations.flatMap((ref) => (ref.letterId ? [ref.letterId] : []))
+    : [];
   const [taskRows, letterRows] = await Promise.all([
-    deps.repo.sourceRefs('task', taskIds),
-    deps.repo.sourceRefs('letter', letterIds),
+    taskIds.length > 0 ? deps.repo.sourceRefs('task', taskIds) : Promise.resolve([]),
+    letterIds.length > 0 ? deps.repo.sourceRefs('letter', letterIds) : Promise.resolve([]),
   ]);
 
   const context: SearchHitContext = {

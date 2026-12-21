@@ -117,7 +117,9 @@ export class TaskUpdatedChatHandler {
     const { taskId, fields } = event.payload;
     if (typeof taskId !== 'string') return;
     if (fields?.includes('projectId')) {
-      await this.chat.syncEntityState(taskId, event.actorId);
+      // Полная синхронизация состава (W11-02, #1709): при переносе задачи в секретный проект
+      // исключает внешних участников из `conversation_members` и обновляет `project_id`.
+      await this.chat.sync(taskId, event.actorId);
     }
     if (fields?.some((field) => TASK_REF_TOUCH_FIELDS.has(field))) {
       await this.chat.touch(taskId, event.actorId);

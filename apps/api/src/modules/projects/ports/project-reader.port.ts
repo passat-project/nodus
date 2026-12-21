@@ -196,6 +196,9 @@ export interface ProjectReader {
 
   /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */
   isProjectTypeActive?(typeId: string): Promise<boolean>;
+
+  /** Все ID секретных проектов (`visibility = 'secret'`) независимо от прав актёра и флага `projects` (fail-closed для ИИ-поиска, #1709). */
+  allSecretProjectIds?(tx?: TransactionClient): Promise<string[]>;
 }
 
 /** Краткое состояние проекта-участия для вкладки «Проекты» мессенджера (#456, #1510). */

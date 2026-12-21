@@ -9,7 +9,7 @@ import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { useSearchCommandResults } from '../model/use-search-command-results.js';
+import { useSearchCommandResults, useSearchCycle } from '../model/use-search-command-results.js';
 import { useOpenSearchHit } from '../lib/open-result.js';
 import { searchQueryReady } from '../lib/search-state.js';
 import { handleSearchInputKey } from '../lib/search-input-keys.js';
@@ -69,19 +69,30 @@ export function SearchCommand({
   const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
   /** Запрос, для которого пользователь вручную запустил «Умный поиск». */
   const [smartQuery, setSmartQuery] = useState<string | null>(null);
+  /** Прежний smart-запрос, для которого подавляется фоновый `mode=instant` до срабатывания дебаунса. */
+  const [suppressedInstantQuery, setSuppressedInstantQuery] = useState<string | null>(null);
 
   const trimmedQuery = query.trim();
   const queryReady = searchQueryReady(query);
+  const searchCycle = useSearchCycle(open, queryReady);
   // Немедленный сброс дебаунса при закрытии окна или очистке (< 2 символов) не даёт старым
   // фасетам/выдаче «всплыть» при быстром вводе нового слова быстрее 200 мс (#1264).
   const debounced = useDebouncedValue(open && queryReady ? trimmedQuery : '', INSTANT_DEBOUNCE_MS, {
     immediateWhenEmpty: true,
   });
+  if (suppressedInstantQuery !== null && (!open || debounced === trimmedQuery)) {
+    setSuppressedInstantQuery(null);
+  }
   const effectiveQuery = open && immediateQuery === trimmedQuery ? trimmedQuery : debounced;
-  const canSearch = open && queryReady && effectiveQuery.length >= 2;
   const isSmartForCurrent =
     open && smartQuery !== null && smartQuery === trimmedQuery && trimmedQuery.length >= 2;
   const activeMode: SearchMode = isSmartForCurrent ? 'semantic' : 'instant';
+  const instantSuppressed =
+    activeMode === 'instant' &&
+    suppressedInstantQuery !== null &&
+    effectiveQuery === suppressedInstantQuery &&
+    effectiveQuery !== trimmedQuery;
+  const canSearch = open && queryReady && effectiveQuery.length >= 2 && !instantSuppressed;
 
   const { result, hits, hint, meta, facets } = useSearchCommandResults({
     open,
@@ -94,21 +105,21 @@ export function SearchCommand({
     period,
     sort,
     userId,
+    searchCycle,
   });
   const { data, isFetching, isPlaceholderData, isError, error } = result;
-  const rawSemanticAvailable = meta.semanticAvailable;
 
   // Кешируем доступность умного поиска на время сессии: при очистке поля или сетевой ошибке
   // кнопка «Умный поиск» не мигает (#1264).
   useEffect(() => {
-    if (canSearch && !isError && !isPlaceholderData && rawSemanticAvailable !== undefined) {
-      setSemanticAvailable(rawSemanticAvailable);
+    if (canSearch && !isError && !isPlaceholderData && meta.semanticAvailable !== undefined) {
+      setSemanticAvailable(meta.semanticAvailable);
     }
-  }, [canSearch, isError, isPlaceholderData, rawSemanticAvailable, setSemanticAvailable]);
+  }, [canSearch, isError, isPlaceholderData, meta.semanticAvailable, setSemanticAvailable]);
 
   const semanticAvailable =
-    canSearch && !isError && rawSemanticAvailable !== undefined
-      ? rawSemanticAvailable
+    canSearch && !isError && meta.semanticAvailable !== undefined
+      ? meta.semanticAvailable
       : cachedSemanticAvailable;
   const canRunSmart = semanticAvailable && trimmedQuery.length >= 2;
   const showScore = isSmartForCurrent && meta.mode === 'semantic';
@@ -130,8 +141,7 @@ export function SearchCommand({
     (meta.mode !== 'semantic' || Boolean(isPlaceholderData));
   const showInputSpinner = useDelayedFlag(isFetching && !smartLoading, SMART_SKELETON_DELAY_MS);
   const showSmartSpinner = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
-  const showSemanticSkeleton = showSmartSpinner;
-  const showDegraded = isSmartForCurrent && meta.degradedToInstant && !showSemanticSkeleton;
+  const showDegraded = isSmartForCurrent && meta.degradedToInstant && !showSmartSpinner;
   const smartButtonActive = showScore || smartLoading;
 
   // Условный placeholderData удерживает прошлый ответ при активном вводе (`data !== undefined`),
@@ -139,7 +149,7 @@ export function SearchCommand({
   const showEmptyState =
     canSearch &&
     !isError &&
-    !showSemanticSkeleton &&
+    !showSmartSpinner &&
     hits.length === 0 &&
     (data !== undefined || !isFetching);
   // Подсказываем «Нажмите „Умный поиск“», пока активная выдача не semantic: при смене фильтра
@@ -147,7 +157,7 @@ export function SearchCommand({
   const suggestSmart =
     (!isSmartForCurrent || meta.mode !== 'semantic') && semanticAvailable && hint !== 'index_empty';
 
-  const hasVisibleHits = !isError && !showSemanticSkeleton && hits.length > 0;
+  const hasVisibleHits = !isError && !showSmartSpinner && hits.length > 0;
   const safeIndex = hasVisibleHits ? Math.min(activeIndex, hits.length - 1) : -1;
   const activeHit = hasVisibleHits && safeIndex >= 0 ? (hits[safeIndex] ?? null) : null;
   const activeOptionId = activeHit ? `search-opt-${activeHit.type}-${activeHit.id}` : undefined;
@@ -160,6 +170,7 @@ export function SearchCommand({
     if (!open && (!isMobile || !trimmedQuery)) {
       setSmartQuery(null);
       setImmediateQuery(null);
+      setSuppressedInstantQuery(null);
     }
   }, [open, isMobile, trimmedQuery]);
 
@@ -174,6 +185,7 @@ export function SearchCommand({
   /** Явный запуск умного поиска по текущему запросу (кнопка или `Ctrl+Enter`); при откате/ошибке — повторный запрос. */
   function runSmartSearch() {
     if (!canRunSmart) return;
+    setSuppressedInstantQuery(null);
     if (isSmartForCurrent && (meta.degradedToInstant || isError)) {
       // Не обрываем уже летящий тяжёлый GPU-запрос при двойном клике / Ctrl+Enter (#1264).
       if (isFetching) return;
@@ -186,6 +198,7 @@ export function SearchCommand({
 
   /** Любая правка текста возвращает обычный быстрый поиск. */
   function handleQueryChange(value: string) {
+    if (smartQuery !== null) setSuppressedInstantQuery(smartQuery);
     setImmediateQuery(null);
     setSmartQuery(null);
     setQuery(value);
@@ -193,6 +206,7 @@ export function SearchCommand({
 
   /** Клик по недавнему запросу запускает быстрый поиск сразу без ожидания дебаунса и возвращает фокус в поле. */
   function handlePickRecent(value: string) {
+    setSuppressedInstantQuery(null);
     setSmartQuery(null);
     setImmediateQuery(value.trim());
     setQuery(value);
@@ -211,7 +225,18 @@ export function SearchCommand({
     setActiveIndex(index);
   }
 
+  const isFreshResult = !isPlaceholderData && effectiveQuery === trimmedQuery;
+  const mobileLinksQuery =
+    isMobile &&
+    canSearch &&
+    !hasActiveFilters &&
+    !isSmartForCurrent &&
+    effectiveQuery === trimmedQuery
+      ? effectiveQuery
+      : undefined;
+
   function pick(hit: SearchHit) {
+    if (!isFreshResult) return;
     recent.push(query);
     openHit(hit);
   }
@@ -266,8 +291,7 @@ export function SearchCommand({
                   setActiveIndex((prev) => (prev + hits.length + step) % hits.length);
                 },
                 pick: () => {
-                  if (activeHit && !isPlaceholderData && effectiveQuery === trimmedQuery)
-                    pick(activeHit);
+                  if (activeHit && isFreshResult) pick(activeHit);
                 },
               })
             }
@@ -282,20 +306,12 @@ export function SearchCommand({
 
           <SearchResultsList
             preserveLayer={!!mobileLayer}
-            mobileLinksQuery={
-              isMobile &&
-              canSearch &&
-              !hasActiveFilters &&
-              !isSmartForCurrent &&
-              effectiveQuery === trimmedQuery
-                ? effectiveQuery
-                : undefined
-            }
+            mobileLinksQuery={mobileLinksQuery}
             trimmedQuery={trimmedQuery}
             canSearch={canSearch}
             isError={isError}
             timeout={timeout}
-            showSemanticSkeleton={showSemanticSkeleton}
+            showSemanticSkeleton={showSmartSpinner}
             showEmptyState={showEmptyState}
             suggestSmart={suggestSmart}
             hasActiveFilters={hasActiveFilters}
@@ -305,9 +321,7 @@ export function SearchCommand({
             hint={hint}
             recentItems={recent.items}
             safeIndex={safeIndex}
-            hasNextPage={
-              Boolean(result.hasNextPage) && !isPlaceholderData && effectiveQuery === trimmedQuery
-            }
+            hasNextPage={Boolean(result.hasNextPage) && isFreshResult}
             isFetchingNextPage={result.isFetchingNextPage}
             setOptionRef={(key, el) => {
               if (el) optionRefs.current.set(key, el);

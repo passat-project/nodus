@@ -33,6 +33,9 @@ model SearchDocument {
   attachmentFileIds String[] @default([]) @map("attachment_file_ids") @db.Uuid
   /// Конфиденциальная задача/письмо: вне прямого участия не видна (#461).
   confidential      Boolean  @default(false)
+  /// Исключить документ из векторного индекса, реранкера и ИИ-поиска (ADR-0050, #1709),
+  /// не скрывая обычные задачи/письма секретного проекта от их участников в `mode=instant`.
+  aiExcluded        Boolean  @default(false) @map("ai_excluded")
   /// Письмо зарегистрировано (Новые видят только регистраторы).
   registered        Boolean  @default(true)
   /// portal | project | conversation | task | letter | kb — формула видимости.
@@ -138,4 +141,17 @@ model SearchQuery {
 
   @@index([createdAt(sort: Desc)], map: "search_queries_created_idx")
   @@map("search_queries")
+}
+
+/// Надгробия (tombstones) удалённых/скрытых документов поиска (#1709):
+/// предотвращают воскрешение устаревшим снимком при конкурентном `pnpm search:reindex`.
+/// Устаревшие записи старше 24 ч периодически очищаются.
+model SearchTombstone {
+  sourceType String   @map("source_type")
+  sourceId   String   @map("source_id") @db.Uuid
+  deletedAt  DateTime @default(now()) @map("deleted_at") @db.Timestamptz()
+
+  @@id([sourceType, sourceId])
+  @@index([deletedAt], map: "search_tombstones_deleted_at_idx")
+  @@map("search_tombstones")
 }

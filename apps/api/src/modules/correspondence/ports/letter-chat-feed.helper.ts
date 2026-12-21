@@ -3,6 +3,7 @@ import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { LetterFeedMeta, LetterStoragePrivacyState } from './letter-chat-reader.port.js';
 
 /** Батчево загружает состояние приватности писем для классификации вложений чата в «Хранилище» (#1709). */
@@ -141,4 +142,39 @@ export async function joinLetterAsObserverTx(
     );
   }
   return 'joined';
+}
+
+/** Определяет id конфиденциальных, удалённых, отсутствующих писем или писем секретных проектов (ADR-0050, #1709). */
+export async function resolveTextDeniedLetterIds(
+  letters: {
+    visibilityRows(
+      ids: readonly string[],
+      tx?: TransactionClient,
+    ): Promise<
+      Array<{ id: string; confidential: boolean; deletedAt: Date | null; projectId: string | null }>
+    >;
+  },
+  ids: readonly string[],
+  projects?: ProjectReader,
+  tx?: TransactionClient,
+): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Set();
+  const rows = tx ? await letters.visibilityRows(unique, tx) : await letters.visibilityRows(unique);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const denied = new Set<string>();
+  const projectIds: string[] = [];
+  for (const id of unique) {
+    const row = byId.get(id);
+    if (!row || row.deletedAt !== null || row.confidential) denied.add(id);
+    else if (row.projectId) projectIds.push(row.projectId);
+  }
+  if (projectIds.length > 0 && projects) {
+    const states = await projects.knowledgeStates([...new Set(projectIds)], tx);
+    for (const id of unique) {
+      const pid = denied.has(id) ? null : (byId.get(id)?.projectId ?? null);
+      if (pid && states.get(pid)?.visibility !== 'open') denied.add(id);
+    }
+  }
+  return denied;
 }

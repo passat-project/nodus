@@ -139,6 +139,7 @@ describe('Поиск для упоминаний: mentionSuggestions, project_no
     const spyIndex = {
       indexIds: vi.fn(async () => undefined),
       indexNodesByProject: vi.fn(async () => undefined),
+      reindexProjectVisibilityCascade: vi.fn(async () => undefined),
       removeIds: vi.fn(async () => undefined),
     } as unknown as SearchIndexService;
     const runner = new SearchIndexRunner(spyIndex);
@@ -150,12 +151,12 @@ describe('Поиск для упоминаний: mentionSuggestions, project_no
     expect(spyIndex.indexIds).toHaveBeenCalledWith('project', [PROJ_ID]);
     expect(spyIndex.indexNodesByProject).toHaveBeenCalledWith(PROJ_ID);
 
-    // Смена видимости проекта (`open` ↔ `secret`) также переиндексирует его папки (#1395).
+    // Смена видимости проекта (`open` ↔ `secret`) запускает полный каскад переиндексации (W11-01, #1709).
     await runner.run({
       type: PROJECT_EVENTS.UPDATED,
       payload: { projectId: PROJ_ID, fields: ['visibility'] },
     } as never);
-    expect(spyIndex.indexNodesByProject).toHaveBeenCalledTimes(2);
+    expect(spyIndex.reindexProjectVisibilityCascade).toHaveBeenCalledWith(PROJ_ID);
 
     await runner.run({
       type: PROJECT_EVENTS.NODE_CREATED,

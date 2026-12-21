@@ -147,4 +147,17 @@ export class TaskChatRepository {
     `);
     return rows.map((row) => row.file_id);
   }
+
+  /** Возвращает уникальные `taskId` всех существующих бесед задач указанного проекта (#1709). */
+  async findTaskIdsByProject(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    if (!tx) return [];
+    const rows = await tx.$queryRaw<{ task_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT task_id
+      FROM conversations
+      WHERE type = 'task'
+        AND project_id = ${projectId}::uuid
+        AND task_id IS NOT NULL
+    `);
+    return rows.map((row) => row.task_id);
+  }
 }

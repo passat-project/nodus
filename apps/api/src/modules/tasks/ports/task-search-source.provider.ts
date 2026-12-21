@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { stripRichTextToPlain } from '@nodus/contracts';
 
@@ -14,6 +14,8 @@ import {
   extractSearchableAttrsViaModuleRef,
   type SearchableCustomAttrsResult,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
 
 const taskSelect = {
   id: true,
@@ -52,7 +54,38 @@ export class TaskSearchSourceProvider implements SearchSourceProvider {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
+
+  /** Потоково обходит все задачи указанного проекта пачками по 200 (каскад смены `visibility`, W11-01/W11-08). */
+  async forEachByProject(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const PAGE = 200;
+    let afterId: string | null = null;
+    for (;;) {
+      const rows: TaskRow[] = await this.prisma.task.findMany({
+        where: afterId ? { projectId, id: { gt: afterId } } : { projectId },
+        orderBy: { id: 'asc' },
+        take: PAGE,
+        select: taskSelect,
+      });
+      if (rows.length === 0) break;
+      await onBatch(await this.toDocuments(rows));
+      if (rows.length < PAGE) break;
+      afterId = rows[rows.length - 1]!.id;
+    }
+  }
+
+  /** Возвращает документы всех задач указанного проекта. */
+  async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByProject(projectId, async (batch) => {
+      docs.push(...batch);
+    });
+    return docs;
+  }
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
     const uniqueIds = [...new Set(ids)];
@@ -92,25 +125,33 @@ export class TaskSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Конвертирует задачи в документы проекции с батчевым извлечением безопасных кастомных атрибутов (#1395). */
+  /** Конвертирует задачи в документы проекции с батчевым извлечением безопасных кастомных атрибутов (#1395) и флагом `aiExcluded` (#1709). */
   private async toDocuments(rows: readonly TaskRow[]): Promise<SearchSourceDocument[]> {
     const activeIndices: number[] = [];
     const activeValues: unknown[] = [];
+    const activeProjectIds: (string | null)[] = [];
     rows.forEach((row, index) => {
       if (row.deletedAt === null) {
         activeIndices.push(index);
         activeValues.push(row.customFields);
+        activeProjectIds.push(row.projectId);
       }
     });
-    const extracted = await extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues);
+    const [extracted, secretProjectIds] = await Promise.all([
+      extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues),
+      this.projects
+        ? loadSecretProjectIdsFailClosed(this.projects, activeProjectIds)
+        : Promise.resolve(new Set<string>()),
+    ]);
     const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
-    return rows.map((row, index) => toDocument(row, attrsByIndex.get(index)));
+    return rows.map((row, index) => toDocument(row, attrsByIndex.get(index), secretProjectIds));
   }
 }
 
 function toDocument(
   row: TaskRow,
   extractedAttrs?: SearchableCustomAttrsResult,
+  secretProjectIds?: ReadonlySet<string>,
 ): SearchSourceDocument {
   if (row.deletedAt !== null) {
     return {
@@ -121,6 +162,7 @@ function toDocument(
     };
   }
   const keywords = [`ПП-${row.number}`, extractedAttrs?.keywords].filter(Boolean).join(' ');
+  const isSecretProject = row.projectId !== null && Boolean(secretProjectIds?.has(row.projectId));
   return {
     type: 'task',
     id: row.id,
@@ -134,7 +176,10 @@ function toDocument(
     participantIds: [
       ...new Set([row.creatorId, row.assigneeId, ...row.participants.map((p) => p.userId)]),
     ],
+    // Не перегружаем `confidential` секретным проектом, чтобы участники видели задачи в `mode=instant`;
+    // исключение из векторов/реранкера/ИИ идёт через отдельный флаг `aiExcluded` (W11-01, #1709).
     confidential: row.confidential,
+    aiExcluded: row.confidential || isSecretProject,
     registered: true,
     aclKind: 'task',
     payload: {

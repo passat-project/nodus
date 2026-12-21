@@ -14,6 +14,7 @@ import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
+import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
 
@@ -39,6 +40,7 @@ export class KbFilesService {
     private readonly signedUrls: SignedUrlService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Загружает файл в `FILE_STORAGE` и привязывает его к статье в `kb_page_files`. */
@@ -86,20 +88,28 @@ export class KbFilesService {
       const bound = await this.txRunner.run(async (tx) => {
         const locked = await this.repository.lockPage(tx, pageId);
         if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+        const currentStatus = locked.status ?? page.status;
+        if (currentStatus === 'archived') {
+          throw new DomainException(ErrorCode.CONFLICT, 'Cannot upload file to archived page');
+        }
         const count = await this.repository.countPageFiles(pageId, tx);
         if (count >= KB_LIMITS.pageMaxFiles) {
           throw new DomainException(ErrorCode.KB_FILE_LIMIT, 'Page reached maximum files limit');
         }
         const row = await this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
-        // Вложения БЗ (PDF/сканы) ставятся в фоновый OCR со средним приоритетом (I3/I9, #1246).
-        await this.eventBus?.emit(
-          tx,
-          FILE_EVENTS.OCR_REQUESTED,
-          { fileId: saved.fileId, sourceKind: 'document' },
-          { aggregateType: 'file', aggregateId: saved.fileId },
-        );
+        // ADR-0050 (#1246, #1709): фоновый OCR запускаем только для опубликованной статьи
+        // с опубликованными предками в неархивной БЗ (и открытом неархивном проекте, fail-closed).
+        const allowOcr = await this.isOcrAllowedForPage(tx, page, currentStatus);
+        if (allowOcr) {
+          await this.eventBus?.emit(
+            tx,
+            FILE_EVENTS.OCR_REQUESTED,
+            { fileId: saved.fileId, sourceKind: 'document' },
+            { aggregateType: 'file', aggregateId: saved.fileId },
+          );
+        }
         // Для опубликованной статьи обновляем `search_documents.attachment_file_ids` сразу (#1250).
-        if (page.status === 'published') {
+        if (currentStatus === 'published') {
           await this.eventBus?.emit(
             tx,
             KB_EVENTS.PAGE_UPDATED,
@@ -171,5 +181,25 @@ export class KbFilesService {
     }
     this.access.assertSpaceWritable(spaceAccess);
     return page;
+  }
+
+  /** Проверяет допустимость запуска фонового OCR для вложения статьи (ADR-0050, fail-closed, #1709). */
+  private async isOcrAllowedForPage(
+    tx: Parameters<KbPagesRepository['ancestorChain']>[1],
+    page: {
+      id: string;
+      space: { kind: string; projectId: string | null; archivedAt: Date | null };
+    },
+    currentStatus: string,
+  ): Promise<boolean> {
+    if (currentStatus !== 'published' || Boolean(page.space.archivedAt)) return false;
+    if (page.space.kind === 'project' || Boolean(page.space.projectId)) {
+      if (!page.space.projectId || !this.projects) return false;
+      const states = await this.projects.knowledgeStates([page.space.projectId], tx);
+      const state = states.get(page.space.projectId);
+      if (!state || state.visibility === 'secret' || state.status === 'archived') return false;
+    }
+    const chain = await this.repository.ancestorChain(page.id, tx);
+    return chain.slice(1).every((ancestor) => ancestor.status === 'published');
   }
 }

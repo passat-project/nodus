@@ -3,6 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
+import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import {
   FILE_OBJECT_READER,
   type FileObjectReader,
@@ -21,6 +22,7 @@ import {
   extractSearchableAttrsViaModuleRef,
   type SearchableCustomAttrsResult,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 const letterSelect = {
   id: true,
@@ -70,7 +72,39 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly fileAccess?: FileAccessRegistry,
   ) {}
+
+  /** Потоково обходит письма проекта `projectId` пачками по 200 (каскад смены `visibility`, W11-01/W11-08). */
+  async forEachByProject(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const PAGE = 200;
+    let afterId: string | null = null;
+    for (;;) {
+      const rows: LetterRow[] = await this.prisma.letter.findMany({
+        where: afterId ? { projectId, id: { gt: afterId } } : { projectId },
+        orderBy: { id: 'asc' },
+        take: PAGE,
+        select: letterSelect,
+      });
+      if (rows.length === 0) break;
+      await onBatch(await this.toDocuments(rows));
+      if (rows.length < PAGE) break;
+      afterId = rows[rows.length - 1]!.id;
+    }
+  }
+
+  /** Возвращает документы всех писем указанного проекта. */
+  async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByProject(projectId, async (batch) => {
+      docs.push(...batch);
+    });
+    return docs;
+  }
 
   /** Переиндексация писем, к которым прикреплён файл после завершения OCR (#1246). */
   async loadByFile(fileId: string): Promise<SearchSourceDocument[]> {
@@ -119,14 +153,27 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Имена, текстовые выжимки файлов и безопасные кастомные атрибуты — батчами через порты (I3/I6). */
+  /** Имена, текстовые выжимки живых незапрещённых файлов и безопасные кастомные атрибуты (I3/I6, ADR-0050). */
   private async toDocuments(rows: readonly LetterRow[]): Promise<SearchSourceDocument[]> {
     const fileIds = [...new Set(rows.flatMap((row) => row.attachments.map((a) => a.fileId)))];
-    // Конфиденциальные письма не индексируют текст вложений at rest (ADR-0050).
+    const activeProjectIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.deletedAt === null && row.projectId !== null)
+          .map((row) => row.projectId as string),
+      ),
+    ];
+    const secretProjectIds = await this.resolveSecretProjectIds(activeProjectIds);
+    // Конфиденциальные письма и письма секретных проектов не индексируют текст вложений at rest (ADR-0050).
     const readableFileIds = [
       ...new Set(
         rows
-          .filter((row) => row.deletedAt === null && !row.confidential)
+          .filter(
+            (row) =>
+              row.deletedAt === null &&
+              !row.confidential &&
+              !(row.projectId !== null && secretProjectIds.has(row.projectId)),
+          )
           .flatMap((row) => row.attachments.map((a) => a.fileId)),
       ),
     ];
@@ -138,36 +185,74 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
         activeValues.push(row.customFields);
       }
     });
-    const [refs, excerptRows, extracted] = await Promise.all([
+    const [refs, deniedIds, extracted] = await Promise.all([
       this.files.refs(fileIds),
-      this.fileTexts && readableFileIds.length > 0
-        ? this.fileTexts.excerpts(readableFileIds, 1_500)
-        : Promise.resolve([]),
+      readableFileIds.length > 0 && this.fileAccess
+        ? this.fileAccess.filterTextDenied(readableFileIds)
+        : Promise.resolve(new Set<string>()),
       extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues),
     ]);
+    // Отсекаем удалённые (`refs` возвращает только `deletedAt IS NULL`), заражённые и запрещённые файлы (W11-05).
+    const liveCleanIds = new Set(
+      refs.filter((file) => file.scanStatus !== 'infected').map((file) => file.id),
+    );
+    const allowedAttachmentIds = new Set(
+      readableFileIds.filter((id) => !deniedIds.has(id) && liveCleanIds.has(id)),
+    );
+    const allowedList = [...allowedAttachmentIds];
+    const excerptRows =
+      this.fileTexts && allowedList.length > 0
+        ? await this.fileTexts.excerpts(allowedList, 1_500)
+        : [];
     const names = new Map<string, string>(refs.map((file) => [file.id, file.name]));
     const excerpts = new Map<string, string>(excerptRows.map((e) => [e.fileId, e.excerpt]));
     const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
-    return rows.map((row, index) => this.toDocument(row, names, excerpts, attrsByIndex.get(index)));
+    return rows.map((row, index) =>
+      this.toDocument(
+        row,
+        names,
+        excerpts,
+        allowedAttachmentIds,
+        secretProjectIds,
+        attrsByIndex.get(index),
+      ),
+    );
+  }
+
+  /** Определяет секретные/недоступные проекты среди привязанных к письмам (fail-closed при подключённом порте). */
+  private async resolveSecretProjectIds(projectIds: readonly string[]): Promise<Set<string>> {
+    if (projectIds.length === 0 || !this.projects) return new Set();
+    const states = await this.projects.knowledgeStates(projectIds);
+    const secret = new Set<string>();
+    for (const id of projectIds) {
+      const state = states.get(id);
+      if (!state || state.visibility === 'secret') secret.add(id);
+    }
+    return secret;
   }
 
   private toDocument(
     row: LetterRow,
     names: ReadonlyMap<string, string>,
     excerpts: ReadonlyMap<string, string>,
+    allowedAttachmentIds: ReadonlySet<string>,
+    secretProjectIds: ReadonlySet<string>,
     extractedAttrs?: SearchableCustomAttrsResult,
   ): SearchSourceDocument {
     if (row.deletedAt !== null) {
       return { type: 'letter', id: row.id, deleted: true, sourceUpdatedAt: row.deletedAt };
     }
+    const isSecretProject = row.projectId !== null && secretProjectIds.has(row.projectId);
+    const isAiExcluded = row.confidential || isSecretProject;
     const fileNames = row.attachments
       .map((attachment) => names.get(attachment.fileId))
       .filter((name): name is string => Boolean(name));
-    const attachmentTexts = row.confidential
+    const attachmentFileIds = isAiExcluded
       ? []
-      : row.attachments
-          .map((attachment) => excerpts.get(attachment.fileId))
-          .filter((text): text is string => Boolean(text));
+      : row.attachments.map((a) => a.fileId).filter((fileId) => allowedAttachmentIds.has(fileId));
+    const attachmentTexts = attachmentFileIds
+      .map((fileId) => excerpts.get(fileId))
+      .filter((text): text is string => Boolean(text));
     const metadataBody = [
       row.theirNumber,
       ...row.attachedRefs.map((ref) => ref.number),
@@ -214,8 +299,11 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
               ].filter((id): id is string => Boolean(id)),
             ),
           ],
-      attachmentFileIds: row.confidential ? [] : row.attachments.map((a) => a.fileId),
+      attachmentFileIds,
+      // Не перегружаем `confidential` секретным проектом, чтобы не скрыть обычное письмо в `mode=instant`;
+      // от ИИ, векторов и реранкера защищает `aiExcluded` (W11-01, #1709).
       confidential: row.confidential,
+      aiExcluded: isAiExcluded,
       registered: row.registeredAt !== null,
       aclKind: 'letter',
       payload: {

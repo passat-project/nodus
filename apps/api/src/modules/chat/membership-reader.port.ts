@@ -52,6 +52,18 @@ export interface ChatConversationRef {
 
 export const CHAT_MEMBERSHIP_READER = Symbol('CHAT_MEMBERSHIP_READER');
 
+/** Опции фильтрации читаемых бесед для поиска (#1709): скрытые проекты и активные модули (I10). */
+export interface ReadableConversationsOptions {
+  /** Секретные проекты, скрытые от пользователя (исключают беседы этих проектов из выдачи). */
+  hiddenProjectIds?: readonly string[];
+  /** Включённые доменные модули (I10): беседы отключённых модулей не возвращаются в поиске. */
+  enabledDomains?: {
+    tasks?: boolean;
+    correspondence?: boolean;
+    projects?: boolean;
+  };
+}
+
 export interface ChatMembershipReader {
   /** Состав беседы с mute-флагами; null — беседы нет. */
   conversationState(conversationId: string): Promise<ChatConversationState | null>;
@@ -71,10 +83,11 @@ export interface ChatMembershipReader {
   /** Курсоры чтения ответов конкретного треда (`thread_reads`) по `userId` (#1624). */
   threadReadCursors?(threadRootId: string): Promise<ReadonlyMap<string, ChatThreadReadCursor>>;
 
-  /** Беседы, сообщения которых пользователь вправе читать (#952):
+  /** Беседы, сообщения которых пользователь вправе читать (#952, #1709):
    *  членство БЕЗ фильтра hidden («скрытая» — только из списка, доступ есть)
-   *  ∪ чаты задач, где он решающий (гейтованный `TASK_CHAT_READER.deciderTaskIds`). */
-  readableConversationIds(userId: string): Promise<string[]>;
+   *  ∪ чаты задач, где он решающий (гейтованный `TASK_CHAT_READER.deciderTaskIds`),
+   *  с исключением скрытых секретных проектов и отключённых доменных модулей (I10). */
+  readableConversationIds(userId: string, opts?: ReadableConversationsOptions): Promise<string[]>;
 
   /** Подписи бесед для выдачи поиска: тип, название, id задачи/письма.
    *  Права НЕ проверяет — вызывающий передаёт только ids из

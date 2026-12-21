@@ -1,6 +1,6 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
 import { ArrowLeft, Loader2, Search, Sparkles, X } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { SEARCH_LIMITS, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -138,6 +138,7 @@ export function SearchHeader({
           ref={inputRef}
           data-slot="command-input"
           type="text"
+          maxLength={SEARCH_LIMITS.queryMax}
           role="combobox"
           aria-label={ui.search.title}
           aria-expanded={expanded}

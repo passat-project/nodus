@@ -74,8 +74,10 @@ export class SearchEmbedQueue implements OnModuleDestroy {
       this.queue = null;
       return;
     }
+    // Fail-fast настройки продюсера (#1709): сбой Redis не подвешивает EventDispatcher и HTTP.
     this.connection = createRedisClient(redisUrl, 'api:bull:search-embed', {
-      maxRetriesPerRequest: null,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
     });
     this.queue = new Queue<SearchEmbedJobData>(SEARCH_EMBED_QUEUE, {
       connection: this.connection,
@@ -104,8 +106,29 @@ export class SearchEmbedQueue implements OnModuleDestroy {
     );
   }
 
-  /**
-   * Ставит отложенную (trailing-edge debounce) задачу пересборки эпизода или треда чата (#1269).
+  /** Батчево ставит пачку источников в `search-embed` с ограниченной конкурентностью (W11-08, #1709). */
+  async enqueueSourcesBulk(
+    items: readonly { sourceType: SearchSourceType; sourceId: string }[],
+    priority: number = SEARCH_EMBED_PRIORITY.fresh,
+  ): Promise<number> {
+    if (!this.queue || items.length === 0) return 0;
+    const deduped = [
+      ...new Map(items.map((item) => [`${item.sourceType}:${item.sourceId}`, item])).values(),
+    ];
+    const CONCURRENCY = 8;
+    let enqueued = 0;
+    for (let i = 0; i < deduped.length; i += CONCURRENCY) {
+      const results = await Promise.all(
+        deduped
+          .slice(i, i + CONCURRENCY)
+          .map((item) => this.enqueueSource(item.sourceType, item.sourceId, priority)),
+      );
+      enqueued += results.filter(Boolean).length;
+    }
+    return enqueued;
+  }
+
+  /** Ставит отложенную (trailing-edge debounce) задачу пересборки эпизода или треда чата (#1269).
    * Повторные сообщения в течение окна `delayMs` переиспользуют уже запланированный джоб без
    * голодания (starvation) и без лишних прогонов GPU.
    */
@@ -162,6 +185,13 @@ export class SearchEmbedQueue implements OnModuleDestroy {
     opts: { priority: number; delayMs: number; rerunDelayMs: number },
   ): Promise<boolean> {
     if (!this.queue) return false;
+    if (this.connection && this.connection.status && this.connection.status !== 'ready') {
+      this.logger.warn(
+        { jobName, jobId, redisStatus: this.connection.status },
+        'Пропуск постановки в search-embed: Redis не в состоянии ready',
+      );
+      return false;
+    }
     const baseOpts = {
       priority: opts.priority,
       attempts: 3,

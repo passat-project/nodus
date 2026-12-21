@@ -12,6 +12,7 @@ import {
 } from '../../../core/ports/role-membership.port.js';
 import { canViewLetter } from '../access/letter-access.js';
 import { LetterAttachmentsRepository } from '../letters/letter-attachments.repository.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 /**
  * Контрибьютор прав файлов писем (#55, B5/F1; #464 — заморозка черновика):
@@ -28,6 +29,7 @@ export class LetterFileAccess implements FileAccessContributor {
     private readonly attachments: LetterAttachmentsRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     @Optional() private readonly featureFlags?: FeatureFlagService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
@@ -43,9 +45,20 @@ export class LetterFileAccess implements FileAccessContributor {
     // загрузившего.
     const alive = letters.filter((letter) => letter.deletedAt === null);
     if (alive.length === 0) return { canView: false, canEdit: false, deny: true };
-    // Конфиденциальное вложение не читает ИИ ни при каком режиме (граница
-    // эпика #889): право/участие даёт просмотр в портале, но не текст агенту.
-    const textDenied = alive.some((letter) => letter.confidential);
+    // Конфиденциальное вложение или вложение письма секретного проекта не читает ИИ (ADR-0050).
+    let textDenied = alive.some((letter) => letter.confidential);
+    if (!textDenied && this.projects) {
+      const projectIds = [
+        ...new Set(alive.map((l) => l.projectId).filter((id): id is string => Boolean(id))),
+      ];
+      if (projectIds.length > 0) {
+        const states = await this.projects.knowledgeStates(projectIds);
+        textDenied = projectIds.some((id) => {
+          const state = states.get(id);
+          return !state || state.visibility === 'secret';
+        });
+      }
+    }
     const visible = alive.some((letter) =>
       canViewLetter({ id: userId, permissions }, letter, new Set(letter.participants)),
     );
@@ -69,15 +82,69 @@ export class LetterFileAccess implements FileAccessContributor {
   }
 
   /**
-   * Фоновая проверка приватности файла письма (#1246, ADR-0050):
-   * запрещает фоновый OCR и кэш текста, если файл принадлежит конфиденциальному
-   * или уже удалённому письму.
+   * Фоновая проверка приватности файла письма (#1246, ADR-0050, #1709):
+   * запрещает фоновый OCR и кэш текста, если файл принадлежит конфиденциальному,
+   * удалённому письму или письму секретного проекта.
    */
   async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
-    const letters = await this.attachments.visibilityByFile(fileId, tx);
-    if (letters.length === 0) return false;
-    const alive = letters.filter((letter) => letter.deletedAt === null);
-    if (alive.length === 0) return true;
-    return alive.some((letter) => letter.confidential);
+    const denied = await this.textDeniedFileIds([fileId], tx);
+    return denied.has(fileId);
+  }
+
+  /** Батчевая проверка приватности пачки файлов писем без N+1 (W11-08, ADR-0050, #1709). */
+  async textDeniedFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return new Set();
+    const rows =
+      typeof this.attachments.textPrivacyByFileIds === 'function'
+        ? await this.attachments.textPrivacyByFileIds(unique, tx)
+        : (
+            await Promise.all(
+              unique.map(async (id) =>
+                (await this.attachments.visibilityByFile(id, tx)).map((l) => ({
+                  fileId: id,
+                  deletedAt: l.deletedAt,
+                  confidential: l.confidential,
+                  projectId: l.projectId ?? null,
+                })),
+              ),
+            )
+          ).flat();
+    if (rows.length === 0) return new Set();
+    const byFile = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = byFile.get(row.fileId) ?? [];
+      list.push(row);
+      byFile.set(row.fileId, list);
+    }
+    const denied = new Set<string>();
+    const projectIdsToCheck: string[] = [];
+    for (const [fileId, list] of byFile) {
+      const alive = list.filter((l) => l.deletedAt === null);
+      if (alive.length === 0 || alive.some((l) => l.confidential)) {
+        denied.add(fileId);
+      } else {
+        for (const l of alive) {
+          if (l.projectId) projectIdsToCheck.push(l.projectId);
+        }
+      }
+    }
+    if (projectIdsToCheck.length > 0 && this.projects) {
+      const uniqueProjects = [...new Set(projectIdsToCheck)];
+      const states = await this.projects.knowledgeStates(uniqueProjects, tx);
+      for (const [fileId, list] of byFile) {
+        if (denied.has(fileId)) continue;
+        const hasSecretProject = list.some((l) => {
+          if (l.deletedAt !== null || !l.projectId) return false;
+          const state = states.get(l.projectId);
+          return !state || state.visibility === 'secret';
+        });
+        if (hasSecretProject) denied.add(fileId);
+      }
+    }
+    return denied;
   }
 }

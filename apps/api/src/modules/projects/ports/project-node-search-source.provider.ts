@@ -64,13 +64,34 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
     return docs;
   }
 
+  /** Потоково обходит папки проекта `projectId` пачками по 200 без пиков RAM (W11-08, #1709). */
+  async forEachByProject(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const PAGE = 200;
+    let afterId: string | null = null;
+    for (;;) {
+      const rows: ProjectNodeSearchRow[] = await this.prisma.projectNode.findMany({
+        where: afterId ? { projectId, id: { gt: afterId } } : { projectId },
+        orderBy: { id: 'asc' },
+        take: PAGE,
+        select: projectNodeSelect,
+      });
+      if (rows.length === 0) break;
+      await onBatch(await this.toDocuments(rows));
+      if (rows.length < PAGE) break;
+      afterId = rows[rows.length - 1]!.id;
+    }
+  }
+
   /** Переиндексация всех папок проекта при его архивации/разархивации (#1395). */
   async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
-    const rows = await this.prisma.projectNode.findMany({
-      where: { projectId },
-      select: projectNodeSelect,
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByProject(projectId, async (batch) => {
+      docs.push(...batch);
     });
-    return this.toDocuments(rows);
+    return docs;
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {

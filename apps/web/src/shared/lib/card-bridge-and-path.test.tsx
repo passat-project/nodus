@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CustomFieldEditor } from '../custom-fields/value-editor.js';
 import {
+  hasPendingProjectFolderFocus,
   openProjectFolderViaBridge,
   registerCardBridge,
+  subscribeProjectFolderActivation,
   subscribeProjectFolderFocus,
 } from './card-bridge.js';
 
@@ -56,6 +58,36 @@ describe('card-bridge фокус папки (#557) и заблокированн
       expect(onFocus).toHaveBeenCalledWith('n-2');
 
       unsub();
+    } finally {
+      unregister();
+    }
+  });
+
+  it('hasPendingProjectFolderFocus и subscribeProjectFolderActivation переключают карточку на структуру без потери pending-фокуса', () => {
+    const unregister = registerCardBridge(vi.fn());
+    try {
+      // 1. Отложенное открытие: сначала открываем папку, затем монтируется карточка и потом StructureTab.
+      openProjectFolderViaBridge('p-act', 'n-10');
+      expect(hasPendingProjectFolderFocus('p-act')).toBe(true);
+
+      const onActivate = vi.fn();
+      const unsubAct = subscribeProjectFolderActivation('p-act', onActivate);
+      expect(onActivate).toHaveBeenCalledTimes(1);
+      // Подписка хоста не удаляет pendingFolderFocus, чтобы StructureTab смогла его забрать.
+      expect(hasPendingProjectFolderFocus('p-act')).toBe(true);
+
+      const onFocus = vi.fn();
+      const unsubFocus = subscribeProjectFolderFocus('p-act', onFocus);
+      expect(onFocus).toHaveBeenCalledWith('n-10');
+      expect(hasPendingProjectFolderFocus('p-act')).toBe(false);
+
+      // 2. Повторный переход при уже открытой карточке вызывает оба подписчика.
+      openProjectFolderViaBridge('p-act', 'n-11');
+      expect(onActivate).toHaveBeenCalledTimes(2);
+      expect(onFocus).toHaveBeenCalledWith('n-11');
+
+      unsubFocus();
+      unsubAct();
     } finally {
       unregister();
     }
