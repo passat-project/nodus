@@ -22,12 +22,15 @@ const ACCESS_CHANGING_FIELDS = new Set(['roleIds', 'departmentId']);
 @Injectable()
 export class UserRolesChangedHandler implements DomainEventHandler<UserUpdatedPayload> {
   static readonly eventType = DIRECTORY_EVENTS.USER_UPDATED;
+  /** Критичный обработчик смены ролей/отдела: не уходит в poison-pill (W1-17). */
+  static readonly critical = true;
 
   constructor(private readonly revokedUsers: RevokedUsersStore) {}
 
   async handle(event: DomainEvent<UserUpdatedPayload>): Promise<void> {
     const { userId, changedFields } = event.payload ?? {};
     if (!userId || !changedFields?.some((field) => ACCESS_CHANGING_FIELDS.has(field))) return;
-    await this.revokedUsers.revoke(userId, new Date(event.createdAt));
+    // marginSeconds: -1 исключает 5-секундный шторм самоотзыва свежего refresh-JWT (W1-03).
+    await this.revokedUsers.revoke(userId, new Date(event.createdAt), { marginSeconds: -1 });
   }
 }

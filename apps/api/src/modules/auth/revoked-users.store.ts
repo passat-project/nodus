@@ -58,9 +58,23 @@ export class RevokedUsersStore {
     return `nodus:auth:revoked-before:${userId.toLowerCase()}`;
   }
 
-  /** Отзыв всех токенов, выданных не позже `at` (+ запас). */
-  async revoke(userId: string, at: Date = new Date()): Promise<void> {
-    const seconds = Math.floor(at.getTime() / 1000) + REVOKE_MARGIN_SECONDS;
+  private sessionKey(sessionId: string): string {
+    return `nodus:auth:revoked-sid:${sessionId.toLowerCase()}`;
+  }
+
+  /**
+   * Отзыв всех токенов пользователя, выданных не позже `at + marginSeconds`.
+   * По умолчанию `marginSeconds = 5` (деактивация, reset-ссылка, logoutAll — страхует
+   * гонку commit/refresh). Для смены ролей/прав и смены пароля передаётся `marginSeconds: -1`,
+   * чтобы мгновенный `/auth/refresh` в ту же секунду не попадал под самоотзыв (W1-03).
+   */
+  async revoke(
+    userId: string,
+    at: Date = new Date(),
+    options?: { marginSeconds?: number },
+  ): Promise<void> {
+    const margin = options?.marginSeconds ?? REVOKE_MARGIN_SECONDS;
+    const seconds = Math.floor(at.getTime() / 1000) + margin;
     await runRedisCommand(this.redis, () =>
       this.redis.eval(
         SET_MAX_SCRIPT,
@@ -72,26 +86,56 @@ export class RevokedUsersStore {
     );
   }
 
-  /** Токен выдан до деактивации владельца → отозван. */
-  async isRevoked(userId: string, issuedAtSeconds: number | undefined): Promise<boolean> {
-    let raw: string | null;
-    try {
-      raw = await runRedisCommand(this.redis, () => this.redis.get(this.key(userId)));
-    } catch (error) {
-      this.errorThrottled(error);
-      return this.isDeactivatedInDb(userId);
-    }
-    if (raw === null) return false;
-    return issuedAtSeconds === undefined || issuedAtSeconds <= Number(raw);
+  /** Отзыв access-токенов конкретной сессии `sid` (`logout` / `DELETE /auth/sessions/:id`, W1-04). */
+  async revokeSession(sessionId: string): Promise<void> {
+    await runRedisCommand(this.redis, () =>
+      this.redis.set(this.sessionKey(sessionId), '1', 'EX', this.ttlSeconds),
+    );
   }
 
-  /** Запасной источник при недоступном Redis (AUD-006): статус в БД —
-   *  источник истины о деактивации. Нет строки — пользователя больше нет,
-   *  токен тоже недействителен. Ошибка БД — fail-open (портал не встаёт). */
-  private async isDeactivatedInDb(userId: string): Promise<boolean> {
+  /** Токен отозван, если выдан до отсечки пользователя ИЛИ принадлежит отозванной сессии `sid`. */
+  async isRevoked(
+    userId: string,
+    issuedAtSeconds: number | undefined,
+    sessionId?: string,
+  ): Promise<boolean> {
+    let userRaw: string | null;
+    let sidRaw: string | null = null;
+    try {
+      if (sessionId && typeof this.redis.mget === 'function') {
+        const [u, s] = await runRedisCommand(this.redis, () =>
+          this.redis.mget(this.key(userId), this.sessionKey(sessionId)),
+        );
+        userRaw = u ?? null;
+        sidRaw = s ?? null;
+      } else {
+        userRaw = await runRedisCommand(this.redis, () => this.redis.get(this.key(userId)));
+        if (sessionId) {
+          sidRaw = await runRedisCommand(this.redis, () =>
+            this.redis.get(this.sessionKey(sessionId)),
+          );
+        }
+      }
+    } catch (error) {
+      this.errorThrottled(error);
+      return this.isRevokedInDb(userId, sessionId);
+    }
+    if (sidRaw !== null) return true;
+    if (userRaw === null) return false;
+    return issuedAtSeconds === undefined || issuedAtSeconds <= Number(userRaw);
+  }
+
+  /** Запасной источник при недоступном Redis (AUD-006, W1-04): статус пользователя
+   *  и признак отзыва конкретной сессии `sid` в БД. Ошибка БД — fail-open. */
+  private async isRevokedInDb(userId: string, sessionId?: string): Promise<boolean> {
     try {
       const profile = await this.authRepository.findProfileById(userId);
-      return !profile || profile.status !== 'active';
+      if (!profile || profile.status !== 'active') return true;
+      if (sessionId && typeof this.authRepository.findSessionById === 'function') {
+        const session = await this.authRepository.findSessionById(sessionId);
+        if (!session || session.revokedAt !== null) return true;
+      }
+      return false;
     } catch {
       return false;
     }

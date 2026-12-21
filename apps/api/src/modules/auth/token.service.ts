@@ -62,11 +62,24 @@ export class TokenService {
     return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
   }
 
-  /** Разбор cookie `<sessionId>.<token>`; null — мусор, а не сессия. */
+  /** Строгий формат UUID для `sessionId` в cookie (защита от Prisma P2023 / HTTP 400, W1-05). */
+  private static readonly SESSION_ID_UUID_RE =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  /** Разбор cookie `<sessionId>.<token>`; null — мусор/невалидный UUID, а не сессия (W1-05). */
   parseRefreshCookie(raw: string | undefined): { sessionId: string; token: string } | null {
     if (!raw) return null;
     const dot = raw.indexOf('.');
     if (dot <= 0 || dot === raw.length - 1) return null;
-    return { sessionId: raw.slice(0, dot), token: raw.slice(dot + 1) };
+    const rawSessionId = raw.slice(0, dot);
+    const token = raw.slice(dot + 1);
+    if (
+      !TokenService.SESSION_ID_UUID_RE.test(rawSessionId) ||
+      token.includes('.') ||
+      /\s/.test(token)
+    ) {
+      return null;
+    }
+    return { sessionId: rawSessionId.toLowerCase(), token };
   }
 }

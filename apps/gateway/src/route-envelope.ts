@@ -31,7 +31,8 @@ import {
   routeTaskEvent,
   stripServiceAudience as withoutAudience,
 } from './route-task-event.ts';
-import { convRoom, PRESENCE_ROOM, userRoom } from './rooms.ts';
+import type { LocalRevocationCache } from './revoked.ts';
+import { convRoom, PRESENCE_ROOM, sessionRoom, userRoom } from './rooms.ts';
 
 /** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
 export const USER_DEACTIVATED_EVENT = DIRECTORY_EVENTS.USER_DEACTIVATED;
@@ -46,6 +47,9 @@ export const USER_PASSWORD_CHANGED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_CHANGE
 
 /** Массовый отзыв сессий (`logout-all` / смена пароля в профиле, SEC-06). */
 export const USER_SESSIONS_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSIONS_REVOKED;
+
+/** Отзыв одиночной сессии (`logout` / `DELETE /auth/sessions/:id`, W1-04). */
+export const USER_SESSION_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSION_REVOKED;
 
 /** Смена прав или состава роли (SEC-18): клиенты обязаны перепройти хендшейк со свежим JWT. */
 export const ROLE_ACCESS_CHANGED_EVENT = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
@@ -117,11 +121,22 @@ export async function routeEnvelope(
   io: Server,
   store: MembershipStore,
   incoming: RealtimeEnvelope,
+  localRevocations?: LocalRevocationCache,
 ): Promise<void> {
   // Адресация читается из исходного payload, клиенту уходит envelope без
   // служебного `audience` (#328, #318): список адресатов — для gateway.
   const payload = (incoming.payload ?? {}) as Record<string, unknown>;
   const envelope = withoutAudience(incoming, payload);
+
+  // Отзыв одиночной сессии (`logout` / `DELETE /auth/sessions/:id`, W1-04):
+  // рвём только сокеты в `session:<sid>`, не затрагивая остальные устройства.
+  if (envelope.type === USER_SESSION_REVOKED_EVENT) {
+    if (typeof payload.sessionId === 'string') {
+      localRevocations?.markSessionRevoked(payload.sessionId);
+      io.in(sessionRoom(payload.sessionId)).disconnectSockets(true);
+    }
+    return;
+  }
 
   if (
     envelope.type === USER_DEACTIVATED_EVENT ||
@@ -130,15 +145,15 @@ export async function routeEnvelope(
     envelope.type === USER_SESSIONS_REVOKED_EVENT
   ) {
     if (typeof payload.userId === 'string') {
+      const eventSec = Math.floor(Date.parse(envelope.ts) / 1000) || Math.floor(Date.now() / 1000);
+      const isSoftReauth =
+        envelope.type === USER_PASSWORD_CHANGED_EVENT ||
+        (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true);
+      localRevocations?.markUserRevoked(payload.userId, isSoftReauth ? eventSec - 1 : eventSec + 5);
       const room = userRoom(payload.userId);
-      // При смене пароля с сохранением текущей сессии разрешаем клиенту
-      // попытаться обновить токен: чужие сессии получат 401 и вылетят на логин,
-      // текущая вкладка переподключится бесшовно (SEC-06).
       if (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true) {
         io.to(room).emit('auth:reauth', { reason: 'password_changed' });
       }
-      // close=true: DISCONNECT-пакет уходит до закрытия транспорта (engine.io
-      // дожидается drain), клиент получает `io server disconnect` без автореконнекта.
       io.in(room).disconnectSockets(true);
     }
     if (DIRECTORY_BROADCAST.has(envelope.type)) {
@@ -150,10 +165,12 @@ export async function routeEnvelope(
   // SEC-18: смена прав роли отзывает access-токены в API и требует нового
   // WS-хендшейка со свежим токеном (старые комнаты сбрасываются).
   if (envelope.type === ROLE_ACCESS_CHANGED_EVENT) {
+    const eventSec = Math.floor(Date.parse(envelope.ts) / 1000) || Math.floor(Date.now() / 1000);
     const userIds = Array.isArray(payload.userIds)
       ? payload.userIds.filter((id): id is string => typeof id === 'string')
       : [];
     for (const userId of new Set(userIds)) {
+      localRevocations?.markUserRevoked(userId, eventSec - 1);
       const room = userRoom(userId);
       io.to(room).emit('auth:reauth', { reason: 'role_access_changed' });
       io.in(room).disconnectSockets(true);

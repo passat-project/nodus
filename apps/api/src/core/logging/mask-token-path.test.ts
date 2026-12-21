@@ -48,4 +48,19 @@ describe('maskTokenPath (#101)', () => {
       '/api/v1/PASSWORD-RESETS/REQUEST',
     );
   });
+
+  it('маскирует токены при percent-encoding, битом %GG в соседнем сегменте и absolute-form (W1-10)', () => {
+    expect(maskTokenPath('/api/v1/%69nvitations/secret-tok/accept')).toBe(
+      '/api/v1/invitations/[redacted]/accept',
+    );
+    expect(maskTokenPath('/api/v1/%70assword-resets/reset-tok/accept')).toBe(
+      '/api/v1/password-resets/[redacted]/accept',
+    );
+    expect(maskTokenPath('/api/v1/%69nvitations/secret%GGtok/accept')).toBe(
+      '/api/v1/invitations/[redacted]/accept',
+    );
+    expect(maskTokenPath('http://nodus.local/api/v1/%69nvitations/raw-secret/accept')).toBe(
+      '/api/v1/invitations/[redacted]/accept',
+    );
+  });
 });

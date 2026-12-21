@@ -26,8 +26,8 @@ describe('RoleAccessChangedHandler', () => {
 
     const at = new Date('2026-11-16T10:00:00.000Z');
     expect(revoked.revoke).toHaveBeenCalledTimes(2);
-    expect(revoked.revoke).toHaveBeenCalledWith('u1', at);
-    expect(revoked.revoke).toHaveBeenCalledWith('u2', at);
+    expect(revoked.revoke).toHaveBeenCalledWith('u1', at, { marginSeconds: -1 });
+    expect(revoked.revoke).toHaveBeenCalledWith('u2', at, { marginSeconds: -1 });
   });
 
   it('повторная доставка события идемпотентна: revoke только вперёд', async () => {

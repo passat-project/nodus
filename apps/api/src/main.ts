@@ -63,7 +63,7 @@ async function bootstrap(): Promise<void> {
     }
     try {
       const payload = await tokenService.verifyAccessToken(token);
-      if (await revokedUsers.isRevoked(payload.sub, payload.iat)) {
+      if (await revokedUsers.isRevoked(payload.sub, payload.iat, payload.sid)) {
         throw new Error('Access token revoked');
       }
       if (reqWithCache) {

@@ -54,7 +54,28 @@ function sessionActorId(): string | null {
   return useAuthStore.getState().user?.id ?? null;
 }
 
-async function rawRequest(path: string, options: RequestOptions): Promise<Response> {
+/**
+ * После 401 проверяет, не обновился ли уже accessToken параллельным запросом или
+ * соседней вкладкой. Если токен уже свежий в той же сессии — повторяем запрос
+ * напрямую без лишнего `POST /auth/refresh` (W1-06).
+ */
+async function ensureFreshTokenAfter401(
+  sentToken: string | null,
+  actorId: string | null,
+): Promise<boolean> {
+  if (sessionActorId() !== actorId) return false;
+  const currentToken = useAuthStore.getState().accessToken;
+  if (sentToken !== null && currentToken !== null && currentToken !== sentToken) {
+    return true;
+  }
+  const refreshed = await useAuthStore.getState().tryRefresh();
+  return refreshed && sessionActorId() === actorId;
+}
+
+async function rawRequest(
+  path: string,
+  options: RequestOptions,
+): Promise<{ response: Response; sentToken: string | null }> {
   const accessToken = options.bearer ?? useAuthStore.getState().accessToken;
   const headers: Record<string, string> = {};
   if (options.auth !== false && accessToken) {
@@ -66,7 +87,7 @@ async function rawRequest(path: string, options: RequestOptions): Promise<Respon
   if (MUTATION_METHODS.has(options.method ?? 'GET')) {
     headers['Idempotency-Key'] = options.idempotencyKey ?? crypto.randomUUID();
   }
-  return fetch(`/api/v1${path}`, {
+  const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? 'GET',
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -74,6 +95,7 @@ async function rawRequest(path: string, options: RequestOptions): Promise<Respon
     signal: options.signal,
     keepalive: options.keepalive,
   });
+  return { response, sentToken: accessToken };
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -85,14 +107,13 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       ? { ...options, idempotencyKey: crypto.randomUUID() }
       : options;
   const actorId = sessionActorId();
-  let response = await rawRequest(path, resolved);
+  const initial = await rawRequest(path, resolved);
+  let { response } = initial;
 
-  // Access протух → один прозрачный refresh и повтор (I4: без спиннеров).
-  // Сменился аккаунт — не повторяем: запрос принадлежит прежней сессии.
+  // Access протух → используем уже обновлённый токен или один прозрачный refresh (W1-06).
   if (response.status === 401 && resolved.auth !== false && resolved.bearer === undefined) {
-    const refreshed = await useAuthStore.getState().tryRefresh();
-    if (refreshed && sessionActorId() === actorId) {
-      response = await rawRequest(path, resolved);
+    if (await ensureFreshTokenAfter401(initial.sentToken, actorId)) {
+      ({ response } = await rawRequest(path, resolved));
     }
   }
 
@@ -132,11 +153,11 @@ export async function apiBlob(
     signal: extra.signal,
   };
   const actorId = sessionActorId();
-  let response = await rawRequest(path, options);
+  const initial = await rawRequest(path, options);
+  let { response } = initial;
   if (response.status === 401) {
-    const refreshed = await useAuthStore.getState().tryRefresh();
-    if (refreshed && sessionActorId() === actorId) {
-      response = await rawRequest(path, options);
+    if (await ensureFreshTokenAfter401(initial.sentToken, actorId)) {
+      ({ response } = await rawRequest(path, options));
     }
   }
   if (!response.ok) {
@@ -261,13 +282,16 @@ async function bypassUpload<T>(path: string, form: FormData, options: UploadOpti
     const { accessToken } = useAuthStore.getState();
     const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKey };
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
-    return new Request(`/api/v1${path}`, { method: 'POST', body: form, headers });
+    return {
+      request: new Request(`/api/v1${path}`, { method: 'POST', body: form, headers }),
+      sentToken: accessToken,
+    };
   };
-  let response = await fetch(bypass(build()), { signal: options.signal });
+  const first = build();
+  let response = await fetch(bypass(first.request), { signal: options.signal });
   if (response.status === 401) {
-    const refreshed = await useAuthStore.getState().tryRefresh();
-    if (refreshed && sessionActorId() === actorId) {
-      response = await fetch(bypass(build()), { signal: options.signal });
+    if (await ensureFreshTokenAfter401(first.sentToken, actorId)) {
+      response = await fetch(bypass(build().request), { signal: options.signal });
     }
   }
   if (response.status === 204) return undefined as T;
@@ -316,12 +340,14 @@ export async function apiUpload<T>(
   ) {
     return bypassUpload<T>(path, form, resolved);
   }
+  const sentToken = useAuthStore.getState().accessToken;
   try {
     return await xhrUpload<T>(path, form, resolved);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      const refreshed = await useAuthStore.getState().tryRefresh();
-      if (refreshed && sessionActorId() === actorId) return xhrUpload<T>(path, form, resolved);
+      if (await ensureFreshTokenAfter401(sentToken, actorId)) {
+        return xhrUpload<T>(path, form, resolved);
+      }
     }
     throw error;
   }

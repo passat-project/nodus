@@ -199,7 +199,15 @@ export class TasksExtService {
     const cursor = q.cursor
       ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
       : undefined;
-    if (cursor && !defaultOrder) validateExtCursor(cursor, sorts, ctx, []);
+    if (cursor) {
+      const defaultCasts =
+        defaultOrder === 'activity'
+          ? (['timestamptz'] as const)
+          : defaultOrder === 'stage'
+            ? (['text'] as const)
+            : ([] as const);
+      validateExtCursor(cursor, defaultOrder ? [] : sorts, ctx, defaultCasts);
+    }
 
     // Группы и итоги считаем только на первой странице (без курсора): клиент
     // читает pages[0], повторные GROUP BY на догрузке — лишний full scan.

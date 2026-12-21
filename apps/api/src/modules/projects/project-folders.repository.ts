@@ -4,6 +4,7 @@ import type { ListField, ListSort, ListTotal } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import {
+  cursorSelectSql,
   groupKeySql,
   totalSelectSql,
   type ListExtCursor,
@@ -28,12 +29,13 @@ export function folderListSqlContext(
 ): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
+  const uuid = (expr: Prisma.Sql) => ({ expr, cast: 'uuid' as const });
   return {
     entity: 'folder',
     defs,
     systemExpr: {
       name: text(Prisma.sql`n.name`),
-      kind: text(Prisma.sql`n.kind_id`),
+      kind: uuid(Prisma.sql`n.kind_id`),
       createdAt: ts(Prisma.sql`n.created_at`),
     },
     cfColumn: Prisma.sql`n.custom_fields`,
@@ -80,7 +82,10 @@ export class ProjectFoldersRepository {
       SELECT n.id AS id, t.ancestor_map AS "ancestorMap"${
         specs.length > 0
           ? Prisma.sql`, ${Prisma.join(
-              specs.map((spec, i) => Prisma.sql`(${spec.field.expr}) AS s${Prisma.raw(String(i))}`),
+              specs.map(
+                (spec, i) =>
+                  Prisma.sql`(${cursorSelectSql(spec.field)}) AS s${Prisma.raw(String(i))}`,
+              ),
               ', ',
             )}`
           : Prisma.empty
@@ -222,7 +227,8 @@ export class ProjectFoldersRepository {
           specs.length > 0
             ? Prisma.sql`, ${Prisma.join(
                 specs.map(
-                  (spec, i) => Prisma.sql`(${spec.field.expr}) AS s${Prisma.raw(String(i))}`,
+                  (spec, i) =>
+                    Prisma.sql`(${cursorSelectSql(spec.field)}) AS s${Prisma.raw(String(i))}`,
                 ),
                 ', ',
               )}`

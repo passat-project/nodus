@@ -14,6 +14,7 @@ import { rolesKeys } from '../api/roles.js';
 import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
+import { registerSessionReset } from '../session-reset.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
@@ -39,6 +40,8 @@ import { wsDebugLog } from './ws-debug.js';
 export { DOMAIN_EVENTS };
 
 let socket: Socket | null = null;
+/** Идентификатор владельца текущего WS-соединения (защита от утечки сессии A→B, W1-01). */
+let socketUserId: string | null = null;
 /** Инвалидатор доменных событий (батчер + локальное применение, раунд 3). */
 let invalidator: RealtimeInvalidator | null = null;
 /** Репортер клиентской активности присутствия (#772). */
@@ -80,6 +83,8 @@ let authRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let authRetryAttempt = 0;
 const AUTH_RETRY_BASE_MS = 1_000;
 const AUTH_RETRY_MAX_MS = 30_000;
+/** Circuit breaker: потолок подряд неудачных auth-попыток до сброса (защита офисного NAT, W1-03). */
+const AUTH_RETRY_MAX_ATTEMPTS = 8;
 
 function clearAuthRetry(): void {
   if (authRetryTimer !== null) clearTimeout(authRetryTimer);
@@ -91,8 +96,16 @@ export function getChatSocket(): Socket | null {
 }
 
 export function connectChatSocket(queryClient: QueryClient): void {
-  if (socket !== null || isDomainMocked('chat')) {
+  if (isDomainMocked('chat')) {
     return;
+  }
+  const currentUserId = useAuthStore.getState().user?.id ?? null;
+  if (socket !== null) {
+    // Сменился аккаунт — принудительно закрываем сокет прежнего пользователя (W1-01).
+    if (socketUserId === currentUserId) {
+      return;
+    }
+    disconnectChatSocket();
   }
   const client = io({
     // Тот же origin: vite dev / nginx проксируют /socket.io на gateway.
@@ -108,6 +121,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     },
   });
   socket = client;
+  socketUserId = currentUserId;
   invalidator = createRealtimeInvalidator(queryClient);
   presenceReporter = createPresenceReporter(client);
   const status = useSocketStatusStore.getState();
@@ -190,8 +204,14 @@ export function connectChatSocket(queryClient: QueryClient): void {
           .then((refreshed) => {
             if (socket !== client) return;
             if (refreshed) {
-              authRetryAttempt = 0;
-              client.connect();
+              // Не сбрасываем authRetryAttempt до успешного connect (W1-03):
+              // 1-й повтор мгновенный, повторные подряд уходят в экспоненту.
+              if (authRetryAttempt === 0) {
+                authRetryAttempt = 1;
+                client.connect();
+              } else {
+                scheduleRetry();
+              }
               // После смены прав роли перечитываем `/auth/me` и точечно инвалидируем
               // роли и карточки профилей (`['directory', 'user']`), без шторма общего справочника (#1639).
               if (reauthReason === 'role_access_changed') {
@@ -210,9 +230,9 @@ export function connectChatSocket(queryClient: QueryClient): void {
       }, reauthDelay);
     }
   });
-  /** Повтор хендшейка с экспонентой и джиттером ±25% (один таймер на клиент, #1431). */
+  /** Повтор хендшейка с экспонентой, джиттером ±25% и circuit breaker (W1-03, #1431). */
   const scheduleRetry = () => {
-    if (authRetryTimer !== null) return;
+    if (authRetryTimer !== null || authRetryAttempt >= AUTH_RETRY_MAX_ATTEMPTS) return;
     const base = Math.min(AUTH_RETRY_BASE_MS * 2 ** authRetryAttempt, AUTH_RETRY_MAX_MS);
     const delay = Math.round(base * (0.75 + Math.random() * 0.5));
     authRetryAttempt += 1;
@@ -223,26 +243,24 @@ export function connectChatSocket(queryClient: QueryClient): void {
   };
 
   client.on('connect_error', (error: Error) => {
-    // Ошибка подключения = соединения нет: статус вниз, чтобы поллинг-fallback
-    // ушёл в частый интервал (раньше залипал на редком 60-с опросе).
     status.setConnected(false);
     wsDebugLog('connect_error:', error.message, (error as { description?: unknown }).description);
     if (error.message === 'unauthorized') {
-      // Access-токен истёк: прозрачный refresh и НЕМЕДЛЕННЫЙ повтор (не ждём
-      // бэкоффа) — function-auth возьмёт свежий токен уже в этой попытке.
-      // Мёртвый refresh (сессия закрыта → anonymous) — повтор не нужен: иначе
-      // замкнутый клиент крутил бы хендшейк+refresh вхолостую (валидатор
-      // раунда 2). Refresh не удался, но сессия жива (сеть/5xx/429 — статус
-      // остаётся authenticated) — повтор только с экспонентой: немедленный
-      // крутил бы ту же петлю и выжигал общий лимит офиса за NAT (ревью #317).
+      if (authRetryAttempt >= AUTH_RETRY_MAX_ATTEMPTS) return;
       void useAuthStore
         .getState()
         .tryRefresh()
         .then((refreshed) => {
           if (socket !== client) return;
           if (refreshed) {
-            authRetryAttempt = 0;
-            client.connect();
+            // 1-й unauthorized (обычное истечение JWT) → немедленный connect;
+            // повторный подряд (свежий JWT снова отвергнут) → экспоненциальный backoff (W1-03).
+            if (authRetryAttempt === 0) {
+              authRetryAttempt = 1;
+              client.connect();
+            } else {
+              scheduleRetry();
+            }
           } else if (useAuthStore.getState().status === 'authenticated') {
             scheduleRetry();
           }
@@ -317,10 +335,12 @@ export { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers
 
 export function disconnectChatSocket(): void {
   if (socket === null) {
+    socketUserId = null;
     return;
   }
   socket.disconnect();
   socket = null;
+  socketUserId = null;
   onlineCleanup?.();
   onlineCleanup = null;
   clearAuthRetry();
@@ -363,11 +383,16 @@ export function leaveConversation(conversationId: string): void {
 
 function emitJoin(conversationId: string): void {
   socket?.emit('conv:join', { conversationId }, (ack: { ok?: boolean; error?: string } | null) => {
-    // При временной недоступности шлюза/БД (`unavailable`) оставляем беседу в
-    // наборе переподписки, чтобы после восстановления связи join повторился (OPS-06).
-    if (!ack?.ok && ack?.error !== 'unavailable') {
+    // При временной недоступности шлюза/БД или rate_limited оставляем беседу в
+    // наборе переподписки, чтобы после восстановления связи join повторился (OPS-06, W1-12).
+    if (!ack?.ok && ack?.error !== 'unavailable' && ack?.error !== 'rate_limited') {
       // Постоянный отказ (не член / лимит) — не держим в карте пере-join.
       joinedConversations.delete(conversationId);
     }
   });
 }
+
+// Синхронный разрыв WS при любом сбросе сессии (logout, смена аккаунта, истёкший refresh, W1-01).
+registerSessionReset(() => {
+  disconnectChatSocket();
+});

@@ -61,7 +61,7 @@ export type ListCfDef = Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>;
  * (значение курсора/фильтра приводится к типу выражения). */
 export interface FieldSql {
   expr: Prisma.Sql;
-  cast: 'text' | 'numeric' | 'timestamptz';
+  cast: 'text' | 'numeric' | 'timestamptz' | 'uuid';
 }
 
 /** Колонки системных предикатов сущности (у папок их нет — предикаты ложны). */
@@ -217,9 +217,28 @@ function paramCast(value: string | number, cast: FieldSql['cast']): Prisma.Sql {
       return Prisma.sql`${value}::numeric`;
     case 'timestamptz':
       return Prisma.sql`${value}::timestamptz`;
+    case 'uuid':
+      return Prisma.sql`${value}::uuid`;
     default:
       return Prisma.sql`${value}::text`;
   }
+}
+
+/**
+ * Форматирует `timestamptz`-выражение для keyset-курсора с сохранением микросекунд
+ * (`.US"Z"`): драйвер `pg` усекает `timestamptz` до миллисекунд в JS `Date`, что
+ * вызывало дубли при `ASC` и потерю строк при `DESC` (W1-16).
+ */
+export function timestamptzCursorSql(expr: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`to_char((${expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
+
+/** SQL-выражение поля для `SELECT ... AS sN` keyset-курсора: `timestamptz` отдаётся с микросекундами. */
+export function cursorSelectSql(field: FieldSql): Prisma.Sql {
+  if (field.cast === 'timestamptz') {
+    return timestamptzCursorSql(field.expr);
+  }
+  return field.expr;
 }
 
 function isMoneyValue(value: CustomFieldValue | null | undefined): value is MoneyValue {
@@ -489,9 +508,14 @@ export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sq
     if (!numeric) invalid(total.field, 'sum_of_non_numeric');
     return Prisma.sql`sum(${field.expr})::float8`;
   }
-  return numeric
-    ? Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::float8`
-    : Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::text`;
+  if (numeric) {
+    return Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::float8`;
+  }
+  // Для `timestamptz` агрегируем как момент времени, а для `uuid`/`text` — приводим аргумент к `::text`,
+  // т.к. PostgreSQL не имеет `min(uuid)`/`max(uuid)` (42883, W1-15).
+  return field.cast === 'timestamptz'
+    ? Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::text`
+    : Prisma.sql`${Prisma.raw(total.fn)}((${field.expr})::text)`;
 }
 
 /** Предикат «значение поля заполнено» для итога `fn: 'filled'` (#469). */

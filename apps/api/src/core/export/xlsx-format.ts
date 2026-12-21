@@ -136,14 +136,40 @@ export function formatXlsxDateTime(at: Date): string {
 }
 
 /**
- * Excel Formula Injection (SEC-13): текст, начинающийся с = + - @ | (в т.ч. после
- * пробелов/табов/переводов строк и полноширинных форм), исполняется Excel как формула.
+ * Удаляет символы, недопустимые в XML 1.0 (C0-управляющие кроме `\t`, `\n`, `\r`,
+ * `0x7F`, `0xFFFD..0xFFFF`), и невидимые zero-width/BOM символы ДО проверки формул:
+ * иначе `write-excel-file` вырезал бы префикс при сериализации XML, оставляя чистую формулу.
  */
-const FORMULA_START = /^[\t\r\n ]*[=+\-@|＝＋－＠]/u;
+function stripUnsafeXlsxChars(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    const isInvalidXmlControl =
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f ||
+      (code >= 0xfffd && code <= 0xffff);
+    const isInvisiblePrefix =
+      (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff;
+    if (!isInvalidXmlControl && !isInvisiblePrefix) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Excel Formula Injection (SEC-13): текст, начинающийся с = + - @ | (в т.ч. после
+ * любых пробельных символов и полноширинных форм), исполняется Excel как формула.
+ */
+const FORMULA_START = /^\s*[=+\-@|＝＋－＠]/u;
 
 /** Нейтрализует пользовательский текст от исполнения как Excel-формулы. */
 export function excelSafeText(value: string): string {
-  return FORMULA_START.test(value) ? `'${value}` : value;
+  const cleaned = stripUnsafeXlsxChars(value);
+  return FORMULA_START.test(cleaned) ? `'${cleaned}` : cleaned;
 }
 
 /** Заголовок листа отчёта или опроса. */

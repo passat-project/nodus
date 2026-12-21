@@ -24,20 +24,21 @@ export const DECIDED_JOIN = Prisma.sql`
 export function taskListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
+  const uuid = (expr: Prisma.Sql) => ({ expr, cast: 'uuid' as const });
   return {
     entity: 'task',
     defs,
     systemExpr: {
       number: { expr: Prisma.sql`t.number`, cast: 'numeric' },
       title: text(Prisma.sql`t.title`),
-      stage: text(Prisma.sql`t.stage_id`),
+      stage: uuid(Prisma.sql`t.stage_id`),
       deadline: ts(Prisma.sql`t.deadline`),
       createdAt: ts(Prisma.sql`t.created_at`),
-      assignee: text(Prisma.sql`t.assignee_id`),
-      type: text(Prisma.sql`t.type_id`),
-      project: text(Prisma.sql`t.project_id`),
-      folder: text(Prisma.sql`t.node_id`),
-      decidedBy: text(Prisma.sql`d.decided_by`),
+      assignee: uuid(Prisma.sql`t.assignee_id`),
+      type: uuid(Prisma.sql`t.type_id`),
+      project: uuid(Prisma.sql`t.project_id`),
+      folder: uuid(Prisma.sql`t.node_id`),
+      decidedBy: uuid(Prisma.sql`d.decided_by`),
       decidedAt: ts(Prisma.sql`d.decided_at`),
     },
     cfColumn: Prisma.sql`t.custom_fields`,

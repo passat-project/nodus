@@ -18,6 +18,8 @@ import { RevokedUsersStore } from '../revoked-users.store.js';
 @Injectable()
 export class RoleAccessChangedHandler implements DomainEventHandler<RoleAccessChangedPayload> {
   static readonly eventType = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
+  /** Критичный обработчик отзыва прав: не уходит в poison-pill и завершается до fanout (W1-07, W1-17). */
+  static readonly critical = true;
 
   constructor(private readonly revokedUsers: RevokedUsersStore) {}
 
@@ -25,7 +27,8 @@ export class RoleAccessChangedHandler implements DomainEventHandler<RoleAccessCh
     const at = new Date(event.createdAt);
     for (const userId of new Set(event.payload?.userIds ?? [])) {
       if (!userId) continue;
-      await this.revokedUsers.revoke(userId, at);
+      // marginSeconds: -1 исключает 5-секундный шторм самоотзыва свежего refresh-JWT (W1-03).
+      await this.revokedUsers.revoke(userId, at, { marginSeconds: -1 });
     }
   }
 }

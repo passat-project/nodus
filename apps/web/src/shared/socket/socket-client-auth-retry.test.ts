@@ -20,15 +20,24 @@ const fakeSocket = {
 vi.mock('socket.io-client', () => ({ io: () => fakeSocket }));
 vi.mock('../api/api-mock-config.js', () => ({ isDomainMocked: () => false }));
 
-const auth = {
+const auth: {
+  status: string;
+  accessToken: string;
+  user?: { id: string } | null;
+  tryRefresh: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+  refreshMe: ReturnType<typeof vi.fn<() => Promise<void>>>;
+} = {
   status: 'authenticated',
   accessToken: 't',
-  tryRefresh: vi.fn(),
-  refreshMe: vi.fn(async () => undefined),
+  user: { id: 'user-a' },
+  tryRefresh: vi.fn<() => Promise<boolean>>(),
+  refreshMe: vi.fn<() => Promise<void>>(async () => undefined),
 };
 vi.mock('../auth-store.js', () => ({ useAuthStore: { getState: () => auth } }));
 
-const { connectChatSocket, disconnectChatSocket } = await import('./socket-client.js');
+const { resetSessionState } = await import('../session-reset.js');
+const { connectChatSocket, disconnectChatSocket, getChatSocket } =
+  await import('./socket-client.js');
 
 async function rejectHandshake(): Promise<void> {
   handlers.get('connect_error')!(new Error('unauthorized'));
@@ -47,6 +56,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
     handlers.clear();
     vi.clearAllMocks();
     auth.status = 'authenticated';
+    auth.user = { id: 'user-a' };
     auth.refreshMe.mockResolvedValue(undefined);
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     connectChatSocket(queryClient);
@@ -126,5 +136,33 @@ describe('socket-client: повтор хендшейка после refresh', ()
     await Promise.resolve();
     expect(auth.refreshMe).not.toHaveBeenCalled();
     expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('W1-01: resetSessionState разрывает сокет, а смена userId принудительно пересоздаёт соединение', () => {
+    expect(getChatSocket()).not.toBeNull();
+    resetSessionState('user-a');
+    expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
+    expect(getChatSocket()).toBeNull();
+
+    // Повторное подключение под A, затем смена userId на B → старый сокет закрыт, открыт новый.
+    connectChatSocket(queryClient);
+    fakeSocket.disconnect.mockClear();
+    auth.user = { id: 'user-b' };
+    connectChatSocket(queryClient);
+    expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
+    expect(getChatSocket()).not.toBeNull();
+  });
+
+  it('W1-03: повторный unauthorized подряд после удачного refresh уходит в backoff, не крутит мгновенный цикл', async () => {
+    auth.tryRefresh.mockResolvedValue(true);
+    // 1-й unauthorized → немедленный connect.
+    await rejectHandshake();
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+
+    // 2-й unauthorized подряд (свежий JWT снова отвергнут) → НЕ немедленно, а через backoff!
+    await rejectHandshake();
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(2_000);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(2);
   });
 });

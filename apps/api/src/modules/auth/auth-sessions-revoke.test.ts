@@ -52,13 +52,55 @@ describe('AuthService session revocation (SEC-06)', () => {
   it('changePassword отзывает старые access-токены и эмитит USER_SESSIONS_REVOKED с allowReauth=true', async () => {
     const { service, authRepository, revokedUsers, eventBus } = makeService();
     await service.changePassword('u1', 'old', 'new', 'sess-1');
-    expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u1', 'sess-1');
-    expect(revokedUsers.revoke).toHaveBeenCalledTimes(1);
+    expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u1', 'sess-1', { tx: true });
+    expect(revokedUsers.revoke).toHaveBeenCalledWith('u1', expect.any(Date), {
+      marginSeconds: -1,
+    });
     expect(eventBus.emit).toHaveBeenCalledWith(
       { tx: true },
       DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
       { userId: 'u1', allowReauth: true },
       expect.objectContaining({ aggregateId: 'u1' }),
+    );
+  });
+
+  it('revokeSession и logout отзывают sid в Redis и эмитят USER_SESSION_REVOKED (W1-04)', async () => {
+    const authRepository = {
+      findSessionById: vi.fn().mockResolvedValue({
+        id: 'sess-2',
+        userId: 'u1',
+        refreshTokenHash: 'h1',
+        previousRefreshTokenHash: null,
+        revokedAt: null,
+      }),
+      revokeSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const revokedUsers = { revokeSession: vi.fn().mockResolvedValue(undefined) };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const txRunner = { run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({ tx: true })) };
+    const service = new AuthService(
+      {} as never,
+      authRepository as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      revokedUsers as never,
+      eventBus as never,
+      txRunner as never,
+    );
+
+    await service.revokeSession('u1', 'sess-2', 'sess-1');
+    expect(authRepository.revokeSession).toHaveBeenCalledWith('sess-2', { tx: true });
+    expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sess-2');
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      { tx: true },
+      DIRECTORY_EVENTS.USER_SESSION_REVOKED,
+      { userId: 'u1', sessionId: 'sess-2' },
+      expect.objectContaining({ aggregateId: 'sess-2' }),
     );
   });
 });

@@ -9,9 +9,16 @@ function fakeRedis() {
   const xadd = vi.fn();
   const pipeline = {
     xadd,
-    exec: vi.fn(async () => [[null, '1-1']] as [Error | null, unknown][]),
+    exec: vi.fn(
+      async () =>
+        Array.from({ length: xadd.mock.calls.length || 1 }, (_, i) => [null, `1-${i + 1}`]) as [
+          Error | null,
+          unknown,
+        ][],
+    ),
   };
   return {
+    status: 'ready',
     multi: vi.fn(() => pipeline),
     pipeline,
     xadd,
@@ -41,7 +48,7 @@ describe('RedisStreamPublisher', () => {
     redis = fakeRedis();
     ({ publisher, queryRaw, executeRaw } = makePublisher(redis));
     await publisher.onModuleInit();
-    publisher.onModuleDestroy();
+    await publisher.onModuleDestroy();
   });
 
   it('bootstrap помечает историю опубликованной — в стрим льётся только хвост', async () => {
@@ -113,6 +120,81 @@ describe('RedisStreamPublisher', () => {
     // Только bootstrap-метка: батч не помечен и повторится следующим тиком.
     expect(executeRaw).toHaveBeenCalledTimes(1);
   });
+
+  it('pipeline.exec() === null или неполный массив НЕ ставит fanout_at (W1-18)', async () => {
+    redis.pipeline.exec.mockResolvedValueOnce(null as never);
+    queryRaw.mockResolvedValueOnce([
+      { id: 'e1', seq: 8n, type: 'chat.message_sent', payload: {}, createdAt: new Date() },
+    ]);
+    await publisher.publishPending();
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('при redis.status !== ready публикация пропускается без обращения к БД (W1-18)', async () => {
+    redis.status = 'reconnecting';
+    await publisher.publishPending();
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('W1-07: откладывает ревокацию до доставки критичного обработчика и будит диспетчер', async () => {
+    const dispatchPending = vi.fn(async () => undefined);
+    const dispatcher = {
+      getCriticalHandlers: vi.fn((type: string) =>
+        type === 'directory.role.access_changed' ? ['RoleAccessChangedHandler'] : [],
+      ),
+      dispatchPending,
+    };
+    const eventDeliveryFindMany = vi.fn<() => Promise<{ eventId: string; handler: string }[]>>(
+      async () => [],
+    );
+    const qRaw = vi.fn();
+    const eRaw = vi.fn(async () => 0);
+    const pub = new RedisStreamPublisher(
+      {
+        $queryRaw: qRaw,
+        $executeRaw: eRaw,
+        eventDelivery: { findMany: eventDeliveryFindMany },
+      } as never,
+      redis as unknown as Redis,
+      { setContext: vi.fn(), info: vi.fn(), error: vi.fn() } as never,
+      dispatcher as never,
+    );
+
+    qRaw.mockResolvedValueOnce([
+      {
+        id: 'rev-1',
+        seq: 1n,
+        type: 'directory.role.access_changed',
+        payload: { userIds: ['u1'] },
+        createdAt: new Date(),
+        actorId: null,
+        publishedAt: null,
+      },
+    ]);
+    await pub.publishPending();
+    expect(dispatchPending).toHaveBeenCalledTimes(1);
+    expect(redis.xadd).not.toHaveBeenCalled();
+    expect(eRaw).not.toHaveBeenCalled();
+
+    // После доставки критичного обработчика событие публикуется в Redis Stream.
+    eventDeliveryFindMany.mockResolvedValueOnce([
+      { eventId: 'rev-1', handler: 'RoleAccessChangedHandler' },
+    ]);
+    qRaw.mockResolvedValueOnce([
+      {
+        id: 'rev-1',
+        seq: 1n,
+        type: 'directory.role.access_changed',
+        payload: { userIds: ['u1'] },
+        createdAt: new Date(),
+        actorId: null,
+        publishedAt: null,
+      },
+    ]);
+    await pub.publishPending();
+    expect(redis.xadd).toHaveBeenCalledTimes(1);
+    expect(eRaw).toHaveBeenCalledTimes(1);
+  });
   it('параллельный вызов ждёт чужой проход и делает СВОЙ — не пустой no-op (#358)', async () => {
     let releaseFirst!: (rows: unknown[]) => void;
     queryRaw.mockImplementationOnce(
@@ -140,7 +222,7 @@ describe('RedisStreamPublisher', () => {
       await vi.advanceTimersByTimeAsync(1_000); // 20 тиков по 50 мс
       expect(queryRaw).toHaveBeenCalledTimes(1);
     } finally {
-      publisher.onModuleDestroy();
+      void publisher.onModuleDestroy();
       vi.useRealTimers();
     }
   });

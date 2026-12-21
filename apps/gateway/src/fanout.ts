@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import type { MembershipStore } from './membership.ts';
+import type { LocalRevocationCache } from './revoked.ts';
 import { routeEnvelope } from './route-envelope.ts';
 import {
   pruneOrphanConsumers,
@@ -37,6 +38,8 @@ const MAX_DEFERRED_ATTEMPTS = 5;
 export interface ChatEventsConsumerOptions {
   /** Имя consumer group (по умолчанию nodus:gateway); тесты подставляют своё. */
   group?: string;
+  /** Локальный watermark-кэш ревокаций на узле gateway (W1-04, W1-07). */
+  localRevocations?: LocalRevocationCache;
 }
 
 function logError(scope: string, error: unknown): void {
@@ -68,7 +71,10 @@ export class ChatEventsConsumer {
   private readonly store: MembershipStore;
   private readonly group: string;
   private readonly consumerName: string;
+  private readonly localRevocations?: LocalRevocationCache;
   private running = false;
+  /** Создана ли consumer group в Redis (при LOADING на старте восстанавливается в loop, W1-14). */
+  private groupReady = false;
   private lastMaintenanceAt = 0;
   /** Момент первого неудачного чтения подряд (AUD-021): null — чтение живо. */
   private failingSince: number | null = null;
@@ -85,6 +91,7 @@ export class ChatEventsConsumer {
     this.io = io;
     this.store = store;
     this.group = options.group ?? CONSUMER_GROUP;
+    this.localRevocations = options.localRevocations;
     this.consumerName = `gateway-${process.pid}`;
   }
 
@@ -92,7 +99,16 @@ export class ChatEventsConsumer {
     if (this.running) {
       return;
     }
-    await this.ensureGroup();
+    try {
+      await this.ensureGroup();
+      this.groupReady = true;
+    } catch (error) {
+      // Redis может быть в LOADING при совместном рестарте: запускаем цикл с
+      // самовосстановлением группы, пока /health честно отдаёт 503 (W1-14).
+      logError('group start', error);
+      this.groupReady = false;
+      this.failingSince = Date.now();
+    }
     this.running = true;
     void this.loop();
   }
@@ -102,12 +118,11 @@ export class ChatEventsConsumer {
   }
 
   /**
-   * Здоровье доставки для `/health` (AUD-021, #866): 503, когда нет соединения
-   * с Redis или чтение потока не удаётся дольше порога. Успешное чтение
-   * (включая пустой BLOCK-таймаут) сбрасывает счётчик — после восстановления
-   * health снова 200 без перезапуска.
+   * Здоровье доставки для `/health` (AUD-021, W1-14): 503, когда consumer не запущен,
+   * группа не создана, нет соединения с Redis или чтение потока падает дольше порога.
    */
   isHealthy(now = Date.now()): boolean {
+    if (!this.running || !this.groupReady) return false;
     if (this.redis.status !== 'ready') return false;
     return this.failingSince === null || now - this.failingSince < UNHEALTHY_READ_MS;
   }
@@ -227,6 +242,19 @@ export class ChatEventsConsumer {
 
   private async loop(): Promise<void> {
     while (this.running) {
+      if (!this.groupReady) {
+        try {
+          await this.ensureGroup();
+          this.groupReady = true;
+          this.failingSince = null;
+        } catch (error) {
+          logError('group retry', error);
+          this.failingSince ??= Date.now();
+          if (!this.running) return;
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+      }
       const ok = await this.pollOnce();
       if (!ok) {
         if (!this.running) {
@@ -250,7 +278,7 @@ export class ChatEventsConsumer {
       return true;
     }
     try {
-      await routeEnvelope(this.io, this.store, entry.envelope);
+      await routeEnvelope(this.io, this.store, entry.envelope, this.localRevocations);
     } catch (error) {
       const attempts = (this.deferredAttempts.get(id) ?? 0) + 1;
       if (attempts >= MAX_DEFERRED_ATTEMPTS) {

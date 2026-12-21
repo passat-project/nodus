@@ -57,7 +57,7 @@ export class JwtAuthGuard implements CanActivate {
       } catch {
         throw DomainException.unauthenticated('Access token expired or invalid');
       }
-      if (await this.revokedUsers.isRevoked(payload.sub, payload.iat)) {
+      if (await this.revokedUsers.isRevoked(payload.sub, payload.iat, payload.sid)) {
         throw DomainException.unauthenticated('Access token revoked');
       }
     }

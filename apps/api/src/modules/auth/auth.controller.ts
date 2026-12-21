@@ -26,6 +26,7 @@ import {
   authTokensSchema,
   authUserSchema,
   changePasswordSchema,
+  ErrorCode,
   loginSchema,
   sessionInfoSchema,
   type AuthCapabilities,
@@ -39,6 +40,7 @@ import {
 import { Audit } from '../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { Public } from '../../core/decorators/public.decorator.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
@@ -122,11 +124,20 @@ export class AuthController {
     @Req() request: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<AuthTokens> {
-    const issued = await this.authService.refresh(
-      this.readRefreshCookie(request),
-      clientIp(request),
-      userAgent(request),
-    );
+    let issued: IssuedSession;
+    try {
+      issued = await this.authService.refresh(
+        this.readRefreshCookie(request),
+        clientIp(request),
+        userAgent(request),
+      );
+    } catch (error) {
+      // Очищаем мёртвую/повреждённую httpOnly cookie, но НЕ при временной 5xx ошибке БД (W1-05).
+      if (error instanceof DomainException && error.code === ErrorCode.AUTH_SESSION_INVALID) {
+        this.clearRefreshCookie(reply);
+      }
+      throw error;
+    }
     this.setRefreshCookie(reply, issued);
     return {
       accessToken: issued.accessToken,
@@ -147,8 +158,11 @@ export class AuthController {
     @Req() request: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<void> {
-    await this.authService.logout(this.readRefreshCookie(request));
-    this.clearRefreshCookie(reply);
+    try {
+      await this.authService.logout(this.readRefreshCookie(request));
+    } finally {
+      this.clearRefreshCookie(reply);
+    }
   }
 
   @Post('logout-all')
@@ -254,6 +268,11 @@ export class AuthController {
 
   private clearRefreshCookie(reply: FastifyReply): void {
     const config = this.tokenService.config;
-    void reply.clearCookie(config.refreshCookieName, { path: config.refreshCookiePath });
+    void reply.clearCookie(config.refreshCookieName, {
+      path: config.refreshCookiePath,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: config.cookieSecure,
+    });
   }
 }

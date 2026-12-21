@@ -157,15 +157,16 @@ describe('auth + directory (integration)', () => {
     expect(newCookie).not.toBe(cookie);
 
     // Мгновенное переиспользование СТАРОГО токена = гонка (мультитаб/ретрай):
-    // leeway-окно принимает и ротирует штатно — НЕ отзыв.
+    // leeway-окно возвращает ТОТ ЖЕ выигрышный refreshToken из grace-кэша БЕЗ повторной ротации (W1-06).
     const raceRes = await fetch(`${baseUrl}/auth/refresh`, {
       method: 'POST',
       headers: { cookie },
     });
     expect(raceRes.status).toBe(200);
     const afterRaceCookie = cookieOf(raceRes);
+    expect(afterRaceCookie).toBe(newCookie);
 
-    // Кража: предыдущий токен предъявлен ПОЗЖЕ leeway-окна (симулируем —
+    // Кража: предыдущий токен (`cookie`) предъявлен ПОЗЖЕ leeway-окна (симулируем —
     // отматываем updatedAt сессии на минуту назад) → отзыв всей цепочки.
     const sessionId = afterRaceCookie.slice('nodus_refresh='.length).split('.')[0]!;
     await prisma.session.update({
@@ -174,7 +175,7 @@ describe('auth + directory (integration)', () => {
     });
     const theftRes = await fetch(`${baseUrl}/auth/refresh`, {
       method: 'POST',
-      headers: { cookie: newCookie }, // newCookie — теперь «предыдущий»
+      headers: { cookie }, // cookie — по-прежнему «предыдущий», т.к. raceRes не ротировал повторно
     });
     expect(theftRes.status).toBe(401);
     expect(apiErrorResponseSchema.parse(await theftRes.json()).code).toBe(
@@ -190,8 +191,9 @@ describe('auth + directory (integration)', () => {
     });
     expect(afterRevoke.status).toBe(401);
 
-    // заново login → logout → refresh мёртв
+    // заново login → logout → и refresh, и access-токен этой сессии мертвы (W1-04)
     const relogin = await login(baseUrl, ADMIN.email, ADMIN.password);
+    const reloginTokens = authTokensSchema.parse(await relogin.json());
     const reloginCookie = cookieOf(relogin);
     const logout = await fetch(`${baseUrl}/auth/logout`, {
       method: 'POST',
@@ -203,6 +205,18 @@ describe('auth + directory (integration)', () => {
       headers: { cookie: reloginCookie },
     });
     expect(afterLogout.status).toBe(401);
+    const meAfterLogout = await fetch(`${baseUrl}/auth/me`, {
+      headers: { authorization: `Bearer ${reloginTokens.accessToken}` },
+    });
+    expect(meAfterLogout.status).toBe(401);
+
+    // Невалидный UUID в cookie → 401 AUTH_SESSION_INVALID (а не 400/P2023) + очистка cookie (W1-05)
+    const badCookieRes = await fetch(`${baseUrl}/auth/refresh`, {
+      method: 'POST',
+      headers: { cookie: 'nodus_refresh=not-a-uuid.garbage' },
+    });
+    expect(badCookieRes.status).toBe(401);
+    expect(badCookieRes.headers.get('set-cookie')).toContain('nodus_refresh=');
   });
 
   it('email без учёта регистра (#321): логин в другом регистре, дубль — 409, БД хранит нижний', async () => {

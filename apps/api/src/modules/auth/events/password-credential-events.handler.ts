@@ -9,16 +9,6 @@ interface PasswordEventPayload {
 }
 
 /**
- * Сдвиг отсечки для `USER_PASSWORD_CHANGED`: `RevokedUsersStore.revoke` добавляет
- * 5-секундный запас (`REVOKE_MARGIN_SECONDS = 5`), поэтому `-6_000 мс` выставляет
- * `revoked-before = floor(eventTime / 1000) - 1`. Старые access-токены мгновенно
- * гасятся (в т.ч. при самостоятельном сбросе #1486 без `USER_PASSWORD_RESET_ISSUED`),
- * а свежий авто-вход пользователя в ту же секунду не отклоняется (аналогично SEC-06
- * в `AuthService.changePassword`).
- */
-const PASSWORD_CHANGED_REVOKE_OFFSET_MS = 6_000;
-
-/**
  * Подписчик `directory.user.password_reset_issued` и
  * `directory.user.password_changed` (#101, #1486).
  *
@@ -38,6 +28,8 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
     DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
     DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
   ] as const;
+  /** Критичный обработчик отзыва при смене/сбросе пароля: завершается до fanout (W1-07, W1-17). */
+  static readonly critical = true;
 
   constructor(
     private readonly authRepository: AuthRepository,
@@ -57,10 +49,7 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
       return;
     }
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_CHANGED) {
-      await this.revokedUsers.revoke(
-        userId,
-        new Date(eventAt.getTime() - PASSWORD_CHANGED_REVOKE_OFFSET_MS),
-      );
+      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: -1 });
     }
   }
 }

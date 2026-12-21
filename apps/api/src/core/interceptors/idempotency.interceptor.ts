@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   type NestInterceptor,
+  StreamableFile,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -14,6 +15,7 @@ import { ErrorCode, type AuthUser } from '@nodus/contracts';
 
 import { REQUEST_USER_KEY } from '../decorators/get-user.decorator.js';
 import { DomainException } from '../errors/domain-exception.js';
+import { normalizeRequestPath } from '../openapi/docs-auth.middleware.js';
 import { runRedisCommand } from '../redis/redis-command.js';
 import { REDIS_CLIENT } from '../redis/redis.module.js';
 import { sha256Hex, stableStringify } from './stable-stringify.js';
@@ -73,19 +75,30 @@ const IDEMPOTENCY_EXCLUDED_PATTERNS: readonly RegExp[] = [
   /^\/api\/v1\/directory\/invitations\/[^/]+\/reissue$/,
   /^\/api\/v1\/directory\/users\/[^/]+\/password-reset$/,
   /^\/api\/v1\/assistant\/transcribe$/,
+  // Бинарные Excel-выгрузки (StreamableFile): не мутируют состояние и не сериализуются в JSON.
+  /^\/api\/v1\/home\/dashboard\/export\.xlsx$/,
+  /^\/api\/v1\/reports\/[^/]+\/export\.xlsx$/,
 ];
 
-/** Маршрут не кэшируется механизмом идемпотентности (экспорт — для тестов). */
+/** Маршрут не кэшируется механизмом идемпотентности (нормализация `%xx`, `//`, регистра). */
 export function isIdempotencyExcluded(path: string): boolean {
+  const normalized = normalizeRequestPath(path).toLowerCase();
   return (
-    IDEMPOTENCY_EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
-    IDEMPOTENCY_EXCLUDED_PATTERNS.some((pattern) => pattern.test(path))
+    IDEMPOTENCY_EXCLUDED_PREFIXES.some((prefix) => normalized.startsWith(prefix)) ||
+    IDEMPOTENCY_EXCLUDED_PATTERNS.some((pattern) => pattern.test(normalized))
   );
 }
 
+/** Проверяет, является ли ответ бинарным потоком/буфером, не подлежащим JSON-кэшированию. */
+function isBinaryResponse(body: unknown): boolean {
+  return body instanceof StreamableFile || Buffer.isBuffer(body) || body instanceof Uint8Array;
+}
+
 interface CachedResponse {
-  body: unknown;
+  body?: unknown;
   bodyHash: string;
+  /** Истина, когда ответ превысил MAX_CACHED_BODY_BYTES: защищает от повтора мутации без хранения тела. */
+  uncached?: boolean;
 }
 
 /**
@@ -117,8 +130,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
     if (!MUTATING_METHODS.has(request.method)) {
       return next.handle();
     }
-    const path = request.url.split('?')[0] ?? request.url;
-    if (isIdempotencyExcluded(path)) {
+    const routeUrl = (request as FastifyRequest & { routeOptions?: { url?: string } }).routeOptions
+      ?.url;
+    const canonicalPath = normalizeRequestPath(request.url);
+    if (
+      (typeof routeUrl === 'string' && isIdempotencyExcluded(routeUrl)) ||
+      isIdempotencyExcluded(canonicalPath)
+    ) {
       return next.handle();
     }
     const keyHeader = request.headers['idempotency-key'];
@@ -133,7 +151,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
         REQUEST_USER_KEY
       ];
       const actor = user?.id ?? 'anonymous';
-      scopedKey = `nodus:core:idempotency:${actor}:${request.method}:${request.url.split('?')[0]}:${sha256Hex(keyHeader)}`;
+      scopedKey = `nodus:core:idempotency:${actor}:${request.method}:${canonicalPath}:${sha256Hex(keyHeader)}`;
       bodyHash = sha256Hex(stableStringify(request.body ?? null));
     } catch {
       return next.handle();
@@ -176,20 +194,26 @@ export class IdempotencyInterceptor implements NestInterceptor {
       return next.handle().pipe(
         tap({
           next: (body: unknown) => {
+            // Бинарные потоки/буферы (StreamableFile, Buffer) не сериализуем в Redis — только снимаем замок.
+            if (isBinaryResponse(body)) {
+              void this.releaseLock(lockKey, lockToken);
+              return;
+            }
             // Успех обработчика (исключения уходят в ветку error) — кэшируем ответ.
             // Статус-код не храним: в интерсепторе он ещё не финальный (Nest применит
             // @HttpCode/дефолт 201 позже); при replay статус выставит сам Nest.
             const record: CachedResponse = { body, bodyHash };
-            const serialized = JSON.stringify(record);
-            if (Buffer.byteLength(serialized, 'utf8') > MAX_CACHED_BODY_BYTES) {
-              // Тело превышает лимит — снимаем замок без раздувания Redis (#1431).
-              void this.releaseLock(lockKey, lockToken);
-              return;
-            }
+            const rawSerialized = JSON.stringify(record);
+            // При превышении лимита пишем компактный sentinel, чтобы повтор с тем же ключом
+            // не перевыполнил мутацию заново (#1431).
+            const toStore =
+              Buffer.byteLength(rawSerialized, 'utf8') > MAX_CACHED_BODY_BYTES
+                ? JSON.stringify({ bodyHash, uncached: true } satisfies CachedResponse)
+                : rawSerialized;
             void runRedisCommand(this.redis, () =>
               this.redis
                 .pipeline()
-                .set(scopedKey, serialized, 'EX', RESPONSE_TTL_SECONDS)
+                .set(scopedKey, toStore, 'EX', RESPONSE_TTL_SECONDS)
                 .eval(RELEASE_LOCK_SCRIPT, 1, lockKey, lockToken)
                 .exec(),
             ).catch((error: unknown) =>
@@ -219,6 +243,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
       throw new DomainException(
         ErrorCode.CONFLICT,
         'Idempotency key was used with a different payload',
+      );
+    }
+    if (cached.uncached) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        'Idempotent request already completed, response exceeded cache limit',
+        { reason: 'response_too_large' },
       );
     }
     // Статус НЕ выставляем вручную — финальный статус маршрута применит Nest.

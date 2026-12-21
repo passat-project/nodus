@@ -18,6 +18,7 @@ import { IdentityLoader } from './identity.loader.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { LocalAuthProvider } from './local-auth.provider.js';
 import { LoginThrottleService } from './login-throttle.service.js';
+import { RefreshGraceCacheService } from './refresh-grace-cache.service.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService } from './token.service.js';
 
@@ -53,6 +54,7 @@ import { TokenService } from './token.service.js';
     RoleAccessChangedHandler,
     PasswordCredentialEventsHandler,
     LoginThrottleService,
+    RefreshGraceCacheService,
     RevokedUsersStore,
     { provide: AUTH_PROVIDER, useClass: LocalAuthProvider },
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },

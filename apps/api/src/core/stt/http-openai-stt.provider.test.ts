@@ -5,6 +5,17 @@ import { NoopSttProvider } from './noop-stt.provider.js';
 
 /** Модульные тесты STT-провайдеров ядра (#1241). */
 describe('STT providers (#1241)', () => {
+  it('отклоняет не-HTTP(S) схемы baseUrl в конструкторе HttpOpenAiSttProvider (W1-21)', () => {
+    expect(
+      () =>
+        new HttpOpenAiSttProvider({
+          baseUrl: 'ftp://stt:9007',
+          model: 'gigaam-v3-e2e-ctc',
+          timeoutMs: 5_000,
+        }),
+    ).toThrow(/http: or https:/);
+  });
+
   it('NoopSttProvider сообщает о недоступности и отклоняет transcribe', async () => {
     const provider = new NoopSttProvider();
     expect(provider.isAvailable()).toBe(false);
@@ -45,6 +56,7 @@ describe('STT providers (#1241)', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe('http://nodus_stt:9007/v1/audio/transcriptions');
     expect(init?.method).toBe('POST');
+    expect(init?.redirect).toBe('error');
     expect((init?.headers as Record<string, string>).Authorization).toBe(
       'Bearer secret-token-value',
     );

@@ -12,19 +12,26 @@ export const extCursorSchema = z
   })
   .strict();
 
-/** Строгий шаблон ISO-8601 (дата или дата-время), совместимый с PostgreSQL `::date`/`::timestamptz`. */
-const ISO_DATE_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** Строгий шаблон календарной даты `YYYY-MM-DD` (для `cast === 'date'`, W1-19). */
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Строгий шаблон ISO-8601 (дата или дата-время с точностью до микросекунд), совместимый с PG `::timestamptz`. */
+const ISO_DATETIME_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(Z|([+-])(\d{2}):?(\d{2}))?)?$/;
 
 /** Строгий шаблон десятичного числа (PostgreSQL `numeric` приходит из `$queryRaw` строкой/`Decimal`). */
 const NUMERIC_CURSOR_RE = /^-?\d+(?:\.\d+)?$/;
 
+/** Строгий шаблон UUID для `cast === 'uuid'` (защита от PG `22P02`, W1-15). */
+const UUID_CURSOR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Проверяет, что ISO-дата/дата-время существует в календаре (отсекает V8 rollover
- * вроде `2026-02-31` или `2026-04-31`, на которых PostgreSQL падает с `22008`).
+ * Проверяет, что ISO-дата/дата-время существует в календаре и допустима в PostgreSQL:
+ * отсекает V8 rollover (`2026-02-31`), невалидное время (`24:00:00`) и смещения таймзоны
+ * сверх `±15:59`, на которых PostgreSQL падает с `SQLSTATE 22009` (W1-19).
  */
-function isValidIsoCalendarDate(value: string): boolean {
-  const match = ISO_DATE_RE.exec(value);
+export function isValidIsoCalendarDate(value: string, dateOnly = false): boolean {
+  const match = dateOnly ? ISO_DATE_ONLY_RE.exec(value) : ISO_DATETIME_RE.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -38,6 +45,18 @@ function isValidIsoCalendarDate(value: string): boolean {
   ) {
     return false;
   }
+  if (dateOnly) return true;
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) return false;
+  }
+  if (match[9] !== undefined && match[10] !== undefined) {
+    const tzHours = Number(match[9]);
+    const tzMinutes = Number(match[10]);
+    if (tzHours > 15 || tzMinutes > 59) return false;
+  }
   return !Number.isNaN(Date.parse(value));
 }
 
@@ -50,7 +69,7 @@ export function validateExtCursor(
   cursor: ListExtCursor,
   sorts: readonly ListSort[],
   ctx: ListSqlContext,
-  defaultCasts: readonly ('text' | 'numeric' | 'timestamptz' | 'date')[] = [],
+  defaultCasts: readonly ('text' | 'numeric' | 'timestamptz' | 'date' | 'uuid')[] = [],
 ): void {
   const casts = sorts.length > 0 ? sorts.map((s) => fieldSql(s.field, ctx).cast) : defaultCasts;
   if (cursor.o.length !== casts.length) {
@@ -67,10 +86,13 @@ export function validateExtCursor(
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
       }
     }
-    if (
-      (cast === 'timestamptz' || cast === 'date') &&
-      (typeof val !== 'string' || !isValidIsoCalendarDate(val))
-    ) {
+    if (cast === 'timestamptz' && (typeof val !== 'string' || !isValidIsoCalendarDate(val))) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+    }
+    if (cast === 'date' && (typeof val !== 'string' || !isValidIsoCalendarDate(val, true))) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+    }
+    if (cast === 'uuid' && (typeof val !== 'string' || !UUID_CURSOR_RE.test(val))) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
     }
     if (cast === 'text' && typeof val !== 'string') {

@@ -53,13 +53,22 @@ function sanitizeQueryString(rawQuery: string): string {
  */
 export function requestSerializer(req: IncomingMessage): Record<string, unknown> {
   const serialized: Record<string, unknown> = { ...stdSerializers.req(req) };
-  const rawUrl = req.url ?? '';
+  let rawUrl = (req.url ?? '').trim();
+  if (/^https?:\/\//i.test(rawUrl)) {
+    try {
+      const parsed = new URL(rawUrl);
+      rawUrl = `${parsed.pathname}${parsed.search}`;
+    } catch {
+      // невалидный absolute URL — разбираем как относительный ниже
+    }
+  }
   const hashIdx = rawUrl.indexOf('#');
   const withoutHash = hashIdx === -1 ? rawUrl : rawUrl.slice(0, hashIdx);
   const queryIdx = withoutHash.indexOf('?');
   const rawPath = queryIdx === -1 ? withoutHash : withoutHash.slice(0, queryIdx);
   const rawQuery = queryIdx === -1 ? null : withoutHash.slice(queryIdx + 1);
 
+  // maskTokenPath декодирует percent-encoding, сжимает // и маскирует одноразовые токены.
   const safePath = maskTokenPath(rawPath);
   const lowerPath = safePath.toLowerCase();
   const stripQueryCompletely =

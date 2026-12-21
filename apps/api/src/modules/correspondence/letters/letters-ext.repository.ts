@@ -11,11 +11,14 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { isValidIsoCalendarDate } from '../../../core/lists/list-ext-cursor.js';
 import {
+  cursorSelectSql,
   fieldSql,
   groupKeySql,
   keysetAfterSql,
   orderSql,
+  timestamptzCursorSql,
   totalSelectSql,
   type ListExtCursor,
   type ListSqlContext,
@@ -139,7 +142,7 @@ export class LettersExtRepository {
         cursor.o.length !== 2 ||
         (rawPrio !== 0 && rawPrio !== 1) ||
         typeof rawAxis !== 'string' ||
-        Number.isNaN(Date.parse(rawAxis))
+        !isValidIsoCalendarDate(rawAxis)
       ) {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
       }
@@ -157,7 +160,7 @@ export class LettersExtRepository {
           )`;
     }
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
-      SELECT l.id AS id, ${prioExpr}::int AS s0, (${axisExpr}) AS s1
+      SELECT l.id AS id, ${prioExpr}::int AS s0, (${timestamptzCursorSql(axisExpr)}) AS s1
       FROM letters l
       WHERE ${where}${keyset ? Prisma.sql` AND ${keyset}` : Prisma.empty}
       ORDER BY ${orderClause}
@@ -185,7 +188,7 @@ export class LettersExtRepository {
           ? Prisma.sql`, ${Prisma.join(
               sorts.map(
                 (sort, i) =>
-                  Prisma.sql`(${fieldSql(sort.field, sortCtx).expr}) AS s${Prisma.raw(String(i))}`,
+                  Prisma.sql`(${cursorSelectSql(fieldSql(sort.field, sortCtx))}) AS s${Prisma.raw(String(i))}`,
               ),
               ', ',
             )}`
@@ -279,7 +282,7 @@ export class LettersExtRepository {
             ? Prisma.sql`, ${Prisma.join(
                 sorts.map(
                   (sort, i) =>
-                    Prisma.sql`(${fieldSql(sort.field, sortCtx).expr}) AS s${Prisma.raw(String(i))}`,
+                    Prisma.sql`(${cursorSelectSql(fieldSql(sort.field, sortCtx))}) AS s${Prisma.raw(String(i))}`,
                 ),
                 ', ',
               )}`

@@ -12,6 +12,7 @@ import { connectChatSocket, disconnectChatSocket } from './socket-client.js';
 export function useChatSocket(): void {
   const queryClient = useQueryClient();
   const authStatus = useAuthStore((s) => s.status);
+  const userId = useAuthStore((s) => s.user?.id ?? null);
 
   useEffect(() => {
     if (authStatus === 'authenticated') {
@@ -20,7 +21,9 @@ export function useChatSocket(): void {
       disconnectChatSocket();
     }
     return () => {
-      // Размонтирование шелла = конец приложения; сокет живёт с сессией.
+      // При размонтировании шелла (уход на /invite, /reset, /forgot-password или logout)
+      // закрываем сокет, чтобы он не унаследовался следующей сессией (W1-01).
+      disconnectChatSocket();
     };
-  }, [authStatus, queryClient]);
+  }, [authStatus, userId, queryClient]);
 }

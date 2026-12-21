@@ -70,4 +70,46 @@ describe('validateExtCursor', () => {
     // Лишние поля в курсоре отклоняются строгой схемой.
     expect(() => extCursorSchema.parse({ o: [], id: ID, extra: true })).toThrow();
   });
+
+  it('отклоняет смещения таймзоны > ±15:59, невалидное время, datetime для date и не-UUID для uuid (W1-15, W1-19)', () => {
+    expect(() =>
+      validateExtCursor(
+        { o: ['2026-01-01T00:00:00+16:00'], id: ID },
+        [{ field: 'createdAt', dir: 'desc' }],
+        CTX,
+      ),
+    ).toThrow('Invalid cursor');
+    expect(() =>
+      validateExtCursor(
+        { o: ['2026-01-01T00:00:00-23:59'], id: ID },
+        [{ field: 'createdAt', dir: 'desc' }],
+        CTX,
+      ),
+    ).toThrow('Invalid cursor');
+    expect(() =>
+      validateExtCursor(
+        { o: ['2026-01-01T24:00:00Z'], id: ID },
+        [{ field: 'createdAt', dir: 'desc' }],
+        CTX,
+      ),
+    ).toThrow('Invalid cursor');
+    // Граничное валидное смещение +15:59 и микросекунды принимаются.
+    expect(() =>
+      validateExtCursor(
+        { o: ['2026-01-01T23:59:59.123456+15:59'], id: ID },
+        [{ field: 'createdAt', dir: 'desc' }],
+        CTX,
+      ),
+    ).not.toThrow();
+    // Для cast === 'date' допустима только строгая YYYY-MM-DD.
+    expect(() => validateExtCursor({ o: ['2026-01-15'], id: ID }, [], CTX, ['date'])).not.toThrow();
+    expect(() =>
+      validateExtCursor({ o: ['2026-01-15T10:00:00Z'], id: ID }, [], CTX, ['date']),
+    ).toThrow('Invalid cursor');
+    // Для cast === 'uuid' допустим только UUID.
+    expect(() => validateExtCursor({ o: [ID], id: ID }, [], CTX, ['uuid'])).not.toThrow();
+    expect(() => validateExtCursor({ o: ['not-a-uuid'], id: ID }, [], CTX, ['uuid'])).toThrow(
+      'Invalid cursor',
+    );
+  });
 });

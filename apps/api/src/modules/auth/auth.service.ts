@@ -17,6 +17,7 @@ import {
   SignedUrlService,
 } from '../../core/crypto/signed-url.service.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
+import { RefreshGraceCacheService } from './refresh-grace-cache.service.js';
 import { TokenService } from './token.service.js';
 
 /** Окно «гонки» для предыдущего refresh-токена (мультитаб/ретрай — не взлом). */
@@ -68,6 +69,7 @@ export class AuthService {
     @Optional() private readonly revokedUsers?: RevokedUsersStore,
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly txRunner?: TransactionRunner,
+    @Optional() private readonly refreshGraceCache?: RefreshGraceCacheService,
   ) {}
 
   async login(
@@ -156,34 +158,55 @@ export class AuthService {
     const presentedHash = this.tokenService.hashRefreshToken(parsed.token);
     const { token, hash } = this.tokenService.generateRefreshToken();
 
-    // Read → check → compare-and-swap. Проигрыш CAS = параллельный refresh той
-    // же cookie успел ротировать раньше (две вкладки): перечитываем сессию и
-    // проходим проверку заново — предъявленный токен теперь «предыдущий» и
-    // попадает в leeway-ветку (штатная ротация поверх выигравшей).
+    // Read → check → compare-and-swap. При проигрыше CAS перечитываем сессию:
+    // предъявленный токен становится `previousRefreshTokenHash` и в leeway-окне (10 с)
+    // отдаётся идемпотентный выигрышный refreshToken из шифрованного Redis-кэша
+    // БЕЗ повторной ротации (защита мультитаба и reuse-detection, W1-06).
     for (let attempt = 0; attempt < MAX_ROTATE_ATTEMPTS; attempt++) {
       const session = await this.authRepository.findSessionById(parsed.sessionId);
       if (!session || session.revokedAt || session.expiresAt <= new Date()) {
         throw this.sessionInvalid();
       }
-      const expected = await this.resolveRotationBase(session, presentedHash, ip, userAgent);
+      const mode = await this.classifyRefreshToken(session, presentedHash, ip, userAgent);
 
       // Статус перечитывается на КАЖДОЙ попытке: деактивация между проигрышем
       // CAS и повтором не должна выпустить access-токен (security-ревью #317).
       const identity = await this.identityLoader.load(session.userId);
       if (!identity || identity.status !== 'active') {
-        await this.authRepository.revokeSession(session.id);
+        await this.revokeSingleSession(session.userId, session.id);
         throw this.sessionInvalid();
+      }
+
+      if (mode === 'grace') {
+        const cachedRefresh = await this.refreshGraceCache?.get(
+          session.id,
+          presentedHash,
+          session.refreshTokenHash,
+        );
+        if (!cachedRefresh) {
+          throw this.sessionInvalid();
+        }
+        const user = toAuthUser(identity);
+        const accessToken = await this.tokenService.signAccessToken(user, session.id);
+        return {
+          sessionId: session.id,
+          refreshToken: cachedRefresh,
+          accessToken,
+          expiresIn: this.tokenService.config.accessTtlSeconds,
+          user,
+        };
       }
 
       const expiresAt = this.refreshExpiresAt();
       const rotated = await this.authRepository.rotateSessionIfCurrent(
         session.id,
-        expected,
+        session.refreshTokenHash,
         hash,
         expiresAt,
       );
       if (!rotated) continue;
 
+      await this.refreshGraceCache?.set(session.id, session.refreshTokenHash, hash, token);
       const user = toAuthUser(identity);
       const accessToken = await this.tokenService.signAccessToken(user, session.id);
       return {
@@ -199,27 +222,23 @@ export class AuthService {
   }
 
   /**
-   * Проверка предъявленного токена против сессии → хэш, который ротация
-   * ожидает увидеть текущим (база CAS). Текущий токен — сам он; предыдущий в
-   * пределах leeway — текущий хэш сессии (ротируем поверх выигравшей гонку);
-   * предыдущий ПОЗЖЕ окна — компрометация: отзыв сессии + аудит.
+   * Классифицирует предъявленный refresh-токен: `'current'` (штатная ротация),
+   * `'grace'` (предыдущий токен в пределах leeway 10 с — идемпотентный ответ из кэша),
+   * либо отзыв всей сессии при reuse за пределами окна (компрометация).
    */
-  private async resolveRotationBase(
+  private async classifyRefreshToken(
     session: SessionRow,
     presentedHash: string,
     ip: string,
     userAgent: string | null,
-  ): Promise<string> {
+  ): Promise<'current' | 'grace'> {
     if (
       session.previousRefreshTokenHash &&
       this.tokenService.hashesEqual(presentedHash, session.previousRefreshTokenHash)
     ) {
-      // Leeway-окно: параллельные refresh (мультитаб, ретрай после 401) приходят
-      // с предыдущим токеном сразу после ротации — это гонка, а не взлом.
-      // Повторное предъявление ПОЗЖЕ окна = компрометация: отзыв цепочки (Auth0).
       const rotatedAgoMs = Date.now() - session.updatedAt.getTime();
       if (rotatedAgoMs > REUSE_LEEWAY_MS) {
-        await this.authRepository.revokeSession(session.id);
+        await this.revokeSingleSession(session.userId, session.id);
         await this.audit.append({
           actorId: session.userId,
           action: 'auth.session_reuse_detected',
@@ -230,16 +249,15 @@ export class AuthService {
         });
         throw this.sessionInvalid();
       }
-      // в пределах leeway — штатная ротация поверх текущего хэша
-      return session.refreshTokenHash;
+      return 'grace';
     }
     if (this.tokenService.hashesEqual(presentedHash, session.refreshTokenHash)) {
-      return session.refreshTokenHash;
+      return 'current';
     }
     throw this.sessionInvalid();
   }
 
-  /** Logout: отзыв сессии по refresh-cookie (access мог уже протухнуть). */
+  /** Logout: отзыв сессии в БД, стоп-листе `sid` Redis и разрыв её WS-сокета (W1-04). */
   async logout(cookieRaw: string | undefined): Promise<void> {
     const parsed = this.tokenService.parseRefreshCookie(cookieRaw);
     if (!parsed) return; // уже вышел / мусорная cookie — идемпотентно ок
@@ -251,7 +269,7 @@ export class AuthService {
       (session.previousRefreshTokenHash !== null &&
         this.tokenService.hashesEqual(presentedHash, session.previousRefreshTokenHash))
     ) {
-      await this.authRepository.revokeSession(session.id);
+      await this.revokeSingleSession(session.userId, session.id);
     }
   }
 
@@ -285,23 +303,24 @@ export class AuthService {
     }));
   }
 
-  /** Отзыв чужой сессии из списка (свою текущую — только через logout). */
+  /** Отзыв чужой сессии из списка (свою текущую — только через logout, W1-04). */
   async revokeSession(
     userId: string,
     sessionId: string,
     currentSessionId: string | null,
   ): Promise<void> {
-    if (sessionId === currentSessionId) {
+    const normalizedId = sessionId.toLowerCase();
+    if (normalizedId === currentSessionId?.toLowerCase()) {
       throw new DomainException(ErrorCode.CONFLICT, 'Use logout to end the current session');
     }
-    const session = await this.authRepository.findSessionById(sessionId);
+    const session = await this.authRepository.findSessionById(normalizedId);
     if (!session || session.userId !== userId) {
       throw DomainException.notFound('Session not found');
     }
-    await this.authRepository.revokeSession(sessionId);
+    await this.revokeSingleSession(userId, session.id);
   }
 
-  /** Смена пароля: проверка старого + отзыв всех остальных сессий. */
+  /** Смена пароля: атомарное обновление пароля, отзыв остальных сессий и событие в outbox. */
   async changePassword(
     userId: string,
     oldPassword: string,
@@ -319,23 +338,47 @@ export class AuthService {
       throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
     }
     const hash = await this.passwordService.hash(newPassword);
-    await this.authRepository.updatePassword(userId, hash);
-    await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined);
-    // SEC-06: отзываем ранее выданные access-токены (учитывая 5 с запас в RevokedUsersStore,
-    // чтобы текущая живая сессия могла сразу перевыпустить свежий токен через refresh) и
-    // просим gateway переавторизовать сокеты — чужие устройства вылетят на логин сразу.
-    if (this.revokedUsers) {
-      await this.revokedUsers.revoke(userId, new Date(Date.now() - 6_000));
+    if (this.txRunner) {
+      await this.txRunner.run(async (tx) => {
+        await this.authRepository.updatePassword(userId, hash, tx);
+        await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined, tx);
+        if (this.eventBus) {
+          await this.eventBus.emit(
+            tx,
+            DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+            { userId, allowReauth: Boolean(currentSessionId) },
+            { actorId: userId, aggregateType: 'user', aggregateId: userId },
+          );
+        }
+      });
+    } else {
+      await this.authRepository.updatePassword(userId, hash);
+      await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined);
     }
-    if (this.eventBus && this.txRunner) {
-      await this.txRunner.run((tx) =>
-        this.eventBus!.emit(
+    // SEC-06 / W1-03: отсечка -1 с гасит прежние access-токены без самоотзыва свежего refresh.
+    if (this.revokedUsers) {
+      await this.revokedUsers.revoke(userId, new Date(), { marginSeconds: -1 });
+    }
+  }
+
+  /** Отзывает одиночную сессию в БД + outbox `USER_SESSION_REVOKED` + стоп-лист `sid` в Redis (W1-04). */
+  private async revokeSingleSession(userId: string, sessionId: string): Promise<void> {
+    if (this.txRunner && this.eventBus) {
+      await this.txRunner.run(async (tx) => {
+        await this.authRepository.revokeSession(sessionId, tx);
+        await this.eventBus!.emit(
           tx,
-          DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-          { userId, allowReauth: Boolean(currentSessionId) },
-          { actorId: userId, aggregateType: 'user', aggregateId: userId },
-        ),
-      );
+          DIRECTORY_EVENTS.USER_SESSION_REVOKED,
+          { userId, sessionId },
+          { actorId: userId, aggregateType: 'session', aggregateId: sessionId },
+        );
+      });
+    } else {
+      await this.authRepository.revokeSession(sessionId);
+    }
+    if (this.revokedUsers) {
+      // Best-effort: при сбое Redis сессия уже отозвана в БД, а isRevokedInDb проверит revokedAt.
+      await this.revokedUsers.revokeSession(sessionId).catch(() => undefined);
     }
   }
 
