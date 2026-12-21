@@ -60,7 +60,8 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       await prisma.$connect();
       repository = new FilesRepository(prisma);
       filesConfig = getFilesConfig();
-      officeConfig = getOfficeConfig();
+      // Явно включаем office/edit для теста независимо от env CI (#1709).
+      officeConfig = { ...getOfficeConfig(), enabled: true, editEnabled: true };
       driver = new MinioStorageDriver(filesConfig);
       await driver.onModuleInit();
       const txRunner = new TransactionRunner(prisma);

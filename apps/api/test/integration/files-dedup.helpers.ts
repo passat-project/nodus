@@ -60,7 +60,8 @@ export function buildTestOfficeCallbackService(
   app: INestApplication,
   filesRepo: FilesRepository,
 ): { callbackService: OfficeCallbackService; officeConfig: OfficeConfig } {
-  const officeConfig = getOfficeConfig();
+  // Явно включаем office/edit для теста независимо от env CI (#1709).
+  const officeConfig: OfficeConfig = { ...getOfficeConfig(), enabled: true, editEnabled: true };
   const callbackService = new OfficeCallbackService(
     filesRepo,
     app.get(ContentBlobService),
@@ -71,7 +72,11 @@ export function buildTestOfficeCallbackService(
     { enqueuePdf: async () => undefined } as never,
     officeConfig,
     { filterActiveUserIds: async (ids: string[]) => ids } as never,
-    { editorsOf: async () => [] } as never,
+    {
+      editorsOf: async () => [],
+      getActiveEditKey: async () => null,
+      clearActiveEditKey: async () => undefined,
+    } as never,
     { setContext: () => undefined, info: () => undefined, warn: () => undefined } as never,
     { contributors: () => [] } as never,
   );

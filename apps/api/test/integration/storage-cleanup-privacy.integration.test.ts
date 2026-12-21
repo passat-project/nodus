@@ -285,8 +285,9 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
         })),
       });
 
-      // Инициализируем индекс и вставляем контролируемые строки с разными доменами приватности.
+      // Инициализируем индекс, затем заменяем строки наших 7 файлов контролируемыми доменами приватности.
       await fx.app.get(StorageIndexService).ensureIndexPopulated();
+      await fx.prisma.fileUsageIndex.deleteMany({ where: { fileId: { in: allIds } } });
       const now = new Date();
       const usageRow = (
         fileId: string,
