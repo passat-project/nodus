@@ -42,29 +42,29 @@ const fromHidden: ForwardedFrom = {
 
 describe('jumpToForwardSource — доступность источника (#1560)', () => {
   it('доступный источник: jump-запрос к оригиналу, без тоста', () => {
-    jumpToForwardSource(
-      { conversationId: 'conv-target', forwardedFrom: fromAccessible },
-      { openConversation, openCards: vi.fn() } as never,
-    );
+    jumpToForwardSource({ conversationId: 'conv-target', forwardedFrom: fromAccessible }, {
+      openConversation,
+      openCards: vi.fn(),
+    } as never);
     expect(jumpRequest).toHaveBeenCalledWith('conv-src', 'msg-src', null);
     expect(toastMock).not.toHaveBeenCalled();
   });
 
   it('скрытый источник: тост недоступности и без jump-запроса', () => {
-    jumpToForwardSource(
-      { conversationId: 'conv-target', forwardedFrom: fromHidden },
-      { openConversation, openCards: vi.fn() } as never,
-    );
+    jumpToForwardSource({ conversationId: 'conv-target', forwardedFrom: fromHidden }, {
+      openConversation,
+      openCards: vi.fn(),
+    } as never);
     expect(toastMock).toHaveBeenCalledWith(ui.chat.forwardedSourceUnavailable);
     expect(jumpRequest).not.toHaveBeenCalled();
   });
 
   it('тот же разговор — jump без тоста и без карточки', () => {
     openConversation.mockClear();
-    jumpToForwardSource(
-      { conversationId: 'conv-src', forwardedFrom: fromAccessible },
-      { openConversation, openCards: vi.fn() } as never,
-    );
+    jumpToForwardSource({ conversationId: 'conv-src', forwardedFrom: fromAccessible }, {
+      openConversation,
+      openCards: vi.fn(),
+    } as never);
     expect(jumpRequest).toHaveBeenCalledTimes(1);
     expect(openCardViaBridge).not.toHaveBeenCalled();
     expect(toastMock).not.toHaveBeenCalled();

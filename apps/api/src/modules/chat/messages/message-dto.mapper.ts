@@ -46,6 +46,7 @@ import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
 import { PollsRepository, buildPollView, collectPollVoterIds } from '../polls/index.js';
 import { buildForwardedFrom, buildReplyPreview, fallbackRef } from './message-reply-preview.js';
+import { resolveAccessibleForwardSources } from './message-forward-access.js';
 import { readEverMentionedUserIds, readMentionedUserIds } from './message-mentioned.js';
 
 export { readEverMentionedUserIds };
@@ -120,14 +121,11 @@ export class MessageDtoMapper {
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
     // Источники пересылки: батч-проверка участия зрителя (#1560) — не-участнику
     // источника указатели скрываются (I8), клиент показывает тост недоступности.
-    const fwdSourceIds = new Set<string>();
-    for (const row of rows) {
-      if (row.fwdConversationId) fwdSourceIds.add(row.fwdConversationId);
-    }
-    const accessibleSources =
-      fwdSourceIds.size > 0
-        ? await this.messages.accessibleConversationIds(ctx.viewerId, [...fwdSourceIds])
-        : null;
+    const accessibleSources = await resolveAccessibleForwardSources(
+      this.messages,
+      ctx.viewerId,
+      rows,
+    );
     // Реакции и снимки опросов читаются ДО refs: их userId попадают в общий батч (#100, #1359).
     const pollMessageIds = rows.filter((r) => r.kind === 'poll').map((r) => r.id);
     const [reactions, polls] = await Promise.all([
