@@ -11,6 +11,7 @@ import type { TransactionRunner } from '../../core/database/transaction-runner.j
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import type { DepartmentsRepository } from './departments.repository.js';
+import type { InvitationsRepository } from './invitations.repository.js';
 import type { ManagerDerivationService } from './manager-derivation.service.js';
 import type { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import type { RolesRepository } from './roles.repository.js';
@@ -40,6 +41,7 @@ export interface LifecycleDeps {
   managers: ManagerDerivationService;
   guard: RoleAssignmentGuard;
   avatarUrlOf: (fileId: string | null) => string | null;
+  invitations?: InvitationsRepository;
 }
 
 /** Сборка зависимостей жизненного цикла (users.service → users-lifecycle, I5). */
@@ -52,8 +54,9 @@ export function lifecycleDepsOf(
   managers: ManagerDerivationService,
   guard: RoleAssignmentGuard,
   avatarUrlOf: (fileId: string | null) => string | null,
+  invitations?: InvitationsRepository,
 ): LifecycleDeps {
-  return { users, roles, tx, eventBus, departments, managers, guard, avatarUrlOf };
+  return { users, roles, tx, eventBus, departments, managers, guard, avatarUrlOf, invitations };
 }
 
 /** Деактивация (увольнение): статус + события; сессии отзовёт подписчик auth. */
@@ -119,6 +122,8 @@ export async function deactivateUserOf(
     // правкой/переносом подразделения).
     await clearLeadershipOf(targetId, actor.id, tx, deps);
     await deps.users.update(targetId, { status: 'deactivated' }, tx);
+    // W9-03: гасим активные reset-токены в той же транзакции (порядок замков: users → user_tokens).
+    await deps.invitations?.revokeActive(targetId, 'reset', tx);
     if (
       adminRoleId !== null &&
       (await deps.roles.countActiveDirectMembers(adminRoleId, tx)) === 0

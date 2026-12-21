@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  Permission,
   type AuthUser,
   type CreateInvitationDto,
 } from '@nodus/contracts';
@@ -95,7 +96,11 @@ describe('InvitationsService (админ, #101)', () => {
     lockPositions: vi.fn(),
   };
   const managers = { recomputeUsers: vi.fn() };
-  const guard = { assertEffectiveRolesHeld: vi.fn() };
+  const guard = {
+    assertEffectiveRolesHeld: vi.fn(),
+    lockAdminRole: vi.fn(),
+    liveActorPermissions: vi.fn(),
+  };
   const fields = {
     lockRegistry: vi.fn(),
     prepareUpdate: vi.fn(async () => ({ next: {}, changes: [] })),
@@ -123,6 +128,10 @@ describe('InvitationsService (админ, #101)', () => {
     vi.clearAllMocks();
     tx.run.mockImplementation(async (fn: (client: unknown) => unknown) => fn({}));
     fields.definitions.mockResolvedValue([]);
+    guard.liveActorPermissions.mockResolvedValue([
+      Permission.DIRECTORY_MANAGE,
+      Permission.USER_MANAGE,
+    ]);
     systemMailer.isAvailable.mockReturnValue(true);
     systemMailer.publicUrl.mockReturnValue('https://nodus.passatproekt.by');
     systemMailer.send.mockResolvedValue({ status: 'sent' });

@@ -84,6 +84,11 @@ export class RoleAssignmentGuard {
     await this.assertRolesHeld(actor, [...added], tx);
   }
 
+  /** Берёт `FOR UPDATE` на строке системной роли `admin` по единому порядку замков DAG (W9-06). */
+  lockAdminRole(tx: TransactionClient): Promise<string | null> {
+    return this.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx);
+  }
+
   /** Актуальные права актора из БД внутри транзакции (fail-closed, без отката к JWT, #1639). */
   async liveActorPermissions(actor: AuthUser, tx: TransactionClient): Promise<readonly string[]> {
     const live = await this.membership.effectivePermissions(actor.id, tx);

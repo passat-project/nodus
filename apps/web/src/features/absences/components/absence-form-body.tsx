@@ -151,6 +151,7 @@ export function AbsenceFormBody({
     dayCount,
     canCreateConfirmed,
     isEditing: editing !== null,
+    isEditingPlanned: editing?.status === 'planned',
     onPickEmployee: pickEmployee,
   });
 

@@ -101,6 +101,8 @@ export async function executeBiTable(
     (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
   );
   const orderExpr = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
+  // ID перехода по клику на строку (может отличаться от `idExpr`, например `user_id` у отсутствий).
+  const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
   const [countRows, dataRows] = await Promise.all([
     tx.$queryRaw<{ cnt: number }[]>`
@@ -109,7 +111,7 @@ export async function executeBiTable(
       WHERE ${whereSql}
     `,
     tx.$queryRaw<Record<string, unknown>[]>`
-      SELECT (${spec.idExpr})::text AS row_id, ${Prisma.join(selectCols, ', ')}
+      SELECT (${targetIdSql})::text AS row_id, ${Prisma.join(selectCols, ', ')}
       FROM ${spec.fromSql}
       WHERE ${whereSql}
       ORDER BY ${orderExpr} DESC NULLS LAST, ${spec.idExpr} ASC

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { ReferenceGuard } from './reference-guard.service.js';
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
@@ -46,6 +46,7 @@ describe('DepartmentsService: удаление подразделения с п�
     lockForUpdate: vi.fn(),
     findById: vi.fn(),
     findDirectChildIds: vi.fn(),
+    findSubtreeIds: vi.fn(),
     reparentChildren: vi.fn(),
     deleteById: vi.fn(),
   };
@@ -53,11 +54,12 @@ describe('DepartmentsService: удаление подразделения с п�
     findIdsByDepartmentId: vi.fn(),
     moveDepartment: vi.fn(),
     findActiveIdsByDepartmentIds: vi.fn(),
+    findInvitedIdsByDepartmentIds: vi.fn(),
     findRef: vi.fn(),
   };
   const positions = { findRef: vi.fn() };
   const roles = { permissionsByIds: vi.fn(), lockForUpdate: vi.fn(), lockByCodeForUpdate: vi.fn() };
-  const membership = { effectiveRoleIds: vi.fn() };
+  const membership = { effectiveRoleIds: vi.fn(), effectivePermissions: vi.fn() };
   const audience = { roleIdsOfDepartments: vi.fn(), departmentUserIds: vi.fn() };
   const managers = { recomputeUsers: vi.fn(), recomputeDepartments: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
@@ -68,11 +70,15 @@ describe('DepartmentsService: удаление подразделения с п�
   beforeEach(() => {
     vi.resetAllMocks();
     membership.effectiveRoleIds.mockResolvedValue([]);
+    membership.effectivePermissions.mockResolvedValue([]);
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
     departments.findDirectChildIds.mockResolvedValue([]);
+    departments.findSubtreeIds.mockResolvedValue(['dep']);
     users.findIdsByDepartmentId.mockResolvedValue([]);
+    users.findActiveIdsByDepartmentIds.mockResolvedValue([]);
+    users.findInvitedIdsByDepartmentIds.mockResolvedValue([]);
     const guard = new RoleAssignmentGuard(roles as never, membership as never);
     const references = new ReferenceGuard(users as never, departments as never, positions as never);
     service = new DepartmentsService(
@@ -176,5 +182,22 @@ describe('DepartmentsService: удаление подразделения с п�
       code: ErrorCode.NOT_FOUND,
     });
     expect(departments.deleteById).not.toHaveBeenCalled();
+  });
+
+  it('bind (W9-01): удаление узла с подъёмом поддерева проверяет эскалацию ролей', async () => {
+    departments.findById.mockResolvedValue(row('dep', 'parent'));
+    departments.findDirectChildIds.mockResolvedValue(['child-1']);
+    departments.findSubtreeIds.mockResolvedValue(['dep', 'child-1']);
+    users.findActiveIdsByDepartmentIds.mockResolvedValue(['u-1']);
+    membership.effectiveRoleIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['role-secret']);
+    roles.permissionsByIds.mockResolvedValue(
+      new Map([['role-secret', [Permission.PROJECT_VIEW_SECRET]]]),
+    );
+
+    await expect(service.delete('dep', actor)).rejects.toMatchObject({
+      code: ErrorCode.ROLE_PERMISSION_NOT_HELD,
+    });
+    expect(roles.lockByCodeForUpdate).toHaveBeenCalledWith('admin', 'tx-handle');
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });

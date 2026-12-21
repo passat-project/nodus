@@ -2,8 +2,8 @@ import { ABSENCE_TYPES, ui, type Absence, type UserListItem } from '@nodus/contr
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
-import { formatDate } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 
 export interface MobileAbsenceEntry {
@@ -14,10 +14,13 @@ export interface MobileAbsenceEntry {
 /** Карточка одного отсутствия в мобильном списке (#1283). */
 export function MobileAbsenceCard({
   entry,
+  today,
   onOpenAbsence,
   onOpenEmployee,
 }: {
   entry: MobileAbsenceEntry;
+  /** Текущая дата YYYY-MM-DD для форматирования периода без сдвига часового пояса. */
+  today: string;
   onOpenAbsence: (absenceId: string) => void;
   onOpenEmployee: (userId: string) => void;
 }) {
@@ -25,12 +28,7 @@ export function MobileAbsenceCard({
   const Icon = ABSENCE_ICONS[absence.type];
   const tone = absenceTone(absence.type);
   const typeLabel = ui.absences.types[absence.type] ?? ABSENCE_TYPES[absence.type].tone;
-  const sameDay = !absence.endDate || absence.startDate === absence.endDate;
-  const rangeText = sameDay
-    ? formatDate(absence.startDate)
-    : `${formatDate(absence.startDate)} — ${formatDate(absence.endDate ?? absence.startDate)}`;
-  const timeRange =
-    absence.startTime && absence.endTime ? `, ${absence.startTime}–${absence.endTime}` : '';
+  const periodText = formatAbsencePeriod(absence.startDate, absence.endDate, today, absence);
 
   return (
     <div
@@ -74,10 +72,7 @@ export function MobileAbsenceCard({
       </div>
 
       <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="font-mono tabular-nums">
-          {rangeText}
-          {timeRange}
-        </span>
+        <span className="font-mono tabular-nums">{periodText}</span>
         {absence.substitute ? (
           <span className="min-w-0 truncate">
             {ui.absences.substitute(absence.substitute.displayName)}

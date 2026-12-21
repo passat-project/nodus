@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { rolesKeys } from '../../../shared/api/roles.js';
 import { usersListKey } from '../../../shared/api/users-list.js';
 import { removeDepartment, reorderDepartmentChildren } from '../lib/department-tree.js';
 import { directoryKeys } from './directory-keys.js';
@@ -45,6 +46,7 @@ export function useDeleteDepartment(kind: OrgUnitKind) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
     },
   });
 }
@@ -125,6 +127,7 @@ export function useTransferEmployee(options?: { successMessage?: string }) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
     },
   });
 }

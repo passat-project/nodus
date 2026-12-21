@@ -135,6 +135,8 @@ export class AbsencesRepository {
       type?: AbsenceType;
       status?: AbsenceStatus;
       excludeStatus?: AbsenceStatus;
+      /** Исключить записи уволенных/неактивных сотрудников (`user.status = 'active'`). */
+      activeUsersOnly?: boolean;
     } = {},
     tx?: TransactionClient,
   ): Promise<AbsenceRecord[]> {
@@ -151,6 +153,7 @@ export class AbsencesRepository {
         ...(filter.userIds ? { userId: { in: [...filter.userIds] } } : {}),
         ...statusWhere,
         ...(filter.type ? { type: filter.type } : {}),
+        ...(filter.activeUsersOnly ? { user: { status: 'active' } } : {}),
       },
       orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
       select: absenceSelect,

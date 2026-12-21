@@ -53,6 +53,7 @@ describe('DepartmentsService: назначение главы/зама пере�
     update: vi.fn(),
     findParentChain: vi.fn(),
     findSubtreeIds: vi.fn(),
+    findSubtreeHeight: vi.fn(),
     findRef: vi.fn(),
     // Корней нет: тесты создают первый узел структуры (#1028).
     countRoots: vi.fn().mockResolvedValue(0),
@@ -83,6 +84,7 @@ describe('DepartmentsService: назначение главы/зама пере�
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
+    departments.findSubtreeHeight.mockResolvedValue(1);
     departments.clearLeadershipIn.mockResolvedValue(null);
     users.findRef.mockResolvedValue({ id: 'u-1', status: 'active' });
     users.findDepartmentId.mockResolvedValue('dep-old');

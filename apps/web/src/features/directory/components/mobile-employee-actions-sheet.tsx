@@ -27,8 +27,8 @@ export interface MobileEmployeeActionsSheetProps {
   isAdmin: boolean;
   /** Право сбрасывать пароль. */
   canReset: boolean;
-  /** Выполняется ли перевыпуск приглашения. */
-  reissuePending: boolean;
+  /** Выполняется ли сейчас какое-либо действие над сотрудником (W9-17). */
+  pending: boolean;
   /** Опциональный пункт редактирования профиля (в чужой карточке, где внизу кнопки связи). */
   onEdit?: () => void;
   onReissue: () => void;
@@ -55,7 +55,7 @@ export function MobileEmployeeActionsSheet({
   hasAdminRole,
   isAdmin,
   canReset,
-  reissuePending,
+  pending,
   onEdit,
   onReissue,
   onCancelInvitation,
@@ -93,6 +93,7 @@ export function MobileEmployeeActionsSheet({
             <>
               <button
                 type="button"
+                disabled={pending}
                 onClick={() => run(onEdit)}
                 className={cn(rowCls, 'text-foreground')}
               >
@@ -107,7 +108,7 @@ export function MobileEmployeeActionsSheet({
             <>
               <button
                 type="button"
-                disabled={reissuePending}
+                disabled={pending}
                 onClick={() => run(onReissue)}
                 className={cn(rowCls, 'text-foreground')}
               >
@@ -116,6 +117,7 @@ export function MobileEmployeeActionsSheet({
               </button>
               <button
                 type="button"
+                disabled={pending}
                 onClick={() => run(onCancelInvitation)}
                 className={cn(rowCls, 'text-danger')}
               >
@@ -129,6 +131,7 @@ export function MobileEmployeeActionsSheet({
                 isAdmin ? (
                   <button
                     type="button"
+                    disabled={pending}
                     onClick={() => run(onRevokeAdmin)}
                     className={cn(rowCls, 'text-foreground')}
                   >
@@ -141,6 +144,7 @@ export function MobileEmployeeActionsSheet({
                 ) : (
                   <button
                     type="button"
+                    disabled={pending}
                     onClick={() => run(onGrantAdmin)}
                     className={cn(rowCls, 'text-foreground')}
                   >
@@ -155,6 +159,7 @@ export function MobileEmployeeActionsSheet({
               {canReset && !isSelf ? (
                 <button
                   type="button"
+                  disabled={pending}
                   onClick={() => run(onResetPassword)}
                   className={cn(rowCls, 'text-foreground')}
                 >
@@ -165,7 +170,7 @@ export function MobileEmployeeActionsSheet({
               <div className="my-1 h-px bg-border" />
               <button
                 type="button"
-                disabled={isSelf}
+                disabled={isSelf || pending}
                 onClick={() => run(onDeactivate)}
                 className={cn(rowCls, 'text-danger')}
               >
@@ -176,6 +181,7 @@ export function MobileEmployeeActionsSheet({
           ) : (
             <button
               type="button"
+              disabled={pending}
               onClick={() => run(onActivate)}
               className={cn(rowCls, 'text-foreground')}
             >

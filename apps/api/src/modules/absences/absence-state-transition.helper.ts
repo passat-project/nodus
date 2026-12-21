@@ -1,7 +1,9 @@
 import {
   ABSENCE_EVENTS,
+  ABSENCE_TYPES,
   ErrorCode,
   canAddAbsence,
+  canApproveAbsence,
   canCreateConfirmedAbsence,
   classifyAbsenceUrgency,
   type AbsenceSettings,
@@ -32,11 +34,18 @@ export function validateAbsencePatch(
   if (patch.type && !canAddAbsence(scope, current.userId, next.type)) {
     throw typeNotAllowed(next.type);
   }
-  if (patch.status === 'confirmed' && !canCreateConfirmedAbsence(scope, current.userId)) {
-    throw new DomainException(
-      ErrorCode.ABSENCE_APPROVAL_REQUIRED,
-      'Approval permission required to confirm absence',
-    );
+  if (patch.status === 'confirmed') {
+    // Одобрение плановой заявки (не-restricted) требует права `absence.approve` в области.
+    const canConfirm =
+      current.status === 'planned' && !ABSENCE_TYPES[next.type].restricted
+        ? canApproveAbsence(scope, current.userId)
+        : canCreateConfirmedAbsence(scope, current.userId);
+    if (!canConfirm) {
+      throw new DomainException(
+        ErrorCode.ABSENCE_APPROVAL_REQUIRED,
+        'Approval permission required to confirm absence',
+      );
+    }
   }
   assertPeriodAndTime(next);
   return next;
@@ -179,11 +188,13 @@ export function applyAbsenceStatusAndUrgencyPatch(
   settings: Pick<AbsenceSettings, 'rules'>,
 ): { emitApproved: boolean; requestedUrgent: boolean | null } {
   if (fresh.status === 'planned' && next.status === 'confirmed') {
+    const isRestricted = ABSENCE_TYPES[next.type].restricted;
+    const autoSeen = fresh.userId === actorId || isRestricted;
     patch.decidedById = actorId;
     patch.decidedAt = now;
-    patch.employeeSeenAt = fresh.userId === actorId ? now : null;
-    patch.employeeSeenTier = fresh.userId === actorId ? 'confirmed' : null;
-    return { emitApproved: fresh.userId !== actorId, requestedUrgent: null };
+    patch.employeeSeenAt = autoSeen ? now : null;
+    patch.employeeSeenTier = autoSeen ? 'confirmed' : null;
+    return { emitApproved: !isRestricted && fresh.userId !== actorId, requestedUrgent: null };
   }
   const wasConfirmedToPlanned = fresh.status === 'confirmed' && next.status === 'planned';
   const movedPlanned =

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   EMPTY_UNREAD_BUCKETS,
+  Permission,
   type AbsenceCounters,
   type AbsenceRequestItem,
   type AbsenceRequestsResponse,
@@ -13,14 +14,16 @@ import { absencesKeys } from '../../../shared/absences/absences-keys.js';
 import { AbsenceRequestsDialog } from './absence-requests-dialog.js';
 
 const apiMock = vi.hoisted(() => vi.fn());
+const authState = vi.hoisted(() => ({
+  user: { id: 'hr-1', modules: ['absences'], permissions: [] as string[] },
+}));
 vi.mock('../../../shared/api-client.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, api: apiMock };
 });
 
 vi.mock('../../../shared/auth-store.js', () => ({
-  useAuthStore: (selector: (s: { user: { id: string; modules: string[] } }) => unknown) =>
-    selector({ user: { id: 'hr-1', modules: ['absences'] } }),
+  useAuthStore: (selector: (s: typeof authState) => unknown) => selector(authState),
 }));
 
 const TODAY = '2026-12-15';
@@ -95,6 +98,7 @@ function renderDialog(
 afterEach(() => {
   cleanup();
   apiMock.mockReset();
+  authState.user = { id: 'hr-1', modules: ['absences'], permissions: [] };
 });
 
 describe('AbsenceRequestsDialog (#1485)', () => {
@@ -270,5 +274,32 @@ describe('AbsenceRequestsDialog (#1485)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Подать заново' }));
     expect(onResubmit).toHaveBeenCalledWith(rejectedItem.absence);
+  });
+
+  it('открывает вкладку «Входящие» по праву absence.approve даже до загрузки counters (W9-21)', async () => {
+    authState.user = {
+      id: 'hr-1',
+      modules: ['absences'],
+      permissions: [Permission.ABSENCE_APPROVE],
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const item = makeItem();
+    apiMock.mockImplementation((path: string) => {
+      if (path.startsWith('/absences/counters')) return Promise.reject(new Error('temporary 503'));
+      if (path.startsWith('/absences/requests')) {
+        return Promise.resolve({
+          items: [item],
+          nextCursor: null,
+        } satisfies AbsenceRequestsResponse);
+      }
+      return Promise.resolve({});
+    });
+
+    renderDialog(client);
+    await screen.findByText('Иванов Пётр');
+    expect(apiMock).toHaveBeenCalledWith(expect.stringContaining('tab=inbox'));
+    expect(screen.getByRole('radio', { name: /Входящие/ }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
   });
 });

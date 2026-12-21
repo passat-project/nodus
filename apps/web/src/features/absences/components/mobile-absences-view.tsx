@@ -97,8 +97,10 @@ export function MobileAbsencesView({
     const nextList: MobileAbsenceEntry[] = [];
     const prevList: MobileAbsenceEntry[] = [];
     for (const entry of entries) {
-      const effectiveEnd = entry.absence.endDate ?? entry.absence.startDate;
-      if (entry.absence.startDate <= today && effectiveEnd >= today) {
+      if (
+        entry.absence.startDate <= today &&
+        (entry.absence.endDate === null || entry.absence.endDate >= today)
+      ) {
         nowList.push(entry);
       } else if (entry.absence.startDate > today) {
         nextList.push(entry);
@@ -114,6 +116,7 @@ export function MobileAbsencesView({
     <MobileAbsenceCard
       key={entry.absence.id}
       entry={entry}
+      today={today}
       onOpenAbsence={onOpenAbsence}
       onOpenEmployee={onOpenEmployee}
     />

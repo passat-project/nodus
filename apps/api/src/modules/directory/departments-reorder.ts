@@ -29,8 +29,11 @@ export async function reorderDepartments(
   tx: TransactionClient,
   deps: DepartmentReorderDeps,
 ): Promise<void> {
+  // Канонические lowercase UUID: ParseUUIDPipe/zod пропускают верхний регистр (W9-02).
+  const parentId = dto.parentId.toLowerCase();
+  const items = dto.items.map((item) => ({ ...item, id: item.id.toLowerCase() }));
   await deps.departments.lockTree(tx);
-  const parent = await deps.departments.findRef(dto.parentId, tx);
+  const parent = await deps.departments.findRef(parentId, tx);
   if (!parent) {
     throw DomainException.notFound('Department not found');
   }
@@ -42,9 +45,9 @@ export async function reorderDepartments(
   }
 
   const validChildIds = new Set(
-    await deps.departments.findActiveChildIdsByParent(dto.parentId, 'management', tx),
+    await deps.departments.findActiveChildIdsByParent(parentId, 'management', tx),
   );
-  for (const item of dto.items) {
+  for (const item of items) {
     if (!validChildIds.has(item.id)) {
       throw new DomainException(
         ErrorCode.DIRECTORY_REFERENCE_INVALID,
@@ -54,14 +57,14 @@ export async function reorderDepartments(
     }
   }
 
-  await deps.departments.updateChildrenLayout(dto.parentId, dto.items, tx);
+  await deps.departments.updateChildrenLayout(parentId, items, tx);
   await deps.eventBus.emit(
     tx,
     DIRECTORY_EVENTS.DEPARTMENT_REORDERED,
     {
-      parentId: dto.parentId,
-      departmentIds: dto.items.map((item) => item.id),
+      parentId,
+      departmentIds: items.map((item) => item.id),
     },
-    { actorId: actor.id, aggregateType: 'department', aggregateId: dto.parentId },
+    { actorId: actor.id, aggregateType: 'department', aggregateId: parentId },
   );
 }

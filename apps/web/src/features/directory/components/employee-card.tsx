@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -7,7 +7,6 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
-import { useDepartmentsList } from '../../../shared/api/departments-list.js';
 import { useAssigneeTasks, useMemberProjects } from '../../../shared/api/user-relations.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
@@ -35,10 +34,15 @@ import { MIN_CHAT_WITH_PANEL, useChatWidth } from '../../../shared/ui/use-chat-w
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
-import { useEmployeePresence, useUserCard, useUsersList } from '../api/directory-api.js';
-import { profileSubordinates } from '../lib/profile-subordinates.js';
+import {
+  useEmployeePresence,
+  usePositions,
+  useUserCard,
+  useUsersList,
+} from '../api/directory-api.js';
 import { useCanManageDirectory } from '../lib/use-can-manage-directory.js';
 import { EmployeeProfileBar } from './employee-actions-menu.js';
+import { EmployeeCardError, useResolvedEmployeePeople } from './employee-card-error.js';
 import { EmployeeCardSkeleton } from './employee-card-skeleton.js';
 import { EmployeeCardWorkTabs, type EmployeeWorkTab } from './employee-card-work-tabs.js';
 import { EmployeeProfileDialog } from './employee-profile-dialog.js';
@@ -65,8 +69,9 @@ import { EmployeeProfileTab } from './employee-profile-tab.js';
  */
 export function EmployeeCard({ userId, dormant = false }: { userId: string; dormant?: boolean }) {
   const isMobile = useIsMobile();
-  const { data: card, isLoading } = useUserCard(userId);
-  const { data: usersData } = useUsersList();
+  const { data: card, isLoading, isError, error, refetch } = useUserCard(userId);
+  const usersQuery = useUsersList();
+  const { data: positions = [] } = usePositions('management');
   const tasksQuery = useAssigneeTasks(userId);
   const projectsQuery = useMemberProjects(userId, { enabled: projectsAvailable() });
   const meId = useAuthStore((s) => s.user?.id);
@@ -76,13 +81,12 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // пристойка задаёт «Задачи», а из групповой беседы/канала — «Чат».
   // Пристойка одноразовая (employee-card-nav); счётчик seq нужен мобильной
   // карточке, чтобы повторный внешний переход того же типа тоже переключал вкладку.
-  const [externalNav, setExternalNav] = useState<{
-    tab: EmployeeCardStartTab;
-    seq: number;
-  } | null>(() => {
-    const initial = takeEmployeeCardTab(userId);
-    return initial ? { tab: initial, seq: 0 } : null;
-  });
+  const [externalNav, setExternalNav] = useState<{ tab: EmployeeCardStartTab; seq: number } | null>(
+    () => {
+      const initial = takeEmployeeCardTab(userId);
+      return initial ? { tab: initial, seq: 0 } : null;
+    },
+  );
   const [tab, setTab] = useState<EmployeeWorkTab>(() => externalNav?.tab ?? 'chat');
   // Окно профиля — одно на карточку (#923); кнопка в нижней полосе левой зоны.
   const [editOpen, setEditOpen] = useState(false);
@@ -153,8 +157,8 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // слайдера и первого измерения ряда — иначе пересчёт потолка на маунте
   // анимирует ширину поверх FLIP.
   const animateWidth = panelExpanded && rowW > 0;
-  // Меряем ряд, когда карточка уже отрисована (скелетон ряд не рендерит).
-  const ready = !isLoading && Boolean(card) && Boolean(usersData);
+  // Меряем ряд, когда карточка уже отрисована (скелетон и ошибка ряд не рендерят).
+  const ready = !isLoading && !isError && Boolean(card);
   useLayoutEffect(() => {
     const el = rowRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -183,29 +187,42 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // даже в пользу профиля (крайний случай — горизонтальный скролл ряда).
   const columnW = chatColumnPx(chatW, shrink, MIN_CHAT_WITH_PANEL, ceiling);
 
-  const items = useMemo(() => usersData?.items ?? [], [usersData]);
-  const listItem = items.find((u) => u.id === userId);
-  const manager = card?.managerId ? items.find((u) => u.id === card.managerId) : undefined;
-  // «Подчинённые» (#923): прямые по `managerId` + замы подразделений, где
-  // сотрудник глава (зам — роль отдела, в manager_id не входит).
-  const departments = useDepartmentsList();
-  const { list: subordinates, deputyIds } = useMemo(
-    () => profileSubordinates({ userId, users: items, departments }),
-    [items, userId, departments],
-  );
+  const {
+    items,
+    listItem: resolvedListItem,
+    manager,
+    subordinates,
+    deputyIds,
+  } = useResolvedEmployeePeople(userId, card, usersQuery, positions);
   const tasks = tasksQuery.data?.items ?? [];
   const projects = projectsQuery.data?.items ?? [];
   const presenceStatus = useEmployeePresence(userId);
   const canManage = useCanManageDirectory();
 
-  if (isLoading || !card || !listItem) {
-    return <EmployeeCardSkeleton chatW={columnW} />;
-  }
+  if (isError) return <EmployeeCardError error={error} onRetry={() => void refetch()} />;
+  if (isLoading || !card || !resolvedListItem) return <EmployeeCardSkeleton chatW={columnW} />;
 
   function activateTab(next: EmployeeWorkTab) {
     setTab(next);
     setVisited((prev) => (prev.includes(next) ? prev : [...prev, next]));
   }
+
+  /** Общая центрированная заглушка для пустого/недоступного личного диалога. */
+  const renderChatEmpty = (title: string, action?: ReactNode) => (
+    <div className="flex h-full items-center justify-center bg-chat-zone">
+      <Empty>
+        <EmptyTitle>{title}</EmptyTitle>
+        {action}
+      </Empty>
+    </div>
+  );
+
+  const resetDirect = () =>
+    void queryClient.resetQueries({ queryKey: chatKeys.direct(userId), exact: true });
+  const chatError =
+    directQuery.error instanceof ApiError && directQuery.error.status === 404
+      ? ui.chat.directUnavailable
+      : ui.common.loadError;
 
   // Лента личного диалога: фон зоны — структура с первого кадра, шапки у
   // чата НЕТ (собеседник в хроме карточки) — канон панели беседы.
@@ -220,29 +237,14 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
             emptyLabel={ui.chat.directEmpty}
           />
         ) : directQuery.data === null ? (
-          <div className="flex h-full items-center justify-center bg-chat-zone">
-            <Empty>
-              <EmptyTitle>{ui.chat.directEmpty}</EmptyTitle>
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  void queryClient.resetQueries({ queryKey: chatKeys.direct(userId), exact: true })
-                }
-              >
-                {ui.chat.newMessage}
-              </Button>
-            </Empty>
-          </div>
+          renderChatEmpty(
+            ui.chat.directEmpty,
+            <Button variant="ghost" onClick={resetDirect}>
+              {ui.chat.newMessage}
+            </Button>,
+          )
         ) : directQuery.isError ? (
-          <div className="flex h-full items-center justify-center bg-chat-zone">
-            <Empty>
-              <EmptyTitle>
-                {directQuery.error instanceof ApiError && directQuery.error.status === 404
-                  ? ui.chat.directUnavailable
-                  : ui.common.loadError}
-              </EmptyTitle>
-            </Empty>
-          </div>
+          renderChatEmpty(chatError)
         ) : (
           <div className="flex flex-col gap-3 p-4">
             {[0, 1, 2].map((i) => (
@@ -254,17 +256,24 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
     </div>
   );
 
+  const isOwnCard = card.id === meId;
+  const profileProps = {
+    card,
+    listItem: resolvedListItem,
+    manager,
+    subordinates,
+    deputyIds,
+    presenceStatus,
+  };
+  const createTask = () => openTaskCreate({ assigneeId: userId });
+  const ensureChat = () => setVisited((p) => (p.includes('chat') ? p : [...p, 'chat']));
+
   if (isMobile) {
     return (
       <MobileEmployeeCard
-        card={card}
-        listItem={listItem}
+        {...profileProps}
         users={items}
-        manager={manager}
-        subordinates={subordinates}
-        deputyIds={deputyIds}
-        presenceStatus={presenceStatus}
-        isOwnCard={card.id === meId}
+        isOwnCard={isOwnCard}
         canManage={canManage}
         tasks={tasks}
         projects={projects}
@@ -272,10 +281,8 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
         directConversation={directQuery.data}
         externalNav={externalNav}
         chat={chat}
-        onEnsureChatLoaded={() =>
-          setVisited((prev) => (prev.includes('chat') ? prev : [...prev, 'chat']))
-        }
-        onCreateTask={() => openTaskCreate({ assigneeId: userId })}
+        onEnsureChatLoaded={ensureChat}
+        onCreateTask={createTask}
         onCloseCard={closeCard}
       />
     );
@@ -305,20 +312,13 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
           style={{ minWidth: EMPLOYEE_PROFILE_MIN_W }}
         >
           <div className="content-fade min-h-0 flex-1 overflow-hidden">
-            <EmployeeProfileTab
-              card={card}
-              listItem={listItem}
-              manager={manager}
-              subordinates={subordinates}
-              deputyIds={deputyIds}
-              presenceStatus={presenceStatus}
-              canEditAvatar={card.id === meId}
-            />
+            <EmployeeProfileTab {...profileProps} canEditAvatar={card.id === meId} />
           </div>
 
           {/* Нижняя полоса левой зоны (#923): «Редактировать профиль» и
               «Действия» (только админ), вне скролла; нет кнопок — нет полосы. */}
           <EmployeeProfileBar
+            key={card.id}
             card={card}
             canManage={canManage}
             onEdit={() => setEditOpen(true)}
@@ -371,7 +371,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
               userId={userId}
               chat={chat}
               tasks={tasks}
-              onCreateTask={() => openTaskCreate({ assigneeId: userId })}
+              onCreateTask={createTask}
               projects={projects}
               panelOpen={panelVisible}
               onPanelToggle={panel.toggle}

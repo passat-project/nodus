@@ -55,12 +55,15 @@ import { useCanManageDirectory } from '../lib/use-can-manage-directory.js';
  * Страница держит композицию вкладок и оверлеев; шапки — `employees-page-header`,
  * канвас — `employees-structure-canvas` (I5).
  */
+/** Начальное закрытое состояние диалога создания/редактирования подразделения. */
+const CLOSED_DEPT_DIALOG: DepartmentDialogState = { open: false, parentId: null, editing: null };
+
 export function EmployeesPage() {
   const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const rawView = typeof search.view === 'string' ? search.view : undefined;
   const tab: EmployeesTab = resolveEmployeesTab(rawView);
-  const { data, isLoading } = useUsersList();
+  const usersQuery = useUsersList();
   const openCard = useOpenCard();
   const me = useAuthStore((s) => s.user);
   const tree = useDepartmentTree('management');
@@ -76,11 +79,7 @@ export function EmployeesPage() {
   const canManage = useCanManageDirectory();
   const focusToken = useRef(0);
   const enteredStructure = useRef(false);
-  const [deptDialog, setDeptDialog] = useState<DepartmentDialogState>({
-    open: false,
-    parentId: null,
-    editing: null,
-  });
+  const [deptDialog, setDeptDialog] = useState<DepartmentDialogState>(CLOSED_DEPT_DIALOG);
 
   // Верх панели — в одну горизонталь с осью контура, ширина корня — для
   // адаптивной шапки (хук `useHeaderGeometry`, #441).
@@ -104,11 +103,19 @@ export function EmployeesPage() {
     { filterTree: toolbar.serverFilter.filterTree, viewId: toolbar.serverFilter.viewId },
     { enabled: tab === 'list' && serverFilterActive },
   );
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const items = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
   const listItems = useMemo(
     () => (serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items),
     [filteredUsersQuery.data, items, serverFilterActive],
   );
+  const listQueryState = {
+    isLoading: usersQuery.isLoading || (serverFilterActive && filteredUsersQuery.isLoading),
+    isError: serverFilterActive ? filteredUsersQuery.isError : usersQuery.isError,
+    onRetry: () => {
+      void (serverFilterActive ? filteredUsersQuery.refetch() : usersQuery.refetch());
+    },
+  };
+  const structureError = tree.isError || usersQuery.isError;
   // Счётчик шапки — штат, а не длина выдачи (#723): уволенные остаются в
   // журнале (их карточки открываются из упоминаний и истории), но не в числе.
   const staffCount = useMemo(() => activeStaffCount(items), [items]);
@@ -174,12 +181,12 @@ export function EmployeesPage() {
       enteredStructure.current = false;
       return;
     }
-    if (enteredStructure.current || isLoading || tree.isLoading || tree.isError || !tree.data) {
-      return;
-    }
+    const structureBlocked =
+      enteredStructure.current || usersQuery.isLoading || tree.isLoading || structureError;
+    if (structureBlocked || !tree.data) return;
     enteredStructure.current = true;
     enterStructure();
-  }, [tab, isLoading, tree.isLoading, tree.isError, tree.data, enterStructure]);
+  }, [tab, usersQuery.isLoading, tree.isLoading, structureError, tree.data, enterStructure]);
 
   function centerOn(id: string | null) {
     focusToken.current += 1;
@@ -244,7 +251,7 @@ export function EmployeesPage() {
           isMobile ? (
             <MobileEmployeeCardList
               users={rows}
-              isLoading={isLoading || (serverFilterActive && filteredUsersQuery.isLoading)}
+              {...listQueryState}
               onOpenEmployee={(user) => openCard({ kind: 'employee', id: user.id })}
             />
           ) : (
@@ -255,7 +262,7 @@ export function EmployeesPage() {
               defs={defs}
               rows={rows}
               rowKey={(user) => user.id}
-              isLoading={isLoading || (serverFilterActive && filteredUsersQuery.isLoading)}
+              {...listQueryState}
               onOpenRow={openEmployee}
               rowMenu={(user) =>
                 makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {
@@ -266,8 +273,8 @@ export function EmployeesPage() {
           )
         ) : (
           <EmployeesStructureCanvas
-            loading={isLoading || tree.isLoading}
-            error={tree.isError}
+            loading={usersQuery.isLoading || tree.isLoading}
+            error={structureError}
             roots={roots}
             selectedDeptId={selectedDeptId}
             mainId={mainId}
@@ -275,7 +282,10 @@ export function EmployeesPage() {
             focus={focus}
             canManage={canManage}
             statsById={cardStats}
-            onRetry={() => void tree.refetch()}
+            onRetry={() => {
+              if (tree.isError) void tree.refetch();
+              if (usersQuery.isError) void usersQuery.refetch();
+            }}
             onCreateDepartment={() => setDeptDialog({ open: true, parentId: null, editing: null })}
             onSelect={selectDepartment}
             onCreateChild={(parentId) => setDeptDialog({ open: true, parentId, editing: null })}
@@ -292,7 +302,7 @@ export function EmployeesPage() {
           activeDepartmentIds={activeIds}
           highlightUserId={highlightUserId}
           topShift={topShift}
-          onInvite={(departmentId) => openInvite(departmentId)}
+          onInvite={openInvite}
           onEdit={(node) => setDeptDialog({ open: true, parentId: null, editing: node })}
           onTransfer={setTransferNode}
           onDelete={setDeleteNode}
@@ -316,12 +326,8 @@ export function EmployeesPage() {
         inviteDepartmentId={inviteDepartmentId}
         transferNode={transferNode}
         deleteNode={deleteNode}
-        onTransferOpenChange={(open) => {
-          if (!open) setTransferNode(null);
-        }}
-        onDeleteOpenChange={(open) => {
-          if (!open) setDeleteNode(null);
-        }}
+        onTransferOpenChange={(open) => !open && setTransferNode(null)}
+        onDeleteOpenChange={(open) => !open && setDeleteNode(null)}
         onMoved={(node, userId) => {
           setSelectedDeptId(node.id);
           setHighlightUserId(userId);

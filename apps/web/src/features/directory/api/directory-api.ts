@@ -17,6 +17,7 @@ import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { DEPARTMENTS_TREE_PATH } from '../../../shared/api/departments-list.js';
+import { rolesKeys } from '../../../shared/api/roles.js';
 import { invalidateChatAvatarCaches } from '../../../shared/chat/avatar-cache.js';
 import { uploadAvatar } from '../../../shared/chat/avatar-upload.js';
 import { insertDepartment, patchDepartment } from '../lib/department-tree.js';
@@ -151,6 +152,7 @@ export function useUpdateUser(id: string, options?: { successMessage?: string })
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
     },
   });
 }
@@ -221,6 +223,7 @@ export function useDeactivateUser(id: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
     },
   });
 }
@@ -250,6 +253,7 @@ export function useActivateUser(id: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
     },
   });
 }
@@ -278,8 +282,9 @@ export function useUpdatePosition(kind: OrgUnitKind) {
     onError: (error) => toastApiError(error),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [...directoryKeys.all, 'positions', kind] });
-      // Переименование должности видно в «Списке» и панели (positionName).
+      // Переименование должности видно в «Списке», карточках и панели (positionName).
       void queryClient.invalidateQueries({ queryKey: directoryKeys.users() });
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.userCards() });
     },
   });
 }
@@ -296,6 +301,7 @@ export function useDeletePosition(kind: OrgUnitKind) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [...directoryKeys.all, 'positions', kind] });
       void queryClient.invalidateQueries({ queryKey: directoryKeys.users() });
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.userCards() });
     },
   });
 }
@@ -311,6 +317,7 @@ export function useReassignPosition(kind: OrgUnitKind) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [...directoryKeys.all, 'positions', kind] });
       void queryClient.invalidateQueries({ queryKey: directoryKeys.users() });
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.userCards() });
     },
   });
 }

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { Absence, AbsenceViewerScope, UserListItem } from '@nodus/contracts';
+import { ui, type Absence, type AbsenceViewerScope, type UserListItem } from '@nodus/contracts';
 
 import { AbsenceDialog } from './absence-dialog.js';
 
@@ -209,5 +209,72 @@ describe('окно отсутствия (#1097)', () => {
       .find((button) => button.textContent === 'Удалить');
     if (confirm) fireEvent.click(confirm);
     expect(mutate.remove).toHaveBeenCalledWith('a1');
+  });
+
+  it('редактирование planned-заявки согласующим скрывает переключатель статуса (W9-22)', () => {
+    render(
+      wrap(
+        <AbsenceDialog
+          mode={{
+            kind: 'edit',
+            absence: absence({ status: 'planned', canEdit: true, canApprove: true }),
+          }}
+          users={users}
+          scope={scope}
+          today={TODAY}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.queryByRole('radiogroup', { name: ui.absences.fieldStatus })).toBeNull();
+    expect(screen.getByRole('button', { name: ui.absences.requests.approve })).toBeTruthy();
+  });
+
+  it('редактирование planned-заявки админом без absence.approve скрывает переключатель статуса (W9-22)', () => {
+    render(
+      wrap(
+        <AbsenceDialog
+          mode={{
+            kind: 'edit',
+            absence: absence({ status: 'planned', canEdit: true, canApprove: false }),
+          }}
+          users={users}
+          scope={scope}
+          today={TODAY}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.queryByRole('radiogroup', { name: ui.absences.fieldStatus })).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.absences.requests.approve })).toBeNull();
+  });
+
+  it('создание и редактирование confirmed-записи показывает переключатель статуса (W9-22)', () => {
+    const { unmount } = render(
+      wrap(
+        <AbsenceDialog
+          mode={{ kind: 'create', prefill: { userId: 'u1' } }}
+          users={users}
+          scope={scope}
+          today={TODAY}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.getByRole('radiogroup', { name: ui.absences.fieldStatus })).toBeTruthy();
+    unmount();
+
+    render(
+      wrap(
+        <AbsenceDialog
+          mode={{ kind: 'edit', absence: absence({ status: 'confirmed', canEdit: true }) }}
+          users={users}
+          scope={scope}
+          today={TODAY}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.getByRole('radiogroup', { name: ui.absences.fieldStatus })).toBeTruthy();
   });
 });

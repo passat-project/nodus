@@ -269,8 +269,12 @@ export const absencesHandlers = [
       ...parsed.data,
       ...(comment !== undefined ? { comment } : {}),
     };
-    if (next.status === 'confirmed' && !canCreateConfirmedAbsence(scope, record.userId)) {
-      return fail(403, ErrorCode.ABSENCE_APPROVAL_REQUIRED);
+    if (parsed.data.status === 'confirmed') {
+      const canConfirm =
+        record.status === 'planned' && !ABSENCE_TYPES[next.type].restricted
+          ? canApproveAbsence(scope, record.userId)
+          : canCreateConfirmedAbsence(scope, record.userId);
+      if (!canConfirm) return fail(403, ErrorCode.ABSENCE_APPROVAL_REQUIRED);
     }
     if (
       next.type !== record.type &&
