@@ -83,7 +83,7 @@ describe('Волна 4B: изоляция секретных проектов, A
   };
 
   beforeAll(async () => {
-    process.env.DATABASE_POOL_MAX = '2';
+    process.env.DATABASE_POOL_MAX = '5';
     const testUrl = await ensureTestDatabase(process.cwd());
     process.env.DATABASE_URL = testUrl;
     module = await Test.createTestingModule({ imports: [AppModule] }).compile();

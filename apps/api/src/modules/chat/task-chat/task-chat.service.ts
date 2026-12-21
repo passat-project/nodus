@@ -62,14 +62,12 @@ export class TaskChatService {
       }
       await this.repo.lock(tx, id);
       const current = await this.repo.members(tx, id);
-      // Порт не принимает tx: чтение идёт своим соединением внутри tx —
-      // известное исключение AUD-022 (зафиксировано в отчёте).
-      const [roster, entity] = await Promise.all([
-        this.tasks.roster(taskId),
-        this.tasks.projectIdAndClosed
-          ? this.tasks.projectIdAndClosed(taskId)
-          : Promise.resolve(null),
-      ]);
+      // Порт не принимает tx: читаем последовательно, чтобы занимать не более 1 доп. соединения пула
+      // одновременно с транзакцией (исключает pool starvation при малом `DATABASE_POOL_MAX`, #1709).
+      const roster = await this.tasks.roster(taskId);
+      const entity = this.tasks.projectIdAndClosed
+        ? await this.tasks.projectIdAndClosed(taskId)
+        : null;
       if (!roster) {
         await this.repo.syncEntityState(tx, id, entity?.projectId ?? null, true);
         await this.removeMembers(tx, id, current, actorId);
