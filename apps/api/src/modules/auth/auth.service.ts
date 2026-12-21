@@ -9,6 +9,17 @@ import { FeatureFlagService } from '../../core/feature-flags/feature-flag.servic
 import { companyTimeZone } from '../../core/time/company-time.js';
 import { AUTH_PROVIDER, type AuthProvider } from './auth-provider.js';
 import { AuthRepository, type SessionRow } from './auth.repository.js';
+import {
+  issueSessionTokens,
+  mapActiveSessionRow,
+  matchesSessionRefreshHash,
+  refreshExpiryDate,
+  sessionInvalidError,
+  toAuthUser,
+  type IssuedSession,
+} from './auth-session.helper.js';
+
+export type { IssuedSession };
 import { IdentityLoader } from './identity.loader.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
@@ -25,29 +36,6 @@ const REUSE_LEEWAY_MS = 10_000;
 
 /** Потолок попыток CAS-ротации на один refresh (гонка вкладок одной cookie). */
 const MAX_ROTATE_ATTEMPTS = 3;
-
-/** Результат успешной аутентификации/ротации — контроллер ставит cookie. */
-export interface IssuedSession {
-  sessionId: string;
-  refreshToken: string;
-  accessToken: string;
-  expiresIn: number;
-  user: AuthUser;
-}
-
-function toAuthUser(identity: {
-  id: string;
-  email: string;
-  displayName: string;
-  permissions: string[];
-}): AuthUser {
-  return {
-    id: identity.id,
-    email: identity.email,
-    displayName: identity.displayName,
-    permissions: identity.permissions,
-  };
-}
 
 /**
  * Сценарии auth (thin service over AuthProvider + sessions):
@@ -81,13 +69,7 @@ export class AuthService {
     // Пер-аккаунтный троттлинг (OWASP): 10 неудач за 10 минут → пауза.
     // Ответ — тот же INVALID_CREDENTIALS, чтобы не выдавать факт блокировки.
     if (await this.loginThrottle.isLocked(email)) {
-      await this.audit.append({
-        actorId: null,
-        action: 'auth.login_throttled',
-        details: { email },
-        ip,
-        userAgent: userAgent ?? undefined,
-      });
+      await this.appendLoginAudit('auth.login_throttled', { email }, ip, userAgent);
       throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid email or password');
     }
 
@@ -97,13 +79,12 @@ export class AuthService {
     const status = await this.authRepository.findStatusByEmail(email);
     if (status?.status === 'invited') {
       await this.loginThrottle.recordFailure(email);
-      await this.audit.append({
-        actorId: null,
-        action: 'auth.login_failed',
-        details: { email, reason: 'not_activated' },
+      await this.appendLoginAudit(
+        'auth.login_failed',
+        { email, reason: 'not_activated' },
         ip,
-        userAgent: userAgent ?? undefined,
-      });
+        userAgent,
+      );
       throw new DomainException(ErrorCode.AUTH_ACCOUNT_NOT_ACTIVATED, 'Account is not activated');
     }
 
@@ -111,13 +92,7 @@ export class AuthService {
     if (!identity) {
       await this.loginThrottle.recordFailure(email);
       // Аудит неуспешного входа (перехватчик пишет только успешные ответы).
-      await this.audit.append({
-        actorId: null,
-        action: 'auth.login_failed',
-        details: { email },
-        ip,
-        userAgent: userAgent ?? undefined,
-      });
+      await this.appendLoginAudit('auth.login_failed', { email }, ip, userAgent);
       throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid email or password');
     }
     await this.loginThrottle.reset(email);
@@ -128,18 +103,9 @@ export class AuthService {
       refreshTokenHash: hash,
       userAgent,
       ip,
-      expiresAt: this.refreshExpiresAt(),
+      expiresAt: refreshExpiryDate(this.tokenService.config.refreshTtlDays),
     });
-
-    const user = toAuthUser(identity);
-    const accessToken = await this.tokenService.signAccessToken(user, session.id);
-    return {
-      sessionId: session.id,
-      refreshToken: token,
-      accessToken,
-      expiresIn: this.tokenService.config.accessTtlSeconds,
-      user,
-    };
+    return issueSessionTokens(this.tokenService, session.id, token, identity);
   }
 
   /**
@@ -152,9 +118,7 @@ export class AuthService {
     userAgent: string | null,
   ): Promise<IssuedSession> {
     const parsed = this.tokenService.parseRefreshCookie(cookieRaw);
-    if (!parsed) {
-      throw this.sessionInvalid();
-    }
+    if (!parsed) throw sessionInvalidError();
     const presentedHash = this.tokenService.hashRefreshToken(parsed.token);
     const { token, hash } = this.tokenService.generateRefreshToken();
 
@@ -165,7 +129,7 @@ export class AuthService {
     for (let attempt = 0; attempt < MAX_ROTATE_ATTEMPTS; attempt++) {
       const session = await this.authRepository.findSessionById(parsed.sessionId);
       if (!session || session.revokedAt || session.expiresAt <= new Date()) {
-        throw this.sessionInvalid();
+        throw sessionInvalidError();
       }
       const mode = await this.classifyRefreshToken(session, presentedHash, ip, userAgent);
 
@@ -174,7 +138,7 @@ export class AuthService {
       const identity = await this.identityLoader.load(session.userId);
       if (!identity || identity.status !== 'active') {
         await this.revokeSingleSession(session.userId, session.id);
-        throw this.sessionInvalid();
+        throw sessionInvalidError();
       }
 
       if (mode === 'grace') {
@@ -183,42 +147,23 @@ export class AuthService {
           presentedHash,
           session.refreshTokenHash,
         );
-        if (!cachedRefresh) {
-          throw this.sessionInvalid();
-        }
-        const user = toAuthUser(identity);
-        const accessToken = await this.tokenService.signAccessToken(user, session.id);
-        return {
-          sessionId: session.id,
-          refreshToken: cachedRefresh,
-          accessToken,
-          expiresIn: this.tokenService.config.accessTtlSeconds,
-          user,
-        };
+        if (!cachedRefresh) throw sessionInvalidError();
+        return issueSessionTokens(this.tokenService, session.id, cachedRefresh, identity);
       }
 
-      const expiresAt = this.refreshExpiresAt();
       const rotated = await this.authRepository.rotateSessionIfCurrent(
         session.id,
         session.refreshTokenHash,
         hash,
-        expiresAt,
+        refreshExpiryDate(this.tokenService.config.refreshTtlDays),
       );
       if (!rotated) continue;
 
       await this.refreshGraceCache?.set(session.id, session.refreshTokenHash, hash, token);
-      const user = toAuthUser(identity);
-      const accessToken = await this.tokenService.signAccessToken(user, session.id);
-      return {
-        sessionId: session.id,
-        refreshToken: token,
-        accessToken,
-        expiresIn: this.tokenService.config.accessTtlSeconds,
-        user,
-      };
+      return issueSessionTokens(this.tokenService, session.id, token, identity);
     }
     // Сверх потолка — отказ этому запросу (сессия жива, cookie выдал выигравший).
-    throw this.sessionInvalid();
+    throw sessionInvalidError();
   }
 
   /**
@@ -247,14 +192,14 @@ export class AuthService {
           ip,
           userAgent: userAgent ?? undefined,
         });
-        throw this.sessionInvalid();
+        throw sessionInvalidError();
       }
       return 'grace';
     }
     if (this.tokenService.hashesEqual(presentedHash, session.refreshTokenHash)) {
       return 'current';
     }
-    throw this.sessionInvalid();
+    throw sessionInvalidError();
   }
 
   /** Logout: отзыв сессии в БД, стоп-листе `sid` Redis и разрыв её WS-сокета (W1-04). */
@@ -264,11 +209,7 @@ export class AuthService {
     const session = await this.authRepository.findSessionById(parsed.sessionId);
     if (!session || session.revokedAt) return;
     const presentedHash = this.tokenService.hashRefreshToken(parsed.token);
-    if (
-      this.tokenService.hashesEqual(presentedHash, session.refreshTokenHash) ||
-      (session.previousRefreshTokenHash !== null &&
-        this.tokenService.hashesEqual(presentedHash, session.previousRefreshTokenHash))
-    ) {
+    if (matchesSessionRefreshHash(this.tokenService, session, presentedHash)) {
       await this.revokeSingleSession(session.userId, session.id);
     }
   }
@@ -293,14 +234,7 @@ export class AuthService {
 
   async listSessions(userId: string, currentSessionId: string | null) {
     const sessions = await this.authRepository.listActiveSessions(userId);
-    return sessions.map((s: SessionRow) => ({
-      id: s.id,
-      userAgent: s.userAgent,
-      ip: s.ip,
-      createdAt: s.createdAt.toISOString(),
-      expiresAt: s.expiresAt.toISOString(),
-      current: s.id === currentSessionId,
-    }));
+    return sessions.map((row: SessionRow) => mapActiveSessionRow(row, currentSessionId));
   }
 
   /** Отзыв чужой сессии из списка (свою текущую — только через logout, W1-04). */
@@ -399,11 +333,19 @@ export class AuthService {
     };
   }
 
-  private refreshExpiresAt(): Date {
-    return new Date(Date.now() + this.tokenService.config.refreshTtlDays * 24 * 60 * 60 * 1000);
-  }
-
-  private sessionInvalid(): DomainException {
-    return new DomainException(ErrorCode.AUTH_SESSION_INVALID, 'Session expired or revoked');
+  /** Записывает событие неуспешного входа в журнал аудита. */
+  private appendLoginAudit(
+    action: string,
+    details: Record<string, unknown>,
+    ip: string,
+    userAgent: string | null,
+  ): Promise<void> {
+    return this.audit.append({
+      actorId: null,
+      action,
+      details,
+      ip,
+      userAgent: userAgent ?? undefined,
+    });
   }
 }

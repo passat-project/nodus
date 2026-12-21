@@ -1,0 +1,84 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { Socket } from 'socket.io-client';
+import {
+  CHAT_EVENTS,
+  REALTIME_EVENTS,
+  presenceStatusSchema,
+  realtimeEnvelopeSchema,
+  type PresenceStatus,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
+
+import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
+import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
+import { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers.js';
+import { DOMAIN_EVENTS } from './socket-domain-events.js';
+import type { RealtimeInvalidator } from './socket-invalidation.js';
+import { useTypingStore } from './typing-store.js';
+import { wsDebugLog } from './ws-debug.js';
+
+/**
+ * Регистрирует обработчики доменных событий, набора текста и статусов присутствия
+ * на экземпляре WS-клиента до установления соединения.
+ */
+export function bindSocketDataListeners(
+  client: Socket,
+  queryClient: QueryClient,
+  getInvalidator: () => RealtimeInvalidator | null,
+): void {
+  const typing = useTypingStore.getState();
+  const presence = usePresenceStore.getState();
+
+  for (const event of DOMAIN_EVENTS) {
+    client.on(event, (raw: unknown) => {
+      const parsed = realtimeEnvelopeSchema.safeParse(raw);
+      if (parsed.success) {
+        getInvalidator()?.handle(parsed.data satisfies RealtimeEnvelope);
+        // Уведомления — только попапы десктоп-оболочки (#650, #254): гейты
+        // (не своё, беседа не открыта, трэд) внутри.
+        if (parsed.data.type === CHAT_EVENTS.MESSAGE_SENT && isFirstDelivery(parsed.data.payload)) {
+          notifyDesktopMessage(parsed.data.payload, queryClient);
+        }
+        wsDebugLog('domain event:', parsed.data.type);
+        dispatchNotification(parsed.data);
+      }
+    });
+  }
+
+  client.on(REALTIME_EVENTS.TYPING, (raw: unknown) => {
+    const payload = raw as {
+      conversationId?: unknown;
+      userId?: unknown;
+      threadRootId?: unknown;
+    };
+    if (typeof payload.conversationId === 'string' && typeof payload.userId === 'string') {
+      typing.touch(
+        payload.conversationId,
+        payload.userId,
+        typeof payload.threadRootId === 'string' ? payload.threadRootId : null,
+      );
+    }
+  });
+
+  client.on(REALTIME_EVENTS.PRESENCE_SNAPSHOT, (raw: unknown) => {
+    const payload = raw as { entries?: unknown };
+    if (!Array.isArray(payload.entries)) return;
+    const entries: PresenceSnapshotItem[] = [];
+    for (const item of payload.entries) {
+      const rec = item as { user?: { id?: unknown }; status?: unknown };
+      const parsedStatus = presenceStatusSchema.safeParse(rec.status);
+      if (typeof rec.user?.id === 'string' && parsedStatus.success) {
+        entries.push({ user: { id: rec.user.id }, status: parsedStatus.data });
+      }
+    }
+    presence.applySnapshot(entries);
+  });
+
+  client.on(REALTIME_EVENTS.PRESENCE_UPDATED, (raw: unknown) => {
+    const payload = raw as { user?: { id?: unknown }; status?: unknown };
+    const parsedStatus = presenceStatusSchema.safeParse(payload.status);
+    if (typeof payload.user?.id === 'string' && parsedStatus.success) {
+      presence.setStatus(payload.user.id, parsedStatus.data satisfies PresenceStatus);
+    }
+  });
+}

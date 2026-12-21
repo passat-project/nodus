@@ -48,6 +48,7 @@ import { TaskDtoMapper } from './task-dto.mapper.js';
 import { taskFilterSqlSpec } from './task-filter-sql.js';
 import { withFormulaState } from './task-formula-state.js';
 import type { TaskListRow } from './task-row.js';
+import { buildMyOverdueTasksSql, normalizeTaskTotalValue } from './tasks-ext-sql.helper.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
@@ -111,26 +112,7 @@ export class TasksExtService {
       );
     }
     if (isMyOverdue) {
-      const now = new Date();
-      whereParts.push(
-        Prisma.sql`(
-          t.system_state IN ('backlog', 'active', 'paused')
-          AND t.deadline IS NOT NULL
-          AND t.deadline < ${now}
-          AND (
-            t.assignee_id = ${user.id}::uuid
-            OR t.creator_id = ${user.id}::uuid
-            OR EXISTS (
-              SELECT 1 FROM task_participants tp
-              WHERE tp.task_id = t.id AND tp.user_id = ${user.id}::uuid AND tp.role = 'coexecutor'
-            )
-            OR EXISTS (
-              SELECT 1 FROM task_action_holders h
-              WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
-            )
-          )
-        )`,
-      );
+      whereParts.push(buildMyOverdueTasksSql(user.id, new Date()));
     }
     if (q.role === 'decider') {
       const deciderIds = viewer.deciderTaskIds ?? [];
@@ -238,14 +220,14 @@ export class TasksExtService {
           count: bucket.count,
           totals: ext.totals.map((total, i) => ({
             fn: total.fn,
-            value: totalValue(bucket.totals[i]),
+            value: normalizeTaskTotalValue(bucket.totals[i]),
           })),
         }))
       : undefined;
     const totals: ListTotalValue[] | undefined = totalsRow
       ? ext.totals.map((total, i) => ({
           fn: total.fn,
-          value: totalValue(totalsRow[`t${i}`] ?? null),
+          value: normalizeTaskTotalValue(totalsRow[`t${i}`] ?? null),
         }))
       : undefined;
     return { items, nextCursor, ...(groups ? { groups } : {}), ...(totals ? { totals } : {}) };
@@ -329,13 +311,4 @@ export class TasksExtService {
       };
     });
   }
-}
-
-/** Значение итога в DTO: float8/int — числа, текст/момент — строкой, null —
- * null (тип значения следует типу поля, как у ключа группы). */
-function totalValue(raw: unknown): ListTotalValue['value'] {
-  if (raw === null || raw === undefined) return null;
-  if (raw instanceof Date) return raw.toISOString();
-  if (typeof raw === 'number' || typeof raw === 'string') return raw;
-  return String(raw);
 }

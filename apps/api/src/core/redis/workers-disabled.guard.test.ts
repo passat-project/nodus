@@ -46,10 +46,10 @@ describe('Защита CLI от запуска фоновых воркеров �
     );
     await publisher.onModuleInit();
     expect(executeRaw).not.toHaveBeenCalled();
-    publisher.onModuleDestroy();
+    await publisher.onModuleDestroy();
   });
 
-  it('EventDispatcher при NODUS_WORKERS_DISABLED=1 регистрирует хендлеры, но не запускает фоновый поллер', () => {
+  it('EventDispatcher при NODUS_WORKERS_DISABLED=1 регистрирует хендлеры, но не запускает фоновый поллер', async () => {
     process.env.NODUS_WORKERS_DISABLED = '1';
     const queryRaw = vi.fn();
     const dispatcher = new EventDispatcher(
@@ -59,7 +59,7 @@ describe('Защита CLI от запуска фоновых воркеров �
     );
     dispatcher.onModuleInit();
     expect((dispatcher as unknown as { timer?: unknown }).timer).toBeNull();
-    dispatcher.onModuleDestroy();
+    await dispatcher.onModuleDestroy();
   });
 
   it(

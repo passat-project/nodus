@@ -65,7 +65,7 @@ function createDispatcher(handlers: object[], prisma: ReturnType<typeof createBa
     logger as never,
   );
   dispatcher.onModuleInit();
-  dispatcher.onModuleDestroy();
+  void dispatcher.onModuleDestroy();
   return { dispatcher, prisma };
 }
 
