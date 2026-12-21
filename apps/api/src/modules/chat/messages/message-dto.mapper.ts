@@ -113,10 +113,7 @@ export class MessageDtoMapper {
     const cursorsFor = (row: MessageRow): readonly ReadCursor[] =>
       resolveRowReadCursors(row, (cid) => membersFor(ctx, cid), threadReaders, feedByConversation);
     // Прочитавшие сообщений (#102, #1569): в не-direct беседах видны всем участникам.
-    const loadTypes =
-      typeof this.messages.findConversationTypesByIds === 'function'
-        ? (missingIds: readonly string[]) => this.messages.findConversationTypesByIds(missingIds)
-        : undefined;
+    const loadTypes = this.messages.findConversationTypesByIds?.bind(this.messages);
     const readByRows = await resolveReadByBatch(rows, ctx, cursorsFor, loadTypes);
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
     const srcAccess = await forwardSourceAccessor(this.messages, ctx.viewerId, rows);
