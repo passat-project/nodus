@@ -73,6 +73,7 @@ export function buildTestOfficeCallbackService(
     { filterActiveUserIds: async (ids: string[]) => ids } as never,
     { editorsOf: async () => [] } as never,
     { setContext: () => undefined, info: () => undefined, warn: () => undefined } as never,
+    { contributors: () => [] } as never,
   );
   return { callbackService, officeConfig };
 }

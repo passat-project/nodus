@@ -8,7 +8,10 @@ const bullMocks = vi.hoisted(() => {
   let workerProcessor: ((job: { data: unknown }) => Promise<void>) | null = null;
   let workerOpts: Record<string, unknown> | null = null;
   const redisDisconnect = vi.fn();
-  const createRedisClient = vi.fn(() => ({ disconnect: redisDisconnect }));
+  const createRedisClient = vi.fn((): { disconnect: typeof redisDisconnect; status?: string } => ({
+    disconnect: redisDisconnect,
+    status: 'ready',
+  }));
 
   return {
     queueAdd,
@@ -29,6 +32,9 @@ const bullMocks = vi.hoisted(() => {
 });
 
 vi.mock('bullmq', () => ({
+  UnrecoverableError: class MockUnrecoverableError extends Error {
+    override name = 'UnrecoverableError';
+  },
   Queue: class MockQueue {
     add = bullMocks.queueAdd;
     close = bullMocks.queueClose;
@@ -199,5 +205,32 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     expect(getFileOcrConfig({ OCR_CONCURRENCY: '3' }).concurrency).toBe(3);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: '99' }).concurrency).toBe(4);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: 'abc' }).concurrency).toBe(1);
+  });
+
+  it('при connection.status !== ready тихо пропускает enqueueTriage и бросает ошибку в enqueueChunk при throwOnError=true', async () => {
+    bullMocks.createRedisClient.mockReturnValueOnce({
+      disconnect: bullMocks.redisDisconnect,
+      status: 'reconnecting',
+    });
+    mockLogger.warn.mockClear();
+    const queue = new FileOcrQueue(getFileOcrConfig({}), mockLogger as never);
+
+    await expect(queue.enqueueTriage('file-offline', 'letter', 1)).resolves.toBeUndefined();
+    const chunkData = {
+      fileId: 'file-offline',
+      version: 1,
+      fileKind: 'pdf' as const,
+      pages: [1],
+      sourceKind: 'letter' as const,
+      contentSha256: 'abc',
+    };
+    await expect(queue.enqueueChunk(chunkData, 10)).resolves.toBeUndefined();
+    await expect(queue.enqueueChunk(chunkData, 10, { throwOnError: true })).rejects.toThrow(
+      /Redis не готов/,
+    );
+
+    expect(bullMocks.queueAdd).not.toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledTimes(3);
+    await queue.onModuleDestroy();
   });
 });

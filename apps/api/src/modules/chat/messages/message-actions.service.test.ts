@@ -79,6 +79,17 @@ function makeService() {
       applyForwardCopies: vi.fn(async () => {}),
     } as never,
     projectChat as never,
+    undefined,
+    undefined,
+    undefined,
+    {
+      knowledgeStates: vi
+        .fn()
+        .mockImplementation(
+          async (ids: readonly string[]) =>
+            new Map(ids.map((id) => [id, { visibility: 'open' as const }])),
+        ),
+    } as never,
   );
   return {
     service,

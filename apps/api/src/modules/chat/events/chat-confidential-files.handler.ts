@@ -1,7 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   CORRESPONDENCE_EVENTS,
+  PROJECT_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
   type DomainEventHandler,
@@ -11,11 +12,17 @@ import {
   FILE_TEXT_PURGER,
   type FileTextPurger,
 } from '../../../core/ports/file-text-purger.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { LetterChatFileAccessRepository } from '../file-access/letter-chat-file-access.repository.js';
 
 /** Причина очистки кэша текста вложений чата по ADR-0050 для структурированного лога. */
-type PurgeReason = 'letter_confidential' | 'letter_deleted' | 'task_confidential' | 'task_deleted';
+type PurgeReason =
+  | 'letter_confidential'
+  | 'letter_deleted'
+  | 'task_confidential'
+  | 'task_deleted'
+  | 'project_secret';
 
 /**
  * Определяет, свидетельствует ли payload `correspondence.letter_updated` о
@@ -38,23 +45,18 @@ function isLetterMarkedConfidential(payload: Record<string, unknown>): boolean {
 }
 
 /**
- * Единый обработчик зачистки кэша текста и OCR-страниц вложений чатов писем и
- * задач по ADR-0050 (I3/I6/I9): при удалении письма/задачи или включении флага
- * конфиденциальности выбирает все уникальные `fileId` из `message_attachments`
- * соответствующей беседы и вызывает `FILE_TEXT_PURGER.purgeByFileIds`, который
- * атомарно сносит `file_text_extracts` + `file_text_pages` и публикует
- * `file.text_purged` (синхронно очищая `search_chunks` и пересланные копии).
- *
- * Работает независимо от фичефлага `chat` и синхронизации состава беседы.
+ * Единый обработчик зачистки кэша текста и OCR-страниц вложений чатов писем,
+ * задач и секретных проектов по ADR-0050 (I3/I6/I9, #1709).
  */
 @Injectable()
 export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<string, unknown>> {
-  /** События жизненного цикла писем и задач, требующие проверки очистки вложений чата. */
+  /** События жизненного цикла писем, задач и проектов, требующие проверки очистки вложений чата. */
   static readonly eventTypes = [
     CORRESPONDENCE_EVENTS.LETTER_UPDATED,
     CORRESPONDENCE_EVENTS.LETTER_DELETED,
     TASK_EVENTS.UPDATED,
     TASK_EVENTS.DELETED,
+    PROJECT_EVENTS.UPDATED,
   ] as const;
 
   constructor(
@@ -62,11 +64,12 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
     @Inject(FILE_TEXT_PURGER) private readonly purger: FileTextPurger,
     @Inject(TASK_CHAT_READER) private readonly tasks: TaskChatReader,
     private readonly logger: PinoLogger,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {
     this.logger.setContext(ChatConfidentialFilesHandler.name);
   }
 
-  /** Маршрутизирует доменное событие в очистку вложений беседы письма или задачи. */
+  /** Маршрутизирует доменное событие в очистку вложений беседы письма, задачи или проекта. */
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const payload = event.payload ?? {};
 
@@ -78,8 +81,23 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
     }
 
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_UPDATED) {
-      if (typeof payload.letterId === 'string' && isLetterMarkedConfidential(payload)) {
+      if (typeof payload.letterId !== 'string') return;
+      if (isLetterMarkedConfidential(payload)) {
         await this.purgeLetterAttachments(payload.letterId, 'letter_confidential');
+        return;
+      }
+      // Перенос письма в секретный проект: очищаем текст вложений его беседы (ADR-0050, #1709).
+      const changes = Array.isArray(payload.changes)
+        ? (payload.changes as Array<{ field?: unknown; to?: unknown }>)
+        : [];
+      const projectChange = changes.find((c) => c.field === 'projectId');
+      if (projectChange && typeof projectChange.to === 'string' && projectChange.to.length > 0) {
+        const states = this.projects
+          ? await this.projects.knowledgeStates([projectChange.to])
+          : null;
+        if (!states || states.get(projectChange.to)?.visibility !== 'open') {
+          await this.purgeLetterAttachments(payload.letterId, 'project_secret');
+        }
       }
       return;
     }
@@ -93,10 +111,15 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
 
     if (event.type === TASK_EVENTS.UPDATED) {
       await this.handleTaskUpdated(payload);
+      return;
+    }
+
+    if (event.type === PROJECT_EVENTS.UPDATED) {
+      await this.handleProjectUpdated(payload);
     }
   }
 
-  /** Проверяет включение конфиденциальности задачи и сносит текст вложений её беседы. */
+  /** Проверяет включение конфиденциальности или перенос задачи в секретный проект (#1709). */
   private async handleTaskUpdated(payload: Record<string, unknown>): Promise<void> {
     const taskId = payload.taskId;
     if (typeof taskId !== 'string') return;
@@ -107,15 +130,35 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
     }
 
     const fields = payload.fields;
-    if (!Array.isArray(fields) || !fields.includes('confidential')) return;
+    if (
+      !Array.isArray(fields) ||
+      (!fields.includes('confidential') && !fields.includes('projectId'))
+    ) {
+      return;
+    }
 
-    // При изменении поля `confidential` без булева значения в payload перепроверяем
-    // актуальный статус задачи через read-порт (fail-closed при отсутствии метода).
     if (this.tasks.confidentialTaskIds) {
       const denied = await this.tasks.confidentialTaskIds([taskId]);
       if (!denied.has(taskId)) return;
     }
     await this.purgeTaskAttachments(taskId, 'task_confidential');
+  }
+
+  /** При переводе проекта в `secret` сносит кэш текста вложений проектных чатов (ADR-0050, #1709). */
+  private async handleProjectUpdated(payload: Record<string, unknown>): Promise<void> {
+    const projectId = payload.projectId;
+    if (typeof projectId !== 'string') return;
+    const fields = payload.fields;
+    if (!Array.isArray(fields) || !fields.includes('visibility')) return;
+
+    if (this.projects) {
+      const states = await this.projects.knowledgeStates([projectId]);
+      if (states.get(projectId)?.visibility === 'open') return;
+    }
+    if (typeof this.repository.fileIdsByProjectId === 'function') {
+      const fileIds = await this.repository.fileIdsByProjectId(projectId);
+      await this.purgeFiles(fileIds, 'project_secret', projectId);
+    }
   }
 
   /** Сносит текст всех вложений беседы указанного письма через `FILE_TEXT_PURGER`. */

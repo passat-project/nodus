@@ -15,11 +15,16 @@ export class OfficeTokenService {
   private readonly jwt: JwtService | null;
 
   constructor(@Inject(OFFICE_CONFIG) config: OfficeConfig) {
-    // SEC-03: короткий TTL (30 мин) закрывает повторное открытие редактора старым
-    // конфигом после drop при увольнении; активной сессии DS хватает времени на старт.
-    this.jwt = config.jwtSecret
-      ? new JwtService({ secret: config.jwtSecret, signOptions: { expiresIn: '30m' } })
-      : null;
+    // SEC-03 / #1709: короткий TTL (30 мин), явный HS256 и отключение подписи/проверки
+    // при выключенном движке (`config.enabled = false`).
+    this.jwt =
+      config.enabled && config.jwtSecret
+        ? new JwtService({
+            secret: config.jwtSecret,
+            signOptions: { algorithm: 'HS256', expiresIn: '30m' },
+            verifyOptions: { algorithms: ['HS256'] },
+          })
+        : null;
   }
 
   /** Подпись конфига сессии (создаётся только при включённом движке). */
@@ -28,11 +33,15 @@ export class OfficeTokenService {
     return this.jwt.signAsync(payload);
   }
 
-  /** Проверка токена колбэка; null — токен отсутствует или невалиден. */
+  /** Проверка токена колбэка (строго HS256 и обязательный `exp`); null — невалиден. */
   async verify(token: string | undefined): Promise<Record<string, unknown> | null> {
     if (!this.jwt || !token) return null;
     try {
-      return await this.jwt.verifyAsync<Record<string, unknown>>(token);
+      const decoded = await this.jwt.verifyAsync<Record<string, unknown>>(token, {
+        algorithms: ['HS256'],
+      });
+      if (typeof decoded.exp !== 'number') return null;
+      return decoded;
     } catch {
       return null;
     }

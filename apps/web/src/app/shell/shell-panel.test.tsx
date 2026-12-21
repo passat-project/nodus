@@ -6,6 +6,7 @@ import { SHELL_PANEL_HEIGHT } from '@nodus/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePortalUpdateStore } from '../../features/portal-update/model/portal-update-store.js';
+import { useAuthStore } from '../../shared/auth-store.js';
 import { resetDownloadsStoreForTests } from './downloads-store.js';
 import { ShellPanel } from './shell-panel.js';
 
@@ -70,12 +71,14 @@ function resetPortalUpdate(): void {
 
 beforeEach(() => {
   resetDownloadsStoreForTests();
+  useAuthStore.setState({ status: 'authenticated' });
   delete window.nodusDesktop;
 });
 
 afterEach(() => {
   cleanup();
   resetDownloadsStoreForTests();
+  useAuthStore.setState({ status: 'anonymous' });
   window.history.pushState({}, '', '/');
   delete window.nodusDesktop;
   vi.unstubAllGlobals();
@@ -115,6 +118,14 @@ describe('каркас панели', () => {
     renderPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Загрузки' }));
     expect(await screen.findByText('Пока ничего не скачивали')).toBeTruthy();
+  });
+
+  it('без авторизации кнопка «Загрузки» скрыта (#1709)', () => {
+    useAuthStore.setState({ status: 'anonymous' });
+    installShellBridge();
+    vi.stubGlobal('fetch', stubManifest(null, 404));
+    renderPanel();
+    expect(screen.queryByRole('button', { name: 'Загрузки' })).toBeNull();
   });
 
   it('кнопка максимизации — фиксированный id для snap-плагина; клик — фолбэк в мост', () => {

@@ -415,6 +415,7 @@ export class LettersRepository {
         createdBy: true,
         registeredAt: true,
         confidential: true,
+        projectId: true,
         registrarId: true,
         addresseeId: true,
         executorId: true,
@@ -521,6 +522,7 @@ export class LettersRepository {
       createdBy: string;
       registeredAt: Date | null;
       confidential: boolean;
+      projectId: string | null;
       registrarId: string | null;
       addresseeId: string | null;
       executorId: string | null;
@@ -539,6 +541,7 @@ export class LettersRepository {
         createdBy: true,
         registeredAt: true,
         confidential: true,
+        projectId: true,
         registrarId: true,
         addresseeId: true,
         executorId: true,

@@ -33,6 +33,14 @@ export interface LetterFeedMeta {
   registered: boolean;
 }
 
+/** Состояние приватности письма для классификации вложений чата в «Хранилище» (#1709). */
+export interface LetterStoragePrivacyState {
+  confidential: boolean;
+  registeredAt: Date | null;
+  deletedAt: Date | null;
+  projectId: string | null;
+}
+
 export interface LetterChatReader {
   /** Состав по письму; null — письма нет либо беседы ещё не существует:
    *  незарегистрированное без участников (обсуждение не начали — Р10,
@@ -68,6 +76,15 @@ export interface LetterChatReader {
    * мягко удалённые или отсутствующие письма.
    */
   textDeniedLetterIds(ids: readonly string[], tx?: TransactionClient): Promise<Set<string>>;
+
+  /**
+   * Батчево возвращает состояние приватности писем для классификации вложений чата
+   * в «Хранилище» (#1709): конфиденциальность, регистрация, мягкое удаление и проект.
+   */
+  letterPrivacyStates?(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, LetterStoragePrivacyState>>;
 
   /**
    * Возвращает множество удалённых или отсутствующих `letterId` из переданного списка (#1264):

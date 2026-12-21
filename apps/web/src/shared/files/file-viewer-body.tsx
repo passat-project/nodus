@@ -73,6 +73,8 @@ export function FileViewerBody({
   // тупика «Не удалось открыть документ» — карточка скачивания.
   const [pdfFailed, setPdfFailed] = useState(false);
   const [sessionStale, setSessionStale] = useState(0);
+  // Во время перезагрузки устаревшей сессии размонтируем старый OfficeViewer до прихода свежего ключа (#1709).
+  const [refreshingOutdated, setRefreshingOutdated] = useState(false);
   const route = useViewerRoute(target, engineFailed);
   const sessionTheme = useOfficeSessionTheme(mode);
   const sessionQuery = useOfficeSession(
@@ -95,7 +97,7 @@ export function FileViewerBody({
   );
 
   if (route.kind === 'office') {
-    if (sessionQuery.isPending) return <PreparingIndicator />;
+    if (sessionQuery.isPending || refreshingOutdated) return <PreparingIndicator />;
     if (sessionQuery.isError || !session || engineFailed) return download('office_disabled');
     // В режиме редактирования не включаем динамический `session.version` в React `key`
     // (forcesave инкрементирует версию на лету), а `sessionTheme` заморожена в `edit`
@@ -109,8 +111,11 @@ export function FileViewerBody({
         key={`${target.fileId}:${versionKey}:${session.mode}:${themeKey}:${sessionStale}`}
         session={session}
         onOutdated={() => {
-          setSessionStale((n) => n + 1);
-          void sessionQuery.refetch();
+          setRefreshingOutdated(true);
+          void sessionQuery.refetch().finally(() => {
+            setSessionStale((n) => n + 1);
+            setRefreshingOutdated(false);
+          });
         }}
         onEngineError={() => {
           setEngineFailed(true);
@@ -181,10 +186,16 @@ export function FileViewerBody({
       download('unsupported', null)
     );
   }
-  if (pdfFallback) {
+  if (pdfFallback && !pdfFailed) {
     return (
       <Suspense fallback={<PreparingIndicator />}>
-        <PdfViewer url={pdfFallback} fileName={`${target.name}.pdf`} fit={fit} />
+        <PdfViewer
+          url={pdfFallback}
+          fileName={`${target.name}.pdf`}
+          fit={fit}
+          onFailed={() => setPdfFailed(true)}
+          onFullscreen={onFullscreen}
+        />
       </Suspense>
     );
   }

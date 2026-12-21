@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { Worker } from 'bullmq';
+import { UnrecoverableError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
@@ -46,7 +46,13 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
       async (job) => {
         await this.service.generatePdf(job.data.fileId, job.data.version);
       },
-      { connection: this.connection, concurrency: 1, prefix: DERIVATIVES_QUEUE_PREFIX },
+      {
+        connection: this.connection,
+        concurrency: 1,
+        prefix: DERIVATIVES_QUEUE_PREFIX,
+        // Таймаут Gotenberg — 60 с; 120 с исключает ложный stalled-перезапуск на тяжёлых документах (#1709).
+        lockDuration: 120_000,
+      },
     );
     this.worker.on('error', (error) => {
       this.logger.warn({ err: error }, 'Ошибка соединения воркера PDF-производных');
@@ -61,8 +67,11 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
         },
         'PDF-производная не сгенерирована (опционально — просмотр живёт на ONLYOFFICE)',
       );
-      // Ретраи исчерпаны — фиксируем статус failed (наблюдаемость конвейера).
-      if (job && job.attemptsMade >= (job.opts.attempts ?? 3)) {
+      const isUnrecoverable =
+        error instanceof UnrecoverableError ||
+        (error instanceof Error && error.name === 'UnrecoverableError');
+      // Ретраи исчерпаны или задача признана невосстановимой (stalled) — фиксируем failed (#1709).
+      if (job && (job.attemptsMade >= (job.opts.attempts ?? 3) || isUnrecoverable)) {
         void this.service.markFailed(job.data.fileId, job.data.version, error);
       }
     });

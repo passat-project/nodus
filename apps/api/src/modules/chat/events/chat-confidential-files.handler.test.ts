@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CORRESPONDENCE_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+import {
+  CORRESPONDENCE_EVENTS,
+  PROJECT_EVENTS,
+  TASK_EVENTS,
+  type DomainEvent,
+} from '@nodus/contracts';
 
 import { LetterChatFileAccessRepository } from '../file-access/letter-chat-file-access.repository.js';
 import { ChatConfidentialFilesHandler } from './chat-confidential-files.handler.js';
@@ -21,14 +26,21 @@ function makeEvent(
 }
 
 describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов писем и задач)', () => {
-  function setup() {
+  function setup(withProjects = true) {
     const repository = {
       fileIdsByLetterId: vi.fn(async () => ['file-l1', 'file-l2']),
       fileIdsByTaskId: vi.fn(async () => ['file-t1']),
+      fileIdsByProjectId: vi.fn(async () => ['file-p1']),
     };
     const purger = { purgeByFileIds: vi.fn(async () => 2) };
     const tasks = {
       confidentialTaskIds: vi.fn(async () => new Set(['task-secret'])),
+    };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async (ids: readonly string[]) =>
+          new Map(ids.map((id) => [id, { visibility: id === 'proj-open' ? 'open' : 'secret' }])),
+      ),
     };
     const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const handler = new ChatConfidentialFilesHandler(
@@ -36,16 +48,18 @@ describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов п
       purger,
       tasks as never,
       logger as never,
+      withProjects ? (projects as never) : undefined,
     );
-    return { handler, repository, purger, tasks, logger };
+    return { handler, repository, purger, tasks, projects, logger };
   }
 
-  it('подписан на все 4 события жизненного цикла писем и задач', () => {
+  it('подписан на все 5 событий жизненного цикла писем, задач и проектов (#1709)', () => {
     expect(ChatConfidentialFilesHandler.eventTypes).toEqual([
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
       CORRESPONDENCE_EVENTS.LETTER_DELETED,
       TASK_EVENTS.UPDATED,
       TASK_EVENTS.DELETED,
+      PROJECT_EVENTS.UPDATED,
     ]);
   });
 
@@ -156,5 +170,88 @@ describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов п
     const realRepo = new LetterChatFileAccessRepository(prisma as never);
     expect(await realRepo.fileIdsByLetterId('letter-1')).toEqual(['f-letter-a', 'f-letter-b']);
     expect(await realRepo.fileIdsByTaskId('task-1')).toEqual(['f-task-a']);
+  });
+
+  it('при переносе задачи в секретный проект (fields=[projectId]) сносит текст вложений задачи', async () => {
+    const { handler, purger, tasks } = setup();
+
+    // Без строкового taskId обработчик выходит сразу.
+    await handler.handle(makeEvent(TASK_EVENTS.UPDATED, { taskId: 123, fields: ['projectId'] }));
+    expect(tasks.confidentialTaskIds).not.toHaveBeenCalled();
+
+    // Задача перенесена в секретный проект (входит в confidentialTaskIds).
+    await handler.handle(
+      makeEvent(TASK_EVENTS.UPDATED, { taskId: 'task-secret', fields: ['projectId'] }),
+    );
+    expect(tasks.confidentialTaskIds).toHaveBeenCalledWith(['task-secret']);
+    expect(purger.purgeByFileIds).toHaveBeenCalledWith(['file-t1']);
+
+    // Открытый перенос не вызывает очистку.
+    purger.purgeByFileIds.mockClear();
+    await handler.handle(
+      makeEvent(TASK_EVENTS.UPDATED, { taskId: 'task-open', fields: ['projectId'] }),
+    );
+    expect(purger.purgeByFileIds).not.toHaveBeenCalled();
+  });
+
+  it('при PROJECT_EVENTS.UPDATED с visibility очищает текст вложений только для не-open проектов', async () => {
+    const { handler, repository, purger, projects } = setup(true);
+
+    // Некорректный projectId или отсутствие visibility в fields игнорируются.
+    await handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: 42, fields: ['visibility'] }),
+    );
+    await handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: 'proj-1', fields: ['name'] }),
+    );
+    expect(projects.knowledgeStates).not.toHaveBeenCalled();
+
+    // Открытый проект (visibility='open') не чистится.
+    await handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: 'proj-open', fields: ['visibility'] }),
+    );
+    expect(projects.knowledgeStates).toHaveBeenCalledWith(['proj-open']);
+    expect(repository.fileIdsByProjectId).not.toHaveBeenCalled();
+    expect(purger.purgeByFileIds).not.toHaveBeenCalled();
+
+    // Перевод проекта в secret запускает очистку проектных чатов.
+    await handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: 'proj-secret', fields: ['visibility'] }),
+    );
+    expect(projects.knowledgeStates).toHaveBeenCalledWith(['proj-secret']);
+    expect(repository.fileIdsByProjectId).toHaveBeenCalledWith('proj-secret');
+    expect(purger.purgeByFileIds).toHaveBeenCalledWith(['file-p1']);
+
+    // Без ProjectReader (опциональная зависимость) очистка всё равно выполняется.
+    const noProj = setup(false);
+    await noProj.handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: 'proj-secret', fields: ['visibility'] }),
+    );
+    expect(noProj.repository.fileIdsByProjectId).toHaveBeenCalledWith('proj-secret');
+    expect(noProj.purger.purgeByFileIds).toHaveBeenCalledWith(['file-p1']);
+  });
+
+  it('при LETTER_UPDATED со сменой projectId на секретный проект сносит текст вложений письма (и не трогает open)', async () => {
+    const { handler, repository, purger, projects } = setup(true);
+
+    await handler.handle(
+      makeEvent(CORRESPONDENCE_EVENTS.LETTER_UPDATED, {
+        letterId: 'letter-open-proj',
+        changes: [{ field: 'projectId', from: null, to: 'proj-open' }],
+      }),
+    );
+    expect(projects.knowledgeStates).toHaveBeenCalledWith(['proj-open']);
+    expect(repository.fileIdsByLetterId).not.toHaveBeenCalled();
+    expect(purger.purgeByFileIds).not.toHaveBeenCalled();
+
+    await handler.handle(
+      makeEvent(CORRESPONDENCE_EVENTS.LETTER_UPDATED, {
+        letterId: 'letter-secret-proj',
+        changes: [{ field: 'projectId', from: 'proj-open', to: 'secret-proj' }],
+      }),
+    );
+    expect(projects.knowledgeStates).toHaveBeenCalledWith(['secret-proj']);
+    expect(repository.fileIdsByLetterId).toHaveBeenCalledWith('letter-secret-proj');
+    expect(purger.purgeByFileIds).toHaveBeenCalledWith(['file-l1', 'file-l2']);
   });
 });

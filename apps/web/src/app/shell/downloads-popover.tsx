@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useAuthStore } from '../../shared/auth-store.js';
 import { DownloadsPanel } from './downloads-panel.js';
 import { ensureDownloadsInitialized, useDownloadsStore } from './downloads-store.js';
 
@@ -28,14 +29,18 @@ const TRIGGER_RING_CIRCUMFERENCE = 2 * Math.PI * TRIGGER_RING_RADIUS;
  * тест), панель рендерится прямо отсюда в режиме fallback.
  */
 export function DownloadsPopoverButton() {
+  const isAuthenticated = useAuthStore((s) => s.status === 'authenticated');
   const panelMode = useDownloadsStore((s) => s.panelMode);
   const active = useDownloadsStore((s) => s.active);
   const frameHostMounted = useDownloadsStore((s) => s.frameHostMounted);
   const toggleList = useDownloadsStore((s) => s.toggleList);
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     ensureDownloadsInitialized();
-  }, []);
+  }, [isAuthenticated]);
+
+  if (!isAuthenticated) return null;
 
   const isDownloading = active.length > 0;
   const knownPercents = active

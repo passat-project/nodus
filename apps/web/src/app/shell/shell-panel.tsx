@@ -26,6 +26,7 @@ import {
   desktopWindowToggleMaximize,
   onDesktopEvent,
 } from '../../shared/desktop/desktop-bridge.js';
+import { useAuthStore } from '../../shared/auth-store.js';
 import { useDesktopApp } from '../../shared/desktop/use-desktop-app.js';
 import { usePortalUpdateStore } from '../../features/portal-update/model/portal-update-store.js';
 import { TabsStrip } from '../../features/portal-tabs/components/tabs-strip.js';
@@ -72,6 +73,7 @@ const WINDOW_CLOSE_CLASS =
  * со знаком Nodus, «Загрузки» (реестр загрузок оболочки, поповер), кнопки окна.
  */
 export function ShellPanel() {
+  const isAuthenticated = useAuthStore((s) => s.status === 'authenticated');
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   // Коллаут обновления портала: после ручного закрытия не показывается
   // до конца сессии — панель живёт с окном, флаг не переживает перезагрузку.
@@ -109,7 +111,7 @@ export function ShellPanel() {
 
         <div className="flex items-center pr-1">
           <AppMenuButton onOpen={() => setAppMenuOpen(true)} />
-          <DownloadsPopoverButton />
+          {isAuthenticated ? <DownloadsPopoverButton /> : null}
           <button
             type="button"
             data-shell-window-control

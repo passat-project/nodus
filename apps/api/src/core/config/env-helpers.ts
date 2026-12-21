@@ -198,6 +198,18 @@ export function validateProdEnv(env: ProdEnvCheckInput, ctx: z.RefinementCtx): v
     });
   }
 
+  if (
+    env.OFFICE_JWT_SECRET &&
+    (env.OFFICE_JWT_SECRET === env.JWT_SECRET || env.OFFICE_JWT_SECRET === env.STORAGE_URL_SECRET)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['OFFICE_JWT_SECRET'],
+      message:
+        'в production OFFICE_JWT_SECRET должен отличаться от JWT_SECRET и STORAGE_URL_SECRET',
+    });
+  }
+
   if (env.COOKIE_SECURE === false) {
     ctx.addIssue({
       code: 'custom',

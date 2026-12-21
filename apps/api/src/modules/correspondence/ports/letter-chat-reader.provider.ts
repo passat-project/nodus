@@ -19,7 +19,11 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
-import { joinLetterAsObserverTx, loadLetterFeedMeta } from './letter-chat-feed.helper.js';
+import {
+  joinLetterAsObserverTx,
+  loadLetterFeedMeta,
+  loadLetterPrivacyStates,
+} from './letter-chat-feed.helper.js';
 import type {
   LetterChatReader,
   LetterChatRoster,
@@ -231,6 +235,11 @@ export class LetterChatReaderProvider implements LetterChatReader {
       }
     }
     return denied;
+  }
+
+  /** Батчево возвращает состояние приватности писем для `ChatStorageUsageContributor` (#1709). */
+  letterPrivacyStates(ids: readonly string[], tx?: TransactionClient) {
+    return loadLetterPrivacyStates(this.letters, ids, tx);
   }
 
   /** Возвращает id удалённых или отсутствующих писем (#1264). */

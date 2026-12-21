@@ -1,10 +1,9 @@
-import { Injectable } from '@nestjs/common';
-import {
-  Permission,
-  type AuthUser,
-  type StorageCleanupSummary,
-  type StorageMutationResult,
-  type StorageS3ScanResult,
+import { Injectable, Optional } from '@nestjs/common';
+import type {
+  AuthUser,
+  StorageCleanupSummary,
+  StorageMutationResult,
+  StorageS3ScanResult,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -14,16 +13,28 @@ import {
   FilesVersionsPruneRepository,
   PRUNE_VERSIONS_BATCH_LIMIT,
 } from '../storage/files-versions-prune.repository.js';
+import { StorageIndexRepository } from './storage-index.repository.js';
+import { StorageIndexService } from './storage-index.service.js';
+import { StorageMaintenanceQueue } from './storage-maintenance.queue.js';
+import { StorageOverviewRepository } from './storage-overview.repository.js';
+import {
+  findHiddenRootIds,
+  findHiddenRootIdsByDerivedMap,
+  inspectRootIdsWithDerived,
+} from './storage-owners.util.js';
+import {
+  isUsageHiddenFromScope,
+  normalizeStorageScope,
+  storageVisibilityScopeFor,
+  type StorageVisibilityScope,
+} from './storage-privacy.util.js';
+import { StorageS3OrphansService } from './storage-s3-orphans.service.js';
 
 /** Максимум батчей прореживания промежуточных версий за один HTTP-вызов. */
 const MAX_PRUNE_VERSION_BATCHES = 50;
-import { StorageIndexService } from './storage-index.service.js';
-import { StorageOverviewRepository } from './storage-overview.repository.js';
-import { findConfidentialRootIds } from './storage-owners.util.js';
-import { StorageS3OrphansService } from './storage-s3-orphans.service.js';
 
 /**
- * Сервис безопасной 1-кликовой уборки раздела «Хранилище → Уборка» (#1238):
+ * Сервис безопасной 1-кликовой уборки раздела «Хранилище → Уборка» (#1238, #1709):
  * промежуточные версии ONLYOFFICE, брошенные загрузки (>48 ч) + старые выгрузки CSV,
  * устаревший кэш картинок `LinkPreview` и двухшаговая сверка бакета SILO.
  * Выделен из `StorageAdminService` по I5 (≤ 300 строк).
@@ -31,6 +42,7 @@ import { StorageS3OrphansService } from './storage-s3-orphans.service.js';
 @Injectable()
 export class StorageCleanupService {
   constructor(
+    private readonly indexRepo: StorageIndexRepository,
     private readonly overviewRepo: StorageOverviewRepository,
     private readonly versionsPrune: FilesVersionsPruneRepository,
     private readonly s3Orphans: StorageS3OrphansService,
@@ -38,29 +50,37 @@ export class StorageCleanupService {
     private readonly storage: FileStorageProvider,
     private readonly usageRegistry: StorageUsageRegistry,
     private readonly txRunner: TransactionRunner,
+    @Optional() private readonly maintenanceQueue?: StorageMaintenanceQueue,
   ) {}
 
-  /** Сводка кандидатов безопасной 1-кликовой уборки (с учётом видимости `canViewConfidential`). */
-  async summary(canViewConfidential = true): Promise<StorageCleanupSummary> {
-    const oldVersions = await this.versionsPrune.summarizeOldVersions(canViewConfidential);
+  /** Сводка кандидатов безопасной 1-кликовой уборки с учётом доменов видимости `scope` (#1709). */
+  async summary(
+    scopeOrFlag: StorageVisibilityScope | boolean = true,
+  ): Promise<StorageCleanupSummary> {
+    const scope = normalizeStorageScope(scopeOrFlag);
+    const oldVersions = await this.versionsPrune.summarizeOldVersions(scope);
     const [candidates, s3Orphans] = await Promise.all([
       this.usageRegistry.collectCleanupCandidates(),
       this.s3Orphans.getLastScanSummary(),
     ]);
     let unclaimedIds = candidates.unclaimedAndExports;
     let staleIds = candidates.staleAvatarsAndPreviews;
-    if (!canViewConfidential) {
-      // Must-be-fresh отсев конфиденциальных кандидатов без скрытия свежих открытых unclaimed.
-      const allIds = [...new Set([...unclaimedIds, ...staleIds])];
-      if (allIds.length > 0) {
-        const confSet = await findConfidentialRootIds(this.usageRegistry, allIds);
-        unclaimedIds = unclaimedIds.filter((id) => !confSet.has(id));
-        staleIds = staleIds.filter((id) => !confSet.has(id));
-      }
+    // Must-be-fresh отсев скрытых для данного профиля видимости кандидатов (включая дериваты).
+    const allIds = [...new Set([...unclaimedIds, ...staleIds])];
+    if (allIds.length > 0) {
+      const derivedToRoot = await this.indexRepo.loadDerivedToRootMap(allIds);
+      const hiddenSet = await findHiddenRootIdsByDerivedMap(
+        this.usageRegistry,
+        allIds,
+        derivedToRoot,
+        scope,
+      );
+      unclaimedIds = unclaimedIds.filter((id) => !hiddenSet.has(id));
+      staleIds = staleIds.filter((id) => !hiddenSet.has(id));
     }
     const [unclaimedAndExports, staleAvatarsAndPreviews] = await Promise.all([
-      this.overviewRepo.sumReclaimableBytesByFileIds(unclaimedIds, canViewConfidential),
-      this.overviewRepo.sumReclaimableBytesByFileIds(staleIds, canViewConfidential),
+      this.overviewRepo.sumReclaimableBytesByFileIds(unclaimedIds, scope),
+      this.overviewRepo.sumReclaimableBytesByFileIds(staleIds, scope),
     ]);
     return {
       oldVersions,
@@ -70,8 +90,11 @@ export class StorageCleanupService {
     };
   }
 
-  /** Батчевая уборка промежуточных версий ONLYOFFICE (LIMIT 200 на tx, must-be-fresh защита confidential). */
-  async pruneOldVersions(canViewConfidential = true): Promise<StorageMutationResult> {
+  /** Батчевая уборка промежуточных версий ONLYOFFICE (LIMIT 200 на tx, защита доменов приватности). */
+  async pruneOldVersions(
+    scopeOrFlag: StorageVisibilityScope | boolean = true,
+  ): Promise<StorageMutationResult> {
+    const scope = normalizeStorageScope(scopeOrFlag);
     let affectedCount = 0;
     let freedBytes = 0;
     const skippedIds: string[] = [];
@@ -79,22 +102,20 @@ export class StorageCleanupService {
       const res = await this.txRunner.run((tx) =>
         this.versionsPrune.pruneOldVersionsInTx(tx, {
           batchLimit: PRUNE_VERSIONS_BATCH_LIMIT,
-          reportExcludeConfidential: !canViewConfidential,
+          visibilityScope: scope,
+          reportExcludeConfidential: true,
           skipIds: skippedIds,
-          beforePrune: !canViewConfidential
-            ? async (lockedIds) => {
-                const confSet = await findConfidentialRootIds(this.usageRegistry, lockedIds, tx);
-                const safe: string[] = [];
-                for (const id of lockedIds) {
-                  if (confSet.has(id)) skippedIds.push(id);
-                  else safe.push(id);
-                }
-                return safe;
-              }
-            : undefined,
-          isConfidentialRootIds: !canViewConfidential
-            ? (rootIds) => findConfidentialRootIds(this.usageRegistry, rootIds, tx)
-            : undefined,
+          beforePrune: async (lockedIds) => {
+            const hiddenSet = await findHiddenRootIds(tx, this.usageRegistry, lockedIds, scope, tx);
+            const safe: string[] = [];
+            for (const id of lockedIds) {
+              if (hiddenSet.has(id)) skippedIds.push(id);
+              else safe.push(id);
+            }
+            return safe;
+          },
+          isConfidentialRootIds: (rootIds) =>
+            findHiddenRootIds(tx, this.usageRegistry, rootIds, scope, tx),
         }),
       );
       if (res.fetchedRoots === 0) break;
@@ -104,7 +125,11 @@ export class StorageCleanupService {
       if (res.fetchedRoots < PRUNE_VERSIONS_BATCH_LIMIT) break;
     }
     if (affectedCount > 0) {
-      await this.indexService.reindexAll({ silentIfBusy: true });
+      if (this.maintenanceQueue) {
+        await this.maintenanceQueue.enqueueReindexAll();
+      } else {
+        await this.indexService.reindexAll({ silentIfBusy: true });
+      }
     }
     return { affectedCount, freedBytes };
   }
@@ -131,25 +156,41 @@ export class StorageCleanupService {
     return this.s3Orphans.purgeOrphans();
   }
 
-  /** Must-be-fresh проверка перед физическим удалением: защищает официальные письма и анти-оракул. */
+  /**
+   * Атомарная проверка перед физическим удалением под `FOR UPDATE` (#1709):
+   * разворачивает `derivedFrom` и разрешает удаление СТРОГО при отсутствии живых
+   * привязок (`!rec` / `source === 'orphan'` / `deletedContextOnly === true`),
+   * защищая живые и разделяемые файлы от случайного удаления.
+   */
   private async purgeSafeIds(
     fileIds: readonly string[],
     actor: AuthUser,
   ): Promise<StorageMutationResult> {
     if (fileIds.length === 0) return { affectedCount: 0, freedBytes: 0 };
-    const canViewConf = actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
-    const fresh = await this.usageRegistry.inspectFileIds(fileIds);
-    const safeIds = fileIds.filter((id) => {
-      const rec = fresh.get(id);
-      return !rec?.locked && (canViewConf || !rec?.confidential);
-    });
-    if (safeIds.length === 0) return { affectedCount: 0, freedBytes: 0 };
-    const res = await this.storage.purgePermanently(safeIds, actor.id, {
-      reportExcludeConfidential: !canViewConf,
-      isConfidentialRootIds: !canViewConf
-        ? (tx, rootIds) => findConfidentialRootIds(this.usageRegistry, rootIds, tx)
-        : undefined,
-    });
-    return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
+    const scope = storageVisibilityScopeFor(actor);
+    const uniqueIds = [...new Set(fileIds)];
+    let affectedCount = 0;
+    let freedBytes = 0;
+    // Чанкуем удаление по 200 ID, чтобы не выходить за 10-секундный таймаут транзакции (#1709).
+    for (let i = 0; i < uniqueIds.length; i += 200) {
+      const chunk = uniqueIds.slice(i, i + 200);
+      const res = await this.storage.purgePermanently(chunk, actor.id, {
+        reportExcludeConfidential: true,
+        isConfidentialRootIds: (tx, rootIds) =>
+          findHiddenRootIds(tx, this.usageRegistry, rootIds, scope, tx),
+        beforeMutate: async (tx, lockedIds) => {
+          const fresh = await inspectRootIdsWithDerived(tx, this.usageRegistry, lockedIds, tx);
+          return lockedIds.filter((id) => {
+            const rec = fresh.get(id);
+            if (!rec) return true;
+            if (rec.locked || isUsageHiddenFromScope(rec, scope)) return false;
+            return rec.source === 'orphan' || rec.deletedContextOnly === true;
+          });
+        },
+      });
+      affectedCount += res.affectedCount;
+      freedBytes += res.freedBytes;
+    }
+    return { affectedCount, freedBytes };
   }
 }

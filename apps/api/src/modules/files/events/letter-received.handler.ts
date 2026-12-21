@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { CORRESPONDENCE_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
 
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { DerivativesQueue } from '../derivatives/derivatives.queue.js';
 import { DerivativesService } from '../derivatives/derivatives.service.js';
 import { FilesRepository } from '../files.repository.js';
@@ -27,11 +28,13 @@ export class LetterReceivedHandler implements DomainEventHandler<Record<string, 
     private readonly derivatives: DerivativesService,
     private readonly queue: DerivativesQueue,
     private readonly logger: PinoLogger,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {
     this.logger.setContext(LetterReceivedHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (this.flags && !(await this.flags.isEnabled('correspondence'))) return;
     const rawList = Array.isArray(event.payload?.fileIds)
       ? event.payload.fileIds
       : typeof event.payload?.fileId === 'string'
@@ -41,7 +44,8 @@ export class LetterReceivedHandler implements DomainEventHandler<Record<string, 
     for (const raw of rawList) {
       if (typeof raw !== 'string') continue;
       const file = await this.files.findById(raw);
-      if (!file || !this.derivatives.shouldGeneratePdf(file.name)) continue;
+      if (!file || file.scanStatus === 'infected' || !this.derivatives.shouldGeneratePdf(file.name))
+        continue;
       await this.queue.enqueuePdf(raw, file.version);
     }
   }

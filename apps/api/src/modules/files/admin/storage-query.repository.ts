@@ -24,6 +24,7 @@ import {
   loadStorageOwners,
   parseSafeStorageCursor,
 } from './storage-owners.util.js';
+import { sqlUsageVisible, type StorageVisibilityScope } from './storage-privacy.util.js';
 import { listTrashQuery } from './storage-trash-query.repository.js';
 
 /**
@@ -39,10 +40,10 @@ export class StorageQueryRepository {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
   ) {}
 
-  /** Реестр активных физических файлов (1 строка = 1 файл в SILO; скрывает `confidential` без права). */
+  /** Реестр активных физических файлов (1 строка = 1 файл в SILO; fail-closed по доменам приватности). */
   async listFiles(
     query: StorageFilesQuery,
-    canViewConfidential: boolean,
+    scopeOrFlag: StorageVisibilityScope | boolean,
   ): Promise<{
     items: StorageFileRow[];
     nextCursor: string | null;
@@ -52,10 +53,8 @@ export class StorageQueryRepository {
     const baseConditions: Prisma.Sql[] = [
       Prisma.sql`fo.deleted_at IS NULL`,
       Prisma.sql`fo.derived_from IS NULL`,
+      sqlUsageVisible('fui', scopeOrFlag),
     ];
-    if (!canViewConfidential) {
-      baseConditions.push(Prisma.sql`NOT fui.confidential`);
-    }
 
     const matchConditions: Prisma.Sql[] = [...baseConditions];
     if (query.ownerId) {
@@ -209,27 +208,30 @@ export class StorageQueryRepository {
   /** Реестр файлов в единой 30-дневной корзине (1 строка = 1 физический файл в корзине). */
   listTrash(
     query: StorageTrashQuery,
-    canViewConfidential: boolean,
+    scopeOrFlag: StorageVisibilityScope | boolean,
   ): Promise<{
     items: StorageTrashRow[];
     nextCursor: string | null;
     totalCount: number;
     totalBytes: number;
   }> {
-    return listTrashQuery(this.prisma, this.userProfiles, query, canViewConfidential);
+    return listTrashQuery(this.prisma, this.userProfiles, query, scopeOrFlag);
   }
 
   /** Список всех видимых активных привязок физического файла для окна «Сведения о файле». */
-  listFileUsages(fileId: string, canViewConfidential: boolean): Promise<StorageFileUsagesResponse> {
-    return listFileUsagesQuery(this.prisma, this.userProfiles, fileId, canViewConfidential);
+  listFileUsages(
+    fileId: string,
+    scopeOrFlag: StorageVisibilityScope | boolean,
+  ): Promise<StorageFileUsagesResponse> {
+    return listFileUsagesQuery(this.prisma, this.userProfiles, fileId, scopeOrFlag);
   }
 
   /** Расширяет ID до всех видимых привязок тех же физических файлов (для удаления/восстановления группой). */
   expandGroupFileIds(
     fileIds: readonly string[],
     onlyTrashed: boolean,
-    canViewConfidential: boolean,
+    scopeOrFlag: StorageVisibilityScope | boolean,
   ): Promise<string[]> {
-    return expandGroupFileIdsQuery(this.prisma, fileIds, onlyTrashed, canViewConfidential);
+    return expandGroupFileIdsQuery(this.prisma, fileIds, onlyTrashed, scopeOrFlag);
   }
 }

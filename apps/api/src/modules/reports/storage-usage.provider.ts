@@ -17,6 +17,7 @@ interface ReportFileUsageRow {
   section: string | null;
   projectId: string | null;
   title: string | null;
+  isPublicShared: boolean;
 }
 
 /**
@@ -50,7 +51,11 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
         rf.owner_id AS "ownerId",
         r.section AS "section",
         r.project_id::text AS "projectId",
-        r.title AS "title"
+        r.title AS "title",
+        EXISTS (
+          SELECT 1 FROM report_shares rs
+          WHERE rs.report_id = r.id AND rs.subject_kind = 'all'
+        ) AS "isPublicShared"
       FROM report_files rf
       LEFT JOIN reports r
         ON rf.owner_scope = 'report' AND r.id::text = rf.owner_id
@@ -76,7 +81,11 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
         rf.owner_id AS "ownerId",
         r.section AS "section",
         r.project_id::text AS "projectId",
-        r.title AS "title"
+        r.title AS "title",
+        EXISTS (
+          SELECT 1 FROM report_shares rs
+          WHERE rs.report_id = r.id AND rs.subject_kind = 'all'
+        ) AS "isPublicShared"
       FROM report_files rf
       LEFT JOIN reports r
         ON rf.owner_scope = 'report' AND r.id::text = rf.owner_id
@@ -123,7 +132,7 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
       };
     }
     if (row.section === 'personal') {
-      // Чужие личные отчёты не раскрывают названия и помечаются confidential (I8).
+      // Чужие личные отчёты не раскрывают названия и помечаются доменом `personal_report` (I8, #1709).
       return {
         fileId: row.fileId,
         source: 'report',
@@ -131,25 +140,49 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
         contextLabel: 'Личный отчёт',
         locked: false,
         confidential: true,
+        privacyDomains: ['personal_report'],
       };
     }
-    if (row.section === 'project' && (!row.projectId || secretProjects.has(row.projectId))) {
+    if (row.section === 'project') {
+      if (!row.projectId || secretProjects.has(row.projectId)) {
+        return {
+          fileId: row.fileId,
+          source: 'report',
+          contextId: null,
+          contextLabel: 'Проектный отчёт',
+          locked: false,
+          confidential: true,
+          privacyDomains: ['secret_project'],
+        };
+      }
       return {
         fileId: row.fileId,
         source: 'report',
-        contextId: null,
-        contextLabel: 'Проектный отчёт',
+        contextId: row.ownerId,
+        contextLabel: row.title ?? 'Отчёт',
         locked: false,
-        confidential: true,
+        confidential: false,
       };
     }
+    if (row.section === 'templates' || (row.section === 'shared' && row.isPublicShared)) {
+      return {
+        fileId: row.fileId,
+        source: 'report',
+        contextId: row.ownerId,
+        contextLabel: row.title ?? 'Отчёт',
+        locked: false,
+        confidential: false,
+      };
+    }
+    // Fail-closed: удалённые отчёты (`section === null`), ограниченные `shared` без `subject_kind='all'` и неизвестные разделы (#1709).
     return {
       fileId: row.fileId,
       source: 'report',
-      contextId: row.ownerId,
-      contextLabel: row.title ?? 'Отчёт',
+      contextId: null,
+      contextLabel: 'Отчёт',
       locked: false,
-      confidential: false,
+      confidential: true,
+      privacyDomains: ['personal_report'],
     };
   }
 }

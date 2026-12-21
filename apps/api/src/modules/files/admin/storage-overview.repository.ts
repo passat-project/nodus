@@ -18,6 +18,7 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { loadStorageOwners, parseSafeStorageCursor } from './storage-owners.util.js';
+import { sqlUsageVisible, type StorageVisibilityScope } from './storage-privacy.util.js';
 import {
   readLiveSiloStats,
   sumReclaimableBytesByFileIdsQuery,
@@ -35,7 +36,7 @@ export class StorageOverviewRepository {
   ) {}
 
   /** Агрегаты для верхней панели `/overview` (live SILO, источники, категории, рост 6 мес, топ-6). */
-  async readOverviewAggregates(canViewConfidential = true): Promise<{
+  async readOverviewAggregates(scopeOrFlag: StorageVisibilityScope | boolean = true): Promise<{
     activeCount: number;
     uniqueActiveCount: number;
     activeBytes: number;
@@ -54,13 +55,11 @@ export class StorageOverviewRepository {
     topUsers: StorageTopUser[];
     indexedAt: string | null;
   }> {
-    const confClause = canViewConfidential ? Prisma.empty : Prisma.sql`AND NOT fui.confidential`;
-    // Fail-closed для monthlyGrowth: неиндексированные файлы не раскрываются без права confidential.
-    const confMonthClause = canViewConfidential
-      ? Prisma.empty
-      : Prisma.sql`AND fui.file_id IS NOT NULL AND NOT fui.confidential`;
+    const confClause = Prisma.sql`AND ${sqlUsageVisible('fui', scopeOrFlag)}`;
+    // Fail-closed для monthlyGrowth: неиндексированные файлы и скрытые домены не раскрываются (#1709).
+    const confMonthClause = Prisma.sql`AND fui.file_id IS NOT NULL AND ${sqlUsageVisible('fui', scopeOrFlag)}`;
     // Выполняем группами по 2-3 запроса, чтобы `/overview` не исчерпывал общий пул PG (max=20).
-    const liveSilo = await readLiveSiloStats(this.prisma, canViewConfidential);
+    const liveSilo = await readLiveSiloStats(this.prisma, scopeOrFlag);
     const [sourceRows, catRows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ source: string; bytes: bigint; cnt: bigint }>>(Prisma.sql`
           SELECT fui.source, COALESCE(SUM(fui.total_bytes), 0)::bigint AS bytes, COUNT(*)::bigint AS cnt
@@ -157,16 +156,16 @@ export class StorageOverviewRepository {
     };
   }
 
-  /** Срез «По сотрудникам» с разбивкой на личные чаты, рабочие чаты и письма/БЗ (скрывает confidential без права). */
+  /** Срез «По сотрудникам» с разбивкой на личные чаты, рабочие чаты и письма/БЗ (fail-closed по доменам). */
   async listUsers(
     query: StorageUsersQuery,
-    canViewConfidential = false,
+    scopeOrFlag: StorageVisibilityScope | boolean = false,
   ): Promise<{
     items: StorageUserRow[];
     nextCursor: string | null;
     totalCount: number;
   }> {
-    const confClause = canViewConfidential ? Prisma.empty : Prisma.sql`AND NOT fui.confidential`;
+    const confClause = Prisma.sql`AND ${sqlUsageVisible('fui', scopeOrFlag)}`;
     const rawRows = await this.prisma.$queryRaw<
       Array<{
         ownerId: string;
@@ -252,8 +251,12 @@ export class StorageOverviewRepository {
     return { items: page, nextCursor, totalCount: rows.length };
   }
 
-  /** Точечный расчёт объёма одного сотрудника (для `notifyUser`, работает за пределами топ-100). */
-  async readUserTotals(userId: string): Promise<{ totalBytes: number; directBytes: number }> {
+  /** Точечный расчёт объёма одного сотрудника (для `notifyUser`, с учётом видимости доменов). */
+  async readUserTotals(
+    userId: string,
+    scopeOrFlag: StorageVisibilityScope | boolean = false,
+  ): Promise<{ totalBytes: number; directBytes: number }> {
+    const confClause = Prisma.sql`AND ${sqlUsageVisible('fui', scopeOrFlag)}`;
     const rows = await this.prisma.$queryRaw<Array<{ totalBytes: bigint; directBytes: bigint }>>(
       Prisma.sql`
         SELECT
@@ -261,7 +264,7 @@ export class StorageOverviewRepository {
           COALESCE(SUM(CASE WHEN fui.source = 'direct_chat' THEN fui.total_bytes ELSE 0 END), 0)::bigint AS "directBytes"
         FROM file_usage_index fui
         INNER JOIN file_objects fo ON fo.id = fui.file_id
-        WHERE fui.owner_id = ${userId}::uuid AND fo.deleted_at IS NULL
+        WHERE fui.owner_id = ${userId}::uuid AND fo.deleted_at IS NULL ${confClause}
       `,
     );
     return {
@@ -273,8 +276,8 @@ export class StorageOverviewRepository {
   /** Реально освобождаемый объём указанного набора `fileIds` для раздела «Уборка» (#1504, C2). */
   sumReclaimableBytesByFileIds(
     fileIds: readonly string[],
-    canViewConfidential = true,
+    scopeOrFlag: StorageVisibilityScope | boolean = true,
   ): Promise<{ count: number; bytes: number }> {
-    return sumReclaimableBytesByFileIdsQuery(this.prisma, fileIds, canViewConfidential);
+    return sumReclaimableBytesByFileIdsQuery(this.prisma, fileIds, scopeOrFlag);
   }
 }

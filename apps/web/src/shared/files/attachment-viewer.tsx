@@ -104,6 +104,8 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
 
   useEffect(() => {
     if (!target) return;
+    // Фиксируем элемент возврата фокуса локально, чтобы `close()` мог сразу обнулить `returnFocus` в сторе (#1709).
+    const focusTarget = useViewerStore.getState().returnFocus;
     document.addEventListener('keydown', closeOnEsc);
     return () => {
       document.removeEventListener('keydown', closeOnEsc);
@@ -111,7 +113,7 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
       // вьюера): снимок триггера сделан в viewer-store.open() (#1005) — в
       // момент закрытия activeElement уже внутри портала (плеер/кнопка).
       if (useViewerStore.getState().target === null) {
-        useViewerStore.getState().returnFocus?.focus?.();
+        focusTarget?.focus?.();
       }
     };
   }, [target, closeOnEsc]);

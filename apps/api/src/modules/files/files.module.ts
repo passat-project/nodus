@@ -47,12 +47,14 @@ import { StorageAdminService } from './admin/storage-admin.service.js';
 import { StorageCleanupService } from './admin/storage-cleanup.service.js';
 import { StorageIndexRepository } from './admin/storage-index.repository.js';
 import { StorageIndexService } from './admin/storage-index.service.js';
+import { StorageMaintenanceQueue } from './admin/storage-maintenance.queue.js';
 import { StorageOverviewRepository } from './admin/storage-overview.repository.js';
 import { StorageQueryRepository } from './admin/storage-query.repository.js';
 import { StorageS3OrphansService } from './admin/storage-s3-orphans.service.js';
 import { StorageSystemMetricsService } from './admin/storage-system-metrics.service.js';
 import { AttachmentSentHandler } from './events/attachment-sent.handler.js';
 import { LetterReceivedHandler } from './events/letter-received.handler.js';
+import { StoragePrivacyIndexHandler } from './events/storage-privacy-index.handler.js';
 import { TaskAttachmentDerivativesHandler } from './events/task-attachment-derivatives.handler.js';
 import {
   LetterConfidentialTextHandler,
@@ -144,6 +146,8 @@ import { FileTextService } from './text/file-text.service.js';
     StorageIndexRepository,
     StorageSystemMetricsService,
     StorageIndexService,
+    StorageMaintenanceQueue,
+    StoragePrivacyIndexHandler,
     StorageOverviewRepository,
     StorageQueryRepository,
     StorageS3OrphansService,

@@ -82,8 +82,13 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
         { enqueuePdf: async () => undefined } as never,
         officeConfig,
         { filterActiveUserIds: async (ids: string[]) => ids } as never,
-        { editorsOf: async () => [] } as never,
+        {
+          editorsOf: async () => [],
+          getActiveEditKey: async () => null,
+          clearActiveEditKey: async () => undefined,
+        } as never,
         logger as never,
+        { contributors: () => [] } as never,
       );
     }, 120_000);
 
@@ -128,11 +133,13 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       vi.unstubAllGlobals();
     }, 60_000);
 
+    const TEST_OWNER_ID = randomUUID();
+
     async function createFile(): Promise<string> {
       const id = randomUUID();
       await repository.createWithVersion({
         id,
-        ownerId: randomUUID(),
+        ownerId: TEST_OWNER_ID,
         bucket: filesConfig.bucket,
         key: `files/${id}`,
         name: 'Смета.docx',
@@ -163,6 +170,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
         url: `https://nodus.by/cache/files/data/xxx/${path}?expires=999`,
         ...(lastsave !== undefined ? { lastsave } : {}),
         filetype: 'docx',
+        users: [TEST_OWNER_ID],
       };
     }
 

@@ -19,6 +19,7 @@ describe('ReportsStorageUsageContributor', () => {
       title: null,
       section: null,
       projectId: null,
+      isPublicShared: false,
     };
     const reportRow = {
       fileId: '22222222-2222-4222-8222-222222222222',
@@ -27,6 +28,7 @@ describe('ReportsStorageUsageContributor', () => {
       title: 'Сводка по проектам',
       section: 'shared',
       projectId: null,
+      isPublicShared: true,
     };
     const personalRow = {
       fileId: '44444444-4444-4444-8444-444444444444',
@@ -35,6 +37,7 @@ describe('ReportsStorageUsageContributor', () => {
       title: 'Секретный личный план',
       section: 'personal',
       projectId: null,
+      isPublicShared: false,
     };
     const secretProjectRow = {
       fileId: '66666666-6666-4666-8666-666666666666',
@@ -43,6 +46,7 @@ describe('ReportsStorageUsageContributor', () => {
       title: 'Отчёт объекта Х',
       section: 'project',
       projectId: '88888888-8888-4888-8888-888888888888',
+      isPublicShared: false,
     };
     const $queryRaw = vi
       .fn()
@@ -78,6 +82,7 @@ describe('ReportsStorageUsageContributor', () => {
       contextLabel: 'Личный отчёт',
       locked: false,
       confidential: true,
+      privacyDomains: ['personal_report'],
     });
     expect(inspected.get(secretProjectRow.fileId)).toEqual({
       fileId: secretProjectRow.fileId,
@@ -86,6 +91,7 @@ describe('ReportsStorageUsageContributor', () => {
       contextLabel: 'Проектный отчёт',
       locked: false,
       confidential: true,
+      privacyDomains: ['secret_project'],
     });
 
     const all = await contributor.collectAll();
@@ -106,6 +112,7 @@ describe('ReportsStorageUsageContributor', () => {
           title: 'Личный дубликат',
           section: 'personal',
           projectId: null,
+          isPublicShared: false,
         },
         {
           fileId: sharedFileId,
@@ -114,6 +121,7 @@ describe('ReportsStorageUsageContributor', () => {
           title: 'Общий дубликат',
           section: 'shared',
           projectId: null,
+          isPublicShared: true,
         },
         {
           fileId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
@@ -122,6 +130,7 @@ describe('ReportsStorageUsageContributor', () => {
           title: 'Отчёт открытого проекта',
           section: 'project',
           projectId: openProjId,
+          isPublicShared: false,
         },
         {
           fileId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
@@ -130,6 +139,7 @@ describe('ReportsStorageUsageContributor', () => {
           title: 'Отчёт секретного проекта',
           section: 'project',
           projectId: secretProjId,
+          isPublicShared: false,
         },
       ]),
     };
@@ -166,5 +176,52 @@ describe('ReportsStorageUsageContributor', () => {
       contextLabel: 'Проектный отчёт',
       confidential: true,
     });
+  });
+
+  it('обезличивает ограниченный shared (без subject_kind=all) и удалённый отчёт fail-closed в personal_report', async () => {
+    const restrictedSharedId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+    const deletedReportId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2';
+    const $queryRaw = vi.fn().mockResolvedValue([
+      {
+        fileId: restrictedSharedId,
+        ownerScope: 'report',
+        ownerId: 'rep-1',
+        title: 'Закрытый shared',
+        section: 'shared',
+        projectId: null,
+        isPublicShared: false,
+      },
+      {
+        fileId: deletedReportId,
+        ownerScope: 'report',
+        ownerId: 'rep-2',
+        title: null,
+        section: null,
+        projectId: null,
+        isPublicShared: false,
+      },
+    ]);
+    const contributor = new ReportsStorageUsageContributor({ $queryRaw } as never);
+    const list = await contributor.collectAll();
+    expect(list).toEqual([
+      {
+        fileId: restrictedSharedId,
+        source: 'report',
+        contextId: null,
+        contextLabel: 'Отчёт',
+        locked: false,
+        confidential: true,
+        privacyDomains: ['personal_report'],
+      },
+      {
+        fileId: deletedReportId,
+        source: 'report',
+        contextId: null,
+        contextLabel: 'Отчёт',
+        locked: false,
+        confidential: true,
+        privacyDomains: ['personal_report'],
+      },
+    ]);
   });
 });

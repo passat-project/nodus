@@ -215,6 +215,8 @@ export class LetterStageMover {
           }
         }
       }
+      const regAttachments = await this.letters.attachments(letter.id, tx);
+      const regFileIds = [...new Set(regAttachments.map((a) => a.fileId))];
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
@@ -229,6 +231,7 @@ export class LetterStageMover {
           addresseeId: letter.addresseeId,
           registrarId: actorId,
           projectId: letter.projectId,
+          fileIds: regFileIds,
           ...(replyToLetterId ? { replyToLetterId } : {}),
           ...(replyToResolverId ? { replyToResolverId } : {}),
           ...routing,

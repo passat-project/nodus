@@ -3,6 +3,7 @@ import type { StorageTopSavedFile } from '@nodus/contracts';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { readTopSavedFilesQuery } from './storage-group-query.repository.js';
+import { sqlUsageVisible, type StorageVisibilityScope } from './storage-privacy.util.js';
 export { buildStorageSiloStats } from './storage-owners.util.js';
 
 /** Live-сводка логических и физических объёмов бакета SILO (#1504, ADR-0068). */
@@ -22,36 +23,38 @@ export interface LiveSiloStats {
 }
 
 /**
- * Fail-closed SQL-предикат видимости файла для админа без `correspondence.view_confidential`:
+ * Fail-closed SQL-предикат видимости файла с учётом раздельных доменов приватности (#1709):
  * проверяет корень `COALESCE(alias.derived_from, alias.id)` в `file_usage_index` (дочерние
- * `body_pdf` и WebP-миниатюры наследуют гриф родителя, а неиндексированные файлы скрыты).
+ * `body_pdf` и WebP-миниатюры наследуют домены родителя, а неиндексированные файлы скрыты).
  */
-function visibleFileClause(alias: 'fo' | 'p' | 'fo2', canViewConfidential: boolean): Prisma.Sql {
-  if (canViewConfidential) return Prisma.empty;
+function visibleFileClause(
+  alias: 'fo' | 'p' | 'fo2',
+  scopeOrFlag: StorageVisibilityScope | boolean,
+): Prisma.Sql {
+  const vis = sqlUsageVisible('fui_v', scopeOrFlag);
   switch (alias) {
     case 'p':
-      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(p.derived_from, p.id) AND NOT fui_v.confidential)`;
+      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(p.derived_from, p.id) AND ${vis})`;
     case 'fo2':
-      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo2.derived_from, fo2.id) AND NOT fui_v.confidential)`;
+      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo2.derived_from, fo2.id) AND ${vis})`;
     case 'fo':
     default:
-      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui_v.confidential)`;
+      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo.derived_from, fo.id) AND ${vis})`;
   }
 }
 
 /**
  * Считает live-агрегаты SILO напрямую по таблицам `file_objects`, `file_versions`,
  * `file_derivatives` и `file_blobs` (2 последовательные пары запросов ≤ 2 соединения PG).
- * При `!canViewConfidential` считает метрики строго по видимому (неконфиденциальному) срезу,
- * исключая оракул существования конфиденциальных писем (#1504).
+ * Всегда фильтрует по разрешённым доменам приватности `scope` (#1504, #1709).
  */
 export async function readLiveSiloStats(
   prisma: PrismaService,
-  canViewConfidential = true,
+  scopeOrFlag: StorageVisibilityScope | boolean = true,
 ): Promise<LiveSiloStats> {
-  const visFo = visibleFileClause('fo', canViewConfidential);
-  const visP = visibleFileClause('p', canViewConfidential);
-  const visFo2 = visibleFileClause('fo2', canViewConfidential);
+  const visFo = visibleFileClause('fo', scopeOrFlag);
+  const visP = visibleFileClause('p', scopeOrFlag);
+  const visFo2 = visibleFileClause('fo2', scopeOrFlag);
 
   // Этап 1: логические объёмы живых файлов и корзины (один проход по file_objects на каждый).
   const [activeAgg, trashAgg] = await Promise.all([
@@ -132,22 +135,20 @@ export async function readLiveSiloStats(
     `),
   ]);
 
-  // Фильтр видимых активных CAS-блобов для админа без `correspondence.view_confidential`.
-  const visibleBlobFilter = canViewConfidential
-    ? Prisma.empty
-    : Prisma.sql`AND (
-        EXISTS (SELECT 1 FROM file_objects fo2 WHERE fo2.blob_id = fb.id ${visFo2})
-        OR EXISTS (
-          SELECT 1 FROM file_versions fv2
-          INNER JOIN file_objects fo2 ON fo2.id = fv2.file_object_id
-          WHERE fv2.blob_id = fb.id ${visFo2}
-        )
-        OR EXISTS (
-          SELECT 1 FROM file_derivatives fd2
-          INNER JOIN file_objects fo2 ON fo2.id = fd2.file_object_id
-          WHERE fd2.blob_id = fb.id ${visFo2}
-        )
-      )`;
+  // Фильтр видимых активных CAS-блобов строго по разрешённым доменам приватности (#1709).
+  const visibleBlobFilter = Prisma.sql`AND (
+      EXISTS (SELECT 1 FROM file_objects fo2 WHERE fo2.blob_id = fb.id ${visFo2})
+      OR EXISTS (
+        SELECT 1 FROM file_versions fv2
+        INNER JOIN file_objects fo2 ON fo2.id = fv2.file_object_id
+        WHERE fv2.blob_id = fb.id ${visFo2}
+      )
+      OR EXISTS (
+        SELECT 1 FROM file_derivatives fd2
+        INNER JOIN file_objects fo2 ON fo2.id = fd2.file_object_id
+        WHERE fd2.blob_id = fb.id ${visFo2}
+      )
+    )`;
 
   // Этап 2: физический объём SILO, реально освобождаемая корзина и топ-5 экономии.
   const [physicalAgg, reclaimTrashAgg, topSavedFiles] = await Promise.all([
@@ -213,7 +214,7 @@ export async function readLiveSiloStats(
         ) AS "casBytes",
         (SELECT COALESCE(SUM(size), 0)::bigint FROM dedup_trash_legacy) AS "legacyBytes"
     `),
-    readTopSavedFilesQuery(prisma, canViewConfidential),
+    readTopSavedFilesQuery(prisma, scopeOrFlag),
   ]);
 
   return {
@@ -236,16 +237,16 @@ export async function readLiveSiloStats(
 
 /**
  * Считает число живых файлов из `fileIds` и реальный физический объём, который освободится
- * при их удалении (при `!canViewConfidential` — относительно видимых ссылок, без оракула).
+ * при их удалении (относительно видимых ссылок `scope`, без утечки скрытых доменов).
  */
 export async function sumReclaimableBytesByFileIdsQuery(
   prisma: PrismaService,
   fileIds: readonly string[],
-  canViewConfidential = true,
+  scopeOrFlag: StorageVisibilityScope | boolean = true,
 ): Promise<{ count: number; bytes: number }> {
   if (fileIds.length === 0) return { count: 0, bytes: 0 };
   const unique = [...new Set(fileIds)];
-  const visFo = visibleFileClause('fo', canViewConfidential);
+  const visFo = visibleFileClause('fo', scopeOrFlag);
 
   const rows = await prisma.$queryRaw<
     Array<{ cnt: bigint; casBytes: bigint; legacyBytes: bigint }>

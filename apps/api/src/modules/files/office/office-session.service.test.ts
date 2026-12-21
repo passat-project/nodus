@@ -16,10 +16,12 @@ const FILE_ID = '00000000-0000-0000-0000-00000000000f';
 
 const SECRET = 'test-secret-32-chars-aaaaaaaaaaaa';
 
+/** Создаёт тестового пользователя для сессий ONLYOFFICE. */
 function makeUser(id: string): AuthUser {
   return { id, email: 'u@nodus.by', displayName: 'Тест Тестов', permissions: [] };
 }
 
+/** Создаёт мок-запись файла для OfficeSessionService. */
 function makeFile(overrides: Partial<FileObjectRow> = {}): FileObjectRow {
   return {
     id: FILE_ID,
@@ -38,6 +40,7 @@ function makeFile(overrides: Partial<FileObjectRow> = {}): FileObjectRow {
   };
 }
 
+/** Создаёт конфигурацию ONLYOFFICE с настройками по умолчанию. */
 function makeConfig(overrides: Partial<OfficeConfig> = {}): OfficeConfig {
   return {
     enabled: true,
@@ -50,16 +53,13 @@ function makeConfig(overrides: Partial<OfficeConfig> = {}): OfficeConfig {
   };
 }
 
+/** Собирает OfficeSessionService и его моки репозитория/реестра сессий. */
 function makeService(
   file: FileObjectRow | null,
   configOverrides: Partial<OfficeConfig> = {},
   contributors: FileAccessContributor[] = [],
   versions: FileVersionRow[] = [],
-): {
-  service: OfficeSessionService;
-  repo: FilesRepository;
-  sessions: { register: ReturnType<typeof vi.fn> };
-} {
+) {
   const repo = {
     findById: vi.fn(async () => file),
     findVersions: vi.fn(async () => versions),
@@ -68,7 +68,13 @@ function makeService(
     ),
   } as unknown as FilesRepository;
   const config = makeConfig(configOverrides);
-  const sessions = { register: vi.fn(async () => undefined) };
+  const sessions = {
+    register: vi.fn(async () => undefined),
+    getActiveEditKey: vi.fn(async () => null),
+    getOrCreateActiveEditKey: vi.fn(
+      async (fileId: string, version: number) => `${fileId}.v${version}`,
+    ),
+  };
   const service = new OfficeSessionService(
     repo,
     config,
@@ -177,17 +183,17 @@ describe('OfficeSessionService (#138)', () => {
     expect(session.canEdit).toBe(false);
   });
 
-  it('сессия правки регистрируется в реестре drop, просмотра — нет (#356)', async () => {
+  it('регистрируются и edit-, и view-сессии с режимом и fileId для отзыва прав (#356, #1709)', async () => {
     const { service, sessions } = makeService(makeFile());
 
     const edit = await service.createSession(FILE_ID, makeUser(USER_ID), 'edit');
     expect(edit.mode).toBe('edit');
-    expect(sessions.register).toHaveBeenCalledWith(USER_ID, `${FILE_ID}.v1`);
+    expect(sessions.register).toHaveBeenCalledWith(USER_ID, `${FILE_ID}.v1`, 'edit', FILE_ID);
 
     sessions.register.mockClear();
     const view = await service.createSession(FILE_ID, makeUser(USER_ID), 'view');
     expect(view.mode).toBe('view');
-    expect(sessions.register).not.toHaveBeenCalled();
+    expect(sessions.register).toHaveBeenCalledWith(USER_ID, `${FILE_ID}.v1`, 'view', FILE_ID);
   });
 
   it('edit без права контекста деградирует в view (не 403)', async () => {
@@ -252,7 +258,7 @@ describe('OfficeSessionService (#138)', () => {
     expect(session.document.key).toBe(`${FILE_ID}.v3`);
   });
 
-  it('запрос архивной версии всегда открывается в view (canEdit=false, свой ключ, без регистрации edit, #495)', async () => {
+  it('запрос архивной версии всегда открывается в view (canEdit=false, свой ключ, регистрирует view-сессию, #495)', async () => {
     const v1: FileVersionRow = {
       id: '00000000-0000-0000-0000-0000000000v1',
       fileObjectId: FILE_ID,
@@ -266,16 +272,11 @@ describe('OfficeSessionService (#138)', () => {
       createdAt: new Date('2026-12-01T10:00:00Z'),
     };
     const { service, sessions } = makeService(makeFile({ version: 3, size: 2048 }), {}, [], [v1]);
-
     const session = await service.createSession(FILE_ID, makeUser(USER_ID), 'edit', 1);
-    expect(session.version).toBe(1);
-    expect(session.size).toBe(512);
-    expect(session.mode).toBe('view');
-    expect(session.canEdit).toBe(false);
+    expect(session).toMatchObject({ version: 1, size: 512, mode: 'view', canEdit: false });
     expect(session.document.key).toBe(`${FILE_ID}.v1.ro`);
     expect(session.document.url).toContain(`?v=1&`);
-    expect(sessions.register).not.toHaveBeenCalled();
-
+    expect(sessions.register).toHaveBeenCalledWith(USER_ID, `${FILE_ID}.v1.ro`, 'view', FILE_ID);
     await expect(
       service.createSession(FILE_ID, makeUser(USER_ID), 'view', 99),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });

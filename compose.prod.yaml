@@ -127,7 +127,10 @@ services:
   documentserver:
     # В проде доступ к ONLYOFFICE идёт строго через nginx web по nodus_office_internal;
     # сброс ports необходим, т.к. в compose.prod.yaml сеть переводится в internal: true (W17-12).
+    # Исходящие обращения DS ограничены строго сервисом `nodus-api` (#1709).
     ports: !reset null
+    environment:
+      IP_FILTER_RULES: 'allow nodus-api; deny all'
     deploy:
       resources:
         limits:

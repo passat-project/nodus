@@ -20,6 +20,7 @@ import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
 import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
@@ -142,11 +143,33 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return taskAccess(actorRoles(task, user.id), user.permissions).canManageParticipants;
   }
 
-  /** Возвращает id конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264). */
-  confidentialTaskIds(taskIds: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
-    return tx
-      ? this.reads.findConfidentialIds(taskIds, tx)
-      : this.reads.findConfidentialIds(taskIds);
+  /**
+   * Возвращает id конфиденциальных, удалённых, отсутствующих задач ИЛИ задач секретных проектов
+   * из пачки (fail-closed, ADR-0050, #1251, #1264, #1709).
+   */
+  async confidentialTaskIds(
+    taskIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    if (typeof this.reads.findNonConfidentialWithProject !== 'function') {
+      return tx
+        ? this.reads.findConfidentialIds(unique, tx)
+        : this.reads.findConfidentialIds(unique);
+    }
+    const nonConf = await this.reads.findNonConfidentialWithProject(unique, tx);
+    const secretProjectIds = await loadSecretProjectIdsFailClosed(
+      this.projects,
+      nonConf.map((row) => row.projectId),
+      tx,
+    );
+    const allowedIds = new Set(
+      nonConf
+        .filter((row) => row.projectId === null || !secretProjectIds.has(row.projectId))
+        .map((row) => row.id),
+    );
+    return new Set(unique.filter((id) => !allowedIds.has(id)));
   }
 
   /** Возвращает id мягко удалённых или отсутствующих задач из пачки (#1264). */
