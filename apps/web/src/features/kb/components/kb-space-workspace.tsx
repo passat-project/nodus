@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
 import { toast } from 'sonner';
 
@@ -13,19 +13,21 @@ import {
   useMoveKbPage,
   useUpdateKbPage,
 } from '../api/kb-queries.js';
-import { pickDefaultKbPageId, pickFirstKbPageInFolder } from '../lib/kb-tree-utils.js';
 import { KbArticleHeader } from './kb-article-header.js';
 import { KbArticleBody } from './kb-article-body.js';
 import { parseKbVersionConflict } from './kb-editor-helpers.js';
-import type { KbVersionConflictInfo } from './kb-editor.js';
+import { KbErrorState, isKbNotFoundOrForbidden } from './kb-error-state.js';
 import { KbRightPanel } from './kb-right-panel.js';
 import { KbSpaceDialog } from './kb-space-dialog.js';
-import {
-  KbNodeTitleDialog,
-  KbReadOnlyBanner,
-  type KbNodeDialogState,
-} from './kb-space-overview.js';
+import { KbNodeTitleDialog, KbReadOnlyBanner } from './kb-space-overview.js';
 import { KbTreePane } from './kb-tree-pane.js';
+import {
+  KbUnsavedNavigationGuard,
+  useKbAutoSelectPage,
+  useKbEditorSession,
+  useKbLifecycleActions,
+  useKbNodeDialog,
+} from './kb-workspace-guards.js';
 
 const t = ui.kb;
 
@@ -42,6 +44,8 @@ export interface KbSpaceWorkspaceProps {
   }) => React.ReactNode;
   /** Уведомляет контейнер о наличии несохранённых правок в редакторе (для подтверждения смены базы). */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Ссылка на синхронный сброс редактора: предотвращает двойной `confirm` в `KbPage` (#1709). */
+  resetEditorRef?: MutableRefObject<(() => void) | null>;
 }
 
 /**
@@ -57,33 +61,47 @@ export function KbSpaceWorkspace({
   embedded = false,
   renderSpaceSwitcher,
   onDirtyChange,
+  resetEditorRef,
 }: KbSpaceWorkspaceProps) {
   const isMobile = useIsMobile();
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const [conflict, setConflict] = useState<KbVersionConflictInfo | null>(null);
   /** Правая панель оглавления и версий скрыта по умолчанию, чтобы не перегружать экран чтения. */
   const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'toc' | 'revisions'>('toc');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  /** Состояние универсального диалога создания/переименования узла дерева БЗ. */
-  const [nodeDialog, setNodeDialog] = useState<KbNodeDialogState | null>(null);
-  const [nodeDialogTitle, setNodeDialogTitle] = useState('');
   /** ID только что созданной статьи, которую нужно открыть сразу в редакторе после смены `selectedPageId`. */
   const pendingEditPageIdRef = useRef<string | null>(null);
 
-  const resetEditor = useCallback(() => {
-    setEditing(false);
-    setDirty(false);
-    setConflict(null);
-  }, []);
-
-  const { data: space } = useKbSpace(spaceId);
+  const spaceQuery = useKbSpace(spaceId);
+  const { data: space } = spaceQuery;
   const treeQuery = useKbTree(spaceId, includeArchived);
   const { data: tree, isPlaceholderData: treePlaceholder } = treeQuery;
-  const { data: page, isLoading: pageLoading, refetch: refetchPage } = useKbPage(selectedPageId);
+  const pageQuery = useKbPage(selectedPageId);
+  const { data: page, isLoading: pageLoading, refetch: refetchPage } = pageQuery;
+
+  const {
+    editing,
+    dirty,
+    setDirty,
+    dirtyRef,
+    editorSessionSeq,
+    editingBaseVersion,
+    conflict,
+    setConflict,
+    resetEditor,
+    startEdit,
+    loadFresh,
+  } = useKbEditorSession({
+    page,
+    pageIsPlaceholder: pageQuery.isPlaceholderData,
+    refetchPage,
+    onDirtyChange,
+  });
+
+  if (resetEditorRef) {
+    resetEditorRef.current = resetEditor;
+  }
 
   const createPage = useCreateKbPage(spaceId);
   const updatePage = useUpdateKbPage(spaceId, { silentConflict: true });
@@ -97,27 +115,13 @@ export function KbSpaceWorkspace({
     setSettingsOpen(false);
   }, [spaceId]);
 
-  useEffect(() => {
-    if (!selectedPageId && tree && !treePlaceholder && tree.items.length > 0) {
-      const def = pickDefaultKbPageId(tree.items);
-      if (def) onSelectPage(def);
-    }
-    if (page?.kind === 'folder' && tree && !treePlaceholder) {
-      const nextId =
-        pickFirstKbPageInFolder(tree.items, page.id) ?? pickDefaultKbPageId(tree.items);
-      onSelectPage(nextId && nextId !== page.id ? nextId : null);
-    }
-  }, [onSelectPage, page?.id, page?.kind, selectedPageId, tree, treePlaceholder]);
+  useKbAutoSelectPage({ selectedPageId, page, tree, treePlaceholder, onSelectPage });
 
   useEffect(() => {
     if (selectedPageId && pendingEditPageIdRef.current === selectedPageId) {
       pendingEditPageIdRef.current = null;
     } else resetEditor();
   }, [resetEditor, selectedPageId, spaceId]);
-
-  useEffect(() => {
-    onDirtyChange?.(editing && dirty);
-  }, [dirty, editing, onDirtyChange]);
 
   const guardSelectPage = useCallback(
     (nextId: string | null) => {
@@ -128,34 +132,23 @@ export function KbSpaceWorkspace({
     [dirty, editing, onSelectPage, resetEditor],
   );
 
-  /** Создаёт новый узел дерева БЗ либо переименовывает существующий по ПКМ-меню. */
-  const handleNodeDialogSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const trimmed = nodeDialogTitle.trim();
-    if (!nodeDialog || !trimmed) return;
-    if (nodeDialog.mode === 'rename') {
-      await updatePage.mutateAsync({ pageId: nodeDialog.id, input: { title: trimmed } });
-      setNodeDialog(null);
-      setNodeDialogTitle('');
-      return;
-    }
-    const created = await createPage.mutateAsync({
-      kind: nodeDialog.kind,
-      parentId: nodeDialog.parentId,
-      title: trimmed,
-      contentMarkdown: '',
-      status: 'published',
-      isPinned: false,
-    });
-    setNodeDialog(null);
-    setNodeDialogTitle('');
-    // Новая папка остаётся контейнером слева без сброса открытой статьи; статью сразу открываем в редакторе.
-    if (created.kind === 'page') {
-      pendingEditPageIdRef.current = created.id;
-      setEditing(true);
-      onSelectPage(created.id);
-    }
-  };
+  const {
+    nodeDialog,
+    setNodeDialog,
+    nodeDialogTitle,
+    setNodeDialogTitle,
+    openCreate,
+    openRename,
+    handleNodeDialogSubmit,
+  } = useKbNodeDialog({
+    editing,
+    dirty,
+    pendingEditPageIdRef,
+    createPage: (input) => createPage.mutateAsync(input),
+    renamePage: (pageId, title) => updatePage.mutateAsync({ pageId, input: { title } }),
+    startEdit,
+    onSelectPage,
+  });
 
   const handleSaveEditor = async (payload: {
     title: string;
@@ -171,7 +164,9 @@ export function KbSpaceWorkspace({
           title: payload.title,
           contentMarkdown: payload.contentMarkdown,
           changeNote: payload.changeNote,
-          ...(payload.forceOverwrite ? {} : { expectedVersion: page.version }),
+          ...(payload.forceOverwrite
+            ? {}
+            : { expectedVersion: editingBaseVersion ?? page.version }),
         },
       });
       resetEditor();
@@ -182,68 +177,71 @@ export function KbSpaceWorkspace({
     }
   };
 
-  const handleArchiveItem = async (item: Pick<KbTreeItem, 'id' | 'kind'>) => {
-    const body = item.kind === 'folder' ? t.archiveFolderConfirmBody : t.archivePageConfirmBody;
-    if (!window.confirm(`${t.archiveConfirmTitle}\n\n${body}`)) return;
-    await lifecycle.archive.mutateAsync(item.id);
-    if (selectedPageId === item.id) setEditing(false);
-  };
-
-  const handleDeleteItem = async (item: Pick<KbTreeItem, 'id'>) => {
-    if (!window.confirm(`${t.deleteConfirmTitle}\n\n${t.deleteConfirmBody}`)) return;
-    await lifecycle.remove.mutateAsync(item.id);
-    if (selectedPageId === item.id) {
-      setEditing(false);
-      onSelectPage(null);
-    }
-  };
+  const { handleArchiveItem, handleDeleteItem } = useKbLifecycleActions({
+    selectedPageId,
+    resetEditor,
+    onSelectPage,
+    archivePage: (id) => lifecycle.archive.mutateAsync(id),
+    deletePage: (id) => lifecycle.remove.mutateAsync(id),
+  });
 
   const canEdit = Boolean(space?.access.canEdit);
   const treeItems = tree?.items ?? [];
-  /** Открытая статья (папки не отображаются справа и автоматически переводятся на первую дочернюю статью). */
   const activePage = page?.kind === 'folder' ? null : (page ?? null);
-  /** Истина, пока показан `placeholderData` предыдущей статьи или дерева во время загрузки (#1215, #1219). */
   const isStalePlaceholder =
     Boolean(activePage && selectedPageId && activePage.id !== selectedPageId) || treePlaceholder;
   const openSettings = () => setSettingsOpen(true);
-  const openCreate = (kind: 'folder' | 'page', parentId: string | null) => {
-    setNodeDialog({ mode: 'create', kind, parentId });
-    setNodeDialogTitle('');
-  };
-  const openRename = (item: KbTreeItem) => {
-    setNodeDialog({ mode: 'rename', id: item.id });
-    setNodeDialogTitle(item.title);
-  };
   const togglePin = (item: Pick<KbTreeItem, 'id' | 'isPinned'>) =>
     updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } });
 
+  if (spaceQuery.isError && (!space || isKbNotFoundOrForbidden(spaceQuery.error))) {
+    return (
+      <KbErrorState
+        error={spaceQuery.error}
+        notFoundTitle={t.spaceNotFoundTitle}
+        notFoundHint={t.spaceNotFoundHint}
+        onRetry={() => void spaceQuery.refetch()}
+      />
+    );
+  }
+
+  /** Конфиг пропсов левой панели дерева (компактная сборка по I5). */
+  const treePaneProps = {
+    embedded,
+    loading: treeQuery.isLoading,
+    treeError:
+      treeQuery.isError && (!tree || isKbNotFoundOrForbidden(treeQuery.error))
+        ? treeQuery.error
+        : undefined,
+    onRetryTree: () => void treeQuery.refetch(),
+    spaceId,
+    items: treeItems,
+    selectedPageId,
+    canEdit,
+    includeArchived,
+    onToggleArchived: setIncludeArchived,
+    onSelectPage: guardSelectPage,
+    onCreateNode: openCreate,
+    onRename: openRename,
+    onTogglePin: togglePin,
+    onArchive: (item: KbTreeItem) => void handleArchiveItem(item),
+    onRestore: (item: KbTreeItem) => lifecycle.restore.mutate(item.id),
+    onDelete: (item: KbTreeItem) => void handleDeleteItem(item),
+    onMove: (pageId: string, parentId: string | null, position: number) =>
+      movePage.mutate({ pageId, input: { parentId, position } }),
+  };
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+      <KbUnsavedNavigationGuard
+        dirty={editing && dirty}
+        dirtyRef={dirtyRef}
+        enableRouterBlocker={!embedded}
+      />
       <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {!isMobile ? (
-          <KbTreePane
-            embedded={embedded}
-            loading={treeQuery.isLoading}
-            spaceId={spaceId}
-            items={treeItems}
-            selectedPageId={selectedPageId}
-            canEdit={canEdit}
-            includeArchived={includeArchived}
-            onToggleArchived={setIncludeArchived}
-            onSelectPage={guardSelectPage}
-            onCreateNode={openCreate}
-            onRename={openRename}
-            onTogglePin={togglePin}
-            onArchive={(item) => void handleArchiveItem(item)}
-            onRestore={(item) => lifecycle.restore.mutate(item.id)}
-            onDelete={(item) => void handleDeleteItem(item)}
-            onMove={(pageId, parentId, position) =>
-              movePage.mutate({ pageId, input: { parentId, position } })
-            }
-          />
-        ) : null}
+        {!isMobile ? <KbTreePane {...treePaneProps} /> : null}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
           <KbArticleHeader
@@ -259,10 +257,7 @@ export function KbSpaceWorkspace({
               onOpenSettings: openSettings,
             })}
             onSelectBreadcrumb={guardSelectPage}
-            onStartEdit={() => {
-              setConflict(null);
-              setEditing(true);
-            }}
+            onStartEdit={() => startEdit(activePage?.id ?? null, activePage?.version ?? null)}
             onPublishToggle={() =>
               activePage &&
               updatePage.mutate({
@@ -286,11 +281,18 @@ export function KbSpaceWorkspace({
             activePage={activePage}
             pageKind={page?.kind}
             pageLoading={pageLoading}
+            pageError={
+              pageQuery.isError && (!activePage || isKbNotFoundOrForbidden(pageQuery.error))
+                ? pageQuery.error
+                : undefined
+            }
+            onRetryPage={() => void refetchPage()}
             isMobile={isMobile}
             mobileTreeOpen={mobileTreeOpen}
             onMobileTreeOpenChange={setMobileTreeOpen}
             canEdit={canEdit}
             editing={editing}
+            editorSessionSeq={editorSessionSeq}
             dirty={dirty}
             embedded={embedded}
             saving={updatePage.isPending}
@@ -299,11 +301,7 @@ export function KbSpaceWorkspace({
             onCreateNode={openCreate}
             onSaveEditor={handleSaveEditor}
             onResetEditor={resetEditor}
-            onLoadFresh={() => {
-              setConflict(null);
-              setDirty(false);
-              void refetchPage();
-            }}
+            onLoadFresh={loadFresh}
             onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
             onDirtyChange={setDirty}
           />

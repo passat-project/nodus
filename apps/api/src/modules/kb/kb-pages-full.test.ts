@@ -277,6 +277,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
     );
 
     repo.findById.mockResolvedValueOnce(makePageRow({ status: 'archived', parentId: folderId }));
+    repo.findById.mockResolvedValueOnce(makePageRow({ status: 'archived', parentId: folderId }));
     repo.findById.mockResolvedValueOnce(makePageRow({ id: folderId, status: 'archived' }));
     await pages.restorePage(actor, pageId);
     expect(repo.updateWithOptionalRevision).toHaveBeenLastCalledWith(
@@ -285,6 +286,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
       expect.objectContaining({ parentId: null, status: 'published' }),
     );
 
+    repo.findById.mockResolvedValueOnce(makePageRow({ status: 'draft' }));
     repo.findById.mockResolvedValueOnce(makePageRow({ status: 'draft' }));
     await pages.deletePage(actor, pageId);
     expect(repo.deleteById).toHaveBeenCalledWith(expect.anything(), pageId);

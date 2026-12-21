@@ -1,9 +1,15 @@
-import { ErrorCode, type KbSpaceAccessRuleInput } from '@nodus/contracts';
+import {
+  ErrorCode,
+  Permission,
+  type CreateKbSpaceInput,
+  type KbSpaceAccessRuleInput,
+} from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { OrgStructureReader } from '../../core/ports/org-structure.port.js';
 import type { RoleMembershipReader } from '../../core/ports/role-membership.port.js';
 import type { UserProfileReader } from '../../core/ports/user-profile.port.js';
+import type { KbAccessService, KbActor } from './kb-access.service.js';
 import { buildBaseSpaceSlug, withSlugSuffix } from './kb-content.utils.js';
 
 /**
@@ -66,12 +72,106 @@ export async function validateKbAccessSubjects(
   }
 }
 
+/** Запрещает противоречивую пару режимов: ограниченное чтение + правка для всех (#1709). */
+export function assertValidKbAccessModes(
+  readMode: 'all' | 'restricted',
+  editMode: 'all' | 'restricted',
+): void {
+  if (readMode === 'restricted' && editMode === 'all') {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Restricted knowledge base cannot allow editing for all employees',
+    );
+  }
+}
+
 /** Проверяет существование сотрудника (куратора базы знаний) в каталоге пользователей. */
 export async function assertKbUserExists(users: UserProfileReader, userId: string): Promise<void> {
   const found = await users.findRefs([userId]);
   if (found.length === 0) {
     throw new DomainException(ErrorCode.KB_ACCESS_SUBJECT_INVALID, 'Curator user does not exist');
   }
+}
+
+/** Проверяет права и подготавливает нормализованные параметры создания корпоративной/проектной БЗ. */
+export async function resolveCreateKbSpaceData(
+  actor: KbActor,
+  input: CreateKbSpaceInput,
+  deps: {
+    access: KbAccessService;
+    roles: RoleMembershipReader;
+    org: OrgStructureReader;
+    users: UserProfileReader;
+  },
+): Promise<{
+  kind: 'corporate' | 'project';
+  projectId: string | null;
+  name: string;
+  description: string;
+  icon: string;
+  tone: number;
+  readMode: 'all' | 'restricted';
+  editMode: 'all' | 'restricted';
+  projectEditMode: 'participants' | 'managers';
+  curatorId: string | null;
+  rules: KbSpaceAccessRuleInput[];
+}> {
+  let name = input.name ?? '';
+  let readMode = input.readMode;
+  let editMode = input.editMode;
+  let projectId: string | null = null;
+  let rules: KbSpaceAccessRuleInput[] = [];
+
+  if (input.kind === 'corporate') {
+    const canCreate =
+      actor.permissions.includes(Permission.KB_SPACE_CREATE) ||
+      actor.permissions.includes(Permission.KB_MANAGE_ALL);
+    if (!canCreate) {
+      throw new DomainException(ErrorCode.FORBIDDEN, 'Missing permission to create knowledge base');
+    }
+    assertValidKbAccessModes(readMode, editMode);
+    rules = deduplicateKbAccessRules(input.accessRules ?? []);
+    await validateKbAccessSubjects(rules, deps);
+  } else {
+    projectId = input.projectId ?? null;
+    if (!projectId) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'projectId is required');
+    }
+    const rights = await deps.access.resolveProjectKbRights(projectId, actor, { fresh: true });
+    if (!rights.visible) throw new DomainException(ErrorCode.NOT_FOUND, 'Project not found');
+    if (rights.archived) {
+      throw new DomainException(
+        ErrorCode.KB_SPACE_READ_ONLY,
+        'Project is archived; cannot create knowledge base',
+      );
+    }
+    if (!rights.canManage) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'No permission to create project knowledge base',
+      );
+    }
+    name = name || `База знаний: ${rights.projectName ?? 'Проект'}`;
+    readMode = 'all';
+    editMode = 'restricted';
+  }
+
+  const curatorId = input.curatorId !== undefined ? input.curatorId : actor.id;
+  if (curatorId) await assertKbUserExists(deps.users, curatorId);
+
+  return {
+    kind: input.kind,
+    projectId,
+    name,
+    description: input.description,
+    icon: input.icon,
+    tone: input.tone,
+    readMode,
+    editMode,
+    projectEditMode: input.projectEditMode,
+    curatorId,
+    rules,
+  };
 }
 
 /** Подбирает свободный URL-слаг базы знаний с суффиксом `-2..-99` при коллизии. */

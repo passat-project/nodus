@@ -1,8 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   KB_EVENTS,
-  Permission,
   type CreateKbSpaceInput,
   type KbSpaceAccessRuleInput,
   type KbSpaceDetail,
@@ -26,10 +25,13 @@ import {
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
+import { KbAudienceService } from './kb-audience.service.js';
 import {
   allocateUniqueKbSpaceSlug,
   assertKbUserExists,
+  assertValidKbAccessModes,
   deduplicateKbAccessRules,
+  resolveCreateKbSpaceData,
   validateKbAccessSubjects,
 } from './kb-space-access.helper.js';
 import { KbSpacesMapper } from './kb-spaces.mapper.js';
@@ -49,6 +51,7 @@ export class KbSpacesService {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly roles: RoleMembershipReader,
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
+    @Optional() private readonly audience?: KbAudienceService,
   ) {}
 
   /** Возвращает список доступных текущему пользователю баз знаний. */
@@ -74,71 +77,13 @@ export class KbSpacesService {
 
   /** Создаёт корпоративную или проектную (1-к-1 с проектом) базу знаний. */
   async createSpace(actor: KbActor, input: CreateKbSpaceInput): Promise<KbSpaceDetail> {
-    let resolvedName = input.name ?? '';
-    let readMode = input.readMode;
-    let editMode = input.editMode;
-    let projectId: string | null = null;
-    let rules: KbSpaceAccessRuleInput[] = [];
-
-    if (input.kind === 'corporate') {
-      const canCreate =
-        actor.permissions.includes(Permission.KB_SPACE_CREATE) ||
-        actor.permissions.includes(Permission.KB_MANAGE_ALL);
-      if (!canCreate) {
-        throw new DomainException(
-          ErrorCode.FORBIDDEN,
-          'Missing permission to create knowledge base',
-        );
-      }
-      rules = deduplicateKbAccessRules(input.accessRules ?? []);
-      await validateKbAccessSubjects(rules, {
-        roles: this.roles,
-        org: this.org,
-        users: this.users,
-      });
-    } else {
-      projectId = input.projectId ?? null;
-      if (!projectId) {
-        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'projectId is required');
-      }
-      const rights = await this.access.resolveProjectKbRights(projectId, actor, { fresh: true });
-      if (!rights.visible) {
-        throw new DomainException(ErrorCode.NOT_FOUND, 'Project not found');
-      }
-      if (rights.archived) {
-        throw new DomainException(
-          ErrorCode.KB_SPACE_READ_ONLY,
-          'Project is archived; cannot create knowledge base',
-        );
-      }
-      if (!rights.canManage) {
-        throw new DomainException(
-          ErrorCode.FORBIDDEN,
-          'No permission to create project knowledge base',
-        );
-      }
-      resolvedName = resolvedName || `База знаний: ${rights.projectName ?? 'Проект'}`;
-      readMode = 'all';
-      editMode = 'restricted';
-    }
-
-    const curatorId = input.curatorId !== undefined ? input.curatorId : actor.id;
-    if (curatorId) await assertKbUserExists(this.users, curatorId);
-
-    const created = await this.runCreateTransaction(actor, {
-      kind: input.kind,
-      projectId,
-      name: resolvedName,
-      description: input.description,
-      icon: input.icon,
-      tone: input.tone,
-      readMode,
-      editMode,
-      projectEditMode: input.projectEditMode,
-      curatorId,
-      rules,
+    const data = await resolveCreateKbSpaceData(actor, input, {
+      access: this.access,
+      roles: this.roles,
+      org: this.org,
+      users: this.users,
     });
-
+    const created = await this.runCreateTransaction(actor, data);
     const spaceAccess = await this.access.resolveSpaceAccess(created, actor, { fresh: true });
     return this.mapper.toDetail(created, spaceAccess, actor);
   }
@@ -170,11 +115,13 @@ export class KbSpacesService {
       const updatedFields = Object.keys(input).filter(
         (key) => input[key as keyof UpdateKbSpaceInput] !== undefined,
       );
-      await this.eventBus.emit(
+      await this.emitSpaceEvent(
         tx,
         KB_EVENTS.SPACE_UPDATED,
-        { spaceId: row.id, projectId: row.projectId, fields: updatedFields },
-        { actorId: actor.id, aggregateType: 'kb_space', aggregateId: row.id },
+        row,
+        actor.id,
+        { projectId: row.projectId, fields: updatedFields },
+        existing,
       );
       return row;
     });
@@ -199,6 +146,7 @@ export class KbSpacesService {
         'Project knowledge base inherits visibility from project',
       );
     }
+    assertValidKbAccessModes(input.readMode, input.editMode);
 
     const rules = deduplicateKbAccessRules(input.rules);
     await validateKbAccessSubjects(rules, {
@@ -217,12 +165,7 @@ export class KbSpacesService {
         input.editMode,
         rules,
       );
-      await this.eventBus.emit(
-        tx,
-        KB_EVENTS.SPACE_ACCESS_CHANGED,
-        { spaceId: row.id },
-        { actorId: actor.id, aggregateType: 'kb_space', aggregateId: row.id },
-      );
+      await this.emitSpaceEvent(tx, KB_EVENTS.SPACE_ACCESS_CHANGED, row, actor.id, {}, existing);
       return row;
     });
 
@@ -255,11 +198,13 @@ export class KbSpacesService {
       const row = await this.repository.update(tx, spaceId, {
         archivedAt: archive ? new Date() : null,
       });
-      await this.eventBus.emit(
+      await this.emitSpaceEvent(
         tx,
         archive ? KB_EVENTS.SPACE_ARCHIVED : KB_EVENTS.SPACE_RESTORED,
-        { spaceId: row.id, projectId: row.projectId },
-        { actorId: actor.id, aggregateType: 'kb_space', aggregateId: row.id },
+        row,
+        actor.id,
+        { projectId: row.projectId },
+        existing,
       );
       return row;
     });
@@ -307,12 +252,9 @@ export class KbSpacesService {
           slug,
           createdById: actor.id,
         });
-        await this.eventBus.emit(
-          tx,
-          KB_EVENTS.SPACE_CREATED,
-          { spaceId: row.id, projectId: row.projectId },
-          { actorId: actor.id, aggregateType: 'kb_space', aggregateId: row.id },
-        );
+        await this.emitSpaceEvent(tx, KB_EVENTS.SPACE_CREATED, row, actor.id, {
+          projectId: row.projectId,
+        });
         return row;
       });
     } catch (error) {
@@ -328,5 +270,29 @@ export class KbSpacesService {
       }
       throw error;
     }
+  }
+
+  /** Публикует outbox-событие базы знаний с вычисленной realtime-маршрутизацией (#1709). */
+  private async emitSpaceEvent(
+    tx: Parameters<KbSpacesRepository['update']>[0],
+    eventType: string,
+    row: KbSpaceRow,
+    actorId: string,
+    extra: Record<string, unknown>,
+    previousSpace?: KbSpaceRow,
+  ): Promise<void> {
+    const routing =
+      (await this.audience?.forSpace(
+        row,
+        actorId,
+        tx,
+        previousSpace ? { previousSpace } : undefined,
+      )) ?? {};
+    await this.eventBus.emit(
+      tx,
+      eventType,
+      { spaceId: row.id, ...extra, ...routing },
+      { actorId, aggregateType: 'kb_space', aggregateId: row.id },
+    );
   }
 }

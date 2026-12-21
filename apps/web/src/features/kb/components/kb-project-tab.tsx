@@ -12,6 +12,7 @@ import {
   useProjectKb,
   useProjectKbLinks,
 } from '../api/kb-queries.js';
+import { isKbNotFoundOrForbidden, KbErrorState } from './kb-error-state.js';
 import { KbProjectSpaceSwitcher } from './kb-space-switcher.js';
 import { KbSpaceWorkspace } from './kb-space-workspace.js';
 
@@ -25,7 +26,7 @@ const t = ui.kb;
  */
 export function KbProjectTab({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
-  const { data, isLoading } = useProjectKb(projectId);
+  const { data, isLoading, isError, error, refetch } = useProjectKb(projectId);
   const { data: corporateSpaces } = useKbSpaces({ kind: 'corporate' });
   const createSpace = useCreateKbSpace();
   const { link, unlink } = useProjectKbLinks(projectId);
@@ -34,6 +35,17 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+
+  if (isError && (!data || isKbNotFoundOrForbidden(error))) {
+    return (
+      <KbErrorState
+        error={error}
+        notFoundTitle={t.spaceNotFoundTitle}
+        notFoundHint={t.spaceNotFoundHint}
+        onRetry={() => void refetch()}
+      />
+    );
+  }
 
   if (isLoading || !data) {
     return (
@@ -104,14 +116,29 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
                 onSelectSpace={handleSelectSpace}
                 onCreateOwnSpace={() => void handleCreateOwnSpace()}
                 onOpenLinkDialog={() => setLinkDialogOpen(true)}
-                onUnlinkSpace={(spaceId) => unlink.mutate(spaceId)}
+                onUnlinkSpace={(spaceId) => {
+                  if (
+                    spaceId === resolvedSpaceId &&
+                    workspaceDirty &&
+                    !window.confirm(t.unsavedConfirm)
+                  ) {
+                    return;
+                  }
+                  unlink.mutate(spaceId, {
+                    onSuccess: () => {
+                      if (spaceId === resolvedSpaceId) setWorkspaceDirty(false);
+                    },
+                  });
+                }}
                 onOpenSpaceSettings={onOpenSettings}
-                onOpenFullModule={() =>
+                onOpenFullModule={() => {
+                  if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
+                  setWorkspaceDirty(false);
                   void navigate({
                     to: '/company/kb/spaces/$spaceId',
                     params: { spaceId: resolvedSpaceId },
-                  })
-                }
+                  });
+                }}
               />
             )}
           />

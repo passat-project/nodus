@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 
 import { absencesKeys } from '../absences/absences-keys.js';
+import { kbKeys } from '../api/kb-keys.js';
 import { rolesKeys } from '../api/roles.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
@@ -114,6 +115,7 @@ export function invalidateAfterReconnect(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.settings() });
+  void queryClient.invalidateQueries({ queryKey: kbKeys.all });
   notifySocketReconnect();
 }
 
@@ -126,4 +128,5 @@ export function invalidateAfterRoleAccessChanged(queryClient: QueryClient): void
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+  void queryClient.invalidateQueries({ queryKey: kbKeys.all });
 }

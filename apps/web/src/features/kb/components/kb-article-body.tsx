@@ -1,6 +1,7 @@
 import { ui, type KbPageDetail, type KbSpaceDetail, type KbTreeItem } from '@nodus/contracts';
 
 import { KbEditor, type KbVersionConflictInfo } from './kb-editor.js';
+import { isKbNotFoundOrForbidden, KbErrorState } from './kb-error-state.js';
 import { KbMobileTree, KbMobileTreeSheet } from './kb-mobile-tree-sheet.js';
 import { KbArticleSkeleton, KbPageReaderBody, KbSpaceOverview } from './kb-space-overview.js';
 
@@ -19,11 +20,14 @@ export function KbArticleBody({
   activePage,
   pageKind,
   pageLoading,
+  pageError,
+  onRetryPage,
   isMobile,
   mobileTreeOpen,
   onMobileTreeOpenChange,
   canEdit,
   editing,
+  editorSessionSeq,
   dirty,
   embedded,
   saving,
@@ -43,11 +47,14 @@ export function KbArticleBody({
   activePage: KbPageDetail | null;
   pageKind: 'folder' | 'page' | undefined;
   pageLoading: boolean;
+  pageError?: unknown;
+  onRetryPage?: () => void;
   isMobile: boolean;
   mobileTreeOpen: boolean;
   onMobileTreeOpenChange: (open: boolean) => void;
   canEdit: boolean;
   editing: boolean;
+  editorSessionSeq: number;
   dirty: boolean;
   embedded: boolean;
   saving: boolean;
@@ -75,6 +82,15 @@ export function KbArticleBody({
       onSelectPage={onSelectPage}
     />
   ) : null;
+
+  if (selectedPageId && pageError && (!activePage || isKbNotFoundOrForbidden(pageError))) {
+    return (
+      <>
+        <KbErrorState error={pageError} onRetry={onRetryPage} />
+        {treeSheet}
+      </>
+    );
+  }
 
   if (!activePage) {
     if (selectedPageId && (pageLoading || pageKind === 'folder')) {
@@ -114,9 +130,13 @@ export function KbArticleBody({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-      {!isMobile && editing && activePage.access.canEdit && activePage.status !== 'archived' ? (
+      {!isMobile &&
+      editing &&
+      activePage.id === selectedPageId &&
+      activePage.access.canEdit &&
+      activePage.status !== 'archived' ? (
         <KbEditor
-          key={`${activePage.id}-v${activePage.version}`}
+          key={`${activePage.id}-${editorSessionSeq}`}
           initialTitle={activePage.title}
           initialMarkdown={activePage.contentMarkdown}
           attachments={activePage.attachments}

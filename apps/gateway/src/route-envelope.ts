@@ -24,6 +24,7 @@ import {
 import { routeConversationDeleted, routeMemberRemoved } from './route-conversation-deleted.ts';
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
+import { routeKbEvent } from './route-kb-event.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
 import {
   emitToUserRooms as emitToUsers,
@@ -189,6 +190,12 @@ export async function routeEnvelope(
     } else {
       emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
     }
+    return;
+  }
+
+  // База знаний (#1709): сужаем payload до безопасных ID; открытые пространства
+  // уходят в presence при `realtimeBroadcast: true` без `actorId`, закрытые — строго по `audience`.
+  if (routeKbEvent(io, envelope, payload, memberIdsOf)) {
     return;
   }
 

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   KB_EVENTS,
@@ -19,7 +19,15 @@ import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.po
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
+import { KbAudienceService } from './kb-audience.service.js';
 import { computeKbContentSha, filterVisibleKbTree } from './kb-content.utils.js';
+import {
+  assertEditablePageUnderLock,
+  executeArchiveKbPage,
+  executeDeleteKbPage,
+  executeRestoreKbPage,
+  type KbPageLifecycleDeps,
+} from './kb-page-lifecycle.helper.js';
 import { buildKbPageUpdatePlan } from './kb-page-update.helper.js';
 import { KbPagesMapper } from './kb-pages.mapper.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
@@ -41,6 +49,7 @@ export class KbPagesService {
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+    @Optional() private readonly audience?: KbAudienceService,
   ) {}
 
   /** Возвращает отфильтрованное по правам дерево узлов базы знаний. */
@@ -94,12 +103,18 @@ export class KbPagesService {
 
     const created = await this.txRunner.run(async (tx) => {
       await this.repository.lockSpaceTree(tx, spaceId);
+      const freshSpace = await this.accessRepo.findSpaceForAccess(spaceId, tx);
+      if (!freshSpace) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge base not found');
+      if (freshSpace.archivedAt) {
+        throw new DomainException(ErrorCode.KB_SPACE_ARCHIVED, 'Knowledge base is archived');
+      }
       const total = await this.repository.countInSpace(spaceId, tx);
       if (total >= KB_LIMITS.spaceMaxPages) {
         throw new DomainException(ErrorCode.KB_SPACE_LIMIT, 'Knowledge base page limit reached');
       }
 
       const parentId = input.parentId ?? null;
+      let parentAncestors: { status: string; authorId: string }[] = [];
       if (parentId) {
         const parent = await this.repository.findById(parentId, tx);
         if (!parent || parent.spaceId !== spaceId || parent.status === 'archived') {
@@ -109,6 +124,7 @@ export class KbPagesService {
         if (chain.length + 1 > KB_LIMITS.treeMaxDepth) {
           throw new DomainException(ErrorCode.KB_DEPTH_LIMIT, 'Maximum tree depth exceeded');
         }
+        parentAncestors = chain;
       }
 
       const siblings = await this.repository.listSiblingIds(tx, spaceId, parentId);
@@ -128,10 +144,14 @@ export class KbPagesService {
         publishedAt: status === 'published' ? new Date() : null,
       });
 
+      const routing =
+        (await this.audience?.forPage(freshSpace, row, actor.id, tx, {
+          ancestors: parentAncestors,
+        })) ?? {};
       await this.eventBus.emit(
         tx,
         KB_EVENTS.PAGE_CREATED,
-        { pageId: row.id, spaceId, affectedPageIds: [row.id] },
+        { pageId: row.id, spaceId, affectedPageIds: [row.id], ...routing },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: row.id },
       );
       return row;
@@ -161,14 +181,19 @@ export class KbPagesService {
     if (input.curatorId) await assertKbUserExists(this.users, input.curatorId);
 
     const updated = await this.txRunner.run(async (tx) => {
+      if (input.title !== undefined || input.status !== undefined) {
+        await this.repository.lockSpaceTree(tx, existing.spaceId);
+      }
       const locked = await this.repository.lockPage(tx, pageId);
       if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
 
-      const current = await this.repository.findById(pageId, tx);
-      if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+      const current = assertEditablePageUnderLock(
+        await this.repository.findById(pageId, tx),
+        input.status,
+      );
 
       if (input.expectedVersion !== undefined && locked.version !== input.expectedVersion) {
-        const updaterRefs = await this.users.findRefs([locked.updatedById]);
+        const updaterRefs = await this.users.findRefs([locked.updatedById], tx);
         throw new DomainException(ErrorCode.KB_VERSION_CONFLICT, 'Page version conflict', {
           currentVersion: locked.version,
           updatedBy: updaterRefs[0]?.displayName ?? null,
@@ -189,6 +214,12 @@ export class KbPagesService {
       if (plan.nextTitle !== current.title || statusChanged) {
         affectedPageIds = (await this.repository.subtreeWithDepth(tx, row.id)).map((i) => i.id);
       }
+      const chain = this.audience ? await this.repository.ancestorChain(row.id, tx) : [];
+      const routing =
+        (await this.audience?.forPage(row.space, row, actor.id, tx, {
+          previousStatus: current.status,
+          ancestors: chain.slice(1),
+        })) ?? {};
       await this.eventBus.emit(
         tx,
         plan.publishedJustNow ? KB_EVENTS.PAGE_PUBLISHED : KB_EVENTS.PAGE_UPDATED,
@@ -198,6 +229,7 @@ export class KbPagesService {
           affectedPageIds,
           previousStatus: current.status,
           statusChanged,
+          ...routing,
         },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: row.id },
       );
@@ -209,23 +241,7 @@ export class KbPagesService {
   /** Рекурсивно архивирует узел и всех его активных потомков с обновлением поиска. */
   async archivePage(actor: KbActor, pageId: string): Promise<KbPageDetail> {
     const { existing, spaceAccess } = await this.loadWritablePage(actor, pageId);
-
-    const archived = await this.txRunner.run(async (tx) => {
-      await this.repository.lockSpaceTree(tx, existing.spaceId);
-      const subtree = await this.repository.subtreeWithDepth(tx, pageId);
-      const affectedPageIds = subtree.map((item) => item.id);
-      await this.repository.archiveMany(tx, affectedPageIds, actor.id);
-      await this.eventBus.emit(
-        tx,
-        KB_EVENTS.PAGE_ARCHIVED,
-        { pageId, spaceId: existing.spaceId, affectedPageIds },
-        { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
-      );
-      const refreshed = await this.repository.findById(pageId, tx);
-      if (!refreshed) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
-      return refreshed;
-    });
-
+    const archived = await executeArchiveKbPage(this.lifecycleDeps(), actor, existing);
     const breadcrumbs = await this.loadBreadcrumbs(archived.id);
     return this.mapper.toPageDetail(archived, spaceAccess, breadcrumbs);
   }
@@ -233,68 +249,26 @@ export class KbPagesService {
   /** Восстанавливает узел из архива (при архивном родителе поднимает в корень базы). */
   async restorePage(actor: KbActor, pageId: string): Promise<KbPageDetail> {
     const { existing, spaceAccess } = await this.loadWritablePage(actor, pageId);
-
-    const restored = await this.txRunner.run(async (tx) => {
-      await this.repository.lockSpaceTree(tx, existing.spaceId);
-      let nextParentId = existing.parentId;
-      if (nextParentId) {
-        const parent = await this.repository.findById(nextParentId, tx);
-        if (!parent || parent.status === 'archived') nextParentId = null;
-      }
-
-      const row = await this.repository.updateWithOptionalRevision(tx, pageId, {
-        parentId: nextParentId,
-        status: 'published',
-        archivedAt: null,
-        publishedAt: existing.publishedAt ?? new Date(),
-        updatedById: actor.id,
-      });
-
-      await this.eventBus.emit(
-        tx,
-        KB_EVENTS.PAGE_RESTORED,
-        { pageId: row.id, spaceId: row.spaceId, affectedPageIds: [row.id] },
-        { actorId: actor.id, aggregateType: 'kb_page', aggregateId: row.id },
-      );
-      return row;
-    });
-
+    const restored = await executeRestoreKbPage(this.lifecycleDeps(), actor, existing);
     const breadcrumbs = await this.loadBreadcrumbs(restored.id);
     return this.mapper.toPageDetail(restored, spaceAccess, breadcrumbs);
   }
 
-  /** Удаляет пустой узел (`draft` или `archived`) и очищает его осиротевшие файлы в `FILE_STORAGE`. */
+  /** Удаляет пустой узел (`draft` или `archived`) и переводит осиротевшие файлы в корзину. */
   async deletePage(actor: KbActor, pageId: string): Promise<void> {
     const { existing } = await this.loadWritablePage(actor, pageId);
+    await executeDeleteKbPage(this.lifecycleDeps(), actor, existing);
+  }
 
-    if (existing.status === 'published') {
-      throw new DomainException(
-        ErrorCode.CONFLICT,
-        'Published page must be archived before deletion',
-      );
-    }
-
-    const orphanedFileIds = await this.txRunner.run(async (tx) => {
-      await this.repository.lockSpaceTree(tx, existing.spaceId);
-      const children = await this.repository.countChildren(pageId, tx);
-      if (children > 0) {
-        throw new DomainException(ErrorCode.KB_PAGE_NOT_EMPTY, 'Cannot delete node with children');
-      }
-      const pageFileIds = await this.repository.listPageFileIds(tx, pageId);
-      await this.repository.deleteById(tx, pageId);
-      const stillBound = await this.repository.findBoundFileIds(tx, pageFileIds);
-      await this.eventBus.emit(
-        tx,
-        KB_EVENTS.PAGE_DELETED,
-        { pageId, spaceId: existing.spaceId, affectedPageIds: [pageId] },
-        { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
-      );
-      return pageFileIds.filter((id) => !stillBound.has(id));
-    });
-
-    if (orphanedFileIds.length > 0) {
-      await this.storage.remove(orphanedFileIds).catch(() => undefined);
-    }
+  /** Собирает зависимости для хелперов жизненного цикла страниц БЗ. */
+  private lifecycleDeps(): KbPageLifecycleDeps {
+    return {
+      repository: this.repository,
+      txRunner: this.txRunner,
+      eventBus: this.eventBus,
+      storage: this.storage,
+      audience: this.audience,
+    };
   }
 
   /**

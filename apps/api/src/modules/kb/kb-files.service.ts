@@ -16,6 +16,8 @@ import { EventBus } from '../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
+import { KbAudienceService } from './kb-audience.service.js';
+import { runWithKbFileTrash } from './kb-file-trash.helper.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
 
 /** Входные метаданные загружаемого файла/изображения статьи БЗ. */
@@ -41,6 +43,7 @@ export class KbFilesService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Optional() private readonly eventBus?: EventBus,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly audience?: KbAudienceService,
   ) {}
 
   /** Загружает файл в `FILE_STORAGE` и привязывает его к статье в `kb_page_files`. */
@@ -88,7 +91,11 @@ export class KbFilesService {
       const bound = await this.txRunner.run(async (tx) => {
         const locked = await this.repository.lockPage(tx, pageId);
         if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
-        const currentStatus = locked.status ?? page.status;
+        const current = (await this.repository.findById(pageId, tx)) ?? page;
+        if (current.space.archivedAt) {
+          throw new DomainException(ErrorCode.KB_SPACE_ARCHIVED, 'Knowledge base is archived');
+        }
+        const currentStatus = locked.status ?? current.status;
         if (currentStatus === 'archived') {
           throw new DomainException(ErrorCode.CONFLICT, 'Cannot upload file to archived page');
         }
@@ -97,9 +104,13 @@ export class KbFilesService {
           throw new DomainException(ErrorCode.KB_FILE_LIMIT, 'Page reached maximum files limit');
         }
         const row = await this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
+        const ancestors =
+          currentStatus === 'published'
+            ? (await this.repository.ancestorChain(pageId, tx)).slice(1)
+            : [];
         // ADR-0050 (#1246, #1709): фоновый OCR запускаем только для опубликованной статьи
         // с опубликованными предками в неархивной БЗ (и открытом неархивном проекте, fail-closed).
-        const allowOcr = await this.isOcrAllowedForPage(tx, page, currentStatus);
+        const allowOcr = await this.isOcrAllowedForPage(tx, current, currentStatus, ancestors);
         if (allowOcr) {
           await this.eventBus?.emit(
             tx,
@@ -110,10 +121,18 @@ export class KbFilesService {
         }
         // Для опубликованной статьи обновляем `search_documents.attachment_file_ids` сразу (#1250).
         if (currentStatus === 'published') {
+          const routing =
+            (await this.audience?.forPage(
+              current.space,
+              { status: currentStatus, authorId: current.authorId },
+              actor.id,
+              tx,
+              { previousStatus: currentStatus, ancestors },
+            )) ?? {};
           await this.eventBus?.emit(
             tx,
             KB_EVENTS.PAGE_UPDATED,
-            { pageId, spaceId: page.spaceId },
+            { pageId, spaceId: current.spaceId, ...routing },
             { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
           );
         }
@@ -137,32 +156,56 @@ export class KbFilesService {
   }
 
   /**
-   * Отвязывает файл от статьи и физически удаляет объект из `FILE_STORAGE`, если он был
-   * привязан именно к этой статье (`deleted > 0`) и больше нигде в БЗ не используется.
-   * Это предотвращает возврат доступа бывшему автору через owner-фолбэк `OfficeSessionService`.
+   * Отвязывает файл от статьи и атомарно переводит объект в корзину `FILE_STORAGE.trash`,
+   * если он был привязан к этой статье и больше нигде в БЗ не используется (#1709).
    */
   async deleteFile(actor: KbActor, pageId: string, fileId: string): Promise<void> {
     const page = await this.loadWritablePage(actor, pageId);
-
-    const shouldRemoveObject = await this.txRunner.run(async (tx) => {
-      const deleted = await this.repository.detachFile(tx, pageId, fileId);
-      if (deleted === 0) return false;
-      // Снимаем отвязанный файл из `search_documents.attachment_file_ids` опубликованной статьи (#1250).
-      if (page.status === 'published') {
-        await this.eventBus?.emit(
-          tx,
-          KB_EVENTS.PAGE_UPDATED,
-          { pageId, spaceId: page.spaceId },
-          { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
-        );
-      }
-      const remaining = await this.repository.countFileBindings(tx, fileId);
-      return remaining === 0;
-    });
-
-    if (shouldRemoveObject) {
-      await this.storage.remove([fileId]).catch(() => undefined);
+    if (page.status === 'archived') {
+      throw new DomainException(ErrorCode.CONFLICT, 'Cannot delete file from archived page');
     }
+
+    await runWithKbFileTrash(
+      { txRunner: this.txRunner, storage: this.storage },
+      {
+        candidateFileIds: [fileId],
+        actorId: actor.id,
+        mutate: async (tx) => {
+          const locked = await this.repository.lockPage(tx, pageId);
+          if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+          const current = (await this.repository.findById(pageId, tx)) ?? page;
+          if (current.space.archivedAt) {
+            throw new DomainException(ErrorCode.KB_SPACE_ARCHIVED, 'Knowledge base is archived');
+          }
+          const currentStatus = locked.status ?? current.status;
+          if (currentStatus === 'archived') {
+            throw new DomainException(ErrorCode.CONFLICT, 'Cannot delete file from archived page');
+          }
+          const deleted = await this.repository.detachFile(tx, pageId, fileId);
+          if (deleted === 0) return { result: undefined, orphanedFileIds: [] };
+          // Снимаем отвязанный файл из `search_documents.attachment_file_ids` опубликованной статьи (#1250).
+          if (currentStatus === 'published') {
+            const chain = this.audience ? await this.repository.ancestorChain(pageId, tx) : [];
+            const routing =
+              (await this.audience?.forPage(
+                current.space,
+                { status: currentStatus, authorId: current.authorId },
+                actor.id,
+                tx,
+                { previousStatus: currentStatus, ancestors: chain.slice(1) },
+              )) ?? {};
+            await this.eventBus?.emit(
+              tx,
+              KB_EVENTS.PAGE_UPDATED,
+              { pageId, spaceId: current.spaceId, ...routing },
+              { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
+            );
+          }
+          const remaining = await this.repository.countFileBindings(tx, fileId);
+          return { result: undefined, orphanedFileIds: remaining === 0 ? [fileId] : [] };
+        },
+      },
+    );
   }
 
   /** Загружает страницу и проверяет право записи без оракула существования скрытых черновиков/архивов. */
@@ -191,6 +234,7 @@ export class KbFilesService {
       space: { kind: string; projectId: string | null; archivedAt: Date | null };
     },
     currentStatus: string,
+    ancestors: readonly { status: string }[],
   ): Promise<boolean> {
     if (currentStatus !== 'published' || Boolean(page.space.archivedAt)) return false;
     if (page.space.kind === 'project' || Boolean(page.space.projectId)) {
@@ -199,7 +243,6 @@ export class KbFilesService {
       const state = states.get(page.space.projectId);
       if (!state || state.visibility === 'secret' || state.status === 'archived') return false;
     }
-    const chain = await this.repository.ancestorChain(page.id, tx);
-    return chain.slice(1).every((ancestor) => ancestor.status === 'published');
+    return ancestors.every((ancestor) => ancestor.status === 'published');
   }
 }

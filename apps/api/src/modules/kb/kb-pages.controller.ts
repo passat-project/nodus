@@ -16,6 +16,7 @@ import {
   kbTreeQuerySchema,
   kbTreeResponseSchema,
   moveKbPageSchema,
+  restoreKbRevisionSchema,
   searchKbSpaceQuerySchema,
   updateKbPageSchema,
   type AuthUser,
@@ -27,6 +28,7 @@ import {
   type KbTreeQuery,
   type KbTreeResponse,
   type MoveKbPageInput,
+  type RestoreKbRevisionInput,
   type SearchKbSpaceQuery,
   type UpdateKbPageInput,
 } from '@nodus/contracts';
@@ -233,7 +235,12 @@ export class KbPagesController {
     @GetUser() user: AuthUser,
     @Param('pageId', new ZodValidationPipe(uuidSchema)) pageId: string,
     @Param('version', new ZodValidationPipe(versionSchema)) version: number,
+    @Body({
+      schema: restoreKbRevisionSchema,
+      pipes: [new ZodValidationPipe(restoreKbRevisionSchema)],
+    })
+    body?: RestoreKbRevisionInput,
   ): Promise<KbPageDetail> {
-    return this.tree.restoreRevision(user, pageId, version);
+    return this.tree.restoreRevision(user, pageId, version, body?.expectedVersion);
   }
 }
