@@ -197,6 +197,12 @@ describe('AiMcpSection: действия строки и отказы', () => {
       const key = (await screen.findByPlaceholderText(
         ui.assistant.settings.mcpKeyPlaceholder,
       )) as HTMLInputElement;
+      const toggle = screen.getByRole('button', { name: ui.auth.showPassword });
+      expect(key.type).toBe('password');
+      fireEvent.click(toggle);
+      expect(key.type).toBe('text');
+      fireEvent.click(toggle);
+      expect(key.type).toBe('password');
       fireEvent.change(key, { target: { value: 'sk-new-key' } });
       fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
 

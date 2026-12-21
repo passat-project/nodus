@@ -9,6 +9,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
+import { PasswordInput } from '@nodus/ui/components/password-input';
 
 import {
   ModeChoices,
@@ -200,9 +201,9 @@ export function AiMcpDialog({
                   </PanelAction>
                 </div>
               ) : (
-                <Input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
+                  toggleLabel={ui.auth.showPassword}
                   placeholder={strings.mcpKeyPlaceholder}
                   aria-label={strings.mcpKey}
                   value={keyDraft}

@@ -18,6 +18,8 @@ export interface PasswordInputProps extends Omit<ComponentProps<'input'>, 'type'
  * Поле ввода пароля с переключателем видимости (кнопка-глазик).
  * Работает как переключатель (нажал — открылся, нажал снова — скрылся),
  * опирается на канонический `InputGroup` и единую a11y-модель (`aria-label` + `aria-pressed`).
+ * Нативный глазик Edge/WebView2 (`::-ms-reveal`, `::-ms-clear`) подавлен в `globals.css`,
+ * поэтому на всех экранах отображается ровно один переключатель.
  */
 function PasswordInput({
   className,
