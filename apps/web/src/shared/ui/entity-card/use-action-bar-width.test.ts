@@ -160,7 +160,7 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
         rowWidth: 1400,
         userWidth: 300,
       }),
-    ).toEqual({ dataPref: 380, dataMin: 380 });
+    ).toEqual({ dataPref: 380, dataMin: 380, minWidth: 380 });
 
     expect(
       resolveAutoDataWidths({
@@ -170,7 +170,7 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
         rowWidth: 1400,
         userWidth: 300,
       }),
-    ).toEqual({ dataPref: 420, dataMin: 420 });
+    ).toEqual({ dataPref: 420, dataMin: 420, minWidth: 420 });
 
     expect(
       resolveAutoDataWidths({
@@ -180,7 +180,19 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
         rowWidth: 500,
         userWidth: undefined,
       }),
-    ).toEqual({ dataPref: 500, dataMin: 360 });
+    ).toEqual({ dataPref: 500, dataMin: 360, minWidth: 360 });
+  });
+
+  it('в авто-режиме на широком ряде отдаёт ручной пол по primary, а не полную ширину бара (#1539)', () => {
+    expect(
+      resolveAutoDataWidths({
+        requiredActionW: 500,
+        primaryMinWidth: 360,
+        compactWidth: undefined,
+        rowWidth: 1400,
+        userWidth: undefined,
+      }),
+    ).toEqual({ dataPref: 500, dataMin: 500, minWidth: 360 });
   });
 });
 

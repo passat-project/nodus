@@ -22,6 +22,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@nodus/ui/components/tooltip';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@nodus/ui/components/hover-card';
 
 import { SidePanel } from './side-panel.js';
 
@@ -97,6 +98,13 @@ function PanelWithOverlays({
           <TooltipContent>Текст подсказки</TooltipContent>
         </Tooltip>
       </TooltipProvider>
+
+      <HoverCard openDelay={0} closeDelay={0}>
+        <HoverCardTrigger asChild>
+          <button type="button">Открыть карточку</button>
+        </HoverCardTrigger>
+        <HoverCardContent>Содержимое карточки</HoverCardContent>
+      </HoverCard>
     </SidePanel>
   );
 }
@@ -153,5 +161,16 @@ describe('SidePanel: скрытие вложенных поповеров и с�
 
     rerender(<PanelWithOverlays open={false} onControlledChange={vi.fn()} />);
     expect(screen.queryByText('Текст подсказки')).toBeNull();
+  });
+
+  it('закрывает HoverCard внутри SidePanel при закрытии панели (#1544)', async () => {
+    const { rerender } = render(<PanelWithOverlays open onControlledChange={vi.fn()} />);
+    const trigger = screen.getByRole('button', { name: 'Открыть карточку' });
+    fireEvent.focus(trigger);
+
+    expect(await screen.findByText('Содержимое карточки')).toBeTruthy();
+
+    rerender(<PanelWithOverlays open={false} onControlledChange={vi.fn()} />);
+    expect(screen.queryByText('Содержимое карточки')).toBeNull();
   });
 });

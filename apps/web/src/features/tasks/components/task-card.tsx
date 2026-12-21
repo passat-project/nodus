@@ -107,6 +107,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
     actionBarRef,
     dataPref,
     dataMin,
+    minWidth,
     compact: actionBarCompact,
   } = useCardActionBarWidth({
     enabled: !isMobile,
@@ -242,7 +243,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
               !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
             )}
-            style={{ width: dataW, minWidth: dataMin }}
+            style={{ width: dataW, minWidth }}
           >
             {branchRendered ? (
               <CardBranchSplitter
@@ -266,7 +267,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
             <CardDataSplitter
               dataRef={dataRef}
               dataW={dataW}
-              min={dataMin}
+              min={minWidth}
               max={dataMax}
               onCommit={cardTabs.setDataWidth}
               onReset={() => cardTabs.setDataWidth(undefined)}

@@ -9,6 +9,7 @@ vi.mock('../../../../shared/ui/entity-card/use-action-bar-width.js', () => ({
     actionBarRef: vi.fn(),
     dataPref: 340,
     dataMin: 330,
+    minWidth: 330,
     compact: h.compact,
   }),
 }));

@@ -189,13 +189,16 @@ export function useActionBarWidth(enabled: boolean): {
 }
 
 /**
- * Вычисляет `dataPref` и `dataMin` для `solveCardWidths`:
+ * Вычисляет `dataPref`, `dataMin` для `solveCardWidths` и `minWidth` для
+ * ручного ресайза:
  * - пол под подписи: `CARD_TAB_WIDTH.dataMin`, при необходимости — ширина
  *   primary-кнопки и компактного бара (#1539), чтобы primary никогда не резалась;
+ * - `minWidth` — всегда этот пол: до него панель можно сузить вручную, чтобы
+ *   включился компактный режим (в авто-режиме `dataMin` для solver выше — он
+ *   защищает панель от сжатия на величину `requiredActionW`, но не забирает у
+ *   чата его минимум `CARD_TAB_WIDTH.chatMin`);
  * - если пользователь уже задал ширину вручную (`userWidth !== undefined`),
- *   его предпочтение сохраняется, но не ниже пола;
- * - иначе левая панель защищается от сжатия на величину `requiredActionW`,
- *   но не забирает у чата его минимум (`CARD_TAB_WIDTH.chatMin`).
+ *   его предпочтение сохраняется, но не ниже пола.
  */
 export function resolveAutoDataWidths({
   requiredActionW,
@@ -209,10 +212,10 @@ export function resolveAutoDataWidths({
   compactWidth?: number | undefined;
   rowWidth: number;
   userWidth: number | undefined;
-}): { dataPref: number; dataMin: number } {
+}): { dataPref: number; dataMin: number; minWidth: number } {
   const floor = Math.max(CARD_TAB_WIDTH.dataMin, primaryMinWidth ?? 0, compactWidth ?? 0);
   if (userWidth !== undefined) {
-    return { dataPref: Math.max(floor, userWidth), dataMin: floor };
+    return { dataPref: Math.max(floor, userWidth), dataMin: floor, minWidth: floor };
   }
   const autoDataW = requiredActionW
     ? Math.max(CARD_TAB_WIDTH.dataPref, requiredActionW, floor)
@@ -221,12 +224,13 @@ export function resolveAutoDataWidths({
     rowWidth > 0
       ? Math.min(autoDataW, Math.max(floor, rowWidth - CARD_TAB_WIDTH.chatMin))
       : autoDataW;
-  return { dataPref: autoDataW, dataMin };
+  return { dataPref: autoDataW, dataMin, minWidth: floor };
 }
 
 /**
  * Единая связка для левой панели карточки (#1539): измерение бара, компактный
- * режим и расчёт `dataPref`/`dataMin` с полом под primary-кнопку.
+ * режим и расчёт `dataPref`/`dataMin` с полом под primary-кнопку (`minWidth`
+ * для ручного ресайза).
  */
 export function useCardActionBarWidth({
   enabled,
@@ -238,12 +242,12 @@ export function useCardActionBarWidth({
   userWidth: number | undefined;
 }) {
   const { ref, requiredWidth, primaryMinWidth, compactWidth, compact } = useActionBarWidth(enabled);
-  const { dataPref, dataMin } = resolveAutoDataWidths({
+  const { dataPref, dataMin, minWidth } = resolveAutoDataWidths({
     requiredActionW: requiredWidth,
     primaryMinWidth,
     compactWidth,
     rowWidth,
     userWidth,
   });
-  return { actionBarRef: ref, dataPref, dataMin, compact };
+  return { actionBarRef: ref, dataPref, dataMin, minWidth, compact };
 }

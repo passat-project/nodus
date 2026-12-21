@@ -9,7 +9,7 @@ import { patchField, type BuilderItem } from './builder-model.js';
 
 const b = ui.forms.builder;
 
-/** Контролируемая обёртка, повторяющая раундтрип через `patchField` с `.trim()`. */
+/** Контролируемая обёртка, повторяющая раундтрип состояния через `patchField`. */
 function Harness({
   initialLabel = null,
   initialHint = null,
