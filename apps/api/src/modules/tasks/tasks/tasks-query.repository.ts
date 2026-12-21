@@ -14,19 +14,6 @@ const overdueWhere = (now: Date): Prisma.TaskWhereInput => ({
   systemState: { in: statesOfPhase('open') },
 });
 
-/** Строка задачи-носителя номера (#630). */
-interface NumberHostRow {
-  id: string;
-  title: string;
-  typeId: string;
-  nodeId: string | null;
-  projectId: string | null;
-  parentId: string | null;
-  customFields: unknown;
-  number: number;
-  createdAt: Date;
-}
-
 const numberHostSelect = {
   id: true,
   title: true,
@@ -38,6 +25,8 @@ const numberHostSelect = {
   number: true,
   createdAt: true,
 } as const;
+
+type NumberHostRow = Prisma.TaskGetPayload<{ select: typeof numberHostSelect }>;
 
 /** Порядок выдачи списка: колонка доски проекта (stageOrder), колонка
  *  канбана задач по последней активности (updatedAt DESC) или номер задачи. */
@@ -312,34 +301,42 @@ export class TasksQueryRepository {
     return rows.map((row) => row.id);
   }
 
-  /**
-   * Возвращает id конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264).
-   * Работает fail-closed: запрашивает живые неконфиденциальные задачи и возвращает дополнение.
-   */
+  /** Живые неконфиденциальные задачи с `projectId` для fail-closed проверки секретности проекта (#1709). */
+  async findNonConfidentialWithProject(taskIds: readonly string[], tx?: TransactionClient) {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return [];
+    return (tx ?? this.prisma).task.findMany({
+      where: { id: { in: unique }, confidential: false, deletedAt: null },
+      select: { id: true, projectId: true },
+    });
+  }
+
+  /** Id конфиденциальных, удалённых или отсутствующих задач (ADR-0050, fail-closed, #1251, #1264). */
   async findConfidentialIds(
     taskIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<Set<string>> {
     const unique = [...new Set(taskIds)];
     if (unique.length === 0) return new Set();
-    const allowedRows = await (tx ?? this.prisma).task.findMany({
-      where: { id: { in: unique }, confidential: false, deletedAt: null },
-      select: { id: true },
-    });
-    const allowedIds = new Set(allowedRows.map((row) => row.id));
-    return new Set(unique.filter((id) => !allowedIds.has(id)));
+    const allowed = new Set(
+      (await this.findNonConfidentialWithProject(unique, tx)).map((r) => r.id),
+    );
+    return new Set(unique.filter((id) => !allowed.has(id)));
   }
 
-  /** Возвращает id мягко удалённых или отсутствующих в БД задач из пачки (#1264). */
+  /** Id мягко удалённых или отсутствующих в БД задач из пачки (#1264). */
   async findDeletedIds(taskIds: readonly string[]): Promise<Set<string>> {
     const unique = [...new Set(taskIds)];
     if (unique.length === 0) return new Set();
-    const liveRows = await this.prisma.task.findMany({
-      where: { id: { in: unique }, deletedAt: null },
-      select: { id: true },
-    });
-    const liveIds = new Set(liveRows.map((row) => row.id));
-    return new Set(unique.filter((id) => !liveIds.has(id)));
+    const live = new Set(
+      (
+        await this.prisma.task.findMany({
+          where: { id: { in: unique }, deletedAt: null },
+          select: { id: true },
+        })
+      ).map((row) => row.id),
+    );
+    return new Set(unique.filter((id) => !live.has(id)));
   }
 
   /** Счётчики колонок глобальной оси (count + overdue) в рамках видимости. */

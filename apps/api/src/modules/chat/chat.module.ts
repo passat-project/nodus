@@ -95,6 +95,7 @@ import { TaskChatService } from './task-chat/task-chat.service.js';
 import { TaskDeciderFileAccess } from './access/task-decider-file-access.js';
 import { TaskDeciderFileAccessRepository } from './file-access/task-decider-file-access.repository.js';
 import { LetterChatConfidentialFileAccess } from './access/letter-chat-confidential-file-access.js';
+import { ProjectChatConfidentialFileAccess } from './access/project-chat-confidential-file-access.js';
 import { TaskChatConfidentialFileAccess } from './access/task-chat-confidential-file-access.js';
 import { LetterChatFileAccessRepository } from './file-access/letter-chat-file-access.repository.js';
 import { TaskTransitionBlockHandler } from './task-chat/task-transition-block.handler.js';
@@ -194,9 +195,10 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     // контекста `chat`; реестр прав файлов объединяет решения по OR.
     TaskDeciderFileAccess,
     TaskDeciderFileAccessRepository,
-    // Защита текста вложений в беседах конфиденциальных писем и задач (ADR-0050, #1250, #1264).
+    // Защита текста вложений в беседах конфиденциальных писем, задач и секретных проектов (ADR-0050, #1250, #1264, #1709).
     LetterChatConfidentialFileAccess,
     TaskChatConfidentialFileAccess,
+    ProjectChatConfidentialFileAccess,
     LetterChatFileAccessRepository,
     ChatConfidentialFilesHandler,
     // Агрегат Conversation по ответственности (I5): чтение / запись беседы /

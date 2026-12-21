@@ -53,4 +53,7 @@ export interface FileAccessContributor {
    * Опциональный `tx` исключает захват второго соединения пула внутри `lockFile`-транзакции (#1264).
    */
   isTextDenied?(fileId: string, tx?: TransactionClient): Promise<boolean>;
+
+  /** Батчевая версия `isTextDenied` для устранения N×M запросов при массовой индексации (#1709). */
+  textDeniedFileIds?(fileIds: readonly string[], tx?: TransactionClient): Promise<Set<string>>;
 }

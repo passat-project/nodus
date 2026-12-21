@@ -414,13 +414,13 @@ services:
         echo 'minio-init: бакет и сервисная учётка готовы'
     networks: [nodus_net]
 
-  # ONLYOFFICE Docs CE 9.4 (#138): движок просмотра офисных вложений.
+  # ONLYOFFICE Docs CE 10.0 (#138, #1709): движок просмотра офисных вложений.
   # Отдельный контейнер-компаньон (как SILO, не линкуемся) под profile `office`
-  # — стек живёт и без него (фолбэк на скачивание). 9.4 CE: без лимита
-  # соединений, один процесс, БД/Redis/RabbitMQ НЕ нужны (EE-only). Внутренние
-  # вызовы api↔DS — по сети compose; наружу только через nginx портала.
+  # — стек живёт и без него (фолбэк на скачивание). 10.0 CE: проверка назначения
+  # токенов (`purposeCheck`), защита от чтения локальных файлов, `IP_FILTER_RULES`.
+  # Внутренние вызовы api↔DS — по сети compose; наружу только через nginx портала.
   documentserver:
-    image: onlyoffice/documentserver:9.4.0.1
+    image: onlyoffice/documentserver:10.0.0.1
     container_name: nodus_documentserver
     restart: unless-stopped
     logging: *default-logging
@@ -434,12 +434,13 @@ services:
       JWT_IN_BODY: 'false'
       # DS скачивает файлы с api по приватным адресам выделенной сети nodus_office_internal:
       # link-local/cloud metadata адреса отключены (W17-12), IP_FILTER_RULES сужает
-      # разрешённые хосты до nodus-api (применяется в DS >= 10.0, в 9.4 изолировано сетью).
+      # разрешённые хосты (в compose.prod.yaml жёстко фиксируется только `nodus-api`).
       ALLOW_PRIVATE_IP_ADDRESS: 'true'
       ALLOW_META_IP_ADDRESS: 'false'
-      IP_FILTER_RULES: 'allow nodus-api; deny all'
+      IP_FILTER_RULES: ${OFFICE_IP_FILTER_RULES:-allow nodus-api; allow host.docker.internal; deny all}
       WOPI_ENABLED: 'false'
       EXAMPLE_ENABLED: 'false'
+      WELCOME_PAGE_ENABLED: 'false'
     volumes:
       - nodus_officedata:/var/www/onlyoffice/Data
       - nodus_officelogs:/var/log/onlyoffice

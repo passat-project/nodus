@@ -18,19 +18,20 @@ import {
   parseSafeStorageCursor,
   trashOrderSql,
 } from './storage-owners.util.js';
+import { sqlUsageVisible, type StorageVisibilityScope } from './storage-privacy.util.js';
 
 const DAY_MS = 86_400_000;
 
 /**
- * Сгруппированная выборка единой 30-дневной корзины (#1238, #1504):
+ * Сгруппированная выборка единой 30-дневной корзины (#1238, #1504, #1709):
  * одна строка = один физический файл в корзине (`COALESCE(blob_id, id)`), с подсчётом
- * оставшихся активных копий (`activeCopiesCount`, fail-closed при `!canViewConfidential`).
+ * оставшихся активных копий (`activeCopiesCount`, fail-closed по доменам видимости).
  */
 export async function listTrashQuery(
   prisma: PrismaService,
   userProfiles: UserProfileReader,
   query: StorageTrashQuery,
-  canViewConfidential: boolean,
+  scopeOrFlag: StorageVisibilityScope | boolean,
 ): Promise<{
   items: StorageTrashRow[];
   nextCursor: string | null;
@@ -40,10 +41,9 @@ export async function listTrashQuery(
   const conditions: Prisma.Sql[] = [
     Prisma.sql`fo.deleted_at IS NOT NULL`,
     Prisma.sql`fo.derived_from IS NULL`,
+    Prisma.sql`fui.file_id IS NOT NULL`,
+    sqlUsageVisible('fui', scopeOrFlag),
   ];
-  if (!canViewConfidential) {
-    conditions.push(Prisma.sql`fui.file_id IS NOT NULL AND NOT fui.confidential`);
-  }
   if (query.reason) {
     conditions.push(Prisma.sql`fo.deleted_reason = ${query.reason}`);
   }
@@ -55,9 +55,7 @@ export async function listTrashQuery(
   const where = Prisma.join(conditions, ' AND ');
   const orderBy = trashOrderSql(query.sort);
   const offset = parseSafeStorageCursor(query.cursor);
-  const activeConfClause = canViewConfidential
-    ? Prisma.empty
-    : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo2.id AND NOT fui_v.confidential)`;
+  const activeConfClause = Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo2.id AND ${sqlUsageVisible('fui_v', scopeOrFlag)})`;
 
   const groupedTrashCte = Prisma.sql`
     WITH grouped AS (

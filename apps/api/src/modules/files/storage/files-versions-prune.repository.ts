@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { sqlUsageVisible, type StorageVisibilityScope } from '../admin/storage-privacy.util.js';
 import { FileBlobsRepository, type DeletingBlobRef } from './file-blobs.repository.js';
 
 /** Результат транзакционного прореживания промежуточных версий ONLYOFFICE (#1504). */
@@ -14,7 +15,7 @@ export interface PruneOldVersionsResult {
   affectedCount: number;
   /** Сколько корневых `file_objects` обработано в этом батче (для остановки цикла). */
   fetchedRoots: number;
-  /** Реальные физически освобождаемые байты (с учётом видимости `canViewConfidential`). */
+  /** Реальные физически освобождаемые байты (с учётом профиля видимости `visibilityScope`). */
   freedBytes: number;
 }
 
@@ -35,18 +36,15 @@ export class FilesVersionsPruneRepository {
 
   /**
    * Считает число удаляемых промежуточных версий ONLYOFFICE и реально освобождаемый объём
-   * (при `!canViewConfidential` исключает конфиденциальные файлы и их ссылки на блобы).
+   * с учётом раздельных доменов приватности `scope` (#1709).
    */
   async summarizeOldVersions(
-    canViewConfidential = true,
+    scopeOrFlag: StorageVisibilityScope | boolean = true,
   ): Promise<{ count: number; bytes: number }> {
-    // Fail-closed по корню COALESCE(derived_from, id): скрывает неиндексированные и дочерние конфиденциальные файлы.
-    const confFo = canViewConfidential
-      ? Prisma.empty
-      : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui.confidential)`;
-    const confFo2 = canViewConfidential
-      ? Prisma.empty
-      : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui2 WHERE fui2.file_id = COALESCE(fo2.derived_from, fo2.id) AND NOT fui2.confidential)`;
+    const vis = sqlUsageVisible('fui_v', scopeOrFlag);
+    // Fail-closed по корню COALESCE(derived_from, id): скрывает неиндексированные и дочерние файлы.
+    const confFo = Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo.derived_from, fo.id) AND ${vis})`;
+    const confFo2 = Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo2.derived_from, fo2.id) AND ${vis})`;
     const [countRows, casRows, legacyRows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ cnt: bigint }>>(Prisma.sql`
         SELECT COUNT(*)::bigint AS cnt
@@ -146,9 +144,10 @@ export class FilesVersionsPruneRepository {
     tx: TransactionClient,
     opts?: {
       batchLimit?: number;
+      visibilityScope?: StorageVisibilityScope | boolean;
       reportExcludeConfidential?: boolean;
       skipIds?: readonly string[];
-      /** Must-be-fresh фильтр кандидатов под тем же `FOR UPDATE` (исключает конфиденциальные файлы). */
+      /** Must-be-fresh фильтр кандидатов под тем же `FOR UPDATE` (исключает скрытые домены). */
       beforePrune?: (lockedIds: string[]) => Promise<string[]>;
       /** Must-be-fresh проверка оставшихся ссылок на блобы для анти-оракула `freedBytes`. */
       isConfidentialRootIds?: (rootIds: string[]) => Promise<Set<string>>;
@@ -162,9 +161,18 @@ export class FilesVersionsPruneRepository {
       freedBytes: 0,
     };
     const limit = opts?.batchLimit ?? PRUNE_VERSIONS_BATCH_LIMIT;
-    const confClause = opts?.reportExcludeConfidential
-      ? Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND NOT fui.confidential)`
-      : Prisma.empty;
+    const scopeOrFlag =
+      opts?.visibilityScope !== undefined
+        ? opts.visibilityScope
+        : opts?.reportExcludeConfidential
+          ? false
+          : undefined;
+    const confClause =
+      scopeOrFlag !== undefined
+        ? opts?.beforePrune
+          ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND NOT (${sqlUsageVisible('fui', scopeOrFlag)}))`
+          : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND ${sqlUsageVisible('fui', scopeOrFlag)})`
+        : Prisma.empty;
     const skipClause =
       opts?.skipIds && opts.skipIds.length > 0
         ? Prisma.sql`AND NOT (fo.id = ANY(${[...opts.skipIds]}::uuid[]))`

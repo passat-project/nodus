@@ -39,10 +39,13 @@ export async function enqueuePdfOcrChunks(
     await queue.enqueueChunk(
       { ...base, pages: plan.fastTrack },
       priorityForSource(config, params.sourceKind),
+      { throwOnError: true },
     );
   }
   for (const chunk of plan.tailChunks) {
-    await queue.enqueueChunk({ ...base, pages: chunk }, config.priorities.tail);
+    await queue.enqueueChunk({ ...base, pages: chunk }, config.priorities.tail, {
+      throwOnError: true,
+    });
   }
 }
 
@@ -103,7 +106,7 @@ export function mergePdfTriageWithExisting(
   existingPages: readonly FileTextPageRow[],
 ): { pagesToWrite: UpsertFileTextPageInput[]; remainingOcrPages: number[]; hasReady: boolean } {
   const readyPageNums = new Set(
-    existingPages.filter((p) => p.ocrStatus === 'ready').map((p) => p.page),
+    existingPages.filter((p) => p.ocrStatus === 'ready' && p.source === 'ocr').map((p) => p.page),
   );
   const pagesToWrite = initialPages.filter(
     (p) => !(p.ocrStatus === 'pending' && readyPageNums.has(p.page)),

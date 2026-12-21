@@ -136,11 +136,13 @@ describe('FileOcrService', () => {
       1,
       expect.objectContaining({ pages: [2, 3], fileKind: 'pdf' }),
       1,
+      { throwOnError: true },
     );
     expect(queue.enqueueChunk).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ pages: [4, 5], fileKind: 'pdf' }),
       10,
+      { throwOnError: true },
     );
   });
 

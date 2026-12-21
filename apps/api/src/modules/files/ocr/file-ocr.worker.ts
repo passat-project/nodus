@@ -5,7 +5,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { Worker } from 'bullmq';
+import { UnrecoverableError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -77,7 +77,10 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
     this.worker.on('failed', (job, error) => {
       const maxAttempts = job?.opts.attempts ?? 1;
       const attemptsMade = job?.attemptsMade ?? 0;
-      const exhausted = Boolean(job && attemptsMade >= maxAttempts);
+      const isUnrecoverable =
+        error instanceof UnrecoverableError ||
+        (error instanceof Error && error.name === 'UnrecoverableError');
+      const exhausted = Boolean(job && (attemptsMade >= maxAttempts || isUnrecoverable));
       this.logger.warn(
         {
           jobKind: job?.data.kind,

@@ -6,6 +6,7 @@ import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.reg
 import type { FileStorageProvider } from '../file-storage.provider.js';
 import type { FilesVersionsPruneRepository } from '../storage/files-versions-prune.repository.js';
 import { StorageCleanupService } from './storage-cleanup.service.js';
+import type { StorageIndexRepository } from './storage-index.repository.js';
 import type { StorageIndexService } from './storage-index.service.js';
 import type { StorageOverviewRepository } from './storage-overview.repository.js';
 import type { StorageS3OrphansService } from './storage-s3-orphans.service.js';
@@ -15,8 +16,11 @@ const ACTOR = {
   permissions: [Permission.PORTAL_SETTINGS_MANAGE, Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
 } as AuthUser;
 
-/** Собирает StorageCleanupService с моками зависимостей для модульных тестов (#1238). */
+/** Собирает StorageCleanupService с моками зависимостей для модульных тестов (#1238, #1709). */
 function makeService() {
+  const indexRepo = {
+    loadDerivedToRootMap: vi.fn().mockResolvedValue(new Map()),
+  } as unknown as StorageIndexRepository;
   const overviewRepo = {
     sumReclaimableBytesByFileIds: vi.fn().mockResolvedValue({ count: 2, bytes: 1024 }),
   } as unknown as StorageOverviewRepository;
@@ -44,7 +48,11 @@ function makeService() {
     reindexAll: vi.fn().mockResolvedValue(undefined),
   } as unknown as StorageIndexService;
   const storage = {
-    purgePermanently: vi.fn().mockResolvedValue({ affectedCount: 1, freedBytes: 2048 }),
+    purgePermanently: vi.fn().mockImplementation(async (ids: string[], _actorId, opts) => {
+      const tx = { fileObject: { findMany: vi.fn().mockResolvedValue([]) } };
+      const kept = opts?.beforeMutate ? await opts.beforeMutate(tx, ids) : ids;
+      return { affectedCount: kept.length, freedBytes: kept.length * 2048, affectedIds: kept };
+    }),
     finalizeDeletingBlobs: vi.fn().mockResolvedValue(undefined),
   } as unknown as FileStorageProvider;
   const usageRegistry = {
@@ -52,19 +60,22 @@ function makeService() {
       unclaimedAndExports: ['f1'],
       staleAvatarsAndPreviews: ['f2'],
     }),
-    runCleanup: vi.fn().mockResolvedValue(['f-safe', 'f-locked']),
+    runCleanup: vi.fn().mockResolvedValue(['f-orphan', 'f-live', 'f-locked']),
     inspectFileIds: vi.fn().mockResolvedValue(
       new Map([
-        ['f-safe', { locked: false }],
-        ['f-locked', { locked: true }],
+        ['f-live', { fileId: 'f-live', source: 'group_chat', locked: false, confidential: false }],
+        ['f-locked', { fileId: 'f-locked', source: 'letter', locked: true, confidential: false }],
       ]),
     ),
   } as unknown as StorageUsageRegistry;
   const txRunner = {
-    run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({})),
+    run: vi.fn((fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ fileObject: { findMany: vi.fn().mockResolvedValue([]) } }),
+    ),
   } as unknown as TransactionRunner;
 
   const service = new StorageCleanupService(
+    indexRepo,
     overviewRepo,
     versionsPrune,
     s3Orphans,
@@ -95,14 +106,18 @@ describe('StorageCleanupService (#1238)', () => {
     expect(indexService.reindexAll).toHaveBeenCalledWith({ silentIfBusy: true });
   });
 
-  it('cleanupUnclaimedAndExports пропускает защищённые (locked) файлы и удаляет только безопасные', async () => {
+  it('cleanupUnclaimedAndExports защищает живые и locked файлы под beforeMutate, удаляя только беспривязные (#1709)', async () => {
     const { service, storage, usageRegistry } = makeService();
     const res = await service.cleanupUnclaimedAndExports(ACTOR);
     expect(usageRegistry.runCleanup).toHaveBeenCalledWith('unclaimed-and-exports');
-    expect(storage.purgePermanently).toHaveBeenCalledWith(['f-safe'], ACTOR.id, {
-      reportExcludeConfidential: false,
-      isConfidentialRootIds: undefined,
-    });
+    expect(storage.purgePermanently).toHaveBeenCalledWith(
+      ['f-orphan', 'f-live', 'f-locked'],
+      ACTOR.id,
+      expect.objectContaining({
+        reportExcludeConfidential: true,
+        beforeMutate: expect.any(Function),
+      }),
+    );
     expect(res).toEqual({ affectedCount: 1, freedBytes: 2048 });
   });
 

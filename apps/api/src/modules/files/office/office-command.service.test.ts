@@ -48,6 +48,7 @@ describe('OfficeCommandService.dropUser (#356)', () => {
       c: 'drop',
       key: 'file-1.v1',
       users: ['user-1'],
+      operation: 'command',
     });
     expect(fetchMock).toHaveBeenCalledWith(
       'http://ds-internal/command',

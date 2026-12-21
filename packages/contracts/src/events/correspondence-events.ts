@@ -103,6 +103,8 @@ export const letterRegisteredPayloadSchema = z.object({
   /** Родительское входящее и его расписавший (для уведомления об ответе, #464). */
   replyToLetterId: z.uuid().nullable().optional(),
   replyToResolverId: z.uuid().nullable().optional(),
+  /** Вложения карточки письма для точечной актуализации проекции хранилища (#1709). */
+  fileIds: z.array(z.uuid()).optional(),
   audience: z.array(z.uuid()).optional(),
   realtimeBroadcast: z.boolean().optional(),
 });

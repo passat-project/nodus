@@ -1,5 +1,4 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { StorageSource } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -17,54 +16,16 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import { LinkPreviewRepository } from './link-previews/link-preview.repository.js';
+import {
+  classifyConversation,
+  resolveRowPrivacyDomains,
+  type ChatAttachmentUsageRow,
+  type ChatAvatarUsageRow,
+  type ConfidentialSets,
+} from './storage-usage.helpers.js';
 
 /** Порог в часах, после которого непривязанная загрузка в трее чата считается брошенной (#1238 F5). */
 const UNCLAIMED_ATTACHMENT_HOURS = 48;
-
-interface ChatAttachmentUsageRow {
-  fileId: string;
-  conversationId: string;
-  type: string;
-  title: string | null;
-  letterId: string | null;
-  taskId: string | null;
-  projectId: string | null;
-  userMin: string | null;
-  userMax: string | null;
-}
-
-interface ConfidentialSets {
-  letters: Set<string>;
-  tasks: Set<string>;
-  projects: Set<string>;
-}
-
-/** Классифицирует беседу сообщения в источник хранилища и безопасную подпись контекста. */
-function classifyConversation(row: ChatAttachmentUsageRow): {
-  source: StorageSource;
-  contextLabel: string;
-} {
-  if (row.type === 'direct') {
-    const isNotes = row.userMin !== null && row.userMin === row.userMax;
-    return { source: 'direct_chat', contextLabel: isNotes ? 'Избранное' : 'Личный чат' };
-  }
-  if (row.type === 'task') return { source: 'task', contextLabel: row.title ?? 'Чат задачи' };
-  if (row.type === 'letter') {
-    return { source: 'letter_chat', contextLabel: row.title ?? 'Чат письма' };
-  }
-  if (row.projectId !== null) {
-    return { source: 'project', contextLabel: row.title ?? 'Проект' };
-  }
-  return { source: 'group_chat', contextLabel: row.title ?? 'Групповой чат' };
-}
-
-/** Определяет, относится ли вложение к конфиденциальному письму, задаче или секретному проекту. */
-function isAttachmentConfidential(row: ChatAttachmentUsageRow, conf: ConfidentialSets): boolean {
-  if (row.letterId && conf.letters.has(row.letterId)) return true;
-  if (row.taskId && conf.tasks.has(row.taskId)) return true;
-  if (row.projectId && conf.projects.has(row.projectId)) return true;
-  return false;
-}
 
 /**
  * Контрибьютор принадлежности файлов модуля `chat` (#1238, I3/I6, ADR-0050):
@@ -94,17 +55,22 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
     const db = tx ?? this.prisma;
 
     const [attRows, avatarRows, stickerRows, previewRows] = await Promise.all([
+      // Включаем удалённые сообщения (`m.deleted_at IS NOT NULL`), чтобы файлы в 30-дневной
+      // корзине не теряли домен приватности (#1709); при этом удалённые помечаются `deletedContextOnly`.
       db.$queryRaw<ChatAttachmentUsageRow[]>(Prisma.sql`
         SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
                c.letter_id AS "letterId", c.task_id AS "taskId", c.project_id AS "projectId",
-               c.user_min AS "userMin", c.user_max AS "userMax"
+               c.user_min AS "userMin", c.user_max AS "userMax",
+               (m.deleted_at IS NOT NULL) AS "deletedMessage"
         FROM message_attachments ma
         INNER JOIN messages m ON m.id = ma.message_id
         INNER JOIN conversations c ON c.id = m.conversation_id
-        WHERE ma.file_id = ANY(${fileIds}::uuid[]) AND m.deleted_at IS NULL
+        WHERE ma.file_id = ANY(${fileIds}::uuid[])
       `),
-      db.$queryRaw<Array<{ fileId: string; id: string; title: string | null }>>(Prisma.sql`
-        SELECT avatar_file_id AS "fileId", id, title FROM conversations
+      db.$queryRaw<ChatAvatarUsageRow[]>(Prisma.sql`
+        SELECT avatar_file_id AS "fileId", id, title,
+               project_id AS "projectId", letter_id AS "letterId", task_id AS "taskId"
+        FROM conversations
         WHERE avatar_file_id = ANY(${fileIds}::uuid[])
       `),
       db.$queryRaw<Array<{ fileId: string; packId: string; title: string }>>(Prisma.sql`
@@ -122,7 +88,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       `),
     ]);
 
-    const conf = await this.resolveConfidentialSets(attRows, tx);
+    const conf = await this.resolveConfidentialSets([...attRows, ...avatarRows], tx);
     for (const rec of this.buildRecords(attRows, avatarRows, stickerRows, previewRows, conf)) {
       map.set(rec.fileId, mergeStorageUsage(map.get(rec.fileId), rec));
     }
@@ -131,19 +97,19 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
 
   async collectAll(): Promise<StorageFileUsageRecord[]> {
     const [attRows, avatarRows, stickerRows, previewRows] = await Promise.all([
-      // Без DISTINCT ON: все строки сводятся детерминированно в StorageUsageRegistry.collectAll
-      // с сохранением приоритета источников и объединением `confidential` по OR.
       this.prisma.$queryRaw<ChatAttachmentUsageRow[]>(Prisma.sql`
         SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
                c.letter_id AS "letterId", c.task_id AS "taskId", c.project_id AS "projectId",
-               c.user_min AS "userMin", c.user_max AS "userMax"
+               c.user_min AS "userMin", c.user_max AS "userMax",
+               (m.deleted_at IS NOT NULL) AS "deletedMessage"
         FROM message_attachments ma
         INNER JOIN messages m ON m.id = ma.message_id
         INNER JOIN conversations c ON c.id = m.conversation_id
-        WHERE m.deleted_at IS NULL
       `),
-      this.prisma.$queryRaw<Array<{ fileId: string; id: string; title: string | null }>>(Prisma.sql`
-        SELECT avatar_file_id AS "fileId", id, title FROM conversations
+      this.prisma.$queryRaw<ChatAvatarUsageRow[]>(Prisma.sql`
+        SELECT avatar_file_id AS "fileId", id, title,
+               project_id AS "projectId", letter_id AS "letterId", task_id AS "taskId"
+        FROM conversations
         WHERE avatar_file_id IS NOT NULL
       `),
       this.prisma.$queryRaw<Array<{ fileId: string; packId: string; title: string }>>(Prisma.sql`
@@ -159,7 +125,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       `),
     ]);
 
-    const conf = await this.resolveConfidentialSets(attRows);
+    const conf = await this.resolveConfidentialSets([...attRows, ...avatarRows]);
     return this.buildRecords(attRows, avatarRows, stickerRows, previewRows, conf);
   }
 
@@ -198,9 +164,13 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
     return { fileIds: previewFileIds };
   }
 
-  /** Батч-определение конфиденциальных писем, задач и секретных проектов (fail-closed). */
+  /** Батч-определение конфиденциальных писем, задач и секретных проектов (fail-closed, #1709). */
   private async resolveConfidentialSets(
-    rows: readonly ChatAttachmentUsageRow[],
+    rows: ReadonlyArray<{
+      letterId: string | null;
+      taskId: string | null;
+      projectId: string | null;
+    }>,
     tx?: TransactionClient,
   ): Promise<ConfidentialSets> {
     const letterIds = [
@@ -211,44 +181,73 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       ...new Set(rows.map((r) => r.projectId).filter((v): v is string => v !== null)),
     ];
 
-    const [letters, tasks, projectStates] = await Promise.all([
-      letterIds.length === 0
-        ? Promise.resolve(new Set<string>())
-        : this.letterChat
+    const [letterStates, fallbackLetters, tasks] = await Promise.all([
+      letterIds.length > 0 && this.letterChat?.letterPrivacyStates
+        ? this.letterChat.letterPrivacyStates(letterIds, tx)
+        : Promise.resolve(null),
+      letterIds.length > 0 && !this.letterChat?.letterPrivacyStates
+        ? this.letterChat
           ? this.letterChat.textDeniedLetterIds(letterIds, tx)
-          : Promise.resolve(new Set(letterIds)),
+          : Promise.resolve(new Set(letterIds))
+        : Promise.resolve(new Set<string>()),
       taskIds.length === 0
         ? Promise.resolve(new Set<string>())
         : this.taskChat?.confidentialTaskIds
           ? this.taskChat.confidentialTaskIds(taskIds, tx)
           : Promise.resolve(new Set(taskIds)),
-      projectIds.length === 0
-        ? Promise.resolve(new Map<string, { visibility: 'open' | 'secret' }>())
-        : this.projectReader
-          ? this.projectReader.knowledgeStates(projectIds)
-          : Promise.resolve(null),
     ]);
 
-    const projects = new Set<string>();
-    if (projectStates === null) {
-      for (const id of projectIds) projects.add(id);
-    } else {
-      for (const [id, st] of projectStates) {
-        if (st.visibility === 'secret') projects.add(id);
+    const letters = new Set<string>(fallbackLetters);
+    const letterProjectById = new Map<string, string>();
+    if (letterStates) {
+      for (const id of letterIds) {
+        const st = letterStates.get(id);
+        if (!st || st.confidential || st.registeredAt === null || st.deletedAt !== null) {
+          letters.add(id);
+        }
+        if (st?.projectId) letterProjectById.set(id, st.projectId);
       }
     }
-    return { letters, tasks, projects };
+
+    const allProjectIds = [...new Set([...projectIds, ...letterProjectById.values()])];
+    const projectStates =
+      allProjectIds.length === 0
+        ? new Map<string, { visibility: 'open' | 'secret' }>()
+        : this.projectReader
+          ? await this.projectReader.knowledgeStates(allProjectIds, tx)
+          : null;
+
+    // Fail-closed (#1709): если проект отсутствует в Map (в т.ч. при выключенном флаге `projects`),
+    // считаем его секретным (`visibility !== 'open'`).
+    const projects = new Set<string>();
+    if (projectStates === null) {
+      for (const id of allProjectIds) projects.add(id);
+    } else {
+      for (const id of allProjectIds) {
+        if (projectStates.get(id)?.visibility !== 'open') projects.add(id);
+      }
+    }
+    const letterSecretProjects = new Set<string>();
+    for (const [lid, pid] of letterProjectById) {
+      if (projects.has(pid)) letterSecretProjects.add(lid);
+    }
+    return { letters, letterSecretProjects, tasks, projects };
   }
 
   private buildRecords(
     attRows: readonly ChatAttachmentUsageRow[],
-    avatarRows: ReadonlyArray<{ fileId: string; id: string; title: string | null }>,
+    avatarRows: readonly ChatAvatarUsageRow[],
     stickerRows: ReadonlyArray<{ fileId: string; packId: string; title: string }>,
     previewRows: ReadonlyArray<{ fileId: string }>,
     conf: ConfidentialSets,
   ): StorageFileUsageRecord[] {
     const records: StorageFileUsageRecord[] = [];
     for (const r of attRows) {
+      const domains = resolveRowPrivacyDomains(r, conf);
+      const confidential = domains.length > 0;
+      // Для удалённых сообщений возвращаем запись только если контекст приватный
+      // (чтобы в корзине не терялся домен приватности, не мешая обычной уборке).
+      if (r.deletedMessage && !confidential) continue;
       const { source, contextLabel } = classifyConversation(r);
       records.push({
         fileId: r.fileId,
@@ -256,17 +255,22 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
         contextId: r.conversationId,
         contextLabel,
         locked: false,
-        confidential: isAttachmentConfidential(r, conf),
+        confidential,
+        ...(confidential ? { privacyDomains: domains } : {}),
+        ...(r.deletedMessage ? { deletedContextOnly: true } : {}),
       });
     }
     for (const r of avatarRows) {
+      const domains = resolveRowPrivacyDomains(r, conf);
+      const confidential = domains.length > 0;
       records.push({
         fileId: r.fileId,
         source: 'avatar',
         contextId: r.id,
-        contextLabel: r.title ?? 'Аватар беседы',
+        contextLabel: confidential ? 'Аватар беседы' : (r.title ?? 'Аватар беседы'),
         locked: false,
-        confidential: false,
+        confidential,
+        ...(confidential ? { privacyDomains: domains } : {}),
       });
     }
     for (const r of stickerRows) {

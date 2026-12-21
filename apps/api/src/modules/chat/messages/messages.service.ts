@@ -48,6 +48,7 @@ import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
 import { readMentionedUserIds } from './message-mentioned.js';
@@ -141,6 +142,8 @@ export class MessagesService {
     // #1238 (F1): отправка отвязанных вложений в 30-дневную корзину.
     @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
     @Optional() private readonly usageRegistry?: StorageUsageRegistry,
+    // #1709 (ADR-0050): проверка секретности проекта беседы при отправке/правке вложений.
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   // ===== Чтение =====
@@ -392,6 +395,8 @@ export class MessagesService {
       this.letterChat,
       this.taskChat,
       conversationId,
+      undefined,
+      this.projectReader,
     );
     const broadcastProjectActivity = await canBroadcastProjectActivity(
       this.conversations,
@@ -491,6 +496,8 @@ export class MessagesService {
             this.letterChat,
             this.taskChat,
             conversationId,
+            undefined,
+            this.projectReader,
           );
     let removedFileIds: string[] = [];
     const result = await this.txRunner.run(async (tx) => {

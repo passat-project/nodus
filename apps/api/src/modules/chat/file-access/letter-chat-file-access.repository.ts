@@ -72,4 +72,57 @@ export class LetterChatFileAccessRepository {
     `);
     return rows.map((row) => row.fileId);
   }
+
+  /** Возвращает уникальные `projectId` всех проектных бесед, где файл приложен к сообщению (ADR-0050, #1709). */
+  async projectIdsByFileId(fileId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ projectId: string }[]>(Prisma.sql`
+      SELECT DISTINCT c.project_id AS "projectId"
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE a.file_id = ${fileId}::uuid
+        AND a.message_id IS NOT NULL
+        AND c.project_id IS NOT NULL
+    `);
+    return rows.map((row) => row.projectId);
+  }
+
+  /** Батчево возвращает `fileId -> projectIds[]` проектных бесед, где приложены файлы (ADR-0050, #1709). */
+  async projectIdsByFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (fileIds.length === 0) return out;
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string; projectId: string }[]>(
+      Prisma.sql`
+        SELECT DISTINCT a.file_id AS "fileId", c.project_id AS "projectId"
+        FROM message_attachments a
+        JOIN messages m ON m.id = a.message_id
+        JOIN conversations c ON c.id = m.conversation_id
+        WHERE a.file_id = ANY(${fileIds}::uuid[])
+          AND a.message_id IS NOT NULL
+          AND c.project_id IS NOT NULL
+      `,
+    );
+    for (const row of rows) {
+      const list = out.get(row.fileId) ?? [];
+      list.push(row.projectId);
+      out.set(row.fileId, list);
+    }
+    return out;
+  }
+
+  /** Возвращает уникальные `fileId` всех вложений сообщений проектных бесед указанного проекта (ADR-0050, #1709). */
+  async fileIdsByProjectId(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT DISTINCT a.file_id AS "fileId"
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.project_id = ${projectId}::uuid
+        AND a.message_id IS NOT NULL
+    `);
+    return rows.map((row) => row.fileId);
+  }
 }

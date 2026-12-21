@@ -70,6 +70,14 @@ export class FileTextService {
     // Конфиденциальное письмо: отказ ДО кэша — текст не отдаётся ИИ даже
     // участнику и держателю права просмотра (граница эпика #889).
     if (textDenied) throw this.forbiddenError();
+    if (file.derivedFrom != null) {
+      throw new DomainException(
+        ErrorCode.FILE_TEXT_UNSUPPORTED,
+        'Derived files do not support text extraction',
+        undefined,
+        415,
+      );
+    }
     if (file.scanStatus === 'infected') {
       throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
     }

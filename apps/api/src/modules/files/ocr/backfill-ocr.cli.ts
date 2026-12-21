@@ -99,13 +99,16 @@ function buildCombinedBackfillSql(opts: {
             'letter'::text AS source_kind, 1 AS source_rank
      FROM letter_attachments la
      JOIN letters l ON l.id = la.letter_id
+     LEFT JOIN projects p_l ON p_l.id = l.project_id
      JOIN file_objects f ON f.id = la.file_id
      LEFT JOIN file_text_extracts fte ON fte.file_id = f.id AND fte.version = f.version
      WHERE l.deleted_at IS NULL
        AND l.confidential = false
+       AND (l.project_id IS NULL OR (p_l.id IS NOT NULL AND p_l.visibility = 'open'))
        AND la.role NOT IN ('source', 'body')
        AND la.inline = false
        AND f.deleted_at IS NULL
+       AND f.derived_from IS NULL
        AND f.scan_status <> 'infected'
        AND f.size > 0
        AND f.size <= $1
@@ -121,10 +124,13 @@ function buildCombinedBackfillSql(opts: {
        FROM kb_page_files kpf
        JOIN kb_pages kp ON kp.id = kpf.page_id
        JOIN kb_spaces ks ON ks.id = kp.space_id
+       LEFT JOIN projects p_kb ON p_kb.id = ks.project_id AND ks.kind = 'project'
        JOIN file_objects f ON f.id = kpf.file_id
        LEFT JOIN file_text_extracts fte ON fte.file_id = f.id AND fte.version = f.version
        WHERE kp.kind = 'page' AND kp.status = 'published' AND ks.archived_at IS NULL
-         AND f.deleted_at IS NULL AND f.scan_status <> 'infected'
+         AND ks.read_mode = 'all'
+         AND (ks.kind <> 'project' OR (p_kb.id IS NOT NULL AND p_kb.visibility = 'open'))
+         AND f.deleted_at IS NULL AND f.derived_from IS NULL AND f.scan_status <> 'infected'
          AND f.size > 0 AND f.size <= $1 AND f.id > $2::uuid
          AND ${SUPPORTED_OCR_FORMAT_SQL}
          AND ${opts.needsOcrSql}`,
@@ -141,13 +147,17 @@ function buildCombinedBackfillSql(opts: {
        JOIN conversations c ON c.id = m.conversation_id
        LEFT JOIN letters l_chat ON l_chat.id = c.letter_id AND c.type = 'letter'
        LEFT JOIN tasks t_chat ON t_chat.id = c.task_id AND c.type = 'task'
+       LEFT JOIN projects p_chat ON p_chat.id = c.project_id
+       LEFT JOIN projects p_task ON p_task.id = t_chat.project_id
+       LEFT JOIN projects p_letter ON p_letter.id = l_chat.project_id
        JOIN file_objects f ON f.id = ma.file_id
        LEFT JOIN file_text_extracts fte ON fte.file_id = f.id AND fte.version = f.version
        WHERE ma.message_id IS NOT NULL AND ma.kind IN ('file', 'image')
          AND m.deleted_at IS NULL AND m.obliterated = false
-         AND (c.type <> 'letter' OR (l_chat.id IS NOT NULL AND l_chat.confidential = false AND l_chat.deleted_at IS NULL))
-         AND (c.type <> 'task' OR (t_chat.id IS NOT NULL AND t_chat.confidential = false AND t_chat.deleted_at IS NULL))
-         AND f.deleted_at IS NULL AND f.scan_status <> 'infected'
+         AND (c.project_id IS NULL OR (p_chat.id IS NOT NULL AND p_chat.visibility = 'open'))
+         AND (c.type <> 'letter' OR (l_chat.id IS NOT NULL AND l_chat.confidential = false AND l_chat.deleted_at IS NULL AND (l_chat.project_id IS NULL OR (p_letter.id IS NOT NULL AND p_letter.visibility = 'open'))))
+         AND (c.type <> 'task' OR (t_chat.id IS NOT NULL AND t_chat.confidential = false AND t_chat.deleted_at IS NULL AND (t_chat.project_id IS NULL OR (p_task.id IS NOT NULL AND p_task.visibility = 'open'))))
+         AND f.deleted_at IS NULL AND f.derived_from IS NULL AND f.scan_status <> 'infected'
          AND f.size > 0 AND f.size <= $1 AND f.id > $2::uuid
          AND ${SUPPORTED_OCR_FORMAT_SQL}
          AND ${opts.needsOcrSql}`,

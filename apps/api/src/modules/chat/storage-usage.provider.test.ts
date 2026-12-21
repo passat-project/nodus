@@ -106,4 +106,114 @@ describe('ChatStorageUsageContributor (#1238, ADR-0050)', () => {
     expect(map.get(F_NEWS)?.source).toBe('group_chat');
     expect(map.get(F_NEWS)?.contextLabel).toBe('Новости компании');
   });
+
+  it('через letterPrivacyStates помечает незарегистрированное письмо (letter_confidential) и письмо секретного проекта (secret_project)', async () => {
+    const fDraft = '55000000-0000-4000-8000-000000000021';
+    const fSecretProj = '55000000-0000-4000-8000-000000000022';
+    const fOpenProj = '55000000-0000-4000-8000-000000000023';
+    const attRows = [
+      {
+        fileId: fDraft,
+        conversationId: 'c-1',
+        type: 'letter',
+        title: 'Черновик',
+        letterId: 'l-draft',
+        taskId: null,
+        projectId: null,
+        userMin: null,
+        userMax: null,
+        deletedMessage: false,
+      },
+      {
+        fileId: fSecretProj,
+        conversationId: 'c-2',
+        type: 'letter',
+        title: 'Секретный проект',
+        letterId: 'l-sec-proj',
+        taskId: null,
+        projectId: null,
+        userMin: null,
+        userMax: null,
+        deletedMessage: false,
+      },
+      {
+        fileId: fOpenProj,
+        conversationId: 'c-3',
+        type: 'letter',
+        title: 'Открытое',
+        letterId: 'l-open',
+        taskId: null,
+        projectId: null,
+        userMin: null,
+        userMax: null,
+        deletedMessage: false,
+      },
+    ];
+
+    let queryIdx = 0;
+    const prisma = {
+      $queryRaw: vi.fn(async () => {
+        queryIdx += 1;
+        return queryIdx === 1 ? attRows : [];
+      }),
+    };
+    const letterChat = {
+      letterPrivacyStates: vi.fn(
+        async () =>
+          new Map([
+            [
+              'l-draft',
+              { confidential: false, registeredAt: null, deletedAt: null, projectId: null },
+            ],
+            [
+              'l-sec-proj',
+              {
+                confidential: false,
+                registeredAt: new Date('2026-12-01T00:00:00Z'),
+                deletedAt: null,
+                projectId: 'p-secret',
+              },
+            ],
+            [
+              'l-open',
+              {
+                confidential: false,
+                registeredAt: new Date('2026-12-01T00:00:00Z'),
+                deletedAt: null,
+                projectId: 'p-open',
+              },
+            ],
+          ]),
+      ),
+    };
+    const projectReader = {
+      knowledgeStates: vi.fn(
+        async () =>
+          new Map([
+            ['p-secret', { status: 'active', visibility: 'secret', name: 'Секрет' }],
+            ['p-open', { status: 'active', visibility: 'open', name: 'Открытый' }],
+          ]),
+      ),
+    };
+
+    const provider = new ChatStorageUsageContributor(
+      prisma as never,
+      {} as never,
+      letterChat as never,
+      undefined,
+      projectReader as never,
+    );
+
+    const map = await provider.inspectFileIds([fDraft, fSecretProj, fOpenProj]);
+    expect(map.get(fDraft)).toMatchObject({
+      confidential: true,
+      privacyDomains: ['letter_confidential'],
+    });
+    expect(map.get(fSecretProj)).toMatchObject({
+      confidential: true,
+      privacyDomains: ['secret_project'],
+    });
+    expect(map.get(fOpenProj)?.confidential).toBe(false);
+    expect(map.get(fOpenProj)?.privacyDomains).toBeUndefined();
+  });
 });

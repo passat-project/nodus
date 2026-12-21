@@ -12,21 +12,22 @@ import type { UserProfileReader } from '../../../core/ports/user-profile.port.js
 import { Prisma } from '../../../generated/prisma/client.js';
 import { classifyFileCategory } from './storage-category.util.js';
 import { fallbackStorageOwner, loadStorageOwners } from './storage-owners.util.js';
+import { sqlUsageVisible, type StorageVisibilityScope } from './storage-privacy.util.js';
 
 const MAX_USAGES_LIST = 200;
 const MAX_EXPANDED_GROUP_IDS = 1000;
 
 /**
- * Возвращает список всех видимых активных привязок (мест использования) физического файла (#1504).
- * Без права `correspondence.view_confidential` конфиденциальные письма скрыты (fail-closed).
+ * Возвращает список всех видимых активных привязок (мест использования) физического файла (#1504, #1709).
+ * Скрывает недоступные домены приватности строго fail-closed в SQL.
  */
 export async function listFileUsagesQuery(
   prisma: PrismaService,
   userProfiles: UserProfileReader,
   fileId: string,
-  canViewConfidential: boolean,
+  scopeOrFlag: StorageVisibilityScope | boolean,
 ): Promise<StorageFileUsagesResponse> {
-  const confClause = canViewConfidential ? Prisma.empty : Prisma.sql`AND NOT fui.confidential`;
+  const confClause = Prisma.sql`AND ${sqlUsageVisible('fui', scopeOrFlag)}`;
 
   const targets = await prisma.$queryRaw<Array<{ id: string; blobId: string | null }>>(Prisma.sql`
     SELECT fo.id, fo.blob_id AS "blobId"
@@ -116,23 +117,21 @@ export async function listFileUsagesQuery(
  * Расширяет переданные `fileIds` до всех видимых корневых привязок тех же физических CAS-блобов (#1504):
  * - при `onlyTrashed = false` ищет активные привязки (для «Удалить все копии в корзину»);
  * - при `onlyTrashed = true` ищет удалённые привязки в корзине (для «Восстановить» / «Удалить навсегда»);
- * - при `!canViewConfidential` применяет fail-closed `EXISTS (file_usage_index ... NOT confidential)`,
- *   чтобы не затронуть конфиденциальные письма и не создать 403/409-оракул.
+ * - при ограниченном `scopeOrFlag` применяет fail-closed предикат `sqlUsageVisible`
+ *   по доменам приватности `file_usage_index`, чтобы не затронуть скрытые файлы и не создать оракул.
  */
 export async function expandGroupFileIdsQuery(
   prisma: PrismaService,
   fileIds: readonly string[],
   onlyTrashed: boolean,
-  canViewConfidential: boolean,
+  scopeOrFlag: StorageVisibilityScope | boolean,
 ): Promise<string[]> {
   if (fileIds.length === 0) return [];
   const unique = [...new Set(fileIds)];
   const deletedClause = onlyTrashed
     ? Prisma.sql`fo.deleted_at IS NOT NULL`
     : Prisma.sql`fo.deleted_at IS NULL`;
-  const confClause = canViewConfidential
-    ? Prisma.empty
-    : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo.id AND NOT fui_v.confidential)`;
+  const confClause = Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo.id AND ${sqlUsageVisible('fui_v', scopeOrFlag)})`;
 
   const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     WITH seed_blobs AS (
@@ -167,11 +166,9 @@ export async function expandGroupFileIdsQuery(
  */
 export async function readTopSavedFilesQuery(
   prisma: PrismaService,
-  canViewConfidential: boolean,
+  scopeOrFlag: StorageVisibilityScope | boolean,
 ): Promise<StorageTopSavedFile[]> {
-  const confClause = canViewConfidential
-    ? Prisma.empty
-    : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo.id AND NOT fui_v.confidential)`;
+  const confClause = Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo.id AND ${sqlUsageVisible('fui_v', scopeOrFlag)})`;
 
   const rows = await prisma.$queryRaw<
     Array<{

@@ -3,7 +3,42 @@ import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
-import type { LetterFeedMeta } from './letter-chat-reader.port.js';
+import type { LetterFeedMeta, LetterStoragePrivacyState } from './letter-chat-reader.port.js';
+
+/** Батчево загружает состояние приватности писем для классификации вложений чата в «Хранилище» (#1709). */
+export async function loadLetterPrivacyStates(
+  letters: {
+    visibilityRows(
+      ids: readonly string[],
+      tx?: TransactionClient,
+    ): Promise<
+      Array<{
+        id: string;
+        confidential: boolean;
+        registeredAt: Date | null;
+        deletedAt: Date | null;
+        projectId: string | null;
+      }>
+    >;
+  },
+  ids: readonly string[],
+  tx?: TransactionClient,
+): Promise<Map<string, LetterStoragePrivacyState>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = tx ? await letters.visibilityRows(unique, tx) : await letters.visibilityRows(unique);
+  return new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        confidential: r.confidential,
+        registeredAt: r.registeredAt,
+        deletedAt: r.deletedAt,
+        projectId: r.projectId,
+      },
+    ]),
+  );
+}
 
 /** Загружает метаданные пачки писем для карточек общей «Ленты» проекта (#456). */
 export async function loadLetterFeedMeta(

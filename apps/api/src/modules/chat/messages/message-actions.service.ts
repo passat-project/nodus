@@ -26,6 +26,7 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { loadValidatedThreadRoot } from './messages-send-guards.js';
 import {
@@ -69,6 +70,8 @@ export class MessageActionsService {
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     // #1395: синхронная запись обратных ссылок при пересылке (копии + комментарий).
     @Optional() private readonly backlinks?: BacklinksWriteRepository,
+    // #1709 (ADR-0050): проверка секретности проекта беседы при пересылке.
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   // ===== Пересылка =====
@@ -131,6 +134,7 @@ export class MessageActionsService {
           this.taskChat,
           body.sourceConversationId,
           tx,
+          this.projectReader,
         );
         if (sourceConfidential) {
           throw DomainException.forbidden(
@@ -143,6 +147,7 @@ export class MessageActionsService {
           this.taskChat,
           targetConversationId,
           tx,
+          this.projectReader,
         );
         if (targetConfidential) {
           throw DomainException.forbidden(

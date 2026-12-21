@@ -5,6 +5,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
+import { inspectRootIdsWithDerived } from '../admin/storage-owners.util.js';
 import { STAGING_KEY_PREFIX } from './blob-key.util.js';
 import { ContentBlobService } from './content-blob.service.js';
 import { FilesTrashRepository, STORAGE_TRASH_RETENTION_DAYS } from './files-trash.repository.js';
@@ -71,7 +72,7 @@ export class FilesTrashPurgeSweeper {
 
         let safeIds = ids;
         if (this.usageRegistry) {
-          const usages = await this.usageRegistry.inspectFileIds(ids, tx);
+          const usages = await inspectRootIdsWithDerived(tx, this.usageRegistry, ids, tx);
           safeIds = [];
           for (const id of ids) {
             if (usages.get(id)?.locked) skippedLockedIds.push(id);
@@ -126,21 +127,20 @@ export class FilesTrashPurgeSweeper {
       const unclaimedIds = await this.usageRegistry.runCleanup('unclaimed-and-exports');
       const staleIds = await this.usageRegistry.runCleanup('stale-avatars-and-previews');
       const auxCandidates = [...new Set([...unclaimedIds, ...staleIds])];
-      if (auxCandidates.length > 0) {
+      // Разбиваем уборку служебных файлов на чанки по 200, чтобы не превышать таймаут транзакции (10 с, #1709).
+      for (let i = 0; i < auxCandidates.length; i += 200) {
+        const chunk = auxCandidates.slice(i, i + 200);
         const aux = await this.txRunner.run(async (tx) => {
-          const collected = await this.trashRepo.collectAndDeleteInTx(tx, auxCandidates, {
+          const collected = await this.trashRepo.collectAndDeleteInTx(tx, chunk, {
             onlyRoots: true,
             beforeMutate: async (lockedIds) => {
-              const fresh = await this.usageRegistry!.inspectFileIds(lockedIds, tx);
+              // Разворачиваем derivedFrom и разрешаем удаление СТРОГО без живых привязок (#1709).
+              const fresh = await inspectRootIdsWithDerived(tx, this.usageRegistry!, lockedIds, tx);
               return lockedIds.filter((id) => {
                 const rec = fresh.get(id);
-                return (
-                  !rec ||
-                  (!rec.locked &&
-                    (rec.source === 'orphan' ||
-                      rec.source === 'export' ||
-                      rec.source === 'link_preview'))
-                );
+                if (!rec) return true;
+                if (rec.locked) return false;
+                return rec.source === 'orphan' || rec.deletedContextOnly === true;
               });
             },
           });
@@ -158,7 +158,7 @@ export class FilesTrashPurgeSweeper {
           this.trashRepo.invalidateMetaCache(aux.allDeletedIds);
         }
         await this.contentBlobs.finalizeDeletingBlobs(aux.deletingBlobs, aux.legacyKeys);
-        cleanedAuxCount = aux.deletedIds.length;
+        cleanedAuxCount += aux.deletedIds.length;
         freedBytes += aux.freedBytes;
       }
     }

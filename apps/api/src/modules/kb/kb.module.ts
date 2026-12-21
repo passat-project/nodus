@@ -5,6 +5,7 @@ import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { KbAccessCoreModule } from './kb-access-core.module.js';
 import { KbDashboardProvider } from './dashboard/kb-dashboard.provider.js';
+import { KbFilePurgedHandler } from './events/kb-file-purged.handler.js';
 import { KbFilesController } from './kb-files.controller.js';
 import { KbFilesService } from './kb-files.service.js';
 import { KbGuideSyncRepository } from './kb-guide-sync.repository.js';
@@ -50,8 +51,9 @@ import { KbSpacesService } from './kb-spaces.service.js';
     // Источник поисковой проекции «статья БЗ» (находится SearchSourceRegistry через DiscoveryService).
     KbSearchSourceProvider,
     KbDashboardProvider,
-    // Контрибьютор принадлежности файлов БЗ для «Хранилища» (#1238).
+    // Контрибьютор принадлежности файлов БЗ для «Хранилища» (#1238) и уборка сирот при purge (#1709).
     KbStorageUsageContributor,
+    KbFilePurgedHandler,
   ],
 })
 export class KbModule {}

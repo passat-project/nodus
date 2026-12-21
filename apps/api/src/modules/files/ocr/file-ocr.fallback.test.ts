@@ -128,11 +128,13 @@ describe('FileOcrService: fallback PDF-triage через inspectPdfPages', () =>
       1,
       expect.objectContaining({ pages: [1, 2], fileKind: 'pdf' }),
       1,
+      { throwOnError: true },
     );
     expect(queue.enqueueChunk).toHaveBeenNthCalledWith(
       50,
       expect.objectContaining({ pages: [99, 100], fileKind: 'pdf' }),
       10,
+      { throwOnError: true },
     );
     expect(pagesRepo.saveExtractSummary).toHaveBeenCalledWith(
       expect.objectContaining({ totalPages: 150, ocrStatus: 'pending' }),

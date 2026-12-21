@@ -31,7 +31,7 @@ const SOURCE_PRIORITY: Record<StorageSource, number> = {
 };
 
 /** Сливает две записи принадлежности одного `fileId`: побеждает более приоритетный
- *  источник, а защитные флаги `locked` и `confidential` объединяются по ИЛИ. */
+ *  источник, а защитные флаги `locked`, `confidential` и `privacyDomains` объединяются по ИЛИ. */
 export function mergeStorageUsage(
   current: StorageFileUsageRecord | undefined,
   incoming: StorageFileUsageRecord,
@@ -39,11 +39,26 @@ export function mergeStorageUsage(
   if (!current) return incoming;
   const currentRank = SOURCE_PRIORITY[current.source] ?? 99;
   const incomingRank = SOURCE_PRIORITY[incoming.source] ?? 99;
-  const primary = incomingRank < currentRank ? incoming : current;
+  // Живая привязка приоритетнее записи «только из удалённого контекста» (корзина, #1709).
+  let primary: StorageFileUsageRecord;
+  if (current.deletedContextOnly && !incoming.deletedContextOnly) {
+    primary = incoming;
+  } else if (!current.deletedContextOnly && incoming.deletedContextOnly) {
+    primary = current;
+  } else {
+    primary = incomingRank < currentRank ? incoming : current;
+  }
+  const mergedDomains = [
+    ...new Set([...(current.privacyDomains ?? []), ...(incoming.privacyDomains ?? [])]),
+  ].sort();
   return {
     ...primary,
     locked: current.locked || incoming.locked,
-    confidential: current.confidential || incoming.confidential,
+    confidential: current.confidential || incoming.confidential || mergedDomains.length > 0,
+    ...(mergedDomains.length > 0 ? { privacyDomains: mergedDomains } : {}),
+    ...(current.deletedContextOnly && incoming.deletedContextOnly
+      ? { deletedContextOnly: true }
+      : { deletedContextOnly: undefined }),
   };
 }
 

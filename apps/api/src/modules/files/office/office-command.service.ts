@@ -39,10 +39,15 @@ export class OfficeCommandService {
     this.logger.setContext(OfficeCommandService.name);
   }
 
-  /** Отключить пользователя от редактирования конкретного документа. */
+  /** Отключить пользователя от документа в DS (совместимо с `purposeCheck` DS >= 10.0). */
   async dropUser(documentKey: string, userId: string): Promise<OfficeDropResult> {
     if (!this.config.enabled) return 'permanent';
-    const token = await this.tokens.sign({ c: 'drop', key: documentKey, users: [userId] });
+    const token = await this.tokens.sign({
+      c: 'drop',
+      key: documentKey,
+      users: [userId],
+      operation: 'command',
+    });
     let lastNotFound: Error | null = null;
     for (const path of COMMAND_PATHS) {
       const response = await fetch(`${this.config.internalUrl}${path}`, {
