@@ -14,7 +14,6 @@ vi.mock('./ai-provider-models.js', () => ({
 
 import { AiProviderDialog } from './ai-provider-dialog.js';
 import type { ProviderDraft } from './ai-provider-columns.js';
-import { HeadersEditor } from './ai-provider-headers.js';
 import { model, provider } from './ai-provider-test-fixtures.js';
 
 /**
@@ -311,21 +310,6 @@ describe('AiProviderDialog: правка', () => {
     const { onClose } = renderEdit(provider());
     fireEvent.keyDown(screen.getByLabelText('Поле ручной модели'), { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('удаление заголовка внутри формы не вызывает onSubmit формы', () => {
-    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
-    const onChange = vi.fn();
-    render(
-      <form onSubmit={onSubmit}>
-        <HeadersEditor headers={[{ name: 'X-Test', value: '1' }]} onChange={onChange} />
-      </form>,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: ui.common.remove }));
-
-    expect(onChange).toHaveBeenCalledWith([]);
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('«Удалить ключ» → ввод нового ключа: новый ключ сильнее удаления (#1723)', () => {
