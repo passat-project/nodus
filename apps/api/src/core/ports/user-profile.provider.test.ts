@@ -98,3 +98,49 @@ describe('UserProfileProvider.findRefs: TTL аватара (#1325)', () => {
     });
   });
 });
+
+describe('UserProfileProvider — методы уволенных сотрудников (#1686)', () => {
+  it('searchAllByDisplayName ищет без фильтра status (вкл. уволенных)', async () => {
+    const findMany = vi.fn(async () => [
+      { id: 'u-fired', displayName: 'Иванов П.', avatarFileId: null, status: 'deactivated' },
+    ]);
+    const provider = new UserProfileProvider({ user: { findMany } } as never, {} as never);
+
+    const refs = await provider.searchAllByDisplayName('Иванов', 10);
+    expect(refs).toEqual([
+      { id: 'u-fired', displayName: 'Иванов П.', avatarUrl: null, status: 'deactivated' },
+    ]);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { displayName: { contains: 'Иванов', mode: 'insensitive' } },
+        take: 10,
+      }),
+    );
+  });
+
+  it('findDeactivatedUserIds возвращает только status=deactivated и пропускает пустой вход', async () => {
+    const findMany = vi.fn(async () => [{ id: 'u-fired' }]);
+    const provider = new UserProfileProvider({ user: { findMany } } as never, {} as never);
+
+    expect(await provider.findDeactivatedUserIds([])).toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
+
+    expect(await provider.findDeactivatedUserIds(['u-active', 'u-fired'])).toEqual(['u-fired']);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u-active', 'u-fired'] }, status: 'deactivated' },
+      select: { id: true },
+    });
+  });
+
+  it('listDeactivatedIds возвращает id всех уволенных сотрудников по возрастанию id', async () => {
+    const findMany = vi.fn(async () => [{ id: 'u-1' }, { id: 'u-2' }]);
+    const provider = new UserProfileProvider({ user: { findMany } } as never, {} as never);
+
+    expect(await provider.listDeactivatedIds()).toEqual(['u-1', 'u-2']);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { status: 'deactivated' },
+      select: { id: true },
+      orderBy: [{ id: 'asc' }],
+    });
+  });
+});
