@@ -137,19 +137,40 @@ export class TaskSearchSourceProvider implements SearchSourceProvider {
         activeProjectIds.push(row.projectId);
       }
     });
-    const [extracted, secretProjectIds] = await Promise.all([
+    const uniqueProjectIds = [
+      ...new Set(activeProjectIds.filter((id): id is string => id !== null)),
+    ];
+    const [extracted, secretProjectIds, projectCodeById] = await Promise.all([
       extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues),
       loadSecretProjectIdsFailClosed(this.projects, activeProjectIds),
+      loadProjectCodes(this.projects, uniqueProjectIds),
     ]);
     const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
-    return rows.map((row, index) => toDocument(row, attrsByIndex.get(index), secretProjectIds));
+    return rows.map((row, index) =>
+      toDocument(row, attrsByIndex.get(index), secretProjectIds, projectCodeById),
+    );
   }
+}
+
+/** Батчем загружает эффективные шифры проектов для индексации задач по шифру проекта (#1774). */
+async function loadProjectCodes(
+  projects: ProjectReader | undefined,
+  projectIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (!projects?.refs || projectIds.length === 0) return new Map();
+  const refs = await projects.refs(projectIds);
+  const map = new Map<string, string>();
+  for (const ref of refs) {
+    if (ref.code) map.set(ref.id, ref.code);
+  }
+  return map;
 }
 
 function toDocument(
   row: TaskRow,
   extractedAttrs?: SearchableCustomAttrsResult,
   secretProjectIds?: ReadonlySet<string>,
+  projectCodeById?: ReadonlyMap<string, string>,
 ): SearchSourceDocument {
   if (row.deletedAt !== null) {
     return {
@@ -159,7 +180,10 @@ function toDocument(
       sourceUpdatedAt: row.deletedAt,
     };
   }
-  const keywords = [`ПП-${row.number}`, extractedAttrs?.keywords].filter(Boolean).join(' ');
+  const projectCode = row.projectId ? (projectCodeById?.get(row.projectId) ?? null) : null;
+  const keywords = [`ПП-${row.number}`, projectCode, extractedAttrs?.keywords]
+    .filter(Boolean)
+    .join(' ');
   const isSecretProject = row.projectId !== null && Boolean(secretProjectIds?.has(row.projectId));
   return {
     type: 'task',
@@ -185,6 +209,9 @@ function toDocument(
       typeId: row.typeId,
       deadline: row.deadline?.toISOString() ?? null,
       projectId: row.projectId,
+      // Пробрасываем шифр родительского проекта в `payload.code` для быстрого поиска задач
+      // по шифру через частичный B-tree индекс `search_documents_code_lower_prefix_idx` (#1774).
+      ...(projectCode ? { code: projectCode } : {}),
       ...(extractedAttrs && extractedAttrs.attrs.length > 0 ? { attrs: extractedAttrs.attrs } : {}),
     },
     sourceCreatedAt: row.createdAt,

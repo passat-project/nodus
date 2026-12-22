@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { stripHighlightedAuthorPrefix } from './search-hit.mapper.js';
 import {
+  buildPrefixTsQuery,
   clampSearchText,
   digitsOf,
   likePrefixPattern,
@@ -71,5 +72,13 @@ describe('текст поисковой проекции (#952)', () => {
       stripHighlightedAuthorPrefix('\u0001Иванов Иван: смета\u0002 готова', ' Иванов Иван '),
     ).toBe('\u0001смета\u0002 готова');
     expect(stripHighlightedAuthorPrefix('Без автора', null)).toBe('Без автора');
+  });
+
+  it('buildPrefixTsQuery поддерживает minTokenLength=3 для отключения 2-буквенных префиксов в OCR (#1774)', () => {
+    expect(buildPrefixTsQuery('Ша')).toBe('Ша:*');
+    expect(buildPrefixTsQuery('Ша', 3)).toBeNull();
+    expect(buildPrefixTsQuery('Шай', 3)).toBe('Шай:*');
+    expect(buildPrefixTsQuery('АС КЖ', 3)).toBeNull();
+    expect(buildPrefixTsQuery('АС договор', 3)).toBe('договор:*');
   });
 });

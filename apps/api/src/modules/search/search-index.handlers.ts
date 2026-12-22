@@ -10,6 +10,7 @@ import {
   FILE_EVENTS,
   KB_EVENTS,
   PROJECT_EVENTS,
+  SYSTEM_FIELD_IDS,
   TASK_EVENTS,
   type DomainEvent,
   type SearchSourceType,
@@ -197,16 +198,24 @@ export class SearchIndexRunner {
         // (`project_node`, `task`, `letter`, `kb_page`, `message`), синхронно очищая чанки (W11-01, #1709).
         if (projectFields.includes('visibility') || typeof payload['visibility'] === 'string') {
           await this.index.reindexProjectVisibilityCascade(projectId);
-        } else if (
+          return;
+        }
+        if (
           typeof payload['archived'] === 'boolean' ||
           projectFields.includes('status') ||
           projectFields.includes('archivedAt')
         ) {
-          if (payload['archived'] === true) {
-            await this.index.indexNodesByProject(projectId);
-          } else {
-            await this.index.indexNodesByProject(projectId, { clearTombstones: true });
-          }
+          await (payload['archived'] === true
+            ? this.index.indexNodesByProject(projectId)
+            : this.index.indexNodesByProject(projectId, { clearTombstones: true }));
+        }
+        // Смена системного атрибута «Шифр» проекта обновляет `payload.code`/`keywords` у его задач (#1774).
+        if (
+          projectFields.includes(`cf.${SYSTEM_FIELD_IDS.projectCode}`) ||
+          projectFields.includes('code') ||
+          'code' in payload
+        ) {
+          await this.index.indexByProject('task', projectId);
         }
         return;
       }

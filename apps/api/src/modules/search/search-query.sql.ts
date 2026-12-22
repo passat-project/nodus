@@ -10,7 +10,12 @@ import {
   filePagesLegSql,
   type AttachmentTrgmCandidate,
 } from './search-query-attachments.sql.js';
-import { buildTsqExpr, cursorPredicateSql, type SearchCursor } from './search-query-tsq.sql.js';
+import {
+  buildAttachmentTsqExpr,
+  buildTsqExpr,
+  cursorPredicateSql,
+  type SearchCursor,
+} from './search-query-tsq.sql.js';
 
 export type { SearchCursor };
 
@@ -60,6 +65,12 @@ export interface SearchSqlParams {
   secretProjectIds?: readonly string[];
   /** Предвычисленные кандидаты мягкого `pg_trgm` fallback по `file_text_pages` (#1250). */
   attachmentTrgmHits?: readonly AttachmentTrgmCandidate[];
+  /**
+   * Предвычисленные `file_id` вложений узкого скоупа (`conversationId`/`projectId`, #1774):
+   * `undefined` — глобальный ограниченный путь, `[]` — вложений нет (0 мс на ветки `file_text_pages`),
+   * непустой массив — bind-фильтр `ftp.file_id = ANY(...)` для `BitmapAnd`.
+   */
+  scopedAttachmentFileIds?: readonly string[];
   /** Отключить `trgm_leg` по `doc.title` для длинных естественных вопросов (`> 4` слов, #1269). */
   disableTitleTrigram?: boolean;
   from?: Date;
@@ -149,6 +160,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
     p.counterpartyIds.length === 0 ? Prisma.empty : Prisma.sql`UNION ALL SELECT * FROM cp_leg`;
   return Prisma.sql`
     WITH tsq AS (SELECT ${buildTsqExpr(p.q)} AS q),
+    att_tsq AS (SELECT ${buildAttachmentTsqExpr(p.q)} AS q),
     exact_leg AS (
       SELECT doc.source_type, doc.source_id, 1.0::float8 AS score_base, 'exact'::text AS leg
       FROM search_documents doc
@@ -170,7 +182,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
         LIMIT 300
       ) ranked
     ),
-    ${filePagesLegSql(base, p.sort)},
+    ${filePagesLegSql(base, p.sort, p.scopedAttachmentFileIds)},
     trgm_leg AS (
       ${
         p.disableTitleTrigram
@@ -230,6 +242,7 @@ export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Pri
       : Prisma.sql`OR doc.counterparty_id = ANY(${[...p.counterpartyIds]}::uuid[])`;
   return Prisma.sql`
     WITH tsq AS (SELECT ${buildTsqExpr(p.q)} AS q),
+    att_tsq AS (SELECT ${buildAttachmentTsqExpr(p.q)} AS q),
     doc_matches AS (
       SELECT doc.source_type, doc.source_id,
              (search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q) AS doc_fts,
@@ -238,7 +251,7 @@ export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Pri
       WHERE ${base}
         AND (${exactCondition(p)} OR search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q ${trigram} ${counterparty})
     ),
-    att_matches AS (${attachmentFtsMatchesCteSql(base)}),
+    att_matches AS (${attachmentFtsMatchesCteSql(base, p.scopedAttachmentFileIds)}),
     combined AS (
       SELECT source_type, source_id, bool_or(doc_fts) AS doc_fts, bool_or(att_fts) AS att_fts
       FROM (SELECT * FROM doc_matches UNION ALL SELECT * FROM att_matches ${attTrgmUnion}) u
@@ -338,7 +351,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
              THEN ts_headline('russian', s.body, tsq.q, ${HEADLINE_OPTIONS})
              ELSE ''
            END AS body_headline
-    FROM scored s, tsq
+    FROM scored s, tsq, att_tsq
     ${cursor}
     ${order}
     LIMIT ${p.limit + 1}

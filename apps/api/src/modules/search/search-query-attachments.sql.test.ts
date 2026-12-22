@@ -10,14 +10,28 @@ import {
   filePagesLegSql,
   hasLongWordForAttachmentTrgm,
   mapAttachmentTrgmRows,
+  scopedAttachmentFileIdsSql,
 } from './search-query-attachments.sql.js';
+import { buildAttachmentTsqExpr, buildTsqExpr } from './search-query-tsq.sql.js';
 
-describe('search-query-attachments.sql (#1250)', () => {
+describe('search-query-attachments.sql (#1250, #1774)', () => {
   it('hasLongWordForAttachmentTrgm включает fallback только для слов ≥ 5 букв', () => {
     expect(hasLongWordForAttachmentTrgm('договор')).toBe(true);
     expect(hasLongWordForAttachmentTrgm('ГОСТ 21.1101')).toBe(false);
     expect(hasLongWordForAttachmentTrgm('акт № 12')).toBe(false);
     expect(hasLongWordForAttachmentTrgm('concrete')).toBe(true);
+  });
+
+  it('buildAttachmentTsqExpr отключает префикс :* для коротких 2-буквенных токенов (#1774)', () => {
+    // В основной таблице `search_documents` префикс для 2 букв сохраняется (`Ша:*`).
+    expect(buildTsqExpr('Ша').sql).toContain('|| to_tsquery(');
+    // В `file_text_pages` для 2-буквенного «Ша» префикс `:*` отключён (только `websearch_to_tsquery`).
+    expect(buildAttachmentTsqExpr('Ша').sql).not.toContain('|| to_tsquery(');
+    expect(buildAttachmentTsqExpr('АС КЖ').sql).not.toContain('|| to_tsquery(');
+    // Для токенов длиной ≥ 3 символов префикс `:*` работает.
+    const threeChar = buildAttachmentTsqExpr('Шай');
+    expect(threeChar.sql).toContain('|| to_tsquery(');
+    expect(threeChar.values).toContain('Шай:*');
   });
 
   it('mapAttachmentTrgmRows помечает скриншоты [скриншот] и страницы PDF [стр. N] без C0', () => {
@@ -49,16 +63,18 @@ describe('search-query-attachments.sql (#1250)', () => {
     expect(hits[1]?.snippet).toContain('[стр. 14]');
   });
 
-  it('генерирует безопасный параметризованный SQL для заголовков, триграмм и CTE', () => {
+  it('генерирует безопасный ограниченный SQL для заголовков, триграмм, att_matches и file_pages_leg (#1774)', () => {
     const headline = attachmentHeadlineSql('MaxWords=24');
     expect(headline.sql).toContain("WHEN fte.kind = 'image' THEN '[скриншот] '");
+    expect(headline.sql).toContain('att_tsq.q');
     expect(headline.sql).not.toContain('\\x00');
 
     const trgmSql = attachmentTrgmCandidatesSql('реконструкция', Prisma.sql`TRUE`);
+    expect(trgmSql.sql).toContain('trgm_pages AS MATERIALIZED');
     expect(trgmSql.sql).toContain('<% ftp.text');
     expect(trgmSql.sql).toContain('doc.confidential = false');
-    // GIN-совместимый оператор `@>` вместо `= ANY(...)` (#1281).
-    expect(trgmSql.sql).toContain('doc.attachment_file_ids @> ARRAY[ftp.file_id]');
+    // Одиночный GIN overlap `&&` вместо N-кратного Nested Loop по search_documents (#1774).
+    expect(trgmSql.sql).toContain('doc.attachment_file_ids && fa.file_ids');
     // Внешняя сортировка по sim DESC до LIMIT, чтобы source_type алфавитно не вытеснял message.
     expect(trgmSql.sql).toContain(
       'ORDER BY best.sim DESC, best.source_type ASC, best.source_id ASC',
@@ -67,12 +83,16 @@ describe('search-query-attachments.sql (#1250)', () => {
     expect(trgmSql.sql).toContain('substr(');
     expect(trgmSql.sql).toContain('left(top.full_text');
 
-    expect(filePagesLegSql(Prisma.sql`TRUE`).sql).toContain(
-      'doc.attachment_file_ids @> ARRAY[ftp.file_id]',
-    );
-    expect(attachmentFtsMatchesCteSql(Prisma.sql`TRUE`).sql).toContain(
-      'doc.attachment_file_ids @> ARRAY[ftp.file_id]',
-    );
+    const fileLeg = filePagesLegSql(Prisma.sql`TRUE`);
+    expect(fileLeg.sql).toContain('fp_matched_pages AS MATERIALIZED');
+    expect(fileLeg.sql).toContain('doc.attachment_file_ids && fa.file_ids');
+    expect(fileLeg.sql).toContain('att_tsq.q');
+
+    const attMatches = attachmentFtsMatchesCteSql(Prisma.sql`TRUE`);
+    expect(attMatches.sql).toContain('att_matched_pages AS MATERIALIZED');
+    expect(attMatches.sql).toContain('doc.attachment_file_ids && mf.file_ids');
+    expect(attMatches.sql).toContain('att_tsq.q');
+    expect(attMatches.values).toContain(1_001);
 
     expect(attachmentTrgmLegCteSql([])).toEqual(Prisma.empty);
     expect(attachmentTrgmCountUnionSql(Prisma.sql`TRUE`, [])).toEqual(Prisma.empty);
@@ -87,5 +107,32 @@ describe('search-query-attachments.sql (#1250)', () => {
     const trgmCountUnion = attachmentTrgmCountUnionSql(Prisma.sql`TRUE`, [sampleHit]);
     expect(trgmCountUnion.sql).toContain('UNION ALL');
     expect(trgmCountUnion.sql).toContain('(doc.source_type, doc.source_id) IN');
+  });
+
+  it('поддерживает быстрый путь узкого скоупа (scopedFileIds: [] → пропуск, непустой → ANY(uuid[]), #1774)', () => {
+    const fileId = '33333333-3333-4333-8333-333333333333';
+
+    const scopedCollect = scopedAttachmentFileIdsSql(Prisma.sql`doc.conversation_id = 'x'::uuid`);
+    expect(scopedCollect.sql).toContain('unnest(doc.attachment_file_ids)');
+    expect(scopedCollect.sql).toContain('doc.confidential = false');
+    expect(scopedCollect.sql).toContain('doc.ai_excluded = false');
+    expect(scopedCollect.values).toContain(5_001);
+
+    // 0 вложений в скоупе → короткое замыкание без обращения к file_text_pages.
+    expect(attachmentFtsMatchesCteSql(Prisma.sql`TRUE`, []).sql).not.toContain('file_text_pages');
+    expect(filePagesLegSql(Prisma.sql`TRUE`, 'relevance', []).sql).not.toContain('file_text_pages');
+
+    // Непустой список вложений → bind-массив для BitmapAnd.
+    const scopedAtt = attachmentFtsMatchesCteSql(Prisma.sql`TRUE`, [fileId]);
+    expect(scopedAtt.sql).toContain('ftp.file_id = ANY(');
+    expect(scopedAtt.values).toContainEqual([fileId]);
+
+    const scopedLeg = filePagesLegSql(Prisma.sql`TRUE`, 'newest', [fileId]);
+    expect(scopedLeg.sql).toContain('ftp.file_id = ANY(');
+    expect(scopedLeg.values).toContainEqual([fileId]);
+
+    const scopedTrgm = attachmentTrgmCandidatesSql('a.puzikov', Prisma.sql`TRUE`, [fileId]);
+    expect(scopedTrgm.sql).toContain('ftp.file_id = ANY(');
+    expect(scopedTrgm.values).toContainEqual([fileId]);
   });
 });
