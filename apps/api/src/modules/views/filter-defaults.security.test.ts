@@ -105,8 +105,22 @@ function makeHarness() {
 
   const viewsRepo = {
     findById: vi.fn(async (id: string) => {
-      if (id === V_COMPANY) return { id: V_COMPANY, level: 'company', entity: 'task' };
-      if (id === V_PERSONAL) return { id: V_PERSONAL, level: 'personal', entity: 'task' };
+      if (id === V_COMPANY)
+        return {
+          id: V_COMPANY,
+          level: 'company',
+          scopeKind: 'journal',
+          entity: 'task',
+          viewKey: 'tasks.list',
+        };
+      if (id === V_PERSONAL)
+        return {
+          id: V_PERSONAL,
+          level: 'personal',
+          scopeKind: 'journal',
+          entity: 'task',
+          viewKey: 'tasks.list',
+        };
       return null;
     }),
   };

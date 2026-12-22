@@ -140,12 +140,14 @@ describe('WorkspaceFilterSidebar (#1319)', () => {
     fireEvent.change(input, { target: { value: 'Быстрый' } });
     fireEvent.click(screen.getByLabelText(p.includeColumnsLabel));
     fireEvent.click(screen.getByLabelText(p.forAllEmployeesLabel));
+    fireEvent.click(screen.getByLabelText(p.setAsDefaultForAllLabel));
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
       expect(saveFilter).toHaveBeenCalledWith({
         name: 'Быстрый',
         includeColumns: true,
         forAll: true,
+        setAsDefault: true,
       }),
     );
   });

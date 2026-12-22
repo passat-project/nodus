@@ -40,7 +40,9 @@
 - `PUT /views/prefs/:viewKey` — обновление личных `visibleFields` и/или `pinned` (скрепка).
 - `POST /views/company-defaults/apply` — команда администратора «Применить для всех»
   (`viewKey`, `entity`, `applyDefaultFilter`, `defaultViewId`/`defaultBuiltinId`,
-  `applyVisibleFields`, `visibleFields`), инкремент эпох и outbox-событие `views.company_filters_changed`.
+  `applyVisibleFields`, `visibleFields`), проверка совместимости `scopeKind='journal'` и
+  `viewKey` (`isCompanyViewCompatibleWithViewKey`), инкремент эпох и outbox-событие
+  `views.company_filters_changed`.
 - `GET /views` / `GET /views/:id` / `POST /views` / `PATCH /views/:id` / `DELETE /views/:id` —
   CRUD сохранённых фильтров/видов с fail-closed проверкой видимости (404 без оракула).
 - `POST /views/export` / `GET /views/export/:id` — синхронный и фоновый экспорт CSV.

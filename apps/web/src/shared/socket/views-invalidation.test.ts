@@ -67,4 +67,18 @@ describe('pushViewsKeys — таргетированная WS-инвалидац
     expect(handled).toBe(true);
     expect(pushed).toEqual([{ key: JSON.stringify(savedViewsKeys.all), tier: 'list' }]);
   });
+
+  it('при общем фильтре сущности (viewKey === entity) инвалидирует весь префикс workspace', () => {
+    const { batcher, pushed } = batcherOf();
+    pushViewsKeys(batcher, VIEWS_EVENTS.COMPANY_FILTERS_CHANGED, {
+      viewKey: 'employee',
+      entity: 'employee',
+      kind: 'filter',
+    });
+    expect(pushed).toEqual([
+      { key: JSON.stringify([...savedViewsKeys.all, 'workspace']), tier: 'list' },
+      { key: JSON.stringify(savedViewsKeys.journal('employee')), tier: 'list' },
+      { key: JSON.stringify(savedViewsKeys.catalog('employee')), tier: 'list' },
+    ]);
+  });
 });

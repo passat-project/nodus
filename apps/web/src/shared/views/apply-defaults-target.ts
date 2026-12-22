@@ -1,0 +1,130 @@
+import {
+  BUILTIN_TASK_RECENT_14D_ID,
+  effectiveFilterTree,
+  filtersStrings,
+  type FilterGroup,
+  type SavedView,
+} from '@nodus/contracts';
+
+import type { FilterWorkspaceState } from './use-filter-workspace.js';
+import type { FilterPreset } from './use-list-toolbar.js';
+
+/** Черновик из окна «Расширенный фильтр», передаваемый в диалог «Применить для всех». */
+export interface ApplyForAllDraft {
+  editingViewId: string | null;
+  editingBuiltin: string | null;
+  name: string;
+  includeColumns: boolean;
+  tree: FilterGroup | null;
+}
+
+/** Что именно будет закреплено по умолчанию при включённой галочке «Применить для всех». */
+export type ApplyDefaultsTarget =
+  | { kind: 'company'; view: SavedView }
+  | { kind: 'personal'; view: SavedView }
+  | { kind: 'builtin'; builtinId: string; label: string }
+  | { kind: 'draft'; suggestedName: string; tree: FilterGroup; includeColumns: boolean }
+  | { kind: 'clear' };
+
+/** Параметры подтверждения команды Администратора «Применить для всех». */
+export interface ApplyDefaultsConfirmOptions {
+  applyDefaultFilter: boolean;
+  applyVisibleFields: boolean;
+  /** Имя нового общего фильтра при сохранении несохранённых условий перед раскаткой. */
+  newCompanyViewName?: string;
+  /** Повысить указанный личный фильтр до уровня компании перед закреплением. */
+  promoteActivePersonalView?: boolean;
+  /** Явное подтверждение сброса корпоративного фильтра по умолчанию в `null`. */
+  allowClearDefault?: boolean;
+  /** Явный идентификатор сохранённого фильтра (например, выбранного в «Расширенном фильтре»). */
+  targetViewId?: string | null;
+  /** Явный идентификатор встроенного пресета (например, выбранного в «Расширенном фильтре»). */
+  targetBuiltinId?: string | null;
+  /** Несохранённое дерево условий, которое нужно зафиксировать перед раскаткой. */
+  treeOverride?: FilterGroup | null;
+  /** Сохранять ли колонки и сортировку вместе с новым или обновляемым общим фильтром. */
+  includeColumns?: boolean;
+}
+
+/** Возвращает человекочитаемое название встроенного пресета. */
+function builtinLabelOf(builtinId: string, builtinPresets: readonly FilterPreset[]): string {
+  if (builtinId === BUILTIN_TASK_RECENT_14D_ID) return filtersStrings.panel.builtinRecent14d;
+  return builtinPresets.find((p) => p.id === builtinId)?.name ?? builtinId;
+}
+
+/** Проверяет равенство двух деревьев условий по сериализованному JSON. */
+function sameTree(a: FilterGroup | null | undefined, b: FilterGroup | null | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/**
+ * Вычисляет явную цель команды «Применить для всех», чтобы администратор никогда
+ * не получил молчаливый сброс корпоративного дефолта в `null` при несохранённом
+ * или личном фильтре.
+ */
+export function resolveApplyDefaultsTarget({
+  workspace,
+  builtinPresets = [],
+  draft,
+}: {
+  workspace: FilterWorkspaceState;
+  builtinPresets?: readonly FilterPreset[];
+  draft?: ApplyForAllDraft | null;
+}): ApplyDefaultsTarget {
+  if (draft) {
+    if (draft.editingBuiltin) {
+      return {
+        kind: 'builtin',
+        builtinId: draft.editingBuiltin,
+        label: builtinLabelOf(draft.editingBuiltin, builtinPresets),
+      };
+    }
+    const draftView = draft.editingViewId
+      ? workspace.views.find((v) => v.id === draft.editingViewId)
+      : undefined;
+    const matchesSaved =
+      draftView !== undefined &&
+      sameTree(draft.tree, effectiveFilterTree(draftView)) &&
+      draft.includeColumns === draftView.includeColumns;
+    if (matchesSaved) {
+      return draftView.level === 'company'
+        ? { kind: 'company', view: draftView }
+        : { kind: 'personal', view: draftView };
+    }
+    if (draft.tree && draft.tree.items.length > 0) {
+      return {
+        kind: 'draft',
+        suggestedName: draft.name.trim(),
+        tree: draft.tree,
+        includeColumns: draft.includeColumns,
+      };
+    }
+    return { kind: 'clear' };
+  }
+
+  const activeView = workspace.activeViewId
+    ? workspace.views.find((v) => v.id === workspace.activeViewId)
+    : undefined;
+  if (activeView) {
+    return activeView.level === 'company'
+      ? { kind: 'company', view: activeView }
+      : { kind: 'personal', view: activeView };
+  }
+  if (workspace.activeBuiltinId) {
+    return {
+      kind: 'builtin',
+      builtinId: workspace.activeBuiltinId,
+      label: builtinLabelOf(workspace.activeBuiltinId, builtinPresets),
+    };
+  }
+  const fullTree = workspace.serverFilter.fullTree;
+  if (fullTree && fullTree.items.length > 0) {
+    return {
+      kind: 'draft',
+      suggestedName: '',
+      tree: fullTree,
+      includeColumns: false,
+    };
+  }
+  return { kind: 'clear' };
+}

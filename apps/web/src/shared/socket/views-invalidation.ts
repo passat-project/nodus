@@ -18,7 +18,14 @@ export function pushViewsKeys(batcher: KeyBatcher, type: string, payload?: unkno
     return true;
   }
   const { viewKey, entity, kind } = parsed.data;
-  batcher.push([...savedViewsKeys.all, 'workspace', viewKey, entity], 'list');
+  // Когда `saved_views.viewKey === null`, сервер публикует `viewKey: entity` (общий фильтр
+  // всей сущности) — инвалидируем весь префикс `workspace`, иначе поверхности вроде
+  // `directory.employees` или `tasks.list` не перечитаются без F5.
+  if (viewKey === entity) {
+    batcher.push([...savedViewsKeys.all, 'workspace'], 'list');
+  } else {
+    batcher.push([...savedViewsKeys.all, 'workspace', viewKey, entity], 'list');
+  }
   if (kind === 'filter') {
     batcher.push(savedViewsKeys.journal(entity), 'list');
     batcher.push(savedViewsKeys.catalog(entity), 'list');

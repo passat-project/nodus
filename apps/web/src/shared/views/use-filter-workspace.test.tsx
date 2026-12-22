@@ -172,6 +172,12 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
         if (path.startsWith('/views/workspace')) return wsData;
         if (path === '/views' && init?.method === 'POST')
           return { ...PERSONAL_VIEW, id: '00000000-0000-0000-0000-000000000199' };
+        if (path.startsWith('/views/') && init?.method === 'PATCH')
+          return {
+            ...PERSONAL_VIEW,
+            id: '00000000-0000-0000-0000-000000000199',
+            level: 'company',
+          };
         if (path.startsWith('/views/prefs/')) return wsData;
         if (path === '/views/company-defaults/apply') return wsData;
         return undefined;
@@ -219,6 +225,8 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
       await result.current.applyDefaultsForAll({
         applyDefaultFilter: true,
         applyVisibleFields: true,
+        targetViewId: '00000000-0000-0000-0000-000000000199',
+        promoteActivePersonalView: true,
       });
       await result.current.deleteFilter('00000000-0000-0000-0000-000000000199');
     });

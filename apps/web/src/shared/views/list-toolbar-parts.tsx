@@ -3,6 +3,7 @@ import { lazy, Suspense, type MutableRefObject, type ReactNode } from 'react';
 import { filtersStrings, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import type { ApplyDefaultsConfirmOptions, ApplyDefaultsTarget } from './apply-defaults-target.js';
 import type { FilterPanelExt } from './filter-panel.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
@@ -46,11 +47,9 @@ export interface ListToolbarMobileBranchProps<T> {
   applyForAllOpen: boolean;
   setApplyForAllOpen: (open: boolean) => void;
   includeColumnsActive: boolean;
+  applyTarget?: ApplyDefaultsTarget;
   applyForAllBusy: boolean;
-  onConfirmApplyForAll: (opts: {
-    applyDefaultFilter: boolean;
-    applyVisibleFields: boolean;
-  }) => void;
+  onConfirmApplyForAll: (opts: ApplyDefaultsConfirmOptions) => void;
 }
 
 /** Мобильная ветка панели инструментов списка (журнальная или стандартная шторка). */
@@ -62,6 +61,7 @@ export function ListToolbarMobileBranch<T>(p: ListToolbarMobileBranchProps<T>) {
           open={p.applyForAllOpen}
           onOpenChange={p.setApplyForAllOpen}
           includeColumnsActive={p.includeColumnsActive}
+          target={p.applyTarget}
           busy={p.applyForAllBusy}
           onConfirm={p.onConfirmApplyForAll}
         />

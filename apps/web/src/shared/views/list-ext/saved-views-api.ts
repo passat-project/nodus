@@ -199,18 +199,76 @@ export function useProjectSavedViews(projectId: string) {
   });
 }
 
+/** Ранг сортировки видов в списке рабочего пространства (общие → проектные → личные). */
+function savedViewRank(view: SavedView): number {
+  return view.level === 'company' ? 0 : view.level === 'project' ? 1 : 2;
+}
+
+/** Проверяет, видим ли сохранённый вид в указанном кэшированном `workspace`. */
+function isViewVisibleInWorkspace(
+  queryKey: readonly unknown[],
+  old: FilterWorkspaceResponse,
+  view: SavedView,
+): boolean {
+  if (old.entity !== view.entity) return false;
+  const projectId = typeof queryKey[4] === 'string' && queryKey[4].length > 0 ? queryKey[4] : null;
+  const registryId = typeof queryKey[5] === 'string' && queryKey[5].length > 0 ? queryKey[5] : null;
+  if (view.scope.kind === 'journal') {
+    const scopeKey = view.scope.viewKey;
+    return (
+      scopeKey === undefined ||
+      scopeKey === old.viewKey ||
+      (view.entity === 'task' && scopeKey === 'tasks')
+    );
+  }
+  if (view.scope.kind === 'project') {
+    return projectId === view.scope.projectId;
+  }
+  if (view.scope.kind === 'registry') {
+    return registryId === view.scope.registryId;
+  }
+  return false;
+}
+
+/**
+ * Синхронно вставляет или обновляет сохранённый вид во всех закэшированных `workspace`,
+ * чтобы мгновенные последующие действия («Применить для всех», удаление) не натыкались
+ * на гонку фонового рефетча `GET /views/workspace`.
+ */
+function patchWorkspaceCachesWithView(queryClient: QueryClient, view: SavedView): void {
+  const entries = queryClient.getQueriesData<FilterWorkspaceResponse>({
+    queryKey: [...savedViewsKeys.all, 'workspace'],
+  });
+  for (const [queryKey, old] of entries) {
+    if (!old) continue;
+    const exists = old.views.some((item) => item.id === view.id);
+    const visible = isViewVisibleInWorkspace(queryKey, old, view);
+    if (!visible && !exists) continue;
+    const nextViews = visible
+      ? [...old.views.filter((item) => item.id !== view.id), view].sort(
+          (a, b) => savedViewRank(a) - savedViewRank(b) || a.createdAt.localeCompare(b.createdAt),
+        )
+      : old.views.filter((item) => item.id !== view.id);
+    queryClient.setQueryData<FilterWorkspaceResponse>(queryKey, {
+      ...old,
+      views: nextViews,
+    });
+  }
+}
+
 /** Создание настройки (уровень и рамка — по телу; права решает сервер). */
 export function useCreateSavedView() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateSavedViewBody) => api<SavedView>('/views', { method: 'POST', body }),
     onSuccess: (view) => {
-      void queryClient.invalidateQueries({ queryKey: savedViewsKeys.all });
+      patchWorkspaceCachesWithView(queryClient, view);
       if (view.scope.kind === 'journal') {
         queryClient.setQueryData<SavedView[]>(savedViewsKeys.journal(), (old) =>
           old ? [...old, view] : [view],
         );
       }
+      void queryClient.invalidateQueries({ queryKey: savedViewsKeys.all });
     },
   });
 }
@@ -234,7 +292,8 @@ export function useUpdateSavedView() {
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateSavedViewBody }) =>
       api<SavedView>(`/views/${id}`, { method: 'PATCH', body }),
-    onSuccess: () => {
+    onSuccess: (view) => {
+      patchWorkspaceCachesWithView(queryClient, view);
       void queryClient.invalidateQueries({ queryKey: savedViewsKeys.all });
     },
   });

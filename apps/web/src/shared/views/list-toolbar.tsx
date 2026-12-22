@@ -5,6 +5,11 @@ import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import type { AdvancedFilterDialog as AdvancedFilterDialogType } from './advanced-filter-dialog.js';
+import {
+  resolveApplyDefaultsTarget,
+  type ApplyDefaultsConfirmOptions,
+  type ApplyForAllDraft,
+} from './apply-defaults-target.js';
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { isActiveFilter, type FilterFieldDef } from './list-filters.js';
@@ -138,6 +143,7 @@ export function ListToolbar<T>({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [advancedEditViewId, setAdvancedEditViewId] = useState<string | null>(null);
   const [applyForAllOpen, setApplyForAllOpen] = useState(false);
+  const [applyForAllDraft, setApplyForAllDraft] = useState<ApplyForAllDraft | null>(null);
   const [applyForAllBusy, setApplyForAllBusy] = useState(false);
   // Gotcha (docs/gotchas/frontend.md «Radix Popover из фокуса»): открывать панель
   // НА onFocus нельзя — focus приходит на mousedown, слой DismissableLayer
@@ -174,18 +180,24 @@ export function ListToolbar<T>({
     setAdvancedOpen(true);
   };
 
-  const activeSavedView = workspace?.views.find((v) => v.id === workspace.activeViewId);
+  const applyTarget = workspace
+    ? resolveApplyDefaultsTarget({ workspace, builtinPresets, draft: applyForAllDraft })
+    : undefined;
+  const includeColumnsActive =
+    applyTarget?.kind === 'company' || applyTarget?.kind === 'personal'
+      ? applyTarget.view.includeColumns
+      : applyTarget?.kind === 'draft'
+        ? applyTarget.includeColumns
+        : (workspace?.views.find((v) => v.id === workspace.activeViewId)?.includeColumns ?? false);
 
   /** Подтверждает применение текущих настроек фильтра/колонок для всей компании. */
-  async function handleConfirmApplyForAll(opts: {
-    applyDefaultFilter: boolean;
-    applyVisibleFields: boolean;
-  }) {
+  async function handleConfirmApplyForAll(opts: ApplyDefaultsConfirmOptions) {
     if (!workspace || applyForAllBusy) return;
     setApplyForAllBusy(true);
     try {
       await workspace.applyDefaultsForAll(opts);
       setApplyForAllOpen(false);
+      setApplyForAllDraft(null);
       toast.success(filtersStrings.applyForAll.successToast);
     } catch {
       toast.error(filtersStrings.applyForAll.errorToast);
@@ -224,8 +236,12 @@ export function ListToolbar<T>({
         right={right}
         className={className}
         applyForAllOpen={applyForAllOpen}
-        setApplyForAllOpen={setApplyForAllOpen}
-        includeColumnsActive={activeSavedView?.includeColumns ?? false}
+        setApplyForAllOpen={(open) => {
+          setApplyForAllOpen(open);
+          if (!open) setApplyForAllDraft(null);
+        }}
+        includeColumnsActive={includeColumnsActive}
+        applyTarget={applyTarget}
         applyForAllBusy={applyForAllBusy}
         onConfirmApplyForAll={(opts) => void handleConfirmApplyForAll(opts)}
       />
@@ -295,6 +311,7 @@ export function ListToolbar<T>({
               onOpenAdvanced={openAdvanced}
               onOpenApplyForAll={() => {
                 setPanelOpen(false);
+                setApplyForAllDraft(null);
                 setApplyForAllOpen(true);
               }}
             />
@@ -316,8 +333,9 @@ export function ListToolbar<T>({
             extSections={advancedExtSections ?? ext?.sections}
             onExportCsv={onExportCsv ?? ext?.onExportCsv}
             onOpenApplyForAll={
-              workspace.canManageCompanyDefaults
-                ? () => {
+              (workspace.canCreateCompanyFilter ?? workspace.canManageCompanyDefaults)
+                ? (draft) => {
+                    setApplyForAllDraft(draft ?? null);
                     setApplyForAllOpen(true);
                   }
                 : undefined
@@ -331,8 +349,12 @@ export function ListToolbar<T>({
         <Suspense fallback={null}>
           <ApplyDefaultsForAllDialog
             open={applyForAllOpen}
-            onOpenChange={setApplyForAllOpen}
-            includeColumnsActive={activeSavedView?.includeColumns ?? false}
+            onOpenChange={(open) => {
+              setApplyForAllOpen(open);
+              if (!open) setApplyForAllDraft(null);
+            }}
+            includeColumnsActive={includeColumnsActive}
+            target={applyTarget}
             busy={applyForAllBusy}
             onConfirm={(opts) => void handleConfirmApplyForAll(opts)}
           />

@@ -48,6 +48,7 @@ export function MobileFilterWorkspacePresets({
   const [name, setName] = useState('');
   const [includeColumns, setIncludeColumns] = useState(false);
   const [forAll, setForAll] = useState(false);
+  const [setAsDefault, setSetAsDefault] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const p = filtersStrings.panel;
@@ -78,18 +79,25 @@ export function MobileFilterWorkspacePresets({
     if (!trimmed || busy) return;
     setBusy(true);
     try {
+      const isCompanySave = canCreateCompany && forAll;
       const created = await workspace.saveFilter({
         name: trimmed,
         includeColumns,
-        forAll: canCreateCompany && forAll,
+        forAll: isCompanySave,
+        ...(isCompanySave && setAsDefault ? { setAsDefault: true } : {}),
         ...(draftTree !== undefined ? { treeOverride: draftTree } : {}),
       });
       onSelectView(created);
       setName('');
       setIncludeColumns(false);
       setForAll(false);
+      setSetAsDefault(false);
       setSaving(false);
-      toast.success(listsStrings.panel.viewSaved);
+      toast.success(
+        isCompanySave && setAsDefault
+          ? filtersStrings.applyForAll.successToast
+          : listsStrings.panel.viewSaved,
+      );
     } catch {
       toast.error(listsStrings.panel.saveViewError);
     } finally {
@@ -178,10 +186,28 @@ export function MobileFilterWorkspacePresets({
             <span>{p.includeColumnsLabel}</span>
           </label>
           {canCreateCompany ? (
-            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
-              <Checkbox checked={forAll} onCheckedChange={(v) => setForAll(v === true)} />
-              <span>{p.forAllEmployeesLabel}</span>
-            </label>
+            <>
+              <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
+                <Checkbox
+                  checked={forAll}
+                  onCheckedChange={(v) => {
+                    const next = v === true;
+                    setForAll(next);
+                    if (!next) setSetAsDefault(false);
+                  }}
+                />
+                <span>{p.forAllEmployeesLabel}</span>
+              </label>
+              {forAll ? (
+                <label className="ml-6 flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
+                  <Checkbox
+                    checked={setAsDefault}
+                    onCheckedChange={(v) => setSetAsDefault(v === true)}
+                  />
+                  <span>{p.setAsDefaultForAllLabel}</span>
+                </label>
+              ) : null}
+            </>
           ) : null}
           <div className="flex items-center justify-end gap-2">
             <Button

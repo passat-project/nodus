@@ -66,6 +66,7 @@ export const filtersStrings = {
     saveFilterPlaceholder: 'Название фильтра',
     includeColumnsLabel: 'Запомнить также колонки и сортировку',
     forAllEmployeesLabel: 'Для всех сотрудников',
+    setAsDefaultForAllLabel: 'Сделать фильтром по умолчанию для всех',
     columnsBadgeTooltip: 'За этим фильтром закреплён свой набор колонок',
     companyBadgeTooltip: 'Общий фильтр компании',
     addField: 'Добавить поле',
@@ -135,6 +136,16 @@ export const filtersStrings = {
     applyDefaultFilter: 'Закрепить текущий фильтр по умолчанию для всех',
     applyDefaultFilterHint:
       'Перезапишет старые личные закрепления, чтобы никто не пропустил важные записи',
+    targetCompanyHint: (name: string) => `Будет закреплён общий фильтр «${name}».`,
+    targetPersonalHint: (name: string) =>
+      `Личный фильтр «${name}» станет общим и закрепится по умолчанию для всех.`,
+    targetBuiltinHint: (name: string) => `Будет закреплён готовый фильтр «${name}».`,
+    targetDraftHint:
+      'Текущие условия ещё не сохранены — введите название, чтобы сохранить общий фильтр и закрепить его для всех.',
+    targetDraftNameLabel: 'Название общего фильтра',
+    targetDraftNamePlaceholder: 'Например, Только активные сотрудники',
+    targetClearHint:
+      'Активного фильтра нет — закреплённый фильтр по умолчанию будет сброшен для всех сотрудников.',
     applyVisibleFields: 'Применить текущий набор видимых полей панели для всех',
     applyVisibleFieldsHint: 'Сотрудники смогут позже добавить нужные поля через «+ Добавить поле»',
     columnsNotice:
