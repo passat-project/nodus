@@ -20,7 +20,7 @@ describe('реестр целей попапов (#1077, W15-10)', () => {
 
   afterEach(() => {
     resetPopupTargets();
-    useAuthStore.setState({ user: null, status: 'unauthenticated' });
+    useAuthStore.setState({ user: null, status: 'anonymous' });
   });
 
   it('цель выдаётся один раз — попап после ответа закрыт', () => {
@@ -46,7 +46,7 @@ describe('реестр целей попапов (#1077, W15-10)', () => {
   });
 
   it('fail-closed: без активной сессии цель не сохраняется и не выдаётся', () => {
-    useAuthStore.setState({ user: null, status: 'unauthenticated' });
+    useAuthStore.setState({ user: null, status: 'anonymous' });
     rememberPopupTarget('p-anon', {
       conversationId: 'c',
       threadRootId: null,
@@ -57,7 +57,7 @@ describe('реестр целей попапов (#1077, W15-10)', () => {
 
     useAuthStore.setState({ user: { id: USER_ID } as never, status: 'authenticated' });
     rememberPopupTarget('p-owned', target(5));
-    useAuthStore.setState({ user: null, status: 'unauthenticated' });
+    useAuthStore.setState({ user: null, status: 'anonymous' });
     expect(takePopupTarget('p-owned')).toBeUndefined();
   });
 });
