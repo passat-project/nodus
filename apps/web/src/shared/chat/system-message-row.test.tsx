@@ -259,10 +259,10 @@ describe('SystemMessageRow (#733)', () => {
         })}
       />,
     );
+    const sourceBtn = () =>
+      screen.getByRole('button', { name: ui.chat.systemMessage.sourceMessageLink });
     expect(document.querySelector(`[data-testid="task-chip-${taskId}"]`)).not.toBeNull();
-    const title = screen
-      .getByRole('button', { name: ui.chat.systemMessage.sourceMessageLink })
-      .getAttribute('title');
+    const title = sourceBtn().getAttribute('title');
     expect(title).not.toContain('user:');
     expect(title).toContain('Анна Ночная');
     unmount();
@@ -285,11 +285,7 @@ describe('SystemMessageRow (#733)', () => {
         })}
       />,
     );
-    expect(
-      screen
-        .getByRole('button', { name: ui.chat.systemMessage.sourceMessageLink })
-        .getAttribute('title'),
-    ).toBe(`Борис Ночной: ${ui.chat.quotePhoto}`);
+    expect(sourceBtn().getAttribute('title')).toBe(`Борис Ночной: ${ui.chat.quotePhoto}`);
     unmountPhoto();
 
     render(
@@ -310,9 +306,7 @@ describe('SystemMessageRow (#733)', () => {
         })}
       />,
     );
-    const deletedBtn = screen.getByRole('button', {
-      name: ui.chat.systemMessage.sourceMessageLink,
-    });
+    const deletedBtn = sourceBtn();
     expect(deletedBtn.getAttribute('title')).toBeNull();
     fireEvent.click(deletedBtn);
     expect(useJumpStore.getState().target?.messageId).toBe(sourceId);
