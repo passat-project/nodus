@@ -13,7 +13,7 @@ export async function resolveSendPrivacyState(params: {
   conversations: Partial<
     Pick<ConversationsRepository, 'findLetterId' | 'findTaskId' | 'findTypeAndPermissions'>
   >;
-  letterChat?: Pick<LetterChatReader, 'textDeniedLetterIds' | 'meta'>;
+  letterChat?: Pick<LetterChatReader, 'textDeniedLetterIds' | 'isPublicToProject'>;
   taskChat?: Pick<TaskChatReader, 'confidentialTaskIds' | 'isPublicToProject'>;
   projectReader?: Pick<ProjectReader, 'knowledgeStates'>;
   calendarPrivacy?: Pick<CalendarPrivacyReader, 'isPrivateConversation'>;
@@ -131,7 +131,7 @@ export async function resolveChatPopupMasked(params: {
       ? await params.conversations.findTaskId(params.conversationId, params.tx)
       : await params.conversations.findTaskId(params.conversationId);
     if (taskId && typeof params.taskChat?.isPublicToProject === 'function') {
-      const isPublic = await params.taskChat.isPublicToProject(taskId, params.tx);
+      const isPublic = await params.taskChat.isPublicToProject(taskId);
       if (!isPublic) return true;
     }
   }

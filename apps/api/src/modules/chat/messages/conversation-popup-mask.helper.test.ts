@@ -39,8 +39,12 @@ describe('resolveChatPopupMasked (W15-12)', () => {
       await resolveChatPopupMasked({
         conversations: {
           findTypeAndPermissions: vi.fn(async () => ({
+            id: CONV,
             type: 'group',
+            systemKey: null,
             projectId: null,
+            taskId: null,
+            letterId: null,
             permissions: {},
           })),
         },
