@@ -35,23 +35,32 @@ const MAX_SYSTEM_ENTITY_LINKS = 3;
 
 /** Ключ сущности для дедупликации и лимитирования разворачиваемых ссылок. */
 function entityKey(entity: string, id: string): string {
-  return `${entity}:${id}`;
+  return `${entity}:${id.toLowerCase()}`;
 }
 
 /**
- * Собирает множество первых `limit` уникальных зарегистрированных сущностей в тексте.
+ * Собирает множество первых `limit` уникальных зарегистрированных сущностей из токенов.
  * Чистая функция без мутаций во время рендера: гарантирует жёсткий потолок уникальных
  * сетевых запросов на сообщение/сниппет при повторных рендерах и повторах одной ссылки.
  */
-function collectAllowedEntityKeys(text: string, limit: number): Set<string> {
+function collectAllowedEntityKeysFromTokens(
+  tokens: EntityTokenSegment[],
+  limit: number,
+): Set<string> {
   const allowed = new Set<string>();
-  for (const token of parseEntityTokens(text)) {
+  if (limit <= 0) return allowed;
+  for (const token of tokens) {
     if (token.kind !== 'entity') continue;
     if (!linkPreviewFor(token.entity)) continue;
     allowed.add(entityKey(token.entity, token.id));
     if (allowed.size >= limit) break;
   }
   return allowed;
+}
+
+/** Удобная обёртка над `collectAllowedEntityKeysFromTokens` для сырой строки. */
+function collectAllowedEntityKeys(text: string, limit: number): Set<string> {
+  return collectAllowedEntityKeysFromTokens(parseEntityTokens(text), limit);
 }
 
 /**
@@ -209,7 +218,10 @@ export function LinkifiedEntityText({
   maxLinks?: number;
 }) {
   const tokens = useMemo(() => parseEntityTokens(text), [text]);
-  const allowedKeys = useMemo(() => collectAllowedEntityKeys(text, maxLinks), [text, maxLinks]);
+  const allowedKeys = useMemo(
+    () => collectAllowedEntityKeysFromTokens(tokens, maxLinks),
+    [tokens, maxLinks],
+  );
   if (allowedKeys.size === 0) return <LinkifiedText text={text} />;
   return (
     <>

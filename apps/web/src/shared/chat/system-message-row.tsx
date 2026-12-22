@@ -24,8 +24,10 @@ import {
 import {
   formatSystemBlockText,
   isSystemActorMessage,
+  stripRichTextToPlain,
   ui,
   type ChatMessage,
+  type ReplyPreview,
   type SystemBlock,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -108,6 +110,29 @@ function systemBlockNote(block: SystemBlock | null): { label?: string; text: str
   return null;
 }
 
+/** Формирует чистую подсказку (`title`) ссылки «К сообщению» без сырых токенов и висячего `:`. */
+function formatReplyTooltip(reply: ReplyPreview | null | undefined): string | undefined {
+  if (!reply || reply.deleted || reply.obliterated) return undefined;
+  const rawText = reply.quoteText ?? reply.text;
+  const cleaned = stripRichTextToPlain(rawText).trim();
+  const fallback =
+    reply.attachmentKind === 'image'
+      ? ui.chat.quotePhoto
+      : reply.attachmentKind === 'video'
+        ? ui.chat.quoteVideo
+        : reply.attachmentKind === 'voice'
+          ? ui.chat.voice
+          : reply.attachmentKind === 'file'
+            ? ui.chat.quoteFile
+            : reply.attachmentKind === 'sticker'
+              ? ui.chat.stickerPreview
+              : '';
+  const snippet = cleaned || fallback;
+  const author = reply.author?.displayName.trim() || '';
+  const combined = author && snippet ? `${author}: ${snippet}` : author || snippet;
+  return combined ? combined.slice(0, 160) : undefined;
+}
+
 /**
  * Системная строка ленты чата (`kind: 'system'`, #733, #313): единый компактный
  * рендер поверх `JournalBlockFrame` для структурированных событий (задачи,
@@ -157,15 +182,7 @@ export function SystemMessageRow({
   const reply = message.reply;
   const replyAnchorId = message.replyToId ?? reply?.id ?? null;
   const canJumpToReply = replyAnchorId !== null && !reply?.obliterated;
-  const replyTitle =
-    reply && !reply.deleted && !reply.obliterated
-      ? (reply.author
-          ? `${reply.author.displayName}: ${reply.quoteText ?? reply.text}`
-          : (reply.quoteText ?? reply.text)
-        )
-          .trim()
-          .slice(0, 160)
-      : undefined;
+  const replyTitle = formatReplyTooltip(reply);
   const jumpToReply = () => {
     if (!replyAnchorId) return;
     useJumpStore.getState().request(message.conversationId, replyAnchorId, message.threadRootId);
