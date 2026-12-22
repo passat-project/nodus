@@ -333,4 +333,20 @@ describe('useFittedColumnWidths', () => {
     await waitFor(() => expect(sum(widthsOf(getByTestId))).toBeLessThan(sum(before)));
     vi.unstubAllGlobals();
   });
+
+  it('сохраняет ручную ширину > авто-max при перезагрузке и правке (#1764)', async () => {
+    mockGeometry(1000);
+    const content = { title: 200, stage: 120 };
+    const mk = (width: number) => [
+      field({ id: 'title', minWidth: 160, maxWidth: 640, width }),
+      field({ id: 'stage', minWidth: 96, maxWidth: 640 }),
+    ];
+    const widthSet = new Set(['title']);
+    const { getByTestId, rerender } = render(
+      <Harness fields={mk(1400)} content={content} widthSet={widthSet} />,
+    );
+    await waitFor(() => expect(widthsOf(getByTestId).title).toBe(1400));
+    rerender(<Harness fields={mk(1650)} content={content} widthSet={widthSet} />);
+    await waitFor(() => expect(widthsOf(getByTestId).title).toBe(1650));
+  });
 });
