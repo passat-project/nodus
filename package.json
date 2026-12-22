@@ -35,6 +35,10 @@
     "plan:check": "node scripts/check-plan.mjs",
     "review:plan": "node scripts/review-plan.mjs",
     "gate:verify": "node scripts/gate-verify.mjs",
+    "format:changed": "node scripts/changed.mjs format",
+    "lint:changed": "node scripts/changed.mjs lint",
+    "test:changed": "node scripts/changed.mjs test",
+    "typecheck:affected": "node scripts/changed.mjs typecheck",
     "incubator:check": "node scripts/check-incubator.mjs",
     "gotchas:check": "node scripts/check-gotchas.mjs"
   },

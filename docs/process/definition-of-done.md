@@ -34,6 +34,7 @@
 ## Локальные гейты перед валидацией и пушем (единая команда `pnpm gate:verify`)
 
 - [ ] **Прогнан `pnpm gate:verify` после коммита** (быстрый scoped-гейт только по затронутым слоям + обязательные `format:check` и `diff-coverage ≥ 80%`, записывает штамп на `HEAD`, который `code-reviewer` проверяет за 1 сек через `pnpm gate:verify --check` без двойного прогона).
+- [ ] **В петле итераций — точечно:** `pnpm format:changed` / `pnpm lint:changed` / `pnpm test:changed` / `pnpm typecheck:affected` (только изменённые файлы и затронутые пакеты от `origin/main`, включая рабочее дерево и untracked, `scripts/changed.mjs`, #1401); финальную проверку перед валидацией и пушем это не заменяет — нужен полный `pnpm gate:verify`.
 - [ ] Изменён `.github/workflows/**` → YAML прогнан парсером локально (`python -c "import yaml,glob; [yaml.safe_load(open(f, encoding='utf-8')) for f in glob.glob('.github/workflows/*.yml')]"`) — двоеточие в незакавыченной строке ломает весь workflow молча до пуша.
 - [ ] Изменён `Dockerfile`/`docker-compose.yml` → `docker compose build <сервис>` + поднятие локально (в runner-стадии нет глобальных CLI — см. gotchas).
 - [ ] Изменён состав задач turbo/скриптов (`test`, `build`) → прогнана именно CI-комбинация команд локально (`pnpm gate:verify --full` или `pnpm test`, `pnpm build`).
