@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ViewSort } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { ui, VIEW_FIELD_MAX_WIDTH } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
@@ -322,12 +322,16 @@ export function DataTableHeader({
               <ColumnResizer
                 width={field.width}
                 minWidth={uiPx(field.minWidth ?? 48)}
-                maxWidth={uiPx(field.maxWidth ?? 640)}
+                maxWidth={Math.max(uiPx(field.maxWidth ?? 640), VIEW_FIELD_MAX_WIDTH)}
                 onResizeStart={onResizeStart ? () => onResizeStart(field.id) : undefined}
                 onResize={(w) => onResize(field.id, w)}
                 onResizeEnd={onResizeEnd ? (w) => onResizeEnd(field.id, w) : undefined}
                 onAutoFit={() =>
-                  onAutoFit(field.id, uiPx(field.minWidth ?? 48), uiPx(field.maxWidth ?? 640))
+                  onAutoFit(
+                    field.id,
+                    uiPx(field.minWidth ?? 48),
+                    Math.max(uiPx(field.maxWidth ?? 640), VIEW_FIELD_MAX_WIDTH),
+                  )
                 }
               />
             ) : null}
