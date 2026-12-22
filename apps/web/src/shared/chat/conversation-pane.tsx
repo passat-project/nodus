@@ -155,6 +155,7 @@ function ConversationBody({
   fallback?: ConversationListItem;
   composerClassName?: string;
 }) {
+  const meId = useAuthStore((s) => s.user?.id);
   const listQuery = useConversations();
   const fromList = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
   const needsById = !fallback && !fromList;
@@ -182,7 +183,7 @@ function ConversationBody({
           реактивно получает `canUnpin` из загруженной беседы (#1711). */}
       <PinBar
         conversationId={conversationId}
-        canUnpin={conversation ? canPostFeed(conversation) : false}
+        canUnpin={conversation ? canPostFeed(conversation, meId) : false}
       />
       {gatePending ? (
         <FeedSkeleton />
@@ -455,6 +456,7 @@ function ConversationFeed({
     <>
       <FeedDropzone
         className="relative flex min-h-0 flex-1 flex-col"
+        disabled={Boolean(conversation && isDeactivatedDirect(conversation, me?.id))}
         onFiles={(files) => addFiles(scope, files)}
       >
         {/* Штатный прыжок примитива «в конец» при первых данных не выключается

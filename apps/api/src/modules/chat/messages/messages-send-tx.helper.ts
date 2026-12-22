@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorCode, type SendMessageBody } from '@nodus/contracts';
+import { type SendMessageBody } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -19,6 +19,7 @@ import type { StickersRepository } from '../stickers/stickers.repository.js';
 import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import type { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
+import { assertDirectPeerActive } from './direct-peer-guard.js';
 import { addMentionWatchers } from './mentions.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
 import type { MessageRow } from './message-row.js';
@@ -126,21 +127,7 @@ export async function executeSendInTx(
   const conversation = await deps.conversations.findTypeAndPermissions(conversationId, tx);
   if (!conversation) throw DomainException.notFound('Conversation not found');
   // В личном чате с уволенным сотрудником отправка новых сообщений заблокирована (#1686).
-  if (conversation.type === 'direct' && deps.userProfiles?.filterActiveUserIds) {
-    const directMembers = await deps.conversations.listMembers([conversationId], tx);
-    const peer = directMembers.find((m) => m.userId !== userId);
-    if (peer) {
-      const activePeers = await deps.userProfiles.filterActiveUserIds([peer.userId], tx);
-      if (activePeers.length === 0) {
-        throw new DomainException(
-          ErrorCode.CHAT_PEER_DEACTIVATED,
-          'Peer is deactivated; sending messages is unavailable',
-          undefined,
-          409,
-        );
-      }
-    }
-  }
+  await assertDirectPeerActive(deps, conversationId, conversation.type, userId, tx);
   const entityRef = resolveConversationEntityRef(conversation);
   const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
   const threadRootId = pollDraft === null ? (body.threadRootId ?? null) : null;

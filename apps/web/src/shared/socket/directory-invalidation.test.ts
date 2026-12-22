@@ -15,7 +15,7 @@ function fakeBatcher() {
 }
 
 describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
-  it('события создания и удаления пользователя обновляют список, карточки, дерево и кэш отсутствий', () => {
+  it('события создания и удаления пользователя обновляют список, карточки, дерево, отсутствия и чаты', () => {
     for (const type of [DIRECTORY_EVENTS.USER_CREATED, DIRECTORY_EVENTS.USER_DELETED]) {
       const { batcher, push } = fakeBatcher();
       expect(pushDirectoryKeys(batcher, type)).toBe(true);
@@ -25,16 +25,30 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
         [absencesKeys.current(), 'list'],
+        [['chat', 'conversations'], 'list'],
+        [['chat', 'members'], 'list'],
+        [['chat', 'conversations', 'direct'], 'list'],
+        [['chat', 'conversations', 'item'], 'list'],
+        [['chat', 'conversations', 'lookup'], 'list'],
       ]);
     }
   });
 
-  it('обновление, активация и деактивация пользователя дополнительно инвалидируют роли', () => {
-    for (const type of [
-      DIRECTORY_EVENTS.USER_UPDATED,
-      DIRECTORY_EVENTS.USER_ACTIVATED,
-      DIRECTORY_EVENTS.USER_DEACTIVATED,
-    ]) {
+  it('обновление, активация и деактивация пользователя инвалидируют роли и нужные ключи чатов', () => {
+    const upd = fakeBatcher();
+    expect(pushDirectoryKeys(upd.batcher, DIRECTORY_EVENTS.USER_UPDATED)).toBe(true);
+    expect(upd.push.mock.calls).toEqual([
+      [usersListKey, 'list'],
+      [['directory', 'user'], 'list'],
+      [['directory', 'departments'], 'list'],
+      [absencesKeys.scope(), 'list'],
+      [absencesKeys.current(), 'list'],
+      [['chat', 'members'], 'list'],
+      [['chat', 'conversations', 'direct'], 'list'],
+      [rolesKeys.all, 'list'],
+    ]);
+
+    for (const type of [DIRECTORY_EVENTS.USER_ACTIVATED, DIRECTORY_EVENTS.USER_DEACTIVATED]) {
       const { batcher, push } = fakeBatcher();
       expect(pushDirectoryKeys(batcher, type)).toBe(true);
       expect(push.mock.calls).toEqual([
@@ -43,6 +57,11 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
         [absencesKeys.current(), 'list'],
+        [['chat', 'conversations'], 'list'],
+        [['chat', 'members'], 'list'],
+        [['chat', 'conversations', 'direct'], 'list'],
+        [['chat', 'conversations', 'item'], 'list'],
+        [['chat', 'conversations', 'lookup'], 'list'],
         [rolesKeys.all, 'list'],
       ]);
     }

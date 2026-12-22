@@ -30,3 +30,17 @@ export function isPollStandaloneRoot(body: MessageBodyLike): boolean {
     body.replyToId == null
   );
 }
+
+/** Проверка переименований вложений: только уникальные id из `attachmentIds` (#146). */
+export function hasValidAttachmentRenames(body: {
+  attachmentIds?: string[];
+  attachmentRenames?: Array<{ id: string }>;
+}): boolean {
+  const renames = body.attachmentRenames ?? [];
+  return (
+    renames.length === 0 ||
+    (body.attachmentIds !== undefined &&
+      new Set(renames.map((r) => r.id)).size === renames.length &&
+      renames.every((r) => body.attachmentIds!.includes(r.id)))
+  );
+}

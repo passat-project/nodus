@@ -42,6 +42,40 @@ describe('MembershipReaderProvider (#1624)', () => {
     });
   });
 
+  it('conversationState, memberState и threadWatcherIds исключают уволенных (#1686)', async () => {
+    const readAt = new Date('2026-12-16T10:00:00.000Z');
+    const row = (user_id: string) => ({
+      user_id,
+      muted: false,
+      snoozed: false,
+      following: true,
+      last_read_seq: 1n,
+      last_read_at: readAt,
+      last_feed_read_seq: 1n,
+      last_feed_read_at: readAt,
+    });
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ type: 'group', title: 'G' }])
+      .mockResolvedValueOnce([row('u-active'), row('u-fired')])
+      .mockResolvedValueOnce([row('u-fired')])
+      .mockResolvedValueOnce([{ user_id: 'u-active' }, { user_id: 'u-fired' }]);
+    const userProfiles = {
+      filterActiveUserIds: vi.fn(async (ids: string[]) => ids.filter((id) => id !== 'u-fired')),
+    };
+    const provider = new MembershipReaderProvider(
+      { $queryRaw: queryRaw } as never,
+      {} as never,
+      undefined,
+      userProfiles as never,
+    );
+
+    const conv = await provider.conversationState('conv-1');
+    expect(conv?.members.map((m) => m.userId)).toEqual(['u-active']);
+    expect(await provider.memberState('conv-1', 'u-fired')).toBeNull();
+    expect(await provider.threadWatcherIds('root-1')).toEqual(['u-active']);
+  });
+
   it('memberState изолирует курсор треда из thread_reads при переданном threadRootId', async () => {
     const readAt = new Date('2026-12-16T12:00:00.000Z');
     const threadAt = new Date('2026-12-16T11:00:00.000Z');

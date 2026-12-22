@@ -17,7 +17,7 @@ import {
   useThreadMessages,
   useThreadStates,
 } from './chat-queries.js';
-import { canPostFeed } from './conversations.js';
+import { canPostFeed, isDeactivatedDirect } from './conversations.js';
 import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
@@ -165,7 +165,8 @@ export const ThreadPane = memo(function ThreadPane({
     conversationsData?.items.find((c) => c.id === conversationId) ??
     cachedConversation(queryClient, conversationId) ??
     null;
-  const effectiveCanPin = canPin ?? (conversation ? canPostFeed(conversation) : true);
+  const deactivatedDirect = conversation ? isDeactivatedDirect(conversation, meId) : false;
+  const effectiveCanPin = canPin ?? (conversation ? canPostFeed(conversation, meId) : true);
 
   const blocks = useMemo(
     () =>
@@ -256,6 +257,7 @@ export const ThreadPane = memo(function ThreadPane({
         <div className="flex min-h-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
           <FeedDropzone
             className="relative flex min-h-0 flex-1 flex-col"
+            disabled={deactivatedDirect}
             onFiles={(files) => addFiles(scope, files)}
           >
             {/* `autoScroll={false}` (#1516): автодогон ведут `useIncomingFollow`,
@@ -313,6 +315,7 @@ export const ThreadPane = memo(function ThreadPane({
             attachmentsEnabled
             onEditLast={handleEditLast}
             selection={selectionComposerProps(conversationId, selection)}
+            disabledPlaceholder={deactivatedDirect ? ui.chat.directUnavailable : null}
             onSubmit={handleSubmit}
           />
         </div>

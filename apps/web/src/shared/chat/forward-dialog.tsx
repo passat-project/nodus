@@ -20,6 +20,7 @@ import { ConversationAvatar } from './conversation-avatar.js';
 import {
   conversationSubtitle,
   conversationTitle,
+  isDeactivatedDirect,
   isNotesConversation,
   sortByActivity,
 } from './conversations.js';
@@ -229,9 +230,12 @@ export function ConversationLevel({
   // берётся из несфильтрованного списка — поиск её не прячет; сверка по id,
   // потому что серверная выдача возвращает другой объект той же беседы.
   const notes = conversations.find((c) => isNotesConversation(c, meId)) ?? null;
-  // Подстроку уже применил сервер; на клиенте — только фильтр типов.
+  // Подстроку уже применил сервер; исключаем личные чаты с уволенными (#1686).
   const filtered = source.filter(
-    (c) => c.id !== notes?.id && (filterTypes === null || filterTypes.includes(c.type)),
+    (c) =>
+      c.id !== notes?.id &&
+      !isDeactivatedDirect(c, meId) &&
+      (filterTypes === null || filterTypes.includes(c.type)),
   );
   return (
     <>

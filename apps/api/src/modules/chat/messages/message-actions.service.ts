@@ -28,6 +28,7 @@ import {
 } from '../../correspondence/ports/letter-chat-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertDirectPeerActive } from './direct-peer-guard.js';
 import { loadValidatedThreadRoot } from './messages-send-guards.js';
 import {
   CALENDAR_PRIVACY_READER,
@@ -158,6 +159,14 @@ export class MessageActionsService {
         tx,
       );
       if (!conversation) throw DomainException.notFound('Conversation not found');
+      // Запрет пересылки в личный чат с уволенным сотрудником (симметрично send, #1686).
+      await assertDirectPeerActive(
+        { conversations: this.conversations, userProfiles: this.userProfiles },
+        targetConversationId,
+        conversation.type,
+        userId,
+        tx,
+      );
       const permissions = parsePermissions(conversation.permissions);
       const threadRootId = body.threadRootId ?? null;
 

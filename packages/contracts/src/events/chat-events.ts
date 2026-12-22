@@ -186,6 +186,8 @@ export const chatMemberRoleChangedPayloadSchema = z.object({
   userId: z.uuid(),
   role: z.enum(['owner', 'admin', 'member']),
   actorId: z.uuid(),
+  /** true — тихое служебное изменение роли (напр., понижение уволенного владельца, #1686). */
+  silent: z.boolean().optional(),
 });
 export type ChatMemberRoleChangedPayload = z.infer<typeof chatMemberRoleChangedPayloadSchema>;
 

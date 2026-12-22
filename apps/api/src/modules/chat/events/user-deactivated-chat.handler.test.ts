@@ -67,11 +67,23 @@ describe('UserDeactivatedChatHandler (#1711)', () => {
     expect(memberships.updateMemberRole).toHaveBeenCalledWith('g-1', 'u-active', 'owner', tx);
     expect(memberships.updateMemberRole).toHaveBeenCalledWith('g-1', 'u-fired', 'member', tx);
     expect(memberships.removeMember).not.toHaveBeenCalled();
-    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
     expect(eventBus.emit).toHaveBeenCalledWith(
       tx,
       CHAT_EVENTS.MEMBER_ROLE_CHANGED,
       { conversationId: 'g-1', userId: 'u-active', role: 'owner', actorId: 'u-admin' },
+      { actorId: 'u-admin', aggregateType: 'conversation', aggregateId: 'g-1' },
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
+      CHAT_EVENTS.MEMBER_ROLE_CHANGED,
+      {
+        conversationId: 'g-1',
+        userId: 'u-fired',
+        role: 'member',
+        actorId: 'u-admin',
+        silent: true,
+      },
       { actorId: 'u-admin', aggregateType: 'conversation', aggregateId: 'g-1' },
     );
   });

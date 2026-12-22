@@ -10,7 +10,11 @@ import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachment.schemas.js';
 import { messageMentionInviteSchema } from './mention-invite.schema.js';
 import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
-import { hasMessageContent, isPollStandaloneRoot } from './message-body-rules.js';
+import {
+  hasMessageContent,
+  hasValidAttachmentRenames,
+  isPollStandaloneRoot,
+} from './message-body-rules.js';
 import { projectNodeChatRefSchema } from './project-space.schemas.js';
 import { unreadBucketsSchema } from './unread-buckets.schemas.js';
 
@@ -322,11 +326,9 @@ export const conversationListItemSchema = z.object({
    *  внутренние сотрудники (обсуждение наружу не уходит). */
   letter: letterRefSchema.nullable(),
   membersPreview: z.array(userRefSchema),
-  /** Всего активных участников беседы, СЧИТАЯ зрителя (кнопка «N участников» в
-   *  топбаре и счётчик подзаголовка, #186, #1686; уволенные не учитываются). */
+  /** Всего активных участников, считая зрителя (#186, #1686). */
   membersCount: z.number().int().min(0),
-  /** Число скрытых уволенных участников беседы (#1686): отдаётся только
-   *  владельцу (`owner`), модератору (`admin`) и системному админу (`core.admin`). */
+  /** Скрытые уволенные (только owner/admin/core.admin, #1686). */
   deactivatedMembersCount: z.number().int().min(0).optional(),
   lastMessage: messageSchema.nullable(),
   /** Момент активности для сортировки списка (ISO): сообщения ИЛИ новая
@@ -397,7 +399,6 @@ export type ConversationMember = z.infer<typeof conversationMemberSchema>;
 
 export const listConversationMembersQuerySchema = cursorQuerySchema.extend({
   search: z.string().trim().min(1).max(128).optional(),
-  /** Запрос только уволенных участников (`owner` / `admin` / `core.admin`, #1686). */
   deactivatedOnly: z.stringbool().optional().default(false),
 });
 export type ListConversationMembersQuery = z.infer<typeof listConversationMembersQuerySchema>;
@@ -505,21 +506,10 @@ export const sendMessageBodySchema = z
   })
   // Переименование целится только в отправляемые вложения: иначе имя
   // «повисало» бы на чужой/непривязанной строке (граница прав #146).
-  .refine(
-    (v) => {
-      const renames = v.attachmentRenames ?? [];
-      if (renames.length === 0) return true;
-      return (
-        v.attachmentIds !== undefined &&
-        new Set(renames.map((r) => r.id)).size === renames.length &&
-        renames.every((r) => v.attachmentIds!.includes(r.id))
-      );
-    },
-    {
-      message: 'attachmentRenames must reference unique attachmentIds',
-      path: ['attachmentRenames'],
-    },
-  );
+  .refine(hasValidAttachmentRenames, {
+    message: 'attachmentRenames must reference unique attachmentIds',
+    path: ['attachmentRenames'],
+  });
 
 export type SendMessageBody = z.infer<typeof sendMessageBodySchema>;
 

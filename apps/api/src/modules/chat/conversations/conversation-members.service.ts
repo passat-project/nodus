@@ -4,7 +4,6 @@
  * рядом с общим резолвером активных участников и передачей роли `owner`).
  */
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { z } from 'zod';
 import {
   CHAT_EVENTS,
   ErrorCode,
@@ -17,7 +16,6 @@ import {
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
-import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -37,18 +35,11 @@ import { mapConversationMembers } from './conversation-members.mapper.js';
 import { ConversationsRepository } from './conversations.repository.js';
 import { ConversationsWriteRepository } from './conversations-write.repository.js';
 import { ConversationMembersRepository } from './conversation-members.repository.js';
-
-/** Курсор страницы участников: keyset (rank, joined_at, user_id) — ранги
- *  ролей зеркалят ORDER BY listMembersPage. */
-const memberCursorSchema = z.object({
-  rank: z.number().int().min(0).max(2),
-  joinedAt: z.iso.datetime(),
-  userId: z.string().uuid(),
-});
-
-/** Сортировочные ранги ролей для СПИСКА (владелец первым); иерархия прав —
- *  CONVERSATION_ROLE_RANK (обратный порядок: owner=2 — старше всех). */
-const SORT_RANK: Record<string, number> = { owner: 0, admin: 1, member: 2 };
+import {
+  buildMembersPageResult,
+  decodeMemberCursor,
+  leaveConversation,
+} from './conversation-members-leave.helper.js';
 
 /** Лимит участников беседы (README модуля: ≤200). */
 export const MAX_MEMBERS = 200;
@@ -112,7 +103,7 @@ export class ConversationMembersService {
         : await this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS);
       searchUserIds = found.map((ref) => ref.id);
     }
-    const cursor = query.cursor ? decodeCursor(query.cursor, memberCursorSchema) : undefined;
+    const cursor = decodeMemberCursor(query.cursor);
     const rows = await this.repo.listMembersPage(conversationId, {
       limit: query.limit,
       cursor,
@@ -121,21 +112,8 @@ export class ConversationMembersService {
         ? { includeUserIds: allDeactivatedIds }
         : { excludeUserIds: allDeactivatedIds }),
     });
-    const hasMore = rows.length > query.limit;
-    const page = hasMore ? rows.slice(0, query.limit) : rows;
-    const items = await this.toMembers(page);
-    const last = page.at(-1);
-    return {
-      items,
-      nextCursor:
-        hasMore && last
-          ? encodeCursor({
-              rank: SORT_RANK[last.role] ?? 2,
-              joinedAt: last.joinedAtCursor ?? last.joinedAt.toISOString(),
-              userId: last.userId,
-            })
-          : null,
-    };
+    const page = rows.length > query.limit ? rows.slice(0, query.limit) : rows;
+    return buildMembersPageResult(rows, query.limit, await this.toMembers(page));
   }
 
   /**
@@ -229,6 +207,16 @@ export class ConversationMembersService {
       if (!actor) throw DomainException.notFound('Conversation not found');
       if (!current) throw DomainException.notFound('Member not found');
       if (current.role === 'owner') throw DomainException.forbidden('Owner role cannot be changed');
+      // Запрещаем менять роль уволенного/неактивного участника через прямой API (#1686).
+      const activeTarget = await this.userProfiles.filterActiveUserIds([memberUserId], tx);
+      if (activeTarget.length === 0) {
+        throw new DomainException(
+          ErrorCode.CHAT_PEER_DEACTIVATED,
+          'Cannot change role of deactivated member',
+          undefined,
+          409,
+        );
+      }
       // Строгая иерархия ролей (#1711): актёр обязан быть строго старше текущей и назначаемой роли.
       const rankOf = (r: string) =>
         CONVERSATION_ROLE_RANK[r as keyof typeof CONVERSATION_ROLE_RANK] ?? 0;
@@ -303,81 +291,20 @@ export class ConversationMembersService {
     });
   }
 
-  /**
-   * Самостоятельный выход участника из беседы (#1687): разрешён любому участнику
-   * (включая `admin` и `owner`) в обычной группе (`group` без `systemKey`) или
-   * ручном канале (`project_channel` без `projectId` и `systemKey`).
-   *
-   * В транзакции под `lockConversation`:
-   * - перепроверяет членство и тип (не-член → `404`, системные/сущностные/direct → `400`);
-   * - если уходит `owner`, автоматически передаёт роль `owner` старшему оставшемуся
-   *   участнику (`admin` → старейший `member`) с событием `chat.member_role_changed`;
-   * - удаляет строку участия, черновик, подписки и квитанции тредов в глобальном
-   *   порядке блокировок и эмитит `chat.member_removed` с `left: true`.
-   */
-  async leave(userId: string, conversationId: string): Promise<void> {
-    await this.txRunner.run(async (tx) => {
-      await this.writes.lockConversation(conversationId, tx);
-
-      const actor = await this.repo.findMembership(conversationId, userId, tx);
-      if (!actor) throw DomainException.notFound('Conversation not found');
-
-      const conv = await this.repo.findTypeAndPermissions(conversationId, tx);
-      if (!conv) throw DomainException.notFound('Conversation not found');
-
-      const isStandaloneChannel = conv.type === 'project_channel' && conv.projectId === null;
-      if (conv.type !== 'group' && !isStandaloneChannel) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          `Cannot leave conversation of type ${conv.type}`,
-        );
-      }
-      if (conv.systemKey) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Cannot leave system company conversation',
-        );
-      }
-
-      if (actor.role === 'owner') {
-        const candidates = await this.memberships.listNextOwnerCandidates(
-          conversationId,
-          userId,
-          tx,
-        );
-        if (candidates.length > 0) {
-          const activeSet = new Set(await this.userProfiles.filterActiveUserIds(candidates, tx));
-          const nextOwnerId = candidates.find((id) => activeSet.has(id));
-          if (nextOwnerId) {
-            const promoted = await this.memberships.updateMemberRole(
-              conversationId,
-              nextOwnerId,
-              'owner',
-              tx,
-            );
-            if (promoted) {
-              await this.eventBus.emit(
-                tx,
-                CHAT_EVENTS.MEMBER_ROLE_CHANGED,
-                { conversationId, userId: nextOwnerId, role: 'owner', actorId: userId },
-                { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-              );
-            }
-          }
-        }
-      }
-
-      if (!(await this.memberships.removeMember(conversationId, userId, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-
-      await this.eventBus.emit(
-        tx,
-        CHAT_EVENTS.MEMBER_REMOVED,
-        { conversationId, userId, actorId: userId, left: true },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-      );
-    });
+  /** Самостоятельный выход участника из беседы (#1687). */
+  leave(userId: string, conversationId: string): Promise<void> {
+    return leaveConversation(
+      {
+        repo: this.repo,
+        writes: this.writes,
+        memberships: this.memberships,
+        txRunner: this.txRunner,
+        eventBus: this.eventBus,
+        userProfiles: this.userProfiles,
+      },
+      userId,
+      conversationId,
+    );
   }
 
   private async getItemOrThrow(

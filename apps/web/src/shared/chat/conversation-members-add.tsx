@@ -23,7 +23,8 @@ import { useAuthStore } from '../auth-store.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
-import { useAddMembers, useConversationMembers } from './manage-api.js';
+import { useAddMembers } from './manage-api.js';
+import { useAllConversationMemberRefs } from './use-mention-sources.js';
 
 /** Подстрочник кандидата: должность и отдел (что есть). */
 function personDetails(person: UserListItem): string {
@@ -58,12 +59,10 @@ export function AddMembersDialog({
       return api<Paginated<UserListItem>>(`/directory/users?${params}`);
     },
   });
-  const members = useConversationMembers(conversation.id);
+  // Подгружаем ВСЕ страницы состава беседы (101–200 участников не дублируются, #1686).
+  const { memberRefs } = useAllConversationMemberRefs(conversation.id, true);
 
-  const existing = useMemo(
-    () => new Set((members.data?.pages.flatMap((page) => page.items) ?? []).map((m) => m.user.id)),
-    [members.data],
-  );
+  const existing = useMemo(() => new Set(memberRefs.map((m) => m.id)), [memberRefs]);
   const candidates = useMemo(
     () =>
       (data?.items ?? []).filter(

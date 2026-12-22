@@ -40,6 +40,13 @@ export function ConversationMembersPanel({
   const meId = useAuthStore((s) => s.user?.id);
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [showDeactivated, setShowDeactivated] = useState(false);
+  // Сброс поиска и раскрытой секции «Уволенные» при переключении беседы (#1686).
+  useEffect(() => {
+    setSearch('');
+    setDebounced('');
+    setShowDeactivated(false);
+  }, [conversation.id]);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(search.trim()), 250);
     return () => window.clearTimeout(timer);
@@ -53,7 +60,6 @@ export function ConversationMembersPanel({
   // Свёрнутая секция «Уволенные (N)» (#1686): число с сервера приходит только
   // владельцу чата, модератору (`admin`) и системному админу (`core.admin`).
   const deactivatedCount = conversation.deactivatedMembersCount ?? 0;
-  const [showDeactivated, setShowDeactivated] = useState(false);
   const deactivatedQuery = useConversationMembers(conversation.id, debounced, {
     enabled: showDeactivated && deactivatedCount > 0,
     deactivatedOnly: true,
@@ -142,7 +148,11 @@ export function ConversationMembersPanel({
             </button>
             {showDeactivated ? (
               <div className="pt-1">
-                {deactivatedMembers.length > 0 ? (
+                {deactivatedQuery.isError ? (
+                  <p className="px-4 py-3 text-center text-xs text-muted-foreground">
+                    {ui.common.loadError}
+                  </p>
+                ) : deactivatedMembers.length > 0 ? (
                   deactivatedMembers.map((member) => (
                     <MemberRow
                       key={member.user.id}

@@ -61,7 +61,7 @@ export function PressSourcesEditor({
         onChange([...sources, { kind: 'role', roles: [roles[0]!] }]);
         return;
       case 'employees': {
-        const user = users[0];
+        const user = users.find((item) => item.status === 'active');
         if (user) onChange([...sources, { kind: 'employees', userIds: [user.id] }]);
         return;
       }

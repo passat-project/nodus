@@ -168,8 +168,8 @@ export class ConversationItemMapper {
       const activeMembers = isDirect
         ? members
         : members.filter((m) => {
-            const status = allRefs.get(m.userId)?.status;
-            return status === undefined || status === 'active';
+            const ref = allRefs.get(m.userId);
+            return ref !== undefined && (ref.status === undefined || ref.status === 'active');
           });
       const deactivatedCount = isDirect
         ? 0

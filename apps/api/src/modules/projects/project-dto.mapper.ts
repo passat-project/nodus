@@ -311,8 +311,8 @@ export class ProjectDtoMapper {
       // уволенные сохраняются с пометкой «Уволен» через `UserRef.status`.
       ...(() => {
         const activeRosterIds = [...new Set(roster.map((p) => p.userId))].filter((id) => {
-          const status = users.get(id)?.status;
-          return status === undefined || status === 'active';
+          const ref = users.get(id);
+          return ref !== undefined && (ref.status === undefined || ref.status === 'active');
         });
         return {
           membersCount: activeRosterIds.length,

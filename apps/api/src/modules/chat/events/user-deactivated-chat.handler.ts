@@ -93,8 +93,21 @@ export class UserDeactivatedChatHandler implements DomainEventHandler<UserLifecy
                   { actorId, aggregateType: 'conversation', aggregateId: conversationId },
                 );
                 if (!isDeletion) {
-                  // Понижаем уволенного владельца до `member`, чтобы в беседе оставался один `owner`.
-                  await this.memberships.updateMemberRole(conversationId, userId, 'member', tx);
+                  // Понижаем уволенного владельца до `member` и пишем тихое событие (I9, #1686).
+                  const demoted = await this.memberships.updateMemberRole(
+                    conversationId,
+                    userId,
+                    'member',
+                    tx,
+                  );
+                  if (demoted) {
+                    await this.eventBus.emit(
+                      tx,
+                      CHAT_EVENTS.MEMBER_ROLE_CHANGED,
+                      { conversationId, userId, role: 'member', actorId, silent: true },
+                      { actorId, aggregateType: 'conversation', aggregateId: conversationId },
+                    );
+                  }
                 }
               }
             }
