@@ -257,7 +257,7 @@ describe('ProjectTaskList', () => {
     expect(screen.getByText('Задача')).toBeTruthy();
     expect(screen.getByRole('alert')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
-    expect(h.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(h.fetchNextPage).toHaveBeenCalledWith({ cancelRefetch: false });
 
     cleanup();
     vi.clearAllMocks();
@@ -265,7 +265,7 @@ describe('ProjectTaskList', () => {
     render(<ProjectTaskList projectId="pr-1" />);
     expect(screen.getByText('Задача')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
-    expect(h.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(h.fetchNextPage).toHaveBeenCalledWith({ cancelRefetch: false });
 
     cleanup();
     vi.clearAllMocks();
@@ -287,6 +287,32 @@ describe('ProjectTaskList', () => {
     expect(screen.getByText(ui.common.loadError)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
     expect(h.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('при ошибке фонового refetch (hasNextPage=false, строки есть) показывает один баннер с refetch()', () => {
+    h.query.pages = [{ items: [makeTask('t-1', 100, 'Уже загруженная задача')] }];
+    h.query.hasNextPage = false;
+    h.query.isError = true;
+    render(<ProjectTaskList projectId="pr-1" />);
+    expect(screen.getByText('Уже загруженная задача')).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(h.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('при partialError и пустом видимом списке (фильтр) не дублирует ошибку и кнопку повтора', () => {
+    h.query.pages = [{ items: [makeTask('t-1', 100, 'Скрытая фильтром')] }];
+    h.query.hasNextPage = true;
+    h.query.isError = true;
+    h.query.isFetchingNextPage = true;
+    const { rerender } = render(<ProjectTaskList projectId="pr-1" />);
+    // Пока повтор в полёте, кнопка отключена (без отмены летящего запроса).
+    const retryBtn = screen.getByRole('button', { name: ui.common.retry });
+    expect((retryBtn as HTMLButtonElement).disabled).toBe(true);
+    h.query.isFetchingNextPage = false;
+    rerender(<ProjectTaskList projectId="pr-1" />);
+    expect(screen.getAllByText(ui.common.loadError)).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: ui.common.retry })).toHaveLength(1);
   });
 
   it('при keepPreviousData другого проекта не мигает чужими задачами', () => {

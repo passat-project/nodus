@@ -8,7 +8,8 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileTaskListView } from '../../../shared/tasks/mobile-task-list-view.js';
 import { graphWidth, TaskListTree } from '../../../shared/tasks/task-list-graph.js';
-import { TaskListRow, type TaskTreeFieldDef } from '../../../shared/tasks/task-list-row.js';
+import { TaskListRow } from '../../../shared/tasks/task-list-row.js';
+import { PartialErrorBanner, withTaskBranchCount } from './project-task-list-helpers.js';
 import { buildTaskRows, filterVisibleRows, type TaskRow } from '../../../shared/tasks/task-tree.js';
 import { EdgeHints } from '../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../shared/ui/board/use-board-edge-scroll.js';
@@ -91,7 +92,8 @@ export function ProjectTaskList({
   // догрузка стр. 2..10 не размонтирует таблицу (не теряет scrollTop/RowMenu/ResizeObserver).
   const isSkeleton =
     isLoading || isDifferentProjectPlaceholder || (rawItems.length === 0 && isFetchingNextPage);
-  const isPartialError = isError && hasNextPage && rawItems.length > 0;
+  const isInitialError = isError && rawItems.length === 0;
+  const isPartialError = isError && rawItems.length > 0;
   const isBackgroundLoading = !isSkeleton && canAutoLoad;
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -104,29 +106,7 @@ export function ProjectTaskList({
   collapsedRef.current = collapsed;
 
   const baseFields = useTaskTableFields({ projectVisible: false });
-  // Добавляем счётчик свёрнутых потомков `+N` в ячейку названия, не меняя
-  // общий контракт `useTaskTableFields` для плоских таблиц других модулей.
-  const treeFields = useMemo<TaskTreeFieldDef[]>(
-    () =>
-      baseFields.map((field) =>
-        field.id === 'title'
-          ? {
-              ...field,
-              render: (task, ctx) => (
-                <>
-                  {field.render(task)}
-                  {ctx.branchCollapsed && (ctx.childCount ?? 0) > 0 ? (
-                    <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                      +{ctx.childCount}
-                    </span>
-                  ) : null}
-                </>
-              ),
-            }
-          : field,
-      ),
-    [baseFields],
-  );
+  const treeFields = useMemo(() => withTaskBranchCount(baseFields), [baseFields]);
   const { visibleFields, sort, setWidth, cycleSort, commitOrder, widthSet } = useViewFields(
     PROJECT_TASKS_VIEW_KEY,
     treeFields,
@@ -206,12 +186,14 @@ export function ProjectTaskList({
   });
 
   const handleRetryNextPage = useCallback(() => {
-    void fetchNextPage();
+    void fetchNextPage({ cancelRefetch: false });
   }, [fetchNextPage]);
 
   const handleRetryInitial = useCallback(() => {
     void refetch();
   }, [refetch]);
+
+  const handleRetryPartial = hasNextPage ? handleRetryNextPage : handleRetryInitial;
 
   if (isMobile) {
     return (
@@ -221,7 +203,7 @@ export function ProjectTaskList({
             tasks={visible.map((row) => row.task)}
             isLoading={isSkeleton}
             isFetchingNextPage={isFetchingNextPage || isBackgroundLoading}
-            isError={isError && rawItems.length === 0}
+            isError={isInitialError}
             onRetry={handleRetryInitial}
             showProject={false}
             onOpenTask={(taskId) => openCard({ kind: 'task', id: taskId })}
@@ -230,15 +212,7 @@ export function ProjectTaskList({
           />
         </div>
         {isPartialError ? (
-          <div
-            role="alert"
-            className="flex items-center justify-center gap-2 border-t border-border/60 bg-card px-4 py-2 text-xs text-muted-foreground"
-          >
-            <span>{ui.common.loadError}</span>
-            <Button type="button" variant="ghost" size="sm" onClick={handleRetryNextPage}>
-              {ui.common.retry}
-            </Button>
-          </div>
+          <PartialErrorBanner mobile disabled={isFetchingNextPage} onRetry={handleRetryPartial} />
         ) : null}
       </div>
     );
@@ -288,9 +262,11 @@ export function ProjectTaskList({
           <div className="flex justify-center px-6 pt-16">
             <Empty className="border-0">
               <EmptyHeader>
-                <EmptyTitle>{isError ? ui.common.loadError : ui.filters.notFound}</EmptyTitle>
+                <EmptyTitle>
+                  {isInitialError ? ui.common.loadError : ui.filters.notFound}
+                </EmptyTitle>
               </EmptyHeader>
-              {isError ? (
+              {isInitialError ? (
                 <EmptyContent>
                   <Button type="button" variant="ghost" onClick={handleRetryInitial}>
                     {ui.common.retry}
@@ -319,15 +295,7 @@ export function ProjectTaskList({
           </div>
         )}
         {isPartialError ? (
-          <div
-            role="alert"
-            className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground"
-          >
-            <span>{ui.common.loadError}</span>
-            <Button type="button" variant="ghost" size="sm" onClick={handleRetryNextPage}>
-              {ui.common.retry}
-            </Button>
-          </div>
+          <PartialErrorBanner disabled={isFetchingNextPage} onRetry={handleRetryPartial} />
         ) : isBackgroundLoading ? (
           <div className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground">
             <span>{ui.common.loading}</span>
