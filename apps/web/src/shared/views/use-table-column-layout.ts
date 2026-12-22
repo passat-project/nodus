@@ -21,8 +21,7 @@ function clampManualWidth<T extends FieldDef>(
   if (!target) return Math.round(rawWidth);
 
   const fieldMin = uiPx(target.minWidth ?? 48);
-  const manualMax = Math.max(uiPx(target.maxWidth ?? 640), VIEW_FIELD_MAX_WIDTH);
-  return Math.round(Math.min(manualMax, Math.max(fieldMin, rawWidth)));
+  return Math.round(Math.min(VIEW_FIELD_MAX_WIDTH, Math.max(fieldMin, rawWidth)));
 }
 
 /**

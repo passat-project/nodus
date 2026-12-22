@@ -322,16 +322,12 @@ export function DataTableHeader({
               <ColumnResizer
                 width={field.width}
                 minWidth={uiPx(field.minWidth ?? 48)}
-                maxWidth={Math.max(uiPx(field.maxWidth ?? 640), VIEW_FIELD_MAX_WIDTH)}
+                maxWidth={VIEW_FIELD_MAX_WIDTH}
                 onResizeStart={onResizeStart ? () => onResizeStart(field.id) : undefined}
                 onResize={(w) => onResize(field.id, w)}
                 onResizeEnd={onResizeEnd ? (w) => onResizeEnd(field.id, w) : undefined}
                 onAutoFit={() =>
-                  onAutoFit(
-                    field.id,
-                    uiPx(field.minWidth ?? 48),
-                    Math.max(uiPx(field.maxWidth ?? 640), VIEW_FIELD_MAX_WIDTH),
-                  )
+                  onAutoFit(field.id, uiPx(field.minWidth ?? 48), VIEW_FIELD_MAX_WIDTH)
                 }
               />
             ) : null}

@@ -162,7 +162,7 @@ export function useFittedColumnWidths<T extends FieldDef>({
           max: autoMax,
           // Ручной ресайз и автоподбор двойным кликом не ограничены авто-пределом
           // `maxWidth`: таблица уходит в штатный горизонтальный скролл (#1764).
-          manualMax: Math.max(autoMax, VIEW_FIELD_MAX_WIDTH),
+          manualMax: VIEW_FIELD_MAX_WIDTH,
         };
       }),
     [fields, widthSet],
