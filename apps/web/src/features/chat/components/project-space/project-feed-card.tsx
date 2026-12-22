@@ -22,18 +22,18 @@ import { messageSurface } from '../../../../shared/chat/message-surface.js';
 import { InlineEntityText } from '../../../../shared/chat/message-text.js';
 import { ThreadStrip, ThreadStripEnter } from '../../../../shared/chat/post-thread-strip.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
-import { formatTime, plural, withoutPatronymic } from '../../../../shared/lib/format.js';
+import { formatTime, withoutPatronymic } from '../../../../shared/lib/format.js';
 import { personTone } from '../../../../shared/ui/person-tone.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 
-/** Иконка и короткий ярлык типа ветки в шапке карточки «Ленты». */
+/** Компактная иконка типа ветки (16px) — строго по центру первой строки заголовка (`leading-5`). */
 function KindIcon({ card }: { card: ProjectFeedCard }) {
   if (card.kind === 'project_node' && card.nodeKind) {
     return (
       <NodeKindTile
         icon={card.nodeKind.icon}
         color={card.nodeKind.color}
-        className="size-5 rounded"
+        className="size-4 rounded"
       />
     );
   }
@@ -45,11 +45,7 @@ function KindIcon({ card }: { card: ProjectFeedCard }) {
     letter: Mail,
   };
   const Icon = icons[card.kind];
-  return (
-    <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-      <Icon className="size-3" strokeWidth={1.75} />
-    </span>
-  );
+  return <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />;
 }
 
 /** Текстовый ярлык типа ветки для карточки. */
@@ -68,21 +64,12 @@ function kindLabel(kind: ProjectFeedCardKind): string {
   }
 }
 
-/** Строка «Ещё N сообщений в обсуждении» по правилам русской морфологии. */
-function moreMessagesLabel(count: number): string {
-  const tpl = plural(count, [
-    ui.chat.projectSpace.feedCardMoreOne,
-    ui.chat.projectSpace.feedCardMoreFew,
-    ui.chat.projectSpace.feedCardMoreMany,
-  ]);
-  return tpl.replace('{count}', String(count));
-}
-
 /**
- * Компактная карточка одной ветки в общей «Ленте» проекта (#456):
- * 1 ветка = 1 карточка `bubble-in`, ≤ 2 сообщений в превью, личный `PriorityCountBadge`
- * (чужие `readOnly` задачи лежат тихо без бейджа), внизу штатная полоса `ThreadStrip`
- * и тумблер `Обсудить →` / `Свернуть ←`.
+ * Компактная карточка одной ветки в общей «Ленте» проекта (#456, #1761):
+ * 1 ветка = 1 карточка `bubble-in`, одна плотная строка шапки (иконка + название
+ * до 2 строк + статус + приоритетный бейдж), без слова «Задача» и номера; при наличии
+ * `projectLabel` — одна тихая строка полного названия проекта под заголовком;
+ * внизу — штатная полоса `ThreadStrip` с `+N новых` и тумблер `Обсудить →`.
  */
 export function ProjectFeedCardView({
   card,
@@ -97,6 +84,12 @@ export function ProjectFeedCardView({
   // Сервер уже обнуляет `normal`/`quiet` для неотслеживаемых папок (`following=false`),
   // оставляя `urgent` (молния) и `important` (@упоминания/ответы) видимыми на карточке.
   const showUnread = card.isMember && hasAnyUnread(card.unread);
+  const totalUnread = card.isMember
+    ? card.unread.urgent + card.unread.important + card.unread.normal + card.unread.quiet
+    : 0;
+  // В шапке оставляем только приоритетные индикаторы (молния/красный), чтобы не дублировать
+  // обычные и тихие непрочитанные — их точное число показывает `ThreadStrip` снизу (#1761).
+  const showHeaderPriority = card.isMember && (card.unread.urgent > 0 || card.unread.important > 0);
   const flashing = useFlashStore((s) => s.messageId === card.id);
 
   return (
@@ -112,56 +105,48 @@ export function ProjectFeedCardView({
           open && 'border-primary/60 ring-2 ring-primary/30',
         )}
       >
-        {/* Шапка ветки: иконка, тип, номер/название, статус и личный счётчик. */}
+        {/* Шапка ветки: 1 плотная строка (иконка по центру 1-й строки + название + статус/приоритет). */}
         <button
           type="button"
           onClick={() => onToggleDiscussion(card)}
-          className="flex w-full items-center gap-2 px-3 pt-2.5 pb-1.5 text-left"
+          className="block w-full px-3 pt-2 pb-1.5 text-left"
         >
-          <KindIcon card={card} />
-          {card.kind !== 'project_chat' ? (
-            <span className="shrink-0 text-xs font-medium text-muted-foreground">
-              {kindLabel(card.kind)}
+          <span className="flex w-full items-start gap-2">
+            {/* size-4 (16px) + mt-[2px] = математический центр первой строки заголовка (leading-5 = 20px). */}
+            <span className="mt-[2px] shrink-0" aria-label={kindLabel(card.kind)}>
+              <KindIcon card={card} />
             </span>
-          ) : null}
-          {card.entityNumber && !card.title.startsWith(card.entityNumber) ? (
-            <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-              {card.entityNumber}
+            <span
+              className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-5 text-foreground"
+              title={card.title}
+            >
+              {card.title}
             </span>
-          ) : null}
-          <span
-            className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-            title={card.title}
-          >
-            {card.title}
+            {card.entityStatus || showHeaderPriority ? (
+              <span className="flex shrink-0 items-center gap-1.5">
+                {card.entityStatus ? (
+                  <span className="inline-flex h-[20px] shrink-0 items-center rounded bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
+                    <span className="optical-center">{card.entityStatus}</span>
+                  </span>
+                ) : null}
+                {showHeaderPriority ? <PriorityCountBadge unread={card.unread} size="sm" /> : null}
+              </span>
+            ) : null}
           </span>
+          {/* Только если есть проект — одна тихая строка с компактной иконкой папки (#1761). */}
           {card.projectLabel ? (
             <span
-              className="inline-flex h-5 max-w-44 shrink-0 items-center truncate rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground"
+              className="mt-0.5 flex items-center gap-1.5 pl-6 text-xs leading-snug text-muted-foreground"
               title={card.projectLabel}
             >
-              {card.projectLabel}
+              <Folder className="size-3 shrink-0 opacity-75" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1 break-words">{card.projectLabel}</span>
             </span>
           ) : null}
-          {card.entityStatus ? (
-            <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
-              {card.entityStatus}
-            </span>
-          ) : null}
-          {showUnread ? <PriorityCountBadge unread={card.unread} size="sm" /> : null}
         </button>
 
         {/* Превью 1–2 последних живых сообщений ветки. */}
-        <div className="space-y-1.5 px-3 pb-2.5">
-          {card.hiddenCount > 0 ? (
-            <button
-              type="button"
-              onClick={() => onToggleDiscussion(card)}
-              className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {moreMessagesLabel(card.hiddenCount)}
-            </button>
-          ) : null}
+        <div className="space-y-1 px-3 pb-2">
           {card.previewMessages.map((msg) => (
             <div key={msg.id} className="flex items-baseline gap-2 text-sm leading-snug">
               <span
@@ -220,6 +205,7 @@ export function ProjectFeedCardView({
             repliesCount={card.totalRepliesCount}
             lastReplyAt={card.at}
             threadUnread={showUnread}
+            unreadCount={totalUnread}
           />
           <ThreadStripEnter surface={surface} open={open} />
         </button>

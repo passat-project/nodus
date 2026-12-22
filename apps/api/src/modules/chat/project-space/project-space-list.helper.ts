@@ -22,9 +22,10 @@ export interface ProjectCandidateRow {
 }
 
 /**
- * Собирает и сортирует список проектов + виртуальной строки «Без проекта» (#1510):
+ * Собирает и сортирует список проектов + виртуальной строки «Другие задачи и письма» (#1510, #1761):
  * - фильтрация завершённых по `hasActionableUnread` и флага `unreadOnly`;
- * - приоритетная рабочая очередь: Закреплённые → ⚡ → 🔴 → ⚪ → тихие/прочитанные, внутри по времени.
+ * - виртуальная строка всегда закреплена первой сверху (по аналогии с «Избранным» в чатах);
+ * - далее приоритетная рабочая очередь: Закреплённые → ⚡ → 🔴 → ⚪ → тихие/прочитанные, внутри по времени.
  */
 export function buildSortedProjectCandidates(opts: {
   projects: readonly ProjectChatUserState[];
@@ -83,7 +84,8 @@ export function buildSortedProjectCandidates(opts: {
           hasFolders: false,
           hasLetters: noProjectAgg.hasLetters,
           membersCount: 0,
-          pinned: false,
+          // Виртуальный раздел всегда закреплён первым сверху, как «Избранное» в чатах (#1761).
+          pinned: true,
           muted: false,
           unread: noProjectAgg.unread,
           lastActivityAt: noProjectAgg.lastActivityAt
@@ -98,6 +100,9 @@ export function buildSortedProjectCandidates(opts: {
   }
 
   return candidates.sort((a, b) => {
+    const virtualDiff =
+      Number(b.item.virtual === 'no_project') - Number(a.item.virtual === 'no_project');
+    if (virtualDiff !== 0) return virtualDiff;
     const pinDiff = Number(b.item.pinned) - Number(a.item.pinned);
     if (pinDiff !== 0) return pinDiff;
     const prioDiff = unreadPriorityRank(b.item.unread) - unreadPriorityRank(a.item.unread);

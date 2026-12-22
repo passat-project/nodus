@@ -229,7 +229,13 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
       rootSeq: 5,
       unread: { ...EMPTY_UNREAD_BUCKETS, important: 2 },
     });
-    const letterCard = makeCard({ id: 'c-letter', kind: 'letter', entityNumber: null });
+    const letterCard = makeCard({
+      id: 'c-letter',
+      kind: 'letter',
+      entityNumber: null,
+      projectLabel: '05-26-Реконструкция здания химводоочистки',
+      unread: { ...EMPTY_UNREAD_BUCKETS, quiet: 5 },
+    });
     const genCard = makeCard({ id: 'c-gen', kind: 'project_chat', entityNumber: null });
     mocks.feedPages = [
       { items: [urgentNodeCard, postCard, letterCard, genCard], nextCursor: null },
@@ -246,7 +252,12 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
       />,
     );
 
-    expect(screen.getAllByText('Ещё 2 сообщения в обсуждении').length).toBeGreaterThan(0);
+    // Строка «Ещё N сообщений в обсуждении» убрана (#1761), полное название проекта и счётчик новых видны.
+    expect(screen.queryByText(/Ещё .* в обсуждении/)).toBeNull();
+    expect(screen.getByText('05-26-Реконструкция здания химводоочистки')).toBeTruthy();
+    expect(screen.getByText('+5 новых')).toBeTruthy();
+    expect(screen.getByText('+2 новых')).toBeTruthy();
+    expect(screen.getByText('+1 новое')).toBeTruthy();
     const jumpBtn = screen.getByRole('button', { name: 'Есть срочное сообщение' });
     fireEvent.click(jumpBtn);
     expect(onOpen).toHaveBeenCalled();

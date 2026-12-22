@@ -7,8 +7,8 @@ const USER_ID = '00000000-0000-4000-8000-000000000001';
 const PROJ_A = '00000000-0000-4000-8000-000000000011';
 const PROJ_B = '00000000-0000-4000-8000-000000000012';
 
-describe('ProjectSpaceService — приоритеты, «Без проекта» и мьют (#1510)', () => {
-  it('сортирует проекты и «Без проекта» по pinned → urgent → important → normal → время', async () => {
+describe('ProjectSpaceService — приоритеты, «Другие задачи и письма» и мьют (#1510, #1761)', () => {
+  it('держит «Другие задачи и письма» первым сверху и сортирует остальные проекты по pinned → urgent → important → normal → время', async () => {
     const repo = {
       projectListAggregates: vi.fn().mockResolvedValue(
         new Map([
@@ -40,7 +40,7 @@ describe('ProjectSpaceService — приоритеты, «Без проекта�
     };
     const entitiesRepo = {
       noProjectAggregate: vi.fn().mockResolvedValue({
-        unread: { urgent: 1, important: 0, normal: 0, quiet: 0 },
+        unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
         lastActivityAt: new Date('2026-12-14T07:00:00Z'),
         hasOpenOrUnread: true,
         hasAny: true,
@@ -87,9 +87,11 @@ describe('ProjectSpaceService — приоритеты, «Без проекта�
       { id: USER_ID, permissions: [] },
       { limit: 20, includeClosed: false, unreadOnly: false },
     );
-    // Ожидаем порядок: «Без проекта» (urgent) → Проект Б (important) → Проект А (normal).
+    // Ожидаем порядок: «Другие задачи и письма» (всегда закреплён #1) → Проект Б (important) → Проект А (normal).
     expect(res.items.map((i) => i.id)).toEqual([NO_PROJECT_SPACE_ID, PROJ_B, PROJ_A]);
     expect(res.items[0]?.virtual).toBe('no_project');
+    expect(res.items[0]?.pinned).toBe(true);
+    expect(res.items[0]?.name).toBe('Другие задачи и письма');
     expect(res.items[1]?.hasLetters).toBe(true);
     expect(res.items[1]?.membersCount).toBe(9);
   });
@@ -130,7 +132,7 @@ describe('ProjectSpaceService — приоритеты, «Без проекта�
     );
   });
 
-  it('показывает «Без проекта» при совпадении поиска, если есть только завершённые беседы (hasAny), и передаёт hiddenProjectIds', async () => {
+  it('показывает «Другие задачи и письма» при совпадении поиска, если есть только завершённые беседы (hasAny), и передаёт hiddenProjectIds', async () => {
     const noProjectAggregate = vi.fn().mockResolvedValue({
       unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
       lastActivityAt: null,
@@ -163,7 +165,7 @@ describe('ProjectSpaceService — приоритеты, «Без проекта�
 
     const res = await service.listProjects(
       { id: USER_ID, permissions: [] },
-      { limit: 20, search: 'Без проекта', includeClosed: false, unreadOnly: false },
+      { limit: 20, search: 'Другие задачи', includeClosed: false, unreadOnly: false },
     );
     expect(res.items.map((i) => i.id)).toEqual([NO_PROJECT_SPACE_ID]);
     expect(noProjectAggregate).toHaveBeenCalledWith(
