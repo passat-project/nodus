@@ -12,7 +12,7 @@ import {
 
 import { useAuthStore } from '../../shared/auth-store.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
-import { LATEST_RELEASE } from '../../features/whats-new/model/releases.js';
+import { LATEST_RELEASE_VERSION } from '../../features/whats-new/model/latest-release-version.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { useOpenCard } from './use-card-stack.js';
 
@@ -41,10 +41,8 @@ export function ProfileMenu() {
   const logout = useAuthStore((s) => s.logout);
   const openCard = useOpenCard();
   // Локальная константа: narrowing импорта не живёт в замыкании onClick.
-  const latestWhatsNew = LATEST_RELEASE;
-  const unseenWhatsNew = useWhatsNewStore((s) =>
-    isUnseen(s.seen, user?.id, latestWhatsNew?.version),
-  );
+  const latestWhatsNewVersion = LATEST_RELEASE_VERSION;
+  const unseenWhatsNew = useWhatsNewStore((s) => isUnseen(s.seen, user?.id, latestWhatsNewVersion));
   const showWhatsNew = useWhatsNewStore((s) => s.show);
 
   return (
@@ -73,9 +71,9 @@ export function ProfileMenu() {
               {ui.topbar.profile}
             </DropdownMenuItem>
           ) : null}
-          {latestWhatsNew ? (
+          {latestWhatsNewVersion ? (
             <DropdownMenuItem
-              onClick={() => showWhatsNew(user?.id, latestWhatsNew.version, 'manual')}
+              onClick={() => showWhatsNew(user?.id, latestWhatsNewVersion, 'manual')}
             >
               <CircleHelp data-icon="inline-start" />
               {ui.whatsNew.title}

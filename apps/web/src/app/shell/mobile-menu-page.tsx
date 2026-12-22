@@ -17,7 +17,7 @@ import { ui } from '@nodus/contracts';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { LATEST_RELEASE } from '../../features/whats-new/model/releases.js';
+import { LATEST_RELEASE_VERSION } from '../../features/whats-new/model/latest-release-version.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
@@ -58,10 +58,8 @@ export function MobileMenuPage() {
   const { data: calendarCounters } = useCalendarCounters();
   const { data: absenceCounters } = useAbsenceCounters();
 
-  const latestWhatsNew = LATEST_RELEASE;
-  const unseenWhatsNew = useWhatsNewStore((s) =>
-    isUnseen(s.seen, user?.id, latestWhatsNew?.version),
-  );
+  const latestWhatsNewVersion = LATEST_RELEASE_VERSION;
+  const unseenWhatsNew = useWhatsNewStore((s) => isUnseen(s.seen, user?.id, latestWhatsNewVersion));
   const showWhatsNew = useWhatsNewStore((s) => s.show);
 
   const deferredPrompt = usePwaInstallStore((s) => s.deferredPrompt);
@@ -222,11 +220,11 @@ export function MobileMenuPage() {
             <WebPushToggle variant="menuRow" />
 
             {/* Что нового */}
-            {latestWhatsNew ? (
+            {latestWhatsNewVersion ? (
               <button
                 type="button"
                 onClick={() => {
-                  showWhatsNew(user?.id, latestWhatsNew.version, 'manual');
+                  showWhatsNew(user?.id, latestWhatsNewVersion, 'manual');
                 }}
                 className="flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
               >
