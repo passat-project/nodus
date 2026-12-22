@@ -141,10 +141,8 @@ export class StepPickOptions {
   ): Promise<PickOption[]> {
     switch (definition.type) {
       case 'user':
-      case 'users':
         return this.userOptions(ids, tx);
       case 'enum':
-      case 'multienum':
         return this.itemOptions(definition, ids, tx);
       case 'task':
         return this.taskOptions(ids, actor);

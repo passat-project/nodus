@@ -1,9 +1,18 @@
 /* eslint-disable nodus-internal/max-lines-warn -- чтения места счёта (#630) держат видимость и дерево в одной точке порта */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { ErrorCode, Permission, type ProjectRef, type ProjectRole } from '@nodus/contracts';
+import {
+  ErrorCode,
+  Permission,
+  type FilterGroup,
+  type ProjectRef,
+  type ProjectRole,
+} from '@nodus/contracts';
 
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
+import { countMatchingProjects, filterMatchingProjectIds } from './project-filter-match.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
@@ -75,6 +84,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     @Optional() private readonly roleResolver?: ProjectRoleResolverService,
     @Optional() private readonly schemeUsage?: ProjectSchemeUsageService,
     @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   /** Формульное состояние проектов — лениво (ModuleRef): прямой импорт
@@ -579,5 +589,21 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   /** Возвращает ID всех секретных проектов независимо от флага `projects` (fail-closed для защиты ИИ, #1709). */
   async allSecretProjectIds(tx?: TransactionClient): Promise<string[]> {
     return this.projects.secretProjectIds(tx);
+  }
+  /** Число видимых актёру проектов, подходящих под `filterTree` определения атрибута (#1749). */
+  async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
+    if (!this.prisma || !(await this.enabled())) return 0;
+    const scope = await this.freshViewScopeFor(ctx.actor);
+    return countMatchingProjects(this.prisma, scope.visibleProjectIds, ctx);
+  }
+
+  /** Подмножество `projectIds`, видимых актёру и удовлетворяющих `filterTree` (#1749). */
+  async filterMatchingIds(
+    projectIds: readonly string[],
+    ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
+  ): Promise<ReadonlySet<string>> {
+    if (projectIds.length === 0 || !this.prisma || !(await this.enabled())) return new Set();
+    const scope = await this.freshViewScopeFor(ctx.actor);
+    return filterMatchingProjectIds(this.prisma, scope.visibleProjectIds, projectIds, ctx);
   }
 }

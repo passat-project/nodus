@@ -3,12 +3,15 @@ import {
   SYSTEM_FIELD_IDS,
   systemFieldValue,
   type CustomFieldValues,
+  type FilterGroup,
   type ProjectNodePreview,
 } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
 import type { NodeRefInfo, NodeRefReader } from './node-ref-reader.port.js';
+import { countMatchingNodes, filterMatchingNodeIds } from './project-filter-match.js';
 import { PROJECT_READER, type ProjectActor, type ProjectReader } from './project-reader.port.js';
 
 /**
@@ -114,5 +117,21 @@ export class NodeRefReaderProvider implements NodeRefReader {
       kindColor: (row.kind?.color ?? null) as ProjectNodePreview['kindColor'],
       parentName: row.parent?.name ?? null,
     };
+  }
+
+  /** Число видимых актёру папок проектов, подходящих под `filterTree` (#1749). */
+  async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
+    const scope = await this.projects.freshViewScopeFor(ctx.actor);
+    return countMatchingNodes(this.prisma, scope.visibleProjectIds, ctx);
+  }
+
+  /** Подмножество переданных `nodeIds`, видимых актёру и подходящих под `filterTree` (#1749). */
+  async filterMatchingIds(
+    nodeIds: readonly string[],
+    ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
+  ): Promise<ReadonlySet<string>> {
+    if (nodeIds.length === 0) return new Set();
+    const scope = await this.projects.freshViewScopeFor(ctx.actor);
+    return filterMatchingNodeIds(this.prisma, scope.visibleProjectIds, nodeIds, ctx);
   }
 }

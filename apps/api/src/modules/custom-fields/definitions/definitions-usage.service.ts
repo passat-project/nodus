@@ -30,6 +30,10 @@ import {
   type ResourceTypeReader,
 } from '../../calendar/ports/resource-type-reader.port.js';
 import {
+  EMPLOYEE_FIELD_VALUES_READER,
+  type EmployeeFieldValuesReader,
+} from '../../directory/ports/employee-field-values.port.js';
+import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -62,6 +66,9 @@ export class DefinitionsUsageService {
     private readonly formulaCells: FormulaCellsRepository,
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
     @Optional() @Inject(RESOURCE_TYPE_READER) private readonly resourceTypes?: ResourceTypeReader,
+    @Optional()
+    @Inject(EMPLOYEE_FIELD_VALUES_READER)
+    private readonly employeeValues?: EmployeeFieldValuesReader,
   ) {}
 
   async usage(definition: FieldDefinitionRow): Promise<CustomFieldUsage> {
@@ -161,5 +168,29 @@ export class DefinitionsUsageService {
       companyValue: definition.companyValue !== null,
       formulas: { ownCells, typeDefaults, windowSlots },
     };
+  }
+
+  /**
+   * Суммарное число записей во всех владельцах (+ глобальное значение), где в массиве
+   * данного атрибута лежит > 1 элемента — защита от потери данных при сужении `multiple` (#1748).
+   */
+  async countMultiValues(
+    definition: Pick<FieldDefinitionRow, 'id' | 'companyValue'>,
+  ): Promise<number> {
+    const counts = await Promise.all([
+      this.taskValues.countMultiValues?.(definition.id) ?? Promise.resolve(0),
+      this.letterValues.countMultiValues?.(definition.id) ?? Promise.resolve(0),
+      this.counterpartyValues.countMultiValues?.(definition.id) ?? Promise.resolve(0),
+      this.projectUsage.countMultiValues?.('project', definition.id) ?? Promise.resolve(0),
+      this.projectUsage.countMultiValues?.('node', definition.id) ?? Promise.resolve(0),
+      this.employeeValues?.countMultiValues?.(definition.id) ?? Promise.resolve(0),
+      this.registries?.countRowsWithMultiField?.(definition.id) ?? Promise.resolve(0),
+      this.resourceTypes?.countBookingsWithMultiField?.(definition.id) ?? Promise.resolve(0),
+    ]);
+    const companyMulti =
+      Array.isArray(definition.companyValue?.value) && definition.companyValue.value.length > 1
+        ? 1
+        : 0;
+    return counts.reduce((sum, n) => sum + n, companyMulti);
   }
 }

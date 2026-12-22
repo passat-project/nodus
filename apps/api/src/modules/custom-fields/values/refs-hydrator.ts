@@ -36,15 +36,10 @@ import {
 } from '../../registries/ports/registry-reader.port.js';
 
 /**
- * Ссылки для показа значений (#431 Р6; #631 Р5 — задачи/письма/папки):
- * деталь сущности несёт `customFieldRefs`, чтобы карточка не ходила в
- * справочники за каждым именем. Пачки по видам ссылок, дедуп `kind:id`.
- *
- * `name: null` — «Запись недоступна»: невидимые актёру цели (проекты,
- * конфиденциальные задачи/письма) и удалённые записи; удалённая цель —
- * ещё и `archived: true` («запись удалена», значение не инвалидируется).
- * Архивные читаются с пометкой `archived`. Цвет — только у вариантов
- * списков (Р6 #631).
+ * Ссылки для показа значений (#431 Р6; #631 Р5; #1748 — множественные ссылки
+ * всех 9 типов и `hint` шифра/номера): деталь сущности несёт `customFieldRefs`,
+ * чтобы карточка не ходила в справочники за каждым именем. Пачки по видам ссылок,
+ * дедуп `kind:id`, без N+1.
  */
 @Injectable()
 export class CustomFieldRefsHydrator {
@@ -65,16 +60,13 @@ export class CustomFieldRefsHydrator {
   async hydrate(
     definitions: ReadonlyArray<Pick<CustomFieldDefinition, 'id' | 'type'>>,
     values: CustomFieldValues,
-    /** Актёр запроса (#52): ссылки-проекты показываются только видимые
-     *  актёру; служебные вызовы (редактор определений) — без имён. */
     actor: ProjectActor | undefined,
     tx?: TransactionClient,
   ): Promise<CustomFieldRef[]> {
     return this.hydrateMany(definitions, [values], actor, tx);
   }
 
-  /** Пачка по списку карт значений (#556, Р4): id собираются одним проходом,
-   *  запросы к справочникам — по одной пачке на вид ссылки (дедуп `kind:id`). */
+  /** Пачка по списку карт значений (#556 Р4, #1748): один проход и один батч на вид ссылки. */
   async hydrateMany(
     definitions: ReadonlyArray<Pick<CustomFieldDefinition, 'id' | 'type'>>,
     valuesList: readonly CustomFieldValues[],
@@ -93,7 +85,11 @@ export class CustomFieldRefsHydrator {
     const registryRowIds = new Set<string>();
 
     const scalarIds = (value: unknown): string[] =>
-      Array.isArray(value) ? (value as string[]) : [String(value)];
+      Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string')
+        : typeof value === 'string'
+          ? [value]
+          : [];
 
     for (const values of valuesList) {
       for (const [fieldId, value] of Object.entries(values)) {
@@ -101,36 +97,34 @@ export class CustomFieldRefsHydrator {
         if (!definition || !isCustomFieldValueFilled(value)) continue;
         switch (definition.type) {
           case 'user':
-          case 'users':
             for (const id of scalarIds(value)) userIds.add(id);
             break;
           case 'department':
-            departmentIds.add(String(value));
+            for (const id of scalarIds(value)) departmentIds.add(id);
             break;
           case 'enum':
-          case 'multienum':
             for (const id of scalarIds(value)) itemIds.add(id);
             break;
           case 'money':
             itemIds.add((value as { currencyId: string }).currencyId);
             break;
           case 'counterparty':
-            counterpartyIds.add(String(value));
+            for (const id of scalarIds(value)) counterpartyIds.add(id);
             break;
           case 'project':
-            projectIds.add(String(value));
+            for (const id of scalarIds(value)) projectIds.add(id);
             break;
           case 'task':
-            taskIds.add(String(value));
+            for (const id of scalarIds(value)) taskIds.add(id);
             break;
           case 'letter':
-            letterIds.add(String(value));
+            for (const id of scalarIds(value)) letterIds.add(id);
             break;
           case 'node':
-            nodeIds.add(String(value));
+            for (const id of scalarIds(value)) nodeIds.add(id);
             break;
           case 'registry_row':
-            registryRowIds.add(String(value));
+            for (const id of scalarIds(value)) registryRowIds.add(id);
             break;
           default:
             break;
@@ -159,7 +153,10 @@ export class CustomFieldRefsHydrator {
       this.org.departmentRefs([...departmentIds], tx),
       this.dictionaries.itemRefs([...itemIds], tx),
       this.counterparties.refs([...counterpartyIds]),
-      Promise.all([...counterpartyIds].map((id) => this.counterparties.activeRef(id))),
+      // Батч вместо N+1 `Promise.all(activeRef)` (#1748).
+      counterpartyIds.size > 0
+        ? this.counterparties.activeRefs([...counterpartyIds])
+        : Promise.resolve([]),
       actor ? this.projects.refsFor(actor, [...projectIds]) : Promise.resolve([]),
       this.tasks.refs([...taskIds]),
       this.letters.refs([...letterIds]),
@@ -210,9 +207,7 @@ export class CustomFieldRefsHydrator {
         color: item.color ?? null,
       });
     }
-    const activeCounterpartyIds = new Set(
-      activeCounterparties.filter((ref) => ref !== null).map((ref) => ref.id),
-    );
+    const activeCounterpartyIds = new Set(activeCounterparties.map((ref) => ref.id));
     for (const counterparty of counterpartyRefs) {
       add({
         kind: 'counterparty',
@@ -222,8 +217,7 @@ export class CustomFieldRefsHydrator {
         archived: !activeCounterpartyIds.has(counterparty.id),
       });
     }
-    // Проекты (#52 Р13): имя — только видимое актёру; невидимый и без
-    // актёра — «Запись недоступна» (name null), значение не теряется.
+    // Проекты (#52 Р13, #1748): имя и шифр (`hint`) — только для видимых актёру.
     const projectById = new Map(projectRefs.map((ref) => [ref.id, ref]));
     for (const id of projectIds) {
       const project = projectById.get(id);
@@ -233,16 +227,13 @@ export class CustomFieldRefsHydrator {
         name: project?.name ?? null,
         avatarUrl: null,
         archived: false,
+        ...(project?.code ? { hint: project.code } : {}),
       });
     }
-    // Задачи/письма/папки (Р5 #631): имя — только видимые актёру; удалённая
-    // цель — name null + archived (история значения живёт).
+    // Задачи/письма/папки (Р5 #631): имя и подсказка номера — только видимые актёру.
     const taskById = new Map(taskRefs.map((ref) => [ref.id, ref]));
     for (const id of taskIds) {
       const task = taskById.get(id);
-      // `archived` — оракул только для тех, кто и так видит задачу:
-      // невидимой конфиденциальной цели нельзя раскрывать даже факт
-      // удаления (#646, security-аудит).
       const accessible = task !== undefined && visibleTasks.has(id);
       const deleted = task?.deleted ?? false;
       add({
@@ -251,6 +242,9 @@ export class CustomFieldRefsHydrator {
         name: accessible && !deleted ? task!.name : null,
         avatarUrl: null,
         archived: accessible && deleted,
+        ...(accessible && !deleted && task.number !== undefined
+          ? { hint: `№ ${task.number}` }
+          : {}),
       });
     }
     const letterById = new Map(letterRefs.map((ref) => [ref.id, ref]));
@@ -264,6 +258,7 @@ export class CustomFieldRefsHydrator {
         name: accessible && !deleted ? letter!.name : null,
         avatarUrl: null,
         archived: accessible && deleted,
+        ...(accessible && !deleted && letter.regNumber ? { hint: letter.regNumber } : {}),
       });
     }
     const nodeById = new Map(nodeRefs.map((ref) => [ref.id, ref]));
@@ -275,8 +270,6 @@ export class CustomFieldRefsHydrator {
         id,
         name: visible ? node!.name : null,
         avatarUrl: null,
-        // Узел удалён физически — проекта/видимости уже нет, поэтому факт
-        // удаления не показываем (иначе оракул для папки секретного проекта).
         archived: false,
       });
     }

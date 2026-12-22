@@ -3,6 +3,7 @@ import {
   ancestorKindIdOfKey,
   customFieldIdOfKey,
   indicatorIdOfKey,
+  isMultipleCustomField,
   type BiEntity,
   type BiFieldValueKind,
   type CustomFieldDefinition,
@@ -54,7 +55,9 @@ export interface BiColumnSpec {
 }
 
 /** Описание кастомного поля для BI-конструктора. */
-export type BiCfDef = Pick<CustomFieldDefinition, 'id' | 'name' | 'type'>;
+export type BiCfDef = Pick<CustomFieldDefinition, 'id' | 'name' | 'type'> & {
+  settings?: CustomFieldDefinition['settings'];
+};
 
 /** Описание показателя папки (`ind.<uuid>`) для BI-конструктора. */
 export interface BiIndicatorSpec {
@@ -202,6 +205,9 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       };
     }
 
+    const isMulti = isMultipleCustomField({ type: def.type, settings: def.settings ?? {} });
+    const multiArrayExpr = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'array' THEN ${jsonVal} WHEN jsonb_typeof(${jsonVal}) = 'string' THEN jsonb_build_array(${jsonVal}) ELSE '[]'::jsonb END)`;
+
     if (def.type === 'project') {
       // Fail-closed (I8, #1616): без явного per-actor `hiddenProjectIds` (даже `[]`)
       // кастомное поле проекта недоступно в BI — исключает утечку секретных проектов.
@@ -215,6 +221,11 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
           : Prisma.sql`(CASE WHEN ${textVal} ~ ${UUID_PG_RE} THEN ${textVal} ELSE NULL END)`;
       const labelForKeyExpr = (keySql: Prisma.Sql) =>
         Prisma.sql`(CASE WHEN ${keySql} = '__hidden_project__' THEN 'Скрытый проект' WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT p."name" FROM "projects" p WHERE p."id" = (${keySql})::uuid), 'Удалённый проект') ELSE NULL END)`;
+      const maskedMultiExpr = isMulti
+        ? hidden.length > 0
+          ? Prisma.sql`COALESCE((SELECT jsonb_agg(CASE WHEN elem::uuid = ANY(${hidden}::uuid[]) THEN '__hidden_project__' ELSE elem END) FROM jsonb_array_elements_text(${multiArrayExpr}) AS elem WHERE elem ~ ${UUID_PG_RE}), '[]'::jsonb)`
+          : multiArrayExpr
+        : undefined;
       return {
         key: field,
         label: def.name,
@@ -223,6 +234,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
         labelExpr: labelForKeyExpr(expr),
         labelForKeyExpr,
         numericExpr: null,
+        ...(maskedMultiExpr ? { multiSelectJsonExpr: maskedMultiExpr } : {}),
       };
     }
 
@@ -237,6 +249,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
         labelExpr: labelForKeyExpr(textVal),
         labelForKeyExpr,
         numericExpr: null,
+        ...(isMulti ? { multiSelectJsonExpr: multiArrayExpr } : {}),
       };
     }
 
@@ -251,6 +264,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
         labelExpr: labelForKeyExpr(textVal),
         labelForKeyExpr,
         numericExpr: null,
+        ...(isMulti ? { multiSelectJsonExpr: multiArrayExpr } : {}),
       };
     }
 
@@ -265,6 +279,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
         labelExpr: labelForKeyExpr(textVal),
         labelForKeyExpr,
         numericExpr: null,
+        ...(isMulti ? { multiSelectJsonExpr: multiArrayExpr } : {}),
       };
     }
 
@@ -280,18 +295,6 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       };
     }
 
-    if (def.type === 'multienum') {
-      return {
-        key: field,
-        label: def.name,
-        type: 'enum',
-        expr: textVal,
-        labelExpr: textVal,
-        numericExpr: null,
-        multiSelectJsonExpr: Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'array' THEN ${jsonVal} ELSE '[]'::jsonb END)`,
-      };
-    }
-
     const mappedType: BiFieldValueKind =
       def.type === 'datetime' ? 'date' : def.type === 'bool' ? 'boolean' : 'text';
     return {
@@ -301,6 +304,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       expr: textVal,
       labelExpr: textVal,
       numericExpr: null,
+      ...(isMulti ? { multiSelectJsonExpr: multiArrayExpr } : {}),
     };
   }
 

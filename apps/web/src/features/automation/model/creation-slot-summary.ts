@@ -82,9 +82,7 @@ export function presetText(slot: CreationFieldSlot, ctx: SlotSummaryContext): st
     case 'bool':
       return value === true ? c.presetBool : c.summaryPresetSet;
     case 'user':
-      return known(ctx.userName(String(value)));
-    case 'users':
-      return Array.isArray(value) ? people(value, ctx) : c.summaryPresetSet;
+      return Array.isArray(value) ? people(value, ctx) : known(ctx.userName(String(value)));
     case 'project':
       return known(ctx.projectName(String(value)));
     default:

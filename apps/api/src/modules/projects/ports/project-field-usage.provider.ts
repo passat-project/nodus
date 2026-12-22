@@ -27,6 +27,17 @@ export class ProjectFieldUsageProvider implements ProjectFieldUsageReader {
     return Number(rows[0]?.count ?? 0);
   }
 
+  /** Число проектов/папок с > 1 значением в массиве атрибута (#1748). */
+  async countMultiValues(scope: ProjectFieldScope, fieldId: string): Promise<number> {
+    const table = scope === 'project' ? 'projects' : 'project_nodes';
+    const rows = await this.prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
+      SELECT count(*)::bigint AS count FROM ${Prisma.raw(`"${table}"`)}
+      WHERE jsonb_typeof(custom_fields -> ${fieldId}) = 'array'
+        AND jsonb_array_length(custom_fields -> ${fieldId}) > 1
+    `);
+    return Number(rows[0]?.count ?? 0);
+  }
+
   async formsUsingField(fieldId: string): Promise<ProjectFormUsage[]> {
     const cfKey = `cf.${fieldId}`;
     return this.prisma.$queryRaw<ProjectFormUsage[]>(Prisma.sql`

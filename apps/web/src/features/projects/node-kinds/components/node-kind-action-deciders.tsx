@@ -39,7 +39,7 @@ export function NodeKindActionDecidersSection({
   onChange: (next: FolderActionDecider[]) => void;
 }) {
   const s = ui.nodeKinds.actions;
-  const userFields = nodeFields.filter((f) => f.type === 'user' || f.type === 'users');
+  const userFields = nodeFields.filter((f) => f.type === 'user');
 
   function addDecider(
     kind: 'project_role' | 'project_viewers' | 'portal_role' | 'employees' | 'field',

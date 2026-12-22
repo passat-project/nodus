@@ -7,7 +7,13 @@ import type {
   CustomFieldType,
   CustomFieldValue,
 } from '@nodus/contracts';
-import { bindingsOf, customFieldKey, isCustomFieldValueFilled, ui } from '@nodus/contracts';
+import {
+  bindingsOf,
+  customFieldKey,
+  isCustomFieldValueFilled,
+  isMultipleCustomField,
+  ui,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { AttributeCarrier } from '../custom-fields/attribute-carrier.js';
@@ -44,9 +50,7 @@ const ATTRIBUTE_WIDTHS: Record<CustomFieldType, number> = {
   datetime: 140,
   bool: 90,
   enum: 140,
-  multienum: 140,
   user: 160,
-  users: 160,
   department: 150,
   project: 150,
   counterparty: 150,
@@ -140,7 +144,9 @@ export function attributeFieldDefs({
       id: attributeFieldId(definition),
       label: definition.name,
       defaultVisible: false,
-      defaultWidth: ATTRIBUTE_WIDTHS[definition.type],
+      defaultWidth: isMultipleCustomField(definition)
+        ? Math.max(ATTRIBUTE_WIDTHS[definition.type], 180)
+        : ATTRIBUTE_WIDTHS[definition.type],
       group: 'attributes' as const,
       attribute: definition,
       locked: false,

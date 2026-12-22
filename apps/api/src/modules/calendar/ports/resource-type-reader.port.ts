@@ -35,6 +35,9 @@ export interface ResourceTypeReader {
   /** Количество бронирований с заполненным значением указанного атрибута. */
   countBookingsWithField(fieldId: string, tx?: TransactionClient): Promise<number>;
 
+  /** Количество бронирований с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
+  countBookingsWithMultiField?(fieldId: string, tx?: TransactionClient): Promise<number>;
+
   /** Типы ресурсов, в чьей форме бронирования присутствует слот указанного атрибута. */
   listFormsUsingField(
     fieldId: string,

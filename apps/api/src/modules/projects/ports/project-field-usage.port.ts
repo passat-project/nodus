@@ -26,6 +26,9 @@ export interface ProjectFieldUsageReader {
    *  ключ JSONB; `null` в JSONB не хранится — очистка удаляет ключ). */
   countValues(scope: ProjectFieldScope, fieldId: string): Promise<number>;
 
+  /** Сущностей области с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
+  countMultiValues?(scope: ProjectFieldScope, fieldId: string): Promise<number>;
+
   /** Формы типов проектов и видов папок со слотом атрибута: удаление
    *  чистит слоты, поэтому окно последствий обязано их показать. */
   formsUsingField(fieldId: string): Promise<ProjectFormUsage[]>;

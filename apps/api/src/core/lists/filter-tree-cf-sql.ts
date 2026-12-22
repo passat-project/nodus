@@ -3,6 +3,7 @@ import {
   companyDayRangeToUtc,
   customFieldIdOfKey,
   indicatorIdOfKey,
+  isMultipleCustomField,
   resolveRelativeDateRange,
   type BetweenValue,
   type FilterRule,
@@ -98,8 +99,8 @@ function customFieldRuleSql(
   if (rule.op === 'empty') return Prisma.sql`(NOT ${filled})`;
   if (rule.op === 'not_empty') return filled;
 
-  const isMulti = def.type === 'multienum' || def.type === 'users';
-  const isActorField = def.type === 'user' || def.type === 'users';
+  const isMulti = isMultipleCustomField(def);
+  const isActorField = def.type === 'user';
   const isDeptField = def.type === 'department';
   const isNumeric = def.type === 'number' || def.type === 'duration';
   const isMoneyField = def.type === 'money';
@@ -143,6 +144,10 @@ function customFieldRuleSql(
           ' OR ',
         )})`;
 
+  /** Собирает условие пересечения множественного JSONB-поля (массив или толерантный скаляр) со списком `ids` (#1748). */
+  const multiIdsHitSql = (ids: readonly string[]): Prisma.Sql =>
+    Prisma.sql`(${filled} AND ((jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[]))) OR (jsonb_typeof(${v}) = 'string' AND (${cfCol} ->> ${def.id}) = ANY(${ids}::text[]))))`;
+
   if (rule.op === 'in' || rule.op === 'not_in') {
     const ids =
       isActorField || isDeptField
@@ -151,9 +156,7 @@ function customFieldRuleSql(
           ? rule.value.filter((x): x is string => typeof x === 'string')
           : [];
     if (ids.length === 0) return rule.op === 'in' ? SQL_FALSE : SQL_TRUE;
-    const hit = isMulti
-      ? Prisma.sql`(${filled} AND jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])))`
-      : scalarIdsHitSql(ids);
+    const hit = isMulti ? multiIdsHitSql(ids) : scalarIdsHitSql(ids);
     return rule.op === 'in' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
   }
 
@@ -161,9 +164,7 @@ function customFieldRuleSql(
     if (isActorField || isDeptField) {
       const ids = expandDynamicIds(rule.value, resolvedActors, isDeptField);
       if (ids.length === 0) return rule.op === 'eq' ? SQL_FALSE : SQL_TRUE;
-      const hit = isMulti
-        ? Prisma.sql`(${filled} AND jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])))`
-        : scalarIdsHitSql(ids);
+      const hit = isMulti ? multiIdsHitSql(ids) : scalarIdsHitSql(ids);
       return rule.op === 'eq' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
     }
     if (isDatetime && typeof rule.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rule.value)) {
@@ -177,6 +178,10 @@ function customFieldRuleSql(
       return rule.op === 'eq' ? eq : Prisma.sql`(NOT (${filled} AND ${eq}))`;
     }
     if (!isNumeric && !isMoneyField && typeof rule.value === 'string') {
+      if (isMulti) {
+        const hit = multiIdsHitSql([rule.value]);
+        return rule.op === 'eq' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
+      }
       const eq =
         rule.op === 'eq'
           ? Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: rule.value })}::jsonb`

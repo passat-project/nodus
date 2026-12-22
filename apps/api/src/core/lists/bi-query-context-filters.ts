@@ -168,7 +168,13 @@ export function buildBiCrossFilterClausesSql(
     if (cfProjectKeys.length > 0) {
       for (const cfKey of cfProjectKeys) {
         const cfField = resolveBiField(cfKey, spec);
-        matchers.push(Prisma.sql`(${cfField.expr})::text = ${filters.projectId}`);
+        if (cfField.multiSelectJsonExpr) {
+          matchers.push(
+            Prisma.sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cfField.multiSelectJsonExpr}) AS elem WHERE elem = ${filters.projectId})`,
+          );
+        } else {
+          matchers.push(Prisma.sql`(${cfField.expr})::text = ${filters.projectId}`);
+        }
       }
     }
     if (spec.columns.projectId) {
@@ -217,7 +223,6 @@ const CF_TYPE_VALUE_KIND: Record<string, BiBuilderFieldMeta['valueKind']> = {
   datetime: 'date',
   bool: 'boolean',
   enum: 'enum',
-  multienum: 'enum',
   user: 'user',
   department: 'department',
   project: 'project',

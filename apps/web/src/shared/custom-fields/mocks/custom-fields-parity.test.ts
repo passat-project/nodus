@@ -85,13 +85,10 @@ describe('паритет мока реестра с сервером (#655)', ()
   });
 
   it('статическое умолчание с несуществующим вариантом — 422 (ссылочная проверка)', async () => {
-    const field = demoCustomFieldDefinitions.find(
-      (entry) => entry.type === 'enum' || entry.type === 'multienum',
-    )!;
-    const value =
-      field.type === 'multienum'
-        ? ['00000000-0000-4000-8000-00000000dead']
-        : '00000000-0000-4000-8000-00000000dead';
+    const field = demoCustomFieldDefinitions.find((entry) => entry.type === 'enum')!;
+    const value = field.settings.multiple
+      ? ['00000000-0000-4000-8000-00000000dead']
+      : '00000000-0000-4000-8000-00000000dead';
     const res = await fetch(
       definitionUrl(field.id),
       json('PATCH', { defaultValue: { kind: 'static', value } }),

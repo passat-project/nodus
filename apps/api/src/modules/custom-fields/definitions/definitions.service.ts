@@ -49,6 +49,7 @@ import {
 } from '../../workflows/ports/process-type-form-cleaner.port.js';
 import { DefinitionMapper, bindingsOf, type FieldDefinitionRow } from './definition.mapper.js';
 import { DefinitionsQueryService } from './definitions-query.service.js';
+import { DefinitionsUsageService } from './definitions-usage.service.js';
 import { emitDefinitionChanged } from './definition-events.js';
 import { CounterRuleService } from './counter-rule.service.js';
 import {
@@ -67,6 +68,7 @@ import {
 import { assertEmployeeCardShape, assertRequiredOnInviteShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
+import { extractScalarIds } from '../values/reference-check.js';
 import { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -101,6 +103,7 @@ export class DefinitionsService {
     @Optional()
     @Inject(forwardRef(() => RESOURCE_TYPE_READER))
     private readonly resourceTypes?: ResourceTypeReader,
+    @Optional() private readonly usageService?: DefinitionsUsageService,
   ) {
     this.logger.setContext(DefinitionsService.name);
   }
@@ -322,6 +325,22 @@ export class DefinitionsService {
         }
         await this.counterRules.assertTriggers(nextRule, nextOnCreate, nextBindings);
       }
+      // Запрет сужения `multiple: true → false`, если есть записи с > 1 значением (#1748).
+      // Проверяем ПОД локом реестра по свежему снимку `fresh` (без гонки TOCTOU).
+      const wasMultiple =
+        ((fresh.settings as Record<string, unknown> | null)?.multiple as boolean | undefined) ===
+        true;
+      const nextMultiple = nextSettings.multiple === true;
+      if (wasMultiple && !nextMultiple && this.usageService) {
+        const multiCount = await this.usageService.countMultiValues(fresh);
+        if (multiCount > 0) {
+          throw new DomainException(
+            ErrorCode.CUSTOM_FIELD_MULTIPLE_IN_USE,
+            'Cannot disable multiple selection while records have multiple values',
+            { count: multiCount },
+          );
+        }
+      }
       if (dto.name !== undefined && dto.name !== fresh.name) {
         const taken = await this.definitions.findByName(dto.name, id, tx);
         if (taken) throw nameTaken(taken.id, taken.name);
@@ -332,7 +351,7 @@ export class DefinitionsService {
       if (dto.type !== undefined) data.type = dto.type;
       if (dto.settings !== undefined)
         data.settings = nextSettings as FieldDefinitionWriteData['settings'];
-      if (dto.defaultValue !== undefined) {
+      if (dto.defaultValue !== undefined || nextDefault !== current.defaultValue) {
         data.defaultValue = nextDefault as FieldDefinitionWriteData['defaultValue'];
       }
       if (dto.reportIndexed !== undefined) data.reportIndexed = dto.reportIndexed;
@@ -484,10 +503,14 @@ export class DefinitionsService {
     }
     if (value !== null) {
       const dto = await this.mapper.toDto(definition);
-      // Актёр нужен ссылочным типам (project/task/letter/node): глобальную
-      // переменную-ссылку админ задаёт из реестра, видимость проверяется
-      // его глазами (#646). Без актёра любая ссылка получала not_found.
-      const issues = await this.validator.validate([dto], { [id]: value }, undefined, actor);
+      const existing = extractScalarIds(definition.companyValue?.value as CustomFieldValue | null);
+      const preservedIdsByField =
+        existing.length > 0 ? new Map([[id, new Set(existing)]]) : undefined;
+      const issues = preservedIdsByField
+        ? await this.validator.validate([dto], { [id]: value }, undefined, actor, {
+            preservedIdsByField,
+          })
+        : await this.validator.validate([dto], { [id]: value }, undefined, actor);
       if (issues.length > 0) {
         throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Value is invalid', {
           issues,

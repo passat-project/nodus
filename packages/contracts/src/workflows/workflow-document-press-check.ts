@@ -97,7 +97,7 @@ export function checkPressRules(
           problems.push(error('press_field_not_user', ref));
         } else {
           const definition = opts.definitions?.find((item) => item.id === id);
-          if (definition && definition.type !== 'user' && definition.type !== 'users') {
+          if (definition && definition.type !== 'user') {
             problems.push(error('press_field_not_user', ref));
           }
           if (opts.customFields) {

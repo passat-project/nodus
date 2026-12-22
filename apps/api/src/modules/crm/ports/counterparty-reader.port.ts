@@ -1,6 +1,7 @@
 import type { ContactRef, CounterpartyRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
  * Read-порт контрагентов для чужих модулей (ADR-0012, дополнение #460):
@@ -13,7 +14,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
  */
 export const COUNTERPARTY_READER = Symbol('COUNTERPARTY_READER');
 
-export interface CounterpartyReader {
+export interface CounterpartyReader extends FilterTreeEvalCapability {
   /** Ссылки пачкой для DTO писем/проектов, включая архивных (история
    *  рендерится). Пустой вход — без запроса к БД. */
   refs(ids: readonly string[], tx?: TransactionClient): Promise<CounterpartyRef[]>;

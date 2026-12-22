@@ -7,7 +7,12 @@ import type {
   FormulaNode,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { customFieldValueSchemaOf, ErrorCode, sameCustomFieldValue } from '@nodus/contracts';
+import {
+  customFieldValueSchemaOf,
+  ErrorCode,
+  isMultipleCustomField,
+  sameCustomFieldValue,
+} from '@nodus/contracts';
 import { evaluate, validateFormula } from '@nodus/formula-engine';
 import { HttpResponse } from 'msw';
 import type { FormulaValue } from '@nodus/formula-engine';
@@ -74,12 +79,14 @@ function materializeValue(
   value: FormulaValue,
 ): CustomFieldValue | null {
   if (definition === undefined || value === null) return null;
-  if (definition.type === 'enum') return dictionaryItemId(definition, String(value));
-  if (definition.type === 'multienum') {
-    const labels = Array.isArray(value) ? value : [String(value)];
-    return labels
-      .map((label) => dictionaryItemId(definition, label))
-      .filter((id): id is string => id !== null);
+  if (definition.type === 'enum') {
+    if (isMultipleCustomField(definition)) {
+      const labels = Array.isArray(value) ? value : [String(value)];
+      return labels
+        .map((label) => dictionaryItemId(definition, label))
+        .filter((id): id is string => id !== null);
+    }
+    return dictionaryItemId(definition, String(value));
   }
   return customFieldValueSchemaOf(definition).safeParse(value).success
     ? (value as CustomFieldValue)

@@ -12,4 +12,9 @@ export class CounterpartyFieldValuesProvider implements CounterpartyFieldValuesR
   countValues(fieldId: string): Promise<number> {
     return this.counterparties.countCustomFieldValues(fieldId);
   }
+
+  /** Число контрагентов с > 1 значением в массиве атрибута (#1748). */
+  countMultiValues(fieldId: string): Promise<number> {
+    return this.counterparties.countCustomFieldMultiValues(fieldId);
+  }
 }

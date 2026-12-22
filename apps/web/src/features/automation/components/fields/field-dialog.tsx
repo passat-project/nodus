@@ -12,7 +12,6 @@ import {
   DialogTitle,
 } from '@nodus/ui/components/dialog';
 
-import { ApiError } from '../../../../shared/api-client.js';
 import { useCanManageDictionaries } from '../../../../shared/custom-fields/use-can-manage-dictionaries.js';
 import {
   fetchDictionaryItems,
@@ -42,6 +41,7 @@ import {
 } from '../../lib/field-draft.js';
 import { createBody, listDefault, patchBody, scalarDefault } from '../../lib/field-draft-bodies.js';
 import { FieldDialogForm } from './field-dialog-form.js';
+import { mapFieldSaveError } from './field-dialog-errors.js';
 import { suggestionOf, type Errors } from './field-dialog-errors.js';
 import { useDefaultCurrencyId } from './field-settings.js';
 import { FieldTypePicker } from './field-type-picker.js';
@@ -217,20 +217,9 @@ export function FieldDialog({
       }
       onSaved(definition.id);
     } catch (caught) {
-      const codeOf = caught instanceof ApiError ? caught.code : null;
-      if (codeOf === ErrorCode.CUSTOM_FIELD_NAME_TAKEN) {
-        setErrors({ name: errorMessages[ErrorCode.CUSTOM_FIELD_NAME_TAKEN] });
-        setSuggestion(suggestionOf(caught));
-      } else if (codeOf === ErrorCode.DICTIONARY_ITEM_NAME_TAKEN) {
-        setErrors({ options: errorMessages[ErrorCode.DICTIONARY_ITEM_NAME_TAKEN] });
-      } else {
-        setErrors({
-          form:
-            codeOf && codeOf in errorMessages
-              ? errorMessages[codeOf as ErrorCode]
-              : ui.customFields.dialog.saveError,
-        });
-      }
+      const mapped = mapFieldSaveError(caught, suggestionOf);
+      setErrors(mapped.errors);
+      if (mapped.suggestion !== undefined) setSuggestion(mapped.suggestion);
     } finally {
       setPending(false);
     }

@@ -36,14 +36,17 @@ export function joinWhereSql(parts: readonly Prisma.Sql[]): Prisma.Sql {
   );
 }
 
-/** Строит SQL-выражение оси группировки (с бакетом даты или `LATERAL` для `multienum`). */
+/** Строит SQL-выражение оси группировки (с бакетом даты или `LATERAL` для множественных полей, #1748). */
 export function buildDimSql(
   field: ResolvedBiField,
   dateBucket?: BiDateBucket,
 ): { keyExpr: Prisma.Sql; labelExpr: Prisma.Sql } {
   if (field.multiSelectJsonExpr) {
     const col = Prisma.raw(`"_ms_${safeAlias(field.key)}".val`);
-    return { keyExpr: col, labelExpr: col };
+    return {
+      keyExpr: col,
+      labelExpr: field.labelForKeyExpr ? field.labelForKeyExpr(col) : col,
+    };
   }
   if (field.type === 'date' && dateBucket) {
     return buildDateBucketSql(field.expr, dateBucket);
@@ -51,7 +54,7 @@ export function buildDimSql(
   return { keyExpr: field.expr, labelExpr: field.labelExpr };
 }
 
-/** Строит `CROSS JOIN LATERAL jsonb_array_elements_text(...)` для `multienum`-полей. */
+/** Строит `CROSS JOIN LATERAL jsonb_array_elements_text(...)` для множественных полей (`settings.multiple`). */
 export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
   const joins: Prisma.Sql[] = [];
   const seen = new Set<string>();

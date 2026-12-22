@@ -48,7 +48,7 @@ export function DecidersSection({
 
   const sources = deciderSourcesOf(transition.rules);
   const userFields = (definitionsQuery.data ?? []).filter(
-    (definition) => definition.type === 'user' || definition.type === 'users',
+    (definition) => definition.type === 'user',
   );
   /** Атрибуты типа «Сотрудник» проекта — кандидаты для источника «Роль типа проекта» (#38). */
   const projectUserFields = (projectDefinitionsQuery.data ?? []).filter(

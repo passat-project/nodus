@@ -77,7 +77,7 @@ export class TaskDeciderRecipients {
     const definitions = await this.customFields.definitions({}, tx);
     const userFieldIds = new Set(
       definitions
-        .filter((definition) => definition.type === 'user' || definition.type === 'users')
+        .filter((definition) => definition.type === 'user')
         .map((definition) => definition.id),
     );
     const ids = new Set<string>();
@@ -104,7 +104,7 @@ export class TaskDeciderRecipients {
     const definitions = await this.customFields.definitions({}, tx);
     const userFieldIds = new Set(
       definitions
-        .filter((definition) => definition.type === 'user' || definition.type === 'users')
+        .filter((definition) => definition.type === 'user')
         .map((definition) => definition.id),
     );
     const ids = new Set<string>();

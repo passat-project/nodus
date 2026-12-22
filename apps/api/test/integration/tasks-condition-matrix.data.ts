@@ -17,6 +17,10 @@ export interface MatrixCase {
 
 export interface MatrixType {
   type: CustomFieldType;
+  /** Уникальный ключ строки матрицы (нужен для пар одиночный/множественный одного типа, #1748). */
+  key?: string;
+  /** Множественный режим (`settings.multiple = true`, #1748). */
+  multiple?: boolean;
   /** Варианты значений хостов: ключ → значение; `undefined` — ключа нет. */
   variants: Record<string, unknown | undefined>;
   ops: MatrixCase[];
@@ -231,7 +235,9 @@ export const MATRIX: readonly MatrixType[] = [
     ],
   },
   {
-    type: 'multienum',
+    type: 'enum',
+    key: 'enum_multi',
+    multiple: true,
     variants: {
       at: [ITEM_A, ITEM_B],
       reorder: [ITEM_B, ITEM_A],
@@ -336,7 +342,9 @@ export const MATRIX: readonly MatrixType[] = [
     ],
   },
   {
-    type: 'users',
+    type: 'user',
+    key: 'user_multi',
+    multiple: true,
     variants: {
       at: [ITEM_A, ITEM_B],
       overlap: [ITEM_B, ITEM_C],

@@ -105,7 +105,7 @@ describe('checkDeciderRules (#433)', () => {
 
   it('поле «Сотрудники» проходит', () => {
     const doc = taskDoc({ kind: 'field', field: `cf.${FIELD}` });
-    const result = codes(doc, { definitions: [{ id: FIELD, type: 'users' }] });
+    const result = codes(doc, { definitions: [{ id: FIELD, type: 'user' }] });
     expect(result).not.toContain('decider_field_not_user');
   });
 
@@ -113,7 +113,7 @@ describe('checkDeciderRules (#433)', () => {
     const doc = taskDoc({ kind: 'field', field: `cf.${FIELD}` });
     const result = codes(doc, {
       customFields: { active: new Set(), hidden: new Set() },
-      definitions: [{ id: FIELD, type: 'users' }],
+      definitions: [{ id: FIELD, type: 'user' }],
     });
     expect(result).toContain('custom_field_unknown');
   });

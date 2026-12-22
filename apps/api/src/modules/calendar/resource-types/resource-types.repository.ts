@@ -115,6 +115,17 @@ export class ResourceTypesRepository {
     return Number(rows[0]?.count ?? 0);
   }
 
+  /** Количество броней с > 1 значением в массиве атрибута `fieldId` (#1748). */
+  async countBookingsWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    const rows = await this.db(tx).$queryRaw<{ count: bigint }[]>`
+      SELECT COUNT(*)::bigint AS count
+        FROM "resource_bookings"
+       WHERE jsonb_typeof("custom_fields" -> ${fieldId}) = 'array'
+         AND jsonb_array_length("custom_fields" -> ${fieldId}) > 1
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   /**
    * Удаляет слоты атрибута `fieldId` из `form_json` затронутых типов ресурсов.
    * Возвращает список ID типов, чья форма действительно изменилась.

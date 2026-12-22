@@ -2,9 +2,11 @@ import type { CustomFieldValue } from '@nodus/contracts';
 
 import type { CustomFieldIssue, DefinitionFacts } from './value-validator.js';
 
-/** Сверка одного значения с фактами портов (#431/Р2): вынесено из
- *  CustomFieldValueValidator ради лимита строк файла (I5); факты
- *  собирает checkReferences валидатора пачками по виду ссылки. */
+/**
+ * Сверка одного значения с фактами портов (#431/Р2, #1748 множественность 9 типов,
+ * #1749 универсальный `settings.filterTree`): вынесено из `CustomFieldValueValidator`
+ * ради лимита строк файла (I5); факты собирает `checkReferences` пачками по виду ссылки.
+ */
 export interface ReferenceFacts {
   scalarIds: (value: CustomFieldValue) => string[];
   knownUsers: ReadonlySet<string>;
@@ -27,18 +29,28 @@ export interface ReferenceFacts {
   trustedAll?: boolean;
   trustedFieldIds?: ReadonlySet<string>;
   trustedProjects?: ReadonlySet<string>;
-  /** Карта projectId → typeId для проверки ограничения типов проектов `settings.projectTypeIds` (#1616). */
-  projectTypeById?: ReadonlyMap<string, string>;
   trustedTasks?: ReadonlySet<string>;
   trustedLetters?: ReadonlySet<string>;
   trustedNodes?: ReadonlySet<string>;
   visibleRegistryRows?: ReadonlySet<string>;
+  /** Уже сохранённые в записи ID по каждому `fieldId` — не блокируются архивом и `filterTree` (#1749). */
+  preservedIdsByField?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** ID, прошедшие `settings.filterTree` по каждому `fieldId` (#1749). */
+  filterMatchedByField?: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+/** Извлекает список строковых ID из одиночного или множественного значения атрибута. */
+export function extractScalarIds(value: CustomFieldValue | null | undefined): string[] {
+  if (value === null || value === undefined) return [];
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
+  return typeof value === 'string' ? [value] : [];
 }
 
 /** Собирает батчи идентификаторов ссылок по типам полей для пакетной проверки портов. */
 export function collectReferenceBatches(
   checkable: readonly { definition: DefinitionFacts; value: CustomFieldValue }[],
   isFieldTrusted: (fieldId: string) => boolean,
+  preservedIdsByField?: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const sets = {
     user: new Set<string>(),
@@ -48,7 +60,6 @@ export function collectReferenceBatches(
     cp: new Set<string>(),
     proj: new Set<string>(),
     tProj: new Set<string>(),
-    typedProj: new Set<string>(),
     task: new Set<string>(),
     tTask: new Set<string>(),
     letter: new Set<string>(),
@@ -62,46 +73,45 @@ export function collectReferenceBatches(
 
   for (const { definition, value } of checkable) {
     const fTrusted = isFieldTrusted(definition.id);
+    const preserved = preservedIdsByField?.get(definition.id);
+    const newIds = () => scalarIds(value).filter((id) => !preserved?.has(id));
     switch (definition.type) {
       case 'user':
-      case 'users':
-        for (const id of scalarIds(value)) sets.user.add(id);
+        for (const id of newIds()) sets.user.add(id);
         break;
       case 'department':
-        sets.dept.add(String(value));
+        for (const id of newIds()) sets.dept.add(id);
         break;
       case 'enum':
-      case 'multienum':
-        for (const id of scalarIds(value)) sets.item.add(id);
+        for (const id of newIds()) sets.item.add(id);
         break;
       case 'money':
         sets.curr.add((value as { currencyId: string }).currencyId);
         break;
       case 'counterparty':
-        sets.cp.add(String(value));
+        for (const id of newIds()) sets.cp.add(id);
         break;
-      case 'project': {
-        const projectId = String(value);
-        (fTrusted ? sets.tProj : sets.proj).add(projectId);
-        if ((definition.settings.projectTypeIds?.length ?? 0) > 0) sets.typedProj.add(projectId);
+      case 'project':
+        for (const id of newIds()) (fTrusted ? sets.tProj : sets.proj).add(id);
         break;
-      }
       case 'task':
-        (fTrusted ? sets.tTask : sets.task).add(String(value));
+        for (const id of newIds()) (fTrusted ? sets.tTask : sets.task).add(id);
         break;
       case 'letter':
-        (fTrusted ? sets.tLetter : sets.letter).add(String(value));
+        for (const id of newIds()) (fTrusted ? sets.tLetter : sets.letter).add(id);
         break;
       case 'node':
-        (fTrusted ? sets.tNode : sets.node).add(String(value));
+        for (const id of newIds()) (fTrusted ? sets.tNode : sets.node).add(id);
         break;
       case 'registry_row':
         if (definition.settings.registryId) {
-          registryChecks.push({
-            fieldId: definition.id,
-            rowId: String(value),
-            registryId: definition.settings.registryId,
-          });
+          for (const id of newIds()) {
+            registryChecks.push({
+              fieldId: definition.id,
+              rowId: id,
+              registryId: definition.settings.registryId,
+            });
+          }
         }
         break;
       default:
@@ -111,7 +121,7 @@ export function collectReferenceBatches(
   return { sets, registryChecks, scalarIds };
 }
 
-/** Сверка одного значения с фактами портов. */
+/** Сверка одного значения с фактами портов (права доступа → активность → `filterTree`). */
 export function checkOne(
   input: {
     definition: DefinitionFacts;
@@ -120,25 +130,41 @@ export function checkOne(
 ): Pick<CustomFieldIssue, 'reason' | 'message'> | null {
   const { definition, value, scalarIds } = input;
   const fieldTrusted = Boolean(input.trustedAll || input.trustedFieldIds?.has(definition.id));
+  const preserved = input.preservedIdsByField?.get(definition.id);
+  const newIds = scalarIds(value).filter((id) => !preserved?.has(id));
+
+  // Проверка `filterTree` только для новых видимых/активных ID (#1749).
+  const checkFilter = (): Pick<CustomFieldIssue, 'reason' | 'message'> | null => {
+    if (fieldTrusted || newIds.length === 0) return null;
+    const matched = input.filterMatchedByField?.get(definition.id);
+    if (!matched) return null;
+    return newIds.every((id) => matched.has(id))
+      ? null
+      : { reason: 'filter_mismatch', message: 'Value does not match field filter' };
+  };
+
   switch (definition.type) {
-    case 'user':
-    case 'users': {
-      const ids = scalarIds(value);
-      if (!ids.every((id) => input.knownUsers.has(id))) {
+    case 'user': {
+      if (!newIds.every((id) => input.knownUsers.has(id))) {
         return { reason: 'not_found', message: 'User not found' };
       }
-      return ids.every((id) => input.activeUsers.has(id))
-        ? null
-        : { reason: 'inactive', message: 'User is deactivated' };
+      if (!newIds.every((id) => input.activeUsers.has(id))) {
+        return { reason: 'inactive', message: 'User is deactivated' };
+      }
+      return checkFilter();
     }
     case 'department': {
-      const department = input.departmentById.get(String(value));
-      if (!department) return { reason: 'not_found', message: 'Department not found' };
-      return department.isActive ? null : { reason: 'inactive', message: 'Department is archived' };
+      for (const id of newIds) {
+        const department = input.departmentById.get(id);
+        if (!department) return { reason: 'not_found', message: 'Department not found' };
+        if (!department.isActive) {
+          return { reason: 'inactive', message: 'Department is archived' };
+        }
+      }
+      return null;
     }
-    case 'enum':
-    case 'multienum': {
-      for (const id of scalarIds(value)) {
+    case 'enum': {
+      for (const id of newIds) {
         const item = input.itemById.get(id);
         if (!item || item.dictionaryId !== definition.settings.dictionaryId) {
           return { reason: 'not_found', message: 'Dictionary item not found' };
@@ -153,49 +179,47 @@ export function checkOne(
       return currency.isActive ? null : { reason: 'inactive', message: 'Currency archived' };
     }
     case 'project': {
-      // Видимый актёру проект (или существующий для доверенного поля, #636) — без оракула секретности.
-      const projectId = String(value);
+      // Видимый актёру проект (или существующий для доверенного поля) — без оракула секретности.
       const set = fieldTrusted ? input.trustedProjects : input.visibleProjects;
-      if (!set?.has(projectId)) {
+      if (!newIds.every((id) => set?.has(id))) {
         return { reason: 'not_found', message: 'Project not found or not visible' };
       }
-      // Проверка разрешённых типов проектов атрибута (#1616) выполняется после проверки видимости.
-      const allowedTypes = definition.settings.projectTypeIds;
-      if (allowedTypes && allowedTypes.length > 0 && input.projectTypeById) {
-        const typeId = input.projectTypeById.get(projectId);
-        if (!typeId || !allowedTypes.includes(typeId)) {
-          return { reason: 'not_found', message: 'Project type is not allowed for this field' };
-        }
-      }
-      return null;
+      return checkFilter();
     }
     case 'task': {
       const set = fieldTrusted ? input.trustedTasks : input.visibleTasks;
-      return set?.has(String(value))
-        ? null
-        : { reason: 'not_found', message: 'Task not found or not visible' };
+      if (!newIds.every((id) => set?.has(id))) {
+        return { reason: 'not_found', message: 'Task not found or not visible' };
+      }
+      return checkFilter();
     }
     case 'letter': {
       const set = fieldTrusted ? input.trustedLetters : input.visibleLetters;
-      return set?.has(String(value))
-        ? null
-        : { reason: 'not_found', message: 'Letter not found or not visible' };
+      if (!newIds.every((id) => set?.has(id))) {
+        return { reason: 'not_found', message: 'Letter not found or not visible' };
+      }
+      return checkFilter();
     }
     case 'node': {
       const set = fieldTrusted ? input.trustedNodes : input.visibleNodes;
-      return set?.has(String(value))
-        ? null
-        : { reason: 'not_found', message: 'Node not found or not visible' };
+      if (!newIds.every((id) => set?.has(id))) {
+        return { reason: 'not_found', message: 'Node not found or not visible' };
+      }
+      return checkFilter();
     }
-    case 'registry_row':
+    case 'registry_row': {
       // Строка реестра существует, принадлежит целевому реестру и видима актору (#636).
-      return input.visibleRegistryRows?.has(`${definition.id}:${String(value)}`)
-        ? null
-        : { reason: 'not_found', message: 'Registry row not found or not visible' };
-    case 'counterparty':
-      return input.activeCounterparties.has(String(value))
-        ? null
-        : { reason: 'not_found', message: 'Counterparty not found or archived' };
+      if (!newIds.every((id) => input.visibleRegistryRows?.has(`${definition.id}:${id}`))) {
+        return { reason: 'not_found', message: 'Registry row not found or not visible' };
+      }
+      return checkFilter();
+    }
+    case 'counterparty': {
+      if (!newIds.every((id) => input.activeCounterparties.has(id))) {
+        return { reason: 'not_found', message: 'Counterparty not found or archived' };
+      }
+      return checkFilter();
+    }
     default:
       return null;
   }

@@ -272,6 +272,15 @@ export class RegistryRowsRepository {
     return Number(rows[0]?.count ?? 0);
   }
 
+  /** Число строк реестров с > 1 значением в массиве атрибута (#1748). */
+  async countWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    const rows = await this.db(tx).$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM registry_rows
+      WHERE jsonb_typeof(custom_fields -> ${fieldId}) = 'array'
+        AND jsonb_array_length(custom_fields -> ${fieldId}) > 1`;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   /** Удаление ключа удалённого атрибута из JSONB всех строк (фоновая уборка). */
   async removeFieldKey(fieldId: string, tx?: TransactionClient): Promise<number> {
     return this.db(tx).$executeRaw`

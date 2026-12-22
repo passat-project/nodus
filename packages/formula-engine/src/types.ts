@@ -63,6 +63,8 @@ export interface FormulaEvaluation {
 export interface FormulaFieldMeta {
   number: number;
   type: CustomFieldType;
+  /** Множественный режим поля (`settings.multiple`, #1748) — в формулах тип `list`. */
+  multiple?: boolean;
   /** Справочник списка — для динамической проверки УНИКАЛЬНЫХ. */
   dictionaryId?: string | null;
 }

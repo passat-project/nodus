@@ -249,6 +249,16 @@ export class CounterpartiesRepository {
     return Number(rows[0]?.count ?? 0n);
   }
 
+  /** Число контрагентов с > 1 значением в массиве атрибута (#1748). */
+  async countCustomFieldMultiValues(fieldId: string): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
+      SELECT count(*)::bigint AS count FROM counterparties
+      WHERE jsonb_typeof(custom_fields -> ${fieldId}::text) = 'array'
+        AND jsonb_array_length(custom_fields -> ${fieldId}::text) > 1
+    `);
+    return Number(rows[0]?.count ?? 0n);
+  }
+
   /** Уборка значений удалённого атрибута (#646): идемпотентна, архивные
    *  тоже чистим — восстановление не должно воскрешать значение удалённого
    *  определения. */

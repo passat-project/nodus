@@ -23,4 +23,14 @@ export class LetterFieldValuesProvider implements LetterFieldValuesReader {
     `);
     return Number(rows[0]?.count ?? 0);
   }
+
+  /** Число писем с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
+  async countMultiValues(fieldId: string): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
+      SELECT count(*)::bigint AS count FROM letters
+      WHERE jsonb_typeof(custom_fields -> ${fieldId}) = 'array'
+        AND jsonb_array_length(custom_fields -> ${fieldId}) > 1
+    `);
+    return Number(rows[0]?.count ?? 0);
+  }
 }

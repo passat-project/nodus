@@ -178,8 +178,6 @@ export const FORMULA_FIELD_TYPE_COMPAT: Readonly<
   duration: ['number'],
   bool: ['boolean'],
   enum: ['string'],
-  multienum: ['list'],
-  users: ['list'],
   user: ['ref'],
   department: ['ref'],
   project: ['ref'],
@@ -192,6 +190,14 @@ export const FORMULA_FIELD_TYPE_COMPAT: Readonly<
    *  движок; чужие формулы читать значение могут (строка). */
   counter: [],
 };
+
+/** Допустимые типы результата формулы для поля с учётом `settings.multiple` (#1748). */
+export function formulaFieldCompat(
+  type: CustomFieldType,
+  multiple = false,
+): readonly FormulaValueType[] {
+  return multiple ? ['list'] : FORMULA_FIELD_TYPE_COMPAT[type];
+}
 
 /** Матрица «носитель → допустимые источники» (Р7): пункт палитры редактора
  *  неактивен, сервер отвечает 422 `FORMULA_SOURCE_FORBIDDEN`. */

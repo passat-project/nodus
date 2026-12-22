@@ -23,9 +23,7 @@ const CF_TYPES = [
   'datetime',
   'bool',
   'enum',
-  'multienum',
   'user',
-  'users',
   'department',
   'project',
   'counterparty',
@@ -35,6 +33,10 @@ const CF_TYPES = [
   'registry_row',
 ] as const;
 
+const MULTI_ENUM_ID = '00000000-0000-4000-8000-000000001091';
+const MULTI_USER_ID = '00000000-0000-4000-8000-000000001092';
+const MULTI_PROJECT_ID = '00000000-0000-4000-8000-000000001093';
+
 /** Генерирует детерминированный UUID для каждого типа кастомного поля. */
 const cfId = (idx: number) => `00000000-0000-4000-8000-0000000010${String(idx).padStart(2, '0')}`;
 const idByType = Object.fromEntries(CF_TYPES.map((t, i) => [t, cfId(i + 1)])) as Record<
@@ -42,9 +44,14 @@ const idByType = Object.fromEntries(CF_TYPES.map((t, i) => [t, cfId(i + 1)])) as
   string
 >;
 
-const defs = new Map<string, ListCfDef>(
-  CF_TYPES.map((type) => [idByType[type], { id: idByType[type], type, settings: {} } as ListCfDef]),
-);
+const defs = new Map<string, ListCfDef>([
+  ...CF_TYPES.map(
+    (type) => [idByType[type], { id: idByType[type], type, settings: {} } as ListCfDef] as const,
+  ),
+  [MULTI_ENUM_ID, { id: MULTI_ENUM_ID, type: 'enum', settings: { multiple: true } }],
+  [MULTI_USER_ID, { id: MULTI_USER_ID, type: 'user', settings: { multiple: true } }],
+  [MULTI_PROJECT_ID, { id: MULTI_PROJECT_ID, type: 'project', settings: { multiple: true } }],
+]);
 
 const spec: FilterSqlSpec = {
   cfColumn: Prisma.sql`t.custom_fields`,
@@ -125,16 +132,18 @@ describe('filter-tree-cf-sql: все 18 типов кастомных полей
     expect(sql).toContain('currencyId');
   });
 
-  it('строит SQL для enum, multienum, user, users, department и 5 ссылочных типов', () => {
+  it('строит SQL для enum, user, department и 5 ссылочных типов в одиночном и множественном режиме (#1748)', () => {
     const sql = run([
       { kind: 'rule', field: `cf.${idByType.enum}`, op: 'in', value: ['a', 'b'] },
-      { kind: 'rule', field: `cf.${idByType.multienum}`, op: 'in', value: ['x', 'y'] },
-      { kind: 'rule', field: `cf.${idByType.multienum}`, op: 'not_in', value: ['z'] },
+      { kind: 'rule', field: `cf.${MULTI_ENUM_ID}`, op: 'in', value: ['x', 'y'] },
+      { kind: 'rule', field: `cf.${MULTI_ENUM_ID}`, op: 'not_in', value: ['z'] },
       { kind: 'rule', field: `cf.${idByType.user}`, op: 'eq', value: { kind: 'me' } },
       { kind: 'rule', field: `cf.${idByType.user}`, op: 'ne', value: { kind: 'role', id: U1 } },
-      { kind: 'rule', field: `cf.${idByType.users}`, op: 'in', value: [{ kind: 'user', id: U2 }] },
-      { kind: 'rule', field: `cf.${idByType.users}`, op: 'eq', value: { kind: 'me' } },
-      { kind: 'rule', field: `cf.${idByType.users}`, op: 'eq', value: { kind: 'role', id: U1 } },
+      { kind: 'rule', field: `cf.${MULTI_USER_ID}`, op: 'in', value: [{ kind: 'user', id: U2 }] },
+      { kind: 'rule', field: `cf.${MULTI_USER_ID}`, op: 'eq', value: { kind: 'me' } },
+      { kind: 'rule', field: `cf.${MULTI_USER_ID}`, op: 'eq', value: { kind: 'role', id: U1 } },
+      { kind: 'rule', field: `cf.${MULTI_PROJECT_ID}`, op: 'eq', value: U1 },
+      { kind: 'rule', field: `cf.${MULTI_PROJECT_ID}`, op: 'in', value: [U1, U2] },
       {
         kind: 'rule',
         field: `cf.${idByType.department}`,

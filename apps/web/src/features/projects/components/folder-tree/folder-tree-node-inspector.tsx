@@ -54,10 +54,7 @@ export function FolderTreeNodeInspector({
     return bound.length > 0 ? bound : all;
   }, [definitionsQuery.data, kind]);
 
-  const listFields = useMemo(
-    () => kindFields.filter((def) => def.type === 'enum' || def.type === 'multienum'),
-    [kindFields],
-  );
+  const listFields = useMemo(() => kindFields.filter((def) => def.type === 'enum'), [kindFields]);
   const selectedListField = node
     ? (listFields.find((def) => def.id === node.listFieldId) ?? null)
     : null;

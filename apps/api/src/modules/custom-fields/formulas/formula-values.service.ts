@@ -5,7 +5,11 @@ import type {
   CustomFieldValues,
   MoneyValue,
 } from '@nodus/contracts';
-import { customFieldValueSchemaOf, isDashOnlyMarker } from '@nodus/contracts';
+import {
+  customFieldValueSchemaOf,
+  isDashOnlyMarker,
+  isMultipleCustomField,
+} from '@nodus/contracts';
 import { textOf, type FormulaRecord, type FormulaValue } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -63,8 +67,9 @@ export class FormulaValuesService {
         if (!definition) continue;
         if (definition.type === 'enum') {
           if (typeof raw === 'string') ids.add(raw);
-        } else if (definition.type === 'multienum' && Array.isArray(raw)) {
-          for (const id of raw) if (typeof id === 'string') ids.add(id);
+          else if (Array.isArray(raw)) {
+            for (const id of raw) if (typeof id === 'string') ids.add(id);
+          }
         }
       }
     }
@@ -106,17 +111,15 @@ export class FormulaValuesService {
     cache?: FormulaMaterializeCache,
   ): Promise<CustomFieldValue | null> {
     if (value === null) return null;
+    const multi = isMultipleCustomField(definition);
     switch (definition.type) {
-      case 'enum':
-        return this.dictionaryItemId(definition, String(value), tx, cache);
-      case 'multienum': {
+      case 'enum': {
+        if (!multi) {
+          return this.dictionaryItemId(definition, String(value), tx, cache);
+        }
         const labels = Array.isArray(value) ? value : [String(value)];
-        // Справочник читается ОДИН раз на значение (и кэшируется на всю страницу, PERF-02).
         const items = await this.dictionaryItems(definition, tx, cache);
         const ids = labels.map((label) => itemIdOf(items, String(label)));
-        // Несовпавший код — значение целиком не материализуется (A8-2):
-        // подмножество/пустой список в окне выглядели бы «заполненным» и
-        // ломали сабмит (multiSchema.min(1)) на нетронутом поле.
         if (ids.some((id) => id === null)) return null;
         const unique = [...new Set(ids as string[])];
         if (unique.length === 0) return null;
@@ -124,27 +127,19 @@ export class FormulaValuesService {
         return parsed.success ? (parsed.data as CustomFieldValue) : null;
       }
       case 'bool':
-        // Грамматика bool: хранится только true (отсутствие = false).
         return value === true ? true : null;
       default: {
-        // Текстовые поля принимают любой скаляр с автопревращением в строку
-        // (как «&» в Excel, Р2): число/флаг/дата из формулы — текст, а не
-        // вечная ошибка type_mismatch (грамматика типа — z.string()).
         const scalar =
           (definition.type === 'text' || definition.type === 'long_text') &&
           typeof value !== 'string'
             ? textOf(value)
             : value;
-        // Расширяющие типы читают скаляр как массив (Р3, как `readCustomFieldValue`):
-        // один сотрудник из формулы годится в «Сотрудники (несколько)».
-        const candidate =
-          definition.type === 'users' && typeof scalar === 'string' ? [scalar] : scalar;
+        // Множественные ссылочные типы читают скаляр как массив (#1748).
+        const candidate = multi && typeof scalar === 'string' ? [scalar] : scalar;
         const parsed = customFieldValueSchemaOf(definition).safeParse(candidate);
         if (!parsed.success) return null;
         const typed = parsed.data as CustomFieldValue;
-        // Ссылка на сотрудника живой быть обязана (A8-5): мёртвый id в
-        // префилле окна — 422 на сабмите поля, которое человек не трогал.
-        if (definition.type === 'user' || definition.type === 'users') {
+        if (definition.type === 'user') {
           return (await this.activeUserValue(typed, tx, cache)) ? typed : null;
         }
         return typed;
@@ -218,33 +213,29 @@ function itemIdOf(items: readonly DictionaryItemRef[], label: string): string | 
 
 /** Значение атрибута в языке формул (#632): enum — код варианта, иначе подпись. */
 export function toFormulaValue(
-  definition: Pick<DefinitionLike, 'type'>,
+  definition: Pick<DefinitionLike, 'type'> & { settings?: unknown },
   value: CustomFieldValue,
   items: ReadonlyMap<string, DictionaryItemRef>,
 ): FormulaValue {
-  // Легаси-маркер пустоты в ЛЮБОМ строковом значении (в т.ч. text/long_text):
-  // иначе он попадает в формулы и рисуется «кривым дефисом».
   if (typeof value === 'string' && isDashOnlyMarker(value)) return null;
+  const multi = isMultipleCustomField({
+    type: definition.type as CustomFieldDefinition['type'],
+    settings: (definition.settings ?? {}) as CustomFieldDefinition['settings'],
+  });
   switch (definition.type) {
     case 'enum': {
+      if (multi || Array.isArray(value)) {
+        const ids = Array.isArray(value) ? value : [String(value)];
+        return ids
+          .map((id) => {
+            const item = items.get(id);
+            return item ? (item.code ?? item.name) : id;
+          })
+          .filter((id) => !isDashOnlyMarker(id));
+      }
       const item = items.get(String(value));
       const text = item ? (item.code ?? item.name) : String(value);
       return isDashOnlyMarker(text) ? null : text;
-    }
-    case 'multienum': {
-      const ids = Array.isArray(value) ? value : [String(value)];
-      return ids
-        .map((id) => {
-          const item = items.get(id);
-          return item ? (item.code ?? item.name) : id;
-        })
-        .filter((id) => !isDashOnlyMarker(id));
-    }
-    case 'users': {
-      // Сотрудники — массив id без словарной замены (A1-05): раньше массив
-      // уходил в default и превращался в 'id1,id2'.
-      const ids = Array.isArray(value) ? value : [String(value)];
-      return ids.filter((id) => !isDashOnlyMarker(id));
     }
     case 'money':
       return value as MoneyValue;
@@ -254,6 +245,10 @@ export function toFormulaValue(
     case 'duration':
       return typeof value === 'number' ? value : Number(value);
     default: {
+      if (multi || Array.isArray(value)) {
+        const ids = Array.isArray(value) ? value : [String(value)];
+        return ids.filter((id) => !isDashOnlyMarker(id));
+      }
       const text = String(value);
       return isDashOnlyMarker(text) ? null : text;
     }

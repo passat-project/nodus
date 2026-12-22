@@ -2,6 +2,7 @@ import type { InjectionToken } from '@nestjs/common';
 import type { AttributeForm, RegistryRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 
 /**
@@ -25,7 +26,7 @@ export interface RegistryFormUsageInfo {
   name: string;
 }
 
-export interface RegistryReader {
+export interface RegistryReader extends FilterTreeEvalCapability {
   /** Активные (или указанные по id) реестры в виде коротких ссылок. */
   listRefs(ids?: readonly string[], tx?: TransactionClient): Promise<RegistryRef[]>;
 
@@ -34,6 +35,9 @@ export interface RegistryReader {
 
   /** Число строк реестров с заполненным значением указанного атрибута. */
   countRowsWithField(fieldId: string, tx?: TransactionClient): Promise<number>;
+
+  /** Число строк реестров с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
+  countRowsWithMultiField?(fieldId: string, tx?: TransactionClient): Promise<number>;
 
   /** Реестры, в чьей форме строки используется указанный атрибут. */
   listFormsUsingField(fieldId: string, tx?: TransactionClient): Promise<RegistryFormUsageInfo[]>;
@@ -53,8 +57,23 @@ export interface RegistryReader {
     tx?: TransactionClient,
   ): Promise<boolean>;
 
+  /** Батч-проверка видимости строк в указанном реестре для актора (без N+1, #1748). */
+  rowsVisibleFor?(
+    rowIds: readonly string[],
+    registryId: string,
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<ReadonlySet<string>>;
+
   /** Проверка существования строки в неархивном реестре без actor-фильтра (системная запись шага/формулы). */
   rowExistsInRegistry?(rowId: string, registryId: string, tx?: TransactionClient): Promise<boolean>;
+
+  /** Батч-проверка существования строк в неархивном реестре (trusted, без N+1, #1748). */
+  rowsExistInRegistry?(
+    rowIds: readonly string[],
+    registryId: string,
+    tx?: TransactionClient,
+  ): Promise<ReadonlySet<string>>;
 
   /** Батч гидратации ссылок на строки реестров с проверкой прав реестра и контекста. */
   rowRefsFor(

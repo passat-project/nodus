@@ -1,6 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
  * Read-порт задач для ссылок-значений атрибутов (Р5 #631): валидатор
@@ -29,7 +30,7 @@ export interface TaskRefInfo {
   nodeId?: string | null;
 }
 
-export interface TaskRefReader {
+export interface TaskRefReader extends FilterTreeEvalCapability {
   /** Задачи по id (включая мягко удалённые — различие «нет доступа» и
    *  «запись удалена»); пустой список — быстрый выход. При передаче `tx`
    *  читает в рамках текущей транзакции (видно задачи, созданные шагом). */

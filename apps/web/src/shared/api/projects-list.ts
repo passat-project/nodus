@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type {
+  FilterGroup,
   Paginated,
   ProjectGroup,
   ProjectListItem,
@@ -19,8 +20,11 @@ export const projectsKeys = {
   all: ['projects'] as const,
   /** Счётчики раздела «Проекты» для левой рейки (#1416). */
   counters: () => [...projectsKeys.all, 'counters'] as const,
-  /** Полный видимый справочник для пикеров/фильтров (не журнал). */
-  options: () => [...projectsKeys.all, 'options'] as const,
+  /** Полный видимый справочник для пикеров/фильтров (с опциональным `filterTree`, #1749). */
+  options: (filterTreeKey?: string) =>
+    filterTreeKey
+      ? ([...projectsKeys.all, 'options', filterTreeKey] as const)
+      : ([...projectsKeys.all, 'options'] as const),
   types: (includeArchived = false) => [...projectsKeys.all, 'types', includeArchived] as const,
   groups: () => [...projectsKeys.all, 'groups'] as const,
   /** Счётчики папок-портфелей журнала (#559): видимый срез по статусам,
@@ -65,15 +69,20 @@ export const projectsKeys = {
 const PROJECTS_MAX_PAGES = 10;
 
 /** Видимый справочник целиком (scope=all: открытые + секретные моего
- *  участия): пикеры и фильтры не должны терять проекты за первой страницей. */
-export async function fetchAllProjects(): Promise<Paginated<ProjectListItem>> {
+ *  участия); опционально применяет серверный `filterTree` атрибута (#1749). */
+export async function fetchAllProjects(
+  filterTree?: FilterGroup | null,
+): Promise<Paginated<ProjectListItem>> {
   const items: ProjectListItem[] = [];
   let cursor: string | null = null;
+  const serializedTree =
+    filterTree && filterTree.items.length > 0 ? JSON.stringify(filterTree) : null;
   for (let page = 0; page < PROJECTS_MAX_PAGES; page += 1) {
     const params = new URLSearchParams({
       scope: 'all',
       limit: String(PAGINATION_MAX_LIMIT),
     });
+    if (serializedTree) params.set('filterTree', serializedTree);
     if (cursor) params.set('cursor', cursor);
     const result = await api<Paginated<ProjectListItem>>(`/projects?${params}`);
     items.push(...result.items);
@@ -83,20 +92,27 @@ export async function fetchAllProjects(): Promise<Paginated<ProjectListItem>> {
   return { items, nextCursor: null };
 }
 
-export function useProjectsList(options: { enabled?: boolean } = {}) {
+export function useProjectsList(
+  options: { enabled?: boolean; filterTree?: FilterGroup | null } = {},
+) {
+  const key =
+    options.filterTree && options.filterTree.items.length > 0
+      ? JSON.stringify(options.filterTree)
+      : undefined;
   return useQuery({
-    queryKey: projectsKeys.options(),
-    queryFn: fetchAllProjects,
+    queryKey: projectsKeys.options(key),
+    queryFn: () => fetchAllProjects(options.filterTree),
     enabled: options.enabled ?? true,
   });
 }
 
 /** Каталог типов проектов (создание проекта; архивные — по флагу). */
-export function useProjectTypes(includeArchived = false) {
+export function useProjectTypes(includeArchived = false, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: projectsKeys.types(includeArchived),
     queryFn: () =>
       api<ProjectType[]>(`/projects/types?includeArchived=${includeArchived ? 'true' : 'false'}`),
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -112,10 +128,11 @@ export function useProjectGroups(options: { enabled?: boolean } = {}) {
 
 /** Справочник всех статусов маршрутов активных типов проектов (#856):
  *  используется в серверном фильтре «Статус» журнала проектов. */
-export function useProjectStages() {
+export function useProjectStages(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: projectsKeys.stages(),
     queryFn: () => api<ProjectStage[]>('/projects/stages'),
     staleTime: 60_000,
+    enabled: options.enabled ?? true,
   });
 }

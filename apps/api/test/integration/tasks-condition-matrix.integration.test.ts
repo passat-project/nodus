@@ -1,10 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  Permission,
-  type CustomFieldType,
-  type TransitionBlockReason,
-  type WorkflowTransition,
-} from '@nodus/contracts';
+import { Permission, type TransitionBlockReason, type WorkflowTransition } from '@nodus/contracts';
 
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
@@ -75,33 +70,37 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
       })
     ).id;
 
-    // Определения всех 19 типов (значения пишутся напрямую в JSONB задач).
+    // Определения всех типов матрицы (вкл. множественные `settings.multiple`, #1748).
     let fieldNumber =
       (await fx.prisma.fieldDefinition.aggregate({ _max: { number: true } }))._max.number ?? 0;
-    const fieldIdOf = new Map<CustomFieldType, string>();
+    const fieldIdOf = new Map<string, string>();
+    const entryKeyOf = (entry: (typeof MATRIX)[number]) => entry.key ?? entry.type;
     for (const entry of MATRIX) {
       fieldNumber += 1;
       const id = crypto.randomUUID();
-      const settings: Record<string, unknown> =
-        entry.type === 'money'
+      const settings: Record<string, unknown> = {
+        ...(entry.type === 'money'
           ? { currencyId: CUR_1 }
-          : entry.type === 'enum' || entry.type === 'multienum'
+          : entry.type === 'enum'
             ? { dictionaryId: crypto.randomUUID() }
             : entry.type === 'number'
               ? { precision: 0 }
-              : {};
+              : {}),
+        ...(entry.multiple ? { multiple: true } : {}),
+      };
+      const rowKey = entryKeyOf(entry);
       await fx.prisma.fieldDefinition.create({
         data: {
           id,
           number: fieldNumber,
           type: entry.type,
-          name: `Матрица ${entry.type} ${fx.runId}`,
+          name: `Матрица ${rowKey} ${fx.runId}`,
           settings: settings as never,
           createdById: fx.users.alice.id,
         },
       });
       definitionIds.push(id);
-      fieldIdOf.set(entry.type, id);
+      fieldIdOf.set(rowKey, id);
     }
 
     const addTransition = async (
@@ -136,11 +135,12 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
     // Переходы матрицы: условие records (прячет кнопку) с одним предикатом.
     const opCount = new Map<string, number>();
     for (const entry of MATRIX) {
-      const field = `cf.${fieldIdOf.get(entry.type)}`;
+      const rowKey = entryKeyOf(entry);
+      const field = `cf.${fieldIdOf.get(rowKey)}`;
       for (const opCase of entry.ops) {
-        const seq = (opCount.get(`${entry.type}:${opCase.op}`) ?? 0) + 1;
-        opCount.set(`${entry.type}:${opCase.op}`, seq);
-        const key = `${entry.type}:${opCase.op}#${seq}`;
+        const seq = (opCount.get(`${rowKey}:${opCase.op}`) ?? 0) + 1;
+        opCount.set(`${rowKey}:${opCase.op}`, seq);
+        const key = `${rowKey}:${opCase.op}#${seq}`;
         await addTransition(key, [
           {
             kind: 'records',
@@ -203,13 +203,13 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
     }
 
     // Хосты: задача на «Ожидает» со значением варианта в JSONB.
-    const addHost = async (type: CustomFieldType, variant: string, value: unknown) => {
-      const fieldId = fieldIdOf.get(type)!;
+    const addHost = async (rowKey: string, variant: string, value: unknown) => {
+      const fieldId = fieldIdOf.get(rowKey)!;
       const values: Record<string, unknown> = {};
       if (value !== undefined) values[fieldId] = value;
       const row = await fx.prisma.task.create({
         data: {
-          title: `Матрица ${type}/${variant} ${fx.runId}`,
+          title: `Матрица ${rowKey}/${variant} ${fx.runId}`,
           typeId: (await fx.prisma.processType.findUniqueOrThrow({ where: { code: 'task' } })).id,
           workflowId,
           stageId: stageNew,
@@ -221,13 +221,14 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
         },
       });
       taskIds.push(row.id);
-      hostOf.set(`${type}:${variant}`, row.id);
+      hostOf.set(`${rowKey}:${variant}`, row.id);
       return row.id;
     };
 
     for (const entry of MATRIX) {
+      const rowKey = entryKeyOf(entry);
       for (const [variant, value] of Object.entries(entry.variants)) {
-        await addHost(entry.type, variant, value);
+        await addHost(rowKey, variant, value);
       }
     }
     // Хосты для валидаторов: number = 5 (совпадает) и number = 9 (мимо).
@@ -269,16 +270,17 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
   });
 
   const cells = MATRIX.flatMap((entry) => {
+    const rowKey = entry.key ?? entry.type;
     const variantKeys = Object.keys(entry.variants);
     return entry.ops.flatMap((opCase, index) => {
       const seq = entry.ops.slice(0, index + 1).filter((o) => o.op === opCase.op).length;
-      const key = `${entry.type}:${opCase.op}#${seq}`;
+      const key = `${rowKey}:${opCase.op}#${seq}`;
       // Таблица должна покрывать все варианты — цельность данных теста.
       for (const variant of variantKeys) {
         expect(opCase.expect, `${key} × ${variant}`).toHaveProperty(variant);
       }
       return variantKeys.map((variant) => ({
-        type: entry.type,
+        type: rowKey,
         op: opCase.op,
         seq,
         variant,

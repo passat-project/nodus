@@ -10,8 +10,10 @@ import { inferAggregateNode, inferRegistryLookupNode } from './infer-registry.js
 import type { FormulaRegistryMeta, FormulaTypeIssue, FormulaTypeResult } from './types.js';
 
 /** Тип значения атрибута в языке формул: продолжительность — минуты (number),
- *  ссылки — id (ref), списки — массив id (list), текст/ссылка-путь — string. */
-export function formulaTypeOfField(type: CustomFieldType): FormulaValueType {
+ *  множественные поля (`multiple: true`) — массив id (list), одиночные ссылки —
+ *  id (ref), текст/ссылка-путь/одиночный список — string. */
+export function formulaTypeOfField(type: CustomFieldType, multiple = false): FormulaValueType {
+  if (multiple) return 'list';
   switch (type) {
     case 'counter':
     case 'text':
@@ -31,9 +33,6 @@ export function formulaTypeOfField(type: CustomFieldType): FormulaValueType {
       return 'datetime';
     case 'bool':
       return 'boolean';
-    case 'multienum':
-    case 'users':
-      return 'list';
     case 'user':
     case 'department':
     case 'project':
@@ -148,12 +147,13 @@ function inferNode(
           );
         }
         if (
-          refField.type !== 'task' &&
-          refField.type !== 'letter' &&
-          refField.type !== 'node' &&
-          refField.type !== 'project' &&
-          refField.type !== 'counterparty' &&
-          refField.type !== 'registry_row'
+          refField.multiple === true ||
+          (refField.type !== 'task' &&
+            refField.type !== 'letter' &&
+            refField.type !== 'node' &&
+            refField.type !== 'project' &&
+            refField.type !== 'counterparty' &&
+            refField.type !== 'registry_row')
         ) {
           return issue(
             issues,
@@ -174,7 +174,7 @@ function inferNode(
           node.number,
         );
       }
-      return formulaTypeOfField(field.type);
+      return formulaTypeOfField(field.type, field.multiple);
     }
     case 'system': {
       const spec = FORMULA_SYSTEM_FIELD_BY_KEY.get(`${node.entity}:${node.key}`);

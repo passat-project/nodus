@@ -16,10 +16,11 @@ export const nodeKindsKeys = {
 };
 
 /** Все виды папок (архивные в конце — порядок сервера). */
-export function useNodeKinds() {
+export function useNodeKinds(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: nodeKindsKeys.list(),
     queryFn: () => api<NodeKind[]>('/projects/node-kinds'),
+    enabled: options.enabled ?? true,
   });
 }
 

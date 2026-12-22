@@ -12,4 +12,7 @@ export const COUNTERPARTY_FIELD_VALUES_READER: InjectionToken = 'COUNTERPARTY_FI
 export interface CounterpartyFieldValuesReader {
   /** Число контрагентов (включая архивных), у которых ключ атрибута заполнен. */
   countValues(fieldId: string): Promise<number>;
+
+  /** Число контрагентов с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
+  countMultiValues?(fieldId: string): Promise<number>;
 }

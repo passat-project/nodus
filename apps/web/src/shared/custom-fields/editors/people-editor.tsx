@@ -1,23 +1,25 @@
+import { useState } from 'react';
 import type { UserListItem } from '@nodus/contracts';
+import { isMultipleCustomField } from '@nodus/contracts';
 
 import { PeoplePicker } from '../../ui/people-picker.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
+import { MultiEditorTrigger } from './multi-editor-trigger.js';
+import { MultiPickerFooter, selectedIdsOf } from './multi-picker-sections.js';
 
 /**
- * Сотрудник и «Сотрудники (несколько)»: пикер справочника с серверным
- * поиском. Выбор несёт ссылку (имя, аватар) — карточка показывает значение
- * сразу, не дожидаясь ответа сервера (Р6); сервер проверит активность.
+ * Сотрудник (одиночный и множественный, #1748): пикер справочника с серверным
+ * поиском и поддержкой `settings.filterTree` (#1749). Выбор несёт ссылку
+ * (имя, аватар) — карточка показывает значение сразу, не дожидаясь ответа
+ * сервера (Р6); сервер проверит активность и права доступа.
  */
 export function PeopleEditor(props: EditorProps) {
-  const multiple = props.definition.type === 'users';
-  const ids = multiple
-    ? Array.isArray(props.value)
-      ? props.value
-      : []
-    : typeof props.value === 'string'
-      ? [props.value]
-      : [];
+  const [open, setOpen] = useState(false);
+  const multiple = isMultipleCustomField(props.definition);
+  const ids = selectedIdsOf(props.value);
+  const refsMap = refsById(props.refs);
+  const filterTree = props.definition.settings.filterTree ?? null;
 
   function toggle(userId: string, user?: UserListItem) {
     const ref = user
@@ -41,25 +43,56 @@ export function PeopleEditor(props: EditorProps) {
     if (props.value !== userId) props.onCommit(userId, ref ? [ref] : undefined);
   }
 
+  function removeId(userId: string) {
+    const next = ids.filter((id) => id !== userId);
+    props.onCommit(next.length > 0 ? next : null);
+  }
+
   return (
     <PeoplePicker
+      open={open}
+      onOpenChange={setOpen}
       selectedIds={ids}
       multiple={multiple}
+      filterTree={filterTree}
       onToggle={toggle}
       ariaLabel={props.definition.name}
       width={props.variant === 'inline' ? 'inline' : 'field'}
+      footer={
+        multiple ? (
+          <MultiPickerFooter
+            count={ids.length}
+            onClear={() => props.onCommit(null)}
+            onDone={() => setOpen(false)}
+          />
+        ) : undefined
+      }
     >
-      <EditorTrigger
-        variant={props.variant}
-        disabled={props.disabled}
-        ariaLabel={props.definition.name}
-      >
-        <CustomFieldValueView
+      {multiple ? (
+        <MultiEditorTrigger
           definition={props.definition}
-          value={props.value}
-          refs={refsById(props.refs)}
+          ids={ids}
+          refs={refsMap}
+          variant={props.variant}
+          disabled={props.disabled}
+          open={open}
+          onOpen={() => setOpen(true)}
+          onRemove={removeId}
         />
-      </EditorTrigger>
+      ) : (
+        <EditorTrigger
+          variant={props.variant}
+          disabled={props.disabled}
+          ariaLabel={props.definition.name}
+        >
+          <CustomFieldValueView
+            definition={props.definition}
+            value={props.value}
+            refs={refsMap}
+            interactive={false}
+          />
+        </EditorTrigger>
+      )}
     </PeoplePicker>
   );
 }

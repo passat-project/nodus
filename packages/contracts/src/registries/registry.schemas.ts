@@ -250,6 +250,8 @@ export const registryRowLookupQuerySchema = z
   .object({
     search: z.string().trim().max(200).optional(),
     limit: z.coerce.number().int().min(1).max(REGISTRY_LIMITS.lookupLimit).default(25),
+    /** Универсальный фильтр выбора из определения атрибута `registry_row` (#1749). */
+    filterTree: listQueryExtParamsSchema.shape.filterTree.optional(),
   })
   .strict();
 export type RegistryRowLookupQuery = z.infer<typeof registryRowLookupQuerySchema>;

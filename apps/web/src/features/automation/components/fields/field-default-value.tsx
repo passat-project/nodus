@@ -41,7 +41,7 @@ export function FieldDefaultValue({
   // Умолчание-ссылка на запись запрещено (Р5 #631): умолчания применяются
   // без актёра видимости, такая ссылка не прошла бы проверку и молча
   // отбрасывалась. Не предлагаем режим, который сервер отвергнет.
-  const recordRef = ['task', 'letter', 'node', 'project'].includes(definition.type);
+  const recordRef = ['task', 'letter', 'node', 'project', 'registry_row'].includes(definition.type);
   const options: { value: Mode; label: string }[] = [
     { value: 'none', label: ui.customFields.dialog.defaultNone },
     ...(recordRef

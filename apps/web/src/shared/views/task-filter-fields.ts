@@ -97,27 +97,31 @@ export function useTaskFilterDefs({
   projectVisible = true,
   assigneeVisible = true,
   deciderVisible = false,
+  enabled = true,
 }: {
   projectVisible?: boolean;
   assigneeVisible?: boolean;
   /** Пресет «Ждут моего решения» (#433) — только список задач: серверный
    *  срез существует лишь там, в чужих фидах фильтр был бы обманкой. */
   deciderVisible?: boolean;
+  /** Отключает запросы справочников, когда фильтр задач не активен (#1749). */
+  enabled?: boolean;
 } = {}): FilterFieldDef<TaskListItem>[] {
-  const { data: stages } = useTaskStages();
-  const { data: processTypes } = useAliveProcessTypes();
-  const { data: users } = useActiveUsersList();
-  const { data: projects } = useProjectsList({ enabled: projectVisible });
+  const { data: stages } = useTaskStages(undefined, { enabled });
+  const { data: processTypes } = useAliveProcessTypes({ enabled });
+  const { data: users } = useActiveUsersList({ enabled });
+  const { data: projects } = useProjectsList({ enabled: enabled && projectVisible });
   const meId = useAuthStore((s) => s.user?.id);
   // Кастомные поля области «Задачи» — группой «Атрибуты» в конце панели (#431, Р8).
-  const customDefs = useCustomFieldFilterDefs('task', customFieldValuesOf);
+  const customDefs = useCustomFieldFilterDefs('task', customFieldValuesOf, { enabled });
   // Портфель — папка журнала «Проекты» (#559): срез всей папки в списке задач.
   const portfolioDef = usePortfolioFilterDef({
     projectIdOf: taskProjectIdOf,
-    visible: projectVisible,
+    visible: enabled && projectVisible,
   });
 
   return useMemo(() => {
+    if (!enabled) return [];
     const people = (users?.items ?? []).map((u) => ({
       value: u.id,
       label: u.displayName,
@@ -302,6 +306,7 @@ export function useTaskFilterDefs({
     if (projectVisible && portfolioDef) defs.splice(assigneeVisible ? 5 : 4, 0, portfolioDef);
     return [...defs, ...customDefs];
   }, [
+    enabled,
     stages,
     processTypes,
     users,

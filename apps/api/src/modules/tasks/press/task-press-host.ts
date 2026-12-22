@@ -244,16 +244,13 @@ export class TaskPressHost implements WorkflowPressHost {
       tx,
     );
     const definition = definitions.find((item) => item.id === fieldId);
-    if (!definition || (definition.type !== 'user' && definition.type !== 'users')) return [];
+    if (!definition || definition.type !== 'user') return [];
     const raw = (task.customFields as Record<string, unknown>)[fieldId];
-    const ids =
-      definition.type === 'user'
-        ? typeof raw === 'string'
-          ? [raw]
-          : []
-        : Array.isArray(raw)
-          ? raw.filter((value): value is string => typeof value === 'string')
-          : [];
+    const ids = Array.isArray(raw)
+      ? raw.filter((value): value is string => typeof value === 'string')
+      : typeof raw === 'string'
+        ? [raw]
+        : [];
     const active = new Set(await this.users.filterActiveUserIds(ids, tx));
     return ids.filter((id) => active.has(id));
   }

@@ -79,9 +79,7 @@ export async function validateInstanceFolderTreeOrThrow(
     deps.nodeKinds.list(),
     deps.customFields.definitions({}, tx),
   ]);
-  const listFieldIds = new Set(
-    defs.filter((d) => d.type === 'enum' || d.type === 'multienum').map((d) => d.id),
-  );
+  const listFieldIds = new Set(defs.filter((d) => d.type === 'enum').map((d) => d.id));
   const treeProblems = checkFolderTree(folderTree, {
     knownKindIds: new Set(kinds.map((k) => k.id)),
     activeKindIds: new Set(kinds.filter((k) => !k.archivedAt).map((k) => k.id)),

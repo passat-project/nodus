@@ -112,7 +112,7 @@ describe('evaluate: агрегаты', () => {
 });
 
 describe('inferType: статический тайпинг', () => {
-  const registry = meta([1, 'number'], [2, 'money'], [3, 'text'], [4, 'enum'], [5, 'multienum']);
+  const registry = meta([1, 'number'], [2, 'money'], [3, 'text'], [4, 'enum'], [5, 'enum', true]);
 
   it('выводит тип по реестру и операторам', () => {
     expect(inferType(op('add', self(1), lit(2)), registry).type).toBe('number');

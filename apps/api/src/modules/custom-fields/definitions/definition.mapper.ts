@@ -77,7 +77,7 @@ export class DefinitionMapper {
     const dictionaryIds = [
       ...new Set(
         definitions
-          .filter((definition) => definition.type === 'enum' || definition.type === 'multienum')
+          .filter((definition) => definition.type === 'enum')
           .map((definition) => definition.settings.dictionaryId)
           .filter((id): id is string => typeof id === 'string'),
       ),
@@ -120,9 +120,7 @@ export class DefinitionMapper {
 
     return definitions.map((definition) => {
       const dictionaryId =
-        definition.type === 'enum' || definition.type === 'multienum'
-          ? definition.settings.dictionaryId
-          : undefined;
+        definition.type === 'enum' ? definition.settings.dictionaryId : undefined;
       const dictionary = dictionaryId ? dictionaryById.get(dictionaryId) : undefined;
       return {
         ...definition,
@@ -230,11 +228,7 @@ function refsOfValue(
   const ids: string[] = [];
   switch (type) {
     case 'user':
-    case 'users':
     case 'enum':
-    case 'multienum':
-      ids.push(...(Array.isArray(value) ? (value as string[]) : [String(value)]));
-      break;
     case 'department':
     case 'counterparty':
     case 'project':
@@ -242,7 +236,7 @@ function refsOfValue(
     case 'letter':
     case 'node':
     case 'registry_row':
-      ids.push(String(value));
+      ids.push(...(Array.isArray(value) ? (value as string[]) : [String(value)]));
       break;
     case 'money':
       ids.push((value as { currencyId: string }).currencyId);
@@ -252,10 +246,8 @@ function refsOfValue(
   }
   const kinds: Partial<Record<CustomFieldType, CustomFieldRef['kind']>> = {
     user: 'user',
-    users: 'user',
     department: 'department',
     enum: 'dictionary_item',
-    multienum: 'dictionary_item',
     money: 'dictionary_item',
     counterparty: 'counterparty',
     project: 'project',

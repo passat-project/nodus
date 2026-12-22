@@ -31,8 +31,7 @@ function dto(definition: CustomFieldDefinition): CustomFieldDefinition {
   // Справочник в DTO — только у списков (enum/multienum): у денег валюта
   // живёт в settings.currencyId, сервер dictionary не отдаёт.
   const dictionary =
-    (definition.type === 'enum' || definition.type === 'multienum') &&
-    definition.settings.dictionaryId
+    definition.type === 'enum' && definition.settings.dictionaryId
       ? dictionaryById(definition.settings.dictionaryId)
       : undefined;
   const defaultRefs =
@@ -141,7 +140,10 @@ export function withStaticDefaults(
     const fallback = definition.defaultValue;
     if (!fallback) continue;
     if (fallback.kind === 'author_department') {
-      if (definition.type === 'department') next[definition.id] = demoAuthorDepartment();
+      if (definition.type === 'department') {
+        const deptId = demoAuthorDepartment();
+        next[definition.id] = definition.settings.multiple === true ? [deptId] : deptId;
+      }
       continue;
     }
     // Ссылочная проверка — как у сервера: битое умолчание не подставляется.
@@ -156,7 +158,7 @@ export function settingsIssue(
   type: string,
   settings: { dictionaryId?: string | null; currencyId?: string | null },
 ): ReturnType<typeof error> | null {
-  if ((type === 'enum' || type === 'multienum') && settings.dictionaryId) {
+  if (type === 'enum' && settings.dictionaryId) {
     if (!dictionaryById(settings.dictionaryId)) {
       // Сервер: VALIDATION_FAILED → 400 (не 422) — форма запроса, не правила.
       return error(ErrorCode.VALIDATION_FAILED, 'Dictionary not found', 400, {

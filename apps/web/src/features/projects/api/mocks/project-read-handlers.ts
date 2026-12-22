@@ -1,6 +1,11 @@
 import { http, HttpResponse } from 'msw';
 import { ErrorCode, NO_PORTFOLIO_FILTER, listProjectsQuerySchema } from '@nodus/contracts';
 
+import {
+  evalMockFilterTree,
+  mockTreeHasField,
+  projectFieldGetter,
+} from '../../../../shared/mocks/data/mock-filter-tree-eval.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import {
   projectListItemWithFormulas,
@@ -64,6 +69,15 @@ export const projectReadHandlers = [
       rows = rows.filter((row) =>
         demoParticipantRowsOf(row.id).some((p) => p.userId === query.memberId),
       );
+    }
+    if (query.filterTree) {
+      const hasArchived = mockTreeHasField(query.filterTree, 'archived');
+      if (!hasArchived) rows = rows.filter((row) => row.archivedAt === null);
+      rows = rows.filter((row) =>
+        evalMockFilterTree(query.filterTree, projectFieldGetter(row.id, row, actor), actor.id),
+      );
+    } else if (query.archived !== 'all' && query.archived !== 'only') {
+      rows = rows.filter((row) => row.archivedAt === null);
     }
     if (query.search) {
       const needle = query.search.toLowerCase();

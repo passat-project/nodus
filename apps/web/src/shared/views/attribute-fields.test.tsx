@@ -177,9 +177,7 @@ describe('attributeFieldDefs: какие атрибуты становятся �
     expect(widthOf('datetime')).toBe(140);
     expect(widthOf('bool')).toBe(90);
     expect(widthOf('enum')).toBe(140);
-    expect(widthOf('multienum')).toBe(140);
     expect(widthOf('user')).toBe(160);
-    expect(widthOf('users')).toBe(160);
     expect(widthOf('department')).toBe(150);
     expect(widthOf('project')).toBe(150);
     expect(widthOf('counterparty')).toBe(150);

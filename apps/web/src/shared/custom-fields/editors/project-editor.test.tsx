@@ -6,10 +6,32 @@ import { ui } from '@nodus/contracts';
 
 const projects = vi.hoisted(() => ({
   available: true,
+  lastQueryOpts: null as Record<string, unknown> | null,
   list: [
-    { id: 'p-1', name: 'Тендер УП', code: '2026-1', color: 'blue', type: { id: 'pt-contract' } },
-    { id: 'p-2', name: 'Офис', code: '2026-2', color: 'green', type: { id: 'pt-topic' } },
-    { id: 'p-3', name: 'Переработки', code: null, color: 'blue', type: { id: 'pt-overtime' } },
+    {
+      id: 'p-1',
+      name: 'Тендер УП',
+      code: '2026-1',
+      color: 'blue',
+      archivedAt: null,
+      type: { id: 'pt-contract' },
+    },
+    {
+      id: 'p-2',
+      name: 'Офис',
+      code: '2026-2',
+      color: 'green',
+      archivedAt: null,
+      type: { id: 'pt-topic' },
+    },
+    {
+      id: 'p-3',
+      name: 'Переработки',
+      code: null,
+      color: 'blue',
+      archivedAt: null,
+      type: { id: 'pt-overtime' },
+    },
   ],
 }));
 
@@ -17,7 +39,10 @@ vi.mock('../../api/projects-available.js', () => ({
   projectsAvailable: () => projects.available,
 }));
 vi.mock('../../api/projects-list.js', () => ({
-  useProjectsList: () => ({ data: { items: projects.list } }),
+  useProjectsList: (opts?: Record<string, unknown>) => {
+    projects.lastQueryOpts = opts ?? null;
+    return { data: { items: projects.list } };
+  },
 }));
 
 import { ProjectEditor } from './project-editor.js';
@@ -78,10 +103,15 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
     expect(panel?.className).not.toContain('w-[22rem]');
   });
 
-  it('фильтрует проекты по settings.projectTypeIds и скрывает служебные типы (#1616)', () => {
+  it('пробрасывает settings.filterTree в серверный запрос списка проектов (#1749)', () => {
+    const filterTree = {
+      kind: 'group' as const,
+      logic: 'and' as const,
+      items: [{ kind: 'rule' as const, field: 'archived', op: 'eq' as const, value: false }],
+    };
     const filteredDefinition = {
       ...definition,
-      settings: { projectTypeIds: ['pt-contract', 'pt-topic'] },
+      settings: { filterTree },
     } as CustomFieldDefinition;
     render(
       <ProjectEditor
@@ -93,10 +123,7 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
         onCommit={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
-    expect(screen.getByText('Тендер УП')).toBeTruthy();
-    expect(screen.getByText('Офис')).toBeTruthy();
-    expect(screen.queryByText('Переработки')).toBeNull();
+    expect(projects.lastQueryOpts).toMatchObject({ enabled: true, filterTree });
   });
 
   it('показывает название выбранного проекта из справочника, даже если родитель передал пустой refs=[] (#1616)', () => {

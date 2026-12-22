@@ -59,8 +59,8 @@ const SLOT_TYPES: Readonly<Record<string, CustomFieldType>> = {
   description: 'long_text',
   deadline: 'datetime',
   assignee: 'user',
-  coexecutors: 'users',
-  observers: 'users',
+  coexecutors: 'user',
+  observers: 'user',
   priority: 'enum',
   project: 'project',
 };

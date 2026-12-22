@@ -47,7 +47,7 @@ export function PressSourcesEditor({
 }) {
   const users = useActiveUsersList().data?.items ?? [];
   const definitions = useCustomFieldDefinitions('task').data ?? [];
-  const userFields = definitions.filter((d) => d.type === 'user' || d.type === 'users');
+  const userFields = definitions.filter((d) => d.type === 'user');
   const kinds = TASK_KINDS;
   const roles = WORKFLOW_ROLES_BY_CATEGORY[category] as readonly WorkflowActorRole[];
 

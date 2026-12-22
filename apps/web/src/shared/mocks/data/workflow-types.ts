@@ -287,13 +287,18 @@ export const demoProcessTypes: DemoProcessType[] = [
   ...letterProcessTypes,
 ];
 
-/** Форма создания «Переработки» (критерии приёмки 1–2): дата и часы —
- *  обязательные атрибуты типа, «Проект» — системное поле, описание с
- *  подписью «Причина»; чипов нет. */
+/** Форма создания «Переработки» (критерии приёмки 1–2, #1748/#1749): дата, часы,
+ *  множественные «Активные проекты» (с фильтром filterTree) и описание «Причина». */
 export const overtimeCreationForm: CreationForm = {
   fields: [
     { key: `cf.${fieldIds.overtimeDate}`, label: 'Дата переработки', required: true, preset: null },
     { key: `cf.${fieldIds.overtime}`, label: 'Часы переработки', required: true, preset: null },
+    {
+      key: `cf.${fieldIds.activeProjects}`,
+      label: 'Активные проекты',
+      required: false,
+      preset: null,
+    },
     { key: 'project', label: null, required: false, preset: null },
     { key: 'description', label: 'Причина', required: true, preset: null },
   ],

@@ -45,6 +45,7 @@ import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
+import { compileRegistryLookupFilter } from './providers/registry-filter-match.js';
 import { RegistriesRepository, type RegistryRecord } from './registries.repository.js';
 import { RegistryAccessService } from './registry-access.service.js';
 import { computeRegistryRowDisplayTitle, RegistryRowsHydrator } from './registry-rows-hydrator.js';
@@ -225,7 +226,7 @@ export class RegistryRowsQueryService {
     return dto!;
   }
 
-  /** Выпадающий поиск строк реестра для поля «ссылка на строку реестра» (только видимые!). */
+  /** Выпадающий поиск строк реестра для поля «ссылка на строку реестра» (только видимые + filterTree #1749!). */
   async lookup(
     user: AuthUser,
     registryId: string,
@@ -238,10 +239,17 @@ export class RegistryRowsQueryService {
     ]);
     const defsById = new Map(defs.map((d) => [d.id, d]));
     const ctx = registryRowListSqlContext(defsById);
+    const extraFilter = await compileRegistryLookupFilter(
+      q.filterTree,
+      defsById,
+      user,
+      this.actorResolver,
+    );
     const where = buildRegistryRowsWhereSql({
       registryId: registry.id,
       visibility,
       search: q.search,
+      extraFilter,
     });
     const page = await this.rows.page(where, [], undefined, q.limit, ctx);
     const ids = page.ids.slice(0, q.limit);

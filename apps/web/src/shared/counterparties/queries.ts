@@ -3,6 +3,7 @@ import type {
   CounterpartyCard,
   CounterpartyListItem,
   CounterpartyMatch,
+  FilterGroup,
   Paginated,
 } from '@nodus/contracts';
 import { normalizeUnp } from '@nodus/contracts';
@@ -36,15 +37,23 @@ export function useCounterpartiesPages(params: CounterpartyPageParams) {
   });
 }
 
-/** Подсказки combobox: серверный поиск, прежние данные держатся, пока грузятся
- *  новые (панель не мигает). Пустой запрос — первая страница справочника. */
-export function useCounterpartyOptions(search: string, enabled = true) {
+/** Подсказки combobox: серверный поиск + опциональный `filterTree` атрибута (#1749). */
+export function useCounterpartyOptions(
+  search: string,
+  enabled = true,
+  filterTree?: FilterGroup | null,
+) {
+  const activeTree = filterTree && filterTree.items.length > 0 ? filterTree : undefined;
   const params: CounterpartyPageParams = {
     search: search.trim() || undefined,
     includeArchived: false,
+    filterTree: activeTree,
   };
+  const treeKey = activeTree ? JSON.stringify(activeTree) : '';
   return useQuery({
-    queryKey: counterpartiesKeys.options(params.search ?? ''),
+    queryKey: treeKey
+      ? [...counterpartiesKeys.options(params.search ?? ''), treeKey]
+      : counterpartiesKeys.options(params.search ?? ''),
     enabled,
     queryFn: () => api<Paginated<CounterpartyListItem>>(pageQuery(params, null, OPTIONS_LIMIT)),
     placeholderData: keepPreviousData,

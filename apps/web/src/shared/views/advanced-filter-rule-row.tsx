@@ -18,6 +18,8 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { cn } from '@nodus/ui/lib/utils';
+
 import { RuleValueEditor } from './advanced-filter-rule-value.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
@@ -68,15 +70,18 @@ export function buildUpdateViewPatch(params: {
   };
 }
 
-/** Допустимые операторы в расширенном конструкторе по типу поля. */
-export function operatorsForFieldType(type: FilterFieldDef<unknown>['type']): readonly FilterOp[] {
+/** Допустимые операторы в расширенном конструкторе по типу поля (#1319, #1749). */
+export function operatorsForFieldType(
+  type: FilterFieldDef<unknown>['type'],
+  booleanValue = false,
+): readonly FilterOp[] {
   switch (type) {
     case 'person':
       return ['in', 'not_in', 'empty', 'not_empty'];
     case 'entityRef':
       return ['in', 'not_in', 'empty', 'not_empty'];
     case 'select':
-      return ['eq', 'ne', 'empty', 'not_empty'];
+      return booleanValue ? ['eq', 'ne'] : ['eq', 'ne', 'in', 'not_in', 'empty', 'not_empty'];
     case 'dateRange':
       return [
         'eq',
@@ -98,7 +103,8 @@ export function operatorsForFieldType(type: FilterFieldDef<unknown>['type']): re
 }
 
 /**
- * Одна строка условия `Поле · Оператор · Значение` в большом окне «Расширенный фильтр» (#1319).
+ * Одна строка условия `Поле · Оператор · Значение` в окне «Расширенный фильтр»
+ * и в редакторе фильтра атрибута (#1319, #1749).
  */
 export function AdvancedFilterRuleRow<T>({
   rule,
@@ -106,6 +112,8 @@ export function AdvancedFilterRuleRow<T>({
   excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
+  disabled = false,
+  compact = false,
   onChange,
   onRemove,
 }: {
@@ -114,6 +122,10 @@ export function AdvancedFilterRuleRow<T>({
   excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
+  /** Режим только чтения (просмотр атрибута без права управления). */
+  disabled?: boolean;
+  /** Компактная ширина селектов для встраивания в диалог атрибута (~620px). */
+  compact?: boolean;
   onChange: (next: FilterRule) => void;
   onRemove: () => void;
 }) {
@@ -127,13 +139,17 @@ export function AdvancedFilterRuleRow<T>({
   );
   const uiFieldId = reverseKeyMap?.[rule.field] ?? rule.field;
   const currentDef = selectableDefs.find((d) => d.id === uiFieldId) ?? selectableDefs[0];
-  const ops = currentDef ? operatorsForFieldType(currentDef.type) : (['eq', 'ne'] as const);
+  const ops = currentDef
+    ? operatorsForFieldType(currentDef.type, currentDef.booleanValue === true)
+    : (['eq', 'ne'] as const);
 
   /** Обрабатывает смену поля правила и сбрасывает оператор/значение к начальному. */
   const handleFieldChange = (nextUiId: string) => {
     const nextDef = selectableDefs.find((d) => d.id === nextUiId);
     const serverKey = fieldKeyMap?.[nextUiId] ?? nextUiId;
-    const nextOps = nextDef ? operatorsForFieldType(nextDef.type) : (['eq'] as const);
+    const nextOps = nextDef
+      ? operatorsForFieldType(nextDef.type, nextDef.booleanValue === true)
+      : (['eq'] as const);
     const nextOp = nextOps[0] ?? 'eq';
     onChange({
       kind: 'rule',
@@ -156,6 +172,19 @@ export function AdvancedFilterRuleRow<T>({
       });
     } else if (nextOp === 'between') {
       onChange({ kind: 'rule', field: rule.field, op: nextOp, value: {} });
+    } else if (nextOp === 'in' || nextOp === 'not_in') {
+      const nextVal = Array.isArray(rule.value)
+        ? rule.value
+        : typeof rule.value === 'string' && rule.value.length > 0
+          ? [rule.value]
+          : [];
+      onChange({ kind: 'rule', field: rule.field, op: nextOp, value: nextVal });
+    } else if (
+      (nextOp === 'eq' || nextOp === 'ne') &&
+      Array.isArray(rule.value) &&
+      typeof rule.value[0] === 'string'
+    ) {
+      onChange({ kind: 'rule', field: rule.field, op: nextOp, value: rule.value[0] });
     } else {
       onChange({ kind: 'rule', field: rule.field, op: nextOp });
     }
@@ -163,8 +192,12 @@ export function AdvancedFilterRuleRow<T>({
 
   return (
     <div className="flex items-center gap-1.5">
-      <Select value={currentDef?.id ?? uiFieldId} onValueChange={handleFieldChange}>
-        <SelectTrigger className="h-8 w-44 shrink-0 text-sm">
+      <Select
+        value={currentDef?.id ?? uiFieldId}
+        disabled={disabled}
+        onValueChange={handleFieldChange}
+      >
+        <SelectTrigger className={cn('h-8 shrink-0 text-sm', compact ? 'w-36' : 'w-44')}>
           <SelectValue placeholder={s.advanced.pickField} />
         </SelectTrigger>
         <SelectContent position="popper" side="bottom" align="start">
@@ -176,8 +209,12 @@ export function AdvancedFilterRuleRow<T>({
         </SelectContent>
       </Select>
 
-      <Select value={rule.op} onValueChange={(v) => handleOpChange(v as FilterOp)}>
-        <SelectTrigger className="h-8 w-40 shrink-0 text-sm">
+      <Select
+        value={rule.op}
+        disabled={disabled}
+        onValueChange={(v) => handleOpChange(v as FilterOp)}
+      >
+        <SelectTrigger className={cn('h-8 shrink-0 text-sm', compact ? 'w-32' : 'w-40')}>
           <SelectValue placeholder={s.advanced.pickOperator} />
         </SelectTrigger>
         <SelectContent position="popper" side="bottom" align="start">
@@ -190,17 +227,19 @@ export function AdvancedFilterRuleRow<T>({
       </Select>
 
       <div className="min-w-0 flex-1">
-        <RuleValueEditor rule={rule} def={currentDef} onChange={onChange} />
+        <RuleValueEditor rule={rule} def={currentDef} disabled={disabled} onChange={onChange} />
       </div>
 
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label={s.advanced.removeRule}
-        className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-danger"
-      >
-        <Trash2 className="size-3.5" strokeWidth={1.75} />
-      </button>
+      {!disabled ? (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={s.advanced.removeRule}
+          className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-danger"
+        >
+          <Trash2 className="size-[0.8rem]" strokeWidth={1.75} />
+        </button>
+      ) : null}
     </div>
   );
 }

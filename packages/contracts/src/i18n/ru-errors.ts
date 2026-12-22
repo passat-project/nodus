@@ -119,6 +119,8 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.CUSTOM_FIELD_NAME_TAKEN]: 'Атрибут с таким названием уже есть',
   [ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE]:
     'Тип нельзя сузить без потери данных — создайте новый атрибут',
+  [ErrorCode.CUSTOM_FIELD_MULTIPLE_IN_USE]:
+    'Нельзя выключить «Несколько значений»: в записях уже выбрано больше одного значения',
   [ErrorCode.CUSTOM_FIELD_LIMIT_REACHED]:
     'Достигнут технический предел числа атрибутов — обратитесь к разработчикам',
   [ErrorCode.FORMULA_AST_INVALID]: 'Формула не распознана — проверьте её в редакторе',

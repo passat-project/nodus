@@ -69,13 +69,13 @@ export function deciderSourceNeeds(
   return { needFields, needManagers, needProjectRoles, projectTypeRoleFieldIds: [...typeRoles] };
 }
 
-/** id user-полей из определений области (только `user`/`users`). */
+/** id user-полей из определений области (одиночных и множественных `user`, #1748). */
 export function userFieldIdsOf(
   definitions: readonly { id: string; type: string }[],
 ): ReadonlySet<string> {
   return new Set(
     definitions
-      .filter((definition) => definition.type === 'user' || definition.type === 'users')
+      .filter((definition) => definition.type === 'user')
       .map((definition) => definition.id),
   );
 }

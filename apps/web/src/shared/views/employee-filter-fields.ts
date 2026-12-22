@@ -56,17 +56,22 @@ const employeeCustomFieldValuesOf = (u: UserListItem): CustomFieldValues =>
  * ключи 1:1 совпадают с `userFilterSqlSpec` (`fullName`, `email`, `department`,
  * `position`, `manager`, `status`, `createdAt`, `cf.*`).
  */
-export function useEmployeeFilterDefs(): FilterFieldDef<UserListItem>[] {
-  const { data } = useUsersList();
-  const departments = useDepartmentsList();
-  const { data: positions } = usePositions('management');
+export function useEmployeeFilterDefs(
+  options: { enabled?: boolean } = {},
+): FilterFieldDef<UserListItem>[] {
+  const enabled = options.enabled ?? true;
+  const { data } = useUsersList({ enabled });
+  const departments = useDepartmentsList({ enabled });
+  const { data: positions } = usePositions('management', { enabled });
   // Кастомные поля области «Сотрудники» (#814, #1319) — фильтрация идёт сервером через `filterTree`.
   const customDefs = useCustomFieldFilterDefs<UserListItem>(
     'employee',
     employeeCustomFieldValuesOf,
+    { enabled },
   );
 
   return useMemo(() => {
+    if (!enabled) return [];
     const items = data?.items ?? [];
     const departmentOptions: FilterOption[] =
       departments.length > 0
@@ -138,5 +143,5 @@ export function useEmployeeFilterDefs(): FilterFieldDef<UserListItem>[] {
       },
     ];
     return [...systemDefs, ...customDefs];
-  }, [customDefs, data, departments, positions]);
+  }, [enabled, customDefs, data, departments, positions]);
 }

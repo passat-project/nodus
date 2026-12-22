@@ -23,9 +23,9 @@ export type NumberInsertionFieldType = (typeof NUMBER_INSERTION_FIELD_TYPES)[num
 
 const PRINTABLE: ReadonlySet<string> = new Set(NUMBER_INSERTION_FIELD_TYPES);
 
-/** Есть ли у типа поля печатное значение для номера. */
-export function isNumberInsertionType(type: string): boolean {
-  return PRINTABLE.has(type);
+/** Есть ли у типа (и настроек) поля печатное значение для номера (множественные поля исключены, #1748). */
+export function isNumberInsertionType(type: string, multiple = false): boolean {
+  return !multiple && PRINTABLE.has(type);
 }
 
 /** Минимум сведений об атрибуте для проверки правила (строка определения и
@@ -34,6 +34,7 @@ export interface NumberInsertionDefinitionRef {
   number: number;
   name: string;
   type: string;
+  settings?: { multiple?: boolean } | null;
 }
 
 export interface NumberInsertionProblem {
@@ -82,7 +83,12 @@ export function unsupportedNumberInsertions(
   for (const segment of rule.template) {
     if (segment.kind !== 'field') continue;
     const definition = byNumber.get(segment.fieldNumber);
-    if (definition && isNumberInsertionType(definition.type)) continue;
+    if (
+      definition &&
+      isNumberInsertionType(definition.type, definition.settings?.multiple === true)
+    ) {
+      continue;
+    }
     problems.push({
       fieldNumber: segment.fieldNumber,
       name: definition?.name ?? '—',

@@ -295,6 +295,16 @@ export class UsersRepository {
     return Number(rows[0]?.count ?? 0);
   }
 
+  /** Число карточек сотрудников с > 1 значением в массиве атрибута (#1748). */
+  async countCustomFieldMultiValues(fieldId: string): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ count: bigint }[]>`
+      SELECT count(*)::bigint AS count FROM users
+      WHERE jsonb_typeof(custom_fields -> ${fieldId}) = 'array'
+        AND jsonb_array_length(custom_fields -> ${fieldId}) > 1
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   /** Уборка значений удалённого атрибута (#814) пачками: `jsonb - key` для
    *  строк, где ключ ещё есть; идемпотентно (повтор события дочищает).
    *  Возвращает число очищенных карточек. `updated_at` не двигаем: уборка —

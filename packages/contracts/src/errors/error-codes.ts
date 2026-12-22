@@ -234,6 +234,9 @@ export const ErrorCode = {
   CUSTOM_FIELD_NAME_TAKEN: 'CUSTOM_FIELD_NAME_TAKEN',
   /** Смена типа несовместима с хранимыми значениями; details — { from, to } (#431, Р3). */
   CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE: 'CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE',
+  /** Нельзя переключить атрибут из множественного в одиночный режим, пока есть записи
+   *  с 2+ значениями; details — { count } (#1748). */
+  CUSTOM_FIELD_MULTIPLE_IN_USE: 'CUSTOM_FIELD_MULTIPLE_IN_USE',
   /** Технический потолок 1000 атрибутов портала (страховка, #631 Р12);
    *  продуктового лимита нет — текст просит обратиться к разработчикам. */
   CUSTOM_FIELD_LIMIT_REACHED: 'CUSTOM_FIELD_LIMIT_REACHED',

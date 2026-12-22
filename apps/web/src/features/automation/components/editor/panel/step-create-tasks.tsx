@@ -31,7 +31,17 @@ const PLACES: readonly Place['kind'][] = [
   'subtask',
   'related',
 ];
-const PICK_TYPES = new Set(['user', 'users', 'enum', 'multienum', 'task', 'letter', 'node']);
+const PICK_TYPES = new Set([
+  'user',
+  'enum',
+  'department',
+  'project',
+  'counterparty',
+  'task',
+  'letter',
+  'node',
+  'registry_row',
+]);
 const DEPARTMENTS = '__departments__';
 const EMPLOYEES = '__employees__';
 

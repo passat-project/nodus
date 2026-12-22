@@ -12,4 +12,7 @@ export interface CustomFieldValuesReader {
   /** Число задач с ключом атрибута, включая мягко удалённые: счётчик
    *  равен реальному объёму уборки (cleanup чистит и надгробия). */
   countValues(fieldId: string): Promise<number>;
+
+  /** Число задач с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
+  countMultiValues?(fieldId: string): Promise<number>;
 }

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type { CustomFieldDefinition, CustomFieldValues } from '@nodus/contracts';
-import { customFieldValueSchemaOf } from '@nodus/contracts';
+import { customFieldValueSchemaOf, isMultipleCustomField } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -43,12 +43,16 @@ export class CustomFieldDefaults {
       const defaultValue = definition.defaultValue!;
       if (defaultValue.kind === 'author_department') {
         authorDepartment ??= await this.org.departmentOf(authorId, tx);
-        if (authorDepartment) values[definition.id] = authorDepartment;
-        else
+        if (authorDepartment) {
+          values[definition.id] = isMultipleCustomField(definition)
+            ? [authorDepartment]
+            : authorDepartment;
+        } else {
           this.logger.debug(
             { definitionId: definition.id },
             'Автор без подразделения — умолчание пропущено',
           );
+        }
         continue;
       }
       if (customFieldValueSchemaOf(definition).safeParse(defaultValue.value).success) {

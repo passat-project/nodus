@@ -18,7 +18,11 @@ import { DefinitionMapper } from '../definitions/definition.mapper.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { CustomFieldDefaults } from '../values/defaults.js';
 import { CustomFieldRefsHydrator } from '../values/refs-hydrator.js';
-import { CustomFieldValueValidator } from '../values/value-validator.js';
+import { extractScalarIds } from '../values/reference-check.js';
+import {
+  CustomFieldValueValidator,
+  type ValidateValuesOptions,
+} from '../values/value-validator.js';
 import {
   assertNoInput,
   canonical,
@@ -29,6 +33,7 @@ import {
   unboundIssues,
 } from './custom-field-registry.helpers.js';
 export { invalidValues } from './custom-field-registry.helpers.js';
+import { boundTo, valueDefinitions } from './registry-scoping.helper.js';
 import { extractSearchableAttrsBatch } from './searchable-attrs.helper.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
@@ -38,7 +43,6 @@ import type {
   PrepareUpdateArgs,
   RegistryFieldChange,
   RegistryQuery,
-  RegistryScoping,
   RegistryTarget,
   SearchableCustomAttrsResult,
 } from './custom-field-registry.port.js';
@@ -146,13 +150,18 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       );
     }
 
-    const validateOpts =
-      args.trusted || args.trustedFieldIds
-        ? {
-            ...(args.trusted ? { trusted: true } : {}),
-            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
-          }
-        : undefined;
+    const needsFilterDefs = Object.keys(input).some((fieldId) => {
+      const def = definitions.find((d) => d.id === fieldId);
+      return Boolean(def?.settings.filterTree && def.settings.filterTree.items.length > 0);
+    });
+    const hasOpts = Boolean(args.trusted || args.trustedFieldIds || needsFilterDefs);
+    const validateOpts: ValidateValuesOptions | undefined = hasOpts
+      ? {
+          ...(args.trusted ? { trusted: true } : {}),
+          ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          ...(needsFilterDefs ? { allDefinitions: all } : {}),
+        }
+      : undefined;
     const issues = validateOpts
       ? await this.validator.validate(definitions, input, tx, args.actor, validateOpts)
       : await this.validator.validate(definitions, input, tx, args.actor);
@@ -193,13 +202,26 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     // снятие привязки не должно блокировать уборку старого значения (Р8).
     const unbound = unboundIssues(all, definitions, changed);
     if (unbound.length > 0) throw invalidValues(unbound);
-    const validateOpts =
-      args.trusted || args.trustedFieldIds
-        ? {
-            ...(args.trusted ? { trusted: true } : {}),
-            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
-          }
-        : undefined;
+    const preservedIdsByField = new Map<string, ReadonlySet<string>>();
+    for (const fieldId of Object.keys(changed)) {
+      const existing = extractScalarIds(args.current[fieldId]);
+      if (existing.length > 0) preservedIdsByField.set(fieldId, new Set(existing));
+    }
+    const needsFilterDefs = Object.keys(changed).some((fieldId) => {
+      const def = definitions.find((d) => d.id === fieldId);
+      return Boolean(def?.settings.filterTree && def.settings.filterTree.items.length > 0);
+    });
+    const hasOpts = Boolean(
+      args.trusted || args.trustedFieldIds || preservedIdsByField.size > 0 || needsFilterDefs,
+    );
+    const validateOpts: ValidateValuesOptions | undefined = hasOpts
+      ? {
+          ...(args.trusted ? { trusted: true } : {}),
+          ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          ...(preservedIdsByField.size > 0 ? { preservedIdsByField } : {}),
+          ...(needsFilterDefs ? { allDefinitions: all } : {}),
+        }
+      : undefined;
     const issues = validateOpts
       ? await this.validator.validate(definitions, changed, tx, args.actor, validateOpts)
       : await this.validator.validate(definitions, changed, tx, args.actor);
@@ -316,37 +338,4 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     const definitions = await this.allDefinitions(tx);
     return extractSearchableAttrsBatch(definitions, valuesList, this.dictionaryReader, tx);
   }
-}
-
-/** Привязано ли определение к месту (Р3): строка field_bindings. */
-function boundTo(target: RegistryTarget): (definition: CustomFieldDefinition) => boolean {
-  return (definition) => {
-    switch (target.kind) {
-      case 'process_type':
-        return definition.bindings.processTypeIds.includes(target.id);
-      case 'project_type':
-        return definition.bindings.projectTypeIds.includes(target.id);
-      case 'node_kind':
-        return definition.bindings.nodeKindIds.includes(target.id);
-      case 'registry_kind':
-        return definition.bindings.registryIds.includes(target.id);
-      case 'resource_type':
-        return definition.bindings.resourceTypeIds.includes(target.id);
-      case 'employee':
-        return definition.bindings.employeeCard;
-    }
-  };
-}
-
-/** Значения выбранного места; без места — записи без employee-only
- *  (#814, C24): target-less вызов не должен открывать атрибуты, живущие
- *  только в карточке сотрудника. */
-function valueDefinitions(
-  definitions: readonly CustomFieldDefinition[],
-  scoping: RegistryScoping,
-): CustomFieldDefinition[] {
-  if (scoping.target === undefined) {
-    return definitions.filter((definition) => !isEmployeeOnlyCard(definition));
-  }
-  return definitions.filter(boundTo(scoping.target));
 }

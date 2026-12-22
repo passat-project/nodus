@@ -11,7 +11,12 @@ import type {
   DictionaryItem,
   StageColor,
 } from '@nodus/contracts';
-import { EMPTY_CUSTOM_FIELD_BINDINGS, numberSeriesRuleSchema } from '@nodus/contracts';
+import {
+  EMPTY_CUSTOM_FIELD_BINDINGS,
+  isFilterableRefType,
+  isMultipleCapableType,
+  numberSeriesRuleSchema,
+} from '@nodus/contracts';
 
 import {
   baseTypeOf,
@@ -56,7 +61,10 @@ export interface FieldDraft {
   modifier: boolean;
   name: string;
   hint: string;
-  settings: Pick<CustomFieldSettings, 'precision' | 'currencyId' | 'registryId' | 'projectTypeIds'>;
+  settings: Pick<
+    CustomFieldSettings,
+    'precision' | 'currencyId' | 'registryId' | 'multiple' | 'filterTree'
+  >;
   /** Режим умолчания не-списка: «Значение» без выбранного значения — ещё
    *  не умолчание (сохранится как «нет»). */
   defaultMode: DefaultMode;
@@ -136,7 +144,7 @@ export function draftOf(
   const value = definition.defaultValue?.kind === 'static' ? definition.defaultValue.value : null;
   return {
     family,
-    modifier: modifierOf(definition.type) !== null,
+    modifier: modifierOf(definition.type) !== null || definition.settings.multiple === true,
     name: definition.name,
     hint: definition.hint ?? '',
     settings: {
@@ -149,8 +157,9 @@ export function draftOf(
       ...(definition.settings.registryId !== undefined
         ? { registryId: definition.settings.registryId }
         : {}),
-      ...(definition.settings.projectTypeIds !== undefined
-        ? { projectTypeIds: definition.settings.projectTypeIds }
+      ...(definition.settings.multiple === true ? { multiple: true } : {}),
+      ...(definition.settings.filterTree !== undefined
+        ? { filterTree: definition.settings.filterTree }
         : {}),
     },
     defaultMode: list ? 'none' : (definition.defaultValue?.kind ?? 'none'),
@@ -213,22 +222,26 @@ export function draftDefinition(
   const type = draftType(draft);
   if (!type) return null;
   const now = new Date(0).toISOString();
+  const filterTree =
+    isFilterableRefType(type) && (draft.settings.filterTree?.items.length ?? 0) > 0
+      ? draft.settings.filterTree
+      : undefined;
+  const settings: CustomFieldSettings = {
+    ...(type === 'money' ? { currencyId: draft.settings.currencyId ?? currencyFallback } : {}),
+    ...(type === 'number' ? { precision: draft.settings.precision ?? 0 } : {}),
+    ...(type === 'registry_row' && draft.settings.registryId
+      ? { registryId: draft.settings.registryId }
+      : {}),
+    ...(isMultipleCapableType(type) && draft.modifier ? { multiple: true } : {}),
+    ...(filterTree ? { filterTree } : {}),
+  };
   return {
     id: '00000000-0000-4000-8000-000000000000',
     number: 0,
     type,
     name: draft.name || '—',
     hint: null,
-    settings:
-      type === 'money'
-        ? { currencyId: draft.settings.currencyId ?? currencyFallback }
-        : type === 'number'
-          ? { precision: draft.settings.precision ?? 0 }
-          : type === 'registry_row' && draft.settings.registryId
-            ? { registryId: draft.settings.registryId }
-            : type === 'project' && draft.settings.projectTypeIds?.length
-              ? { projectTypeIds: draft.settings.projectTypeIds }
-              : {},
+    settings,
     dictionary: null,
     defaultValue: null,
     defaultRefs: [],

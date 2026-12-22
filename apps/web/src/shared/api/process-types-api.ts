@@ -55,10 +55,11 @@ export function defaultTaskType(
 }
 
 /** Живые типы, видимые сотруднику (смена типа — только доступные, Р6). */
-export function useAliveProcessTypes() {
+export function useAliveProcessTypes(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: automationKeys.types('exclude', 'task'),
     queryFn: () => api<ProcessType[]>('/workflows/types?category=task'),
+    enabled: options.enabled ?? true,
     staleTime: 60_000,
     select: (types: ProcessType[]) =>
       types.filter((t) => !t.archivedAt && t.category === 'task' && typeViewerOf(t).canView),
