@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, Info, Trash2 } from 'lucide-react';
 import { ui, type StorageFileRow, type StorageFilesSort } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -33,6 +33,7 @@ export function StorageFilesView({
   viewKey,
   columns,
   rows,
+  filterResetKey,
   isLoading,
   isError,
   onRetry,
@@ -49,6 +50,8 @@ export function StorageFilesView({
   viewKey: string;
   columns: DataTableField<StorageFileRow>[];
   rows: StorageFileRow[];
+  /** Ключ активных фильтров/поиска: при изменении сбрасывает выделение строк (#1709). */
+  filterResetKey?: string;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
@@ -77,29 +80,47 @@ export function StorageFilesView({
     [rows],
   );
   const selection = useRowSelection(selectableKeys);
+  const { clear: clearSelection } = selection;
   const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+
+  // Сбрасываем выделение при смене фильтров/сортировки/поиска, чтобы в удаление не попали скрытые строки (#1709).
+  const prevFilterKeyRef = useRef(filterResetKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterResetKey) {
+      prevFilterKeyRef.current = filterResetKey;
+      clearSelection();
+    }
+  }, [filterResetKey, clearSelection]);
+
+  const visibleSelectedIds = useMemo(
+    () => [...selection.selected].filter((id) => rowById.has(id)),
+    [selection.selected, rowById],
+  );
 
   const selectedBytes = useMemo(() => {
     let total = 0;
-    for (const id of selection.selected) {
+    for (const id of visibleSelectedIds) {
       total += rowById.get(id)?.totalBytes ?? 0;
     }
     return total;
-  }, [selection.selected, rowById]);
+  }, [visibleSelectedIds, rowById]);
 
   const [sortField, sortDir] = serverSort.split(':') as [string, 'asc' | 'desc'];
 
   function openGroupTrashConfirm(ids: string[]) {
+    const visibleIds: string[] = [];
     let bytes = 0;
     let placesCount = 0;
     for (const id of ids) {
       const row = rowById.get(id);
       if (row) {
+        visibleIds.push(id);
         bytes += row.totalBytes;
         placesCount += row.copyCount;
       }
     }
-    setConfirmState({ ids, includeAllCopies: true, bytes, placesCount });
+    if (visibleIds.length === 0) return;
+    setConfirmState({ ids: visibleIds, includeAllCopies: true, bytes, placesCount });
   }
 
   async function handleConfirmTrash() {
@@ -187,11 +208,11 @@ export function StorageFilesView({
       />
 
       <BulkIsland
-        visible={selection.selected.size > 0}
-        count={selection.selected.size}
+        visible={visibleSelectedIds.length > 0}
+        count={visibleSelectedIds.length}
         ariaLabel={strings.sections.files}
         pending={trashMutation.isPending}
-        onClear={selection.clear}
+        onClear={clearSelection}
       >
         <span className="px-2 font-mono text-label-sm text-muted-foreground tabular-nums">
           {strings.actions.freedEstimate} {formatStorageBytes(selectedBytes)}
@@ -199,7 +220,7 @@ export function StorageFilesView({
         <button
           type="button"
           className={bulkActionClass}
-          onClick={() => openGroupTrashConfirm([...selection.selected])}
+          onClick={() => openGroupTrashConfirm(visibleSelectedIds)}
         >
           <Trash2 className="size-4" strokeWidth={1.75} />
           {strings.actions.moveToTrash}

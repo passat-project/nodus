@@ -43,7 +43,11 @@ const numbering = {
 };
 
 function setup() {
-  const letters = { update: vi.fn(async () => void 0), fileIds: vi.fn(async () => ['file-1']) };
+  const letters = {
+    update: vi.fn(async () => void 0),
+    fileIds: vi.fn(async () => ['file-1']),
+    attachments: vi.fn(async () => [] as { fileId: string }[]),
+  };
   const eventBus = { emit: vi.fn(async () => void 0) };
   const mover = new LetterStageMover(letters as never, eventBus as never);
   return { mover, letters, eventBus };
@@ -100,6 +104,7 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
 
   it('регистрация: reg_* в той же транзакции, событие stage_changed и letter_registered', async () => {
     const { mover, letters, eventBus } = setup();
+    letters.attachments.mockResolvedValueOnce([{ fileId: 'file-reg-1' }, { fileId: 'file-reg-1' }]);
     await mover.apply({} as never, letter(), target, ACTOR, {
       transitionId: 'tr',
       cause: 'transition',
@@ -130,7 +135,11 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
-      expect.objectContaining({ letterId: LETTER, regNumber: 'Вх-2026/118' }),
+      expect.objectContaining({
+        letterId: LETTER,
+        regNumber: 'Вх-2026/118',
+        fileIds: ['file-reg-1'],
+      }),
       expect.anything(),
     );
   });
@@ -182,10 +191,9 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
       expect.anything(),
     );
     const calls = eventBus.emit.mock.calls as unknown as unknown[][];
-    const registeredCalls = calls.filter(
-      (call) => call[1] === CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
-    );
-    expect(registeredCalls).toHaveLength(0);
+    expect(
+      calls.filter((call) => call[1] === CORRESPONDENCE_EVENTS.LETTER_REGISTERED),
+    ).toHaveLength(0);
   });
 
   it('выход исходящего из черновика проверяет наличие основного документа и готовность PDF (#464)', async () => {
@@ -195,10 +203,7 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
       attachments: vi.fn(),
     };
     const eventBus = { emit: vi.fn(async () => void 0) };
-    const files = {
-      pdfStatus: vi.fn(),
-      ensurePdfQueued: vi.fn(async () => void 0),
-    };
+    const files = { pdfStatus: vi.fn(), ensurePdfQueued: vi.fn(async () => void 0) };
     const mover = new LetterStageMover(letters as never, eventBus as never, files as never);
 
     letters.attachments.mockResolvedValueOnce([]);
@@ -236,6 +241,7 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
     const letters = {
       update: vi.fn(async () => void 0),
       fileIds: vi.fn(async () => []),
+      attachments: vi.fn(async () => []),
       replyTo: vi.fn(async () => ({ id: 'l-in' })),
       findDetailById: vi.fn(async (id: string) =>
         id === 'l-in'
@@ -272,6 +278,7 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
         direction: 'outgoing',
         replyToLetterId: 'l-in',
         replyToResolverId: 'u-resolver',
+        fileIds: [],
       }),
       expect.anything(),
     );

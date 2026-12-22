@@ -331,11 +331,11 @@ export class LettersRepository {
     return row && row.deletedAt === null ? row.projectId : null;
   }
 
-  /** Ссылки на письма пачкой (чат, превью). */
+  /** Ссылки на живые письма пачкой (чат, превью, #1711). */
   refs(ids: readonly string[]) {
     if (ids.length === 0) return Promise.resolve([]);
     return this.prisma.letter.findMany({
-      where: { id: { in: [...ids] } },
+      where: { id: { in: [...ids] }, deletedAt: null },
       select: { id: true, regNumber: true, subject: true, typeId: true },
     });
   }
@@ -415,6 +415,7 @@ export class LettersRepository {
         createdBy: true,
         registeredAt: true,
         confidential: true,
+        projectId: true,
         registrarId: true,
         addresseeId: true,
         executorId: true,
@@ -521,6 +522,7 @@ export class LettersRepository {
       createdBy: string;
       registeredAt: Date | null;
       confidential: boolean;
+      projectId: string | null;
       registrarId: string | null;
       addresseeId: string | null;
       executorId: string | null;
@@ -539,6 +541,7 @@ export class LettersRepository {
         createdBy: true,
         registeredAt: true,
         confidential: true,
+        projectId: true,
         registrarId: true,
         addresseeId: true,
         executorId: true,

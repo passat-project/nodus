@@ -5,7 +5,12 @@ import { FilesTrashPurgeSweeper } from './files-trash-purge.sweeper.js';
 import { STAGING_KEY_PREFIX } from './blob-key.util.js';
 
 describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
-  const tx = { marker: 'tx' };
+  const tx = {
+    marker: 'tx',
+    fileObject: {
+      findMany: vi.fn(async (): Promise<Array<{ id: string; derivedFrom: string | null }>> => []),
+    },
+  };
   const trashRepo = {
     lockExpiredTrashBatch: vi.fn(),
     collectAndDeleteInTx: vi.fn(),
@@ -26,6 +31,7 @@ describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    tx.fileObject.findMany.mockResolvedValue([]);
     trashRepo.lockExpiredTrashBatch.mockResolvedValue([]);
     contentBlobs.finalizeDeletingBlobs.mockResolvedValue({ deletedBlobs: 0, failed: false });
     contentBlobs.cleanupStuckDeletingBatch.mockResolvedValue({
@@ -128,5 +134,148 @@ describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
     const total = await sweeper.sweepStuckDeletingBlobs();
     expect(total).toBe(101);
     expect(contentBlobs.cleanupStuckDeletingBatch).toHaveBeenNthCalledWith(2, 5, 100, ['stuck-1']);
+  });
+
+  it('при наличии usageRegistry пропускает locked-файлы в корзине (включая через derivedFrom, #1709)', async () => {
+    const usageRegistry = {
+      inspectFileIds: vi.fn(
+        async () =>
+          new Map([
+            [
+              'thumb-locked',
+              { fileId: 'thumb-locked', source: 'letter', locked: true, confidential: false },
+            ],
+            ['f-free', { fileId: 'f-free', source: 'orphan', locked: false, confidential: false }],
+          ]),
+      ),
+      runCleanup: vi.fn(async () => []),
+    };
+    const sweeperWithRegistry = new FilesTrashPurgeSweeper(
+      trashRepo as never,
+      driver as never,
+      contentBlobs as never,
+      txRunner as never,
+      eventBus as never,
+      logger as never,
+      usageRegistry as never,
+    );
+
+    tx.fileObject.findMany.mockResolvedValueOnce([{ id: 'thumb-locked', derivedFrom: 'f-locked' }]);
+    trashRepo.lockExpiredTrashBatch.mockResolvedValueOnce(['f-locked', 'f-free']);
+    trashRepo.collectAndDeleteInTx.mockResolvedValueOnce({
+      deletingBlobs: [],
+      legacyKeys: [],
+      deletedIds: ['f-free'],
+      allDeletedIds: ['f-free'],
+      freedBytes: 512,
+    });
+
+    const partial = await sweeperWithRegistry.sweepOnce(30);
+    expect(partial.purgedCount).toBe(1);
+    expect(trashRepo.collectAndDeleteInTx).toHaveBeenCalledWith(tx, ['f-free'], {
+      onlyTrashed: true,
+      onlyRoots: true,
+    });
+
+    // Если все файлы пачки имеют locked=true, collectAndDeleteInTx не вызывается.
+    vi.clearAllMocks();
+    tx.fileObject.findMany.mockResolvedValueOnce([]);
+    trashRepo.lockExpiredTrashBatch.mockResolvedValueOnce(['f-only-locked']);
+    usageRegistry.inspectFileIds.mockResolvedValueOnce(
+      new Map([
+        [
+          'f-only-locked',
+          { fileId: 'f-only-locked', source: 'letter', locked: true, confidential: false },
+        ],
+      ]),
+    );
+
+    const allLocked = await sweeperWithRegistry.sweepOnce(30);
+    expect(allLocked.purgedCount).toBe(0);
+    expect(trashRepo.collectAndDeleteInTx).not.toHaveBeenCalled();
+  });
+
+  it('aux-уборка фильтрует кандидатов через beforeMutate: разрешает только orphan/deletedContextOnly без locked (#1709)', async () => {
+    const usageRegistry = {
+      runCleanup: vi
+        .fn()
+        .mockResolvedValueOnce(['aux-none', 'aux-locked', 'aux-live'])
+        .mockResolvedValueOnce(['aux-orphan', 'aux-deleted-ctx']),
+      inspectFileIds: vi.fn(
+        async () =>
+          new Map([
+            [
+              'aux-locked',
+              { fileId: 'aux-locked', source: 'letter', locked: true, confidential: false },
+            ],
+            [
+              'aux-live',
+              { fileId: 'aux-live', source: 'group_chat', locked: false, confidential: false },
+            ],
+            [
+              'aux-orphan',
+              { fileId: 'aux-orphan', source: 'orphan', locked: false, confidential: false },
+            ],
+            [
+              'aux-deleted-ctx',
+              {
+                fileId: 'aux-deleted-ctx',
+                source: 'group_chat',
+                locked: false,
+                confidential: true,
+                deletedContextOnly: true,
+              },
+            ],
+          ]),
+      ),
+    };
+    const sweeperWithRegistry = new FilesTrashPurgeSweeper(
+      trashRepo as never,
+      driver as never,
+      contentBlobs as never,
+      txRunner as never,
+      eventBus as never,
+      logger as never,
+      usageRegistry as never,
+    );
+
+    let allowedIds: string[] = [];
+    trashRepo.collectAndDeleteInTx.mockImplementationOnce(
+      async (
+        _tx: unknown,
+        candidates: string[],
+        opts: { beforeMutate?: (ids: string[]) => Promise<string[]> },
+      ) => {
+        allowedIds = opts.beforeMutate ? await opts.beforeMutate(candidates) : candidates;
+        return {
+          deletingBlobs: [{ id: 'b-aux', storageKey: 'files/blobs/aux', size: 300 }],
+          legacyKeys: [],
+          deletedIds: allowedIds,
+          allDeletedIds: allowedIds,
+          freedBytes: 300,
+        };
+      },
+    );
+
+    const res = await sweeperWithRegistry.sweepOnce(30);
+
+    expect(allowedIds).toEqual(['aux-none', 'aux-orphan', 'aux-deleted-ctx']);
+    expect(res.cleanedAuxCount).toBe(3);
+    expect(res.freedBytes).toBe(300);
+    expect(trashRepo.invalidateMetaCache).toHaveBeenCalledWith([
+      'aux-none',
+      'aux-orphan',
+      'aux-deleted-ctx',
+    ]);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
+      FILE_EVENTS.TEXT_PURGED,
+      { fileIds: ['aux-none', 'aux-orphan', 'aux-deleted-ctx'] },
+      expect.objectContaining({ aggregateType: 'file', aggregateId: 'aux-none' }),
+    );
+    expect(contentBlobs.finalizeDeletingBlobs).toHaveBeenCalledWith(
+      [{ id: 'b-aux', storageKey: 'files/blobs/aux', size: 300 }],
+      [],
+    );
   });
 });

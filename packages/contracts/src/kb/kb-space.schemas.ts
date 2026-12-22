@@ -135,6 +135,13 @@ export const createKbSpaceSchema = z
         message: 'Corporate knowledge base cannot bind projectId',
       });
     }
+    if (data.kind === 'corporate' && data.readMode === 'restricted' && data.editMode === 'all') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['editMode'],
+        message: 'Restricted knowledge base cannot allow editing for all employees',
+      });
+    }
   });
 export type CreateKbSpaceInput = z.infer<typeof createKbSpaceSchema>;
 
@@ -150,11 +157,21 @@ export const updateKbSpaceSchema = z.object({
 export type UpdateKbSpaceInput = z.infer<typeof updateKbSpaceSchema>;
 
 /** Тело обновления прав доступа корпоративной базы (`PUT /api/v1/kb/spaces/:spaceId/access`). */
-export const updateKbSpaceAccessSchema = z.object({
-  readMode: kbAccessModeSchema,
-  editMode: kbAccessModeSchema,
-  rules: z.array(kbSpaceAccessRuleInputSchema).max(KB_LIMITS.spaceMaxAccessRules),
-});
+export const updateKbSpaceAccessSchema = z
+  .object({
+    readMode: kbAccessModeSchema,
+    editMode: kbAccessModeSchema,
+    rules: z.array(kbSpaceAccessRuleInputSchema).max(KB_LIMITS.spaceMaxAccessRules),
+  })
+  .superRefine((data, ctx) => {
+    if (data.readMode === 'restricted' && data.editMode === 'all') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['editMode'],
+        message: 'Restricted knowledge base cannot allow editing for all employees',
+      });
+    }
+  });
 export type UpdateKbSpaceAccessInput = z.infer<typeof updateKbSpaceAccessSchema>;
 
 /** Ответ вкладки «База знаний» проекта (`GET /api/v1/kb/projects/:projectId`). */

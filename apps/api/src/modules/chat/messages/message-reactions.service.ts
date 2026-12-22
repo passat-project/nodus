@@ -1,9 +1,16 @@
-import { Injectable } from '@nestjs/common';
-import { CHAT_EVENTS, type MessageReactionToggleBody } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { CHAT_EVENTS, ErrorCode, type MessageReactionToggleBody } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -11,6 +18,11 @@ import {
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+
+/** Максимум разных реакций одного пользователя на одно сообщение (#1711). */
+export const MAX_USER_REACTIONS_PER_MESSAGE = 10;
+/** Максимум уникальных эмодзи-реакций на одно сообщение (защита payload ленты, #1711). */
+export const MAX_UNIQUE_REACTIONS_PER_MESSAGE = 50;
 
 /**
  * Реакции сообщений: toggle своей реакции. Выделено из MessageActionsService
@@ -24,6 +36,9 @@ export class MessageReactionsService {
     private readonly conversations: ConversationsRepository,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   // ===== Реакции =====
@@ -39,10 +54,50 @@ export class MessageReactionsService {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
       }
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      await assertConversationVisibleForAi(
+        this.conversations,
+        conversationId,
+        {
+          letterChat: this.letterChat,
+          taskChat: this.taskChat,
+          projectReader: this.projectReader,
+        },
+        tx,
+      );
+      // Блокируем строку сообщения `FOR UPDATE` при добавлении, чтобы точно соблюсти лимиты (#1711).
+      const message =
+        !body.remove && typeof this.messages.findByIdInConversationForUpdate === 'function'
+          ? await this.messages.findByIdInConversationForUpdate(conversationId, messageId, tx)
+          : await this.messages.findByIdInConversation(conversationId, messageId, tx);
+      if (!message || message.deletedAt || message.obliterated) {
+        throw DomainException.notFound('Message not found');
+      }
       if (message.kind === 'system') {
         throw DomainException.forbidden('System messages cannot have reactions');
+      }
+      if (!body.remove && typeof this.reactionsRepo.countStatsForMessage === 'function') {
+        const stats = await this.reactionsRepo.countStatsForMessage(
+          messageId,
+          userId,
+          body.emoji,
+          tx,
+        );
+        if (!stats.userHasEmoji) {
+          if (stats.userCount >= MAX_USER_REACTIONS_PER_MESSAGE) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Reaction limit per user on this message reached',
+              { max: MAX_USER_REACTIONS_PER_MESSAGE },
+            );
+          }
+          if (!stats.emojiExists && stats.uniqueEmojiCount >= MAX_UNIQUE_REACTIONS_PER_MESSAGE) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Unique reaction limit on this message reached',
+              { max: MAX_UNIQUE_REACTIONS_PER_MESSAGE },
+            );
+          }
+        }
       }
       const changed = body.remove
         ? await this.reactionsRepo.removeReaction(messageId, userId, body.emoji, tx)

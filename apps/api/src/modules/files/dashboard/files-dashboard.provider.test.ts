@@ -54,7 +54,7 @@ function makePrismaSpy(
 /** Тесты RLS-изоляции BI-провайдера файлов (`FilesDashboardProvider`, #1466, I8). */
 describe('FilesDashboardProvider (#1466)', () => {
   it('ограничивает SQL-выборку только файлами самого пользователя без прав администратора', async () => {
-    const { prisma, rawQueries } = makePrismaSpy();
+    const { prisma, txQueries } = makePrismaSpy(undefined, [{ bytes: 2097152 }]);
     const provider = new FilesDashboardProvider(prisma);
 
     const res = await provider.execute(
@@ -63,13 +63,28 @@ describe('FilesDashboardProvider (#1466)', () => {
     );
 
     expect(res.status).toBe('ok');
-    expect(rawQueries).toHaveLength(1);
-    expect(rawQueries[0]?.sql).toContain('f."owner_id"');
-    expect(rawQueries[0]?.values).toContain(USER_A.id);
+    expect(txQueries).toHaveLength(1);
+    expect(txQueries[0]?.sql).toContain('f."owner_id"');
+    expect(txQueries[0]?.values).toContain(USER_A.id);
   });
 
-  it('отдаёт админу с PORTAL_SETTINGS_MANAGE глобальный агрегат files_storage_bytes_total без фильтра owner_id', async () => {
-    const { prisma, rawQueries } = makePrismaSpy([{ bytes: 5242880 }]);
+  it('роль с ROLE_MANAGE без PORTAL_SETTINGS_MANAGE ограничена только собственными файлами (#1709)', async () => {
+    const { prisma, txQueries } = makePrismaSpy(undefined, [{ bytes: 1048576 }]);
+    const provider = new FilesDashboardProvider(prisma);
+    const roleManager: AuthUser = { ...USER_A, permissions: [Permission.ROLE_MANAGE] };
+
+    await provider.execute(
+      { kind: 'kpi', source: 'files', metric: 'files_storage_bytes_total', period: 'all' },
+      roleManager,
+    );
+
+    expect(txQueries).toHaveLength(1);
+    expect(txQueries[0]?.sql).toContain('f."owner_id"');
+    expect(txQueries[0]?.values).toContain(roleManager.id);
+  });
+
+  it('отдаёт админу с PORTAL_SETTINGS_MANAGE глобальный агрегат files_storage_bytes_total с фильтром file_usage_index (#1709)', async () => {
+    const { prisma, txQueries } = makePrismaSpy(undefined, [{ bytes: 5242880 }]);
     const provider = new FilesDashboardProvider(prisma);
 
     const res = await provider.execute(
@@ -79,7 +94,8 @@ describe('FilesDashboardProvider (#1466)', () => {
 
     expect(res.status).toBe('ok');
     expect(res.data).toMatchObject({ kind: 'kpi', value: 5, unit: 'МБ' });
-    expect(rawQueries[0]?.sql).not.toContain('f."owner_id"');
+    expect(txQueries[0]?.sql).not.toContain('f."owner_id"');
+    expect(txQueries[0]?.sql).toContain('"file_usage_index"');
   });
 
   it('в executeBuilderQuery и drillDown даже для админа с PORTAL_SETTINGS_MANAGE ограничивает выборку f."owner_id" = actor.id', async () => {

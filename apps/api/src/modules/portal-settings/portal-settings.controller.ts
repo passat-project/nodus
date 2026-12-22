@@ -4,11 +4,13 @@ import {
   fileServersBodySchema,
   fileServersResponseSchema,
   Permission,
+  type AuthUser,
   type FileServersBody,
   type FileServersResponse,
 } from '@nodus/contracts';
 
 import { Audit } from '../../core/decorators/audit.decorator.js';
+import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { RequirePermissions } from '../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
@@ -45,12 +47,13 @@ export class PortalSettingsController {
   @ApiErrors(400, 401, 403, 413)
   @ApiIdempotencyKey()
   putFileServers(
+    @GetUser() user: AuthUser,
     @Body({
       schema: fileServersBodySchema,
       pipes: [new ZodValidationPipe(fileServersBodySchema)],
     })
     body: FileServersBody,
   ): Promise<FileServersResponse> {
-    return this.settings.putFileServers(body.servers);
+    return this.settings.putFileServers(body.servers, user.id);
   }
 }

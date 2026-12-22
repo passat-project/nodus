@@ -2,6 +2,8 @@ import { create } from 'zustand';
 
 import type { AttachmentPreviewKind } from '@nodus/contracts';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /**
  * Стор просмотрщика вложений (#138): один вьюер на приложение (хост — в
  * app-shell рядом с ChatDialogHosts). Инициатор (чип вложения в любом
@@ -44,5 +46,10 @@ export const useViewerStore = create<ViewerState>((set) => ({
   target: null,
   returnFocus: null,
   open: (target) => set({ target, returnFocus: focusedElement() }),
-  close: () => set({ target: null }),
+  close: () => set({ target: null, returnFocus: null }),
 }));
+
+// Закрываем открытый просмотрщик и стираем подписанные ссылки при выходе/смене аккаунта (#1709).
+registerSessionReset(() => {
+  useViewerStore.setState({ target: null, returnFocus: null });
+});

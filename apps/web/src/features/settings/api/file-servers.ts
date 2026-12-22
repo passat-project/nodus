@@ -2,9 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FileServersResponse } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
+import { fileServersQueryKey } from '../../../shared/desktop/file-servers-store.js';
 
-/** Ключ кэша «файловых серверов» (#558): один на портал. */
-export const fileServersQueryKey = ['settings', 'file-servers'] as const;
+export { fileServersQueryKey };
 
 /**
  * Разрешённые файловые серверы (#558): читают все аутентифицированные

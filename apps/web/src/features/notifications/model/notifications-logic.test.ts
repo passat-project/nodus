@@ -57,7 +57,7 @@ const NO_FLAGS = {
   snoozed: new Set<string>(),
   dnd: { enabled: false, start: '22:00', end: '08:00' },
   userActive: true,
-  now: new Date('2026-10-01T12:00:00'),
+  now: new Date('2026-10-01T12:00:00+03:00'),
 };
 
 describe('groupNotifications (E4)', () => {
@@ -127,12 +127,34 @@ describe('shouldToast (подавления B-кейсов)', () => {
 
   it('DND окно через полночь', () => {
     const ctx = { ...NO_FLAGS, dnd: { enabled: true, start: '22:00', end: '08:00' } };
-    const late = { ...ctx, now: new Date('2026-10-01T23:30:00') };
-    const early = { ...ctx, now: new Date('2026-10-01T06:00:00') };
-    const day = { ...ctx, now: new Date('2026-10-01T14:00:00') };
+    const late = { ...ctx, now: new Date('2026-10-01T23:30:00+03:00') };
+    const early = { ...ctx, now: new Date('2026-10-01T06:00:00+03:00') };
+    const day = { ...ctx, now: new Date('2026-10-01T14:00:00+03:00') };
     expect(shouldToast(snapshot(), 0, late)).toBeNull();
     expect(shouldToast(snapshot(), 0, early)).toBeNull();
     expect(shouldToast(snapshot(), 0, day)).toBe('personal');
+  });
+
+  it('DND учитывает часовой пояс компании и доверяет явному snapshot.silent (W14-12)', () => {
+    const dndCtx = {
+      ...NO_FLAGS,
+      dnd: { enabled: true, start: '22:00', end: '08:00' },
+      // 20:30Z = 23:30 в Europe/Minsk (тихое окно), 16:30 в America/New_York (день).
+      now: new Date('2026-10-01T20:30:00.000Z'),
+    };
+    // silent === undefined: локальный DND в Europe/Minsk глушит не-urgent.
+    expect(shouldToast(snapshot(), 0, dndCtx)).toBeNull();
+    // В другом поясе компании это день — тост показывается.
+    expect(shouldToast(snapshot(), 0, { ...dndCtx, timeZone: 'America/New_York' })).toBe(
+      'personal',
+    );
+    // Явный silent: false от сервера — не глушится повторно локальным DND.
+    expect(shouldToast(snapshot({ silent: false }), 0, dndCtx)).toBe('personal');
+    // Явный silent: true от сервера — глушит не-urgent даже днём, но пропускает urgent.
+    expect(shouldToast(snapshot({ silent: true }), 0, NO_FLAGS)).toBeNull();
+    expect(shouldToast(snapshot({ priority: 'urgent', silent: true }), 0, NO_FLAGS)).toBe(
+      'personal',
+    );
   });
 
   it('B6: открытый активный чат — только счётчики; при прокрутке вверх тост приходит (#1460)', () => {

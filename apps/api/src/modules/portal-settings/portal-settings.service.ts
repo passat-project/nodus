@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  PORTAL_SETTINGS_EVENTS,
   fileServersBodySchema,
   fileServerSchema,
   normalizeFileServer,
@@ -9,7 +10,9 @@ import {
   type FileServersResponse,
 } from '@nodus/contracts';
 
+import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { EventBus } from '../../core/events/event-bus.js';
 import { PortalSettingsRepository } from './portal-settings.repository.js';
 
 /** Ключ настройки «Файловые серверы» (#558): `\\server\share` без хвоста. */
@@ -29,7 +32,11 @@ const NEVER_UPDATED = new Date(0).toISOString();
  */
 @Injectable()
 export class PortalSettingsService {
-  constructor(private readonly repo: PortalSettingsRepository) {}
+  constructor(
+    private readonly repo: PortalSettingsRepository,
+    @Optional() @Inject(TransactionRunner) private readonly txRunner?: TransactionRunner,
+    @Optional() @Inject(EventBus) private readonly eventBus?: EventBus,
+  ) {}
 
   async getFileServers(): Promise<FileServersResponse> {
     const row = await this.repo.get(FILE_SERVERS_KEY);
@@ -40,7 +47,10 @@ export class PortalSettingsService {
     };
   }
 
-  async putFileServers(servers: readonly string[]): Promise<FileServersResponse> {
+  async putFileServers(
+    servers: readonly string[],
+    actorId?: string | null,
+  ): Promise<FileServersResponse> {
     // Граница сервера строгая: мусор — 400 с причиной, а не тихая запись.
     const parsed = fileServersBodySchema.safeParse({ servers });
     if (!parsed.success) {
@@ -52,7 +62,23 @@ export class PortalSettingsService {
       });
     }
     const normalized = parsed.data.servers.map((server) => normalizeFileServer(server)!);
-    const row = await this.repo.put(FILE_SERVERS_KEY, { servers: normalized });
+    const row =
+      this.txRunner && this.eventBus
+        ? await this.txRunner.run(async (tx) => {
+            const saved = await this.repo.put(FILE_SERVERS_KEY, { servers: normalized }, tx);
+            const cleanCount = readServers(saved.value).length;
+            await this.eventBus!.emit(
+              tx,
+              PORTAL_SETTINGS_EVENTS.FILE_SERVERS_UPDATED,
+              { count: cleanCount },
+              {
+                actorId: actorId ?? null,
+                aggregateType: 'portal_settings',
+              },
+            );
+            return saved;
+          })
+        : await this.repo.put(FILE_SERVERS_KEY, { servers: normalized });
     return {
       servers: readServers(row.value),
       updatedAt: row.updatedAt.toISOString(),

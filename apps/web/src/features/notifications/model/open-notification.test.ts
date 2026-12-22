@@ -1,9 +1,17 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+const readMutate = vi.hoisted(() => vi.fn());
 vi.mock('../../../app/router.js', () => ({
   router: { state: { location: { pathname: '/home' } }, navigate: vi.fn() },
 }));
 vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => vi.fn() }));
+vi.mock('../api/notifications-api.js', () => ({
+  useReadNotification: () => ({ mutate: readMutate }),
+}));
 
 import {
   takeMessengerConversation,
@@ -15,6 +23,7 @@ import {
   openSourceSection,
   sourceCardOf,
   sourceSectionOf,
+  useOpenNotification,
 } from './open-notification.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000e1';
@@ -114,6 +123,42 @@ describe('источник-маршрут: правило отключилось
     expect(sourceCardOf({ sourceId: TASK, sourceType: 'project', conversationId: null })).toEqual({
       kind: 'project',
       id: TASK,
+    });
+  });
+
+  it('клик по непрочитанному уведомлению absence отмечает его прочитанным и открывает заявки (W14-14)', () => {
+    readMutate.mockReset();
+    vi.mocked(router.navigate).mockReset();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useOpenNotification({ fromList: true }), { wrapper });
+
+    act(() => {
+      result.current({
+        id: 'notif-abs-1',
+        seq: 1,
+        priority: 'high',
+        kind: 'absence.requested',
+        sourceType: 'absence',
+        sourceId: 'abs-1',
+        actor: null,
+        preview: null,
+        urgentText: null,
+        conversationId: null,
+        conversationTitle: null,
+        messageId: null,
+        threadRootId: null,
+        createdAt: '2026-12-20T10:00:00.000Z',
+        readAt: null,
+        ackAt: null,
+      });
+    });
+
+    expect(readMutate).toHaveBeenCalledWith('notif-abs-1');
+    expect(vi.mocked(router.navigate)).toHaveBeenCalledWith({
+      to: '/company',
+      search: { view: 'absences', requests: 'inbox', requestId: 'abs-1' },
     });
   });
 });

@@ -16,7 +16,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { canManageRelations, canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { canManageRelations, canRegisterLetters } from '../access/letter-access.js';
 import {
   LetterAudienceService,
   type LetterEventRouting,
@@ -259,27 +259,18 @@ export class LettersRelationService {
     });
   }
 
-  /** Видимо ли письмо актору (конфиденциальные и черновики исходящих — по участникам). */
+  /** Видимо ли письмо актору (единая проверка через `LettersQueryService.visibleIds` с учётом облачного ИИ). */
   private async visibleToActor(user: AuthUser, id: string): Promise<boolean> {
-    const row = await this.repo.findDetailById(id);
-    if (!row || row.deletedAt !== null) return false;
-    const needMembers = row.confidential || row.direction === 'outgoing';
-    const members = needMembers
-      ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
-      : undefined;
-    return canViewLetter(user, row, members);
+    const visible = await this.query.visibleIds(user, [id]);
+    return visible.has(id);
   }
 
-  /** Цель связи: живое зарегистрированное письмо, видимое актору (поиск и
-   *  так отдаёт только видимое — проверка дублирует правило). */
+  /** Цель связи: живое зарегистрированное письмо, видимое актору (с учётом облачной политики ИИ). */
   private async targetOf(user: AuthUser, id: string) {
+    const visible = await this.query.visibleIds(user, [id]);
+    if (!visible.has(id)) relationFail('not_found');
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) relationFail('not_found');
-    const needMembers = row.confidential || row.direction === 'outgoing';
-    const participants = needMembers
-      ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
-      : undefined;
-    if (!canViewLetter(user, row, participants)) relationFail('not_found');
     if (row.registeredAt === null) relationFail('not_registered');
     return row;
   }

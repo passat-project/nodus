@@ -4,12 +4,19 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CHAT_SYSTEM_AUTHOR_ID, type ChatMessage } from '@nodus/contracts';
 
 import { useJumpStore } from './jump-store.js';
+import { registerLinkPreview } from './link-previews.js';
 import { SystemMessageRow } from './system-message-row.js';
 
 afterEach(() => {
   cleanup();
   useJumpStore.setState({ target: null });
 });
+
+// Тестовый двойник инлайн-чипа задачи (#1501): рендерит маркер вместо сетевого
+// запроса — проверяет разворот `portal://task/...` и `?cards=task:...`.
+registerLinkPreview('task', ({ id }) => (
+  <span data-testid={`task-chip-${id}`}>Задача {id.slice(-4)}</span>
+));
 
 function makeSystemMessage(extra?: Partial<ChatMessage>): ChatMessage {
   return {
@@ -148,5 +155,61 @@ describe('SystemMessageRow (#733)', () => {
       />,
     );
     expect(screen.getByText('Проверено ГИПом')).toBeTruthy();
+  });
+
+  it('разворачивает ссылки на сущности портала в системной строке: ?cards= и portal:// (#1501)', () => {
+    const t1 = '11111111-1111-4111-8111-111111111111';
+    const t2 = '22222222-2222-4222-8222-222222222222';
+    const msg = makeSystemMessage({
+      block: null,
+      text: `Пользователь создал задачу https://nodus.by/tasks?cards=task:${t1} и portal://task/${t2}`,
+    });
+    const { container } = render(<SystemMessageRow message={msg} />);
+    expect(container.querySelector(`[data-testid="task-chip-${t1}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-testid="task-chip-${t2}"]`)).not.toBeNull();
+    // Сырой URL `?cards=` заменён чипом, обычный текст сохранён.
+    expect(container.textContent).toContain('Пользователь создал задачу');
+    expect(container.textContent).not.toContain('https://nodus.by');
+  });
+
+  it('сохраняет http(s)-ссылки и лимитирует число сетевых чипов системной строки (#1501)', () => {
+    const ids = Array.from(
+      { length: 5 },
+      (_, i) => `33333333-3333-4333-8333-${String(i + 1).padStart(12, '0')}`,
+    );
+    const msg = makeSystemMessage({
+      block: null,
+      text: `Подробности https://example.com/task ${ids.map((id) => `portal://task/${id}`).join(' ')}`,
+    });
+    const { container } = render(<SystemMessageRow message={msg} />);
+    expect(container.querySelector('a[href="https://example.com/task"]')).not.toBeNull();
+    // Потолок MAX_SYSTEM_ENTITY_LINKS = 3: лишние уникальные ссылки остаются текстом.
+    expect(container.querySelectorAll('[data-testid^="task-chip-"]').length).toBe(3);
+    expect(container.textContent).toContain(`portal://task/${ids[4]}`);
+  });
+
+  it('системная строка с replyToId: клик по цитате — прыжок к сообщению-источнику (#1501)', () => {
+    const sourceId = '44444444-4444-4444-8444-444444444444';
+    const msg = makeSystemMessage({
+      block: null,
+      replyToId: sourceId,
+      reply: {
+        id: sourceId,
+        author: { id: 'u2', displayName: 'Петров Пётр Петрович', avatarUrl: null },
+        text: 'Сообщение-источник',
+        quoteText: null,
+        attachmentKind: null,
+        deleted: false,
+        obliterated: false,
+      },
+      text: 'Создана задача на основании сообщения',
+    });
+    render(<SystemMessageRow message={msg} />);
+    fireEvent.click(screen.getByRole('button', { name: /Петров Пётр/ }));
+    expect(useJumpStore.getState().target).toMatchObject({
+      conversationId: 'conv-1',
+      messageId: sourceId,
+      threadRootId: null,
+    });
   });
 });

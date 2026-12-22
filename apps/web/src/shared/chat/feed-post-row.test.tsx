@@ -60,7 +60,7 @@ const base = {
 
 afterEach(cleanup);
 
-function renderRow(openThreadId: string | null) {
+function renderRow(openThreadId: string | null, threadUnreadCount = 0) {
   const onOpenThread = vi.fn();
   const onCloseThread = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -73,6 +73,8 @@ function renderRow(openThreadId: string | null) {
             <FeedPostRow
               {...base}
               message={message()}
+              threadUnread={threadUnreadCount > 0}
+              threadUnreadCount={threadUnreadCount}
               onOpenThread={onOpenThread}
               onCloseThread={onCloseThread}
               openThreadId={openThreadId}
@@ -86,6 +88,11 @@ function renderRow(openThreadId: string | null) {
 }
 
 describe('FeedPostRow — полоса «Обсудить» как тумблер треда (#1021)', () => {
+  it('показывает точный счётчик «+N новых» в общей полосе ThreadStrip (#1761)', () => {
+    renderRow(null, 3);
+    expect(screen.getByText('+3 новых')).toBeTruthy();
+  });
+
   it('тред этого поста закрыт: клик по полосе открывает (onOpenThread с id), aria-expanded=false', () => {
     const { onOpenThread, onCloseThread } = renderRow(null);
     const strip = screen.getByRole('button', { name: /Обсудить/ }) as HTMLElement;

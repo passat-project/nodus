@@ -58,6 +58,7 @@ export function useComposerVoice({
     return () => {
       aliveRef.current = false;
       operationRef.current += 1;
+      busyRef.current = false;
       transcribeAbortRef.current?.abort();
       transcribeAbortRef.current = null;
     };
@@ -68,6 +69,7 @@ export function useComposerVoice({
   useEffect(() => {
     return () => {
       operationRef.current += 1;
+      busyRef.current = false;
       transcribeAbortRef.current?.abort();
       transcribeAbortRef.current = null;
     };
@@ -150,7 +152,9 @@ export function useComposerVoice({
       toast.error(ui.chat.uploadFailed);
       recorder.setUploading(false);
     } finally {
-      busyRef.current = false;
+      if (op === operationRef.current) {
+        busyRef.current = false;
+      }
     }
   }, [
     draft.reply,

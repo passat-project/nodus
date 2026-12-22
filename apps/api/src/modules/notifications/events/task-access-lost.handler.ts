@@ -1,22 +1,33 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { TASK_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  Permission,
+  TASK_EVENTS,
+  type DomainEvent,
+  type DomainEventHandler,
+} from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { NotificationsAccessRepository } from '../notifications-access.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 
 interface AccessLostPayload {
   taskId?: string;
   removed?: string[];
   previousAssigneeId?: string | null;
+  fields?: string[];
+  projectId?: string | null;
 }
 
 /**
- * Потеря участия в задаче (#311, фидбек владельца «уведомления-ссылки в
- * никуда»): снятому соисполнителю/наблюдателю и прежнему ответственному
- * задача больше не «своя» — её уведомления у них удаляются (класс бага
- * #252/#267). Кто остался в составе (сменил роль, стал постановщиком) —
- * не трогаем: состав читается через read-порт задач (ADR-0012), не таблицы.
+ * Потеря участия в задаче (#311) и перенос задачи в секретный проект:
+ * снятому участнику и внешним получателям уведомлений задачи после её переноса
+ * в секретный проект уведомления по этой задаче удаляются из журнала.
  */
 @Injectable()
 export class TaskAccessLostWriter {
@@ -24,21 +35,62 @@ export class TaskAccessLostWriter {
     private readonly service: NotificationsService,
     private readonly featureFlags: FeatureFlagService,
     @Inject(TASK_CHAT_READER) private readonly tasks: TaskChatReader,
+    @Optional() private readonly accessRepo?: NotificationsAccessRepository,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional()
+    @Inject(ROLE_MEMBERSHIP_READER)
+    private readonly roleMembership?: RoleMembershipReader,
   ) {}
 
   async handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
-    const { taskId, removed, previousAssigneeId } = event.payload;
+    const { taskId, removed, previousAssigneeId, fields, projectId } = event.payload;
     if (typeof taskId !== 'string') return;
+
+    if (event.type === TASK_EVENTS.UPDATED) {
+      await this.handleProjectTransfer(taskId, fields, projectId);
+      return;
+    }
+
     const candidates = [...(removed ?? []), ...(previousAssigneeId ? [previousAssigneeId] : [])];
     if (candidates.length === 0) return;
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const roster = await this.tasks.roster(taskId);
-    const stay = new Set([
-      ...(roster?.members.map((m) => m.userId) ?? []),
-      ...(roster ? [roster.creatorId] : []),
-    ]);
+    // `roster.members` уже включает постановщика (отфильтрованного по секретному проекту).
+    const stay = new Set(roster?.members.map((m) => m.userId) ?? []);
     const lost = [...new Set(candidates)].filter((id) => !stay.has(id));
     await this.service.purgeBySourceForUsers('task', taskId, lost);
+  }
+
+  /** При переносе задачи в секретный проект очищает уведомления задачи у всех внешних пользователей. */
+  private async handleProjectTransfer(
+    taskId: string,
+    fields?: string[],
+    projectId?: string | null,
+  ): Promise<void> {
+    if (!Array.isArray(fields) || !fields.includes('projectId') || typeof projectId !== 'string') {
+      return;
+    }
+    if (!(await this.featureFlags.isEnabled('notifications'))) return;
+    // Для открытого проекта круг доступа не сужается.
+    const visibility = this.projects ? await this.projects.visibilityOf(projectId) : null;
+    if (visibility === 'open') return;
+
+    const notified = (await this.accessRepo?.findUserIdsBySource('task', taskId)) ?? [];
+    if (notified.length === 0) return;
+
+    const [roster, secretHolders] = await Promise.all([
+      this.tasks.roster(taskId),
+      this.roleMembership?.holdersOf(Permission.PROJECT_VIEW_SECRET, undefined, { fresh: true }) ??
+        Promise.resolve([]),
+    ]);
+    const stay = new Set([
+      ...(roster?.members.map((m) => m.userId) ?? []),
+      ...secretHolders.map((holder) => holder.id),
+    ]);
+    const lost = notified.filter((id) => !stay.has(id));
+    if (lost.length > 0) {
+      await this.service.purgeBySourceForUsers('task', taskId, lost);
+    }
   }
 }
 
@@ -54,6 +106,16 @@ export class TaskParticipantsAccessLostHandler implements DomainEventHandler<Acc
 @Injectable()
 export class TaskAssigneeAccessLostHandler implements DomainEventHandler<AccessLostPayload> {
   static readonly eventType = TASK_EVENTS.ASSIGNED;
+  constructor(private readonly writer: TaskAccessLostWriter) {}
+  handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
+    return this.writer.handle(event);
+  }
+}
+
+/** Подписчик `task.updated`: очистка уведомлений при переносе задачи в секретный проект. */
+@Injectable()
+export class TaskUpdatedAccessLostHandler implements DomainEventHandler<AccessLostPayload> {
+  static readonly eventType = TASK_EVENTS.UPDATED;
   constructor(private readonly writer: TaskAccessLostWriter) {}
   handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
     return this.writer.handle(event);

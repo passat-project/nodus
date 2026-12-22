@@ -113,7 +113,12 @@ describe('KbGuideSyncService: идемпотентный автосинк рук
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       KB_EVENTS.PAGE_CREATED,
-      { pageId: PAGE_ID, spaceId: SPACE_ID, affectedPageIds: [PAGE_ID] },
+      {
+        pageId: PAGE_ID,
+        spaceId: SPACE_ID,
+        affectedPageIds: [PAGE_ID],
+        realtimeBroadcast: true,
+      },
       { actorId: ACTOR_ID, aggregateType: 'kb_page', aggregateId: PAGE_ID },
     );
   });
@@ -213,13 +218,23 @@ describe('KbGuideSyncService: идемпотентный автосинк рук
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       KB_EVENTS.PAGE_UPDATED,
-      { pageId: PAGE_ID, spaceId: SPACE_ID, affectedPageIds: [PAGE_ID] },
+      {
+        pageId: PAGE_ID,
+        spaceId: SPACE_ID,
+        affectedPageIds: [PAGE_ID],
+        realtimeBroadcast: true,
+      },
       expect.anything(),
     );
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       KB_EVENTS.PAGE_ARCHIVED,
-      { pageId: OLD_PAGE_ID, spaceId: SPACE_ID, affectedPageIds: [OLD_PAGE_ID] },
+      {
+        pageId: OLD_PAGE_ID,
+        spaceId: SPACE_ID,
+        affectedPageIds: [OLD_PAGE_ID],
+        realtimeBroadcast: true,
+      },
       expect.anything(),
     );
   });

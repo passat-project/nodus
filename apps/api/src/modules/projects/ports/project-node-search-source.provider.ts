@@ -24,7 +24,7 @@ const projectNodeSelect = {
   customFields: true,
   createdAt: true,
   updatedAt: true,
-  project: { select: { status: true, visibility: true } },
+  project: { select: { status: true, visibility: true, updatedAt: true } },
   kind: { select: { name: true, icon: true, color: true } },
 } as const;
 
@@ -64,13 +64,34 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
     return docs;
   }
 
+  /** Потоково обходит папки проекта `projectId` пачками по 200 без пиков RAM (W11-08, #1709). */
+  async forEachByProject(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void> {
+    const PAGE = 200;
+    let afterId: string | null = null;
+    for (;;) {
+      const rows: ProjectNodeSearchRow[] = await this.prisma.projectNode.findMany({
+        where: afterId ? { projectId, id: { gt: afterId } } : { projectId },
+        orderBy: { id: 'asc' },
+        take: PAGE,
+        select: projectNodeSelect,
+      });
+      if (rows.length === 0) break;
+      await onBatch(await this.toDocuments(rows));
+      if (rows.length < PAGE) break;
+      afterId = rows[rows.length - 1]!.id;
+    }
+  }
+
   /** Переиндексация всех папок проекта при его архивации/разархивации (#1395). */
   async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
-    const rows = await this.prisma.projectNode.findMany({
-      where: { projectId },
-      select: projectNodeSelect,
+    const docs: SearchSourceDocument[] = [];
+    await this.forEachByProject(projectId, async (batch) => {
+      docs.push(...batch);
     });
-    return this.toDocuments(rows);
+    return docs;
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
@@ -111,12 +132,17 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
     const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
 
     return rows.map((row, index) => {
+      // Учитываем `project.updatedAt`, чтобы разархивация проекта перевешивала старый tombstone папки (#1709).
+      const effectiveUpdatedAt =
+        row.project.updatedAt && row.project.updatedAt.getTime() > row.updatedAt.getTime()
+          ? row.project.updatedAt
+          : row.updatedAt;
       if (row.project.status === 'archived') {
         return {
           type: 'project_node',
           id: row.id,
           deleted: true,
-          sourceUpdatedAt: row.updatedAt,
+          sourceUpdatedAt: effectiveUpdatedAt,
         };
       }
       const cf = asCustomFieldValues(row.customFields);
@@ -152,7 +178,7 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
           ...(extractedAttrs.attrs.length > 0 ? { attrs: extractedAttrs.attrs } : {}),
         },
         sourceCreatedAt: row.createdAt,
-        sourceUpdatedAt: row.updatedAt,
+        sourceUpdatedAt: effectiveUpdatedAt,
       };
     });
   }

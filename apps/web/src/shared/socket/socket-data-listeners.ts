@@ -10,11 +10,14 @@ import {
 } from '@nodus/contracts';
 
 import { absencesKeys } from '../absences/absences-keys.js';
+import { kbKeys } from '../api/kb-keys.js';
 import { rolesKeys } from '../api/roles.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
+import { counterpartiesKeys } from '../counterparties/keys.js';
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
+import { fileServersQueryKey } from '../desktop/file-servers-store.js';
 import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
 import { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
@@ -114,6 +117,9 @@ export function invalidateAfterReconnect(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.settings() });
+  void queryClient.invalidateQueries({ queryKey: kbKeys.all });
+  void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
+  void queryClient.invalidateQueries({ queryKey: fileServersQueryKey });
   notifySocketReconnect();
 }
 
@@ -126,4 +132,5 @@ export function invalidateAfterRoleAccessChanged(queryClient: QueryClient): void
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+  void queryClient.invalidateQueries({ queryKey: kbKeys.all });
 }

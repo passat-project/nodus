@@ -92,6 +92,9 @@ export function CounterpartyBottomBar({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{ui.counterparties.deleteConfirmTitle}</DialogTitle>
+            {card?.shortName ? (
+              <p className="truncate text-sm font-medium text-foreground">{card.shortName}</p>
+            ) : null}
             <DialogDescription>{ui.counterparties.deleteConfirmText}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -120,6 +123,9 @@ export function CounterpartyBottomBar({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{ui.counterparties.archiveConfirmTitle}</DialogTitle>
+            {card?.shortName ? (
+              <p className="truncate text-sm font-medium text-foreground">{card.shortName}</p>
+            ) : null}
             <DialogDescription>{ui.counterparties.archiveConfirmText}</DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -9,7 +9,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { FilePlus2, FileText, Folder, FolderPlus, Pin, Plus, Search, X } from 'lucide-react';
+import { FilePlus2, FileText, Folder, FolderPlus, Plus, Search, X } from 'lucide-react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -19,7 +19,6 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { Input } from '@nodus/ui/components/input';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useKbSpaceSearch } from '../api/kb-queries.js';
@@ -31,8 +30,11 @@ import {
   KbTreeBranchView,
   KbTreeRootDropZone as RootDropZone,
 } from './kb-tree-branch.js';
-import { KbTreeFilterMenu, KbTreeSearchResults } from './kb-tree-filter-menu.js';
-import { KbTreeNodeContextMenu } from './kb-tree-node-context-menu.js';
+import {
+  KbTreeFilterMenu,
+  KbTreePinnedSection,
+  KbTreeSearchResults,
+} from './kb-tree-filter-menu.js';
 
 const t = ui.kb;
 
@@ -87,7 +89,12 @@ export function KbTree({
   }, [spaceId]);
   /** ID узла, который пользователь сейчас перетаскивает по дереву (`DragOverlay` и подсветка корня). */
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
-  const { data: searchData, isFetching: searching } = useKbSpaceSearch(spaceId, searchQuery);
+  const {
+    data: searchData,
+    isFetching: searching,
+    isError: searchError,
+    refetch: refetchSearch,
+  } = useKbSpaceSearch(spaceId, searchQuery);
 
   const visibleItems = useMemo(
     () => filterKbTreeItems(items, { draftsOnly, pinnedOnly }),
@@ -235,6 +242,8 @@ export function KbTree({
         {searchActive ? (
           <KbTreeSearchResults
             searching={searching}
+            error={searchError}
+            onRetry={() => void refetchSearch()}
             hits={searchData?.items ?? []}
             selectedPageId={selectedPageId}
             onSelectPage={onSelectPage}
@@ -247,33 +256,13 @@ export function KbTree({
             onDragCancel={() => setActiveDragId(null)}
             onDragEnd={handleDragEnd}
           >
-            {!draftsOnly && !pinnedOnly && pinned.length > 0 ? (
-              <div className="mb-3">
-                <NodeLabel label={t.pinnedSection} className="mb-1 px-2" />
-                <div className="space-y-0.5">
-                  {pinned.map((item) => (
-                    <KbTreeNodeContextMenu key={`pin-${item.id}`} item={item} {...menuActions}>
-                      <button
-                        type="button"
-                        onClick={() => onSelectPage(item.id)}
-                        className={cn(
-                          'flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors',
-                          selectedPageId === item.id
-                            ? 'bg-accent font-medium text-foreground'
-                            : 'text-foreground/85 hover:bg-accent/50',
-                        )}
-                      >
-                        <span className="flex h-5 shrink-0 items-center">
-                          <Pin className="size-3.5 text-primary" />
-                        </span>
-                        <span className="min-w-0 flex-1 pt-px line-clamp-2 leading-5">
-                          {item.title}
-                        </span>
-                      </button>
-                    </KbTreeNodeContextMenu>
-                  ))}
-                </div>
-              </div>
+            {!draftsOnly && !pinnedOnly ? (
+              <KbTreePinnedSection
+                pinned={pinned}
+                selectedPageId={selectedPageId}
+                onSelectPage={onSelectPage}
+                menuActions={menuActions}
+              />
             ) : null}
 
             <RootDropZone enabled={canEdit} dragging={Boolean(activeDragItem)} />

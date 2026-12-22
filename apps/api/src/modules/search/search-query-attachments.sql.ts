@@ -66,6 +66,7 @@ export function attachmentFtsMatchesCteSql(baseFilterSql: Prisma.Sql): Prisma.Sq
     JOIN search_documents doc ON doc.attachment_file_ids @> ARRAY[ftp.file_id]
     WHERE ${baseFilterSql}
       AND doc.confidential = false
+      AND doc.ai_excluded = false
       AND cardinality(doc.attachment_file_ids) > 0
       AND fo.deleted_at IS NULL
       AND fo.scan_status <> 'infected'
@@ -97,6 +98,7 @@ export function filePagesLegSql(
         JOIN search_documents doc ON doc.attachment_file_ids @> ARRAY[ftp.file_id]
         WHERE ${baseFilterSql}
           AND doc.confidential = false
+          AND doc.ai_excluded = false
           AND cardinality(doc.attachment_file_ids) > 0
           AND fo.deleted_at IS NULL
           AND fo.scan_status <> 'infected'
@@ -164,6 +166,7 @@ export function attachmentTrgmCandidatesSql(q: string, baseFilterSql: Prisma.Sql
         LEFT JOIN file_text_extracts fte ON fte.file_id = ftp.file_id
         WHERE ${baseFilterSql}
           AND doc.confidential = false
+          AND doc.ai_excluded = false
           AND cardinality(doc.attachment_file_ids) > 0
           AND fo.deleted_at IS NULL
           AND fo.scan_status <> 'infected'
@@ -297,6 +300,7 @@ export function attachmentTrgmCountUnionSql(
     FROM search_documents doc
     WHERE ${baseFilterSql}
       AND doc.confidential = false
+      AND doc.ai_excluded = false
       AND (doc.source_type, doc.source_id) IN (${Prisma.join(pairs)})
   `;
 }

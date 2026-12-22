@@ -4,6 +4,7 @@ import {
   escapePlainTextToMarkdown,
   stripCodeFromMarkdown,
   stripRichTextExtensions,
+  stripRichTextKeepLines,
   stripRichTextToPlain,
 } from './rich-text-plain.js';
 import { isRichTextColor, RICH_TEXT_COLORS } from './rich-text.schemas.js';
@@ -119,5 +120,13 @@ describe('stripRichTextToPlain — безопасность и линейная 
     const table = ['| ФИО | Отдел |', '| --- | :---: |', '| Иванов | ОКР |'].join('\n');
     expect(stripRichTextToPlain(table)).toBe('ФИО Отдел Иванов ОКР');
     expect(stripRichTextToPlain('A | B\n--- | ---\n1 | 2')).toBe('A B 1 2');
+  });
+
+  it('снимает экранирование ведущего плюса без потери знака и без слэша (#1753)', () => {
+    expect(stripRichTextToPlain('\\+ ещё момент')).toBe('+ ещё момент');
+    expect(stripRichTextToPlain('\\+ добавить\nвторая строка')).toBe('+ добавить вторая строка');
+    expect(stripRichTextToPlain('> + ещё момент'.replace('+', '\\+'))).toBe('+ ещё момент');
+    expect(stripRichTextToPlain('> > \\+ вложенная цитата')).toBe('+ вложенная цитата');
+    expect(stripRichTextKeepLines('\\+ ещё момент')).toBe('+ ещё момент');
   });
 });

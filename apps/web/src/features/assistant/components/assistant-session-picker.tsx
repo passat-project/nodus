@@ -9,6 +9,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import {
+  stopRunStream,
   useAssistantSessions,
   useDeleteAssistantSession,
   useRenameAssistantSession,
@@ -42,6 +43,7 @@ export function AssistantSessionPicker({ onNewChat }: { onNewChat: () => void })
   const sessions = useAssistantSessions().data?.items ?? [];
   const activeId = useAssistantStore((state) => state.activeId);
   const setActive = useAssistantStore((state) => state.setActive);
+  const setPending = useAssistantStore((state) => state.setPending);
   const resetBypass = useAssistantStore((state) => state.resetBypass);
   const rename = useRenameAssistantSession();
   const remove = useDeleteAssistantSession();
@@ -129,6 +131,12 @@ export function AssistantSessionPicker({ onNewChat }: { onNewChat: () => void })
                 <button
                   type="button"
                   onClick={() => {
+                    // При переходе в другую сессию обрываем текущий поток и снимаем
+                    // временный вопрос, чтобы он не уплыл в открываемый диалог.
+                    if (session.id !== activeId) {
+                      stopRunStream();
+                      setPending(null);
+                    }
                     setActive(session.id);
                     resetBypass();
                     setOpen(false);

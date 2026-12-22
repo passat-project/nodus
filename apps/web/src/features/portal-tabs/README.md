@@ -10,9 +10,14 @@
 - Вкладка — адрес (pathname+search, БЕЗ hash) + закреп + сессионный заголовок
   (`title`, не персистится); у каждой вкладки СВОЯ история переходов
   (`histories: Record<id, {entries, index}>`, лимит 50, новая запись обрезает
-  хвост «вперёд» — модель браузера). Персист (ключ `nodus-portal-tabs-v1`,
-  envelope-валидация) — только `tabs` (id/url/pinned) и `activeId`: после
-  рестарта история вкладки = её текущий адрес.
+  хвост «вперёд» — модель браузера). Персист (`tabs-persist.ts`, per-user
+  ключ `nodus-portal-tabs-v1:<userId>`, no-op для анонима и при сбросе,
+  устаревший общий `nodus-portal-tabs-v1` удаляется; envelope-валидация) —
+  только `tabs` (id/url/pinned) и `activeId`: после рестарта история вкладки
+  = её текущий адрес. `rehydrateForUser(userId)` перечитывает вкладки
+  пользователя с подавлением записи в `localStorage`; подписка
+  `registerSessionReset(() => rehydrateForUser(null))` очищает память вкладок
+  при сбросе сессии без затирания per-user данных.
 - `navSeq` — счётчик НАМЕРЕНИЙ навигации (switchTab/openTab(focus)/back/
   forward/closeTab активной): его рост контроллер исполняет навигацией
   роутера. `recordNavigation` намерения НЕ даёт — отражает уже случившийся
@@ -34,8 +39,13 @@
 при применении намерений (`navSeq`) и в `onResolved` проверяет адреса через
 `isValidShellTabUrl` (`router.getMatchedRoutes` — маршрут существует и входит
 в ветку `shell`), чтобы удалённый адрес из `localStorage` или 404 никогда не
-загоняли оболочку в цикл. Три эффекта: старт сессии (санация + seed текущим
-адресом / restore navigate replace на активную, useLayoutEffect — до краски);
+загоняли оболочку в цикл. При входе/смене `userId` `useLayoutEffect` сначала
+вызывает `rehydrateForUser(userId)` до санации и сидинга (при прямой смене
+`userA → userB` без сохранённых вкладок fallback сбрасывается на `/home` и
+роутер уводится туда же), а при выходе (`userId → null`) вызывает
+`rehydrateForUser(null)` с ранним выходом без сидинга текущего URL.
+Три эффекта: старт сессии (перечитывание/санация + seed текущим адресом /
+restore navigate replace на активную, useLayoutEffect — до краски);
 применение намерений (подписка стора: navSeq растёт → navigate push на
 текущую запись активной вкладки); запись внешних навигаций
 (`router.subscribe('onResolved')` — адрес, отличный от текущей записи

@@ -23,5 +23,8 @@ export function FileServersSync() {
     if (query.data) setServers(query.data.servers);
   }, [enabled, query.data, setServers, reset]);
 
+  // Сбрасываем кэш файловых серверов только при размонтировании, без мигания на WS-обновлениях.
+  useEffect(() => () => reset(), [reset]);
+
   return null;
 }

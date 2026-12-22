@@ -196,6 +196,9 @@ export interface ProjectReader {
 
   /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */
   isProjectTypeActive?(typeId: string): Promise<boolean>;
+
+  /** Все ID секретных проектов (`visibility = 'secret'`) независимо от прав актёра и флага `projects` (fail-closed для ИИ-поиска, #1709). */
+  allSecretProjectIds?(tx?: TransactionClient): Promise<string[]>;
 }
 
 /** Краткое состояние проекта-участия для вкладки «Проекты» мессенджера (#456, #1510). */
@@ -226,13 +229,13 @@ export interface ProjectChatReader {
   roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null>;
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null>;
 
   /** Проект виден акту (участие или view_secret) — открытие канала. */
   canView(projectId: string, actor: ProjectActor): Promise<boolean>;
 
   /** Право публикации в канал: руководство проекта или project.channel.post. */
-  canPost(projectId: string, actor: ProjectActor): Promise<boolean>;
+  canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean>;
 
   /** Ссылки проектов для строк списка бесед (видимость гарантирует
    *  членство в беседе — здесь проверка не нужна). */

@@ -19,6 +19,7 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -30,6 +31,7 @@ import {
 } from '../../../core/ports/file-text-purger.port.js';
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -48,6 +50,7 @@ import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
 import { readMentionedUserIds } from './message-mentioned.js';
@@ -141,6 +144,8 @@ export class MessagesService {
     // #1238 (F1): отправка отвязанных вложений в 30-дневную корзину.
     @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
     @Optional() private readonly usageRegistry?: StorageUsageRegistry,
+    // #1709 (ADR-0050): проверка секретности проекта беседы при отправке/правке вложений.
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   // ===== Чтение =====
@@ -178,6 +183,17 @@ export class MessagesService {
         );
         if (!feedAccess.allowed) throw DomainException.notFound('Conversation not found');
       }
+    }
+    if (AiPrivacyContext.shouldExcludeConfidential()) {
+      const confidential = await isConfidentialConversation(
+        this.conversations,
+        this.letterChat,
+        this.taskChat,
+        conversationId,
+        undefined,
+        this.projectReader,
+      );
+      if (confidential) throw DomainException.notFound('Conversation not found');
     }
     const beforeSeq = query.cursor
       ? BigInt(decodeCursor(query.cursor, messageCursorSchema).s)
@@ -392,7 +408,12 @@ export class MessagesService {
       this.letterChat,
       this.taskChat,
       conversationId,
+      undefined,
+      this.projectReader,
     );
+    if (AiPrivacyContext.shouldExcludeConfidential() && confidential) {
+      throw DomainException.notFound('Conversation not found');
+    }
     const broadcastProjectActivity = await canBroadcastProjectActivity(
       this.conversations,
       this.letterChat,
@@ -476,6 +497,11 @@ export class MessagesService {
     messageId: string,
     body: EditMessageBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
+    await assertConversationVisibleForAi(this.conversations, conversationId, {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    });
     const mentionMatches = await resolveMentionTargets(
       this.userProfiles,
       this.conversations,
@@ -491,6 +517,8 @@ export class MessagesService {
             this.letterChat,
             this.taskChat,
             conversationId,
+            undefined,
+            this.projectReader,
           );
     let removedFileIds: string[] = [];
     const result = await this.txRunner.run(async (tx) => {

@@ -62,6 +62,8 @@ export const searchSourceRowSchema = z.object({
   /** Собственный текст сущности без подмешанных OCR-выдержек (для порога 25 знаков чата #1251). */
   chunkPrimaryText: z.string().optional(),
   confidential: z.boolean(),
+  /** Исключить документ из векторных чанков, реранкера и ИИ (ADR-0050, #1709) без влияния на `mode=instant`. */
+  aiExcluded: z.boolean().optional(),
   registered: z.boolean(),
   aclKind: searchAclKindSchema,
   payload: z.record(z.string(), z.unknown()),
@@ -119,12 +121,32 @@ export interface SearchSourceProvider {
   loadByPosition?(positionId: string): Promise<SearchSourceDocument[]>;
   /** Все страницы базы знаний `spaceId` (обновление/восстановление БЗ, #1208). */
   loadBySpace?(spaceId: string): Promise<SearchSourceDocument[]>;
+  /** Потоковый курсорный обход страниц базы знаний `spaceId` пачками без загрузки в RAM (#1709). */
+  forEachBySpace?(
+    spaceId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void>;
   /** Источники, привязанные к файлу `fileId` (переиндексация после фонового OCR, #1246). */
   loadByFile?(fileId: string): Promise<SearchSourceDocument[]>;
   /** Сообщения беседы письма `letterId` (переиндексация при смене конфиденциальности, #1250). */
   loadByLetter?(letterId: string): Promise<SearchSourceDocument[]>;
+  /** Потоковый курсорный обход сообщений беседы письма `letterId` пачками (#1709). */
+  forEachByLetter?(
+    letterId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void>;
   /** Сообщения беседы задачи `taskId` (переиндексация при смене конфиденциальности/удалении, #1251). */
   loadByTask?(taskId: string): Promise<SearchSourceDocument[]>;
+  /** Потоковый курсорный обход сообщений беседы задачи `taskId` пачками (#1709). */
+  forEachByTask?(
+    taskId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void>;
   /** Все папки проекта `projectId` (переиндексация при архивации/разархивации проекта, #1395). */
   loadByProject?(projectId: string): Promise<SearchSourceDocument[]>;
+  /** Потоковый курсорный обход сущностей проекта `projectId` пачками без пиков RAM (#1709). */
+  forEachByProject?(
+    projectId: string,
+    onBatch: (docs: SearchSourceDocument[]) => Promise<void>,
+  ): Promise<void>;
 }

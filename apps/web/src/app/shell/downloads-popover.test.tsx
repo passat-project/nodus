@@ -5,9 +5,15 @@ import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useAuthStore } from '../../shared/auth-store.js';
 import { bindDesktopShellEvents } from '../../shared/desktop/desktop-bridge.js';
+import { resetSessionState } from '../../shared/session-reset.js';
 import { DownloadsPanelHost, DownloadsPopoverButton } from './downloads-popover.js';
-import { DOWNLOAD_TOAST_HIDE_MS, resetDownloadsStoreForTests } from './downloads-store.js';
+import {
+  DOWNLOAD_TOAST_HIDE_MS,
+  resetDownloadsStoreForTests,
+  useDownloadsStore,
+} from './downloads-store.js';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
@@ -86,6 +92,7 @@ async function openList() {
 
 beforeEach(() => {
   resetDownloadsStoreForTests();
+  useAuthStore.setState({ status: 'authenticated' });
   delete window.nodusDesktop;
   vi.clearAllMocks();
 });
@@ -93,9 +100,26 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetDownloadsStoreForTests();
+  useAuthStore.setState({ status: 'anonymous' });
   delete window.nodusDesktop;
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('при сбросе сессии очищает историю и скрывает кнопку на экране входа (#1709)', async () => {
+  installBridge([OK]);
+  renderStandalone();
+  await openList();
+  expect(useDownloadsStore.getState().entries).toHaveLength(1);
+
+  act(() => {
+    resetSessionState('00000000-0000-4000-8000-000000000001');
+    useAuthStore.setState({ status: 'anonymous' });
+  });
+
+  expect(useDownloadsStore.getState().entries).toHaveLength(0);
+  expect(useDownloadsStore.getState().panelMode).toBe('closed');
+  expect(screen.queryByRole('button', { name: 'Загрузки' })).toBeNull();
 });
 
 describe('единая панель «Загрузки» — список (#1358)', () => {

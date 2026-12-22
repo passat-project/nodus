@@ -1,12 +1,13 @@
 import { useCallback, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Loader2, Pause, Play } from 'lucide-react';
+import { AlertCircle, Loader2, Play } from 'lucide-react';
 import { ui, type ChatMessage, type MessageAttachment, type Paginated } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../api-client.js';
 import { useAuthStore } from '../../auth-store.js';
 import { shortPersonName } from '../../lib/format.js';
+import { PauseGlyph } from '../../ui/pause-glyph.js';
 import { chatKeys } from '../chat-keys.js';
 import { applyVoiceListenedEvent, retryVoiceTranscript } from './ws-apply-voice.js';
 import { formatVoiceDuration } from './voice-format.js';
@@ -203,7 +204,7 @@ export function VoiceMessageBubble({
           {loading ? (
             <Loader2 className="size-4 animate-spin" strokeWidth={2} />
           ) : playing ? (
-            <Pause className="size-4 fill-current" strokeWidth={1.75} />
+            <PauseGlyph className="size-4" />
           ) : (
             <Play className="ml-0.5 size-4 fill-current" strokeWidth={1.75} />
           )}

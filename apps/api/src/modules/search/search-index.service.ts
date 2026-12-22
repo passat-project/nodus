@@ -3,10 +3,7 @@ import type { SearchSourceType } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import { SearchSourceRegistry } from '../../core/ports/search-source.registry.js';
-import {
-  SEARCH_SOURCE_LIMITS,
-  type SearchSourceDocument,
-} from '../../core/ports/search-source.port.js';
+import type { SearchSourceDocument } from '../../core/ports/search-source.port.js';
 import { CHAT_EPISODE_READER, type ChatEpisodeReader } from '../chat/chat-episode-reader.port.js';
 import { SearchChunksRepository } from './chunks/search-chunks.repository.js';
 import {
@@ -15,19 +12,16 @@ import {
   SEARCH_EMBED_PRIORITY,
   SearchEmbedQueue,
 } from './chunks/search-embed.queue.js';
+import {
+  applySearchChunkSideEffects,
+  flushDeferredConversations,
+  partitionSearchDocumentsForApply,
+} from './search-index-apply.helper.js';
 import { SearchIndexRepository } from './search-index.repository.js';
-import { clampSearchText } from './search-text.js';
 
 /** Режим пересборки эпизода/треда чата для события сообщения (#1269). */
 export type ChatMessageEventKind = 'created' | 'edited' | 'deleted';
 
-/** Типы сущностей, способных нести файловые вложения в `search_chunks` (письма, сообщения, БЗ, задачи). */
-const ATTACHMENT_BEARING_TYPES = new Set<SearchSourceType>([
-  'letter',
-  'message',
-  'kb_page',
-  'task',
-]);
 /** Размер пачки upsert в `search_documents` (30-с транзакция, согласовано с `SYNC_TX_TIMEOUT_MS`). */
 const APPLY_DOCS_BATCH_SIZE = 100;
 /** Максимум параллельных `repository.remove` при массовых tombstones в `apply()` (не исчерпывает пул PG, #1269). */
@@ -57,11 +51,16 @@ export class SearchIndexService {
   }
 
   /** Точечно переиндексировать источники (события, ручные пересчёты). */
-  async indexIds(type: SearchSourceType, ids: readonly string[]): Promise<void> {
+  /** Точечная индексация по ID; `clearTombstones` снимает старые надгробия при восстановлении (#1709). */
+  async indexIds(
+    type: SearchSourceType,
+    ids: readonly string[],
+    opts?: { clearTombstones?: boolean },
+  ): Promise<void> {
     const provider = this.registry.get(type);
     const unique = [...new Set(ids)];
     if (!provider || unique.length === 0) return;
-    await this.apply(await provider.load(unique));
+    await this.apply(await provider.load(unique), SEARCH_EMBED_PRIORITY.fresh, opts);
   }
 
   /**
@@ -163,11 +162,19 @@ export class SearchIndexService {
     await this.apply(await provider.loadByPosition(positionId));
   }
 
-  /** Обновление/восстановление базы знаний: переиндексировать все статьи этой базы (#1208). */
-  async indexBySpace(spaceId: string): Promise<void> {
+  /** Обновление/восстановление базы знаний: потоково переиндексирует статьи этой базы (#1208, #1709). */
+  async indexBySpace(spaceId: string, opts?: { clearTombstones?: boolean }): Promise<void> {
     const provider = this.registry.get('kb_page');
-    if (!provider?.loadBySpace) return;
-    await this.apply(await provider.loadBySpace(spaceId));
+    if (!provider) return;
+    if (provider.forEachBySpace) {
+      await provider.forEachBySpace(spaceId, (batch) =>
+        this.apply(batch, SEARCH_EMBED_PRIORITY.fresh, opts),
+      );
+      return;
+    }
+    if (provider.loadBySpace) {
+      await this.apply(await provider.loadBySpace(spaceId), SEARCH_EMBED_PRIORITY.fresh, opts);
+    }
   }
 
   /** Завершение OCR вложения: переиндексировать все связанные источники (письма, чаты, БЗ — #1246, #1250). */
@@ -181,25 +188,76 @@ export class SearchIndexService {
     }
   }
 
-  /** Смена конфиденциальности/удаление письма: переиндексировать сообщения его беседы (ADR-0050, #1250). */
+  /** Смена конфиденциальности/проекта или удаление письма: потоково переиндексирует сообщения беседы (ADR-0050, #1250, #1709). */
   async indexMessagesByLetter(letterId: string): Promise<void> {
     const provider = this.registry.get('message');
-    if (!provider?.loadByLetter) return;
-    await this.apply(await provider.loadByLetter(letterId));
+    if (!provider) return;
+    if (provider.forEachByLetter) {
+      await this.runStreamWithDedupedConversations((onBatch) =>
+        provider.forEachByLetter!(letterId, onBatch),
+      );
+      return;
+    }
+    if (provider.loadByLetter) {
+      await this.apply(await provider.loadByLetter(letterId));
+    }
   }
 
-  /** Смена конфиденциальности/удаление задачи: переиндексировать сообщения её беседы (ADR-0050, #1251). */
+  /** Смена конфиденциальности/проекта или удаление задачи: потоково переиндексирует сообщения беседы (ADR-0050, #1251, #1709). */
   async indexMessagesByTask(taskId: string): Promise<void> {
     const provider = this.registry.get('message');
-    if (!provider?.loadByTask) return;
-    await this.apply(await provider.loadByTask(taskId));
+    if (!provider) return;
+    if (provider.forEachByTask) {
+      await this.runStreamWithDedupedConversations((onBatch) =>
+        provider.forEachByTask!(taskId, onBatch),
+      );
+      return;
+    }
+    if (provider.loadByTask) {
+      await this.apply(await provider.loadByTask(taskId));
+    }
   }
 
   /** Архивация/разархивация проекта: переиндексировать все его папки (`project_node`, #1395). */
-  async indexNodesByProject(projectId: string): Promise<void> {
-    const provider = this.registry.get('project_node');
-    if (!provider?.loadByProject) return;
-    await this.apply(await provider.loadByProject(projectId));
+  async indexNodesByProject(
+    projectId: string,
+    opts?: { clearTombstones?: boolean },
+  ): Promise<void> {
+    await this.indexByProject('project_node', projectId, opts);
+  }
+
+  /** Потоково переиндексирует сущности указанного типа, привязанные к проекту `projectId` (#1709). */
+  async indexByProject(
+    type: SearchSourceType,
+    projectId: string,
+    opts?: { clearTombstones?: boolean },
+  ): Promise<void> {
+    const provider = this.registry.get(type);
+    if (!provider) return;
+    if (provider.forEachByProject) {
+      await this.runStreamWithDedupedConversations(
+        (onBatch) => provider.forEachByProject!(projectId, onBatch),
+        opts,
+      );
+      return;
+    }
+    if (provider.loadByProject) {
+      await this.apply(await provider.loadByProject(projectId), SEARCH_EMBED_PRIORITY.fresh, opts);
+    }
+  }
+
+  /** Каскад переиндексации дочерних сущностей проекта при смене `visibility` (`open` ↔ `secret`, W11-01, #1709). */
+  async reindexProjectVisibilityCascade(projectId: string): Promise<void> {
+    const cascadeTypes: readonly SearchSourceType[] = [
+      'project_node',
+      'task',
+      'letter',
+      'kb_page',
+      'message',
+    ];
+    for (const type of cascadeTypes) {
+      await this.indexByProject(type, projectId);
+    }
   }
 
   /** Немедленно удаляет чанки `search_chunks` для указанных файлов (удаление/конфиденциальность, ADR-0050). */
@@ -259,122 +317,58 @@ export class SearchIndexService {
         SEARCH_EMBED_PRIORITY.backfill,
       );
     }
+    await this.repository.pruneExpiredTombstones?.();
     this.logger.info({ type, processed }, 'Search source scan finished');
     return processed;
+  }
+
+  /** Выполняет потоковую переиндексацию с дедупликацией побочных эффектов по беседам (1 операция на беседу, #1709). */
+  private async runStreamWithDedupedConversations(
+    run: (onBatch: (batch: SearchSourceDocument[]) => Promise<void>) => Promise<void>,
+    opts?: { clearTombstones?: boolean },
+  ): Promise<void> {
+    const deferredConversations = { confidential: new Set<string>(), active: new Set<string>() };
+    await run((batch) =>
+      this.apply(batch, SEARCH_EMBED_PRIORITY.fresh, { ...opts, deferredConversations }),
+    );
+    await flushDeferredConversations(
+      deferredConversations,
+      { chunksRepo: this.chunksRepo, embedQueue: this.embedQueue },
+      SEARCH_EMBED_PRIORITY.fresh,
+    );
   }
 
   /** Tombstone удаляет строку; остальные — upsert в одной транзакции пачки + синк `search_chunks`. */
   private async apply(
     documents: readonly SearchSourceDocument[],
     embedPriority: number = SEARCH_EMBED_PRIORITY.fresh,
-    opts?: { scheduleChatBackfill?: boolean },
+    opts?: {
+      scheduleChatBackfill?: boolean;
+      clearTombstones?: boolean;
+      deferredConversations?: { confidential: Set<string>; active: Set<string> };
+    },
   ): Promise<void> {
-    const scheduleChatBackfill = opts?.scheduleChatBackfill ?? true;
-    const rows = documents.flatMap((document) =>
-      'deleted' in document
-        ? []
-        : [
-            {
-              ...document,
-              title: clampSearchText(document.title, SEARCH_SOURCE_LIMITS.title),
-              body: clampSearchText(document.body, SEARCH_SOURCE_LIMITS.body),
-              keywords: clampSearchText(document.keywords, SEARCH_SOURCE_LIMITS.title),
-            },
-          ],
+    const batch = partitionSearchDocumentsForApply(
+      documents,
+      embedPriority,
+      opts?.scheduleChatBackfill ?? true,
     );
-    // Применяем upsert `search_documents` пачками по 100 строк (защита от долгих транзакций
-    // при массовой смене конфиденциальности большой беседы письма/задачи, #1269).
-    if (rows.length === 0) {
+    if (batch.rows.length === 0) {
       await this.repository.apply([]);
     } else {
-      for (let offset = 0; offset < rows.length; offset += APPLY_DOCS_BATCH_SIZE) {
-        await this.repository.apply(rows.slice(offset, offset + APPLY_DOCS_BATCH_SIZE));
+      for (let offset = 0; offset < batch.rows.length; offset += APPLY_DOCS_BATCH_SIZE) {
+        const slice = batch.rows.slice(offset, offset + APPLY_DOCS_BATCH_SIZE);
+        if (opts?.clearTombstones) await this.repository.apply(slice, { clearTombstones: true });
+        else await this.repository.apply(slice);
       }
     }
 
-    const confidentialConversations = new Set<string>();
-    const activeConversations = new Set<string>();
-    const deleteByType = new Map<SearchSourceType, string[]>();
-    const deletedOrConfMsgIds: string[] = [];
-    const tombstones: Array<{ type: SearchSourceType; id: string; sourceUpdatedAt: Date }> = [];
-
-    const addDelete = (type: SearchSourceType, id: string): void => {
-      const list = deleteByType.get(type);
-      if (list) list.push(id);
-      else deleteByType.set(type, [id]);
-      if (type === 'message') deletedOrConfMsgIds.push(id);
-    };
-
-    for (const document of documents) {
-      if ('deleted' in document) {
-        addDelete(document.type, document.id);
-        tombstones.push({
-          type: document.type,
-          id: document.id,
-          sourceUpdatedAt: document.sourceUpdatedAt,
-        });
-      } else if (document.confidential) {
-        // ADR-0050 (#1251, #1269): для конфиденциальной беседы сносим её единым `deleteByConversation` без тройного DELETE.
-        if (document.type === 'message' && document.conversationId) {
-          confidentialConversations.add(document.conversationId);
-        } else {
-          addDelete(document.type, document.id);
-        }
-      } else {
-        const attachmentFileIds = document.attachmentFileIds ?? [];
-        // Удаляем осиротевшие файловые чанки для типов-носителей вложений (пропуск только при `backfill`,
-        // чтобы в живой обработке `TEXT_PURGED` для ≥ 2 сообщений старые чанки гарантированно сносились, ADR-0050).
-        const skipEmptyBulkMessage =
-          document.type === 'message' &&
-          attachmentFileIds.length === 0 &&
-          embedPriority === SEARCH_EMBED_PRIORITY.backfill;
-        if (ATTACHMENT_BEARING_TYPES.has(document.type) && !skipEmptyBulkMessage) {
-          await this.chunksRepo?.deleteStaleAttachmentChunks(
-            document.type,
-            document.id,
-            attachmentFileIds,
-          );
-        }
-        if (document.type === 'message') {
-          // Вложения сообщения индексируются сразу, текстовые эпизоды — отдельно (#1269).
-          if (attachmentFileIds.length > 0) {
-            await this.embedQueue?.enqueueSource('message', document.id, embedPriority);
-          }
-          if (scheduleChatBackfill && document.conversationId) {
-            activeConversations.add(document.conversationId);
-          }
-        } else {
-          await this.embedQueue?.enqueueSource(document.type, document.id, embedPriority);
-        }
-      }
-    }
-
-    for (let i = 0; i < tombstones.length; i += TOMBSTONE_REMOVE_CONCURRENCY) {
-      await Promise.all(
-        tombstones
-          .slice(i, i + TOMBSTONE_REMOVE_CONCURRENCY)
-          .map((t) => this.repository.remove(t.type, t.id, t.sourceUpdatedAt)),
-      );
-    }
-
-    // Батчевая очистка `search_chunks` без `2 × N` последовательных запросов в цикле (#1269).
-    for (const [type, ids] of deleteByType) {
-      if (this.chunksRepo?.deleteBySources) {
-        await this.chunksRepo.deleteBySources(type, ids);
-      } else if (this.chunksRepo) {
-        for (const id of ids) await this.chunksRepo.deleteBySource(type, id);
-      }
-    }
-    if (deletedOrConfMsgIds.length > 0) {
-      await this.chunksRepo?.deleteMessageTextByMessageIds(deletedOrConfMsgIds);
-    }
-    for (const conversationId of confidentialConversations) {
-      await this.chunksRepo?.deleteByConversation(conversationId);
-    }
-    for (const conversationId of activeConversations) {
-      if (!confidentialConversations.has(conversationId)) {
-        await this.embedQueue?.enqueueChatConversationBackfill(conversationId, embedPriority);
-      }
-    }
+    await applySearchChunkSideEffects(
+      batch,
+      { repository: this.repository, chunksRepo: this.chunksRepo, embedQueue: this.embedQueue },
+      embedPriority,
+      TOMBSTONE_REMOVE_CONCURRENCY,
+      opts?.deferredConversations,
+    );
   }
 }

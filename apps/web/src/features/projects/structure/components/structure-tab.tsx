@@ -166,9 +166,10 @@ export function StructureTab({
     },
     disabled: isMobile,
   });
+  const hasContent = model.nodes.length > 0 || model.tasks.length > 0;
   const edge = useBoardEdgeScroll(containerRef, {
     pan: false,
-    mounted: !model.isLoading && model.nodes.length > 0,
+    mounted: !model.isLoading && hasContent,
   });
 
   const propertiesNode = propertiesId
@@ -296,7 +297,7 @@ export function StructureTab({
   return (
     <div className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        {!isMobile || model.nodes.length > 0 ? (
+        {!isMobile || hasContent ? (
           <StructureToolbar
             projectId={projectId}
             toolbar={model.toolbar}
@@ -311,7 +312,7 @@ export function StructureTab({
         ) : null}
         {isMobile ? (
           <div className="relative min-h-0 flex-1">
-            {model.nodes.length === 0 ? (
+            {!hasContent ? (
               <StructureEmpty
                 canEdit={canEdit}
                 onCreateNode={() => setDialog({ kind: 'create', parent: null })}
@@ -356,7 +357,7 @@ export function StructureTab({
                 className="h-full overflow-auto"
                 {...edge.handlers}
               >
-                {model.nodes.length === 0 ? (
+                {!hasContent ? (
                   <StructureEmpty
                     canEdit={canEdit}
                     onCreateNode={() => setDialog({ kind: 'create', parent: null })}

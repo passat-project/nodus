@@ -83,10 +83,10 @@ describe('Контроллеры и репозитории модуля kb', () 
     await ctrl.deletePage(user, pageId);
     await ctrl.listRevisions(user, pageId);
     await ctrl.getRevision(user, pageId, 1);
-    await ctrl.restoreRevision(user, pageId, 1);
+    await ctrl.restoreRevision(user, pageId, 1, { expectedVersion: 2 });
 
     expect(pages.deletePage).toHaveBeenCalledWith(user, pageId);
-    expect(tree.restoreRevision).toHaveBeenCalledWith(user, pageId, 1);
+    expect(tree.restoreRevision).toHaveBeenCalledWith(user, pageId, 1, 2);
   });
 
   it('KbFilesController парсит multipart size-до-file, сбрасывает стрим при ошибке и удаляет файл', async () => {

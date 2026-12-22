@@ -55,13 +55,14 @@ export interface FileStorage {
    *  (#1238): выставляет `deleted_at`/`deleted_by`/`deleted_reason`, стирает кэш
    *  текста/OCR и публикует событие `file.trashed` в outbox. Опциональный
    *  `beforeMutate` выполняется в той же транзакции ПОСЛЕ `FOR UPDATE` строк
-   *  `file_objects` (не вызывается, если `lockedIds` пуст, #495 Р5). */
+   *  `file_objects` (не вызывается, если `lockedIds` пуст, #495 Р5); возврат
+   *  массива ID сужает список переносимых в корзину файлов без отката транзакции. */
   trash?(
     fileIds: string[],
     opts: {
       deletedBy: string | null;
       reason: StorageDeleteReason;
-      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void>;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<string[] | void>;
     },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }>;
 

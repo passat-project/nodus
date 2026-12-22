@@ -303,6 +303,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
           status: 2,
           key: `${fileA.fileId}.v1`,
           url: `${officeConfig.internalUrl}/mock-ds-v2`,
+          users: [alice.id],
           lastsave: new Date().toISOString(),
         });
       } finally {

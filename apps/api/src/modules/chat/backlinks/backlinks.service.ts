@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ENTITY_MENTION_LIMITS,
   stripRichTextToPlain,
@@ -25,7 +25,9 @@ import {
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
 import {
   PROJECT_CHAT_READER,
+  PROJECT_READER,
   type ProjectChatReader,
+  type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { CHAT_MEMBERSHIP_READER, type ChatMembershipReader } from '../membership-reader.port.js';
@@ -83,7 +85,19 @@ export class BacklinksService {
     @Inject(LETTER_CHAT_READER) private readonly letterChat: LetterChatReader,
     @Inject(PROJECT_CHAT_READER) private readonly projectChat: ProjectChatReader,
     @Inject(NODE_REF_READER) private readonly nodeRef: NodeRefReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
+
+  /** Загружает доступные зрителю беседы с исключением скрытых секретных проектов (#1709). */
+  private async resolveReadableConversationIds(actor: AuthUser): Promise<string[]> {
+    const hiddenProjectIds = this.projects
+      ? (await this.projects.viewScopeFor(actor)).hiddenProjectIds
+      : undefined;
+    return this.memberships.readableConversationIds(
+      actor.id,
+      hiddenProjectIds && hiddenProjectIds.length > 0 ? { hiddenProjectIds } : undefined,
+    );
+  }
 
   /** Количество видимых зрителю обратных ссылок на целевую сущность. */
   async count(
@@ -92,7 +106,7 @@ export class BacklinksService {
     entityId: string,
   ): Promise<BacklinksCount> {
     await this.assertTargetVisible(actor, entityKind, entityId);
-    const readableIds = await this.memberships.readableConversationIds(actor.id);
+    const readableIds = await this.resolveReadableConversationIds(actor);
     const count = await this.repo.countVisible(entityKind, entityId, readableIds);
     return { count };
   }
@@ -103,7 +117,7 @@ export class BacklinksService {
     const cursor: BacklinkCursor | null = query.cursor
       ? decodeCursor(query.cursor, backlinkCursorSchema)
       : null;
-    const readableIds = await this.memberships.readableConversationIds(actor.id);
+    const readableIds = await this.resolveReadableConversationIds(actor);
     const { rows, hasMore } = await this.repo.listVisible(
       query.entityKind,
       query.entityId,
@@ -111,7 +125,7 @@ export class BacklinksService {
       { cursor, limit: query.limit },
     );
 
-    const items = await this.hydrateRows(rows, actor.id);
+    const items = await this.hydrateRows(rows, actor);
     const last = rows[rows.length - 1];
     return {
       items,
@@ -167,14 +181,14 @@ export class BacklinksService {
   /** Батч-гидрация авторов, проектов и заголовков исходных бесед без N+1 запросов. */
   private async hydrateRows(
     rows: readonly BacklinkQueryRow[],
-    viewerId: string,
+    actor: AuthUser,
   ): Promise<EntityBacklinkItem[]> {
     if (rows.length === 0) return [];
 
     const directConvIds = rows
       .filter((r) => r.conversationType === 'direct')
       .map((r) => r.conversationId);
-    const peerByConv = await this.repo.directPeerIds(directConvIds, viewerId);
+    const peerByConv = await this.repo.directPeerIds(directConvIds, actor.id);
 
     const userIds = new Set<string>();
     const projectIds = new Set<string>();
@@ -194,7 +208,11 @@ export class BacklinksService {
 
     const [profiles, projects, tasks, letters, nodes] = await Promise.all([
       this.userProfiles.findRefs([...userIds]),
-      projectIds.size > 0 ? this.projectChat.refs([...projectIds]) : Promise.resolve([]),
+      // Fail-closed по видимости секретных проектов (#1711): `refsFor` скрывает названия
+      // секретных проектов, в которых зритель не участвует и не имеет `project.view_secret`.
+      projectIds.size > 0 && this.projects
+        ? this.projects.refsFor(actor, [...projectIds])
+        : Promise.resolve([]),
       taskIds.size > 0 ? this.taskChat.refs([...taskIds]) : Promise.resolve([]),
       letterIds.size > 0 ? this.letterChat.refs([...letterIds]) : Promise.resolve([]),
       nodeIds.size > 0 ? this.nodeRef.refs([...nodeIds]) : Promise.resolve([]),

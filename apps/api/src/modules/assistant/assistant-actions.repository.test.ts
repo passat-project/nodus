@@ -165,15 +165,16 @@ describe('AssistantRepository: карточки действий (#916)', () => 
     expect(await repo.findAction(USER_ID, ACTION_ID)).toBeNull();
   });
 
-  it('claimAction: updateMany по состояниям — второй клик получает false', async () => {
+  it('claimAction: updateMany по состояниям — возвращает отметку захвата или null', async () => {
     const { repo, prisma } = makeRepo();
-    expect(await repo.claimAction(ACTION_ID, ['proposed', 'failed'], 'executing')).toBe(true);
+    const claimedAt = await repo.claimAction(ACTION_ID, ['proposed', 'failed'], 'executing');
+    expect(claimedAt).toBeInstanceOf(Date);
     expect(prisma.assistantAction.updateMany).toHaveBeenCalledWith({
       where: { id: ACTION_ID, state: { in: ['proposed', 'failed'] } },
-      data: { state: 'executing' },
+      data: { state: 'executing', updatedAt: expect.any(Date) },
     });
     prisma.assistantAction.updateMany.mockResolvedValueOnce({ count: 0 });
-    expect(await repo.claimAction(ACTION_ID, ['executed'], 'executing')).toBe(false);
+    expect(await repo.claimAction(ACTION_ID, ['executed'], 'executing')).toBeNull();
   });
 
   it('finishAction: resultData пишется только если передан; исчезнувшая карточка — null', async () => {

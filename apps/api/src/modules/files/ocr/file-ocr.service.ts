@@ -80,15 +80,15 @@ export class FileOcrService {
     // Ранний дедуп для PDF/DOCX по SHA-256 CAS-блоба ДО скачивания файла из SILO (Р5, #1504).
     // Для изображений оставляем скачивание буфера (нужны magic bytes и prefilterChatImage).
     if (kind !== 'image' && file.blobId) {
-      const blobSha256 = await this.files.findBlobSha256(file.blobId);
+      const sha = await this.files.findBlobSha256(file.blobId);
       if (
-        blobSha256 &&
+        sha &&
         (await this.tryReuseDuplicate(
           file,
           kind,
-          blobSha256,
+          sha,
           job.sourceKind,
-          'OCR дедуплицирован по SHA-256 блоба без скачивания из SILO',
+          'OCR дедуплицирован по SHA-256 блоба',
         ))
       ) {
         return;
@@ -160,6 +160,7 @@ export class FileOcrService {
           contentSha256: sha256,
         },
         priorityForSource(this.config, job.sourceKind),
+        { throwOnError: true },
       );
       return;
     }
@@ -299,11 +300,10 @@ export class FileOcrService {
     const dup = await pickAllowedOcrDonor(candidates, (id) => this.accessRegistry.isTextDenied(id));
     if (!dup) return false;
     if (await this.abortIfDenied(file.id)) return true;
-    const rawCopied = cloneDuplicatePages(dup.pages);
     const copied =
       sourceKind === 'chat_image' && kind === 'image'
-        ? applyChatImageQualityGate(rawCopied)
-        : rawCopied;
+        ? applyChatImageQualityGate(cloneDuplicatePages(dup.pages))
+        : cloneDuplicatePages(dup.pages);
     await persistOcrPagesTx(this.persistDeps(), {
       file,
       kind,
@@ -312,24 +312,17 @@ export class FileOcrService {
       contentSha256: sha256,
       emitEvent: copied.some((p) => p.ocrStatus === 'ready'),
     });
-    this.logger.info(
-      { fileId: file.id, version: file.version, reusedFrom: dup.fileId, pages: copied.length },
-      logMessage,
-    );
+    this.logger.info({ fileId: file.id, reusedFrom: dup.fileId, pages: copied.length }, logMessage);
     return true;
   }
 
-  /** Проверяет существование, версию, карантин, размер и приватность файла. */
-  private async loadEligibleFile(
-    fileId: string,
-    expectedVersion?: number,
-  ): Promise<FileObjectRow | null> {
-    const file = await this.files.findById(fileId);
-    if (!file || (expectedVersion !== undefined && file.version !== expectedVersion)) return null;
-    if (file.scanStatus === 'infected' || file.size <= 0 || file.size > this.config.maxFileBytes)
+  /** Проверяет существование, версию, отсутствие derivedFrom, карантин, размер и приватность файла. */
+  private async loadEligibleFile(fileId: string, ver?: number): Promise<FileObjectRow | null> {
+    const f = await this.files.findById(fileId);
+    if (!f || (ver !== undefined && f.version !== ver) || f.derivedFrom != null) return null;
+    if (f.scanStatus === 'infected' || f.size <= 0 || f.size > this.config.maxFileBytes)
       return null;
-    if (await this.abortIfDenied(file.id)) return null;
-    return file;
+    return (await this.abortIfDenied(f.id)) ? null : f;
   }
 
   /** Если файл принадлежит конфиденциальному письму или задаче — сносит кэш и возвращает `true`. */

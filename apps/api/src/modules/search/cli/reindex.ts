@@ -25,6 +25,7 @@ const { NestFactory } = await import('@nestjs/core');
 const { AppModule } = await import('../../../app.module.js');
 const { PrismaService } = await import('../../../core/database/prisma.service.js');
 const { SearchSourceRegistry } = await import('../../../core/ports/search-source.registry.js');
+const { SearchIndexRepository } = await import('../search-index.repository.js');
 const { SearchIndexService } = await import('../search-index.service.js');
 
 async function main(): Promise<void> {
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
   try {
     const index = app.get(SearchIndexService);
+    const indexRepo = app.get(SearchIndexRepository);
     const registry = app.get(SearchSourceRegistry);
     const prisma = app.get(PrismaService);
 
@@ -51,12 +53,14 @@ async function main(): Promise<void> {
       throw new Error('Ни один провайдер источников не зарегистрирован');
     }
 
+    await indexRepo.pruneExpiredTombstones();
     for (const type of types) {
-      if (rebuild) {
-        await prisma.$executeRaw`DELETE FROM search_documents WHERE source_type = ${type}`;
-      }
+      // Mark-and-sweep для `--rebuild` (#1709): живой индекс не обнуляется до скана —
+      // сначала обновляем все актуальные строки, затем удаляем нетронутые старше `startedAt`.
+      const startedAt = rebuild ? await indexRepo.dbNow() : null;
       const processed = await index.scan(type);
-      if (rebuild) {
+      if (rebuild && startedAt) {
+        const swept = await indexRepo.sweepStaleBefore(type, startedAt);
         // Удаляем осиротевшие векторные чанки удалённых источников при полном перестроении (#1264).
         await prisma.$executeRaw`
           DELETE FROM search_chunks sc
@@ -66,8 +70,10 @@ async function main(): Promise<void> {
               WHERE d.source_type = sc.source_type AND d.source_id = sc.source_id
             )
         `;
+        console.log(`${type}: ${processed} (удалено устаревших: ${swept})`);
+      } else {
+        console.log(`${type}: ${processed}`);
       }
-      console.log(`${type}: ${processed}`);
     }
     const total = await prisma.searchDocument.count();
     console.log(`search_documents всего: ${total}`);

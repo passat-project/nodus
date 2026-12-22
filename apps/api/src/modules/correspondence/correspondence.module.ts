@@ -22,6 +22,7 @@ import {
 import { LetterAssignmentStatsHandler } from './events/letter-assignment-stats.handler.js';
 import { LetterAudienceService } from './events/letter-audience.service.js';
 import { LetterFormulaLifecycleHandler } from './events/letter-formula-lifecycle.handler.js';
+import { LetterProjectPrivacyHandler } from './events/letter-project-privacy.handler.js';
 import {
   LetterHoldersHandler,
   LetterHoldersPublishedHandler,
@@ -266,6 +267,8 @@ import { CorrespondenceStorageUsageContributor } from './storage-usage.provider.
     LetterBodyPdfWorker,
     // Контрибьютор принадлежности файлов писем (защита официальных документов, #1238).
     CorrespondenceStorageUsageContributor,
+    // Очистка текстового кэша вложений писем при смене приватности проекта (ADR-0050, #1709).
+    LetterProjectPrivacyHandler,
   ],
 })
 export class CorrespondenceModule {}

@@ -6,15 +6,12 @@
  */
 import { isPrivateHost } from 'linkpeek';
 
+import { SsrfBlockedError } from '../../../core/http/ssrf-fetch.js';
+
+export { SsrfBlockedError };
+
 /** Разрешённые порты внешнего фетча (спека #212: только 80/443/не указан). */
 const ALLOWED_PORTS = new Set(['', '80', '443']);
-
-export class SsrfBlockedError extends Error {
-  constructor(reason: string) {
-    super(reason);
-    this.name = 'SsrfBlockedError';
-  }
-}
 
 /** Гвард адреса ДО любого фетча: схема http/https, порт 80/443/не указан,
  *  без учётных данных, литеральный хост НЕ приватный (isPrivateHost

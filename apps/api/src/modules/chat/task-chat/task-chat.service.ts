@@ -7,11 +7,13 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
 /**
@@ -62,14 +64,12 @@ export class TaskChatService {
       }
       await this.repo.lock(tx, id);
       const current = await this.repo.members(tx, id);
-      // Порт не принимает tx: чтение идёт своим соединением внутри tx —
-      // известное исключение AUD-022 (зафиксировано в отчёте).
-      const [roster, entity] = await Promise.all([
-        this.tasks.roster(taskId),
-        this.tasks.projectIdAndClosed
-          ? this.tasks.projectIdAndClosed(taskId)
-          : Promise.resolve(null),
-      ]);
+      // Порт не принимает tx: читаем последовательно, чтобы занимать не более 1 доп. соединения пула
+      // одновременно с транзакцией (исключает pool starvation при малом `DATABASE_POOL_MAX`, #1709).
+      const roster = await this.tasks.roster(taskId);
+      const entity = this.tasks.projectIdAndClosed
+        ? await this.tasks.projectIdAndClosed(taskId)
+        : null;
       if (!roster) {
         await this.repo.syncEntityState(tx, id, entity?.projectId ?? null, true);
         await this.removeMembers(tx, id, current, actorId);
@@ -220,7 +220,7 @@ export class TaskChatService {
     for (const pid of affected) {
       const roster = await this.projects.roster(pid, tx);
       if (!roster) continue;
-      const projectMembers = new Set([roster.managerId, ...roster.memberIds]);
+      const projectMembers = new Set(activeProjectRosterIds(roster));
       const audience = members.filter((uid) => projectMembers.has(uid));
       if (audience.length === 0) continue;
       await this.eventBus.emit(
@@ -264,6 +264,20 @@ export class TaskChatService {
     });
   }
 
+  /** Последовательно пересинхронизирует беседы задач секретного проекта без перегрузки пула БД (W11-02, #1709). */
+  async syncByProject(
+    projectId: string,
+    actorId: string | null,
+    memberUserIds?: readonly string[],
+  ): Promise<void> {
+    const taskIds = await this.txRunner.run((tx) =>
+      this.repo.findTaskIdsByProject(projectId, tx, memberUserIds),
+    );
+    for (const taskId of taskIds) {
+      await this.sync(taskId, actorId);
+    }
+  }
+
   /** Беседа задачи для карточки: задача видна И пользователь — её участник
    *  ЛИБО решающий текущего шага (#433): решающему чат открывается read-only
    *  (sync не добавляет его в состав, писать он не сможет). Руководитель по
@@ -273,6 +287,12 @@ export class TaskChatService {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<string> {
+    if (AiPrivacyContext.shouldExcludeConfidential()) {
+      const denied = this.tasks.confidentialTaskIds
+        ? await this.tasks.confidentialTaskIds([taskId])
+        : new Set([taskId]);
+      if (denied.has(taskId)) throw DomainException.notFound('Task not found');
+    }
     const roster = (await this.tasks.canView(taskId, user))
       ? await this.tasks.roster(taskId)
       : null;

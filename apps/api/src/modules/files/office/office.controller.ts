@@ -19,24 +19,10 @@ import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import type { AuthUser } from '@nodus/contracts';
 import { OFFICE_CONFIG, type OfficeConfig as OfficeEngineConfig } from './office.config.js';
-import { OfficeCallbackService, type OfficeCallbackBody } from './office-callback.service.js';
+import { OfficeCallbackService } from './office-callback.service.js';
 import { OfficeSessionService } from './office-session.service.js';
 
 const idSchema = z.uuid();
-
-/** Колбэк-тело DS — внешний протокол (не контракт): валидируем свободно. */
-const callbackBodySchema = z.object({
-  status: z.number().int().min(0).max(10),
-  key: z.string().min(1).max(128),
-  url: z.string().url().optional(),
-  filetype: z.string().optional(),
-  users: z.array(z.string()).optional(),
-  actions: z.array(z.object({ type: z.number(), userid: z.string() })).optional(),
-  lastsave: z.string().optional(),
-  forcesavetype: z.number().optional(),
-  notmodified: z.boolean().optional(),
-  token: z.string().optional(),
-});
 
 /**
  * Движок офисного просмотра (#138): конфиг для реестра, сессия документа
@@ -116,9 +102,8 @@ export class OfficeController {
     @Param('id', new ZodValidationPipe(idSchema)) fileId: string,
     @Req() request: FastifyRequest,
   ): Promise<{ error: number }> {
-    const body: OfficeCallbackBody = callbackBodySchema.parse(request.body);
-    await this.callback.verifySender(body, request.headers.authorization);
-    await this.callback.handle(fileId, body);
+    const verifiedBody = await this.callback.verifySender(fileId, request.headers.authorization);
+    await this.callback.handle(fileId, verifiedBody);
     return { error: 0 };
   }
 }

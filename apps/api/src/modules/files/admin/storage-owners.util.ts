@@ -10,9 +10,18 @@ import type { Redis } from 'ioredis';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
+import type { StorageFileUsageRecord } from '../../../core/ports/storage-usage.port.js';
+import {
+  mergeStorageUsage,
+  type StorageUsageRegistry,
+} from '../../../core/ports/storage-usage.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  isUsageHiddenFromScope,
+  normalizeStorageScope,
+  type StorageVisibilityScope,
+} from './storage-privacy.util.js';
 
 const NOTIFY_THROTTLE_TTL_SEC = 24 * 3600;
 const NOTIFY_KEY_PREFIX = 'nodus:storage:notify:';
@@ -101,9 +110,89 @@ export function trashOrderSql(sort: StorageTrashQuery['sort']): Prisma.Sql {
 }
 
 /**
- * Must-be-fresh проверка конфиденциальности корневых `rootIds` через `StorageUsageRegistry`:
- * используется анти-оракулом `freedBytes` и в `pruneOldVersions`/`cleanup/summary` для `!canViewConfidential`.
+ * Инспектирует корневые `rootIds` вместе с их дочерними дериватами (`derived_from`)
+ * и схлопывает флаги (`locked`, `confidential`, `privacyDomains`) на корень (#1709).
  */
+export async function inspectRootIdsWithDerived(
+  db: Pick<TransactionClient, 'fileObject'>,
+  usageRegistry: StorageUsageRegistry,
+  rootIds: readonly string[],
+  tx?: TransactionClient,
+): Promise<Map<string, StorageFileUsageRecord>> {
+  const unique = [...new Set(rootIds)];
+  if (unique.length === 0) return new Map();
+
+  const derived = await db.fileObject.findMany({
+    where: { derivedFrom: { in: unique } },
+    select: { id: true, derivedFrom: true },
+  });
+  const derivedToRoot = new Map<string, string>();
+  for (const row of derived) {
+    if (row.derivedFrom) derivedToRoot.set(row.id, row.derivedFrom);
+  }
+  return inspectRootIdsWithDerivedMap(usageRegistry, unique, derivedToRoot, tx);
+}
+
+/** Инспектирует корневые `rootIds` с готовой картой `derivedId -> rootId` (для сервисов без PrismaService). */
+export async function inspectRootIdsWithDerivedMap(
+  usageRegistry: StorageUsageRegistry,
+  rootIds: readonly string[],
+  derivedToRoot: ReadonlyMap<string, string>,
+  tx?: TransactionClient,
+): Promise<Map<string, StorageFileUsageRecord>> {
+  const unique = [...new Set(rootIds)];
+  const byRoot = new Map<string, StorageFileUsageRecord>();
+  if (unique.length === 0) return byRoot;
+
+  const inspectIds = [...unique, ...derivedToRoot.keys()];
+  const rawUsages = await usageRegistry.inspectFileIds(inspectIds, tx);
+  for (const [id, rec] of rawUsages) {
+    const rootId = derivedToRoot.get(id) ?? id;
+    byRoot.set(rootId, mergeStorageUsage(byRoot.get(rootId), { ...rec, fileId: rootId }));
+  }
+  return byRoot;
+}
+
+/** Возвращает множество скрытых корней по готовой карте `derivedId -> rootId` (#1709). */
+export async function findHiddenRootIdsByDerivedMap(
+  usageRegistry: StorageUsageRegistry,
+  rootIds: readonly string[],
+  derivedToRoot: ReadonlyMap<string, string>,
+  scopeOrFlag: StorageVisibilityScope | boolean,
+  tx?: TransactionClient,
+): Promise<Set<string>> {
+  const res = new Set<string>();
+  if (rootIds.length === 0) return res;
+  const scope = normalizeStorageScope(scopeOrFlag);
+  const usages = await inspectRootIdsWithDerivedMap(usageRegistry, rootIds, derivedToRoot, tx);
+  for (const [id, rec] of usages) {
+    if (isUsageHiddenFromScope(rec, scope)) res.add(id);
+  }
+  return res;
+}
+
+/**
+ * Must-be-fresh проверка скрытых для данного `scope` корневых `rootIds` с разворотом `derivedFrom` (#1709):
+ * используется анти-оракулом `freedBytes`, в `pruneOldVersions`, `restoreFiles` и `cleanup/summary`.
+ */
+export async function findHiddenRootIds(
+  db: Pick<TransactionClient, 'fileObject'>,
+  usageRegistry: StorageUsageRegistry,
+  rootIds: readonly string[],
+  scopeOrFlag: StorageVisibilityScope | boolean,
+  tx?: TransactionClient,
+): Promise<Set<string>> {
+  const res = new Set<string>();
+  if (rootIds.length === 0) return res;
+  const scope = normalizeStorageScope(scopeOrFlag);
+  const usages = await inspectRootIdsWithDerived(db, usageRegistry, rootIds, tx);
+  for (const [id, rec] of usages) {
+    if (isUsageHiddenFromScope(rec, scope)) res.add(id);
+  }
+  return res;
+}
+
+/** Совместимая обёртка для проверки скрытых корней без права на приватные домены. */
 export async function findConfidentialRootIds(
   usageRegistry: StorageUsageRegistry,
   rootIds: readonly string[],
@@ -113,7 +202,7 @@ export async function findConfidentialRootIds(
   if (rootIds.length === 0) return res;
   const usages = await usageRegistry.inspectFileIds(rootIds, tx);
   for (const [id, rec] of usages) {
-    if (rec.confidential) res.add(id);
+    if (rec.confidential || (rec.privacyDomains?.length ?? 0) > 0) res.add(id);
   }
   return res;
 }
@@ -182,18 +271,20 @@ export async function assertStorageNotifyThrottle(
   }
 }
 
-/** Must-be-fresh проверка защиты официальных писем (409) и конфиденциальности (403) внутри `tx`. */
+/** Must-be-fresh проверка защиты официальных писем (409) и скрытых доменов приватности (403) внутри `tx` (#1709). */
 export async function assertCanMutateStorageFiles(
+  db: Pick<TransactionClient, 'fileObject'>,
   usageRegistry: StorageUsageRegistry,
   fileIds: readonly string[],
-  canViewConf: boolean,
+  scopeOrFlag: StorageVisibilityScope | boolean,
   tx?: TransactionClient,
 ): Promise<void> {
-  const usages = await usageRegistry.inspectFileIds(fileIds, tx);
+  const scope = normalizeStorageScope(scopeOrFlag);
+  const usages = await inspectRootIdsWithDerived(db, usageRegistry, fileIds, tx);
   const protectedIds: string[] = [];
   for (const [id, rec] of usages) {
     if (rec.locked) protectedIds.push(id);
-    if (rec.confidential && !canViewConf) {
+    if (isUsageHiddenFromScope(rec, scope)) {
       throw DomainException.forbidden('Confidential files cannot be modified');
     }
   }

@@ -253,6 +253,14 @@ function treesHaveField(
   return false;
 }
 
+/** Проверяет наличие `expandStageIdsBySource` у моста, не отрывая метод от объекта (#1763). */
+function hasStageExpander(
+  bridge: ProjectWorkflowBridge | undefined,
+): bridge is ProjectWorkflowBridge &
+  Required<Pick<ProjectWorkflowBridge, 'expandStageIdsBySource'>> {
+  return typeof bridge?.expandStageIdsBySource === 'function';
+}
+
 /** Резолвит `viewId` + `filterTree` в параметризованное SQL-условие `WHERE` для списка проектов (#1319). */
 export async function buildProjectTreeWhereSql(
   user: AuthUser,
@@ -273,15 +281,18 @@ export async function buildProjectTreeWhereSql(
   const hasArchivedRule = treesHaveField(trees, 'archived');
   const tokens = extractActorTokens(trees);
   const stageBatches = collectStageBatchesFromTrees(trees);
-  const expand = deps.workflowBridge?.expandStageIdsBySource;
+  const workflowBridge = deps.workflowBridge;
   const [defsList, resolvedActors, expandedEntries] = await Promise.all([
     deps.customFields ? deps.customFields.definitions() : Promise.resolve([]),
     tokens.length > 0 && deps.actorResolver
       ? deps.actorResolver.resolveTokens(user, tokens)
       : Promise.resolve(EMPTY_RESOLVED_ACTORS),
-    stageBatches.size > 0 && expand
+    // Вызываем строго как метод `workflowBridge`, чтобы сохранить контекст `this` у провайдера (#1763).
+    stageBatches.size > 0 && hasStageExpander(workflowBridge)
       ? Promise.all(
-          [...stageBatches.entries()].map(async ([key, ids]) => [key, await expand(ids)] as const),
+          [...stageBatches.entries()].map(
+            async ([key, ids]) => [key, await workflowBridge.expandStageIdsBySource(ids)] as const,
+          ),
         )
       : Promise.resolve([]),
   ]);

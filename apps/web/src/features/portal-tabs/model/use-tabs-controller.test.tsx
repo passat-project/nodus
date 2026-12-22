@@ -2,6 +2,7 @@
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { openInNewTab, openOrFocusTab } from '../../../shared/lib/tab-bridge.js';
 import { usePortalTabsStore } from './tabs-store.js';
 import { isValidShellTabUrl, useTabsController } from './use-tabs-controller.js';
@@ -69,7 +70,22 @@ function resetStore(): void {
   usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
 }
 
+function setTabs(
+  entries: ReadonlyArray<[string, string]>,
+  activeId: string | null,
+  histories: Record<string, { entries: string[]; index: number }> = {},
+): void {
+  usePortalTabsStore.setState({
+    tabs: entries.map(([id, url]) => ({ id, url, pinned: false })),
+    activeId,
+    histories,
+  });
+}
+
+const tabUrls = () => usePortalTabsStore.getState().tabs.map((t) => t.url);
+
 beforeEach(() => {
+  useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
   window.localStorage.clear();
   resetStore();
   h.navigate.mockClear();
@@ -79,6 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
   setStateShell(false);
   resetStore();
   window.localStorage.clear();
@@ -95,14 +112,13 @@ describe('useTabsController: старт сессии (#1038)', () => {
   });
 
   it('персист вернул вкладки — restore: navigate на активную (replace)', () => {
-    usePortalTabsStore.setState({
-      tabs: [
-        { id: 't1', url: '/letters?tab=incoming', pinned: false },
-        { id: 't2', url: '/home', pinned: false },
+    setTabs(
+      [
+        ['t1', '/letters?tab=incoming'],
+        ['t2', '/home'],
       ],
-      activeId: 't1',
-      histories: {},
-    });
+      't1',
+    );
     renderHook(() => useTabsController());
     expect(h.navigate).toHaveBeenCalledTimes(1);
     expect(h.navigate).toHaveBeenCalledWith({ href: '/letters?tab=incoming', replace: true });
@@ -133,14 +149,17 @@ describe('useTabsController: запись внешних навигаций (#10
   });
 
   it('приход на текущую запись вкладки (переключение/назад) не записывается', () => {
-    usePortalTabsStore.setState({
-      tabs: [
-        { id: 't1', url: '/home', pinned: false },
-        { id: 't2', url: '/letters', pinned: false },
+    setTabs(
+      [
+        ['t1', '/home'],
+        ['t2', '/letters'],
       ],
-      activeId: 't1',
-      histories: { t1: { entries: ['/home'], index: 0 }, t2: { entries: ['/letters'], index: 0 } },
-    });
+      't1',
+      {
+        t1: { entries: ['/home'], index: 0 },
+        t2: { entries: ['/letters'], index: 0 },
+      },
+    );
     renderHook(() => useTabsController());
     resolve('/home'); // restore-адрес активной вкладки
     expect(h.navigate).toHaveBeenCalledTimes(1); // только restore
@@ -158,17 +177,17 @@ describe('useTabsController: запись внешних навигаций (#10
 
 describe('useTabsController: применение намерений (#1038)', () => {
   it('switchTab → navigate на url новой вкладки; её запись не дублируется', () => {
-    usePortalTabsStore.setState({
-      tabs: [
-        { id: 't1', url: '/home', pinned: false },
-        { id: 't2', url: '/letters?tab=new', pinned: false },
+    setTabs(
+      [
+        ['t1', '/home'],
+        ['t2', '/letters?tab=new'],
       ],
-      activeId: 't1',
-      histories: {
+      't1',
+      {
         t1: { entries: ['/home'], index: 0 },
         t2: { entries: ['/letters?tab=new'], index: 0 },
       },
-    });
+    );
     renderHook(() => useTabsController());
     usePortalTabsStore.getState().switchTab('t2');
     expect(h.navigate).toHaveBeenCalledWith({ href: '/letters?tab=new', replace: false });
@@ -178,10 +197,8 @@ describe('useTabsController: применение намерений (#1038)', (
   });
 
   it('back → navigate на запись истории', () => {
-    usePortalTabsStore.setState({
-      tabs: [{ id: 't1', url: '/tasks?view=kanban', pinned: false }],
-      activeId: 't1',
-      histories: { t1: { entries: ['/home', '/tasks?view=kanban'], index: 1 } },
+    setTabs([['t1', '/tasks?view=kanban']], 't1', {
+      t1: { entries: ['/home', '/tasks?view=kanban'], index: 1 },
     });
     renderHook(() => useTabsController());
     usePortalTabsStore.getState().back();
@@ -210,14 +227,17 @@ describe('useTabsController: применение намерений (#1038)', (
   });
 
   it('мост: openOrFocusTab — существующая вкладка модуля активируется без navigate', () => {
-    usePortalTabsStore.setState({
-      tabs: [
-        { id: 't1', url: '/home', pinned: false },
-        { id: 't2', url: '/chat/aaa', pinned: false },
+    setTabs(
+      [
+        ['t1', '/home'],
+        ['t2', '/chat/aaa'],
       ],
-      activeId: 't1',
-      histories: { t1: { entries: ['/home'], index: 0 }, t2: { entries: ['/chat/aaa'], index: 0 } },
-    });
+      't1',
+      {
+        t1: { entries: ['/home'], index: 0 },
+        t2: { entries: ['/chat/aaa'], index: 0 },
+      },
+    );
     renderHook(() => useTabsController());
     h.navigate.mockClear();
     openOrFocusTab('/chat/bbb?thread=xyz', '/chat');
@@ -257,11 +277,7 @@ describe('useTabsController: защита от удалённых маршрут
   });
 
   it('старт сессии с сохранённой единственной вкладкой /employees не уводит в 404, а санирует на текущий адрес', () => {
-    usePortalTabsStore.setState({
-      tabs: [{ id: 'old', url: '/employees', pinned: false }],
-      activeId: 'old',
-      histories: {},
-    });
+    setTabs([['old', '/employees']], 'old');
     renderHook(() => useTabsController());
     const state = usePortalTabsStore.getState();
     expect(h.navigate).not.toHaveBeenCalled();
@@ -270,17 +286,16 @@ describe('useTabsController: защита от удалённых маршрут
   });
 
   it('старт сессии с активной /employees и живой /home удаляет мёртвую и ведёт на /home', () => {
-    usePortalTabsStore.setState({
-      tabs: [
-        { id: 't1', url: '/home', pinned: false },
-        { id: 't2', url: '/employees?view=structure', pinned: false },
+    setTabs(
+      [
+        ['t1', '/home'],
+        ['t2', '/employees?view=structure'],
       ],
-      activeId: 't2',
-      histories: {},
-    });
+      't2',
+    );
     renderHook(() => useTabsController());
     const state = usePortalTabsStore.getState();
-    expect(state.tabs.map((t) => t.url)).toEqual(['/home']);
+    expect(tabUrls()).toEqual(['/home']);
     expect(state.activeId).toBe('t1');
     expect(h.navigate).toHaveBeenCalledWith({ href: '/home', replace: true });
   });

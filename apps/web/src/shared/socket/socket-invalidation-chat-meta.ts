@@ -1,5 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { CHAT_EVENTS, NO_PROJECT_SPACE_ID } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  NO_PROJECT_SPACE_ID,
+  chatVoiceTranscribedPayloadSchema,
+} from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
@@ -13,6 +17,10 @@ import {
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { stickerKeys } from '../chat/sticker-api.js';
 import { vaultKeys } from '../chat/vault-api.js';
+import {
+  applyVoiceTranscribedEvent,
+  scheduleVoiceTranscriptLookup,
+} from '../chat/voice/ws-apply-voice.js';
 import { notificationsKeys } from '../notifications-keys.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { handleConversationDeleted } from './socket-domain-invalidation.js';
@@ -29,6 +37,35 @@ export function dispatchChatMetaInvalidation(
   payload: Record<string, unknown>,
 ): boolean {
   switch (eventType) {
+    case CHAT_EVENTS.VOICE_TRANSCRIBED: {
+      // Расшифровка голосового (#1241, #1711): при `ready` без `transcriptText`
+      // точечно дотягиваем сообщение через `/messages/lookup` с fallback на батч-инвалидацию.
+      const parsed = chatVoiceTranscribedPayloadSchema.safeParse(payload);
+      if (!parsed.success) return true;
+      const {
+        conversationId: cid,
+        messageId,
+        attachmentId,
+        transcriptStatus,
+        transcriptText,
+      } = parsed.data;
+      if (transcriptText === undefined && transcriptStatus === 'ready') {
+        scheduleVoiceTranscriptLookup(
+          queryClient,
+          { conversationId: cid, messageId, attachmentId },
+          () => batcher.push(chatKeys.messages(cid), 'list'),
+        );
+      } else {
+        applyVoiceTranscribedEvent(queryClient, {
+          conversationId: cid,
+          messageId,
+          attachmentId,
+          transcriptStatus,
+          transcriptText: transcriptText ?? null,
+        });
+      }
+      return true;
+    }
     case CHAT_EVENTS.CONVERSATION_DELETED:
       handleConversationDeleted(
         queryClient,

@@ -38,6 +38,10 @@ export class LinkPreviewWarmupScheduler {
       if (!normalizedUrl) continue;
       const row = cached.get(normalizedUrl);
       if (row && (row.status === 'blocked' || !row.isExpired)) continue;
+      // Обход per-user rate limit (`isWarmup: true`) допускается строго для SWR-обновления
+      // уже существующей просроченной `ready`-записи; новые/просроченные `failed` URL всегда
+      // проходят через `rateLimiter.allow(authorId)` (#1711).
+      const isSwrRefresh = Boolean(row && row.status === 'ready' && row.isExpired);
       const lastWarmed = this.warmedAt.get(normalizedUrl);
       if (lastWarmed !== undefined && now - lastWarmed < WARMUP_COOLDOWN_MS) continue;
       // Переустанавливаем ключ (delete → set), чтобы порядок в Map отражал реальный LRU.
@@ -55,7 +59,7 @@ export class LinkPreviewWarmupScheduler {
           rawUrl: target.rawUrl,
           normalizedUrl,
           authorId: target.authorId,
-          isWarmup: true,
+          isWarmup: isSwrRefresh,
         })
         .then((ok) => {
           // При отказе Redis снимаем cooldown, чтобы следующий просмотр повторил попытку.

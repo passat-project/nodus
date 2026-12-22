@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   isRunActive: vi.fn(),
   isStreamActive: vi.fn(),
   stopStream: vi.fn(),
+  clearPendingAttach: vi.fn(),
   recover: vi.fn(),
   merge: vi.fn(),
   context: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('../api/assistant-api.js', () => ({
   mergeLiveMessage: h.merge,
   recoverAssistantRun: h.recover,
   stopRunStream: h.stopStream,
+  clearPendingAttach: h.clearPendingAttach,
 }));
 
 vi.mock('../model/use-assistant-context.js', () => ({
@@ -202,6 +204,13 @@ describe('AssistantBody: шапка окна', () => {
     act(() => useAssistantStore.getState().setOpen(false));
     expect(h.stopStream).toHaveBeenCalled();
   });
+
+  it('размонтирование компонента останавливает поток прогона (W8-22)', () => {
+    const { unmount } = renderBody();
+    h.stopStream.mockClear();
+    unmount();
+    expect(h.stopStream).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('AssistantBody: пустое состояние и композер', () => {
@@ -315,6 +324,8 @@ describe('AssistantBody: пустое состояние и композер', (
 
     fireEvent.click(screen.getByRole('button', { name: ui.assistant.stop }));
 
+    expect(h.stopStream).toHaveBeenCalled();
+    expect(h.clearPendingAttach).toHaveBeenCalled();
     await waitFor(() => expect(h.cancelAsync).toHaveBeenCalledWith('run-stop'));
     expect(useAssistantStore.getState().live?.status).toBe('cancelled');
   });
@@ -335,19 +346,5 @@ describe('AssistantBody: пустое состояние и композер', (
       expect.objectContaining({ sessionId: 's-1', text: 'Новый вопрос' }),
       expect.anything(),
     );
-  });
-
-  it('упавшая отправка в существующей сессии возвращает текст в поле', async () => {
-    h.send.mockReturnValue({
-      mutate: vi.fn((_input: unknown, options: { onError?: () => void }) => {
-        options.onError?.();
-      }),
-      isPending: false,
-    });
-    renderBody();
-
-    await submitText('Верни меня');
-
-    await waitFor(() => expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Верни меня'));
   });
 });

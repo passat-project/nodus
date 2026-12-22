@@ -1,7 +1,9 @@
 import { Permission } from '@nodus/contracts';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { useAuthStore } from '../auth-store.js';
-import { useConversationById, useConversations } from './chat-queries.js';
+import { cachedConversation, useConversationById, useConversations } from './chat-queries.js';
+import { canPostFeed } from './conversations.js';
 
 /** Типы бесед, в которых разрешено модераторское удаление чужих сообщений (синхронно с `messages-delete.policy.ts`, #245, #456). */
 const MODERATABLE_TYPES = new Set(['group', 'project_channel', 'project_chat', 'project_node']);
@@ -22,4 +24,18 @@ export function useCanModerateMessages(conversationId: string): boolean {
   if (!MODERATABLE_TYPES.has(conversation.type)) return false;
   if (conversation.myRole === 'admin' || conversation.myRole === 'owner') return true;
   return (permissions ?? []).includes(Permission.CHAT_MODERATE);
+}
+
+/**
+ * Видимость действий «Закрепить» и «Открепить» в беседе (#1711):
+ * синхронно с серверной политикой `MessagePinsService.assertCanManagePins` (I8),
+ * закреплять и откреплять могут только участники с правом публикации в беседе.
+ * При переданном `explicitCanPin` не создаёт лишних подписок в кэше.
+ */
+export function useCanPinMessages(conversationId: string, explicitCanPin?: boolean): boolean {
+  const queryClient = useQueryClient();
+  if (explicitCanPin !== undefined) return explicitCanPin;
+  const conversation = cachedConversation(queryClient, conversationId);
+  if (!conversation) return true;
+  return canPostFeed(conversation);
 }

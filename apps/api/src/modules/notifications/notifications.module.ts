@@ -14,18 +14,28 @@ import { DispatchHandler } from './events/dispatch.handler.js';
 import { ChatConversationDeletedNotifyHandler } from './events/chat-conversation-deleted.handler.js';
 import { ChatMemberRemovedNotifyHandler } from './events/chat-member-removed.handler.js';
 import { LetterDeletedNotifyHandler } from './events/letter-deleted.handler.js';
+import {
+  LetterAccessLostWriter,
+  LetterParticipantsAccessLostHandler,
+  LetterRoleAccessLostHandler,
+  LetterStageChangedAccessLostHandler,
+  LetterUpdatedAccessLostHandler,
+} from './events/letter-access-lost.handler.js';
 import { MessageDeletedHandler } from './events/message-deleted.handler.js';
 import { TaskDeletedNotifyHandler } from './events/task-deleted.handler.js';
 import {
   TaskAccessLostWriter,
   TaskAssigneeAccessLostHandler,
   TaskParticipantsAccessLostHandler,
+  TaskUpdatedAccessLostHandler,
 } from './events/task-access-lost.handler.js';
 import { ProjectStageNotifyHandler } from './events/project-events.handler.js';
 import {
   ProjectAccessLostWriter,
   ProjectParticipantsAccessLostHandler,
+  ProjectRoleAccessLostHandler,
   ProjectRosterSyncedAccessLostHandler,
+  ProjectUpdatedAccessLostHandler,
 } from './events/project-access-lost.handler.js';
 import { MessageEditedHandler } from './events/message-edited.handler.js';
 import { MessageReadHandler } from './events/message-read.handler.js';
@@ -61,6 +71,7 @@ import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.j
 import { ResourceBookingNotificationsHandler } from './events/resource-booking-notifications.handler.js';
 import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
 import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
+import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
@@ -71,6 +82,7 @@ import {
   PushRevokeOnDeactivatedHandler,
   PushRevokeOnPasswordChangedHandler,
   PushRevokeOnPasswordResetHandler,
+  PushRevokeOnSessionRevokedHandler,
   PushRevokeOnSessionsRevokedHandler,
 } from './events/push-revoke.handler.js';
 import { WebPushController } from './web-push.controller.js';
@@ -109,6 +121,7 @@ import { WebPushWorker } from './web-push.worker.js';
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     NotificationsRepository,
+    NotificationsAccessRepository,
     NotificationsService,
     WebPushRepository,
     WebPushPrivacyService,
@@ -117,6 +130,7 @@ import { WebPushWorker } from './web-push.worker.js';
     WebPushWorker,
     PushRevokeOnDeactivatedHandler,
     PushRevokeOnSessionsRevokedHandler,
+    PushRevokeOnSessionRevokedHandler,
     PushRevokeOnPasswordResetHandler,
     PushRevokeOnPasswordChangedHandler,
     MessageSentHandler,
@@ -126,8 +140,13 @@ import { WebPushWorker } from './web-push.worker.js';
     ChatConversationDeletedNotifyHandler,
     // Исключён из беседы (AUD-011): её уведомления у выбывшего удаляются.
     ChatMemberRemovedNotifyHandler,
-    // Письмо удалено (AUD-011): уведомления письма удаляются у всех получателей.
+    // Письмо удалено (AUD-011) или потерян доступ к письму: чистим уведомления письма.
     LetterDeletedNotifyHandler,
+    LetterAccessLostWriter,
+    LetterUpdatedAccessLostHandler,
+    LetterStageChangedAccessLostHandler,
+    LetterParticipantsAccessLostHandler,
+    LetterRoleAccessLostHandler,
     MailNotificationWriter,
     LetterNotificationWriter,
     LetterLifecycleNotifyHandler,
@@ -160,6 +179,8 @@ import { WebPushWorker } from './web-push.worker.js';
     ProjectAccessLostWriter,
     ProjectParticipantsAccessLostHandler,
     ProjectRosterSyncedAccessLostHandler,
+    ProjectUpdatedAccessLostHandler,
+    ProjectRoleAccessLostHandler,
     // Шаг «Уведомить» кнопки или правила (#634): workflow.step_notice →
     // журнал уведомлений по записи (kind='step_notice').
     WorkflowStepNoticeHandler,
@@ -174,10 +195,11 @@ import { WebPushWorker } from './web-push.worker.js';
     CalendarNotificationsHandler,
     // Уведомления о заявках и напоминаниях об отсутствиях (#1485): absence.*.
     AbsenceNotificationsHandler,
-    // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
+    // Снят с задачи или задача перенесена в секретный проект (#311, #1710).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,
     TaskAssigneeAccessLostHandler,
+    TaskUpdatedAccessLostHandler,
     UrgentRepeatQueue,
     UrgentRepeatWorker,
     BackgroundRetentionJob,

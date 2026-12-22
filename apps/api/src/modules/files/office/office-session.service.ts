@@ -18,6 +18,7 @@ import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js'
 import type { FileObjectRow } from '../files.repository.js';
 import { FilesRepository } from '../files.repository.js';
 import { OFFICE_CONFIG, type OfficeConfig } from './office.config.js';
+import { evaluateFileAccess } from './office-save-guard.js';
 import { OfficeSessionsStore } from './office-sessions.store.js';
 import { OfficeTokenService } from './office-token.service.js';
 
@@ -40,42 +41,29 @@ export class OfficeSessionService {
   ) {}
 
   /** Общий резолвер прав (сессия и список версий): NOT_FOUND прячет чужие
-   *  файлы (не раскрываем существование, как у бесед чата). `textDenied` —
-   *  вето на чтение текста ИИ (конфиденциальное письмо, #922). */
+   *  файлы (не раскрываем существование, как у бесед чата). Для производных
+   *  файлов (`derivedFrom !== null`) права и статус карантина проверяются по
+   *  корневому файлу (#1709). `textDenied` — вето на чтение текста ИИ (ADR-0050). */
   async resolveAccess(
     fileId: string,
     userId: string,
   ): Promise<{ file: FileObjectRow; canEdit: boolean; textDenied: boolean }> {
     const file = await this.repository.findById(fileId);
     if (!file) throw DomainException.notFound('File not found');
-    const isOwner = file.ownerId === userId;
-    let contextCanView = false;
-    let contextCanEdit = false;
-    let immutable = false;
-    let denied = false;
-    let textDenied = false;
-    for (const contributor of this.fileAccess.contributors()) {
-      const decision = await contributor.check(fileId, userId);
-      if (decision) {
-        contextCanView ||= decision.canView;
-        contextCanEdit ||= decision.canEdit;
-        // Неизменяемость контекста — вето поверх владения (#55): файл письма
-        // не правит даже тот, кто его загрузил.
-        immutable ||= decision.immutable === true;
-        // Явный отказ контекста — вето на просмотр поверх ВЛАДЕНИЯ (#461,
-        // AUD-004): владение файлом не обходит круг участников. Положительное
-        // решение другого контекста остаётся в силе — решающий задачи (#433)
-        // читает вложение из беседы задачи, не состоя в ней.
-        denied ||= decision.deny === true;
-        // Чтение текста ИИ — отдельное вето контекста (#922): конфиденциальное
-        // вложение не читается даже тем, кому письмо видно.
-        textDenied ||= decision.textDenied === true;
-      }
-    }
-    const canView = contextCanView || (isOwner && !denied);
-    const canEdit = (contextCanEdit || (isOwner && !denied)) && !immutable;
-    if (!canView) throw DomainException.notFound('File not found');
-    return { file, canEdit, textDenied };
+    const rootFile = file.derivedFrom ? await this.repository.findById(file.derivedFrom) : file;
+    if (!rootFile) throw DomainException.notFound('File not found');
+    const evaluated = await evaluateFileAccess(
+      this.fileAccess.contributors(),
+      rootFile.id,
+      rootFile.ownerId,
+      userId,
+    );
+    if (!evaluated.canView) throw DomainException.notFound('File not found');
+    const effectiveFile: FileObjectRow =
+      rootFile.scanStatus === 'infected' && file.scanStatus !== 'infected'
+        ? { ...file, scanStatus: 'infected' }
+        : file;
+    return { file: effectiveFile, canEdit: evaluated.canEdit, textDenied: evaluated.textDenied };
   }
 
   /** Список версий (сохранения DS), новые сверху; права те же, что у сессии. */
@@ -150,15 +138,23 @@ export class OfficeSessionService {
     const canEditFinal = !isHistorical && this.config.editEnabled && format.editable && canEdit;
     const effectiveMode: OfficeMode = mode === 'edit' && canEditFinal ? 'edit' : 'view';
 
+    // Единый активный ключ правки (#1709): пока живая edit-сессия не закрыта
+    // финальным status 2/4, все редакторы и зрители получают один `document.key`
+    // независимо от промежуточных forcesave (status 6).
+    let documentKey: string;
+    if (isHistorical) {
+      documentKey = `${file.id}.v${targetVersion}.ro`;
+    } else if (effectiveMode === 'edit') {
+      documentKey = await this.sessions.getOrCreateActiveEditKey(file.id, targetVersion);
+    } else {
+      const activeKey = await this.sessions.getActiveEditKey(file.id);
+      documentKey = activeKey ?? `${file.id}.v${targetVersion}`;
+    }
+
     const document = {
       fileType: fileExtension(file.name),
-      // Ключ ко-эдитинга: одна актуальная версия файла = одна сессия DS для всех
-      // зрителей; с сохранением новой версии ключ меняется (кэш DS не смешивает
-      // версии). Для просмотра архивной версии (`isHistorical`) добавляем суффикс
-      // `.ro`, чтобы кэш недавней edit-сессии той же версии в DS не подмешивал
-      // несохранённый/свежий буфер поверх неизменяемого снимка (#495).
       // Алфавит ключа DS — 0-9-.a-zA-Z_= (двоеточие запрещено — репро #138).
-      key: isHistorical ? `${file.id}.v${targetVersion}.ro` : `${file.id}.v${targetVersion}`,
+      key: documentKey,
       title: file.name,
       // Абсолютный внутренний URL: документ скачивает КОНТЕЙНЕР DS, не браузер.
       // Текстовые форматы — c office=1: контент-эндпоинт отдаст UTF-8+BOM,
@@ -195,11 +191,9 @@ export class OfficeSessionService {
       },
     };
     const token = await this.tokens.sign({ document, editorConfig });
-    // Реестр для drop при деактивации (#356): только правка — просмотр
-    // сохранять не может, держать его ключи незачем.
-    if (effectiveMode === 'edit') {
-      await this.sessions.register(user.id, document.key);
-    }
+    // Регистрируем и `view` (включая исторические версии), и `edit` для команды `drop` при отзыве доступа (#1709);
+    // в список редакторов колбэка (`documents:<key>`) попадает только `edit`.
+    await this.sessions.register(user.id, document.key, effectiveMode, file.id);
 
     return {
       fileId: file.id,

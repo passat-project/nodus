@@ -252,6 +252,7 @@ export function ChatSearchPanel({
           />
           <input
             ref={inputRef}
+            maxLength={SEARCH_LIMITS.queryMax}
             value={q}
             placeholder={
               isFavorites

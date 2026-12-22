@@ -99,7 +99,13 @@ export const viewsHandlers = [
     }
     if (body.applyDefaultFilter && body.defaultViewId) {
       const v = viewStore.get(body.defaultViewId);
-      if (!v || v.level !== 'company' || v.entity !== body.entity) {
+      const compatibleViewKey =
+        v &&
+        v.scope.kind === 'journal' &&
+        (v.scope.viewKey === undefined ||
+          v.scope.viewKey === body.viewKey ||
+          (body.entity === 'task' && v.scope.viewKey === 'tasks'));
+      if (!v || v.level !== 'company' || v.entity !== body.entity || !compatibleViewKey) {
         return badRequest(ErrorCode.LIST_FIELD_INVALID, 422);
       }
     }

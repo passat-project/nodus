@@ -171,6 +171,7 @@ export * from './notifications/notification-events.js';
 export * from './desktop/desktop-config.schema.js';
 export * from './desktop/desktop-bridge.schema.js';
 export * from './settings/file-servers.schema.js';
+export * from './events/portal-settings-events.js';
 export * from './storage/storage-admin.schemas.js';
 export * from './assistant/assistant-limits.js';
 export * from './assistant/assistant.schemas.js';

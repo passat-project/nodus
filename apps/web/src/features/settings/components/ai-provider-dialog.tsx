@@ -135,8 +135,7 @@ export function AiProviderDialog({
       });
       const nextKey = keyDraft.trim();
       // «Заменить» и «Удалить ключ» взаимоисключающие: введённый ключ сильнее
-      // нажатого ранее «Удалить» — иначе ввод молча терялся, а сохранённый
-      // ключ удалялся (#1723, как в окне MCP).
+      // нажатого ранее «Удалить», иначе при сохранении новый ключ терялся.
       const keyPatch = nextKey
         ? { apiKey: nextKey, clearKey: false }
         : clearKey
@@ -176,6 +175,12 @@ export function AiProviderDialog({
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          // Инлайн-редакторы внутри диалога (например, ручной ввод модели) сами обрабатывают Escape.
+          if ((event.target as Element | null)?.closest?.('[data-esc-local]')) {
+            event.preventDefault();
+          }
+        }}
         onOpenAutoFocus={(event) => {
           if (editing) {
             event.preventDefault();
@@ -267,7 +272,15 @@ export function AiProviderDialog({
                   placeholder={strings.apiKeyPlaceholder}
                   aria-label={strings.apiKey}
                   value={keyDraft}
-                  onChange={(event) => setKeyDraft(event.target.value)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setKeyDraft(value);
+                    // Ввод непустого ключа отменяет отложенное удаление старого и фиксирует режим редактирования.
+                    if (value.trim().length > 0) {
+                      setClearKey(false);
+                      setKeyEditing(true);
+                    }
+                  }}
                 />
               )}
             </PanelField>

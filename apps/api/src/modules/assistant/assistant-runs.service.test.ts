@@ -58,7 +58,11 @@ describe('AssistantRunsService (#893)', () => {
       cancelQueuedRun: vi.fn(async () => false),
       cancelQueuedRuns: vi.fn(async () => 0),
     };
-    const bus = { stream: vi.fn(() => ({ pipe: vi.fn(() => 'stream') })) };
+    const bus = {
+      stream: vi.fn(() => ({ pipe: vi.fn(() => 'stream') })),
+      publish: vi.fn(async () => undefined),
+      close: vi.fn(),
+    };
     const runner = { cancel: vi.fn(() => true) };
     const service = new AssistantRunsService(repo as never, bus as never, runner as never);
     return { service, repo, bus, runner };
@@ -73,18 +77,22 @@ describe('AssistantRunsService (#893)', () => {
 
   it('stream: нормализует Last-Event-ID (NaN и отрицательный → 0)', async () => {
     const { service, bus } = makeService();
-    await service.stream(user, RUN_ID, Number.NaN);
+    const s1 = (await service.stream(user, RUN_ID, Number.NaN)).subscribe();
     expect(bus.stream).toHaveBeenCalledWith(RUN_ID, 0, { terminal: false });
-    await service.stream(user, RUN_ID, -5);
+    s1.unsubscribe();
+    const s2 = (await service.stream(user, RUN_ID, -5)).subscribe();
     expect(bus.stream).toHaveBeenLastCalledWith(RUN_ID, 0, { terminal: false });
-    await service.stream(user, RUN_ID, 42);
+    s2.unsubscribe();
+    const s3 = (await service.stream(user, RUN_ID, 42)).subscribe();
     expect(bus.stream).toHaveBeenLastCalledWith(RUN_ID, 42, { terminal: false });
+    s3.unsubscribe();
   });
 
   it('stream: завершённый прогон отдаёт журнал как терминальный', async () => {
     const { service, bus } = makeService(runRow({ status: 'completed' }));
-    await service.stream(user, RUN_ID, 0);
+    const sub = (await service.stream(user, RUN_ID, 0)).subscribe();
     expect(bus.stream).toHaveBeenCalledWith(RUN_ID, 0, { terminal: true });
+    sub.unsubscribe();
   });
 
   it('stream: чужой прогон — 404 до открытия потока', async () => {
@@ -114,16 +122,19 @@ describe('AssistantRunsService (#893)', () => {
     expect(result.status).toBe('cancelled');
   });
 
-  it('cancel: зарезервированное продолжение закрывается без раннера', async () => {
-    const { service, repo, runner } = makeService(runRow({ status: 'queued' }));
+  it('cancel: зарезервированное продолжение закрывается и оповещает поток', async () => {
+    const { service, repo, runner, bus } = makeService(runRow({ status: 'queued' }));
+    runner.cancel.mockReturnValueOnce(false);
     repo.cancelQueuedRun.mockResolvedValueOnce(true);
     repo.findRun
       .mockResolvedValueOnce(runRow({ status: 'queued' }))
       .mockResolvedValueOnce(runRow({ status: 'cancelled' }));
     const result = await service.cancel(user, RUN_ID);
     expect(repo.cancelQueuedRun).toHaveBeenCalledWith(RUN_ID);
-    expect(runner.cancel).not.toHaveBeenCalled();
+    expect(runner.cancel).toHaveBeenCalledWith(RUN_ID);
     expect(repo.updateRun).not.toHaveBeenCalled();
+    expect(bus.publish).toHaveBeenCalledWith(RUN_ID, 'run.cancelled', { workMs: null });
+    expect(bus.close).toHaveBeenCalledWith(RUN_ID);
     expect(result.status).toBe('cancelled');
   });
 
@@ -140,6 +151,19 @@ describe('AssistantRunsService (#893)', () => {
       errorCode: 'cancelled',
       errorMessage: 'Прогон остановлен сотрудником',
     });
+  });
+
+  it('cancel: ранняя отмена в окне hadActiveRunner=true и cancelledQueued=true публикует run.cancelled', async () => {
+    const { service, repo, runner, bus } = makeService(runRow({ status: 'queued' }));
+    runner.cancel.mockReturnValueOnce(true);
+    repo.cancelQueuedRun.mockResolvedValueOnce(true);
+    repo.findRun
+      .mockResolvedValueOnce(runRow({ status: 'queued' }))
+      .mockResolvedValueOnce(runRow({ status: 'cancelled' }));
+    const result = await service.cancel(user, RUN_ID);
+    expect(bus.publish).toHaveBeenCalledWith(RUN_ID, 'run.cancelled', { workMs: null });
+    expect(bus.close).toHaveBeenCalledWith(RUN_ID);
+    expect(result.status).toBe('cancelled');
   });
 
   it('cancel: перечитывание не удалось — отдаёт прежнюю строку', async () => {

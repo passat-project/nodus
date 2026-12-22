@@ -108,4 +108,10 @@ export interface TaskProjectReader {
     nodeIds: readonly string[],
     actor?: { id: string; permissions: readonly string[] },
   ): Promise<string[]>;
+
+  /** Идентификаторы всех живых задач проекта (для каскадной очистки уведомлений при смене видимости). */
+  taskIdsOfProject?(projectId: string): Promise<string[]>;
+
+  /** Карта `taskId -> projectId` для батча задач (включая удалённые), чтобы при отзыве прав очищать уведомления по задачам. */
+  projectIdsOf?(taskIds: readonly string[]): Promise<Map<string, string>>;
 }

@@ -8,12 +8,17 @@
 
 from __future__ import annotations
 
+import logging
+
 try:
     import uvicorn
 except ImportError:  # pragma: no cover - на хосте без uvicorn unit-тесты мокируют запуск
     uvicorn = None  # type: ignore[assignment]
 
 from config import OcrServiceConfig, load_config
+from http_helpers import cleanup_stale_temp_files
+
+logger = logging.getLogger("nodus_ocr")
 
 # Предел ожидания завершения активного OCR-запроса при штатной остановке контейнера (сек).
 DEFAULT_GRACEFUL_SHUTDOWN_SEC = 30
@@ -41,10 +46,14 @@ def build_uvicorn_kwargs(cfg: OcrServiceConfig) -> dict[str, object]:
 
 
 def main() -> None:
-    """Валидирует окружение и запускает HTTP-сервер OCR."""
+    """Валидирует окружение, зачищает осиротевшие temp-файлы прошлых запусков и запускает HTTP-сервер OCR."""
     cfg = load_config()
     if uvicorn is None:
         raise RuntimeError("Пакет uvicorn не установлен в текущем окружении")
+    # До спавна воркеров активных запросов нет — безопасно удаляем все брошенные `nodus-ocr-*` (#1773).
+    removed = cleanup_stale_temp_files(max_age_sec=0.0)
+    if removed > 0:
+        logger.warning("Очищены осиротевшие временные файлы OCR при старте: %d", removed)
     uvicorn.run(**build_uvicorn_kwargs(cfg))  # type: ignore[arg-type]
 
 

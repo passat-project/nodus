@@ -66,8 +66,14 @@ export function estimateMessagesTokens(messages: readonly LlmMessage[]): number 
   return messages.reduce((sum, message) => {
     if (message.role === 'tool') return sum + estimateTokens(message.content);
     const content = message.content ?? '';
-    const calls = message.role === 'assistant' ? (message.tool_calls?.length ?? 0) : 0;
-    return sum + estimateTokens(content) + calls * 20;
+    let callsTokens = 0;
+    if (message.role === 'assistant' && message.tool_calls) {
+      for (const call of message.tool_calls) {
+        callsTokens +=
+          20 + estimateTokens(call.function.name) + estimateTokens(call.function.arguments);
+      }
+    }
+    return sum + estimateTokens(content) + callsTokens;
   }, 0);
 }
 
@@ -83,12 +89,13 @@ export const CLEARED_MARKER = 'Результат очищен для эконо
 /**
  * Аварийная очистка старых tool_result (#1489): в обычном многошаговом прогоне
  * историю НЕ мутируем (иначе ломается KV-cache между шагами). Вызывается только
- * у края окна и чистит сразу пачкой, оставляя последние `keep` результатов и
- * никогда не трогая `tools.search`.
+ * у края окна и чистит сразу пачкой, оставляя последние `keep` результатов.
+ * При `includeToolSearch: true` (второй аварийный проход) очищает и старые `tools.search`.
  */
 export function clearOldToolResults(
   messages: LlmMessage[],
   keep: number = ASSISTANT_LIMITS.toolResultEmergencyKeep,
+  options?: { includeToolSearch?: boolean },
 ): number {
   const toolIndexes = messages.flatMap((message, index) =>
     message.role === 'tool' ? [index] : [],
@@ -102,6 +109,7 @@ export function clearOldToolResults(
     }
   }
 
+  const includeToolSearch = options?.includeToolSearch === true;
   const keepSet = new Set(toolIndexes.slice(-keep));
   let cleared = 0;
   for (const index of toolIndexes) {
@@ -110,7 +118,7 @@ export function clearOldToolResults(
     if (!message || message.role !== 'tool') continue;
     if (message.content.includes(CLEARED_MARKER)) continue;
     const toolName = callNames.get(message.tool_call_id) ?? 'tool';
-    if (toolName === 'tools.search') continue;
+    if (!includeToolSearch && toolName === 'tools.search') continue;
     message.content = asToolData(toolName, `${CLEARED_MARKER} (старый шаг прогона).`);
     cleared += 1;
   }

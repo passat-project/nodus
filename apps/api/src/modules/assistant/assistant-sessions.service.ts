@@ -51,7 +51,31 @@ export class AssistantSessionsService {
   }
 
   async create(user: AuthUser, body: CreateAssistantSessionBody): Promise<AssistantSession> {
-    const row = await this.repo.createSession(user.id, body.title?.trim() ?? '');
+    const title = body.title?.trim() ?? '';
+    if (typeof this.repo.createSessionWithinLimit === 'function') {
+      const row = await this.repo.createSessionWithinLimit(
+        user.id,
+        title,
+        ASSISTANT_LIMITS.maxSessions,
+      );
+      if (!row) {
+        throw new DomainException(
+          ErrorCode.RATE_LIMITED,
+          `Достигнут лимит активных диалогов ассистента (${ASSISTANT_LIMITS.maxSessions})`,
+        );
+      }
+      return toSessionDto(row);
+    }
+    if (typeof this.repo.countActiveSessions === 'function') {
+      const count = await this.repo.countActiveSessions(user.id);
+      if (count >= ASSISTANT_LIMITS.maxSessions) {
+        throw new DomainException(
+          ErrorCode.RATE_LIMITED,
+          `Достигнут лимит активных диалогов ассистента (${ASSISTANT_LIMITS.maxSessions})`,
+        );
+      }
+    }
+    const row = await this.repo.createSession(user.id, title);
     return toSessionDto(row);
   }
 
@@ -65,8 +89,12 @@ export class AssistantSessionsService {
     return toSessionDto(row);
   }
 
-  /** Удаление диалога «крестиком» в списке (18.11): каскад сообщений/прогонов. */
+  /** Удаление диалога «крестиком» в списке (18.11): сначала останавливаем прогон и резерв, затем удаляем. */
   async remove(user: AuthUser, id: string): Promise<void> {
+    const session = await this.repo.findSession(user.id, id);
+    if (!session) throw DomainException.notFound('Диалог не найден');
+    await this.continuation.cancelBySession?.(id);
+    this.runner.cancelBySession?.(id);
     const deleted = await this.repo.deleteSession(user.id, id);
     if (!deleted) throw DomainException.notFound('Диалог не найден');
   }
@@ -123,6 +151,12 @@ export class AssistantSessionsService {
         this.runner.isCompacting?.(id)
           ? ui.assistant.compactingConflict
           : 'Ответ ещё печатается — дождитесь завершения',
+      );
+    }
+    if (this.runner.isUserOverRunLimit?.(user.id)) {
+      throw new DomainException(
+        ErrorCode.RATE_LIMITED,
+        'Слишком много одновременных запросов к ассистенту — дождитесь завершения текущих',
       );
     }
 

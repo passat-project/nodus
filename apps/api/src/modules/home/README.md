@@ -24,9 +24,12 @@
 ## Доступ к медиа-файлам (`HomeMediaFileAccessContributor`)
 
 - `HomeMediaFileAccessContributor` (`home-media-file-access.provider.ts`, `fileAccessContext = 'home_media'`)
-  живёт в ядровом `HomeModule` и проверяет привязки `report_files` с `ownerScope = 'home'`,
-  `ownerId = 'default'`. Это позволяет медиа-виджетам Главной загружать и отдавать
-  изображения даже при выключенном модуле `reports` (I10).
+  живёт в ядровом `HomeModule`, проверяет привязки `report_files` с `ownerScope = 'home'`,
+  `ownerId = 'default'` и сверяет наличие файла в актуальном документе `dashboards('home', 'default')`
+  (для автора загрузки файл доступен до сохранения страницы). Фоновый BullMQ sweeper
+  `HomeMediaOrphanSweeperJob` периодически удаляет неиспользуемые привязки старше grace-окна,
+  а `ReportFilesPurgedHandler` очищает привязки при `file.purged`. Это позволяет медиа-виджетам
+  Главной безопасно работать даже при выключенном модуле `reports` (I10).
 
 ## Провайдеры источников (`DashboardSourceRegistry`, 12 доменов)
 

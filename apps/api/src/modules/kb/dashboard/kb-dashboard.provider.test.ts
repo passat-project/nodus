@@ -116,15 +116,18 @@ describe('KbDashboardProvider (#1466)', () => {
     expect(edRes.status).toBe('ok');
     expect(edRes.data).toMatchObject({ kind: 'chart', total: 6 });
     expect(JSON.stringify(rawQueries[0]?.values)).toContain(SPACE_CLOSED);
-    expect(rawQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(2);
+    // У редактора `editIds` используется для фильтра статуса и обхода проверки скрытых предков (#1709).
+    expect(rawQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(3);
+    expect(rawQueries[0]?.sql).toContain('WITH RECURSIVE anc');
 
     rawQueries.length = 0;
     const rdRes = await provider.execute(q, READER);
     expect(rdRes.status).toBe('ok');
     expect(JSON.stringify(rawQueries[0]?.values)).toContain(SPACE_OPEN);
     expect(JSON.stringify(rawQueries[0]?.values)).not.toContain(SPACE_CLOSED);
-    // У читателя без editIds только одно условие `kp."space_id" = ANY` (по readAll).
+    // У читателя без editIds только одно условие `kp."space_id" = ANY` (по readAll) и обязательная проверка предков.
     expect(rawQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(1);
+    expect(rawQueries[0]?.sql).toContain('WITH RECURSIVE anc');
     expect(rawQueries[0]?.values).toContain(READER.id);
   });
 

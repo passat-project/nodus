@@ -161,7 +161,7 @@ export class FileStorageProvider implements FileStorage {
     opts: {
       deletedBy: string | null;
       reason: StorageDeleteReason;
-      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void>;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<string[] | void>;
     },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
     const result = await this.txRunner.run(async (tx) => {

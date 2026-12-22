@@ -279,4 +279,30 @@ describe('toast-store dismiss: прочтение на другом устрой
     expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual(['b']);
     expect(useNotificationsToastStore.getState().actions).toEqual({ count: 0, latest: null });
   });
+
+  it('resetSession сбрасывает personal, actions, mutedConversations, snoozedConversations и dnd (W14-13)', () => {
+    useNotificationsToastStore.setState({
+      personal: [
+        {
+          key: 'a',
+          snapshot: snap(1),
+          count: 1,
+          attempt: 0,
+          addedAt: Date.now(),
+        },
+      ],
+      actions: { count: 2, latest: snap(2) },
+      mutedConversations: new Set(['c1']),
+      snoozedConversations: new Set(['c2']),
+      dnd: { enabled: false, start: '23:00', end: '07:00' },
+    });
+
+    useNotificationsToastStore.getState().resetSession();
+    const next = useNotificationsToastStore.getState();
+    expect(next.personal).toEqual([]);
+    expect(next.actions).toEqual({ count: 0, latest: null });
+    expect(next.mutedConversations.size).toBe(0);
+    expect(next.snoozedConversations.size).toBe(0);
+    expect(next.dnd).toEqual({ enabled: true, start: '22:00', end: '08:00' });
+  });
 });

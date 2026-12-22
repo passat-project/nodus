@@ -185,6 +185,7 @@ export function ChannelView({
                 conversationId={conversationId}
                 threadRootId={threadRootId}
                 variant="drill"
+                canPin={canPost}
                 onClose={onCloseThread}
               />
             ) : null}
@@ -254,6 +255,7 @@ export function ChannelView({
                     threadRootId={shownThreadRootId}
                     variant="side"
                     barClass={threadBarClass}
+                    canPin={canPost}
                     onClose={onCloseThread}
                   />
                 </SurfaceVisibilityProvider>

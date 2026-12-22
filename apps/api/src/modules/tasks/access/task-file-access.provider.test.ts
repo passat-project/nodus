@@ -163,4 +163,58 @@ describe('TaskFileAccess (#495, I-TF1/2/4/5)', () => {
     });
     expect(await detached.isTextDenied(FILE_ID)).toBe(true);
   });
+
+  it('textDeniedFileIds батчево выявляет detachedAt, deletedAt, confidential и секретные проекты', async () => {
+    const OPEN_PROJ = '99999999-9999-4999-8999-999999999901';
+    const SECRET_PROJ = '99999999-9999-4999-8999-999999999902';
+    const F_OPEN = '11111111-1111-4111-8111-111111111101';
+    const F_DETACHED = '11111111-1111-4111-8111-111111111102';
+    const F_CONF = '11111111-1111-4111-8111-111111111103';
+    const F_SECRET_PROJ = '11111111-1111-4111-8111-111111111104';
+    const F_DELETED = '11111111-1111-4111-8111-111111111105';
+
+    const links = [
+      { ...makeLink({ projectId: OPEN_PROJ }), fileId: F_OPEN },
+      { ...makeLink({ projectId: OPEN_PROJ }, new Date()), fileId: F_DETACHED },
+      { ...makeLink({ confidential: true }), fileId: F_CONF },
+      { ...makeLink({ projectId: SECRET_PROJ }), fileId: F_SECRET_PROJ },
+      { ...makeLink({ deletedAt: new Date() }), fileId: F_DELETED },
+    ];
+    const attachments = {
+      findByFile: vi.fn(async () => []),
+      findAllByFileIdsForStorage: vi.fn(async () => links),
+      findVisibleTaskIdsForFile: vi.fn(async () => []),
+    };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () =>
+          new Map([
+            [OPEN_PROJ, { status: 'active', visibility: 'open' as const, name: 'Open' }],
+            [SECRET_PROJ, { status: 'active', visibility: 'secret' as const, name: 'Secret' }],
+          ]),
+      ),
+    };
+    const access = new TaskFileAccess(
+      attachments as never,
+      { resolve: vi.fn() } as never,
+      { supplement: vi.fn() } as never,
+      { effectivePermissions: vi.fn() } as never,
+      projects as never,
+    );
+
+    expect(await access.textDeniedFileIds([])).toEqual(new Set());
+    const denied = await access.textDeniedFileIds([
+      F_OPEN,
+      F_DETACHED,
+      F_CONF,
+      F_SECRET_PROJ,
+      F_DELETED,
+      F_OPEN,
+    ]);
+    expect(denied).toEqual(new Set([F_DETACHED, F_CONF, F_SECRET_PROJ, F_DELETED]));
+    expect(attachments.findAllByFileIdsForStorage).toHaveBeenCalledWith(
+      [F_OPEN, F_DETACHED, F_CONF, F_SECRET_PROJ, F_DELETED],
+      undefined,
+    );
+  });
 });

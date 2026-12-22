@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
-import { Loader2, Pause, Play, Sparkles, Trash2 } from 'lucide-react';
+import { Loader2, Play, Sparkles, Trash2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
+import { PauseGlyph } from '../../ui/pause-glyph.js';
 import { SendHexIcon } from '../../ui/send-hex-icon.js';
 import type { ComposerVoiceAction } from '../use-composer-voice.js';
 import { useVoiceDraftPreview } from './use-voice-draft-preview.js';
@@ -149,7 +150,7 @@ export function VoiceLiveBar({
         title={ui.chat.voiceRecordPause}
         className="absolute right-1 bottom-[calc(100%+0.6rem)] z-20 size-8 rounded-full border border-border bg-card text-foreground hover:bg-muted md:static md:size-8 md:shrink-0 md:rounded-lg md:border-transparent md:bg-transparent md:text-muted-foreground md:hover:border-border md:hover:bg-muted/60 md:hover:text-foreground"
       >
-        <Pause className="size-4" strokeWidth={1.75} />
+        <PauseGlyph className="size-4" />
       </Button>
       <VoiceSendButton
         uploading={uploading}
@@ -219,7 +220,7 @@ export function VoiceDraftBar({
           className="size-8 shrink-0 rounded-full bg-info text-info-foreground hover:bg-info/90 hover:text-info-foreground md:size-7"
         >
           {preview.playing ? (
-            <Pause className="size-3.5 fill-current" strokeWidth={1.75} />
+            <PauseGlyph className="size-3.5" />
           ) : (
             <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.75} />
           )}

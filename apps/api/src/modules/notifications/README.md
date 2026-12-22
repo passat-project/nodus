@@ -61,7 +61,7 @@ NotificationPriority>` не даст собрать код без строки.
   один `INSERT … ON CONFLICT DO UPDATE` с `COALESCE` (поле вне патча
   остаётся из строки/дефолта; параллельные патчи разных полей не теряются).
 - `push_subscriptions` (#1283, ADR-0064) — подписки браузеров/телефонов на Web Push
-  (`user_id`, уникальный `endpoint`, ключи `p256dh`/`auth`, `user_agent`).
+  (`user_id`, nullable `session_id` для адресного отзыва по сессии, уникальный `endpoint`, ключи `p256dh`/`auth`, `user_agent`).
   При `WEB_PUSH_ENABLED=false` (дефолт, I11) очередь и воркер не стартуют и не делают
   внешних запросов (`WebPushQueue.isConfigured() === false` → быстрый выход без обращений к БД);
   при `WEB_PUSH_ENABLED=true` одиночные доставки (`DispatchHandler` на
@@ -82,9 +82,9 @@ NotificationPriority>` не даст собрать код без строки.
   RFC 8030) с `Urgency: high` для `urgent`/`high`, уважает DND (кроме `urgent`),
   пропускает `low`, проверяет allowlist официальных push-доменов и DNS-rebinding через
   кастомный `https.Agent`, маскирует текст конфиденциальных писем, секретных проектов
-  и личных встреч календаря (`WebPushPrivacyService`, `CALENDAR_PRIVACY_READER`, fail-closed), удаляет протухшие подписки (`404`/`410`/битые
-  ключи) и отзывает все подписки сотрудника по событиям деактивации, `logout-all`,
-  сброса и смены пароля (`PushRevoke*Handler`). Иконка уведомления — подписанный
+  и личных встреч календаря (`WebPushPrivacyService`, `CALENDAR_PRIVACY_READER`, `isPublicToProject` независимо от `projectId`, fail-closed), удаляет протухшие подписки (`404`/`410`/битые
+  ключи) и отзывает подписки сотрудника по событиям деактивации, `logout-all`,
+  отзыва отдельной сессии (`USER_SESSION_REVOKED`), сброса и смены пароля (`PushRevoke*Handler`). Иконка уведомления — подписанный
   same-origin аватар актора; без фото/при маске — логотип Nodus (#1325).
   Эндпоинты: `/api/v1/notifications/push/{vapid-key,subscriptions,subscriptions/:id}`.
 
@@ -228,7 +228,7 @@ NotificationPriority>` не даст собрать код без строки.
   (`chat.conversation_deleted`, #1688) чистит её уведомления у всех участников
   (`events/chat-conversation-deleted.handler.ts`). Удаление письма
   (`correspondence.letter_deleted`) убирает уведомления письма у всех
-  получателей (источник — `letter`). Каждому затронутому эмитится
+  получателей (источник — `letter`), а `LetterAccessLostHandler` очищает уведомления писем при смене конфиденциальности, ролей, снятии участников и изменении ролевых прав (`ROLE_ACCESS_CHANGED`). `ProjectAccessLostWriter` и `TaskAccessLostWriter` очищают уведомления секретного проекта и его задач при смене видимости `open → secret`, снятии участников и переносе задачи в секретный проект. Каждому затронутому эмитится
   `notification.read`, счётчик «Требуют внимания» пересчитывается штатно.
 - **Доставка**: для 1 получателя и повторов срочных — `notification.dispatch_requested` → outbox → RedisStreamPublisher (`STREAM_MAXLEN = 10_000`, #1281) → gateway → комната `user:{id}` (хендлер `DispatchHandler` пишет `deliveries` и планирует повторы). Для > 1 получателя (#1278, #1281) — пакетная проверка DND (`shouldDeliverBatch`), один multi-row `recordDeliveriesBatch` в той же транзакции и компактный `notification.dispatch_batch` (`{ shared, recipients }` пачками по 200, ~5–6× экономия в `events` и Redis Stream) → `RedisStreamPublisher` → `gateway` разворачивает получателей в штатные `notification.dispatch_requested` по комнатам `user:{id}` (без 1:N нагрузки на `EventDispatcher`). Для `urgent` из пакетного пути повторы ставятся в `UrgentRepeatQueue` после коммита транзакции.
 - **Повторы важного (#177, ревизия 05.10)**: BullMQ `notification-repeat`,

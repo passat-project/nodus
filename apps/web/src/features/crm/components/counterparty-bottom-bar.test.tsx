@@ -59,6 +59,7 @@ describe('CounterpartyBottomBar', () => {
 
     // Подтверждение архивации и отмена/подтверждение
     fireEvent.click(screen.getByRole('button', { name: ui.counterparties.archive }));
+    expect(screen.getByText('ООО Тест')).toBeTruthy();
     const cancelArchive = screen.getByRole('button', { name: ui.common.cancel });
     fireEvent.click(cancelArchive);
 
@@ -74,6 +75,7 @@ describe('CounterpartyBottomBar', () => {
 
     // Подтверждение удаления и закрытие карточки
     fireEvent.click(screen.getByRole('button', { name: ui.counterparties.delete }));
+    expect(screen.getByText('ООО Тест')).toBeTruthy();
     const cancelDelete = screen.getByRole('button', { name: ui.common.cancel });
     fireEvent.click(cancelDelete);
 

@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../../core/http/ssrf-fetch.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../core/http/ssrf-fetch.js')>();
+  return {
+    ...original,
+    pinnedFetch: (target: string, init?: RequestInit) => globalThis.fetch(target, init),
+  };
+});
+
 import { McpClient } from './mcp-client.js';
 
 /**

@@ -190,6 +190,16 @@ export interface ToolContext {
     list: () => Promise<{ id: string; text: string }[]>;
     forget: (id: string) => Promise<boolean>;
   };
+  /** Исключать конфиденциальные сущности и секретные проекты (облачный провайдер, ADR-0044/0050). */
+  excludeConfidential?: boolean;
+  /** Признак того, что в прогоне уже читались внутренние/недоверенные данные. */
+  isTainted?: () => boolean;
+  /** Признак того, что в прогоне читались вложения (`files.*`) — внешние MCP отключаются. */
+  hasSensitiveRead?: () => boolean;
+  /** Белый список нормализованных URL для `ext.exa.web_fetch_exa` (из вопроса и выдачи поиска). */
+  allowedFetchUrls?: ReadonlySet<string>;
+  /** Добавляет URL из выдачи внешнего поиска в белый список прогона. */
+  registerAllowedUrls?: (urls: readonly string[]) => void;
 }
 
 /** Операция API, которую описывает инструмент — для проверки по OpenAPI. */

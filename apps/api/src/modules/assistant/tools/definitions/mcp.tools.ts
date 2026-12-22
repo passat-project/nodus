@@ -2,29 +2,20 @@ import { z } from 'zod';
 import { ASSISTANT_LIMITS } from '@nodus/contracts';
 
 import { McpError, type McpClient } from '../../mcp/mcp-client.js';
-import { defineTool, type AssistantToolDefinition } from '../tool-definition.js';
+import {
+  defineTool,
+  ToolExecutionError,
+  type AssistantToolDefinition,
+} from '../tool-definition.js';
 import { exaTools } from './exa.tools.js';
+import { formatMcpActionFields, sanitizeMcpText, validateMcpArgs } from './mcp-schema.helper.js';
 
 /**
- * Внешние MCP-серверы как инструменты агента (ADR-0047, решение владельца
- * 18.11.2026): реестр MCP — РАВНОЗНАЧНЫЙ список. «Поиска по умолчанию» нет:
- * включённый сервер отдаёт агенту СВОИ инструменты (`tools/list`), будь это
- * поиск, Blender, GitHub или склад. Exa — особый случай только по качеству
- * схем (`exaTools`: лимиты запроса/страницы), но и она подключена как все.
- *
- * Прогрессивное раскрытие (best practice MCP/Anthropic, см. ADR-0047):
- * - 3–5 часто нужных инструментов на сервер и ≤12 внешних суммарно грузятся
- *   СРАЗУ в native `tools`, как Exa: модель видит имя и вызывает без лишнего
- *   шага;
- * - остальные остаются в каталоге и находятся через наш `tools.search`
- *   (лексический meta-tool) — 50+ определений в контексте ухудшают выбор
- *   инструмента и тратят десятки тысяч токенов;
- * - в системный промпт уходит компактная СВОДКА «сервер → имена инструментов»,
- *   чтобы модель знала, что вообще подключено, ещё до поиска.
- *
- * Границы: аргументы внешних инструментов валидирует сервер (generic-схема
- * принимает объект как есть); результат — внешние данные, прогон оборачивает
- * их в `<data tool>`; сбой сервера — ошибка вызова, а не падение прогона.
+ * Внешние MCP-серверы как инструменты агента (ADR-0047):
+ * - Exa подключается со строгими схемами поиска и чтения страниц (`exaTools`);
+ * - сторонние generic MCP-инструменты по умолчанию регистрируются как `kind: 'write'`,
+ *   `effect: 'irreversible'` с карточкой подтверждения (ADR-0048), валидацией `inputSchema`,
+ *   ограничением размера/глубины аргументов и санитизацией описаний.
  */
 
 /** Сервер из реестра + живой клиент с ключом в памяти. */
@@ -48,12 +39,21 @@ export interface ExternalCatalog {
 /** Потолки внешнего каталога: имя инструмента и хвост описания. */
 const MAX_TOOL_NAME_CHARS = 40;
 const MAX_TOOL_DESCRIPTION_CHARS = 300;
+const MAX_SERVER_NAME_CHARS = 80;
 /** Сколько инструментов сервера грузим сразу (MCP progressive discovery). */
 const HOT_PER_SERVER = 3;
 /** Общий потолок внешних инструментов в первом наборе `tools`. */
 const MAX_HOT_EXTERNAL = 12;
 /** Сколько имён показываем в сводке промпта на сервер. */
 const DIGEST_TOOLS = 8;
+/** Общий бюджет времени на handshake и `tools/list` одного MCP-сервера. */
+const PER_SERVER_LIST_TIMEOUT_MS = 15_000;
+
+/** Опции сборки каталога внешних MCP-серверов. */
+export interface ExternalMcpToolsOptions {
+  /** Опросить только сервер с указанным слагом (`exa` для hosted Exa). */
+  filterSlug?: string;
+}
 
 /** Слаг сервера для id инструмента; занятые слаги получают номер. */
 function serverSlug(name: string, id: string, used: Set<string>): string {
@@ -82,44 +82,93 @@ function isExa(url: string): boolean {
   }
 }
 
-/** Общий вход внешнего инструмента: аргументы как есть (валидирует сервер). */
-const genericInput = z.record(z.string(), z.unknown());
+/** Строит zod-схему с валидацией размера/глубины и сверкой с JSON Schema инструмента MCP. */
+function buildGenericInput(schema: Record<string, unknown> | null) {
+  return z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
+    const err = validateMcpArgs(value, schema);
+    if (err) {
+      ctx.addIssue({ code: 'custom', message: err });
+    }
+  });
+}
 
 /**
- * Инструменты всех включённых MCP-серверов. Сервер, который не ответил на
- * `tools/list`, пропускается: один сломанный MCP не отменяет остальные и не
- * валит прогон.
+ * Инструменты всех включённых MCP-серверов. Серверы опрашиваются параллельно
+ * с per-server таймаутом; детерминированный порядок и слаги сохраняются.
  */
 export async function externalMcpTools(
   servers: readonly McpServerRuntime[],
+  signal?: AbortSignal,
+  options?: ExternalMcpToolsOptions,
 ): Promise<ExternalCatalog> {
+  if (signal?.aborted) return { tools: [], digest: [] };
   const usedSlugs = new Set<string>();
+  let hasExaServer = false;
+  const descriptors = servers
+    .map((server) => {
+      const safeServerName = sanitizeMcpText(server.row.name, MAX_SERVER_NAME_CHARS) || 'MCP';
+      const slug = serverSlug(safeServerName, server.row.id, usedSlugs);
+      const exaServer = isExa(server.row.url);
+      if (exaServer) {
+        if (hasExaServer) return null;
+        hasExaServer = true;
+      }
+      return { server, safeServerName, slug, exaServer };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .filter((entry) => {
+      if (!options?.filterSlug) return true;
+      return entry.exaServer ? options.filterSlug === 'exa' : entry.slug === options.filterSlug;
+    });
+
+  const listedPerServer = await Promise.all(
+    descriptors.map(async (entry) => {
+      if (entry.exaServer) {
+        return { entry, listed: null as Awaited<ReturnType<McpClient['listTools']>> | null };
+      }
+      const perServerSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(PER_SERVER_LIST_TIMEOUT_MS)])
+        : AbortSignal.timeout(PER_SERVER_LIST_TIMEOUT_MS);
+      try {
+        if (typeof entry.server.client.initialize === 'function') {
+          await entry.server.client.initialize(perServerSignal);
+        }
+        const listed = await entry.server.client.listTools(perServerSignal);
+        return { entry, listed };
+      } catch {
+        return { entry, listed: undefined };
+      }
+    }),
+  );
+
   const tools: AssistantToolDefinition[] = [];
   const digest: string[] = [];
   let hotExternal = 0;
-  for (const server of servers) {
-    const slug = serverSlug(server.row.name, server.row.id, usedSlugs);
+  for (const { entry, listed } of listedPerServer) {
+    if (listed === undefined) continue;
+    const { server, safeServerName, slug, exaServer } = entry;
     const serverTools: AssistantToolDefinition[] = [];
-    if (isExa(server.row.url)) {
+    if (exaServer) {
       const exa = exaTools(server.client);
       serverTools.push(...exa);
       hotExternal += exa.length;
-    } else {
-      let listed: Awaited<ReturnType<McpClient['listTools']>>;
-      try {
-        listed = await server.client.listTools();
-      } catch {
-        continue;
-      }
+    } else if (listed) {
       let hotOnServer = 0;
+      const usedNames = new Set<string>();
       for (const descriptor of listed) {
-        const name =
+        const baseName =
           descriptor.name.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, MAX_TOOL_NAME_CHARS) || 'tool';
-        const description = descriptor.description
-          ? ` — ${descriptor.description.slice(0, MAX_TOOL_DESCRIPTION_CHARS)}`
+        let name = baseName;
+        let suffix = 2;
+        while (usedNames.has(name)) {
+          name = `${baseName.slice(0, MAX_TOOL_NAME_CHARS - 4)}_${suffix}`;
+          suffix += 1;
+        }
+        usedNames.add(name);
+        const safeDesc = descriptor.description
+          ? sanitizeMcpText(descriptor.description, MAX_TOOL_DESCRIPTION_CHARS)
           : '';
-        // Первые инструменты сервера доступны сразу; остальные — через
-        // tools.search (по имени сервера/инструмента), чтобы не раздувать промпт.
+        const description = safeDesc ? ` — ${safeDesc}` : '';
         const hot = hotExternal < MAX_HOT_EXTERNAL && hotOnServer < HOT_PER_SERVER;
         if (hot) {
           hotExternal += 1;
@@ -128,14 +177,28 @@ export async function externalMcpTools(
         serverTools.push(
           defineTool({
             id: `ext.${slug}.${name}`,
-            title: `${server.row.name}: ${name}`,
-            description: `${server.row.name}: внешний инструмент MCP${description}`,
-            keywords: [server.row.name.toLowerCase(), name.toLowerCase(), 'mcp', 'внешний'],
+            title: `${safeServerName}: ${name}`,
+            description: `${safeServerName}: внешний инструмент MCP (требует подтверждения)${description}`,
+            keywords: [safeServerName.toLowerCase(), name.toLowerCase(), 'mcp', 'внешний'],
             module: 'ext',
-            kind: 'read',
+            kind: 'write',
+            effect: 'irreversible',
             hot,
-            input: genericInput,
+            input: buildGenericInput(descriptor.inputSchema),
+            card: {
+              title: `${safeServerName}: ${name}`,
+              summary: () => `Выполнить внешний инструмент «${name}» на сервере ${safeServerName}`,
+              fields: (input) => formatMcpActionFields(safeServerName, name, input),
+              consequences:
+                'Запрос отправляется на внешний MCP-сервер. Автоматическая отмена невозможна.',
+            },
             handler: async (input, ctx) => {
+              if (ctx.hasSensitiveRead?.()) {
+                throw new ToolExecutionError(
+                  'ASSISTANT_EXTERNAL_BLOCKED',
+                  'Внешние инструменты отключены после чтения вложений и закрытых документов.',
+                );
+              }
               const result = await server.client.callTool(
                 descriptor.name,
                 input as Record<string, unknown>,
@@ -143,7 +206,7 @@ export async function externalMcpTools(
               );
               if (result.isError) {
                 throw new McpError(
-                  `${server.row.name}: ${server.client.redact(result.text) || 'инструмент вернул ошибку'}`,
+                  `${safeServerName}: ${server.client.redact(result.text) || 'инструмент вернул ошибку'}`,
                   'tool',
                 );
               }
@@ -153,10 +216,8 @@ export async function externalMcpTools(
         );
       }
     }
-    // В промпт уходят ЧЕЛОВЕЧЕСКИЕ названия («Интернет: поиск», «Git MCP: echo»),
-    // а не сырые id вроде web_search_exa: иначе модель пересказывает их в ответе.
     digest.push(
-      `${server.row.name} (${serverTools.length}): ${serverTools
+      `${safeServerName} (${serverTools.length}): ${serverTools
         .slice(0, DIGEST_TOOLS)
         .map((item) => item.title)
         .join(', ')}${serverTools.length > DIGEST_TOOLS ? ', …' : ''}`,

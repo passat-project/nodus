@@ -26,11 +26,12 @@ export async function assertCanPostRoot(
   actor: { id: string; permissions: readonly string[] },
   membership: Pick<MemberRow, 'role'>,
   conversation: { type: string; projectId: string | null; permissions: unknown },
+  tx?: TransactionClient,
 ): Promise<void> {
   const permissions = parsePermissions(conversation.permissions);
   const allowed =
     conversation.type === 'project_channel' && conversation.projectId
-      ? await projectChat.canPost(conversation.projectId, actor)
+      ? await projectChat.canPost(conversation.projectId, actor, tx)
       : can(membership.role as 'owner' | 'admin' | 'member', permissions, 'post');
   if (!allowed) {
     throw DomainException.forbidden('Posting in this conversation requires permission');

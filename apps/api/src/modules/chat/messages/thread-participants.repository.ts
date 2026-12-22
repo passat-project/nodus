@@ -37,6 +37,30 @@ export class ThreadParticipantsRepository {
     `);
   }
 
+  /**
+   * Пакетное добавление наблюдателей треда одним SQL-запросом (`unnest`, #1753):
+   * исключает последовательный цикл N вставок внутри транзакции при `@Все` в
+   * больших системных беседах компании. `ON CONFLICT DO NOTHING` не трогает
+   * уже существующие строки участия.
+   */
+  async upsertMany(
+    threadRootId: string,
+    userIds: readonly string[],
+    source: 'author' | 'replier' | 'watcher' | 'mentioned',
+    tx: TransactionClient,
+    initialLastReadSeq?: bigint,
+  ): Promise<void> {
+    if (userIds.length === 0) return;
+    const startSeq =
+      initialLastReadSeq !== undefined && initialLastReadSeq > 0n ? initialLastReadSeq : 0n;
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO thread_participants (thread_root_id, user_id, source, last_read_seq)
+      SELECT ${threadRootId}::uuid, uid, ${source}, ${startSeq.toString()}::bigint
+      FROM unnest(${[...userIds]}::uuid[]) AS uid
+      ON CONFLICT DO NOTHING
+    `);
+  }
+
   /** Снять наблюдение кнопкой: удаляет строку участия (реплай/@ добавят
    *  снова; автор корня вернётся кнопкой «Следить»). */
   async delete(threadRootId: string, userId: string, tx: TransactionClient): Promise<boolean> {

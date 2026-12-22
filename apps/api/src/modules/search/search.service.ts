@@ -20,6 +20,7 @@ import {
   type KbVisibilityReader,
 } from '../../core/ports/kb-visibility.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import {
   CHAT_MEMBERSHIP_READER,
   type ChatMembershipReader,
@@ -113,6 +114,8 @@ export class SearchService {
       nextCursor: null,
       total: 0,
       totalCapped: false,
+      facets: { types: {} as Record<string, number> },
+      hint: null as SearchResponse['hint'],
       mode: effectiveMode as 'semantic' | 'instant',
       semanticAvailable,
       ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
@@ -120,7 +123,6 @@ export class SearchService {
     if (indexEmpty || types.length === 0) {
       return this.finish(actor, request, startedAt, {
         ...emptyBase,
-        facets: { types: {} },
         hint: indexEmpty ? 'index_empty' : null,
       });
     }
@@ -129,10 +131,10 @@ export class SearchService {
       ? (precomputedProjects ?? (await this.projects.viewScopeFor(actor)).visibleProjectIds)
       : [];
     if (request.projectId && !visibleProjectIds.includes(request.projectId)) {
+      const zeroFacets = Object.fromEntries(enabledTypes.map((type) => [type, 0]));
       return this.finish(actor, request, startedAt, {
         ...emptyBase,
-        facets: { types: Object.fromEntries(enabledTypes.map((type) => [type, 0])) },
-        hint: null,
+        facets: { types: zeroFacets },
       });
     }
     const effectiveBoostProjectId =
@@ -144,9 +146,15 @@ export class SearchService {
       !restrictToKbSpaces &&
       !request.conversationId &&
       (enabledTypes.includes('letter') || enabledTypes.includes('project'));
-    const [counterpartyIds, instantHasTerms] = await Promise.all([
+    const effectiveExcludeConfidential =
+      request.excludeConfidential === true || AiPrivacyContext.shouldExcludeConfidential();
+    const needSecretGuard = effectiveExcludeConfidential || requestedMode === 'semantic';
+    const [counterpartyIds, instantHasTerms, secretProjectIds] = await Promise.all([
       needCounterparties ? this.counterparties.searchIds(request.q, 20) : Promise.resolve([]),
       requestedMode === 'instant' ? this.repo.hasSearchTerms(request.q) : Promise.resolve(null),
+      needSecretGuard && this.projects.allSecretProjectIds
+        ? this.projects.allSecretProjectIds()
+        : Promise.resolve<string[]>([]),
     ]);
     const baseSqlParams: SearchSqlParams = {
       q: request.q,
@@ -160,7 +168,8 @@ export class SearchService {
       boostProjectId: effectiveBoostProjectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
-      excludeConfidential: request.excludeConfidential === true,
+      excludeConfidential: effectiveExcludeConfidential,
+      ...(secretProjectIds.length > 0 ? { secretProjectIds } : {}),
       from: request.from ? parseSearchFrom(request.from) : undefined,
       toExclusive: request.to ? parseSearchToExclusive(request.to) : undefined,
       counterpartyIds,
@@ -175,21 +184,11 @@ export class SearchService {
         const semanticOutcome = await this.semantic.search(baseSqlParams, signal, priority);
         // Клиент закрыл соединение: не тратим БД/порты на fallback и не пишем фантомную аналитику.
         if (signal?.aborted) {
-          return {
-            items: [],
-            nextCursor: null,
-            total: 0,
-            totalCapped: false,
-            facets: { types: {} },
-            tookMs: Math.max(0, Date.now() - startedAt),
-            hint: null,
-            mode: requestedMode,
-            semanticAvailable,
-          };
+          return { ...emptyBase, mode: requestedMode, tookMs: Math.max(0, Date.now() - startedAt) };
         }
         if (!semanticOutcome.degraded) {
           const rows = semanticOutcome.rows.slice(0, request.limit);
-          const items = await this.toHits(actor, rows, request.q);
+          const items = await this.toHits(actor, rows, request.q, enabledTypes);
           return this.finish(actor, request, startedAt, {
             items,
             nextCursor:
@@ -212,14 +211,9 @@ export class SearchService {
     const hasTerms = instantHasTerms ?? (await this.repo.hasSearchTerms(request.q));
     if (!hasTerms) {
       return this.finish(actor, request, startedAt, {
-        items: [],
-        nextCursor: null,
-        total: 0,
-        totalCapped: false,
-        facets: { types: {} },
+        ...emptyBase,
         hint: 'stopwords',
         mode: 'instant',
-        semanticAvailable,
         ...(degradedToInstant ? { degradedToInstant: true } : {}),
       });
     }
@@ -230,7 +224,7 @@ export class SearchService {
     const counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
     const matched = types.reduce((sum, type) => sum + (counts.get(type) ?? 0), 0);
     const rows = page.rows.slice(0, request.limit);
-    const items = await this.toHits(actor, rows, request.q);
+    const items = await this.toHits(actor, rows, request.q, enabledTypes);
 
     return this.finish(actor, request, startedAt, {
       items,
@@ -287,7 +281,7 @@ export class SearchService {
     });
     if (rows.length === 0) return { groups };
 
-    const hits = await this.toHits(actor, rows, '');
+    const hits = await this.toHits(actor, rows, '', enabledMentionTypes);
     for (const hit of hits) {
       if (hit.type === 'task') groups.task.push(hit as SearchTaskHit);
       else if (hit.type === 'letter') groups.letter.push(hit as SearchLetterHit);
@@ -322,15 +316,21 @@ export class SearchService {
     actor: AuthUser,
     rows: readonly SearchResultRow[],
     query: string,
+    enabledTypes?: readonly SearchSourceType[],
   ): Promise<SearchResponse['items']> {
-    const deps = {
-      repo: this.repo,
-      projects: this.projects,
-      counterparties: this.counterparties,
-      users: this.users,
-      chat: this.chat,
-      kb: this.kb,
-    };
-    return hydrateSearchHits(deps, actor, rows, query);
+    return hydrateSearchHits(
+      {
+        repo: this.repo,
+        projects: this.projects,
+        counterparties: this.counterparties,
+        users: this.users,
+        chat: this.chat,
+        kb: this.kb,
+      },
+      actor,
+      rows,
+      query,
+      enabledTypes,
+    );
   }
 }

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   TASK_EVENTS,
   type DomainEvent,
@@ -6,6 +6,7 @@ import {
   type TaskAttachmentAddedPayload,
 } from '@nodus/contracts';
 
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { DerivativesQueue } from '../derivatives/derivatives.queue.js';
 import { DerivativesService } from '../derivatives/derivatives.service.js';
 import { FilesRepository } from '../files.repository.js';
@@ -23,13 +24,16 @@ export class TaskAttachmentDerivativesHandler implements DomainEventHandler<Task
     private readonly files: FilesRepository,
     private readonly derivatives: DerivativesService,
     private readonly queue: DerivativesQueue,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
   async handle(event: DomainEvent<TaskAttachmentAddedPayload>): Promise<void> {
+    if (this.flags && !(await this.flags.isEnabled('tasks'))) return;
     const fileId = event.payload?.fileId;
     if (!fileId) return;
     const file = await this.files.findById(fileId);
-    if (!file || !this.derivatives.shouldGeneratePdf(file.name)) return;
+    if (!file || file.scanStatus === 'infected' || !this.derivatives.shouldGeneratePdf(file.name))
+      return;
     await this.queue.enqueuePdf(fileId, file.version);
   }
 }

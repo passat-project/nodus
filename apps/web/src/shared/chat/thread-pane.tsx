@@ -17,6 +17,7 @@ import {
   useThreadMessages,
   useThreadStates,
 } from './chat-queries.js';
+import { canPostFeed } from './conversations.js';
 import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
@@ -70,6 +71,7 @@ export const ThreadPane = memo(function ThreadPane({
   threadRootId,
   variant = 'drill',
   barClass = 'h-12',
+  canPin,
   onClose,
 }: {
   conversationId: string;
@@ -78,6 +80,8 @@ export const ThreadPane = memo(function ThreadPane({
   /** Высота бара треда = высота бара хоста (линии border-b продолжаются
    *  друг в друга — канон панели беседы, `headerClass`). */
   barClass?: string;
+  /** Явное право закреплять/откреплять (для проектного канала прокидывается `canPost`). */
+  canPin?: boolean;
   onClose: () => void;
 }) {
   const scope = `thread:${threadRootId}`;
@@ -155,6 +159,14 @@ export const ThreadPane = memo(function ThreadPane({
   const selectionActive = selection.selectionActive;
   const selectedSet = selection.selectedSet;
 
+  const queryClient = useQueryClient();
+  const { data: conversationsData } = useConversations();
+  const conversation =
+    conversationsData?.items.find((c) => c.id === conversationId) ??
+    cachedConversation(queryClient, conversationId) ??
+    null;
+  const effectiveCanPin = canPin ?? (conversation ? canPostFeed(conversation) : true);
+
   const blocks = useMemo(
     () =>
       buildThreadBlocks({
@@ -168,8 +180,20 @@ export const ThreadPane = memo(function ThreadPane({
         selectedSet,
         live,
         hasMore,
+        canPin: effectiveCanPin,
       }),
-    [align, conversationId, hasMore, root, rootMine, runs, scope, selectedSet, selectionActive],
+    [
+      align,
+      conversationId,
+      effectiveCanPin,
+      hasMore,
+      root,
+      rootMine,
+      runs,
+      scope,
+      selectedSet,
+      selectionActive,
+    ],
   );
   // Плавный подъём ленты треда при добавлении нового ответа у низа (#1525) — ДО `useFeedWindow`.
   const windowApiRef = useRef<FeedWindowApi | null>(null);
@@ -193,12 +217,6 @@ export const ThreadPane = memo(function ThreadPane({
     enabled: true,
     compensateGrowth: false,
   });
-  const queryClient = useQueryClient();
-  const { data: conversationsData } = useConversations();
-  const conversation =
-    conversationsData?.items.find((c) => c.id === conversationId) ??
-    cachedConversation(queryClient, conversationId) ??
-    null;
   // Квитанции просмотров (#102 р.2, #1516): наблюдаем ТОЛЬКО ответы треда
   // (`replies`), а не корневой пост — иначе просмотр корня в пустом треде
   // слал бы квитанцию треда с seq ленты; в readOnly квитанции отключены.

@@ -75,6 +75,9 @@ const IDEMPOTENCY_EXCLUDED_PATTERNS: readonly RegExp[] = [
   /^\/api\/v1\/directory\/invitations\/[^/]+\/reissue$/,
   /^\/api\/v1\/directory\/users\/[^/]+\/password-reset$/,
   /^\/api\/v1\/assistant\/transcribe$/,
+  // Диагностические проверки подключения ИИ/MCP не мутируют состояние и не должны кэшироваться в Redis.
+  /^\/api\/v1\/settings\/ai\/providers\/[^/]+\/test$/,
+  /^\/api\/v1\/settings\/ai\/mcp\/[^/]+\/test$/,
   // Бинарные Excel-выгрузки (StreamableFile): не мутируют состояние и не сериализуются в JSON.
   /^\/api\/v1\/home\/dashboard\/export\.xlsx$/,
   /^\/api\/v1\/reports\/[^/]+\/export\.xlsx$/,

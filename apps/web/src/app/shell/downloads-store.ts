@@ -17,6 +17,7 @@ import {
   registerDownloadsListener,
   type DesktopDownloadOpenResult,
 } from '../../shared/desktop/desktop-bridge.js';
+import { registerSessionReset } from '../../shared/session-reset.js';
 
 /** Автоскрытие компактного уведомления после завершения загрузки (#1104, #1358). */
 export const DOWNLOAD_TOAST_HIDE_MS = 2000;
@@ -70,6 +71,8 @@ interface DownloadsState {
 let autoHideTimer: ReturnType<typeof setTimeout> | undefined;
 let bridgeWired = false;
 let bridgeCleanups: Array<() => void> = [];
+/** Счётчик поколений сессии для отсечения устаревших in-flight ответов IPC (#1709). */
+let sessionGen = 0;
 
 /** Отменить запланированное автоскрытие компактного уведомления. */
 function clearAutoHide(): void {
@@ -171,11 +174,13 @@ export const useDownloadsStore = create<DownloadsState>((set, get) => ({
   },
 
   clearHistory: async () => {
-    // Оптимистичная очистка (I4) с откатом при отказе/недоступности команды моста.
+    // Оптимистичная очистка (I4) с откатом при отказе/недоступности команды моста
+    // и проверкой поколения сессии, чтобы не восстановить записи чужого аккаунта (#1709).
+    const gen = sessionGen;
     const previous = get().entries;
     set({ entries: [] });
     const cleared = await desktopDownloadsClear();
-    if (!cleared) {
+    if (!cleared && gen === sessionGen) {
       set((state) => ({
         entries: [
           ...state.entries,
@@ -208,7 +213,9 @@ export function ensureDownloadsInitialized(): void {
     registerDownloadProgressListener(onDownloadProgress),
     registerDownloadsListener(onDownloadFinished),
   ];
+  const gen = sessionGen;
   void desktopDownloadsList().then((list) => {
+    if (gen !== sessionGen) return;
     if (list) {
       useDownloadsStore.setState((state) => {
         // Не затираем живые события, успевшие прилететь до ответа downloads_list.
@@ -225,8 +232,9 @@ export function ensureDownloadsInitialized(): void {
   });
 }
 
-/** Сброс стора и таймеров (только для unit-тестов). */
-export function resetDownloadsStoreForTests(): void {
+/** Сброс пользовательского состояния загрузок при выходе или смене аккаунта (#1709). */
+function resetDownloadsSession(): void {
+  sessionGen += 1;
   clearAutoHide();
   bridgeCleanups.forEach((off) => off());
   bridgeCleanups = [];
@@ -238,6 +246,15 @@ export function resetDownloadsStoreForTests(): void {
     panelMode: 'closed',
     toastIds: [],
     hovered: false,
-    frameHostMounted: false,
   });
+}
+
+registerSessionReset(() => {
+  resetDownloadsSession();
+});
+
+/** Сброс стора и таймеров (только для unit-тестов). */
+export function resetDownloadsStoreForTests(): void {
+  resetDownloadsSession();
+  useDownloadsStore.setState({ frameHostMounted: false });
 }

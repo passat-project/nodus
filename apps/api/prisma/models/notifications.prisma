@@ -95,6 +95,8 @@ model NotificationSetting {
 model PushSubscription {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @map("user_id") @db.Uuid
+  /// Идентификатор сессии (`sid`), из которой зарегистрирована подписка (для адресного отзыва).
+  sessionId String?  @map("session_id") @db.Uuid
   /// URL push-сервиса (Apple APNs / Google FCM / Mozilla autopush), только https://.
   endpoint  String   @unique
   /// Публичный ECDH-ключ браузера (base64url, RFC 8291).
@@ -107,6 +109,7 @@ model PushSubscription {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@index([userId])
+  @@index([userId, sessionId])
   @@map("push_subscriptions")
 }
 

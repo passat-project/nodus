@@ -273,7 +273,6 @@ export const currentAuthUser: AuthUser = {
     Permission.USER_MANAGE,
     Permission.TASK_CREATE,
     Permission.TASK_MANAGE_ANY,
-    Permission.CORRESPONDENCE_REGISTER,
     Permission.CORRESPONDENCE_RESOLVE,
     Permission.SETTINGS_UI_DEFAULTS,
     Permission.PORTAL_SETTINGS_MANAGE,

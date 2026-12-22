@@ -128,10 +128,10 @@ describe('обработчики outbox → проекция поиска (#952)
     await runner.run(event(KB_EVENTS.SPACE_ARCHIVED, { spaceId: 's1' }));
     await runner.run(event(KB_EVENTS.SPACE_RESTORED, { spaceId: 's1' }));
 
-    expect(index.indexIds).toHaveBeenCalledWith('kb_page', ['p1', 'p2']);
+    expect(index.indexIds).toHaveBeenCalledWith('kb_page', ['p1', 'p2'], { clearTombstones: true });
     expect(index.removeIds).toHaveBeenCalledWith('kb_page', ['p3']);
     expect(index.removeBySpace).toHaveBeenCalledWith('s1');
-    expect(index.indexBySpace).toHaveBeenCalledWith('s1');
+    expect(index.indexBySpace).toHaveBeenCalledWith('s1', { clearTombstones: true });
   });
 
   it('chat.voice_transcribed (#1241): переиндексирует сообщение только при ready', async () => {

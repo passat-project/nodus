@@ -85,10 +85,9 @@ export default defineConfig(({ command, mode }) => {
       ws: true,
     },
   };
-  // Ключ с ^ — RegExp (докам vite): версионный префикс DS 302-редиректит
-  // статик на /<версия>-<хэш>/web-apps/... (кэш-бастинг), корневые пути —
-  // остальное; канал ко-эдитинга /doc/ — вебсокет.
-  const officePaths = String.raw`^/(web-apps|sdkjs|sdkjs-plugins|fonts|dictionaries|cache|doc|converter|command|docbuilder|welcome|healthcheck|[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]+)`;
+  // Ключ с ^ — RegExp (докам vite): проксируются строго браузерные пути DS
+  // (синхронно с infra/nginx/web.conf, #1709); служебные S2S-пути закрыты.
+  const officePaths = String.raw`^/([0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]+/)?(web-apps|sdkjs|sdkjs-plugins|fonts|dictionaries|cache|doc|document_editor_service_worker\.js|meta/formats)(/|$)`;
   proxy[officePaths] = {
     target: officeTarget,
     // БЕЗ changeOrigin: Host остаётся браузерным — DS строит ссылки на

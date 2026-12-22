@@ -10,6 +10,7 @@ import { useAuthStore } from '../../../shared/auth-store.js';
 import { fetchKbPage, fetchKbSpace, fetchKbTree } from '../api/kb-api.js';
 import { kbKeys } from '../api/kb-keys.js';
 import { useKbPage, useKbSpaces } from '../api/kb-queries.js';
+import { isKbNotFoundOrForbidden, KbErrorState } from '../components/kb-error-state.js';
 import { KbSpaceDialog } from '../components/kb-space-dialog.js';
 import { KbSpaceSwitcher } from '../components/kb-space-switcher.js';
 import { KbSpaceWorkspace } from '../components/kb-space-workspace.js';
@@ -35,6 +36,8 @@ export function KbPage() {
   const [lastSpaceId, setLastSpaceId] = useState<string | null>(null);
   /** Номер последнего запроса переключения базы: отсекает устаревший ответ при быстрых повторных кликах (#1219). */
   const switchSeqRef = useRef(0);
+  /** Синхронный сброс редактора рабочей зоны до перехода, исключающий двойной `confirm` (#1709). */
+  const resetEditorRef = useRef<(() => void) | null>(null);
 
   const canCreateSpace = useAuthStore((s) =>
     Boolean(
@@ -43,11 +46,19 @@ export function KbPage() {
     ),
   );
 
-  const { data: spacesData, isLoading: spacesLoading } = useKbSpaces();
+  const {
+    data: spacesData,
+    isLoading: spacesLoading,
+    isError: spacesError,
+    error: spacesErrorObj,
+    refetch: refetchSpaces,
+  } = useKbSpaces();
   const {
     data: directPage,
     isLoading: directPageLoading,
     isError: directPageError,
+    error: directPageErrorObj,
+    refetch: refetchDirectPage,
   } = useKbPage(params.pageId ?? null);
 
   const spaces = useMemo(() => spacesData?.items ?? [], [spacesData?.items]);
@@ -78,14 +89,23 @@ export function KbPage() {
     params.pageId && !resolvedSpaceId && !rememberedSpaceId && directPageLoading,
   );
 
+  const requestedSpaceMissing = Boolean(
+    params.spaceId &&
+    !params.pageId &&
+    !spacesLoading &&
+    !spacesError &&
+    !spaces.some((s) => s.id === params.spaceId),
+  );
+
   // Определяем активную базу: текущая статья → URL spaceId → последняя открытая база → первая доступная.
-  const activeSpaceId = waitingInitialDirectPage
-    ? null
-    : (resolvedSpaceId ??
-      rememberedSpaceId ??
-      corporateSpaces[0]?.id ??
-      projectSpaces[0]?.id ??
-      null);
+  const activeSpaceId =
+    waitingInitialDirectPage || requestedSpaceMissing
+      ? null
+      : (resolvedSpaceId ??
+        rememberedSpaceId ??
+        corporateSpaces[0]?.id ??
+        projectSpaces[0]?.id ??
+        null);
 
   const selectedPageId = params.pageId ?? null;
 
@@ -101,6 +121,7 @@ export function KbPage() {
       return;
     }
     if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
+    resetEditorRef.current?.();
     setWorkspaceDirty(false);
     const seq = ++switchSeqRef.current;
     void (async () => {
@@ -153,12 +174,39 @@ export function KbPage() {
     void navigate({ to: '/company/kb/pages/$pageId', params: { pageId } });
   };
 
-  if (params.pageId && directPageError) {
+  if (
+    params.pageId &&
+    directPageError &&
+    (!directPage || isKbNotFoundOrForbidden(directPageErrorObj))
+  ) {
+    return (
+      <KbErrorState
+        error={directPageErrorObj}
+        notFoundTitle={t.notFoundTitle}
+        notFoundHint={t.notFoundHint}
+        onRetry={() => void refetchDirectPage()}
+        onBack={() => void navigate({ to: '/company/kb' })}
+      />
+    );
+  }
+
+  if (spacesError && (!activeSpaceId || isKbNotFoundOrForbidden(spacesErrorObj))) {
+    return (
+      <KbErrorState
+        error={spacesErrorObj}
+        notFoundTitle={t.spaceNotFoundTitle}
+        notFoundHint={t.spaceNotFoundHint}
+        onRetry={() => void refetchSpaces()}
+      />
+    );
+  }
+
+  if (requestedSpaceMissing) {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-card p-8 text-center">
         <BookOpen className="mb-3 size-10 text-muted-foreground/50" />
-        <h2 className="text-lg font-semibold text-foreground">{t.notFoundTitle}</h2>
-        <p className="mt-1 max-w-md text-sm text-muted-foreground">{t.notFoundHint}</p>
+        <h2 className="text-lg font-semibold text-foreground">{t.spaceNotFoundTitle}</h2>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">{t.spaceNotFoundHint}</p>
         <Button
           type="button"
           className="mt-4"
@@ -192,6 +240,7 @@ export function KbPage() {
           selectedPageId={selectedPageId}
           onSelectPage={handleSelectPage}
           onDirtyChange={setWorkspaceDirty}
+          resetEditorRef={resetEditorRef}
           renderSpaceSwitcher={({ canManage, onOpenSettings }) => (
             <KbSpaceSwitcher
               spaces={spaces}

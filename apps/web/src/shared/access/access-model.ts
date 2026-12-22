@@ -55,8 +55,10 @@ export function roleCell(input: {
   if (!input.canManage) {
     return { granted, disabled: true, hint: ui.access.readOnlyHint };
   }
+  // Операционные права очередей кадров и канцелярии, делегируемые `core.admin` (#1485, #1757).
   const canDelegate =
-    input.permission === Permission.ABSENCE_APPROVE &&
+    (input.permission === Permission.ABSENCE_APPROVE ||
+      input.permission === Permission.CORRESPONDENCE_REGISTER) &&
     input.actorPermissions.includes(Permission.CORE_ADMIN);
   if (!granted && !input.actorPermissions.includes(input.permission) && !canDelegate) {
     return { granted, disabled: true, hint: ui.access.notHeldHint };

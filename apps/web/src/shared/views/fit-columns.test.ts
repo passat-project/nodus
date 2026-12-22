@@ -160,4 +160,16 @@ describe('fitColumnWidths', () => {
     const result = widths([column({ id: 'a', locked: true, base: 20, min: 48, max: 200 })], 0);
     expect(result).toEqual({ a: 48 });
   });
+
+  it('ручная ширина может превышать авто-max в пределах manualMax (#1764)', () => {
+    const result = widths(
+      [
+        column({ id: 'manual', locked: true, base: 1400, min: 160, max: 800, manualMax: 4000 }),
+        column({ id: 'auto', content: 1200, min: 160, max: 800, manualMax: 4000 }),
+      ],
+      2500,
+    );
+    expect(result.manual).toBe(1400);
+    expect(result.auto).toBe(800);
+  });
 });

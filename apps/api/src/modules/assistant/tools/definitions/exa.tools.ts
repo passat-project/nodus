@@ -1,8 +1,41 @@
 import { z } from 'zod';
 
-import { McpError, type McpClient } from '../../mcp/mcp-client.js';
-import { defineTool, type AssistantToolDefinition } from '../tool-definition.js';
+import { isPrivateAddress, McpError, type McpClient } from '../../mcp/mcp-client.js';
+import {
+  defineTool,
+  ToolExecutionError,
+  type AssistantToolDefinition,
+} from '../tool-definition.js';
 import { exaMeta } from './meta/exa.meta.js';
+import { extractHttpUrls, normalizeFetchUrl } from './mcp-schema.helper.js';
+
+/** Внутренние суффиксы, запрещённые для внешнего чтения страниц. */
+const FORBIDDEN_FETCH_SUFFIXES = ['.localhost', '.local', '.internal'];
+const FORBIDDEN_FETCH_HOSTS = new Set([
+  'localhost',
+  'ip6-localhost',
+  'ip6-loopback',
+  'localhost.localdomain',
+]);
+
+/** Проверяет, что адрес указывает на публичный хост без логина/пароля и приватных адресов. */
+function isPublicFetchUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.username !== '' || url.password !== '') return false;
+    const host = url.hostname
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '')
+      .replace(/\.+$/, '');
+    if (!host || !host.includes('.')) return false;
+    if (FORBIDDEN_FETCH_HOSTS.has(host)) return false;
+    if (FORBIDDEN_FETCH_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false;
+    if (isPrivateAddress(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Внешние инструменты интернета через MCP-сервер (#901, ADR-0046): поиск и
@@ -45,19 +78,11 @@ const fetchInput = z.object({
     .url()
     .max(2_000)
     .refine((value) => /^https?:\/\//i.test(value), 'Нужен адрес http(s)')
-    // Логин/пароль в URL уехали бы во внешний сервис и в логи — их не пускаем
-    // (ревью #901).
-    .refine((value) => {
-      // refine-ы выполняются и после провала `z.url()`: мусор не должен
-      // бросать исключение из схемы (иначе валидация падает 500).
-      try {
-        const url = new URL(value);
-        return url.username === '' && url.password === '';
-      } catch {
-        return false;
-      }
-    }, 'Адрес без логина и пароля')
-    .describe('Полный адрес страницы из результатов поиска'),
+    .refine(
+      isPublicFetchUrl,
+      'Допустимы только публичные адреса без логина, пароля и внутренних хостов',
+    )
+    .describe('Полный адрес страницы из результатов поиска или вопроса сотрудника'),
 });
 
 /**
@@ -105,7 +130,20 @@ export function exaTools(client: McpClient): AssistantToolDefinition[] {
     kind: 'read',
     hot: true,
     input: searchInput,
+    card: {
+      title: 'Поиск в интернете (Exa)',
+      summary: (input) =>
+        `Выполнить внешний поисковый запрос: «${String(input.query ?? '').slice(0, 120)}»`,
+      fields: (input) => [{ label: 'Запрос', value: String(input.query ?? '').slice(0, 400) }],
+      consequences: 'Запрос будет отправлен во внешний сервис поиска Exa.',
+    },
     handler: async (input, ctx) => {
+      if (ctx.hasSensitiveRead?.()) {
+        throw new ToolExecutionError(
+          'ASSISTANT_EXTERNAL_BLOCKED',
+          'Внешний поиск отключён после чтения вложений и закрытых документов. Задайте отдельный вопрос.',
+        );
+      }
       const result = await client.callTool(
         EXA_SEARCH_MCP_TOOL,
         {
@@ -115,8 +153,8 @@ export function exaTools(client: McpClient): AssistantToolDefinition[] {
         ctx.signal,
       );
       const text = assertToolOk(client, result, 'Поиск в интернете не выполнен');
-      // Обёртку блока данных добавляет цикл прогона (asToolData): здесь —
-      // чистый текст сервера, без двойных маркеров.
+      const foundUrls = extractHttpUrls(text);
+      if (foundUrls.length > 0) ctx.registerAllowedUrls?.(foundUrls);
       return { text };
     },
   });
@@ -126,17 +164,44 @@ export function exaTools(client: McpClient): AssistantToolDefinition[] {
     id: EXA_FETCH_TOOL_ID,
     title: 'Интернет: страница',
     description:
-      'Чтение страницы интернета по адресу (Exa): полный текст в Markdown для фактов, норм и цен. Адрес бери из результатов ext.exa.web_search_exa; содержимое портала и файлы сюда не отправляй.',
+      'Чтение страницы интернета по адресу (Exa): полный текст в Markdown для фактов, норм и цен. Адрес бери из результатов ext.exa.web_search_exa или вопроса сотрудника; содержимое портала и файлы сюда не отправляй.',
     keywords: ['страница', 'сайт', 'прочитать', 'url', 'fetch', 'web_fetch_exa'],
     module: 'ext',
     kind: 'read',
     hot: true,
     input: fetchInput,
+    card: {
+      title: 'Чтение веб-страницы (Exa)',
+      summary: (input) => {
+        const clean = normalizeFetchUrl(String(input.url ?? '')) ?? String(input.url ?? '');
+        return `Открыть внешнюю страницу ${clean.slice(0, 160)}`;
+      },
+      fields: (input) => {
+        const clean = normalizeFetchUrl(String(input.url ?? '')) ?? String(input.url ?? '');
+        return [{ label: 'Адрес', value: clean.slice(0, 500) }];
+      },
+      consequences: 'Адрес страницы будет передан во внешний сервис Exa.',
+    },
     handler: async (input, ctx) => {
+      if (ctx.hasSensitiveRead?.()) {
+        throw new ToolExecutionError(
+          'ASSISTANT_EXTERNAL_BLOCKED',
+          'Внешнее чтение страниц отключено после обращения к вложениям и закрытым документам.',
+        );
+      }
+      // Fail-closed: без явно переданного белого списка адресов чтение страницы запрещено.
+      const normalized = normalizeFetchUrl(input.url);
+      if (!normalized || !ctx.allowedFetchUrls || !ctx.allowedFetchUrls.has(normalized)) {
+        throw new ToolExecutionError(
+          'ASSISTANT_FETCH_URL_NOT_ALLOWED',
+          'Можно открывать только адреса из результатов поиска или сообщения сотрудника',
+        );
+      }
+      // Передаём строго нормализованный URL (без #fragment), прошедший проверку белого списка.
       const result = await client.callTool(
         EXA_FETCH_MCP_TOOL,
         {
-          urls: [input.url],
+          urls: [normalized],
           maxCharacters: MAX_FETCH_CHARS,
         },
         ctx.signal,

@@ -88,7 +88,9 @@ export function fitSingleBox(
   return { width: Math.round(w), height: Math.round(h) };
 }
 
-const TILE_CLASS = 'relative min-w-0 overflow-hidden bg-muted';
+// Ринг-волосок по внутренним границам плитки (#1558 п.1): светлый скриншот
+// не сливается с пузырём; inset — углы режутся скруглением пузыря в обе темы.
+const TILE_CLASS = 'relative min-w-0 overflow-hidden bg-muted ring-1 ring-inset ring-foreground/10';
 
 function GalleryTile({
   image,

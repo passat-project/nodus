@@ -31,7 +31,7 @@ export class LetterConfidentialTextHandler implements DomainEventHandler<Record<
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (event.payload?.confidential === true) {
+    if (isLetterMarkedConfidential(event.payload)) {
       await dropTextCache(
         this.files,
         this.purger,
@@ -75,6 +75,19 @@ export class LetterDeletedTextHandler implements DomainEventHandler<Record<strin
       'letter_deleted',
     );
   }
+}
+
+/** Проверяет явный переход письма в конфиденциальный режим (исключает спам `file.text_purged` на обычных PATCH, #1709). */
+function isLetterMarkedConfidential(payload: Record<string, unknown> | undefined): boolean {
+  if (!payload) return false;
+  if (Array.isArray(payload.changes)) {
+    return payload.changes.some((entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const change = entry as { field?: unknown; to?: unknown };
+      return change.field === 'confidential' && (change.to === true || change.to === 'true');
+    });
+  }
+  return payload.confidential === true;
 }
 
 /** Проверяет, что событие фиксирует явное снятие грифа `confidential: true → false` (#1275). */
@@ -126,7 +139,7 @@ async function restoreTextCache(
   const found = await files.findByIds(fileIds);
   let queued = 0;
   for (const file of found) {
-    if (file.scanStatus === 'infected') continue;
+    if (file.scanStatus === 'infected' || file.derivedFrom != null) continue;
     if (!detectOcrFileKind(file.name, file.mime)) continue;
     await ocrQueue.enqueueTriage(file.id, 'letter', file.version);
     queued += 1;

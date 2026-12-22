@@ -79,7 +79,7 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь
   PDF-копий — тяжёлая работа вне HTTP-запроса.
 - `file_objects`/`file_versions` — только через `FilesRepository`.
-- **Админ-модуль «Хранилище» (`admin/`, #1238, #1609):** 17 маршрутов `/api/v1/admin/storage/*` под `portal.settings.manage` (без фичефлага, ядро). Проекция `file_usage_index` строится через `StorageUsageRegistry` (`core/ports/storage-usage.registry.ts`, 5 контрибьюторов: `chat`, `correspondence`, `kb`, `directory`, `views`). Единая 30-дневная корзина (`FilesTrashRepository`, `FilesTrashPurgeJob`/`Sweeper`), сжатие версий ONLYOFFICE (`FilesVersionsPruneRepository`), 2-шаговая сверка сирот бакета SILO (`StorageS3OrphansService`), метрики диска/S.M.A.R.T. физических накопителей из read-only JSON (`STORAGE_DISKS_HEALTH_PATH`, сборщик хоста `scripts/prod-disks-health.mjs`)/PostgreSQL/бэкапа (`StorageSystemMetricsService`, строго fail-soft без привилегий и `/dev/*`). Официальные письма защищены (`409 STORAGE_FILE_PROTECTED`), конфиденциальные скрыты без `correspondence.view_confidential`, ссылки контента в админ-API отсутствуют.
+- **Админ-модуль «Хранилище» (`admin/`, #1238, #1609, #1709):** 17 маршрутов `/api/v1/admin/storage/*` под `portal.settings.manage` (без фичефлага, ядро). Проекция `file_usage_index` строится через `StorageUsageRegistry` (`core/ports/storage-usage.registry.ts`, 7 контрибьюторов: `chat`, `correspondence`, `kb`, `tasks`, `reports`, `directory`, `views`) с массивом раздельных доменов `privacy_domains` (`letter_confidential`, `secret_project`, `private_task`, `personal_report`, `restricted_kb`). Актуализация проекции выполняется фоновой очередью BullMQ `StorageMaintenanceQueue` (keyset-пагинация, батчевый `unnest`-upsert, heartbeat-лок, периодическая сверка раз в 6 ч) и подписчиком `StoragePrivacyIndexHandler`. Единая 30-дневная корзина (`FilesTrashRepository`, `FilesTrashPurgeJob`/`Sweeper`), сжатие версий ONLYOFFICE (`FilesVersionsPruneRepository`), 2-шаговая сверка сирот бакета SILO (`StorageS3OrphansService` с лимитом кэша и heartbeat-локом), метрики диска/S.M.A.R.T. физических накопителей из read-only JSON (`STORAGE_DISKS_HEALTH_PATH`, сборщик хоста `scripts/prod-disks-health.mjs`)/PostgreSQL/бэкапа (`StorageSystemMetricsService`, строго fail-soft без привилегий и `/dev/*`). Официальные письма защищены (`409 STORAGE_FILE_PROTECTED`), живые привязки защищены атомарной проверкой `beforeMutate` под `FOR UPDATE` с разворотом `derivedFrom`, домены приватности фильтруются строго fail-closed, ссылки контента в админ-API отсутствуют.
 
 ## Механика
 
@@ -171,13 +171,13 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   `Cache-Control: no-store`; чтение пишется в `audit_logs` (`files.text_read`,
   без текста). Текст в логи/аудит/журнал прогона не пишется — только шапка
   файла в превью.
-- **ONLYOFFICE (#138)**: контейнер `documentserver` (CE 9.4, compose-профиль
-  `office`, ADR-0014). Сессия `GET /files/:id/office-session?mode=view|edit[&version=N][&theme=light|dark]`:
-  право → конфиг `DocsAPI.DocEditor` целиком на сервере + JWT HS256
+- **ONLYOFFICE (#138, #1709)**: контейнер `documentserver` (CE 10.0.0.1, compose-профиль
+  `office`, ADR-0014, с `IP_FILTER_RULES`, `ALLOW_META_IP_ADDRESS=false` и `WELCOME_PAGE_ENABLED=false`). Сессия `GET /files/:id/office-session?mode=view|edit[&version=N][&theme=light|dark]`:
+  право → конфиг `DocsAPI.DocEditor` целиком на сервере + JWT HS256 с обязательным `exp`
   (`OFFICE_JWT_SECRET`, опциональный `theme` маппится в `customization.uiTheme`:
-  `theme-white` / `theme-night`, #1652); документ-ключ `fileId.v{version}` (алфавит DS —
-  `0-9-.a-zA-Z_=`). Callback `POST /files/:id/office-callback` (@Public,
-  Bearer JWT DS): статусы 2/6 → скачивание собранного файла (origin →
+  `theme-white` / `theme-night`, #1652); для активной edit-сессии используется единый
+  `activeEditKey` в Redis (сбрасывается на `status 4` и финальном `status 2`, сохраняется при forcesave `status 6`). Callback `POST /files/:id/office-callback` (@Public,
+  строгий Bearer JWT HS256 с верификацией `fileId` и чтением тела строго из `decoded.payload`): статусы 2/6 → скачивание собранного файла (origin →
   `OFFICE_INTERNAL_URL`; fail-closed против SSRF: невалидный/не-http(s) url
   колбэка — `VALIDATION_FAILED`, кривой `OFFICE_INTERNAL_URL` — 500, сырой
   url никогда не запрашивается) → новая FileVersion + указатель + событие
@@ -203,18 +203,17 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   собственный кандидат (компенсация);
   нарушение unique(fileObjectId,version) (P2002) трактуется как «уже
   сохранено» и подтверждается.
-  **Деактивация сотрудника (#356):** открытые сессии правки регистрируются
-  в Redis (`nodus:office:sessions:<userId>` / `nodus:office:documents:<key>`,
-  TTL 7 суток); подписчик `directory.user.deactivated` шлёт Document Server
-  команду `drop` (Command Service, JWT в теле, `/command` с фолбэком на
-  старый `/coauthoring/CommandService.ashx`) по каждому ключу — уволенный
-  теряет право правки, остальные соавторы сессию не теряют. Сеть/5xx —
-  событие повторяется диспетчером; постоянные ошибки (`5`/`6`) логируются
-  и аудируются (`files.office_drop_failed`). Вторая линия — колбэк
-  сохранения не создаёт версию и пишет аудит `files.office_save_rejected`,
-  если все зарегистрированные редакторы деактивированы (`body.users` для
-  status 2/6 несёт только последнего редактора, поэтому для решения не
-  используется; Redis недоступен — fail-open).
+  **Отзыв доступа и деактивация (#356, #1709):** открытые `view` и `edit`-сессии регистрируются
+  в Redis (`nodus:office:sessions:<userId>` / `nodus:office:documents:<key>` / `nodus:office:file-sessions:<fileId>`,
+  TTL 7 суток); подписчик `OfficeUserDeactivatedHandler` (деактивация, отзыв сессий, сброс/смена пароля,
+  смена прав, исключение из чата/проекта/задачи/письма, удаление файла) шлёт Document Server
+  команду `drop` (`operation: 'command'`, JWT в теле, `/command` с фолбэком на
+  `/coauthoring/CommandService.ashx`) — лишённый доступа пользователь теряет сессию,
+  остальные соавторы сессию не теряют. Сеть/5xx — событие повторяется диспетчером;
+  постоянные ошибки (`5`/`6`) логируются и аудируются (`files.office_drop_failed`).
+  Вторая линия — колбэк сохранения проверяет активность и актуальные права редакторов
+  под замком строки (fail-closed `503` при недоступности Redis, без подстановки `ownerId`)
+  и пишет аудит `files.office_save_rejected` при отказе.
   `GET /files/office-config` —
   публичные параметры движка (фолбэки реестра); `GET /files/:id/versions` —
   история с подписанными ссылками. Правка — при `OFFICE_EDIT_ENABLED`

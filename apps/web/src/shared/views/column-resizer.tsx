@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { ui } from '@nodus/contracts';
+import { ui, VIEW_FIELD_MAX_WIDTH } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { uiPx } from '../ui/ui-scale.js';
 
@@ -14,7 +14,7 @@ import { uiPx } from '../ui/ui-scale.js';
 export function ColumnResizer({
   width,
   minWidth,
-  maxWidth = uiPx(640),
+  maxWidth = VIEW_FIELD_MAX_WIDTH,
   onResize,
   onResizeStart,
   onResizeEnd,

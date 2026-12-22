@@ -90,7 +90,11 @@ export class RoleMembershipProvider implements RoleMembershipReader {
    * действует на него и всех вложенных); архивные привязки и уволенные не
    * участвуют.
    */
-  async holdersOf(permission: Permission, tx?: TransactionClient): Promise<PermissionHolder[]> {
+  async holdersOf(
+    permission: Permission,
+    tx?: TransactionClient,
+    opts?: { fresh?: boolean },
+  ): Promise<PermissionHolder[]> {
     const load = async (): Promise<PermissionHolder[]> =>
       this.db(tx).$queryRaw<PermissionHolder[]>(
         Prisma.sql`
@@ -130,7 +134,7 @@ export class RoleMembershipProvider implements RoleMembershipReader {
           ORDER BY u.display_name, u.id
         `,
       );
-    if (tx) return load();
+    if (tx || opts?.fresh) return load();
     return getOrLoadOrgRoleCache(this.prisma, `role:holders:${permission}`, load, (rows) =>
       rows.map((r) => ({ ...r })),
     );

@@ -113,3 +113,28 @@ describe('ConversationsRepository — поиск бесед по сущност�
     expect(sql.sql).toContain('ASC,');
   });
 });
+
+describe('ConversationsRepository — курсор списка участников (#1753)', () => {
+  it('использует оператор > и возвращает joinedAtCursor с микросекундами под ORDER BY ASC', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const repository = new ConversationsRepository({ $queryRaw: queryRaw } as never);
+
+    await repository.listMembersPage('conv-1', {
+      limit: 100,
+      cursor: {
+        rank: 2,
+        joinedAt: '2026-12-01T10:00:00.123456Z',
+        userId: '11111111-1111-4111-8111-111111111111',
+      },
+    });
+
+    const sql = queryRaw.mock.calls[0]?.[0] as unknown as { sql: string };
+    expect(sql.sql).toContain(') > (');
+    expect(sql.sql).not.toContain(') < (');
+    expect(sql.sql).toContain('AS "joinedAtCursor"');
+    expect(sql.sql).not.toContain('SELECT joined_at');
+    expect(sql.sql).toContain(
+      "ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at, user_id",
+    );
+  });
+});
