@@ -100,7 +100,13 @@ function setupHook(dom: ReturnType<typeof makeDom>) {
         contentRef,
       });
     },
-    { initialProps: { activeCardId: null as string | null, pagesCount: 1, cardsLength: 1 } },
+    {
+      initialProps: { activeCardId: null } as {
+        activeCardId: string | null;
+        pagesCount?: number;
+        cardsLength?: number;
+      },
+    },
   );
   return { ...hook, fireRo: () => roCallback?.() };
 }

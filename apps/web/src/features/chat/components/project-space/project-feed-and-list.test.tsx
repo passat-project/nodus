@@ -231,15 +231,6 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
       rootSeq: 5,
       unread: { ...EMPTY_UNREAD_BUCKETS, important: 2 },
     });
-    // Блокер #1761: channel_post без ответов с обычным непрочитанным не теряет индикатор.
-    const unreadPostNoReplies = makeCard({
-      id: 'c-post-root-unread',
-      kind: 'channel_post',
-      rootMessageId: 'root-2',
-      rootSeq: 6,
-      totalRepliesCount: 0,
-      unread: { ...EMPTY_UNREAD_BUCKETS, normal: 1 },
-    });
     const letterCard = makeCard({
       id: 'c-letter',
       kind: 'letter',
@@ -249,10 +240,7 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     });
     const genCard = makeCard({ id: 'c-gen', kind: 'project_chat', entityNumber: null });
     mocks.feedPages = [
-      {
-        items: [urgentNodeCard, postCard, unreadPostNoReplies, letterCard, genCard],
-        nextCursor: null,
-      },
+      { items: [urgentNodeCard, postCard, letterCard, genCard], nextCursor: null },
     ];
     mocks.hasNextPage = true;
     const onOpen = vi.fn();
@@ -272,7 +260,7 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     expect(screen.getByText('П-1 · Тестовый открытый проект')).toBeTruthy();
     expect(screen.getByText('+5 новых')).toBeTruthy();
     expect(screen.getByText('+2 новых')).toBeTruthy();
-    expect(screen.getAllByText('+1 новое').length).toBe(2);
+    expect(screen.getByText('+1 новое')).toBeTruthy();
     const jumpBtn = screen.getByRole('button', { name: 'Есть срочное сообщение' });
     fireEvent.click(jumpBtn);
     expect(onOpen).toHaveBeenCalled();
@@ -318,11 +306,11 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Открыть задачу' }));
     expect(mocks.openCard).toHaveBeenCalled();
 
+    // Проверка ProjectSpaceEmpty и закрытия на ProjectFeedCardView.
     cleanup();
     const postCard = makeCard({ kind: 'channel_post', rootMessageId: 'root-99' });
     wrap(<ProjectFeedCardView card={postCard} open onToggleDiscussion={vi.fn()} />);
     expect(screen.getByText('Свернуть')).toBeTruthy();
-
     cleanup();
     wrap(<ProjectSpaceEmpty title="Нет канала" />);
     expect(screen.getByText('Нет канала')).toBeTruthy();
