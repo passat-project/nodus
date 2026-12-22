@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PORTAL_SETTINGS_EVENTS } from '@nodus/contracts';
 
 import { PortalSettingsService } from './portal-settings.service.js';
 
@@ -68,5 +69,37 @@ describe('PortalSettingsService: файловые серверы', () => {
       });
     }
     expect(repo.put).not.toHaveBeenCalled();
+  });
+
+  it('публикует PORTAL_SETTINGS_EVENTS.FILE_SERVERS_UPDATED в транзакции при сохранении (W14-18)', async () => {
+    const fakeTx = { marker: 'tx' };
+    const txRunner = { run: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(fakeTx)) };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const transactionalService = new PortalSettingsService(
+      repo as never,
+      txRunner as never,
+      eventBus as never,
+    );
+    repo.put.mockResolvedValue({
+      value: { servers: ['\\\\FS01\\Projects'] },
+      updatedAt: new Date('2026-12-22T10:00:00.000Z'),
+    });
+
+    await transactionalService.putFileServers(['\\\\FS01\\Projects'], 'admin-1');
+
+    expect(repo.put).toHaveBeenCalledWith(
+      'desktop.fileServers',
+      { servers: ['\\\\FS01\\Projects'] },
+      fakeTx,
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      fakeTx,
+      PORTAL_SETTINGS_EVENTS.FILE_SERVERS_UPDATED,
+      { count: 1 },
+      {
+        actorId: 'admin-1',
+        aggregateType: 'portal_settings',
+      },
+    );
   });
 });

@@ -66,6 +66,9 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
         'Фоновая доставка Web Push не удалась',
       );
     });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера доставки Web Push');
+    });
   }
 
   /** Обрабатывает одну задачу доставки; публичный для unit-тестов без Redis. */

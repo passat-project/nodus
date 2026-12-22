@@ -174,6 +174,7 @@ describe('HomeDashboardPage (#1201)', () => {
 
   it('адаптирует полотно под широкий экран (Стандартная ↔ Во всю ширину), ноутбук (compact) и узкое окно (stack)', async () => {
     window.localStorage.removeItem('nodus-dashboard-width-override-v1');
+    window.localStorage.removeItem('nodus-dashboard-width-override-v1:u1');
     const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
     let mockedWidth = 2600;
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
@@ -194,13 +195,13 @@ describe('HomeDashboardPage (#1201)', () => {
       const menuBtn = screen.getByRole('button', { name: ui.reports.aria.reportMenu });
       fireEvent.pointerDown(menuBtn);
       fireEvent.click(await screen.findByRole('menuitem', { name: ui.reports.header.widthFull }));
-      expect(window.localStorage.getItem('nodus-dashboard-width-override-v1')).toBe('full');
+      expect(window.localStorage.getItem('nodus-dashboard-width-override-v1:u1')).toBe('full');
 
       fireEvent.pointerDown(menuBtn);
       fireEvent.click(
         await screen.findByRole('menuitem', { name: ui.reports.header.widthStandard }),
       );
-      expect(window.localStorage.getItem('nodus-dashboard-width-override-v1')).toBe('standard');
+      expect(window.localStorage.getItem('nodus-dashboard-width-override-v1:u1')).toBe('standard');
       unmount();
 
       // На ноутбуке (1000px) включается компактный режим (4 KPI → 2×2).
@@ -220,6 +221,7 @@ describe('HomeDashboardPage (#1201)', () => {
       expect(screen.queryByRole('button', { name: ui.reports.header.widthFull })).toBeNull();
     } finally {
       window.localStorage.removeItem('nodus-dashboard-width-override-v1');
+      window.localStorage.removeItem('nodus-dashboard-width-override-v1:u1');
       if (desc) Object.defineProperty(HTMLElement.prototype, 'clientWidth', desc);
       else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     }

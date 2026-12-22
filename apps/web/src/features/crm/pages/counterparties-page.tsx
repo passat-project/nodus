@@ -88,7 +88,7 @@ export function CounterpartiesPage() {
     search || Boolean(serverFilterTree || toolbar.serverFilter.viewId)
       ? ui.counterparties.emptySearch
       : ui.counterparties.empty;
-  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
+  const { data, isLoading, isError, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useCounterpartiesPages({
       search: search || undefined,
       includeArchived: effectiveIncludeArchived,
@@ -167,6 +167,8 @@ export function CounterpartiesPage() {
           <MobileCounterpartyCardList
             items={rows}
             isLoading={isLoading}
+            isError={isError && rows.length === 0}
+            onRetry={() => void refetch()}
             hasNextPage={hasNextPage}
             isFetchingNextPage={isFetchingNextPage}
             onLoadMore={() => void fetchNextPage()}
@@ -181,6 +183,8 @@ export function CounterpartiesPage() {
             rowKey={(c) => c.id}
             selection={selection}
             isLoading={isLoading}
+            isError={isError && rows.length === 0}
+            onRetry={() => void refetch()}
             hasNextPage={hasNextPage}
             isFetchingNextPage={isFetchingNextPage}
             onLoadMore={() => void fetchNextPage()}
@@ -234,6 +238,11 @@ export function CounterpartiesPage() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{ui.counterparties.deleteConfirmTitle}</DialogTitle>
+            {deleteTarget?.shortName ? (
+              <p className="truncate text-sm font-medium text-foreground">
+                {deleteTarget.shortName}
+              </p>
+            ) : null}
             <DialogDescription>{ui.counterparties.deleteConfirmText}</DialogDescription>
           </DialogHeader>
           <DialogFooter>

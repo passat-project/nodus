@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import { canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type { LetterVisibilityReader, LetterVisibilityViewer } from './letter-visibility.port.js';
@@ -12,7 +13,10 @@ import type { LetterVisibilityReader, LetterVisibilityViewer } from './letter-vi
  */
 @Injectable()
 export class LetterVisibilityProvider implements LetterVisibilityReader {
-  constructor(private readonly letters: LettersRepository) {}
+  constructor(
+    private readonly letters: LettersRepository,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
 
   async visibleLetterIds(
     letterIds: readonly string[],
@@ -49,5 +53,42 @@ export class LetterVisibilityProvider implements LetterVisibilityReader {
       if (canViewLetter(viewer, row, members)) visible.add(row.id);
     }
     return visible;
+  }
+
+  /** Проверяет доступ к одному письму сразу для списка сотрудников (один батч-запрос к БД). */
+  async visibleViewerIdsForLetter(
+    letterId: string,
+    viewers: readonly LetterVisibilityViewer[],
+  ): Promise<ReadonlySet<string>> {
+    const allowed = new Set<string>();
+    if (viewers.length === 0) return allowed;
+    const [row] = await this.letters.visibilityRows([letterId]);
+    if (!row || row.deletedAt !== null) return allowed;
+    const needParticipants =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const participants = needParticipants ? await this.letters.participantsOf([letterId]) : [];
+    const members = new Set(participants.map((p) => p.userId));
+    for (const viewer of viewers) {
+      if (canViewLetter(viewer, row, members)) allowed.add(viewer.id);
+    }
+    return allowed;
+  }
+
+  /** Проверяет наличие ссылок на контрагента в любых живых письмах (вкл. черновики) и приложенных ссылках. */
+  async hasCounterpartyReferences(counterpartyId: string): Promise<boolean> {
+    if (!this.prisma) return false;
+    const direct = await this.prisma.letter.findFirst({
+      where: { counterpartyId, deletedAt: null },
+      select: { id: true },
+    });
+    if (direct) return true;
+    const attached = await this.prisma.letterAttachedRef.findFirst({
+      where: {
+        counterpartyId,
+        letter: { deletedAt: null },
+      },
+      select: { id: true },
+    });
+    return attached !== null;
   }
 }

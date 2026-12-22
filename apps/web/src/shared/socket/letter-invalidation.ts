@@ -3,6 +3,7 @@ import { CORRESPONDENCE_EVENTS, Permission, type RealtimeEnvelope } from '@nodus
 
 import { lettersKeys } from '../api/letters-keys.js';
 import { useAuthStore } from '../auth-store.js';
+import { counterpartiesKeys } from '../counterparties/keys.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 
 /** События писем, меняющие состав, статус, порядок, счётчики или колонки открытых журналов (#465, #1454). */
@@ -25,6 +26,15 @@ const ACTIVE_LIST_REFRESH_EVENTS = new Set<string>([
   CORRESPONDENCE_EVENTS.LETTER_CLOSED_UNREGISTERED,
   CORRESPONDENCE_EVENTS.LETTER_DELETED,
   CORRESPONDENCE_EVENTS.LETTER_HOLDERS_CHANGED,
+]);
+
+/** События писем, меняющие счётчики или видимость писем в карточках/списках контрагентов. */
+const COUNTERPARTY_REFRESH_EVENTS = new Set<string>([
+  CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
+  CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+  CORRESPONDENCE_EVENTS.LETTER_DELETED,
+  CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
+  CORRESPONDENCE_EVENTS.LETTER_CLOSED_UNREGISTERED,
 ]);
 
 /** События, которые меняют бейдж «Новые» у регистраторов канцелярии при broadcast. */
@@ -102,6 +112,11 @@ export function pushLetterKeys(
       queryKey: lettersKeys.lists(),
       refetchType: 'none',
     });
+  }
+
+  // Обновляем счётчики писем у контрагентов только при событиях, меняющих состав/участников писем.
+  if (COUNTERPARTY_REFRESH_EVENTS.has(event.type)) {
+    batcher.push(counterpartiesKeys.all, 'list');
   }
   return true;
 }

@@ -65,6 +65,9 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
         'Повтор срочного не удался',
       );
     });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера повторов срочных уведомлений');
+    });
   }
 
   /** Один такт повтора — public для интеграционных тестов. */

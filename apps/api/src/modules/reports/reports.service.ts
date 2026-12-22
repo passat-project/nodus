@@ -109,6 +109,7 @@ export class ReportsService {
           cloneSource.ownerId,
           record.id,
           actor.id,
+          extractDashboardMediaFileIds(initialDoc),
         );
       }
       let finalRecord = record;

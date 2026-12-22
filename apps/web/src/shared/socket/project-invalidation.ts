@@ -1,7 +1,9 @@
 import { PROJECT_AUDIENCE_EVENTS, PROJECT_EVENTS as PROJECT_EVENT_NAMES } from '@nodus/contracts';
 
+import { counterpartyRelationsKeys } from '../api/counterparty-relations.js';
 import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { counterpartiesKeys } from '../counterparties/keys.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 
 /** Адресные события проекта (#646): gateway доставляет их только участникам
@@ -25,6 +27,9 @@ export function pushProjectKeys(
   batcher.push(projectsKeys.journals(), 'list');
   batcher.push(projectsKeys.groupsPrefix(), 'list');
   batcher.push(projectsKeys.options(), 'list');
+  // Кросс-инвалидация проектов заказчика и счётчиков контрагентов (W14-15).
+  batcher.push(counterpartyRelationsKeys.projectsByClientAll(), 'list');
+  batcher.push(counterpartiesKeys.all, 'list');
   // Счётчик видимых проектов типа (`projectsCount` в «Процессах», #1616) обновляется без F5
   // при создании, смене архива/статуса/типа/видимости и изменении состава секретного проекта.
   if (

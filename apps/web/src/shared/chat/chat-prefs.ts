@@ -1,7 +1,10 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 
+import { useAuthStore } from '../auth-store.js';
+import { getCurrentUserId } from '../lib/current-user-id.js';
 import { chatPrefsEnvelopeSchema, zodPersistMerge } from '../lib/persist-zod.js';
+import { registerSessionReset } from '../session-reset.js';
 import { isSafeCustomWallpaperUrl, type ChatWallpaperId } from './chat-wallpapers.js';
 
 /** Выравнивание сообщений ленты (вердикт владельца 14.09.2026, модель
@@ -25,6 +28,91 @@ interface ChatPrefsState {
   setCustomPhoto: (dataUrl: string) => void;
   clearCustomPhoto: () => void;
 }
+
+const STORE_NAME = 'nodus-chat-prefs-v1';
+const USERLESS_KEY = 'anonymous';
+const DEFAULT_CHAT_PREFS: Pick<ChatPrefsState, 'align' | 'wallpaperId' | 'customPhotoUrl'> = {
+  align: 'one',
+  wallpaperId: 'default',
+  customPhotoUrl: null,
+};
+
+/** Флаг подавления записи в localStorage при программном сбросе или смене пользователя. */
+let suppressPersist = false;
+
+/** Подавляет запись в localStorage на время синхронной смены/сброса состояния стора. */
+function withSuppressedPersist(fn: () => void): void {
+  suppressPersist = true;
+  try {
+    fn();
+  } finally {
+    suppressPersist = false;
+  }
+}
+
+/** Ключ настроек чата конкретного пользователя (W14-13). */
+export function chatPrefsStorageKey(userId: string | null): string {
+  return `${STORE_NAME}:${userId ?? USERLESS_KEY}`;
+}
+
+function localStorageSafe(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function activeUserId(): string | null {
+  return useAuthStore.getState?.()?.user?.id ?? getCurrentUserId();
+}
+
+/** Удаляет устаревший общий ключ настроек чата без привязки к пользователю. */
+export function clearLegacyChatPrefsStorage(): void {
+  try {
+    const storage = localStorageSafe();
+    storage?.removeItem(STORE_NAME);
+    storage?.removeItem(chatPrefsStorageKey(null));
+  } catch {
+    // Игнорируем отказ хранилища в приватном режиме.
+  }
+}
+
+/** Читает сохранённые настройки чата конкретного пользователя; для анонима возвращает дефолт. */
+function readScopedChatPrefs(
+  userId: string | null,
+): Pick<ChatPrefsState, 'align' | 'wallpaperId' | 'customPhotoUrl'> {
+  if (!userId) return { ...DEFAULT_CHAT_PREFS };
+  try {
+    const raw = localStorageSafe()?.getItem(chatPrefsStorageKey(userId));
+    if (!raw) return { ...DEFAULT_CHAT_PREFS };
+    const parsed = JSON.parse(raw) as { state?: unknown };
+    const envelope = chatPrefsEnvelopeSchema.safeParse(parsed.state);
+    return envelope.success ? envelope.data : { ...DEFAULT_CHAT_PREFS };
+  } catch {
+    return { ...DEFAULT_CHAT_PREFS };
+  }
+}
+
+const userScopedChatPrefsStorage = createJSONStorage<
+  Pick<ChatPrefsState, 'align' | 'wallpaperId' | 'customPhotoUrl'>
+>(() => ({
+  getItem: () => {
+    const userId = activeUserId();
+    return userId ? (localStorageSafe()?.getItem(chatPrefsStorageKey(userId)) ?? null) : null;
+  },
+  setItem: (_name: string, value: string) => {
+    if (suppressPersist) return;
+    const userId = activeUserId();
+    if (!userId) return;
+    localStorageSafe()?.setItem(chatPrefsStorageKey(userId), value);
+  },
+  removeItem: () => {
+    const userId = activeUserId();
+    if (!userId) return;
+    localStorageSafe()?.removeItem(chatPrefsStorageKey(userId));
+  },
+}));
 
 export const useChatPrefs = create<ChatPrefsState>()(
   persist(
@@ -63,9 +151,34 @@ export const useChatPrefs = create<ChatPrefsState>()(
         })),
     }),
     {
-      name: 'nodus-chat-prefs-v1',
+      name: STORE_NAME,
       version: 1,
+      storage: userScopedChatPrefsStorage,
+      partialize: (s) => ({
+        align: s.align,
+        wallpaperId: s.wallpaperId,
+        customPhotoUrl: s.customPhotoUrl,
+      }),
       merge: zodPersistMerge<ChatPrefsState>(chatPrefsEnvelopeSchema),
     },
   ),
 );
+
+let currentUserId: string | null = activeUserId();
+
+useAuthStore.subscribe?.((state) => {
+  const nextUserId = state.user?.id ?? null;
+  if (nextUserId === currentUserId) return;
+  currentUserId = nextUserId;
+  clearLegacyChatPrefsStorage();
+  withSuppressedPersist(() => {
+    useChatPrefs.setState(readScopedChatPrefs(nextUserId));
+  });
+});
+
+registerSessionReset(() => {
+  clearLegacyChatPrefsStorage();
+  withSuppressedPersist(() => {
+    useChatPrefs.setState({ ...DEFAULT_CHAT_PREFS });
+  });
+});

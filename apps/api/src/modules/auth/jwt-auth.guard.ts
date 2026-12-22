@@ -3,10 +3,10 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 import type { AuthUser } from '@nodus/contracts';
 
+import { REQUEST_SESSION_ID_KEY } from '../../core/decorators/get-session-id.decorator.js';
 import { REQUEST_USER_KEY } from '../../core/decorators/get-user.decorator.js';
 
-/** Ключ верифицированного `sid` из access-JWT в объекте запроса Fastify. */
-export const REQUEST_SESSION_ID_KEY = 'authSessionId';
+export { REQUEST_SESSION_ID_KEY };
 import { IS_PUBLIC_KEY } from '../../core/decorators/public.decorator.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import {

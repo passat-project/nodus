@@ -12,6 +12,10 @@ export interface MobileCounterpartyCardListProps {
   items: readonly CounterpartyListItem[];
   /** Первичная загрузка. */
   isLoading: boolean;
+  /** Ошибка загрузки списка. */
+  isError?: boolean;
+  /** Повторный запрос при ошибке. */
+  onRetry?: () => void;
   /** Есть ли следующая страница. */
   hasNextPage?: boolean;
   /** Идёт ли догрузка следующей страницы. */
@@ -31,6 +35,8 @@ export interface MobileCounterpartyCardListProps {
 export function MobileCounterpartyCardList({
   items,
   isLoading,
+  isError,
+  onRetry,
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
@@ -52,6 +58,27 @@ export function MobileCounterpartyCardList({
         {[0, 1, 2, 3, 4].map((i) => (
           <Skeleton key={i} className="h-20 w-full rounded-xl" />
         ))}
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="flex h-full items-center justify-center p-4">
+        <Empty className="border-0">
+          <EmptyHeader>
+            <EmptyTitle>{ui.common.loadError}</EmptyTitle>
+          </EmptyHeader>
+          {onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="text-xs font-medium text-info underline-offset-2 hover:underline"
+            >
+              {ui.common.retry}
+            </button>
+          ) : null}
+        </Empty>
       </div>
     );
   }

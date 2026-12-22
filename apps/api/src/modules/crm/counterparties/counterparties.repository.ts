@@ -226,9 +226,13 @@ export class CounterpartiesRepository {
   }
 
   /** Ссылки для DTO чужих модулей (включая архивных: история рендерится). */
-  findRefs(ids: readonly string[]): Promise<{ id: string; shortName: string }[]> {
+  findRefs(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<{ id: string; shortName: string }[]> {
     if (ids.length === 0) return Promise.resolve([]);
-    return this.prisma.counterparty.findMany({
+    const client = tx ?? this.prisma;
+    return client.counterparty.findMany({
       where: { id: { in: [...ids] } },
       select: { id: true, shortName: true },
     });
@@ -301,6 +305,18 @@ export class CounterpartiesRepository {
     limit: number;
   }): Promise<SimilarCounterpartyRow[]> {
     const { unp, name, threshold, limit } = input;
+    // При поиске только по УНП (пустое название) используем уникальный индекс `unp` без полного сканирования.
+    if (name === '' && unp !== null) {
+      return this.prisma.$queryRaw<SimilarCounterpartyRow[]>(Prisma.sql`
+        SELECT id, short_name AS "shortName", full_name AS "fullName", unp,
+               archived_at AS "archivedAt",
+               true AS "unpMatch",
+               0::float8 AS score
+        FROM counterparties
+        WHERE unp = ${unp}
+        LIMIT ${limit}::int
+      `);
+    }
     return this.prisma.$queryRaw<SimilarCounterpartyRow[]>(Prisma.sql`
       WITH scored AS (
         SELECT id, short_name, full_name, unp, archived_at,
@@ -312,10 +328,10 @@ export class CounterpartiesRepository {
       )
       SELECT id, short_name AS "shortName", full_name AS "fullName", unp,
              archived_at AS "archivedAt",
-             (unp IS NOT NULL AND unp = ${unp}) AS "unpMatch",
+             COALESCE(${unp}::text IS NOT NULL AND unp = ${unp}::text, false) AS "unpMatch",
              score
       FROM scored
-      WHERE (unp IS NOT NULL AND unp = ${unp})
+      WHERE COALESCE(${unp}::text IS NOT NULL AND unp = ${unp}::text, false)
          OR (${name} <> '' AND score >= ${threshold}::float8)
       ORDER BY "unpMatch" DESC, score DESC, short_name, id
       LIMIT ${limit}::int

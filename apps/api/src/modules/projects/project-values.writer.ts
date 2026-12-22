@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   PROJECT_EVENTS,
+  SYSTEM_FIELD_IDS,
   projectFolderTreeOf,
   type AuthUser,
   type CustomFieldValue,
@@ -115,17 +116,33 @@ export class ProjectValuesWriter {
     const next = await this.projects.update(tx, projectId, {
       customFields: prepared.next as Prisma.InputJsonValue,
     });
+    const cfChanges = prepared.changes.map((change) => ({
+      fieldId: change.fieldId,
+      from: eventValue(change.from),
+      to: eventValue(change.to),
+    }));
+    const clientChange = cfChanges.find(
+      (change) => change.fieldId === SYSTEM_FIELD_IDS.projectClient,
+    );
     await this.eventBus.emit(
       tx,
       PROJECT_EVENTS.UPDATED,
       {
         projectId,
         fields: prepared.changes.map((change) => `cf.${change.fieldId}`),
-        customFieldChanges: prepared.changes.map((change) => ({
-          fieldId: change.fieldId,
-          from: eventValue(change.from),
-          to: eventValue(change.to),
-        })),
+        customFieldChanges: cfChanges,
+        ...(clientChange
+          ? {
+              clientId:
+                typeof clientChange.to === 'string' && clientChange.to.length > 0
+                  ? clientChange.to
+                  : null,
+              previousClientId:
+                typeof clientChange.from === 'string' && clientChange.from.length > 0
+                  ? clientChange.from
+                  : null,
+            }
+          : {}),
         // Пересчёт формулы — не правка человека: история пометит строку
         // «Автоматически» (#699).
         automatic: true,

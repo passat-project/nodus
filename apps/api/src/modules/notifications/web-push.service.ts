@@ -107,6 +107,16 @@ function isInvalidKeyError(error: unknown): boolean {
   return /p256dh|auth|public key|point is not on curve|invalid key/i.test(error.message);
 }
 
+/** Допустимый формат UUID для идентификатора сессии Web Push. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Нормализует `sessionId` из access-JWT к нижнему регистру UUID либо `null`. */
+function normalizeSessionId(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  return UUID_PATTERN.test(trimmed) ? trimmed : null;
+}
+
 /** Безопасное имя хоста endpoint для логов (без токена пути подписки). */
 function endpointHost(rawUrl: string): string {
   try {
@@ -176,10 +186,11 @@ export class WebPushService {
     }));
   }
 
-  /** Регистрирует или обновляет подписку браузера на push-уведомления. */
+  /** Регистрирует или обновляет подписку браузера на push-уведомления с привязкой к сессии. */
   async upsertSubscription(
     userId: string,
     body: UpsertPushSubscriptionBody,
+    sessionId?: string | null,
   ): Promise<PushSubscriptionSummary> {
     if (!this.config.enabled) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Web Push отключён на сервере');
@@ -195,6 +206,7 @@ export class WebPushService {
       p256dh: body.keys.p256dh,
       auth: body.keys.auth,
       userAgent: body.userAgent?.trim() || null,
+      sessionId: normalizeSessionId(sessionId),
     });
     return {
       id: saved.id,
@@ -222,6 +234,25 @@ export class WebPushService {
   /** Отзывает все push-подписки сотрудника (деактивация, `logout-all`, смена/сброс пароля). */
   async revokeAllForUser(userId: string): Promise<number> {
     return this.pushRepo.deleteAllByUserId(userId);
+  }
+
+  /** Отзывает push-подписки конкретной сессии (удалённый отзыв, logout или reuse-событие). */
+  async revokeForSession(userId: string, sessionId: string): Promise<number> {
+    const normalized = normalizeSessionId(sessionId);
+    if (!normalized) return 0;
+    return this.pushRepo.deleteBySessionId(userId, normalized);
+  }
+
+  /** Отзывает push-подписки списка отозванных сессий (при `allowReauth: true` — и legacy-строки без `sessionId`). */
+  async revokeForSessions(
+    userId: string,
+    sessionIds: readonly string[],
+    includeLegacyNull = true,
+  ): Promise<number> {
+    const normalized = sessionIds
+      .map((id) => normalizeSessionId(id))
+      .filter((id): id is string => id !== null);
+    return this.pushRepo.deleteBySessionIds(userId, normalized, includeLegacyNull);
   }
 
   /**

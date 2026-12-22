@@ -69,9 +69,9 @@ Master-данные внешних организаций (ADR-0033, #460): за
 `crm.counterparty_restored {counterpartyId}` ·
 `crm.counterparty_deleted {counterpartyId, shortName}` ·
 `crm.contact_changed {counterpartyId, contactId, change: added|updated|archived|restored|deleted, fields?}`.
-Без `audience` (realtime-рассылка CRM не нужна: свежесть — staleTime и
-инвалидации мутаций). Персональных данных контактов в payload нет.
-Подписчиков в #460 нет; первый — счётчики писем в #55.
+Все 6 событий ретранслируются gateway в `PRESENCE_ROOM` строго обезличенно
+(`{ counterpartyId }`, без `actorId`, реквизитов и персональных данных контактов)
+для live-инвалидации списков/карточек CRM и связанных журналов писем и проектов без F5.
 
 ## Read-порт (ADR-0012)
 
@@ -86,10 +86,13 @@ contactId)` — подписант письма (#55, включая архив�
 корреспондентов (I10). Адреса контактов — #464.
 
 **Проекция использований** (`counterparty-usages.repository.ts`): обработчики
-`correspondence.letter_registered|updated|deleted` пишут/правят/удаляют
-строки `counterparty_usages` (`source_kind='letter'`, `contact_id` —
-подписант). Удаление контакта, ставшего подписантом письма, — 409
-`CRM_CONTACT_IN_USE` (история карточки письма не должна потерять подпись).
+`correspondence.letter_registered|updated|deleted` и `project.created|updated`
+(включая `registered: true` при правке исходящего и изменения `projectClient` через
+workflow/формулы в `customFieldChanges`) пишут/правят/удаляют строки `counterparty_usages`,
+безопасно пропуская `P2003` при гонке с удалением контрагента. При физическом удалении
+контрагента (`DELETE /counterparties/:id`) помимо `counterparty_usages` проверяются
+ссылки в живых письмах и приложенных письмах через порт `LETTER_VISIBILITY_READER.hasCounterpartyReferences`.
+Удаление контакта, ставшего подписантом письма, — 409 `CRM_CONTACT_IN_USE`.
 
 ## Файлы
 

@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 
+import { registerSessionReset } from '../session-reset.js';
+
+/** Ключ кэша разрешённых файловых серверов (#558, W14-18): живёт в shared для I6. */
+export const fileServersQueryKey = ['settings', 'file-servers'] as const;
+
 /**
  * Разрешённые файловые серверы (#558) — общий синхронный снимок для показа
  * действий у значения-пути. Источник истины — API «Настроек портала»;
@@ -22,3 +27,6 @@ export const useFileServersStore = create<FileServersState>((set) => ({
   setServers: (servers) => set({ servers, loaded: true }),
   reset: () => set({ servers: [], loaded: false }),
 }));
+
+// Сбрасываем снимок серверов при выходе или смене аккаунта (W14-18).
+registerSessionReset(() => useFileServersStore.getState().reset());

@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { useAuthStore } from '../../shared/auth-store.js';
 import { useChatPrefs } from '../../shared/chat/chat-prefs.js';
+import { resetSessionState } from '../../shared/session-reset.js';
 import { useShellStore } from './shell-store.js';
 import { useThemeSync } from './use-theme-sync.js';
 
@@ -168,6 +170,29 @@ describe('useThemeSync (#1505)', () => {
 
     act(() => {
       useChatPrefs.getState().setWallpaper('default');
+    });
+    expect(root.dataset.chatWpKind).toBeUndefined();
+    expect(root.style.getPropertyValue('--chat-wp-photo')).toBe('');
+  });
+
+  it('снимает data-chat-wp-kind и --chat-wp-photo с <html> при resetSessionState (W14-13)', () => {
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 't',
+      user: { id: 'u-theme-1', email: 'u@nodus.by', displayName: 'Сотрудник', permissions: [] },
+    });
+    renderHook(() => useThemeSync());
+    const root = document.documentElement;
+
+    act(() => {
+      useChatPrefs.getState().setCustomPhoto('data:image/webp;base64,VVNFUkFQaG90bw==');
+    });
+    expect(root.dataset.chatWpKind).toBe('photo');
+    expect(root.style.getPropertyValue('--chat-wp-photo')).toContain('VVNFUkFQaG90bw==');
+
+    act(() => {
+      useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
+      resetSessionState('u-theme-1');
     });
     expect(root.dataset.chatWpKind).toBeUndefined();
     expect(root.style.getPropertyValue('--chat-wp-photo')).toBe('');

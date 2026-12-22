@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { useAuthStore } from '../auth-store.js';
 import { chatPrefsEnvelopeSchema } from '../lib/persist-zod.js';
 import { useChatPrefs } from './chat-prefs.js';
 import {
@@ -11,7 +12,9 @@ import {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
   useChatPrefs.setState({ align: 'one', wallpaperId: 'default', customPhotoUrl: null });
+  localStorage.clear();
 });
 
 describe('chat-wallpapers и useChatPrefs (#1652)', () => {
@@ -66,6 +69,16 @@ describe('chat-wallpapers и useChatPrefs (#1652)', () => {
   });
 
   it('откатывает состояние при QuotaExceededError в localStorage, не ломая дальнейшие клики', () => {
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 't-quota',
+      user: {
+        id: '33333333-3333-4333-8333-333333333333',
+        email: 'q@nodus.by',
+        displayName: 'Пользователь Q',
+        permissions: [],
+      },
+    });
     useChatPrefs.getState().setWallpaper('alpine-meadow');
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new DOMException('QuotaExceededError', 'QuotaExceededError');

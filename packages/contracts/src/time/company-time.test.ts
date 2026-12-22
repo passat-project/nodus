@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   companyDate,
+  companyMinutesOfDay,
   DEFAULT_COMPANY_TIMEZONE,
   isDateBeforeCompanyToday,
   isoValueToCompanyDay,
@@ -39,5 +40,13 @@ describe('company-time (#437)', () => {
     expect(isoValueToCompanyDay('2026-11-17', 'Europe/Minsk')).toBe('2026-11-17');
     expect(isoValueToCompanyDay('2026-11-17T22:00:00.000Z', 'Europe/Minsk')).toBe('2026-11-18');
     expect(isoValueToCompanyDay('not-a-date', 'Europe/Minsk')).toBeNull();
+  });
+
+  it('companyMinutesOfDay считает минуты суток в поясе компании и откатывается при невалидной TZ', () => {
+    // 19:30 UTC → 22:30 в Europe/Minsk (1350 минут)
+    const at = new Date('2026-11-17T19:30:00.000Z');
+    expect(companyMinutesOfDay(at, 'Europe/Minsk')).toBe(22 * 60 + 30);
+    expect(companyMinutesOfDay(at, 'UTC')).toBe(19 * 60 + 30);
+    expect(companyMinutesOfDay(at, 'Invalid/Timezone')).toBe(22 * 60 + 30);
   });
 });
