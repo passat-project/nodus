@@ -3,6 +3,7 @@ import { BUILTIN_TASK_RECENT_14D_ID, ui, type FilterOp, type SavedView } from '@
 import { Button } from '@nodus/ui/components/button';
 
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
+import { draftFromMobileSheet, type ApplyForAllDraft } from './apply-defaults-target.js';
 import type { FilterPanelExt } from './filter-panel.js';
 import { CLOSED_SLICE_FIELD_ID, filterStateToFilterTree } from './filter-tree-codec.js';
 import {
@@ -39,7 +40,7 @@ export interface MobileFilterSheetProps<T> {
   advancedExtSections?: ReactNode;
   onExportCsv?: () => void;
   hasActiveExt?: boolean;
-  onOpenApplyForAll?: () => void;
+  onOpenApplyForAll?: (draft?: ApplyForAllDraft) => void;
 }
 
 /**
@@ -201,6 +202,29 @@ export function MobileFilterSheet<T>({
     subjectDraftOp,
   );
 
+  const handleReset = () => {
+    setFilters({});
+    setDraftViewId(null);
+    setDraftBuiltinId(null);
+    setResetExt(true);
+    setDraftDirty(true);
+  };
+  const handleDone = () => {
+    if (resetExt) {
+      ext?.onReset?.();
+      if (workspace) workspace.resetAll();
+      else applied.setFilters(filters);
+    } else if (workspace && draftDirty && draftBuiltinId) workspace.applyBuiltin(draftBuiltinId);
+    else if (draftDirty || !workspace) applied.setFilters(filters);
+    handleOpenChange(false);
+  };
+  const handleApplyForAll = onOpenApplyForAll
+    ? () =>
+        onOpenApplyForAll(
+          draftFromMobileSheet({ views: workspace?.views, draftViewId, draftBuiltinId, draftTree }),
+        )
+    : undefined;
+
   const footer = (
     <div className="flex items-center gap-2.5">
       <Button
@@ -208,32 +232,11 @@ export function MobileFilterSheet<T>({
         variant="outline"
         disabled={!hasAnyActive}
         className="h-11 px-4"
-        onClick={() => {
-          setFilters({});
-          setDraftViewId(null);
-          setDraftBuiltinId(null);
-          setResetExt(true);
-          setDraftDirty(true);
-        }}
+        onClick={handleReset}
       >
         {ui.filters.reset}
       </Button>
-      <Button
-        type="button"
-        className="h-11 flex-1"
-        onClick={() => {
-          if (resetExt) {
-            ext?.onReset?.();
-            if (workspace) workspace.resetAll();
-            else applied.setFilters(filters);
-          } else if (workspace && draftDirty && draftBuiltinId) {
-            workspace.applyBuiltin(draftBuiltinId);
-          } else if (draftDirty || !workspace) {
-            applied.setFilters(filters);
-          }
-          handleOpenChange(false);
-        }}
-      >
+      <Button type="button" className="h-11 flex-1" onClick={handleDone}>
         {ui.mobile.sheet.filtersDone}
       </Button>
     </div>
@@ -324,7 +327,7 @@ export function MobileFilterSheet<T>({
           }}
           onOpenAddField={() => setAddFieldOpen(true)}
           onOpenAdvanced={() => setAdvancedOpen(true)}
-          onOpenApplyForAll={onOpenApplyForAll}
+          onOpenApplyForAll={handleApplyForAll}
           onCloseParent={() => handleOpenChange(false)}
           removedFieldIds={ext?.removedFieldIds ?? []}
         />

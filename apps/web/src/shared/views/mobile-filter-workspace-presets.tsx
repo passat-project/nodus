@@ -17,6 +17,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { sameFilterState, type FilterState } from './list-filters.js';
+import { PartialApplyDefaultError } from './use-filter-workspace-mutations.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset } from './use-list-toolbar.js';
 
@@ -98,8 +99,19 @@ export function MobileFilterWorkspacePresets({
           ? filtersStrings.applyForAll.successToast
           : listsStrings.panel.viewSaved,
       );
-    } catch {
-      toast.error(listsStrings.panel.saveViewError);
+    } catch (err) {
+      if (err instanceof PartialApplyDefaultError) {
+        // Фильтр уже создан — выбираем его и закрываем форму, чтобы повторный клик не создал дубль (#1744).
+        onSelectView(err.view);
+        setName('');
+        setIncludeColumns(false);
+        setForAll(false);
+        setSetAsDefault(false);
+        setSaving(false);
+        toast.error(filtersStrings.applyForAll.errorToast);
+      } else {
+        toast.error(listsStrings.panel.saveViewError);
+      }
     } finally {
       setBusy(false);
     }

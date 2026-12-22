@@ -8,6 +8,7 @@ import type { FilterWorkspaceResponse, SavedView } from '@nodus/contracts';
 const mocks = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock('../api-client.js', () => ({ api: mocks.api }));
 
+import { PartialApplyDefaultError } from './use-filter-workspace-mutations.js';
 import { useFilterWorkspace } from './use-filter-workspace.js';
 
 const PERSONAL_VIEW: SavedView = {
@@ -143,5 +144,71 @@ describe('useFilterWorkspace — applyDefaultsForAll и setAsDefault (#1744)', (
       defaultBuiltinId: null,
       applyVisibleFields: false,
     });
+  });
+
+  it('при сбое шага applyForAll бросает PartialApplyDefaultError с созданным видом (защита от дублей)', async () => {
+    const CREATED_ID = '00000000-0000-4000-8000-000000000302';
+    const wsData: FilterWorkspaceResponse = {
+      viewKey: 'directory.employees',
+      entity: 'employee',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: ['status'],
+      companyDefaultsMeta: {
+        defaultsEpoch: 1,
+        fieldsEpoch: 1,
+        defaultPin: null,
+        visibleFields: null,
+        updatedAt: null,
+      },
+      canManageCompanyDefaults: true,
+    };
+    mocks.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path.startsWith('/views/workspace')) return wsData;
+      if (path === '/views' && init?.method === 'POST') {
+        return { ...PERSONAL_VIEW, id: CREATED_ID, level: 'company' };
+      }
+      if (path === '/views/company-defaults/apply') {
+        throw new Error('network error');
+      }
+      return undefined;
+    });
+
+    const { result } = renderHook(
+      () =>
+        useFilterWorkspace({
+          viewKey: 'directory.employees',
+          entity: 'employee',
+          defs: [{ id: 'status', label: 'Статус', type: 'select', options: [], match: () => true }],
+        }),
+      { wrapper: makeWrapper() },
+    );
+    await waitFor(() => expect(result.current.isLoadingWorkspace).toBe(false));
+
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.saveFilter({ name: 'Активные', forAll: true, setAsDefault: true });
+      } catch (err) {
+        caught = err;
+      }
+    });
+    expect(caught).toBeInstanceOf(PartialApplyDefaultError);
+    expect((caught as PartialApplyDefaultError).view.id).toBe(CREATED_ID);
+
+    let caughtApply: unknown;
+    await act(async () => {
+      try {
+        await result.current.applyDefaultsForAll({
+          applyDefaultFilter: true,
+          applyVisibleFields: false,
+          newCompanyViewName: 'Черновик',
+        });
+      } catch (err) {
+        caughtApply = err;
+      }
+    });
+    expect(caughtApply).toBeInstanceOf(PartialApplyDefaultError);
+    expect((caughtApply as PartialApplyDefaultError).view.id).toBe(CREATED_ID);
   });
 });

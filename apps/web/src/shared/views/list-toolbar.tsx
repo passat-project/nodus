@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 
 import type { AdvancedFilterDialog as AdvancedFilterDialogType } from './advanced-filter-dialog.js';
 import {
+  draftFromSavedView,
+  PartialApplyDefaultError,
   resolveApplyDefaultsTarget,
   type ApplyDefaultsConfirmOptions,
   type ApplyForAllDraft,
@@ -197,9 +199,14 @@ export function ListToolbar<T>({
     try {
       await workspace.applyDefaultsForAll(opts);
       setApplyForAllOpen(false);
+      // После применения из «Расширенного фильтра» закрываем его, чтобы не осталось старых editingViewId/forAll.
+      if (applyForAllDraft) setAdvancedOpen(false);
       setApplyForAllDraft(null);
       toast.success(filtersStrings.applyForAll.successToast);
-    } catch {
+    } catch (err) {
+      if (err instanceof PartialApplyDefaultError) {
+        setApplyForAllDraft(draftFromSavedView(err.view));
+      }
       toast.error(filtersStrings.applyForAll.errorToast);
     } finally {
       setApplyForAllBusy(false);
@@ -239,6 +246,10 @@ export function ListToolbar<T>({
         setApplyForAllOpen={(open) => {
           setApplyForAllOpen(open);
           if (!open) setApplyForAllDraft(null);
+        }}
+        onOpenApplyForAll={(draft) => {
+          setApplyForAllDraft(draft ?? null);
+          setApplyForAllOpen(true);
         }}
         includeColumnsActive={includeColumnsActive}
         applyTarget={applyTarget}

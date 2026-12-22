@@ -273,4 +273,43 @@ describe('saved-views-api (#435)', () => {
     expect(client.getQueryData<FilterWorkspaceResponse>(projKey)?.views).toEqual([projView]);
     expect(client.getQueryData<FilterWorkspaceResponse>(regKey)?.views).toEqual([regView]);
   });
+
+  it('useApplyCompanyFilterDefaults отменяет летящий GET /views/workspace перед записью ответа', async () => {
+    const { useApplyCompanyFilterDefaults } = await import('./saved-views-api.js');
+    const ws: FilterWorkspaceResponse = {
+      viewKey: 'tasks.list',
+      entity: 'task',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: null,
+      companyDefaultsMeta: {
+        defaultsEpoch: 2,
+        fieldsEpoch: 1,
+        defaultPin: null,
+        visibleFields: null,
+        updatedAt: null,
+      },
+      canManageCompanyDefaults: true,
+    };
+    server.use(http.post('/api/v1/views/company-defaults/apply', () => HttpResponse.json(ws)));
+    server.listen({ onUnhandledRequest: 'error' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const cancelSpy = vi.spyOn(client, 'cancelQueries');
+    const { result } = hook(client, () => useApplyCompanyFilterDefaults());
+    await result.current.mutateAsync({
+      viewKey: 'tasks.list',
+      entity: 'task',
+      applyDefaultFilter: true,
+      defaultViewId: null,
+      defaultBuiltinId: null,
+      applyVisibleFields: false,
+    });
+    expect(cancelSpy).toHaveBeenCalledWith({
+      queryKey: savedViewsKeys.workspace('tasks.list', 'task'),
+    });
+    expect(
+      client.getQueryData<FilterWorkspaceResponse>(savedViewsKeys.workspace('tasks.list', 'task'))
+        ?.companyDefaultsMeta.defaultsEpoch,
+    ).toBe(2);
+  });
 });

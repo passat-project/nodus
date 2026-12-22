@@ -15,6 +15,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { toast } from 'sonner';
 
 import { sameFilterState } from './list-filters.js';
+import { PartialApplyDefaultError } from './use-filter-workspace-mutations.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset } from './use-list-toolbar.js';
 import { WorkspacePresetRow, WorkspaceSavedViewRow } from './workspace-filter-rows.js';
@@ -86,8 +87,18 @@ export function WorkspaceFilterSidebar({
           ? filtersStrings.applyForAll.successToast
           : listsStrings.panel.viewSaved,
       );
-    } catch {
-      toast.error(listsStrings.panel.saveViewError);
+    } catch (err) {
+      if (err instanceof PartialApplyDefaultError) {
+        // Фильтр уже создан как общий — закрываем форму, чтобы повторный клик не плодил дубли (#1744).
+        setName('');
+        setIncludeColumns(false);
+        setForAll(false);
+        setSetAsDefault(false);
+        setSaving(false);
+        toast.error(filtersStrings.applyForAll.errorToast);
+      } else {
+        toast.error(listsStrings.panel.saveViewError);
+      }
     } finally {
       setBusy(false);
     }

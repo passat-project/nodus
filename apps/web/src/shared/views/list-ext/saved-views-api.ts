@@ -129,6 +129,17 @@ export function useApplyCompanyFilterDefaults() {
         method: 'POST',
         body,
       }),
+    onMutate: async (body) => {
+      // Отменяем летящий старый GET /views/workspace, чтобы он не откатил свежие эпоху и скрепку (#1744).
+      await queryClient.cancelQueries({
+        queryKey: savedViewsKeys.workspace(
+          body.viewKey,
+          body.entity,
+          body.projectId,
+          body.registryId,
+        ),
+      });
+    },
     onSuccess: (workspace, body) => {
       queryClient.setQueryData(
         savedViewsKeys.workspace(body.viewKey, body.entity, body.projectId, body.registryId),
@@ -246,7 +257,10 @@ function patchWorkspaceCachesWithView(queryClient: QueryClient, view: SavedView)
     if (!visible && !exists) continue;
     const nextViews = visible
       ? [...old.views.filter((item) => item.id !== view.id), view].sort(
-          (a, b) => savedViewRank(a) - savedViewRank(b) || a.createdAt.localeCompare(b.createdAt),
+          (a, b) =>
+            savedViewRank(a) - savedViewRank(b) ||
+            a.createdAt.localeCompare(b.createdAt) ||
+            a.id.localeCompare(b.id),
         )
       : old.views.filter((item) => item.id !== view.id);
     queryClient.setQueryData<FilterWorkspaceResponse>(queryKey, {

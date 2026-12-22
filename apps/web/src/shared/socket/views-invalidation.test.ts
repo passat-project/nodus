@@ -3,7 +3,7 @@ import { VIEWS_EVENTS } from '@nodus/contracts';
 
 import { savedViewsKeys } from '../views/list-ext/saved-views-api.js';
 import type { InvalidationTier, KeyBatcher } from './invalidation-batcher.js';
-import { pushViewsKeys } from './views-invalidation.js';
+import { flushViewsWorkspaceEntityKey, pushViewsKeys } from './views-invalidation.js';
 
 /** Создаёт тестовый батчер, фиксирующий пары ключ/ярус. */
 function batcherOf(): {
@@ -68,7 +68,7 @@ describe('pushViewsKeys — таргетированная WS-инвалидац
     expect(pushed).toEqual([{ key: JSON.stringify(savedViewsKeys.all), tier: 'list' }]);
   });
 
-  it('при общем фильтре сущности (viewKey === entity) инвалидирует весь префикс workspace', () => {
+  it('при общем фильтре сущности (viewKey === entity или tasks) инвалидирует workspace только этой сущности', () => {
     const { batcher, pushed } = batcherOf();
     pushViewsKeys(batcher, VIEWS_EVENTS.COMPANY_FILTERS_CHANGED, {
       viewKey: 'employee',
@@ -76,9 +76,44 @@ describe('pushViewsKeys — таргетированная WS-инвалидац
       kind: 'filter',
     });
     expect(pushed).toEqual([
-      { key: JSON.stringify([...savedViewsKeys.all, 'workspace']), tier: 'list' },
+      {
+        key: JSON.stringify([...savedViewsKeys.all, 'workspace-entity', 'employee']),
+        tier: 'list',
+      },
       { key: JSON.stringify(savedViewsKeys.journal('employee')), tier: 'list' },
       { key: JSON.stringify(savedViewsKeys.catalog('employee')), tier: 'list' },
     ]);
+
+    const taskBatch = batcherOf();
+    pushViewsKeys(taskBatch.batcher, VIEWS_EVENTS.COMPANY_FILTERS_CHANGED, {
+      viewKey: 'tasks',
+      entity: 'task',
+      kind: 'filter',
+    });
+    expect(taskBatch.pushed).toEqual([
+      { key: JSON.stringify([...savedViewsKeys.all, 'workspace-entity', 'task']), tier: 'list' },
+      { key: JSON.stringify(savedViewsKeys.journal('task')), tier: 'list' },
+      { key: JSON.stringify(savedViewsKeys.catalog('task')), tier: 'list' },
+    ]);
+
+    const invalidateQueries = vi.fn();
+    const fakeClient = { invalidateQueries } as unknown as Parameters<
+      typeof flushViewsWorkspaceEntityKey
+    >[0];
+    expect(flushViewsWorkspaceEntityKey(fakeClient, ['views', 'journal', 'task'])).toBe(false);
+    expect(flushViewsWorkspaceEntityKey(fakeClient, ['views', 'workspace-entity', 'task'])).toBe(
+      true,
+    );
+    const callArg = invalidateQueries.mock.calls[0]?.[0] as {
+      queryKey: unknown[];
+      predicate: (q: { queryKey: unknown[] }) => boolean;
+    };
+    expect(callArg.queryKey).toEqual(['views', 'workspace']);
+    expect(callArg.predicate({ queryKey: ['views', 'workspace', 'tasks.list', 'task'] })).toBe(
+      true,
+    );
+    expect(
+      callArg.predicate({ queryKey: ['views', 'workspace', 'projects.list', 'project'] }),
+    ).toBe(false);
   });
 });

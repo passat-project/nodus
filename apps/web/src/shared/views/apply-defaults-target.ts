@@ -57,6 +57,51 @@ function sameTree(a: FilterGroup | null | undefined, b: FilterGroup | null | und
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
+/** Собирает черновик «Применить для всех» из уже созданного/повышенного `SavedView`. */
+export function draftFromSavedView(view: SavedView): ApplyForAllDraft {
+  return {
+    editingViewId: view.id,
+    editingBuiltin: null,
+    name: view.name,
+    includeColumns: view.includeColumns,
+    tree: effectiveFilterTree(view),
+  };
+}
+
+/** Собирает черновик «Применить для всех» из локального состояния мобильной шторки. */
+export function draftFromMobileSheet(params: {
+  views: readonly SavedView[] | undefined;
+  draftViewId: string | null;
+  draftBuiltinId: string | null;
+  draftTree: FilterGroup | null;
+}): ApplyForAllDraft {
+  const view = params.draftViewId
+    ? params.views?.find((v) => v.id === params.draftViewId)
+    : undefined;
+  return {
+    editingViewId: params.draftViewId,
+    editingBuiltin: params.draftBuiltinId,
+    name: view?.name ?? '',
+    includeColumns: view?.includeColumns ?? false,
+    tree: params.draftTree,
+  };
+}
+
+/**
+ * Ошибка второго шага при двухшаговой операции (фильтр уже сохранён/повышен в `company`,
+ * но закрепление по умолчанию не удалось). Позволяет UI закрыть форму создания или
+ * переключить диалог на уже созданный вид, чтобы повторный клик не плодил дубли (#1744).
+ */
+export class PartialApplyDefaultError extends Error {
+  constructor(
+    public readonly view: SavedView,
+    cause: unknown,
+  ) {
+    super('Saved view applied without setting company default', { cause });
+    this.name = 'PartialApplyDefaultError';
+  }
+}
+
 /**
  * Вычисляет явную цель команды «Применить для всех», чтобы администратор никогда
  * не получил молчаливый сброс корпоративного дефолта в `null` при несохранённом
