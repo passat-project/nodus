@@ -11,7 +11,9 @@ import {
  */
 describe('queryMembersPage (#1686)', () => {
   it('добавляет условия поиска, белого/чёрного списка и keyset-курсора', async () => {
-    const queryRaw = vi.fn(async () => []);
+    const queryRaw = vi.fn<
+      (query: { text?: string; strings?: readonly string[] }) => Promise<never[]>
+    >(async () => []);
     await queryMembersPage(
       { $queryRaw: queryRaw } as never,
       '00000000-0000-4000-8000-000000000001',
@@ -28,7 +30,7 @@ describe('queryMembersPage (#1686)', () => {
       },
     );
     expect(queryRaw).toHaveBeenCalledTimes(1);
-    const sqlArg = queryRaw.mock.calls[0]?.[0] as { text?: string; strings?: readonly string[] };
+    const sqlArg = queryRaw.mock.calls[0]?.[0];
     const sqlText = sqlArg?.text ?? sqlArg?.strings?.join('?') ?? '';
     expect(sqlText).toContain('ANY(');
     expect(sqlText).toContain('ALL(');
