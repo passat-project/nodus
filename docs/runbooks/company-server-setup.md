@@ -22,11 +22,11 @@ sudo apt install -y ca-certificates curl git ufw jq htop ncdu rsync mdadm smartm
 # Отключить ночной авторебут обновлений безопасности:
 # в /etc/apt/apt.conf.d/50unattended-upgrades оставить Automatic-Reboot "false".
 
-# Страховочный swap 4 ГБ, приоритет ОЗУ и TRIM для SSD
+# Страховочный swap 4 ГБ, минимальный swappiness=1 (защита NVMe SSD от лишней записи) и TRIM
 sudo systemctl enable --now fstrim.timer
 sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-nodus.conf && sudo sysctl --system
+echo 'vm.swappiness=1' | sudo tee /etc/sysctl.d/99-nodus.conf && sudo sysctl --system
 
 # Файрвол: открыты только SSH (22), HTTP (80) и HTTPS (443)
 sudo ufw default deny incoming && sudo ufw default allow outgoing
@@ -73,7 +73,7 @@ chmod 600 /srv/nodus/.env
 - `NODUS_WEB_BIND=127.0.0.1`
 - `NODUS_DESKTOP_DIR=/srv/nodus/desktop`
 - `NODUS_CADDYFILE=/srv/nodus/caddy/Caddyfile`, `NODUS_DOMAIN=<portal-domain>`, `NODUS_PUBLIC_URL=https://<portal-domain>`
-- Для 32 ГБ ОЗУ: `NODUS_POSTGRES_SHARED_BUFFERS=4GB`, `NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE=12GB` (лимиты памяти в `compose.prod.yaml` уже рассчитаны на 32 ГБ; для 16 ГБ уменьшить `NODUS_OFFICE_MEM_LIMIT=3g` и `NODUS_POSTGRES_MEM_LIMIT=3g`).
+- Для 32 ГБ ОЗУ: `NODUS_POSTGRES_SHARED_BUFFERS=4GB`, `NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE=12GB`, `NODUS_POSTGRES_MEM_LIMIT=8g` (оставлять минимум `shared_buffers + 4 ГБ` под коннекты и page cache; в `compose.prod.yaml` swap контейнеров отключён через `memswap_limit == memory`, чтобы защитить NVMe SSD от своп-трешинга, #1773; для 16 ГБ уменьшить `NODUS_OFFICE_MEM_LIMIT=3g` и `NODUS_POSTGRES_MEM_LIMIT=3g`).
 - Для доверенного Let's Encrypt через **Cloudflare DNS-01** (без открытия портов наружу):
   ```bash
   docker build -f /opt/nodus-repo/infra/caddy/Dockerfile.cloudflare -t nodus-caddy-cf:2.10 /opt/nodus-repo

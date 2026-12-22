@@ -1542,6 +1542,68 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
             asyncio.run(ocr_app._stream_bounded_multipart(req, max_bytes=1024 * 1024, suffix=".img"))
         self.assertEqual(ctx.exception.status_code, 413)
 
+    def test_cleanup_stale_temp_files_removes_only_old_inactive_ocr_files(self) -> None:
+        """Очистка удаляет только старые неактивные `nodus-ocr-*`, не трогая свежие, активные и чужие (#1773)."""
+        import http_helpers
+        import time
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_orphan = os.path.join(tmpdir, "nodus-ocr-old.pdf")
+            fresh_other_worker = os.path.join(tmpdir, "nodus-ocr-fresh.pdf")
+            active_mine = os.path.join(tmpdir, "nodus-ocr-active.pdf")
+            unrelated = os.path.join(tmpdir, "other-app.pdf")
+
+            for p in (old_orphan, fresh_other_worker, active_mine, unrelated):
+                with open(p, "wb") as fh:
+                    fh.write(b"%PDF-1.4")
+
+            old_mtime = time.time() - 3600.0
+            os.utime(old_orphan, (old_mtime, old_mtime))
+            os.utime(active_mine, (old_mtime, old_mtime))
+            os.utime(unrelated, (old_mtime, old_mtime))
+
+            with http_helpers._active_temp_files_lock:
+                http_helpers._active_temp_files.add(active_mine)
+            try:
+                removed = http_helpers.cleanup_stale_temp_files(max_age_sec=600.0, temp_dir=tmpdir)
+            finally:
+                with http_helpers._active_temp_files_lock:
+                    http_helpers._active_temp_files.discard(active_mine)
+
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(old_orphan))
+            self.assertTrue(os.path.exists(fresh_other_worker))
+            self.assertTrue(os.path.exists(active_mine))
+            self.assertTrue(os.path.exists(unrelated))
+
+            # При холодном старте (`max_age_sec=0`) удаляются все неактивные `nodus-ocr-*`, но не чужие.
+            removed_all = http_helpers.cleanup_stale_temp_files(max_age_sec=0.0, temp_dir=tmpdir)
+            self.assertEqual(removed_all, 2)
+            self.assertFalse(os.path.exists(fresh_other_worker))
+            self.assertFalse(os.path.exists(active_mine))
+            self.assertTrue(os.path.exists(unrelated))
+
+    def test_run_main_cleans_stale_temp_files_before_starting_uvicorn(self) -> None:
+        """Мастер `run.main()` зачищает брошенные `nodus-ocr-*` до спавна Uvicorn-воркеров (#1773)."""
+        calls: list[str] = []
+
+        def fake_cleanup(*, max_age_sec: float = 0.0) -> int:
+            self.assertEqual(max_age_sec, 0.0)
+            calls.append("cleanup")
+            return 3
+
+        def fake_uvicorn_run(**_kwargs: object) -> None:
+            calls.append("uvicorn")
+
+        fake_uvicorn = SimpleNamespace(run=fake_uvicorn_run)
+        with (
+            patch.object(ocr_run, "uvicorn", fake_uvicorn),
+            patch.object(ocr_run, "cleanup_stale_temp_files", side_effect=fake_cleanup),
+        ):
+            ocr_run.main()
+
+        self.assertEqual(calls, ["cleanup", "uvicorn"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,7 @@ from http_helpers import (
     ClientDisconnectedError,
     ContentLengthLimitMiddleware as _ContentLengthLimitMiddleware,
     cleanup_active_temp_files as _cleanup_active_temp_files,
+    cleanup_stale_temp_files as _cleanup_stale_temp_files,
     has_pdf_header as _has_pdf_header,
     is_input_format_error as _is_input_format_error,
     remove_temp_file as _remove_temp_file,
@@ -222,9 +223,27 @@ def _to_payload(item: OcrPageResult) -> PageOcrPayload:
     )
 
 
+# Интервал фоновой зачистки осиротевших `nodus-ocr-*` после внезапного SIGKILL соседнего воркера (#1773).
+STALE_TEMP_SWEEP_INTERVAL_SEC = 600.0
+
+
+def _stale_temp_max_age_sec() -> float:
+    """Минимальный возраст брошенного temp-файла, гарантированно превышающий любой живой запрос."""
+    return max(config.request_timeout_sec * 2.0, STALE_TEMP_SWEEP_INTERVAL_SEC)
+
+
+async def _periodic_stale_temp_cleanup() -> None:
+    """Фоновая корутина воркера: периодически удаляет осиротевшие `nodus-ocr-*` в /tmp (#1773)."""
+    while True:
+        await asyncio.sleep(STALE_TEMP_SWEEP_INTERVAL_SEC)
+        removed = _cleanup_stale_temp_files(max_age_sec=_stale_temp_max_age_sec())
+        if removed > 0:
+            logger.warning("Фоновая очистка удалила осиротевшие temp-файлы OCR: %d", removed)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Инициализирует ONNX-модели при старте контейнера до приёма трафика."""
+    """Инициализирует ONNX-модели и запускает фоновую зачистку осиротевших temp-файлов."""
     logger.info(
         "Запуск nodus_ocr: pid=%d workers=%d det=%s rec=%s device=%s dpi=%d limit_side=%d threads=%d auth=%s",
         os.getpid(),
@@ -237,9 +256,23 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         config.omp_threads,
         bool(config.auth_token),
     )
+    removed_on_start = _cleanup_stale_temp_files(max_age_sec=_stale_temp_max_age_sec())
+    if removed_on_start > 0:
+        logger.warning(
+            "При старте воркера удалены осиротевшие temp-файлы OCR: %d", removed_on_start
+        )
     await asyncio.to_thread(engine.initialize)
     logger.info("Модели nodus_ocr готовы к работе")
-    yield
+    sweep_task = asyncio.create_task(_periodic_stale_temp_cleanup())
+    try:
+        yield
+    finally:
+        sweep_task.cancel()
+        try:
+            await sweep_task
+        except asyncio.CancelledError:
+            pass
+        _cleanup_active_temp_files()
 
 
 app = FastAPI(title="Nodus Local OCR", version="1.0.0", lifespan=lifespan)
