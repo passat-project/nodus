@@ -30,7 +30,21 @@ export function AssistantActionCard({
   const cancel = useCancelAssistantAction(sessionId);
   const undo = useUndoAssistantAction(sessionId);
   const [error, setError] = useState<string | null>(null);
-  const [expandedField, setExpandedField] = useState<number | null>(null);
+  // Храним набор раскрытых индексов с привязкой к action.id: можно сравнивать
+  // сразу несколько длинных полей (например, «Было» и «Станет»), а при смене
+  // карточки состояние сбрасывается без лишнего эффекта.
+  const [expandedState, setExpandedState] = useState<{ actionId: string; indices: Set<number> }>(
+    () => ({ actionId: action.id, indices: new Set() }),
+  );
+  const expandedIndices = expandedState.actionId === action.id ? expandedState.indices : null;
+  function toggleField(index: number) {
+    setExpandedState((prev) => {
+      const next = prev.actionId === action.id ? new Set(prev.indices) : new Set<number>();
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return { actionId: action.id, indices: next };
+    });
+  }
   const pending = execute.isPending || cancel.isPending || undo.isPending;
   const proposed = action.state === 'proposed';
   const failed = action.state === 'failed';
@@ -94,7 +108,8 @@ export function AssistantActionCard({
             const shownChars = field.value.endsWith('…')
               ? field.value.length - 1
               : field.value.length;
-            const expanded = full !== null && expandedField === index;
+            const expanded = full !== null && (expandedIndices?.has(index) ?? false);
+            const toggleLabel = expanded ? strings.actionFieldCollapse : strings.actionFieldExpand;
             return (
               <div key={`${field.label}:${index}`} className="contents">
                 <dt className="text-badge text-muted-foreground">{field.label}</dt>
@@ -118,10 +133,11 @@ export function AssistantActionCard({
                       <button
                         type="button"
                         aria-expanded={expanded}
-                        onClick={() => setExpandedField(expanded ? null : index)}
+                        aria-label={`${toggleLabel}: ${field.label}`}
+                        onClick={() => toggleField(index)}
                         className="font-medium text-primary hover:underline"
                       >
-                        {expanded ? strings.actionFieldCollapse : strings.actionFieldExpand}
+                        {toggleLabel}
                       </button>
                     </div>
                   ) : null}

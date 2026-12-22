@@ -100,11 +100,13 @@ describe('AssistantActionCard: подтверждение (Ф2)', () => {
     expect(screen.getByText(ui.assistant.actionFieldTruncated(shown, full.length))).toBeTruthy();
     expect(screen.queryByText(full)).toBeNull();
 
-    const expand = screen.getByRole('button', { name: ui.assistant.actionFieldExpand });
+    const expand = screen.getByRole('button', { name: `${ui.assistant.actionFieldExpand}: Текст` });
     expect(expand.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(expand);
     expect(screen.getByText(full)).toBeTruthy();
-    const collapse = screen.getByRole('button', { name: ui.assistant.actionFieldCollapse });
+    const collapse = screen.getByRole('button', {
+      name: `${ui.assistant.actionFieldCollapse}: Текст`,
+    });
     expect(collapse.getAttribute('aria-expanded')).toBe('true');
 
     fireEvent.click(collapse);
@@ -132,8 +134,42 @@ describe('AssistantActionCard: подтверждение (Ф2)', () => {
     );
 
     expect(screen.getByText(ui.assistant.actionFieldTruncated(599, 20_000))).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: ui.assistant.actionFieldExpand }));
+    fireEvent.click(
+      screen.getByRole('button', { name: `${ui.assistant.actionFieldExpand}: Окно` }),
+    );
     expect(screen.getByText(ui.assistant.actionFieldStillTruncated(16_000, 20_000))).toBeTruthy();
+  });
+
+  it('два длинных поля можно раскрывать одновременно, при смене карточки — сброс', () => {
+    const oldText = `${'Б'.repeat(700)} старый-хвост`;
+    const newText = `${'С'.repeat(700)} новый-хвост`;
+    const fields = [
+      { label: 'Было', value: `${'Б'.repeat(599)}…`, fullValue: oldText },
+      { label: 'Станет', value: `${'С'.repeat(599)}…`, fullValue: newText },
+    ];
+    const { rerender } = render(
+      <AssistantActionCard
+        action={action({ id: 'a-edit-1', toolId: 'chat.edit_message', fields })}
+        sessionId="s-1"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: `${ui.assistant.actionFieldExpand}: Было` }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: `${ui.assistant.actionFieldExpand}: Станет` }),
+    );
+    expect(screen.getByText(oldText)).toBeTruthy();
+    expect(screen.getByText(newText)).toBeTruthy();
+
+    rerender(
+      <AssistantActionCard
+        action={action({ id: 'a-edit-2', toolId: 'chat.edit_message', fields })}
+        sessionId="s-1"
+      />,
+    );
+    expect(screen.queryByText(oldText)).toBeNull();
+    expect(screen.queryByText(newText)).toBeNull();
   });
 
   it('длинная подпись «Открыть» обрезается внутри карточки (#936)', () => {

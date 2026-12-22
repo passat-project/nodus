@@ -198,6 +198,18 @@ describe('сериализаторы: строки БД → контракты (
       { label: 'Текст', value: 'а'.repeat(600), fullValue: 'б'.repeat(601) },
       { label: 'Текст', value: 'а'.repeat(600), fullValue: 'в'.repeat(16_000), fullLength: 20_000 },
     ]);
+
+    const manyFields = Array.from({ length: 30 }, (_, i) => ({
+      label: `Поле ${i}`,
+      value: `${'а'.repeat(599)}😀хвост`,
+      fullValue: `${'а'.repeat(15_999)}😀`,
+      fullLength: 100, // невалидное меньше fullValue.length — должно отброситься
+    }));
+    const serialized = toActionDto({ ...row, fields: manyFields }).fields;
+    expect(serialized).toHaveLength(24);
+    expect(serialized[0]?.value).toBe('а'.repeat(599));
+    expect(serialized[0]?.fullValue).toBe('а'.repeat(15_999));
+    expect(serialized[0]).not.toHaveProperty('fullLength');
   });
 
   it('прогон: неизвестный статус — queued, даты в ISO', () => {

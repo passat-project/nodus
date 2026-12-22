@@ -34,6 +34,37 @@ describe('buildActionCard: длинный текст (#1701)', () => {
     expect(field?.value.endsWith('…')).toBe(true);
     expect(field?.value).not.toContain('@[Все]');
     expect(field?.fullValue).toBe(text);
+    expect(field).not.toHaveProperty('fullLength');
+  });
+
+  it('обрезка не разрывает суррогатную пару эмодзи на границе 600 и 16 000', async () => {
+    const at600 = `${'а'.repeat(598)}😀хвост`;
+    const card600 = await buildActionCard(
+      chatSendTool,
+      { conversationId: CONVERSATION_ID, text: at600 },
+      ctx,
+    );
+    const field600 = card600.fields.find((item) => item.label === 'Текст');
+    expect(field600?.value).toBe(`${'а'.repeat(598)}…`);
+    expect(field600?.fullValue).toBe(at600);
+    expect(field600).not.toHaveProperty('fullLength');
+
+    const at16000 = `${'я'.repeat(15_999)}😀конец`;
+    const hugeTool = {
+      ...chatSendTool,
+      card: {
+        ...chatSendTool.card!,
+        fields: () => [{ label: 'Поле', value: at16000 }],
+      },
+    } as typeof chatSendTool;
+    const cardHuge = await buildActionCard(
+      hugeTool,
+      { conversationId: CONVERSATION_ID, text: 'x' },
+      ctx,
+    );
+    const fieldHuge = cardHuge.fields.find((item) => item.label === 'Поле');
+    expect(fieldHuge?.fullValue).toHaveLength(15_999);
+    expect(fieldHuge?.fullLength).toBe(at16000.length);
   });
 
   it('короткий текст — без пометки усечения и без fullValue', async () => {

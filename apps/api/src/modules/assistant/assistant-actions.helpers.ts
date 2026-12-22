@@ -59,8 +59,11 @@ export async function buildActionCard(
           value,
           ...(value !== field.value
             ? {
-                fullValue: field.value.slice(0, MESSAGE_TEXT_MAX_LENGTH),
-                fullLength: field.value.length,
+                fullValue: safeSliceUtf16(field.value, MESSAGE_TEXT_MAX_LENGTH),
+                // Полную длину храним только когда значение не помещается в потолок fullValue.
+                ...(field.value.length > MESSAGE_TEXT_MAX_LENGTH
+                  ? { fullLength: field.value.length }
+                  : {}),
               }
             : {}),
         };
@@ -286,6 +289,18 @@ export async function finalizeActionOutcome(input: {
   return failed;
 }
 
+/** Обрезает строку по UTF-16 без разрыва суррогатной пары на конце. */
+function safeSliceUtf16(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+/** Сокращает строку до заданного лимита с многоточием без разрыва эмодзи. */
 function clipText(text: string, limit: number): string {
-  return text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`;
+  return text.length <= limit ? text : `${safeSliceUtf16(text, limit - 1).trimEnd()}…`;
 }
