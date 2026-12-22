@@ -210,8 +210,10 @@ describe('useProjectFeedScroll (#1761)', () => {
     act(() => result.current.finishLoadOlderIfUnchanged(2));
     act(() => fireRo());
 
-    // detachForJump снимает удержание и приклейку к дну.
+    // detachForJump снимает удержание, приклейку к дну и пропускает следующий захват hold при смене activeCardId.
     act(() => result.current.detachForJump());
+    rerender({ activeCardId: null, pagesCount: 2, cardsLength: 2 });
+    dom.setCardBottom(950);
     dom.setScrollHeight(2200);
     act(() => fireRo());
     expect(dom.getScrollTop()).toBe(600);

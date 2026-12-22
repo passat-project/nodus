@@ -67,6 +67,9 @@ export function useProjectFeedScroll({
   const holdRef = useRef<CardHold | null>(null);
   const prevActiveCardIdRef = useRef<string | null>(activeCardId);
   const holdTimerRef = useRef(0);
+  // Одноразовый пропуск захвата hold при программном прыжке к непрочитанному (`jumpToUnread`),
+  // чтобы ResizeObserver не спорил со smooth `scrollIntoView({ block: 'center' })` (#1761).
+  const skipNextHoldRef = useRef(false);
 
   /** Останавливает удержание и при переданном живом `vp` пересчитывает приклейку к дну. */
   const stopHold = (vp: HTMLElement | null) => {
@@ -83,6 +86,7 @@ export function useProjectFeedScroll({
   useEffect(() => {
     pinnedToBottomRef.current = true;
     loadingOlderRef.current = false;
+    skipNextHoldRef.current = false;
     prevPagesCountRef.current = 0;
     stopHold(null);
   }, [projectId]);
@@ -92,6 +96,10 @@ export function useProjectFeedScroll({
     const prev = prevActiveCardIdRef.current;
     prevActiveCardIdRef.current = activeCardId;
     if (prev === activeCardId || loadingOlderRef.current) return;
+    if (skipNextHoldRef.current) {
+      skipNextHoldRef.current = false;
+      return;
+    }
     const affected = activeCardId ?? prev;
     const vp = viewportRef.current;
     if (!affected || !vp || !vp.isConnected) return;
@@ -225,6 +233,7 @@ export function useProjectFeedScroll({
   /** Снимает приклейку к дну и удержание перед программным прыжком к непрочитанному. */
   function detachForJump() {
     stopHold(null);
+    skipNextHoldRef.current = true;
     pinnedToBottomRef.current = false;
   }
 
