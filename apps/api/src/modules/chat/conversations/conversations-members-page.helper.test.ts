@@ -32,8 +32,22 @@ describe('queryMembersPage (#1686)', () => {
     expect(queryRaw).toHaveBeenCalledTimes(1);
     const sqlArg = queryRaw.mock.calls[0]?.[0];
     const sqlText = sqlArg?.text ?? sqlArg?.strings?.join('?') ?? '';
-    expect(sqlText).toContain('ANY(');
-    expect(sqlText).toContain('ALL(');
+    expect(sqlText).toContain('user_id = ANY(');
+    expect(sqlText).toContain('user_id <> ALL(');
+  });
+
+  it('не добавляет исключение при пустом excludeUserIds', async () => {
+    const queryRaw = vi.fn<
+      (query: { text?: string; strings?: readonly string[] }) => Promise<never[]>
+    >(async () => []);
+    await queryMembersPage(
+      { $queryRaw: queryRaw } as never,
+      '00000000-0000-4000-8000-000000000001',
+      { limit: 20, excludeUserIds: [] },
+    );
+    const sqlArg = queryRaw.mock.calls[0]?.[0];
+    const sqlText = sqlArg?.text ?? sqlArg?.strings?.join('?') ?? '';
+    expect(sqlText).not.toContain('ALL(');
   });
 });
 

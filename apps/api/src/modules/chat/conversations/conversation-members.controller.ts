@@ -86,7 +86,7 @@ export class ConversationMembersController {
   @Audit({ action: 'chat.member_role_change', entity: 'conversation' })
   @ApiOperation({ summary: 'Смена роли участника: модератор ⇄ участник (manageSettings)' })
   @ApiOkResponse({ standardSchema: conversationMemberSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   updateRole(
     @GetUser() user: { id: string },

@@ -175,7 +175,9 @@ export class ConversationItemMapper {
         ? 0
         : members.filter((m) => allRefs.get(m.userId)?.status === 'deactivated').length;
       const canSeeDeactivated =
-        !isDirect && (row.role === 'owner' || row.role === 'admin' || isCoreAdmin);
+        !isDirect &&
+        !row.readerAccess &&
+        (row.role === 'owner' || row.role === 'admin' || isCoreAdmin);
       const preview = await this.membersPreview(row, activeMembers, ctx.viewerId, allRefs);
       const lastMessage = row.lm_id ? (dtoById.get(row.lm_id) ?? null) : null;
       items.push({

@@ -37,16 +37,28 @@ export function ConversationMembersPanel({
   conversation: ConversationListItem;
   onAddMembers: () => void;
 }) {
+  // Сброс поиска и раскрытой секции «Уволенные» через `key` (#1686),
+  // чтобы при смене беседы не улетал лишний запрос со старыми фильтрами.
+  return (
+    <ConversationMembersPanelInner
+      key={conversation.id}
+      conversation={conversation}
+      onAddMembers={onAddMembers}
+    />
+  );
+}
+
+function ConversationMembersPanelInner({
+  conversation,
+  onAddMembers,
+}: {
+  conversation: ConversationListItem;
+  onAddMembers: () => void;
+}) {
   const meId = useAuthStore((s) => s.user?.id);
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [showDeactivated, setShowDeactivated] = useState(false);
-  // Сброс поиска и раскрытой секции «Уволенные» при переключении беседы (#1686).
-  useEffect(() => {
-    setSearch('');
-    setDebounced('');
-    setShowDeactivated(false);
-  }, [conversation.id]);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(search.trim()), 250);
     return () => window.clearTimeout(timer);

@@ -10,7 +10,8 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
-import { useActiveUsersList } from '../../../../../shared/api/users-list.js';
+import { useUsersList } from '../../../../../shared/api/users-list.js';
+import { UserDeactivatedBadge } from '../../../../../shared/ui/user-deactivated-badge.js';
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { PanelField } from '../../../../../shared/ui/panel/panel-kit.js';
 import { PeoplePicker } from '../../../../../shared/ui/people-picker.js';
@@ -44,7 +45,7 @@ export function DecidersSection({
   const patchRules = usePatchRules(transition, kind);
   const definitionsQuery = useCustomFieldDefinitions('task');
   const projectDefinitionsQuery = useCustomFieldDefinitions('project');
-  const usersQuery = useActiveUsersList();
+  const usersQuery = useUsersList();
 
   const sources = deciderSourcesOf(transition.rules);
   const userFields = (definitionsQuery.data ?? []).filter(
@@ -143,11 +144,22 @@ export function DecidersSection({
                 }
               >
                 <Button type="button" variant="outline" size="sm" disabled={readOnly}>
-                  {source.userIds.length > 0
-                    ? source.userIds
-                        .map((id) => users.find((user) => user.id === id)?.displayName ?? '…')
-                        .join(', ')
-                    : ui.automation.deciders.employeesEmpty}
+                  {source.userIds.length > 0 ? (
+                    <span className="flex flex-wrap items-center gap-1">
+                      {source.userIds.map((id, idx) => {
+                        const found = users.find((user) => user.id === id);
+                        return (
+                          <span key={id} className="inline-flex items-center gap-1">
+                            {idx > 0 ? ', ' : null}
+                            <span>{found?.displayName ?? '…'}</span>
+                            <UserDeactivatedBadge status={found?.status} />
+                          </span>
+                        );
+                      })}
+                    </span>
+                  ) : (
+                    ui.automation.deciders.employeesEmpty
+                  )}
                 </Button>
               </PeoplePicker>
             </PanelField>
