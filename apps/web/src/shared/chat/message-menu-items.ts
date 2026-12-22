@@ -140,6 +140,8 @@ export interface MessageMenuInput {
   replyMode?: 'quote' | 'thread';
   isFavorite: boolean;
   canModerate: boolean;
+  /** Право закреплять/откреплять сообщения в беседе (по умолчанию `true` для обратной совместимости). */
+  canPin?: boolean;
   hideFavorite: boolean;
   variant?: 'source-window';
   /** Чат задачи (#252): id задачи беседы — пункт «Отметить как результат». */
@@ -154,7 +156,17 @@ export function buildMessageItems(input: MessageMenuInput): {
   items: MenuItem[];
   showViewers: boolean;
 } {
-  const { message, mine, fragment, isFavorite, canModerate, hideFavorite, variant, taskId } = input;
+  const {
+    message,
+    mine,
+    fragment,
+    isFavorite,
+    canModerate,
+    canPin = true,
+    hideFavorite,
+    variant,
+    taskId,
+  } = input;
   const actions = input.actions;
   // Летящий темп (seq=0, id=tempId): серверных команд нет — сервер не
   // знает tempId (#243; канон Telegram: с неотправленным ничего делать
@@ -305,14 +317,15 @@ export function buildMessageItems(input: MessageMenuInput): {
     variant !== 'source-window';
   return {
     items: items.filter((item) => {
+      if (variant === 'source-window' && !SOURCE_WINDOW_ITEMS.has(item.id)) return false;
       if (item.id === 'edit') return editable;
       if (item.id === 'copy') return !isSticker;
       if (item.id === 'favorite') return !hideFavorite && message.kind !== 'poll';
+      if (item.id === 'pin') return canPin;
       if (item.id === 'delete') return mine || canModerate;
       // Опрос (#1121): копия/пересылка/задача не имеют смысла — правка и
       // действия живут в карточке; в v1 опрос не пересылается.
       if (message.kind === 'poll' && (item.id === 'forward' || item.id === 'toTask')) return false;
-      if (variant === 'source-window') return SOURCE_WINDOW_ITEMS.has(item.id);
       return true;
     }),
     // «Кто просмотрел» — подменю (раунд 4, #1569): для любого живого сообщения с

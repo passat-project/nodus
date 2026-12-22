@@ -5,6 +5,7 @@ const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('../api-client.js', () => ({ api: apiMock }));
 
 import { queryClient } from '../lib/query-client.js';
+import { nextSessionEpoch } from '../lib/session-epoch.js';
 import { flushDraftSync, reconcileServerDraft } from './draft-sync.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
 
@@ -202,5 +203,37 @@ describe('draft-sync — реконсилейшн серверного черн�
   it('тредовый scope — только локально (реконсилейшн не работает)', () => {
     reconcileServerDraft('thread:root9', { draft: { text: '🔥' } });
     expect(useChatDrafts.getState().drafts['thread:root9']).toBeUndefined();
+  });
+
+  it('сохраняет черновики ленты канала (feed:<id>) при visibilitychange hidden без создания лишнего conversation-скоупа (#1711)', async () => {
+    const feedConvId = conv(15);
+    const feedKey = `feed:${feedConvId}`;
+    useChatDrafts.setState({
+      drafts: { [feedKey]: { ...EMPTY_DRAFT, text: 'черновик канала' } },
+    });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        `/chat/conversations/${feedConvId}/draft`,
+        expect.objectContaining({ method: 'PUT', body: { text: 'черновик канала' } }),
+      ),
+    );
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+
+  it('возвращает false при смене sessionEpoch во время полёта PUT, чтобы не инвалидировать кэш новой сессии (#1711)', async () => {
+    let resolvePut!: () => void;
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePut = resolve;
+        }),
+    );
+    useChatDrafts.getState().setText(key(16), 'старый черновик');
+    const pending = flushDraftSync(key(16));
+    nextSessionEpoch();
+    resolvePut();
+    await expect(pending).resolves.toBe(false);
   });
 });

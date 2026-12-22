@@ -32,8 +32,12 @@ export class MessagePinsRepository {
     `);
     if (pins.length === 0) return [];
     const ids = pins.map((p) => p.messageId);
+    // Исключаем мягко удалённые и бесследно стёртые сообщения из ленты закрепов (#1711).
     const messages = await this.prisma.$queryRaw<MessageRow[]>(Prisma.sql`
-      SELECT ${MESSAGE_COLS} FROM messages WHERE id = ANY(${ids}::uuid[])
+      SELECT ${MESSAGE_COLS} FROM messages
+      WHERE id = ANY(${ids}::uuid[])
+        AND deleted_at IS NULL
+        AND NOT obliterated
     `);
     const byId = new Map(messages.map((m) => [m.id, m]));
     return pins.flatMap((pin) => {

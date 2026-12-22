@@ -24,6 +24,7 @@ import type {
 import { api, ApiError } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { useModuleEnabled } from '../api/module-available.js';
+import { rejoinConversation } from '../socket/socket-client.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
@@ -265,6 +266,9 @@ export function useJoinConversation(projectId?: string) {
       }),
     onSuccess: (conversation) => {
       queryClient.setQueryData(chatKeys.conversation(conversation.id), conversation);
+      // После вступления в обсуждение повторно подписываемся на WS-комнату беседы,
+      // если предыдущая попытка join отклонилась до подтверждения членства.
+      rejoinConversation(conversation.id);
       if (projectId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(projectId) });
         void queryClient.invalidateQueries({ queryKey: chatKeys.projectSpaceSummary(projectId) });

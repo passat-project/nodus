@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
+import { VIEW_FIELD_MAX_WIDTH } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { useTableColumnLayout } from './use-table-column-layout.js';
@@ -171,7 +172,7 @@ describe('useTableColumnLayout', () => {
     expect(result.current.layoutFields[0]?.width).toBe(300);
   });
 
-  it('ограничивает ширину одной колонки видимой областью экрана без сдвига соседей слева', () => {
+  it('разрешает ручной ресайз шире экрана и maxWidth (до VIEW_FIELD_MAX_WIDTH) без сдвига соседей (#1764)', () => {
     const setWidth = vi.fn();
     const container = document.createElement('div');
     Object.defineProperty(container, 'clientWidth', { configurable: true, value: 800 });
@@ -219,26 +220,22 @@ describe('useTableColumnLayout', () => {
       }),
     );
 
-    // Попытка вытянуть `owner` за правый край 800px упирается в потолок зоны, не меняя `name` и `size`.
+    // Растягивание `name` шире видимой области (800px) и авто-предела (640) проходит 1:1
+    // и включает горизонтальный скролл контейнера, не меняя ширины соседей.
     act(() => {
-      result.current.onResizeStart('owner');
-      result.current.onResize('owner', 450);
+      result.current.onResizeStart('name');
+      result.current.onResize('name', 1400);
     });
-    const nameWidth = result.current.layoutFields.find((f) => f.id === 'name')?.width ?? 0;
-    const ownerWidth = result.current.layoutFields.find((f) => f.id === 'owner')?.width ?? 0;
-    const sizeWidth = result.current.layoutFields.find((f) => f.id === 'size')?.width ?? 0;
-    expect(nameWidth).toBe(260);
-    expect(sizeWidth).toBe(100);
-    expect(ownerWidth).toBeGreaterThan(150);
-    expect(
-      nameWidth + ownerWidth + sizeWidth + uiPx(48) + uiPx(32) + uiPx(12) * 3,
-    ).toBeLessThanOrEqual(800);
+    expect(result.current.layoutFields.find((f) => f.id === 'name')?.width).toBe(1400);
+    expect(result.current.layoutFields.find((f) => f.id === 'owner')?.width).toBe(150);
+    expect(result.current.layoutFields.find((f) => f.id === 'size')?.width).toBe(100);
 
+    // Попытка превысить технический потолок VIEW_FIELD_MAX_WIDTH зажимается до него.
     act(() => {
-      result.current.onResizeEnd('owner', 450);
+      result.current.onResize('name', VIEW_FIELD_MAX_WIDTH + 500);
+      result.current.onResizeEnd('name', VIEW_FIELD_MAX_WIDTH + 500);
     });
-    // Сохраняется строго одна колонка `owner` — ни один сосед не затронут.
     expect(setWidth).toHaveBeenCalledTimes(1);
-    expect(setWidth).toHaveBeenCalledWith('owner', ownerWidth);
+    expect(setWidth).toHaveBeenCalledWith('name', VIEW_FIELD_MAX_WIDTH);
   });
 });

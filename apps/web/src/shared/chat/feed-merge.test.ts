@@ -199,3 +199,60 @@ describe('mergeHistoryPage — гонка рефеча с подтвержден
     expect(merged.items.map((m) => m.id)).toEqual(['a']);
   });
 });
+
+describe('mergeHistoryPage — защита от разрыва seq при рефече (#1711)', () => {
+  it('при разрыве между старым окном и новым снимком сбрасывает историю вместо склейки с дырой', () => {
+    const prev: HistoryPage = {
+      items: [m('h1', 10), m('h2', 11), m('old', 20)],
+      nextCursor: 'cursor-9',
+      oldestLoadedSeq: 10,
+    };
+    const server = page([m('new1', 150), m('new2', 151)], 'cursor-149');
+    const merged = mergeHistoryPage(prev, server);
+    expect(merged.items.map((x) => x.seq)).toEqual([150, 151]);
+    expect(merged.nextCursor).toBe('cursor-149');
+    expect(merged.oldestLoadedSeq).toBeUndefined();
+  });
+
+  it('при пустом снимке сервера не воскрешает старую историю', () => {
+    const prev: HistoryPage = {
+      items: [m('h1', 10), m('w1', 20)],
+      nextCursor: 'cursor-9',
+      oldestLoadedSeq: 10,
+    };
+    const server = page([], null);
+    const merged = mergeHistoryPage(prev, server);
+    expect(merged.items).toEqual([]);
+    expect(merged.oldestLoadedSeq).toBeUndefined();
+  });
+
+  it('не склеивает историю с дырой, если в prev попало только свежеотправленное сообщение из хвоста нового снимка (#1711)', () => {
+    // В ленте была история 1..150 + только что отправленное сообщение 301;
+    // сервер вернул окно 202..301 с nextCursor — граница 202 с историей 1..150 не состыкована.
+    const prev: HistoryPage = {
+      items: [m('h1', 1), m('h150', 150), m('mine', 301)],
+      nextCursor: 'cursor-0',
+      oldestLoadedSeq: 1,
+    };
+    const server = page([m('s202', 202), m('mine', 301)], 'cursor-201');
+    const merged = mergeHistoryPage(prev, server);
+    expect(merged.items.map((x) => x.seq)).toEqual([202, 301]);
+    expect(merged.nextCursor).toBe('cursor-201');
+    expect(merged.oldestLoadedSeq).toBeUndefined();
+
+    // Тот же сценарий в треде: совпадение в хвосте (301) не должно маскировать дыру перед 202.
+    const rootId = 'root-1';
+    const prevThread: HistoryPage = {
+      items: [m(rootId, 10), m('r20', 20), m('r50', 50), m('mine', 301)],
+      nextCursor: 'cursor-19',
+      oldestLoadedSeq: 20,
+    };
+    const serverThread = page([m(rootId, 10), m('r202', 202), m('mine', 301)], 'cursor-201');
+    const mergedThread = mergeHistoryPage(prevThread, serverThread, undefined, {
+      threadRootId: rootId,
+    });
+    expect(mergedThread.items.map((x) => x.seq)).toEqual([10, 202, 301]);
+    expect(mergedThread.nextCursor).toBe('cursor-201');
+    expect(mergedThread.oldestLoadedSeq).toBeUndefined();
+  });
+});

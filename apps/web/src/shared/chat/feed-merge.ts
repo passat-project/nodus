@@ -42,19 +42,27 @@ export type HistoryPage = Paginated<ChatMessage> & {
  * каждым рефечем окна. Если ответов в снимке нет — граница по первому
  * сообщению (удалённые ответы историю не воскрешают).
  */
-function snapshotOldest(items: readonly ChatMessage[], threadRootId?: string | null): number {
-  if (!threadRootId) {
-    return items.length > 0 ? (items[0]?.seq as number) : Number.POSITIVE_INFINITY;
-  }
-  let oldest = Number.POSITIVE_INFINITY;
+/**
+ * Самое старое значимое сообщение снимка: для обычной ленты — первый элемент
+ * с `seq > 0`, для треда — самый старый ОТВЕТ (`id !== threadRootId`, #1089).
+ */
+function snapshotOldestItem(
+  items: readonly ChatMessage[],
+  threadRootId?: string | null,
+): ChatMessage | null {
+  let oldest: ChatMessage | null = null;
   for (const item of items) {
-    if (item.id !== threadRootId && item.seq > 0 && item.seq < oldest) oldest = item.seq;
+    if (threadRootId && item.id === threadRootId) continue;
+    if (item.seq <= 0) continue;
+    if (!oldest || item.seq < oldest.seq) oldest = item;
   }
-  return oldest !== Number.POSITIVE_INFINITY
-    ? oldest
-    : items.length > 0
-      ? (items[0]?.seq as number)
-      : Number.POSITIVE_INFINITY;
+  return oldest;
+}
+
+function snapshotOldest(items: readonly ChatMessage[], threadRootId?: string | null): number {
+  const oldestItem = snapshotOldestItem(items, threadRootId);
+  if (oldestItem) return oldestItem.seq;
+  return items.length > 0 ? (items[0]?.seq as number) : Number.POSITIVE_INFINITY;
 }
 
 export function mergeHistoryPage(
@@ -64,18 +72,45 @@ export function mergeHistoryPage(
   options?: { threadRootId?: string | null },
 ): HistoryPage {
   if (!prev || prev.items.length === 0) return server;
-  const serverOldest = snapshotOldest(server.items, options?.threadRootId);
+  const threadRootId = options?.threadRootId ?? null;
+  const serverIds = new Set(server.items.map((m) => m.id));
+  const serverNonRootCount = threadRootId
+    ? server.items.filter((m) => m.id !== threadRootId).length
+    : server.items.length;
+  const serverOldestItem = snapshotOldestItem(server.items, threadRootId);
+  const serverOldest = snapshotOldest(server.items, threadRootId);
   const marker = prev.oldestLoadedSeq;
-  const history: ChatMessage[] = [];
-  for (const item of prev.items) {
-    // История — только между маркером бэкфилла и границей свежего окна.
-    // Корень треда живёт в снимке первым блоком, в историю не попадает.
-    if (item.id === options?.threadRootId) continue;
-    if (marker !== undefined && item.seq >= marker && item.seq < serverOldest) {
-      history.push(item);
+
+  // Проверяем стыковку догруженной истории именно на левой границе `serverOldest` (#1711):
+  // если в кэше есть свежеотправленное сообщение из хвоста нового снимка, но граница
+  // `serverOldest` не состыкована с историей — не склеиваем, чтобы избежать дыры `seq`.
+  let historyConnected = false;
+  if (marker !== undefined && serverNonRootCount > 0 && serverOldestItem !== null) {
+    const hasBoundaryMatch = prev.items.some((item) => item.id === serverOldestItem.id);
+    if (server.nextCursor === null || hasBoundaryMatch) {
+      historyConnected = true;
+    } else if (!threadRootId) {
+      let maxOlderSeq = 0;
+      for (const item of prev.items) {
+        if (item.seq >= marker && item.seq < serverOldest && item.seq > maxOlderSeq) {
+          maxOlderSeq = item.seq;
+        }
+      }
+      historyConnected = maxOlderSeq === serverOldest - 1;
     }
   }
-  const serverIds = new Set(server.items.map((m) => m.id));
+
+  const history: ChatMessage[] = [];
+  if (historyConnected && marker !== undefined) {
+    for (const item of prev.items) {
+      // История — только между маркером бэкфилла и границей свежего окна.
+      // Корень треда живёт в снимке первым блоком, в историю не попадает.
+      if (item.id === threadRootId) continue;
+      if (item.seq >= marker && item.seq < serverOldest) {
+        history.push(item);
+      }
+    }
+  }
   const serverAuthorKeys = new Set(server.items.map((m) => `${m.author.id}|${m.clientMessageId}`));
   const carry = prev.items.filter(
     (m) =>
@@ -92,9 +127,7 @@ export function mergeHistoryPage(
   // Тред: корень — первый блок окна (seq меньше ответов), поэтому он идёт
   // перед историей; иначе плоский кэш перестаёт быть возрастающим по seq и
   // Shift-выделение/копирование через диапазон индексов ломаются (#1089).
-  const root = options?.threadRootId
-    ? server.items.find((m) => m.id === options.threadRootId)
-    : undefined;
+  const root = threadRootId ? server.items.find((m) => m.id === threadRootId) : undefined;
   const items = root
     ? [root, ...history, ...server.items.filter((m) => m.id !== root.id), ...fresh, ...carry]
     : [...history, ...server.items, ...fresh, ...carry];

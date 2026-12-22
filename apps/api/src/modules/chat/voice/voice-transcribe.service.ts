@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS, ErrorCode, type VoiceTranscribeRetryResult } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -8,9 +8,17 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import type { ClaimedAttachmentRow } from '../messages/message-row.js';
+import { isConfidentialConversation } from '../messages/messages-send-prepare.js';
 import { VOICE_TRANSCRIBER, type VoiceTranscriberPort } from './voice-transcriber.port.js';
+import { partitionVoiceCandidatesByPrivacy } from './voice-transcribe-privacy.helper.js';
 import { VoiceTranscribeQueue } from './voice-transcribe.queue.js';
 import { VoiceTranscribeRepository } from './voice-transcribe.repository.js';
 
@@ -68,8 +76,26 @@ export class VoiceTranscribeService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly logger: PinoLogger,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {
     this.logger.setContext(VoiceTranscribeService.name);
+  }
+
+  /** Проверяет fail-closed, запрещена ли транскрибация в данной беседе (ADR-0050, #1711). */
+  async isConversationConfidential(
+    conversationId: string,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    return isConfidentialConversation(
+      this.conversations,
+      this.letterChat,
+      this.taskChat,
+      conversationId,
+      tx,
+      this.projectReader,
+    );
   }
 
   /** Включена ли транскрибация на сервере. */
@@ -105,6 +131,22 @@ export class VoiceTranscribeService {
     );
   }
 
+  /** Батчево разделяет кандидатов по `file_id` на разрешённых и конфиденциальных в рамках одной транзакции без N+1 (#1711). */
+  private partitionCandidatesByPrivacy(
+    candidates: readonly import('./voice-transcribe.repository.js').VoiceAttachmentCandidateRow[],
+    tx: TransactionClient,
+  ) {
+    return partitionVoiceCandidatesByPrivacy(
+      candidates,
+      {
+        letterChat: this.letterChat,
+        taskChat: this.taskChat,
+        projectReader: this.projectReader,
+      },
+      tx,
+    );
+  }
+
   /** Основной шаг воркера BullMQ: распознать аудио и разослать событие по беседам. */
   async processJob(attachmentId: string, fileId: string): Promise<void> {
     if (!this.transcriber.isAvailable()) {
@@ -115,6 +157,16 @@ export class VoiceTranscribeService {
     const target = await this.repo.findAttachmentForTranscription(attachmentId);
     if (!target || target.deleted) return;
     if (target.transcriptStatus === 'ready') return;
+
+    // ADR-0050 (#1711): в конфиденциальных беседах и секретных проектах STT запрещён.
+    if (await this.isConversationConfidential(target.conversationId)) {
+      await this.txRunner.run((tx) => this.repo.clearAttachmentsTranscript([target.id], tx));
+      this.logger.info(
+        { attachmentId, fileId: target.fileId, conversationId: target.conversationId },
+        'Пропуск транскрибации: беседа конфиденциальна или относится к секретному проекту',
+      );
+      return;
+    }
 
     const result = await this.transcriber.transcribe({
       fileId: target.fileId,
@@ -135,13 +187,19 @@ export class VoiceTranscribeService {
     }
 
     await this.txRunner.run(async (tx) => {
-      const updated = await this.repo.applyTranscriptionByFileId(
-        target.fileId,
+      const candidates = await this.repo.findLiveCandidatesByFileId(target.fileId, 'ready', tx);
+      const { allowedIds, blockedIds } = await this.partitionCandidatesByPrivacy(candidates, tx);
+      if (blockedIds.length > 0) {
+        await this.repo.clearAttachmentsTranscript(blockedIds, tx);
+      }
+      const updated = await this.repo.applyTranscriptionByAttachmentIds(
+        allowedIds,
         'ready',
         transcriptText,
         tx,
       );
       for (const row of updated) {
+        // Текст расшифровки не пишется в append-only таблицу `events` (ADR-0050, #1711).
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.VOICE_TRANSCRIBED,
@@ -150,7 +208,6 @@ export class VoiceTranscribeService {
             messageId: row.messageId,
             attachmentId: row.attachmentId,
             transcriptStatus: 'ready',
-            transcriptText,
             transcriptionMs: result.transcriptionMs ?? null,
           },
           { aggregateType: 'conversation', aggregateId: row.conversationId },
@@ -172,7 +229,17 @@ export class VoiceTranscribeService {
   /** Фиксация окончательного сбоя после исчерпания попыток BullMQ. */
   async markFailedByFileId(fileId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      const updated = await this.repo.applyTranscriptionByFileId(fileId, 'failed', null, tx);
+      const candidates = await this.repo.findLiveCandidatesByFileId(fileId, 'failed', tx);
+      const { allowedIds, blockedIds } = await this.partitionCandidatesByPrivacy(candidates, tx);
+      if (blockedIds.length > 0) {
+        await this.repo.clearAttachmentsTranscript(blockedIds, tx);
+      }
+      const updated = await this.repo.applyTranscriptionByAttachmentIds(
+        allowedIds,
+        'failed',
+        null,
+        tx,
+      );
       for (const row of updated) {
         await this.eventBus.emit(
           tx,
@@ -182,7 +249,6 @@ export class VoiceTranscribeService {
             messageId: row.messageId,
             attachmentId: row.attachmentId,
             transcriptStatus: 'failed',
-            transcriptText: null,
             transcriptionMs: null,
           },
           { aggregateType: 'conversation', aggregateId: row.conversationId },
@@ -204,6 +270,11 @@ export class VoiceTranscribeService {
     }
     if (!this.transcriber.isAvailable()) {
       throw DomainException.conflict('Voice transcription is disabled');
+    }
+    if (await this.isConversationConfidential(conversationId)) {
+      throw DomainException.forbidden(
+        'Voice transcription is disabled for confidential conversations',
+      );
     }
 
     const now = Date.now();
@@ -234,7 +305,6 @@ export class VoiceTranscribeService {
             messageId,
             attachmentId: res.attachmentId,
             transcriptStatus: 'pending',
-            transcriptText: null,
             transcriptionMs: null,
           },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },

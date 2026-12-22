@@ -115,6 +115,16 @@ describe('AssistantMarkdown: санитайзер (XSS-векторы не ис�
     }
   });
 
+  it('легаси-ссылка БЗ /kb/pages/<uuid> считается внутренней и открывается мостом (#1561)', () => {
+    bridge.openCardFromHref.mockClear();
+    const href = '/kb/pages/11111111-1111-4111-8111-111111111111#pravka-vremeni';
+    render(<AssistantMarkdown text={`Смотри [статью](${href})`} />);
+    const link = screen.getByRole('link', { name: 'статью' });
+    expect(link.getAttribute('target')).toBeNull();
+    fireEvent.click(link);
+    expect(bridge.openCardFromHref).toHaveBeenCalledWith(href);
+  });
+
   it('markdown-изображения не рендерятся (нет автозагрузки внешнего URL)', () => {
     const { container } = render(
       <AssistantMarkdown text={'![график](https://tracker.example/beacon.png?task=42)'} />,

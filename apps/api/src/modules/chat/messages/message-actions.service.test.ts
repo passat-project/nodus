@@ -212,7 +212,7 @@ describe('MessageActionsService.forward — канал проекта подчи
     await expect(service.forward(ACTOR, TARGET, body, 'fwd-key')).rejects.toMatchObject({
       code: 'FORBIDDEN',
     });
-    expect(projectChat.canPost).toHaveBeenCalledWith(PROJECT, ACTOR);
+    expect(projectChat.canPost).toHaveBeenCalledWith(PROJECT, ACTOR, 'TX');
     expect(messages.insertMessage).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
@@ -223,7 +223,7 @@ describe('MessageActionsService.forward — канал проекта подчи
     projectChat.canPost.mockResolvedValue(true);
 
     const result = await service.forward(ACTOR, TARGET, body, 'fwd-key');
-    expect(projectChat.canPost).toHaveBeenCalledWith(PROJECT, ACTOR);
+    expect(projectChat.canPost).toHaveBeenCalledWith(PROJECT, ACTOR, 'TX');
     expect(messages.insertMessage).toHaveBeenCalled();
     expect(result.rows).toHaveLength(1);
   });

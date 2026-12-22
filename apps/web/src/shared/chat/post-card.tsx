@@ -63,6 +63,7 @@ export function PostCard({
   participants,
   lastReplyAt,
   threadUnread,
+  threadUnreadCount = 0,
   reactionsHidden,
   threadOpen,
   onToggleThread,
@@ -78,6 +79,8 @@ export function PostCard({
   lastReplyAt: string | null;
   /** Точка «есть новые» в треде (наблюдателю, раунд 3). */
   threadUnread: boolean;
+  /** Точное число непрочитанных ответов треда для полосы `ThreadStrip` (#1761). */
+  threadUnreadCount?: number;
   /** Режим выделения: реакции недоступны (#132 р.4). */
   reactionsHidden: boolean;
   /** Окно треда ЭТОГО поста сейчас открыто (полоса = тумблер, #1021). */
@@ -158,6 +161,7 @@ export function PostCard({
               repliesCount={repliesCount}
               lastReplyAt={lastReplyAt}
               threadUnread={threadUnread}
+              unreadCount={threadUnreadCount}
             />
             <ThreadStripEnter surface={surface} open={threadOpen} />
           </button>
@@ -348,6 +352,7 @@ export function PostCard({
               repliesCount={repliesCount}
               lastReplyAt={lastReplyAt}
               threadUnread={threadUnread}
+              unreadCount={threadUnreadCount}
             />
             <ThreadStripEnter surface={surface} open={threadOpen} />
           </button>

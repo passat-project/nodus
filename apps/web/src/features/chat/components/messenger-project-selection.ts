@@ -7,7 +7,7 @@ import {
   type ProjectMessengerItem,
 } from '@nodus/contracts';
 
-/** Синтетическая строка «Без проекта» на случай прыжка до загрузки списка проектов (#1510). */
+/** Синтетическая строка «Другие задачи и письма» на случай прыжка до загрузки списка проектов (#1510, #1761). */
 export function makeVirtualNoProjectItem(): ProjectMessengerItem {
   return {
     id: NO_PROJECT_SPACE_ID,
@@ -19,7 +19,7 @@ export function makeVirtualNoProjectItem(): ProjectMessengerItem {
     hasFolders: false,
     hasLetters: true,
     membersCount: 0,
-    pinned: false,
+    pinned: true,
     muted: false,
     unread: { ...EMPTY_UNREAD_BUCKETS },
     lastActivityAt: null,
