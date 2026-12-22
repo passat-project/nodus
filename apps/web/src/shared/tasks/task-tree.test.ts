@@ -79,6 +79,12 @@ describe('buildTaskRows (дерево журнала задач)', () => {
     expect(rows.find((r) => r.task.id === 'root')?.childCount).toBe(3);
   });
 
+  it('дедуплицирует задачи с одинаковым id при сдвиге курсора между страницами (#1739)', () => {
+    const rows = buildTaskRows([task('root', null), task('child', 'root'), task('child', 'root')]);
+    expect(rows.map((r) => `${r.task.id}:${r.depth}`)).toEqual(['root:0', 'child:1']);
+    expect(rows.find((r) => r.task.id === 'root')?.childCount).toBe(1);
+  });
+
   it('геометрия связей: elbowFrom, isLast, passThrough', () => {
     const rows = buildTaskRows([task('a'), task('b', 'a'), task('c', 'a'), task('d')]);
     const [a, b, c, d] = rows;

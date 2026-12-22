@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+/* eslint-disable nodus-internal/max-lines-warn -- единый сценарный набор вкладки
+   «Задачи → Список» проекта: дерево, фоновая автодогрузка, ошибки и сортировка */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskListItem } from '@nodus/contracts';
@@ -223,13 +225,15 @@ describe('ProjectTaskList', () => {
     expect(h.openCard).toHaveBeenCalledWith({ kind: 'task', id: 'l2' }, expect.any(Object));
   });
 
-  it('автодогружает страницы, пока подзадача на стр. 1 не соединится с родителем на стр. 2 (#1739)', async () => {
+  it('автодогружает страницы в фоне без скрытия таблицы, соединяя подзадачу со стр. 1 с родителем на стр. 2 (#1739)', async () => {
     h.query.pages = [{ items: [makeTask('child', 200, 'Подзадача', 'root')] }];
     h.query.hasNextPage = true;
     const { rerender } = render(<ProjectTaskList projectId="pr-1" />);
 
-    // Пока страница 2 не загружена — показан скелетон и запущена догрузка.
-    expect(screen.queryByRole('table')).toBeNull();
+    // Таблица остаётся смонтированной (не мигает скелетоном), идёт фоновая догрузка.
+    expect(screen.getByRole('table', { name: ui.tasks.title })).toBeTruthy();
+    expect(screen.getByText('Подзадача')).toBeTruthy();
+    expect(screen.getByText(ui.common.loading)).toBeTruthy();
     await waitFor(() => expect(h.fetchNextPage).toHaveBeenCalledTimes(1));
 
     // После прихода страницы 2 с родителем ветка собрана целиком.
@@ -244,16 +248,28 @@ describe('ProjectTaskList', () => {
     expect(rows.map((r) => r.textContent)).toEqual(['100Родитель', '200Подзадача']);
   });
 
-  it('останавливает автодогрузку при ошибке и при достижении лимита MAX_AUTO_LOAD_PAGES', () => {
+  it('останавливает автодогрузку при ошибке и показывает явный повтор на десктопе и мобильном (#1739)', () => {
     h.query.pages = [{ items: [makeTask('t-1', 100, 'Задача')] }];
     h.query.hasNextPage = true;
     h.query.isError = true;
     render(<ProjectTaskList projectId="pr-1" />);
     expect(h.fetchNextPage).not.toHaveBeenCalled();
     expect(screen.getByText('Задача')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(h.fetchNextPage).toHaveBeenCalledTimes(1);
 
     cleanup();
     vi.clearAllMocks();
+    h.isMobile = true;
+    render(<ProjectTaskList projectId="pr-1" />);
+    expect(screen.getByText('Задача')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(h.fetchNextPage).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    vi.clearAllMocks();
+    h.isMobile = false;
     h.query.isError = false;
     h.query.hasNextPage = true;
     h.query.pages = Array.from({ length: MAX_AUTO_LOAD_PAGES }, (_, i) => ({
@@ -262,6 +278,15 @@ describe('ProjectTaskList', () => {
     render(<ProjectTaskList projectId="pr-1" />);
     expect(h.fetchNextPage).not.toHaveBeenCalled();
     expect(screen.getByRole('table')).toBeTruthy();
+  });
+
+  it('при ошибке первичной загрузки на десктопе показывает кнопку повтора (refetch)', () => {
+    h.query.pages = [{ items: [] }];
+    h.query.isError = true;
+    render(<ProjectTaskList projectId="pr-1" />);
+    expect(screen.getByText(ui.common.loadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(h.refetch).toHaveBeenCalledTimes(1);
   });
 
   it('при keepPreviousData другого проекта не мигает чужими задачами', () => {

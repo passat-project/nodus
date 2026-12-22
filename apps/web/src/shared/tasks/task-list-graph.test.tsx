@@ -86,4 +86,17 @@ describe('TaskListTree — диапазон импульса раскрытия 
     const view = renderTree(TWO_BRANCHES, null);
     expect(pathsOf(view.container).map(drawn)).toEqual([false, false, false]);
   });
+
+  it('стартовый каскад ограничивается первыми 80 строками (#1739)', () => {
+    const items: TaskListItem[] = [];
+    for (let i = 0; i < 45; i += 1) {
+      items.push(task(`p-${i}`));
+      items.push(task(`c-${i}`, `p-${i}`));
+    }
+    const view = renderTree(items, { taskId: null, key: 1 });
+    const paths = pathsOf(view.container);
+    expect(paths.length).toBe(45);
+    expect(drawn(paths[0]!)).toBe(true);
+    expect(drawn(paths[paths.length - 1]!)).toBe(false);
+  });
 });

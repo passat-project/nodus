@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ui, type TaskListItem } from '@nodus/contracts';
-import { Empty, EmptyHeader, EmptyTitle } from '@nodus/ui/components/empty';
+import { Button } from '@nodus/ui/components/button';
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -40,8 +41,8 @@ const NOOP = () => undefined;
  * подзадачи деревом на тех же общих примитивах, что и журнал «Задачи»
  * (`buildTaskRows`, `TaskListRow`, `TaskListTree`), сохраняя память колонок
  * `projects.tasks`, ресайз, перестановку, фильтры, серверный поиск и мобильный
- * вид (#1739). Автодогружает до `MAX_AUTO_LOAD_PAGES` страниц, чтобы родители
- * и подзадачи с разных страниц `number DESC` собирались в единые ветки.
+ * вид (#1739). Автодогружает до `MAX_AUTO_LOAD_PAGES` страниц в фоне без
+ * скрытия уже загруженных строк; при сбое загрузки показывает явный повтор.
  */
 export function ProjectTaskList({
   projectId,
@@ -73,7 +74,7 @@ export function ProjectTaskList({
 
   const pageCount = data?.pages.length ?? 0;
   // Не запускаем автодогрузку по placeholderData другого фильтра/проекта;
-  // при ошибке или достижении лимита останавливаем цикл (остальное — sentinel).
+  // при ошибке или достижении лимита останавливаем цикл (остальное — sentinel/повтор).
   const canAutoLoad =
     !isPlaceholderData && Boolean(hasNextPage) && !isError && pageCount < MAX_AUTO_LOAD_PAGES;
 
@@ -86,8 +87,12 @@ export function ProjectTaskList({
   // старого проекта — не показываем чужие строки до прихода первого ответа.
   const isDifferentProjectPlaceholder =
     isPlaceholderData && rawItems.some((item) => item.project?.id && item.project.id !== projectId);
-  const isAutoLoading =
-    isLoading || isDifferentProjectPlaceholder || (canAutoLoad && pageCount > 0);
+  // Скелетон — только на холодной загрузке или переключении проекта. Фоновая
+  // догрузка стр. 2..10 не размонтирует таблицу (не теряет scrollTop/RowMenu/ResizeObserver).
+  const isSkeleton =
+    isLoading || isDifferentProjectPlaceholder || (rawItems.length === 0 && isFetchingNextPage);
+  const isPartialError = isError && hasNextPage && rawItems.length > 0;
+  const isBackgroundLoading = !isSkeleton && canAutoLoad;
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   /** Каскадное раскрытие графа: null — без анимации (сворачивание). */
@@ -148,21 +153,22 @@ export function ProjectTaskList({
     () => visible.reduce((max, row) => Math.max(max, row.depth), 0),
     [visible],
   );
+  const treeWidth = useMemo(() => graphWidth(maxDepth), [maxDepth]);
   const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
     fields: visibleFields,
     widthSet,
     setWidth,
-    fixedTracksPx: LEADING_COL_W + graphWidth(maxDepth),
+    fixedTracksPx: LEADING_COL_W + treeWidth,
     fixedTracksCount: 2,
-    hasRows: visible.length > 0,
+    hasRows: !isSkeleton && visible.length > 0,
     viewKey: PROJECT_TASKS_VIEW_KEY,
   });
 
   const gridTemplateColumns = useMemo(
     () =>
-      `${LEADING_COL_W}px ${graphWidth(maxDepth)}px ${layoutFields.map((f) => `${f.width ?? uiPx(120)}px`).join(' ')}`,
-    [layoutFields, maxDepth],
+      `${LEADING_COL_W}px ${treeWidth}px ${layoutFields.map((f) => `${f.width ?? uiPx(120)}px`).join(' ')}`,
+    [layoutFields, treeWidth],
   );
 
   const toggleBranch = useCallback((taskId: string) => {
@@ -196,26 +202,49 @@ export function ProjectTaskList({
   const [hovered, setHovered] = useState(false);
   const edge = useBoardEdgeScroll(containerRef, {
     pan: false,
-    mounted: !isAutoLoading && visible.length > 0,
+    mounted: !isSkeleton && visible.length > 0,
   });
+
+  const handleRetryNextPage = useCallback(() => {
+    void fetchNextPage();
+  }, [fetchNextPage]);
+
+  const handleRetryInitial = useCallback(() => {
+    void refetch();
+  }, [refetch]);
 
   if (isMobile) {
     return (
-      <MobileTaskListView
-        tasks={visible.map((row) => row.task)}
-        isLoading={isAutoLoading}
-        isFetchingNextPage={isFetchingNextPage}
-        isError={isError && rawItems.length === 0}
-        onRetry={() => void refetch()}
-        showProject={false}
-        onOpenTask={(taskId) => openCard({ kind: 'task', id: taskId })}
-        containerRef={containerRef}
-        sentinelRef={sentinelRef}
-      />
+      <div className="flex h-full flex-col">
+        <div className="min-h-0 flex-1">
+          <MobileTaskListView
+            tasks={visible.map((row) => row.task)}
+            isLoading={isSkeleton}
+            isFetchingNextPage={isFetchingNextPage || isBackgroundLoading}
+            isError={isError && rawItems.length === 0}
+            onRetry={handleRetryInitial}
+            showProject={false}
+            onOpenTask={(taskId) => openCard({ kind: 'task', id: taskId })}
+            containerRef={containerRef}
+            sentinelRef={sentinelRef}
+          />
+        </div>
+        {isPartialError ? (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-2 border-t border-border/60 bg-card px-4 py-2 text-xs text-muted-foreground"
+          >
+            <span>{ui.common.loadError}</span>
+            <Button type="button" variant="ghost" size="sm" onClick={handleRetryNextPage}>
+              {ui.common.retry}
+            </Button>
+          </div>
+        ) : null}
+      </div>
     );
   }
 
-  if (isAutoLoading) {
+  if (isSkeleton) {
     return (
       <div className="flex flex-col gap-2 p-4">
         {[0, 1, 2, 3, 4].map((i) => (
@@ -261,6 +290,13 @@ export function ProjectTaskList({
               <EmptyHeader>
                 <EmptyTitle>{isError ? ui.common.loadError : ui.filters.notFound}</EmptyTitle>
               </EmptyHeader>
+              {isError ? (
+                <EmptyContent>
+                  <Button type="button" variant="ghost" onClick={handleRetryInitial}>
+                    {ui.common.retry}
+                  </Button>
+                </EmptyContent>
+              ) : null}
             </Empty>
           </div>
         ) : (
@@ -279,10 +315,25 @@ export function ProjectTaskList({
                 rowMenu={taskRowMenu}
               />
             ))}
-            <TaskListTree rows={visible} width={graphWidth(maxDepth)} reveal={reveal} />
+            <TaskListTree rows={visible} width={treeWidth} reveal={reveal} />
           </div>
         )}
-        {!canAutoLoad && !isError && hasNextPage ? (
+        {isPartialError ? (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground"
+          >
+            <span>{ui.common.loadError}</span>
+            <Button type="button" variant="ghost" size="sm" onClick={handleRetryNextPage}>
+              {ui.common.retry}
+            </Button>
+          </div>
+        ) : isBackgroundLoading ? (
+          <div className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground">
+            <span>{ui.common.loading}</span>
+            <Skeleton className="h-6 w-32" />
+          </div>
+        ) : !canAutoLoad && !isError && hasNextPage ? (
           <div ref={sentinelRef} className="flex justify-center py-3">
             <Skeleton className="h-8 w-48" />
           </div>
