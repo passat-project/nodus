@@ -4,11 +4,12 @@ packages:
   - 'tests/*'
 
 # Принудительные версии транзитивных зависимостей (pnpm audit, CI gate high/critical):
-# deepmerge-ts <8 (GHSA-ggr8-5vv4-36mx) и mysql2 <3.22 (GHSA-3f6p-5ww8-9rcr) —
+# deepmerge-ts <8 (GHSA-ggr8-5vv4-36mx) и mysql2 <3.22 (GHSA-3f6p-5ww8-9rcr),
+# mysql2 <3.25 (GHSA-f763-mv98-7rv9: SQL-инъекция при NO_BACKSLASH_ESCAPES, 21.12.2026) —
 # приходят из prisma CLI (dev tooling, mysql2 мы не используем вовсе).
 overrides:
   deepmerge-ts: '>=8.0.0'
-  mysql2: '>=3.22.0'
+  mysql2: '>=3.25.0'
   # undici high (GHSA-xjj6-f33q-929c: DoS через content-encodings, 15.10;
   # до того GHSA-rfgv-xxqx-mfg5 и др., 30.09): прямая зависимость api + транзитивно
   # из vitest/jsdom (8.x) и shadcn/@dotenvx (7.x) — селективно, без смены мейджора.
