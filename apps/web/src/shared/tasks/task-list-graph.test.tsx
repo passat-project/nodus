@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import type { TaskListItem } from '@nodus/contracts';
 
-import { buildTaskRows } from '../lib/task-tree.js';
+import { buildTaskRows } from './task-tree.js';
 import { TaskListTree } from './task-list-graph.js';
 
 /**

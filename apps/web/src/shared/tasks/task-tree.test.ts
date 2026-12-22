@@ -68,6 +68,17 @@ describe('buildTaskRows (дерево журнала задач)', () => {
     expect(rows.map((r) => `${r.task.id}:${r.depth}`)).toEqual(['a:0', 'b:1']);
   });
 
+  it('подзадачи, пришедшие раньше родителей (number DESC, глубина 4), собираются в единое дерево (#1739)', () => {
+    const rows = buildTaskRows([
+      task('l3', 'l2'),
+      task('l2', 'l1'),
+      task('l1', 'root'),
+      task('root', null),
+    ]);
+    expect(rows.map((r) => `${r.task.id}:${r.depth}`)).toEqual(['root:0', 'l1:1', 'l2:2', 'l3:3']);
+    expect(rows.find((r) => r.task.id === 'root')?.childCount).toBe(3);
+  });
+
   it('геометрия связей: elbowFrom, isLast, passThrough', () => {
     const rows = buildTaskRows([task('a'), task('b', 'a'), task('c', 'a'), task('d')]);
     const [a, b, c, d] = rows;

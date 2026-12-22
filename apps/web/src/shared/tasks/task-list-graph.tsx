@@ -1,8 +1,8 @@
 import { orthPath, snapPx } from '@nodus/ui/components/node-edge';
 
-import { LEADING_COL_W } from '../../../shared/views/row-menu.js';
-import { uiPx } from '../../../shared/ui/ui-scale.js';
-import type { TaskRow } from '../lib/task-tree.js';
+import { LEADING_COL_W } from '../views/row-menu.js';
+import { uiPx } from '../ui/ui-scale.js';
+import type { TaskRow } from './task-tree.js';
 
 /** Геометрия колонки графа: порт уровня d на x = 14 + d·16, локти r=6. */
 export const graphX = (depth: number) => uiPx(14 + depth * 16);
