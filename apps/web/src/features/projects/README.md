@@ -156,7 +156,13 @@ localStorage-кэш на пользователя + серверный GET/PUT).
   `PROJECT_TYPE_TAB_CLEANER`, BI-виджеты источника `projects` —
   `ProjectsDashboardProvider`).
 - **Задачи** (`project-tasks-tab.tsx`): те же задачи (`GET /tasks?projectId=`),
-  виды «Список» (DataTable `projects.tasks`) и «Канбан» (общий движок
+  виды «Список» (`project-task-list.tsx` — дерево задач и подзадач на общих
+  `shared/tasks/task-tree.ts`, `task-list-row.tsx`, `task-list-graph.tsx` с
+  ключом колонок `projects.tasks`, без чекбоксов выбора, #962, #1739;
+  автодогружает до `MAX_AUTO_LOAD_PAGES = 10` страниц, чтобы ветки не рвались
+  на границе 100 строк при `number DESC`, остальные подгружает sentinel;
+  пользовательские вкладки-списки `project-view-tables.tsx` остаются плоской
+  `DataTable` из-за серверных группировок и итогов) и «Канбан» (общий движок
   `shared/ui/board`, ключ `projects.kanban`), primary-кнопка «Создать»
   (окно создания задачи с подставленным проектом), quick-add и DnD.
 - **Структура** (`structure/components/structure-tab.tsx`, #467/ADR-0030):

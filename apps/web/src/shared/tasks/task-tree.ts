@@ -23,9 +23,17 @@ export interface TaskRow {
  * уровня живёт, пока у её предка ниже есть узлы.
  */
 export function buildTaskRows(items: TaskListItem[]): TaskRow[] {
-  const ids = new Set(items.map((t) => t.id));
-  const childrenOf = new Map<string | null, TaskListItem[]>();
+  // Дедупликация по id защищает дерево от повторов при сдвиге курсора между
+  // страницами автодогрузки (мутация задач во время последовательных запросов).
+  const uniqueItems: TaskListItem[] = [];
+  const ids = new Set<string>();
   for (const task of items) {
+    if (ids.has(task.id)) continue;
+    ids.add(task.id);
+    uniqueItems.push(task);
+  }
+  const childrenOf = new Map<string | null, TaskListItem[]>();
+  for (const task of uniqueItems) {
     const parent = task.parentId && ids.has(task.parentId) ? task.parentId : null;
     const list = childrenOf.get(parent) ?? [];
     list.push(task);

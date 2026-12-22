@@ -59,5 +59,10 @@
 
 - `task-checklist-sheet.tsx` — лист чек-листа поверх формы (Esc закрывает
   лист, а не окно).
+- `task-tree.ts`, `task-list-graph.tsx`, `task-list-row.tsx` — общие примитивы
+  дерева-графа задач (`buildTaskRows`, `filterVisibleRows`, SVG-оверлей
+  `TaskListTree`, мемоизированная строка `TaskListRow` с опциональным
+  `selectable`); переиспользуются в общем журнале «Задачи» и во вкладке
+  «Задачи → Список» карточки проекта (#1739, I6).
 - `comments-count.tsx`, `comments-live.ts` — счётчик и живые обновления
   обсуждения; `task-result-view.tsx`, `time-entry-fields.tsx` — итог и время.

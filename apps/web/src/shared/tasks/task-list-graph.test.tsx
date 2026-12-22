@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import type { TaskListItem } from '@nodus/contracts';
 
-import { buildTaskRows } from '../lib/task-tree.js';
+import { buildTaskRows } from './task-tree.js';
 import { TaskListTree } from './task-list-graph.js';
 
 /**
@@ -85,5 +85,18 @@ describe('TaskListTree — диапазон импульса раскрытия 
   it('сворачивание — без анимации', () => {
     const view = renderTree(TWO_BRANCHES, null);
     expect(pathsOf(view.container).map(drawn)).toEqual([false, false, false]);
+  });
+
+  it('стартовый каскад ограничивается первыми 80 строками (#1739)', () => {
+    const items: TaskListItem[] = [];
+    for (let i = 0; i < 45; i += 1) {
+      items.push(task(`p-${i}`));
+      items.push(task(`c-${i}`, `p-${i}`));
+    }
+    const view = renderTree(items, { taskId: null, key: 1 });
+    const paths = pathsOf(view.container);
+    expect(paths.length).toBe(45);
+    expect(drawn(paths[0]!)).toBe(true);
+    expect(drawn(paths[paths.length - 1]!)).toBe(false);
   });
 });

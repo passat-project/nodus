@@ -1,13 +1,26 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
+import type { TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { RowMenu, type RowMenuItem } from '../../../shared/views/row-menu.js';
-import type { ViewField } from '../../../shared/views/use-view-fields.js';
-import type { ListFieldDef } from '../lib/task-fields.js';
-import type { TaskRow } from '../lib/task-tree.js';
+import { RowMenu, type RowMenuItem } from '../views/row-menu.js';
+import type { FieldDef, ViewField } from '../views/use-view-fields.js';
+import type { TaskRow } from './task-tree.js';
 import { graphX } from './task-list-graph.js';
+
+/** Контекст ячейки дерева задач: состояние ветки (счётчик свёрнутых потомков). */
+export interface TaskTreeCellContext {
+  branchCollapsed?: boolean;
+  childCount?: number;
+}
+
+/** Колонка таблицы-дерева задач: общая для журнала «Задачи» и вкладки проекта (I6). */
+export interface TaskTreeFieldDef extends FieldDef {
+  render: (task: TaskListItem, ctx: TaskTreeCellContext) => ReactNode;
+  /** Значение для клиентской сортировки сиблингов внутри веток. */
+  sortValue?: (task: TaskListItem) => string | number | null;
+}
 
 /**
  * Строка дерева задач (A6-4, #632) — отдельная и мемоизированная: выбор
@@ -19,13 +32,15 @@ import { graphX } from './task-list-graph.js';
 export interface TaskListRowProps {
   row: TaskRow;
   isSelected: boolean;
+  /** Показывать чекбокс выбора в ведущей колонке (в списках без массовых действий — `false`). */
+  selectable?: boolean;
   branchCollapsed: boolean;
-  fields: readonly ViewField<ListFieldDef>[];
+  fields: readonly ViewField<TaskTreeFieldDef>[];
   gridTemplateColumns: string;
   /** Стабильные ссылки (useCallback выше): мемоизация строки без них мертва. */
   onOpen: (row: TaskRow, rowEl: HTMLElement) => void;
-  onHover: (taskId: string) => void;
-  onToggleSelected: (taskId: string) => void;
+  onHover?: (taskId: string) => void;
+  onToggleSelected?: (taskId: string) => void;
   onToggleBranch: (taskId: string) => void;
   rowMenu: (row: TaskRow) => RowMenuItem[];
 }
@@ -33,6 +48,7 @@ export interface TaskListRowProps {
 export const TaskListRow = memo(function TaskListRow({
   row,
   isSelected,
+  selectable = true,
   branchCollapsed,
   fields,
   gridTemplateColumns,
@@ -48,7 +64,7 @@ export const TaskListRow = memo(function TaskListRow({
       role="row"
       tabIndex={0}
       onClick={(e) => onOpen(row, e.currentTarget)}
-      onPointerEnter={() => onHover(task.id)}
+      onPointerEnter={onHover ? () => onHover(task.id) : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -72,11 +88,13 @@ export const TaskListRow = memo(function TaskListRow({
           if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
         }}
       >
-        <Checkbox
-          checked={isSelected}
-          onCheckedChange={() => onToggleSelected(task.id)}
-          aria-label={ui.common.selectRow}
-        />
+        {selectable && onToggleSelected ? (
+          <Checkbox
+            checked={isSelected}
+            onCheckedChange={() => onToggleSelected(task.id)}
+            aria-label={ui.common.selectRow}
+          />
+        ) : null}
         <RowMenu items={rowMenu(row)} />
       </span>
       <div role="cell" className="relative">

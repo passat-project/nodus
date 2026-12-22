@@ -22,10 +22,10 @@ import { useBoardEdgeScroll } from '../../../shared/ui/board/use-board-edge-scro
 import { useTasksPages, usePrefetchTask } from '../api/tasks-api.js';
 import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { useTaskListFields } from '../lib/task-fields.js';
-import { buildTaskRows, filterVisibleRows, type TaskRow } from '../lib/task-tree.js';
-import { graphWidth, TaskListTree } from './task-list-graph.js';
+import { buildTaskRows, filterVisibleRows, type TaskRow } from '../../../shared/tasks/task-tree.js';
+import { graphWidth, TaskListTree } from '../../../shared/tasks/task-list-graph.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
-import { TaskListRow } from './task-list-row.js';
+import { TaskListRow } from '../../../shared/tasks/task-list-row.js';
 import { TaskBulkIsland } from './task-bulk-island.js';
 import { TaskDeleteDialog } from './task-delete-dialog.js';
 import { MobileTaskCardList } from './mobile-task-card-list.js';
