@@ -73,7 +73,8 @@ chmod 600 /srv/nodus/.env
 - `NODUS_WEB_BIND=127.0.0.1`
 - `NODUS_DESKTOP_DIR=/srv/nodus/desktop`
 - `NODUS_CADDYFILE=/srv/nodus/caddy/Caddyfile`, `NODUS_DOMAIN=<portal-domain>`, `NODUS_PUBLIC_URL=https://<portal-domain>`
-- Для 32 ГБ ОЗУ: `NODUS_POSTGRES_SHARED_BUFFERS=4GB`, `NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE=12GB`, `NODUS_POSTGRES_MEM_LIMIT=8g` (оставлять минимум `shared_buffers + 4 ГБ` под коннекты и page cache; в `compose.prod.yaml` swap контейнеров отключён через `memswap_limit == memory`, чтобы защитить NVMe SSD от своп-трешинга, #1773; для 16 ГБ уменьшить `NODUS_OFFICE_MEM_LIMIT=3g` и `NODUS_POSTGRES_MEM_LIMIT=3g`).
+- Для 32 ГБ ОЗУ: `NODUS_POSTGRES_SHARED_BUFFERS=4GB`, `NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE=12GB` (дефолт `NODUS_POSTGRES_MEM_LIMIT=9g` оставляет запас `shared_buffers + 5 ГБ` под коннекты и page cache; в `compose.prod.yaml` swap контейнеров отключён через `memswap_limit == memory`, чтобы защитить NVMe SSD от своп-трешинга, `#1773`, `#1775`; для 16 ГБ уменьшить `NODUS_OFFICE_MEM_LIMIT=3g` и `NODUS_POSTGRES_MEM_LIMIT=4g`).
+- Для гибридных CPU (например, `Intel Core i5-13600K` с P-ядрами `0–11` и E-ядрами `12–19`): задать `OCR_CPUSET=12-19`, чтобы фоновый `nodus_ocr` не конкурировал с пользовательским контуром (`nodus_api`, `nodus_postgres`, `nodus_gateway`) на быстрых P-ядрах (`#1775`). При необходимости глубину логов `nodus_api` можно менять через `NODUS_API_LOG_MAX_SIZE` / `NODUS_API_LOG_MAX_FILE` (дефолт `100m × 5` = 500 МБ, ≥ 24 ч).
 - Для доверенного Let's Encrypt через **Cloudflare DNS-01** (без открытия портов наружу):
   ```bash
   docker build -f /opt/nodus-repo/infra/caddy/Dockerfile.cloudflare -t nodus-caddy-cf:2.10 /opt/nodus-repo
