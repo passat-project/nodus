@@ -1,8 +1,9 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { classifyMicError, VoiceRecorderEngine } from './voice-recorder-engine.js';
 
-describe('VoiceRecorderEngine (#1172)', () => {
+describe('VoiceRecorderEngine (#1172, #1711)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -138,12 +139,99 @@ describe('VoiceRecorderEngine (#1172)', () => {
       onMaxDurationReached: vi.fn(),
       onError: vi.fn(),
     });
-    // Пользователь отменил запись до того, как браузер выдал поток микрофона.
     engine.discard();
     resolveMedia(fakeStream);
     await startPromise;
 
     expect(stopTrack).toHaveBeenCalledTimes(1);
     expect(recorderStart).not.toHaveBeenCalled();
+  });
+
+  it('discard() и onerror во время ожидания stop() немедленно завершают pause() без утечки blob URL (#1711)', async () => {
+    const createUrlSpy = vi.fn(() => 'blob:voice-test');
+    vi.stubGlobal('URL', { createObjectURL: createUrlSpy, revokeObjectURL: vi.fn() });
+    const fakeStream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: vi.fn(async () => fakeStream) } });
+
+    let lastRec: { onerror: (() => void) | null } | null = null;
+    const captureRec = (rec: { onerror: (() => void) | null }) => {
+      lastRec = rec;
+    };
+    class StuckRecorder {
+      static isTypeSupported = () => true;
+      state: RecordingState = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        captureRec(this);
+      }
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+      }
+    }
+    vi.stubGlobal('MediaRecorder', StuckRecorder);
+
+    const engine1 = new VoiceRecorderEngine();
+    await engine1.start({ onTick: vi.fn(), onMaxDurationReached: vi.fn(), onError: vi.fn() });
+    const p1 = engine1.pause();
+    engine1.discard();
+    await expect(p1).resolves.toBeNull();
+
+    const engine2 = new VoiceRecorderEngine();
+    await engine2.start({ onTick: vi.fn(), onMaxDurationReached: vi.fn(), onError: vi.fn() });
+    const p2 = engine2.pause();
+    lastRec!.onerror?.();
+    await expect(p2).resolves.toBeNull();
+    expect(createUrlSpy).not.toHaveBeenCalled();
+  });
+
+  it('prepareFinished() во время выполняющегося pause() дожидается pauseInFlight и не бросает ложный too-short (#1711)', async () => {
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:ready'), revokeObjectURL: vi.fn() });
+    const fakeStream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: vi.fn(async () => fakeStream) } });
+
+    let triggerStop!: () => void;
+    class DeferredStopRecorder {
+      static isTypeSupported = () => true;
+      state: RecordingState = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        triggerStop = () => {
+          this.ondataavailable?.({
+            data: new Blob([new Uint8Array(64)], { type: 'audio/webm' }),
+          } as BlobEvent);
+          this.onstop?.();
+        };
+      }
+    }
+    vi.stubGlobal('MediaRecorder', DeferredStopRecorder);
+
+    let now = 1000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const engine = new VoiceRecorderEngine();
+    await engine.start({ onTick: vi.fn(), onMaxDurationReached: vi.fn(), onError: vi.fn() });
+    now = 3500;
+
+    // pause() перевёл recorder.state в 'inactive', но ещё ждёт асинхронный onstop.
+    const pausePromise = engine.pause();
+    const finishPromise = engine.prepareFinished();
+    triggerStop();
+
+    const [draft, prepared] = await Promise.all([pausePromise, finishPromise]);
+    expect(draft).not.toBeNull();
+    expect(prepared.recording.durationMs).toBe(2500);
+    engine.discard();
+    perfSpy.mockRestore();
   });
 });

@@ -13,6 +13,9 @@
 # AI-воркеры stt/ocr/embed/rerank помечены `oom_score_adj: 500`, чтобы при нехватке ОЗУ
 # хостовый OOM-killer завершал их раньше ядра postgres/api/redis) и настраиваются
 # переменными NODUS_*_MEM_LIMIT в .env (#1264, #1269, #1275).
+# `memswap_limit` равен `limits.memory` на всех сервисах (#1773): в cgroup v2 это
+# задаёт `memory.swap.max = 0` и полностью исключает многотерабайтный своп-трешинг
+# на NVMe SSD (по умолчанию Docker разрешает контейнеру ещё +100% swap на диск).
 services:
   web:
     build: !reset null
@@ -26,6 +29,7 @@ services:
     # в обход UFW, а внешний трафик идёт через cloudflared или caddy.
     ports: !override
       - '${NODUS_WEB_BIND:-127.0.0.1}:${NODUS_WEB_PORT:-3000}:80'
+    memswap_limit: ${NODUS_WEB_MEM_LIMIT:-512m}
     deploy:
       resources:
         limits:
@@ -46,6 +50,7 @@ services:
       # Монтируем каталог целиком (не отдельный файл!), чтобы атомарный rename на хосте
       # сразу виделся внутри контейнера без его перезапуска (#1609).
       - '${NODUS_STATUS_DIR:-/srv/nodus/status}:/run/nodus-status:ro'
+    memswap_limit: ${NODUS_API_MEM_LIMIT:-2560m}
     deploy:
       resources:
         limits:
@@ -55,6 +60,7 @@ services:
     build: !reset null
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-gateway:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
     pull_policy: missing
+    memswap_limit: ${NODUS_GATEWAY_MEM_LIMIT:-1g}
     deploy:
       resources:
         limits:
@@ -66,13 +72,15 @@ services:
     pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
-    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269, #1281, #1431):
+    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269, #1281, #1431, #1773):
     # shared_buffers=1536MB (~25%), effective_cache_size=4GB (~66%),
     # maintenance_work_mem=512MB + 2 воркера под быструю сборку HNSW pgvector 0.8,
-    # work_mem=16MB (сортировки и LATERAL в RAM), max_wal_size=2GB (реже чекпоинты),
+    # work_mem=16MB (сортировки и LATERAL в RAM),
+    # max_wal_size=4GB / min_wal_size=512MB / checkpoint_timeout=15min / wal_compression=lz4
+    # (в 2–3× меньше WAL/FPI-записи на NVMe при сохранении full_page_writes=on и synchronous_commit=on),
+    # effective_io_concurrency=200 + random_page_cost=1.1 — стандарт PostgreSQL 18 для NVMe/SSD,
     # jit=off (нет накладных расходов LLVM-компиляции на OLTP-запросах),
-    # log_min_duration_statement=500 (диагностика медленных запросов > 500 мс),
-    # random_page_cost=1.1 — стандарт PostgreSQL для NVMe/SSD (вместо HDD-дефолта 4).
+    # log_min_duration_statement=500 (диагностика медленных запросов > 500 мс).
     command:
       [
         'postgres',
@@ -87,7 +95,15 @@ services:
         '-c',
         'work_mem=${NODUS_POSTGRES_WORK_MEM:-16MB}',
         '-c',
-        'max_wal_size=${NODUS_POSTGRES_MAX_WAL_SIZE:-2GB}',
+        'max_wal_size=${NODUS_POSTGRES_MAX_WAL_SIZE:-4GB}',
+        '-c',
+        'min_wal_size=${NODUS_POSTGRES_MIN_WAL_SIZE:-512MB}',
+        '-c',
+        'checkpoint_timeout=${NODUS_POSTGRES_CHECKPOINT_TIMEOUT:-15min}',
+        '-c',
+        'wal_compression=${NODUS_POSTGRES_WAL_COMPRESSION:-lz4}',
+        '-c',
+        'effective_io_concurrency=${NODUS_POSTGRES_EFFECTIVE_IO_CONCURRENCY:-200}',
         '-c',
         'jit=${NODUS_POSTGRES_JIT:-off}',
         '-c',
@@ -107,18 +123,21 @@ services:
         '-c',
         'random_page_cost=${NODUS_POSTGRES_RANDOM_PAGE_COST:-1.1}',
       ]
+    memswap_limit: ${NODUS_POSTGRES_MEM_LIMIT:-6g}
     deploy:
       resources:
         limits:
           memory: ${NODUS_POSTGRES_MEM_LIMIT:-6g}
 
   redis:
+    memswap_limit: ${NODUS_REDIS_MEM_LIMIT:-1g}
     deploy:
       resources:
         limits:
           memory: ${NODUS_REDIS_MEM_LIMIT:-1g}
 
   minio:
+    memswap_limit: ${NODUS_MINIO_MEM_LIMIT:-2g}
     deploy:
       resources:
         limits:
@@ -131,6 +150,7 @@ services:
     ports: !reset null
     environment:
       IP_FILTER_RULES: 'allow nodus-api; deny all'
+    memswap_limit: ${NODUS_OFFICE_MEM_LIMIT:-4g}
     deploy:
       resources:
         limits:
@@ -138,6 +158,10 @@ services:
           memory: ${NODUS_OFFICE_MEM_LIMIT:-4g}
 
   gotenberg:
+    # Временные файлы конвертации офисных документов в PDF держим в RAM, а не на NVMe SSD (#1773).
+    tmpfs:
+      - '/tmp:size=${NODUS_GOTENBERG_TMPFS_SIZE:-512m},nosuid,nodev'
+    memswap_limit: ${NODUS_GOTENBERG_MEM_LIMIT:-1536m}
     deploy:
       resources:
         limits:
@@ -145,6 +169,7 @@ services:
           memory: ${NODUS_GOTENBERG_MEM_LIMIT:-1536m}
 
   caddy:
+    memswap_limit: ${NODUS_CADDY_MEM_LIMIT:-512m}
     deploy:
       resources:
         limits:
@@ -152,6 +177,7 @@ services:
 
   stt:
     oom_score_adj: 500
+    memswap_limit: ${NODUS_STT_MEM_LIMIT:-2560m}
     deploy:
       resources:
         limits:
@@ -163,16 +189,22 @@ services:
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_OCR_TAG:?задайте NODUS_OCR_TAG (content-hash образа infra/ocr) в .env прода}
     pull_policy: missing
     oom_score_adj: 500
+    # Потоковый спулинг PDF/изображений в /tmp идёт в RAM вместо дискового overlay на NVMe (#1773).
+    # В cgroup v2 занятое место tmpfs учитывается в memory.max — заложено в рекомендуемый лимит.
+    tmpfs:
+      - '/tmp:size=${NODUS_OCR_TMPFS_SIZE:-1g},noexec,nosuid,nodev'
+    memswap_limit: ${NODUS_OCR_MEM_LIMIT:-4g}
     deploy:
       resources:
         limits:
-          # Дефолт 4.0 CPU / 4g RAM под OCR_WORKERS=1 (#1275). При временном разгоне (#1499):
-          # закладывать ≥ 4.0 CPU и ≥ 2.5–3 ГБ RAM на воркер (рекомендуемый ×2 → 8.0/6g; ×3 → 12.0/10g).
+          # Дефолт 4.0 CPU / 4g RAM под OCR_WORKERS=1 (#1275). При временном разгоне (#1499, #1773):
+          # закладывать ≥ 4.0 CPU и ≥ 4–5 ГБ RAM на воркер (рекомендуемый ×2 → 8.0/8g–10g; ×3 → 12.0/12g).
           cpus: '${NODUS_OCR_CPU_LIMIT:-4.0}'
           memory: ${NODUS_OCR_MEM_LIMIT:-4g}
 
   embed:
     oom_score_adj: 500
+    memswap_limit: ${NODUS_EMBED_MEM_LIMIT:-4g}
     deploy:
       resources:
         limits:
@@ -181,6 +213,7 @@ services:
 
   rerank:
     oom_score_adj: 500
+    memswap_limit: ${NODUS_RERANK_MEM_LIMIT:-2g}
     deploy:
       resources:
         limits:

@@ -125,9 +125,12 @@ export function mapMessageRowToSearchDocuments(
     : collectOcrAttachmentFileIds(row.attachments).filter(
         (fileId) => !parents.deniedFileIds.has(fileId),
       );
-  const transcripts = row.attachments
-    .map((attachment) => attachment.transcriptText)
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  // В конфиденциальных беседах и секретных проектах исключаем и OCR, и расшифровки голосовых (ADR-0050, #1711).
+  const transcripts = isConfidential
+    ? []
+    : row.attachments
+        .map((attachment) => attachment.transcriptText)
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const attachmentTexts = attachmentFileIds
     .map((fileId) => excerpts.get(fileId))
     .filter((value): value is string => Boolean(value));

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  createConversationBodySchema,
   editMessageBodySchema,
   listConversationsQuerySchema,
+  messageReactionToggleBodySchema,
   readConversationResultSchema,
   sendMessageBodySchema,
 } from './chat.schemas.js';
@@ -57,5 +59,33 @@ describe('editMessageBodySchema и readConversationResultSchema (#1624)', () => 
       readAt: '2026-12-16T18:00:00.000Z',
     });
     expect(parsed.readAt).toBe('2026-12-16T18:00:00.000Z');
+  });
+});
+
+describe('messageReactionToggleBodySchema и createConversationBodySchema (#1711)', () => {
+  it('ограничивает длину emoji до 32 символов и запрещает пробелы и управляющие символы', () => {
+    expect(messageReactionToggleBodySchema.safeParse({ emoji: '👍' }).success).toBe(true);
+    expect(messageReactionToggleBodySchema.safeParse({ emoji: 'a'.repeat(33) }).success).toBe(
+      false,
+    );
+    expect(messageReactionToggleBodySchema.safeParse({ emoji: '👍 👍' }).success).toBe(false);
+    expect(messageReactionToggleBodySchema.safeParse({ emoji: '👍\u0007' }).success).toBe(false);
+  });
+
+  it('разрешает только manageSettings=owner при создании группы или канала', () => {
+    const ok = createConversationBodySchema.safeParse({
+      type: 'group',
+      title: 'Группа',
+      memberIds: [],
+      permissions: { manageSettings: 'owner' },
+    });
+    expect(ok.success).toBe(true);
+    const bad = createConversationBodySchema.safeParse({
+      type: 'group',
+      title: 'Группа',
+      memberIds: [],
+      permissions: { manageSettings: 'member' },
+    });
+    expect(bad.success).toBe(false);
   });
 });

@@ -37,6 +37,23 @@ interface LetterDto {
   subject: string | null;
 }
 
+/**
+ * Ждёт наступления следующей целой секунды после `afterEpochSeconds` (+100 мс запаса).
+ * Нужен после `PUT/DELETE /directory/roles/:id/members/users/:userId` (#1770):
+ * обработчик `directory.role.access_changed` ставит в Redis
+ * `revoked-before = floor(event.createdAt / 1000)` (`marginSeconds: 0`), а
+ * `RevokedUsersStore.isRevoked` отвергает токены с `iat <= revoked-before`.
+ * Логин в ту же секунду получает `iat === revoked-before` и падает с `401` на
+ * следующем запросе.
+ */
+async function waitNextSecond(afterEpochSeconds: number): Promise<void> {
+  const targetMs = (afterEpochSeconds + 1) * 1000 + 100;
+  const delayMs = targetMs - Date.now();
+  if (delayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+}
+
 async function apiLogin(email: string, password: string, keySuffix = ''): Promise<string> {
   const res = await fetch(`${BASE_URL}/api/v1/auth/login`, {
     method: 'POST',
@@ -64,6 +81,7 @@ test.describe('живая корреспонденция (#56)', () => {
   let adminUserId: string | null = null;
   let officeRoleId: string | null = null;
   let assignedOffice = false;
+  let assignCompletedSec = 0;
   let letterId: string;
   let regNumber: string;
 
@@ -104,6 +122,9 @@ test.describe('живая корреспонденция (#56)', () => {
     );
     expect(assignRes.status, await assignRes.clone().text()).toBe(200);
     assignedOffice = true;
+    assignCompletedSec = Math.floor(Date.now() / 1000);
+    // Ждём следующую секунду, чтобы новый JWT получил `iat > floor(event.createdAt / 1000)` (#1770).
+    await waitNextSecond(assignCompletedSec);
 
     adminToken = await apiLogin(ADMIN.email, ADMIN.password, '-office');
     const typesRes = await fetch(`${BASE_URL}/api/v1/workflows/types?category=letter`, {
@@ -141,14 +162,22 @@ test.describe('живая корреспонденция (#56)', () => {
 
   test.afterAll(async () => {
     if (!assignedOffice || !officeRoleId || !adminUserId) return;
+    // Гарантируем, что токен очистки выпущен строго позже события назначения роли (#1770).
+    await waitNextSecond(assignCompletedSec);
     const token = await apiLogin(ADMIN.email, ADMIN.password, '-cleanup');
-    await fetch(`${BASE_URL}/api/v1/directory/roles/${officeRoleId}/members/users/${adminUserId}`, {
-      method: 'DELETE',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'Idempotency-Key': `e2e-letter-remove-office-${RUN}`,
+    const removeRes = await fetch(
+      `${BASE_URL}/api/v1/directory/roles/${officeRoleId}/members/users/${adminUserId}`,
+      {
+        method: 'DELETE',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'Idempotency-Key': `e2e-letter-remove-office-${RUN}`,
+        },
       },
-    });
+    );
+    expect(removeRes.status, await removeRes.clone().text()).toBe(200);
+    // Ждём следующую секунду, чтобы retry или соседний spec не получил 401 от отзыва роли.
+    await waitNextSecond(Math.floor(Date.now() / 1000));
   });
 
   test('канцелярия регистрирует письмо по месту в карточке — без окна', async ({ page }) => {

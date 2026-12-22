@@ -45,7 +45,7 @@ describe('Letter chat security handlers (SEC-05, SEC-18)', () => {
     expect(chat.syncForUsers).toHaveBeenCalledWith(['u-clerk'], 'u-admin');
   });
 
-  it('LetterUpdatedChatHandler реагирует на regNumber/responseDeadline/counterpartyId, а stageChanged прокидывает touchOnNoop=true (#1585)', async () => {
+  it('LetterUpdatedChatHandler реагирует на regNumber/responseDeadline/counterpartyId, а stageChanged пересинхронизирует состав с touchIfUnchanged=true (#1585, #1711)', async () => {
     const chat = { sync: vi.fn(), syncEntityState: vi.fn(), touch: vi.fn() };
     const flags = { isEnabled: vi.fn(async () => true) };
     const updatedHandler = new LetterUpdatedChatHandler(chat as never, flags as never);
@@ -73,6 +73,6 @@ describe('Letter chat security handlers (SEC-05, SEC-18)', () => {
       createdAt: new Date().toISOString(),
       payload: { letterId: 'l1' },
     } as never);
-    expect(chat.syncEntityState).toHaveBeenCalledWith('l1', 'u-admin', true);
+    expect(chat.sync).toHaveBeenCalledWith('l1', 'u-admin', { touchIfUnchanged: true });
   });
 });

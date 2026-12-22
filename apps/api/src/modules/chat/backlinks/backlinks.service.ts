@@ -125,7 +125,7 @@ export class BacklinksService {
       { cursor, limit: query.limit },
     );
 
-    const items = await this.hydrateRows(rows, actor.id);
+    const items = await this.hydrateRows(rows, actor);
     const last = rows[rows.length - 1];
     return {
       items,
@@ -181,14 +181,14 @@ export class BacklinksService {
   /** Батч-гидрация авторов, проектов и заголовков исходных бесед без N+1 запросов. */
   private async hydrateRows(
     rows: readonly BacklinkQueryRow[],
-    viewerId: string,
+    actor: AuthUser,
   ): Promise<EntityBacklinkItem[]> {
     if (rows.length === 0) return [];
 
     const directConvIds = rows
       .filter((r) => r.conversationType === 'direct')
       .map((r) => r.conversationId);
-    const peerByConv = await this.repo.directPeerIds(directConvIds, viewerId);
+    const peerByConv = await this.repo.directPeerIds(directConvIds, actor.id);
 
     const userIds = new Set<string>();
     const projectIds = new Set<string>();
@@ -208,7 +208,11 @@ export class BacklinksService {
 
     const [profiles, projects, tasks, letters, nodes] = await Promise.all([
       this.userProfiles.findRefs([...userIds]),
-      projectIds.size > 0 ? this.projectChat.refs([...projectIds]) : Promise.resolve([]),
+      // Fail-closed по видимости секретных проектов (#1711): `refsFor` скрывает названия
+      // секретных проектов, в которых зритель не участвует и не имеет `project.view_secret`.
+      projectIds.size > 0 && this.projects
+        ? this.projects.refsFor(actor, [...projectIds])
+        : Promise.resolve([]),
       taskIds.size > 0 ? this.taskChat.refs([...taskIds]) : Promise.resolve([]),
       letterIds.size > 0 ? this.letterChat.refs([...letterIds]) : Promise.resolve([]),
       nodeIds.size > 0 ? this.nodeRef.refs([...nodeIds]) : Promise.resolve([]),

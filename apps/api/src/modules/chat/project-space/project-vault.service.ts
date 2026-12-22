@@ -29,6 +29,7 @@ import {
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { isActiveProjectRosterMember } from '../conversations/roster-active.helper.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
 import { normalizeUrl } from '../link-previews/url-normalize.js';
 import { toAttachmentDto } from '../messages/message-attachment.dto.js';
@@ -176,7 +177,7 @@ export class ProjectVaultService {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    if (!isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
 
@@ -198,13 +199,18 @@ export class ProjectVaultService {
         ? this.letterChat.visibleLetterIdsInProject(actor, projectId, candidateLetterIds)
         : Promise.resolve([]),
     ]);
+    // Для не-участников витрины скрываем также `restricted`-задачи и незарегистрированные письма (#1711).
     const [confTasks, confLetters] = await Promise.all([
-      visibleTaskIds.length > 0 && this.taskChat?.confidentialTaskIds
-        ? this.taskChat.confidentialTaskIds(visibleTaskIds)
-        : Promise.resolve(new Set<string>()),
-      visibleLetterIds.length > 0 && this.letterChat
-        ? this.letterChat.textDeniedLetterIds(visibleLetterIds)
-        : Promise.resolve(new Set<string>()),
+      visibleTaskIds.length > 0 && this.taskChat?.nonPublicTaskIds
+        ? this.taskChat.nonPublicTaskIds(visibleTaskIds)
+        : visibleTaskIds.length > 0 && this.taskChat?.confidentialTaskIds
+          ? this.taskChat.confidentialTaskIds(visibleTaskIds)
+          : Promise.resolve(new Set<string>()),
+      visibleLetterIds.length > 0 && this.letterChat?.nonPublicLetterIds
+        ? this.letterChat.nonPublicLetterIds(visibleLetterIds)
+        : visibleLetterIds.length > 0 && this.letterChat
+          ? this.letterChat.textDeniedLetterIds(visibleLetterIds)
+          : Promise.resolve(new Set<string>()),
     ]);
     const visibleTaskSet = new Set(visibleTaskIds);
     const visibleLetterSet = new Set(visibleLetterIds);

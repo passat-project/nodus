@@ -40,6 +40,7 @@ import {
   type TaskFeedMeta,
 } from '../../tasks/ports/task-chat-reader.port.js';
 import { ProjectChatService } from '../project-chat/project-chat.service.js';
+import { isActiveProjectRosterMember } from '../conversations/roster-active.helper.js';
 import { ProjectFeedRepository, type ProjectFeedCandidateRow } from './project-feed.repository.js';
 import {
   buildProjectFeedCard,
@@ -174,13 +175,18 @@ export class ProjectSpaceService {
         ? this.letterChat.visibleLetterIdsInProject(actor, projectId)
         : Promise.resolve([]),
     ]);
+    // Для не-участников скрываем не только конфиденциальные, но и `restricted`-задачи / незарегистрированные письма (#1711).
     const [confTasks, confLetters] = await Promise.all([
-      visibleTaskIds.length > 0 && this.taskChat?.confidentialTaskIds
-        ? this.taskChat.confidentialTaskIds(visibleTaskIds)
-        : Promise.resolve(new Set<string>()),
-      visibleLetterIds.length > 0 && this.letterChat
-        ? this.letterChat.textDeniedLetterIds(visibleLetterIds)
-        : Promise.resolve(new Set<string>()),
+      visibleTaskIds.length > 0 && this.taskChat?.nonPublicTaskIds
+        ? this.taskChat.nonPublicTaskIds(visibleTaskIds)
+        : visibleTaskIds.length > 0 && this.taskChat?.confidentialTaskIds
+          ? this.taskChat.confidentialTaskIds(visibleTaskIds)
+          : Promise.resolve(new Set<string>()),
+      visibleLetterIds.length > 0 && this.letterChat?.nonPublicLetterIds
+        ? this.letterChat.nonPublicLetterIds(visibleLetterIds)
+        : visibleLetterIds.length > 0 && this.letterChat
+          ? this.letterChat.textDeniedLetterIds(visibleLetterIds)
+          : Promise.resolve(new Set<string>()),
     ]);
 
     const cursor = query.cursor ? decodeCursor(query.cursor, feedCursorSchema) : undefined;
@@ -235,7 +241,7 @@ export class ProjectSpaceService {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    if (!isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
   }

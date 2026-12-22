@@ -8,10 +8,15 @@ import { z } from 'zod';
  * поля модуля подхватываются дефолтами реестра).
  */
 
+/** Технические границы сохраняемой ширины колонки таблицы, экранные px. */
+export const VIEW_FIELD_MIN_WIDTH = 40;
+export const VIEW_FIELD_MAX_WIDTH = 4000;
+
 export const viewFieldPrefsSchema = z.object({
   visible: z.boolean(),
-  /** Ширина колонки таблицы, px (с учётом `--ui-scale`, например 720 * 1.25 = 900; у карточек отсутствует). */
-  width: z.number().int().min(40).max(1600).optional(),
+  /** Ширина колонки таблицы, px (с учётом `--ui-scale`, с запасом под длинные
+   *  названия и горизонтальный скролл; у карточек отсутствует). */
+  width: z.number().int().min(VIEW_FIELD_MIN_WIDTH).max(VIEW_FIELD_MAX_WIDTH).optional(),
   /** Порядок колонки слева направо (0..n; поля без order — ПОСЛЕ
    *  упорядоченных, в порядке реестра модуля — слияние без миграций). */
   order: z.number().int().min(0).optional(),

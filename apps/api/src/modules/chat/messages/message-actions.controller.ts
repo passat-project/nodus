@@ -146,16 +146,20 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   async pin(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
   ): Promise<MessagePin> {
     const { pin, message, members, pinnedByRef } = await this.pinning.pin(
-      user.id,
+      user,
       conversationId,
       messageId,
     );
-    const dto = await this.mapper.toDto(message, { viewerId: user.id, members });
+    const dto = await this.mapper.toDto(message, {
+      viewerId: user.id,
+      members,
+      skipPreviewWarmup: true,
+    });
     return { message: dto, pinnedBy: pinnedByRef, pinnedAt: pin.pinnedAt.toISOString() };
   }
 
@@ -167,11 +171,11 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   unpin(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
   ): Promise<void> {
-    return this.pinning.unpin(user.id, conversationId, messageId);
+    return this.pinning.unpin(user, conversationId, messageId);
   }
 
   // ===== Реакции =====
@@ -258,6 +262,10 @@ export class MessageActionsController {
       dto,
       readIdempotencyKey(request),
     );
-    return this.mapper.toDtos(result.rows, { viewerId: user.id, members: result.members });
+    return this.mapper.toDtos(result.rows, {
+      viewerId: user.id,
+      members: result.members,
+      skipPreviewWarmup: true,
+    });
   }
 }

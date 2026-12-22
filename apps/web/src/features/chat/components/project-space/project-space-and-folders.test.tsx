@@ -187,7 +187,7 @@ describe('ProjectSpace, ProjectFoldersTab & ProjectFolderChatTree (#456)', () =>
           ...project,
           id: NO_PROJECT_SPACE_ID,
           virtual: 'no_project',
-          name: 'Без проекта',
+          name: 'Другие задачи и письма',
         }}
       />,
     );
