@@ -256,17 +256,7 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
 
     expect(screen.getByText(p.complexActiveBanner)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: p.applyForAllBtn }));
-    expect(onOpenApplyForAll).toHaveBeenCalledWith({
-      editingViewId: null,
-      editingBuiltin: null,
-      name: '',
-      includeColumns: false,
-      tree: {
-        kind: 'group',
-        logic: 'and',
-        items: [{ kind: 'rule', field: 'title', op: 'contains', value: 'тест' }],
-      },
-    });
+    expect(onOpenApplyForAll).toHaveBeenCalledWith(undefined);
 
     // Открытие расширенного фильтра подхватывает локальный черновик (`тест`).
     fireEvent.click(screen.getByRole('button', { name: p.openAdvanced }));

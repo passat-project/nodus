@@ -206,6 +206,8 @@ export function ListToolbar<T>({
     } catch (err) {
       if (err instanceof PartialApplyDefaultError) {
         setApplyForAllDraft(draftFromSavedView(err.view));
+        // Закрываем устаревший «Расширенный фильтр», чтобы отмена подтверждения не оставляла старый черновик.
+        setAdvancedOpen(false);
       }
       toast.error(filtersStrings.applyForAll.errorToast);
     } finally {

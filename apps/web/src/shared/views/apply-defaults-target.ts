@@ -87,6 +87,17 @@ export function draftFromMobileSheet(params: {
   };
 }
 
+/** Выбирает дерево мобильной шторки: при нетронутом сложном фильтре берёт серверное `fullTree`. */
+export function resolveMobileDraftTree(params: {
+  draftDirty: boolean;
+  workspace?: { hasComplexTree: boolean; serverFilter: { fullTree: FilterGroup | null } };
+  rawDraftTree: FilterGroup | null;
+}): FilterGroup | null {
+  return !params.draftDirty && params.workspace?.hasComplexTree
+    ? (params.workspace.serverFilter.fullTree ?? params.rawDraftTree)
+    : params.rawDraftTree;
+}
+
 /**
  * Ошибка второго шага при двухшаговой операции (фильтр уже сохранён/повышен в `company`,
  * но закрепление по умолчанию не удалось). Позволяет UI закрыть форму создания или

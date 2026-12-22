@@ -134,8 +134,10 @@ export const viewsCrudHandlers = [
         for (const c of companyDefaults.values()) {
           if (c.defaultViewId === view.id) c.defaultViewId = null;
         }
-        for (const p of userPrefs.values()) {
-          if (p.pinnedViewId === view.id) p.pinnedViewId = null;
+        for (const [prefKey, p] of userPrefs.entries()) {
+          if (!prefKey.startsWith(`${actor.id}:`) && p.pinnedViewId === view.id) {
+            p.pinnedViewId = null;
+          }
         }
         view.ownerId = actor.id;
       } else {
