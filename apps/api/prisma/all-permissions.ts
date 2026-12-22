@@ -26,7 +26,9 @@ export const ALL_PERMISSIONS = [
   'user.manage',
   'role.manage',
   'dictionary.manage',
-  // #55: права корреспонденции v3; админу — миграцией 20261031120000_correspondence_permissions.
+  // #55, #1757: `correspondence.register` выдаётся системной роли «Канцелярия» (`office`)
+  // и исключено из дефолта «Администратора» (как `absence.approve` #1485);
+  // админу оставлено `correspondence.resolve`.
   'correspondence.register',
   'correspondence.resolve',
   // #461: конфиденциальные письма — каталог, никому по умолчанию (В3).
@@ -76,13 +78,17 @@ export const ALL_PERMISSIONS = [
 
 /** Не входит в дефолт «Администратора»: системный надзор — отдельная роль,
  *  публикация в канал проекта — руководство/точечная выдача, конфиденциальные
- *  письма — «никто, даже админ» (вердикт владельца 04.11, #461 В3). */
+ *  письма — «никто, даже админ» (вердикт владельца 04.11, #461 В3),
+ *  операционные очереди кадров и канцелярии — профильные системные роли
+ *  «Кадровик» (#1485) и «Канцелярия» (#1757). */
 export const ADMIN_EXCLUDED_PERMISSIONS = [
   'project.view_secret',
   'project.channel.post',
   'correspondence.view_confidential',
   // #1485: очередь согласования и кадровые счётчики — роль «Кадровик» (`hr`), не админ.
   'absence.approve',
+  // #1757: очередь входящей почты «Новые» и уведомления `letter.arrived` — роль «Канцелярия» (`office`), не админ.
+  'correspondence.register',
 ] as const;
 
 /** Что сид выдаёт роли admin: каталог минус исключения надзора. */
