@@ -74,18 +74,22 @@ export function digitsOf(query: string): string | null {
  * При наличии операторов websearch (`"`, `OR`, ведущий `-`) возвращает `null`, сохраняя
  * точную семантику `websearch_to_tsquery`.
  *
- * `minTokenLength` позволяет для постраничного OCR-индекса `file_text_pages` отключить
- * префиксное расширение коротких 2-буквенных токенов (`"Ша"` → `ша:*`, #1774).
+ * `minPrefixLength` позволяет для постраничного OCR-индекса `file_text_pages` отключить
+ * префиксное расширение коротких 2-буквенных токенов (`"Ша"` → `null`), сохраняя их как
+ * точные термины в `AND`-цепочке смешанных запросов (`"АС договор"` → `"АС & договор:*"`, #1774).
  */
-export function buildPrefixTsQuery(query: string, minTokenLength = 2): string | null {
+export function buildPrefixTsQuery(query: string, minPrefixLength = 2): string | null {
   const trimmed = query.trim();
-  if (trimmed.length < minTokenLength) return null;
+  if (trimmed.length < 2) return null;
   if (trimmed.includes('"') || /\bOR\b/u.test(trimmed) || /(?:^|\s)-/u.test(trimmed)) {
     return null;
   }
-  const tokens = trimmed.match(/[\p{L}\p{N}]+/gu)?.filter((t) => t.length >= minTokenLength) ?? [];
+  const tokens = trimmed.match(/[\p{L}\p{N}]+/gu)?.filter((t) => t.length >= 2) ?? [];
   if (tokens.length === 0 || tokens.length > 4) return null;
-  return tokens.map((token) => `${token}:*`).join(' & ');
+  if (!tokens.some((token) => token.length >= minPrefixLength)) return null;
+  return tokens
+    .map((token) => (token.length >= minPrefixLength ? `${token}:*` : token))
+    .join(' & ');
 }
 
 /**

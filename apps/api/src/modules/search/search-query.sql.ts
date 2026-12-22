@@ -251,7 +251,7 @@ export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Pri
       WHERE ${base}
         AND (${exactCondition(p)} OR search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q ${trigram} ${counterparty})
     ),
-    att_matches AS (${attachmentFtsMatchesCteSql(base, p.scopedAttachmentFileIds)}),
+    att_matches AS (${attachmentFtsMatchesCteSql(base, p.scopedAttachmentFileIds, p.enabledTypes)}),
     combined AS (
       SELECT source_type, source_id, bool_or(doc_fts) AS doc_fts, bool_or(att_fts) AS att_fts
       FROM (SELECT * FROM doc_matches UNION ALL SELECT * FROM att_matches ${attTrgmUnion}) u

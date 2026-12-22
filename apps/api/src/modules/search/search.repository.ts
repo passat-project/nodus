@@ -150,9 +150,10 @@ export class SearchRepository {
           const hasScopedAttachments =
             scopedAttachmentFileIds === undefined || scopedAttachmentFileIds.length > 0;
           const queryWordCount = params.q.trim().split(/\s+/u).filter(Boolean).length;
-          const maxAttTrgmWords = hasScopedFilter
-            ? ATTACHMENT_TRGM_MAX_WORDS_SCOPED
-            : ATTACHMENT_TRGM_MAX_WORDS_GLOBAL;
+          const maxAttTrgmWords =
+            scopedAttachmentFileIds !== undefined
+              ? ATTACHMENT_TRGM_MAX_WORDS_SCOPED
+              : ATTACHMENT_TRGM_MAX_WORDS_GLOBAL;
           let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
           if (
             hasAttachmentSources &&

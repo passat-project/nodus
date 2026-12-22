@@ -1,4 +1,4 @@
-import type { SearchSort } from '@nodus/contracts';
+import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 
@@ -19,7 +19,9 @@ export {
  * - `scopedAttachmentFileIdsSql`: быстрый отбор уникальных `file_id` узкого скоупа (`conversationId` / `projectId`)
  *   до скана `file_text_pages` (включает `BitmapAnd` по `file_id` + GIN и нулевую цену при отсутствии вложений);
  * - `attachmentFtsMatchesCteSql` и `filePagesLegSql`: двухступенчатые `MATERIALIZED` CTE с ранним `LIMIT`
- *   страниц/файлов ДО соединения с `search_documents` через одиночный GIN overlap `&&` (устраняет 504 на 387K+ страниц);
+ *   страниц/файлов ДО одиночного GIN overlap `&&` (в `file_pages_leg` — отдельный `fp_matched_docs AS MATERIALIZED`
+ *   + in-memory `unnest`, исключающий O(F²) GIN Nested Loop; в `att_matches` — независимый `LIMIT 1001` на каждый
+ *   активный тип вложений `letter`/`message`/`kb_page`, чтобы пересланные чаты не вытесняли письма и БЗ);
  * - `attachmentHeadlineSql`: сборка сниппета `[скриншот]` / `[стр. N]` через `LEFT JOIN file_text_extracts`.
  */
 
@@ -29,8 +31,10 @@ export const MAX_SCOPED_ATTACHMENT_FILES = 5_000;
 const ATTACHMENT_FTS_PAGE_LIMIT = 1_500;
 /** Ранний кап уникальных живых `file_id` до GIN-соединения `attachment_file_ids && mf.file_ids` (#1774). */
 const ATTACHMENT_FTS_FILE_LIMIT = 350;
-/** Потолок строк `att_matches` (строго > `SEARCH_LIMITS.totalCap = 1000` для честного `totalCapped: true`, #1774). */
+/** Потолок строк `att_matches` на каждый тип вложений (строго > `SEARCH_LIMITS.totalCap = 1000`, #1774). */
 const ATTACHMENT_MATCHES_COUNT_CAP = 1_001;
+/** Типы проекции, имеющие постраничный индекс вложений `file_text_pages`. */
+const ATTACHMENT_SOURCE_TYPES: readonly SearchSourceType[] = ['letter', 'message', 'kb_page'];
 
 /**
  * Быстро собирает уникальные `file_id` вложений в узком скоупе (`conversationId` / `projectId`),
@@ -53,16 +57,19 @@ export function scopedAttachmentFileIdsSql(baseFilterSql: Prisma.Sql): Prisma.Sq
 
 /**
  * Тело CTE `att_matches` для `buildCountsSql` (#1281, #1774):
- * - при `scopedFileIds = []` (вложений в беседе/проекте нет) не обращается к `file_text_pages`;
+ * - при `scopedFileIds = []` или отсутствии активных типов вложений не обращается к `file_text_pages`;
  * - при непустом `scopedFileIds` добавляет `ftp.file_id = ANY($arr::uuid[])` для `BitmapAnd`;
- * - ограничивает скан `file_text_pages` (`LIMIT 1500`) → уникальных живых `file_id` (`LIMIT 350`)
- *   ДО одиночного GIN overlap `doc.attachment_file_ids && mf.file_ids` и капает итог на `1001` (`1000+`).
+ * - ограничивает скан `file_text_pages` (`LIMIT 1500`) → уникальных живых `file_id` (`LIMIT 350`),
+ *   затем применяет `LIMIT 1001` отдельно к каждому активному типу (`letter`/`message`/`kb_page`),
+ *   чтобы пересланные вложения чатов не обнуляли фасеты писем и БЗ.
  */
 export function attachmentFtsMatchesCteSql(
   baseFilterSql: Prisma.Sql,
   scopedFileIds?: readonly string[],
+  enabledTypes: readonly SearchSourceType[] = ATTACHMENT_SOURCE_TYPES,
 ): Prisma.Sql {
-  if (scopedFileIds && scopedFileIds.length === 0) {
+  const attTypes = ATTACHMENT_SOURCE_TYPES.filter((type) => enabledTypes.includes(type));
+  if (attTypes.length === 0 || (scopedFileIds && scopedFileIds.length === 0)) {
     return Prisma.sql`
       SELECT NULL::text AS source_type, NULL::uuid AS source_id,
              false AS doc_fts, true AS att_fts
@@ -95,25 +102,30 @@ export function attachmentFtsMatchesCteSql(
         LIMIT ${ATTACHMENT_FTS_FILE_LIMIT}
       ) live
     )
-    SELECT doc.source_type, doc.source_id,
+    SELECT matched.source_type, matched.source_id,
            false AS doc_fts,
            true AS att_fts
-    FROM att_matched_files mf
-    JOIN search_documents doc
-      ON mf.file_ids IS NOT NULL
-     AND doc.attachment_file_ids && mf.file_ids
-    WHERE ${baseFilterSql}
-      AND doc.confidential = false
-      AND doc.ai_excluded = false
-      AND cardinality(doc.attachment_file_ids) > 0
-    LIMIT ${ATTACHMENT_MATCHES_COUNT_CAP}
+    FROM unnest(${attTypes}::text[]) AS t(source_type)
+    CROSS JOIN LATERAL (
+      SELECT doc.source_type, doc.source_id
+      FROM att_matched_files mf
+      JOIN search_documents doc
+        ON mf.file_ids IS NOT NULL
+       AND doc.attachment_file_ids && mf.file_ids
+      WHERE doc.source_type = t.source_type
+        AND ${baseFilterSql}
+        AND doc.confidential = false
+        AND doc.ai_excluded = false
+        AND cardinality(doc.attachment_file_ids) > 0
+      LIMIT ${ATTACHMENT_MATCHES_COUNT_CAP}
+    ) matched
   `;
 }
 
 /**
  * CTE постраничной FTS-ноги `file_pages_leg` (100+ стр. PDF и скриншоты, ADR-0050/ADR-0052/#1264/#1281/#1774).
- * Считает лучший `ts_rank_cd` на уровне уникального живого `file_id` (с ранним `LIMIT` страниц и файлов)
- * до одиночного GIN overlap `doc.attachment_file_ids && afi.file_ids`, исключая `Nested Loop` по 387K+ страниц.
+ * Выносит одиночный GIN overlap `doc.attachment_file_ids && fa.file_ids` в `fp_matched_docs AS MATERIALIZED`,
+ * затем соединяет его с `fp_live_files` в памяти через `unnest` — гарантирует 1 GIN-скан вместо O(F²) Nested Loop.
  */
 export function filePagesLegSql(
   baseFilterSql: Prisma.Sql,
@@ -164,21 +176,26 @@ export function filePagesLegSql(
       fp_file_arr AS MATERIALIZED (
         SELECT array_agg(lf.file_id) AS file_ids
         FROM fp_live_files lf
+      ),
+      fp_matched_docs AS MATERIALIZED (
+        SELECT doc.source_type, doc.source_id, doc.source_created_at, doc.attachment_file_ids
+        FROM fp_file_arr fa
+        JOIN search_documents doc
+          ON fa.file_ids IS NOT NULL
+         AND doc.attachment_file_ids && fa.file_ids
+        WHERE ${baseFilterSql}
+          AND doc.confidential = false
+          AND doc.ai_excluded = false
+          AND cardinality(doc.attachment_file_ids) > 0
       )
       SELECT ranked.source_type, ranked.source_id,
              ranked.r::float8 AS score_base, 'fts'::text AS leg
       FROM (
         SELECT doc.source_type, doc.source_id,
                max(lf.r) AS r
-        FROM fp_file_arr fa
-        JOIN search_documents doc
-          ON fa.file_ids IS NOT NULL
-         AND doc.attachment_file_ids && fa.file_ids
-        JOIN fp_live_files lf ON doc.attachment_file_ids @> ARRAY[lf.file_id]
-        WHERE ${baseFilterSql}
-          AND doc.confidential = false
-          AND doc.ai_excluded = false
-          AND cardinality(doc.attachment_file_ids) > 0
+        FROM fp_matched_docs doc
+        CROSS JOIN LATERAL unnest(doc.attachment_file_ids) AS af(file_id)
+        JOIN fp_live_files lf ON lf.file_id = af.file_id
         GROUP BY doc.source_type, doc.source_id
         ${windowOrder}
         LIMIT 300

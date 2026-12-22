@@ -292,7 +292,29 @@ describe('репозиторий поиска: счётчики и таймау�
 
     await repo.search({
       ...params(),
-      q: 'a.puzikov',
+      q: 'a.ivanov',
+      conversationId: '55555555-5555-4555-8555-555555555555',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+    expect(tx.$executeRawUnsafe).not.toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(4);
+  });
+
+  it('при переполнении порога > 5000 вложений в скоупе применяется глобальный лимит ≤ 2 слов для OCR-триграмм (#1774)', async () => {
+    const { repo, tx } = repositoryWith();
+    const overflowRows = Array.from({ length: 5_001 }, (_, i) => ({
+      file_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    }));
+    tx.$queryRaw
+      .mockResolvedValueOnce(overflowRows)
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([]);
+
+    await repo.search({
+      ...params(),
+      q: 'спасибо огромное за подарок',
       conversationId: '55555555-5555-4555-8555-555555555555',
       enabledTypes: ['message'],
       types: ['message'],

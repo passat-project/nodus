@@ -28,10 +28,13 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
     // В `file_text_pages` для 2-буквенного «Ша» префикс `:*` отключён (только `websearch_to_tsquery`).
     expect(buildAttachmentTsqExpr('Ша').sql).not.toContain('|| to_tsquery(');
     expect(buildAttachmentTsqExpr('АС КЖ').sql).not.toContain('|| to_tsquery(');
-    // Для токенов длиной ≥ 3 символов префикс `:*` работает.
+    // Для токенов длиной ≥ 3 символов префикс `:*` работает, а 2-символьные марки сохраняются в AND.
     const threeChar = buildAttachmentTsqExpr('Шай');
     expect(threeChar.sql).toContain('|| to_tsquery(');
     expect(threeChar.values).toContain('Шай:*');
+    const mixed = buildAttachmentTsqExpr('АС договор');
+    expect(mixed.sql).toContain('|| to_tsquery(');
+    expect(mixed.values).toContain('АС & договор:*');
   });
 
   it('mapAttachmentTrgmRows помечает скриншоты [скриншот] и страницы PDF [стр. N] без C0', () => {
@@ -73,8 +76,10 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
     expect(trgmSql.sql).toContain('trgm_pages AS MATERIALIZED');
     expect(trgmSql.sql).toContain('<% ftp.text');
     expect(trgmSql.sql).toContain('doc.confidential = false');
-    // Одиночный GIN overlap `&&` вместо N-кратного Nested Loop по search_documents (#1774).
+    // Одиночный GIN overlap `&&` в MATERIALIZED CTE + in-memory unnest (без O(F²) Nested Loop, #1774).
+    expect(trgmSql.sql).toContain('trgm_matched_docs AS MATERIALIZED');
     expect(trgmSql.sql).toContain('doc.attachment_file_ids && fa.file_ids');
+    expect(trgmSql.sql).toContain('unnest(doc.attachment_file_ids) AS af(file_id)');
     // Внешняя сортировка по sim DESC до LIMIT, чтобы source_type алфавитно не вытеснял message.
     expect(trgmSql.sql).toContain(
       'ORDER BY best.sim DESC, best.source_type ASC, best.source_id ASC',
@@ -85,14 +90,22 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
 
     const fileLeg = filePagesLegSql(Prisma.sql`TRUE`);
     expect(fileLeg.sql).toContain('fp_matched_pages AS MATERIALIZED');
+    expect(fileLeg.sql).toContain('fp_matched_docs AS MATERIALIZED');
     expect(fileLeg.sql).toContain('doc.attachment_file_ids && fa.file_ids');
+    expect(fileLeg.sql).toContain('unnest(doc.attachment_file_ids) AS af(file_id)');
     expect(fileLeg.sql).toContain('att_tsq.q');
 
     const attMatches = attachmentFtsMatchesCteSql(Prisma.sql`TRUE`);
     expect(attMatches.sql).toContain('att_matched_pages AS MATERIALIZED');
+    expect(attMatches.sql).toContain('CROSS JOIN LATERAL');
+    expect(attMatches.sql).toContain('doc.source_type = t.source_type');
     expect(attMatches.sql).toContain('doc.attachment_file_ids && mf.file_ids');
     expect(attMatches.sql).toContain('att_tsq.q');
     expect(attMatches.values).toContain(1_001);
+    // Если среди enabledTypes нет типов с вложениями — короткое замыкание без обращения к file_text_pages.
+    expect(
+      attachmentFtsMatchesCteSql(Prisma.sql`TRUE`, undefined, ['task', 'project']).sql,
+    ).not.toContain('file_text_pages');
 
     expect(attachmentTrgmLegCteSql([])).toEqual(Prisma.empty);
     expect(attachmentTrgmCountUnionSql(Prisma.sql`TRUE`, [])).toEqual(Prisma.empty);
@@ -131,7 +144,7 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
     expect(scopedLeg.sql).toContain('ftp.file_id = ANY(');
     expect(scopedLeg.values).toContainEqual([fileId]);
 
-    const scopedTrgm = attachmentTrgmCandidatesSql('a.puzikov', Prisma.sql`TRUE`, [fileId]);
+    const scopedTrgm = attachmentTrgmCandidatesSql('a.ivanov', Prisma.sql`TRUE`, [fileId]);
     expect(scopedTrgm.sql).toContain('ftp.file_id = ANY(');
     expect(scopedTrgm.values).toContainEqual([fileId]);
   });

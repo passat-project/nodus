@@ -124,6 +124,19 @@ export function attachmentTrgmCandidatesSql(
       SELECT array_agg(DISTINCT lp.file_id) AS file_ids
       FROM live_pages lp
     ),
+    trgm_matched_docs AS MATERIALIZED (
+      SELECT doc.source_type,
+             doc.source_id,
+             doc.attachment_file_ids
+      FROM trgm_file_arr fa
+      JOIN search_documents doc
+        ON fa.file_ids IS NOT NULL
+       AND doc.attachment_file_ids && fa.file_ids
+      WHERE ${baseFilterSql}
+        AND doc.confidential = false
+        AND doc.ai_excluded = false
+        AND cardinality(doc.attachment_file_ids) > 0
+    ),
     top AS (
       SELECT best.source_type,
              best.source_id,
@@ -139,15 +152,9 @@ export function attachmentTrgmCandidatesSql(
                lp.page,
                lp.file_kind,
                lp.full_text
-        FROM trgm_file_arr fa
-        JOIN search_documents doc
-          ON fa.file_ids IS NOT NULL
-         AND doc.attachment_file_ids && fa.file_ids
-        JOIN live_pages lp ON doc.attachment_file_ids @> ARRAY[lp.file_id]
-        WHERE ${baseFilterSql}
-          AND doc.confidential = false
-          AND doc.ai_excluded = false
-          AND cardinality(doc.attachment_file_ids) > 0
+        FROM trgm_matched_docs doc
+        CROSS JOIN LATERAL unnest(doc.attachment_file_ids) AS af(file_id)
+        JOIN live_pages lp ON lp.file_id = af.file_id
         ORDER BY doc.source_type, doc.source_id, lp.sim DESC, lp.page ASC
       ) best
       ORDER BY best.sim DESC, best.source_type ASC, best.source_id ASC
