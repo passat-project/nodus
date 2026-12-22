@@ -120,12 +120,6 @@ export function ConversationPane({
         showWallpaper && 'chat-wallpaper bg-chat-zone',
       )}
     >
-      {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
-          островке композера (вердикт 24.09 — верх ленты не двигается). */}
-      <PinBar
-        conversationId={conversationId}
-        canUnpin={conversation ? canPostFeed(conversation) : undefined}
-      />
       <ChatGalleryScopeContext.Provider value={galleryScope}>
         <ConversationBody
           key={conversationId}
@@ -181,26 +175,37 @@ function ConversationBody({
     return () => window.clearTimeout(t);
   }, [gatePending]);
 
-  if (gatePending) return <FeedSkeleton />;
-
   return (
-    <EmployeeCardNavProvider conversationType={conversation?.type}>
-      <ConversationOpen
+    <>
+      {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
+          островке композера (вердикт 24.09 — верх ленты не двигается), и
+          реактивно получает `canUnpin` из загруженной беседы (#1711). */}
+      <PinBar
         conversationId={conversationId}
-        conversation={conversation}
-        feed={(open) => (
-          <ConversationFeed
-            open={open}
+        canUnpin={conversation ? canPostFeed(conversation) : false}
+      />
+      {gatePending ? (
+        <FeedSkeleton />
+      ) : (
+        <EmployeeCardNavProvider conversationType={conversation?.type}>
+          <ConversationOpen
             conversationId={conversationId}
             conversation={conversation}
-            showAuthor={showAuthor}
-            composerPlaceholder={composerPlaceholder}
-            emptyLabel={emptyLabel}
-            composerClassName={composerClassName}
+            feed={(open) => (
+              <ConversationFeed
+                open={open}
+                conversationId={conversationId}
+                conversation={conversation}
+                showAuthor={showAuthor}
+                composerPlaceholder={composerPlaceholder}
+                emptyLabel={emptyLabel}
+                composerClassName={composerClassName}
+              />
+            )}
           />
-        )}
-      />
-    </EmployeeCardNavProvider>
+        </EmployeeCardNavProvider>
+      )}
+    </>
   );
 }
 

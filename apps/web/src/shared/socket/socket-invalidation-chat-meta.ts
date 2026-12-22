@@ -39,7 +39,7 @@ export function dispatchChatMetaInvalidation(
   switch (eventType) {
     case CHAT_EVENTS.VOICE_TRANSCRIBED: {
       // Расшифровка голосового (#1241, #1711): при `ready` без `transcriptText`
-      // рефечим ленту (текст не хранится в events), иначе патчим на месте.
+      // точечно дотягиваем сообщение через `/messages/lookup` с fallback на батч-инвалидацию.
       const parsed = chatVoiceTranscribedPayloadSchema.safeParse(payload);
       if (!parsed.success) return true;
       const {

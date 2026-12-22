@@ -42,19 +42,27 @@ export type HistoryPage = Paginated<ChatMessage> & {
  * каждым рефечем окна. Если ответов в снимке нет — граница по первому
  * сообщению (удалённые ответы историю не воскрешают).
  */
-function snapshotOldest(items: readonly ChatMessage[], threadRootId?: string | null): number {
-  if (!threadRootId) {
-    return items.length > 0 ? (items[0]?.seq as number) : Number.POSITIVE_INFINITY;
-  }
-  let oldest = Number.POSITIVE_INFINITY;
+/**
+ * Самое старое значимое сообщение снимка: для обычной ленты — первый элемент
+ * с `seq > 0`, для треда — самый старый ОТВЕТ (`id !== threadRootId`, #1089).
+ */
+function snapshotOldestItem(
+  items: readonly ChatMessage[],
+  threadRootId?: string | null,
+): ChatMessage | null {
+  let oldest: ChatMessage | null = null;
   for (const item of items) {
-    if (item.id !== threadRootId && item.seq > 0 && item.seq < oldest) oldest = item.seq;
+    if (threadRootId && item.id === threadRootId) continue;
+    if (item.seq <= 0) continue;
+    if (!oldest || item.seq < oldest.seq) oldest = item;
   }
-  return oldest !== Number.POSITIVE_INFINITY
-    ? oldest
-    : items.length > 0
-      ? (items[0]?.seq as number)
-      : Number.POSITIVE_INFINITY;
+  return oldest;
+}
+
+function snapshotOldest(items: readonly ChatMessage[], threadRootId?: string | null): number {
+  const oldestItem = snapshotOldestItem(items, threadRootId);
+  if (oldestItem) return oldestItem.seq;
+  return items.length > 0 ? (items[0]?.seq as number) : Number.POSITIVE_INFINITY;
 }
 
 export function mergeHistoryPage(
@@ -69,28 +77,26 @@ export function mergeHistoryPage(
   const serverNonRootCount = threadRootId
     ? server.items.filter((m) => m.id !== threadRootId).length
     : server.items.length;
+  const serverOldestItem = snapshotOldestItem(server.items, threadRootId);
   const serverOldest = snapshotOldest(server.items, threadRootId);
   const marker = prev.oldestLoadedSeq;
 
-  // Проверяем стыковку догруженной истории со свежим окном (#1711):
-  // если за время офлайна/бурста пришло больше окна сообщений и пересечения
-  // нет, оторванный кусок истории не склеиваем (иначе образуется неустранимая
-  // «дыра» seq, которую нельзя догрузить пагинацией вверх).
+  // Проверяем стыковку догруженной истории именно на левой границе `serverOldest` (#1711):
+  // если в кэше есть свежеотправленное сообщение из хвоста нового снимка, но граница
+  // `serverOldest` не состыкована с историей — не склеиваем, чтобы избежать дыры `seq`.
   let historyConnected = false;
-  if (marker !== undefined && serverNonRootCount > 0) {
-    if (threadRootId) {
-      historyConnected =
-        server.nextCursor === null ||
-        prev.items.some((m) => m.id !== threadRootId && m.seq > 0 && serverIds.has(m.id));
-    } else {
-      let prevMaxSeq = 0;
-      let hasOverlap = false;
+  if (marker !== undefined && serverNonRootCount > 0 && serverOldestItem !== null) {
+    const hasBoundaryMatch = prev.items.some((item) => item.id === serverOldestItem.id);
+    if (server.nextCursor === null || hasBoundaryMatch) {
+      historyConnected = true;
+    } else if (!threadRootId) {
+      let maxOlderSeq = 0;
       for (const item of prev.items) {
-        if (item.seq <= 0) continue;
-        if (item.seq > prevMaxSeq) prevMaxSeq = item.seq;
-        if (serverIds.has(item.id)) hasOverlap = true;
+        if (item.seq >= marker && item.seq < serverOldest && item.seq > maxOlderSeq) {
+          maxOlderSeq = item.seq;
+        }
       }
-      historyConnected = server.nextCursor === null || hasOverlap || prevMaxSeq >= serverOldest - 1;
+      historyConnected = maxOlderSeq === serverOldest - 1;
     }
   }
 

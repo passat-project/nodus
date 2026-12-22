@@ -121,7 +121,7 @@ describe('socket-invalidation: стикеры (#318) и расшифровка �
         transcriptionMs: 290,
       }),
     );
-    await vi.advanceTimersByTimeAsync(1_500);
+    await vi.advanceTimersByTimeAsync(2_500);
     expect(invalidateQueries).toHaveBeenCalled();
     invalidator.dispose();
   });
