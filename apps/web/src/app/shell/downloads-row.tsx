@@ -152,35 +152,42 @@ export function CompletedDownloadRow({
   entry: DownloadEntry;
   /** В компактном уведомлении сразу после скачивания показываем «только что». */
   justNow?: boolean;
-  onReveal: (path: string) => Promise<boolean>;
-  onOpen: (path: string) => Promise<DesktopDownloadOpenResult>;
+  onReveal: (id: string) => Promise<boolean>;
+  onOpen: (id: string) => Promise<DesktopDownloadOpenResult>;
 }) {
   const [busy, setBusy] = useState(false);
-  const canAct = entry.success && Boolean(entry.path);
+  // Новая оболочка (W15-09) не передаёт абсолютный путь ОС — действия привязаны к `entry.id`.
+  const canAct = entry.success;
   const sizeLabel = formatDownloadSize(entry.sizeBytes);
   const timeLabel = justNow ? ui.desktop.downloadsJustNow : formatDownloadTime(entry.finishedAtMs);
 
   async function handleReveal() {
     if (!canAct || busy) return;
     setBusy(true);
-    const opened = await onReveal(entry.path);
-    setBusy(false);
-    if (!opened) toast.error(ui.desktop.downloadsRevealFailed);
+    try {
+      const opened = await onReveal(entry.id);
+      if (!opened) toast.error(ui.desktop.downloadsRevealFailed);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleOpen() {
     if (!canAct || busy) return;
     setBusy(true);
-    const result = await onOpen(entry.path);
-    setBusy(false);
-    if (result.status === 'reveal_only') {
-      toast.error(ui.desktop.downloadsOpenBlocked);
-    } else if (result.status === 'error') {
-      toast.error(ui.desktop.downloadsOpenFailed);
-    } else if (result.status === 'unavailable') {
-      // Старая оболочка без `download_open` — мягкий фолбэк в «Показать в папке».
-      const revealed = await onReveal(entry.path);
-      if (!revealed) toast.error(ui.desktop.downloadsRevealFailed);
+    try {
+      const result = await onOpen(entry.id);
+      if (result.status === 'reveal_only') {
+        toast.error(ui.desktop.downloadsOpenBlocked);
+      } else if (result.status === 'error') {
+        toast.error(ui.desktop.downloadsOpenFailed);
+      } else if (result.status === 'unavailable') {
+        // Старая оболочка без `download_open` — мягкий фолбэк в «Показать в папке».
+        const revealed = await onReveal(entry.id);
+        if (!revealed) toast.error(ui.desktop.downloadsRevealFailed);
+      }
+    } finally {
+      setBusy(false);
     }
   }
 

@@ -41,8 +41,10 @@ pub fn initialization_script(shell_version: &str) -> String {
     setUnreadBadge: function (count, priority) {{ return invoke('set_unread_badge', {{ count: count, priority: priority === undefined ? null : priority }}); }},
     flashTaskbar: function (critical) {{ return invoke('flash_taskbar', {{ critical: !!critical }}); }},
     openExternal: function (url) {{ return invoke('open_external', {{ url: url }}); }},
-    openUncPath: function (path, servers) {{ return invoke('open_unc_path', {{ path: path, servers: servers }}); }},
-    revealUncPath: function (path, servers) {{ return invoke('reveal_unc_path', {{ path: path, servers: servers }}); }},
+    openUncPath: function (path) {{ return invoke('open_unc_path', {{ path: path }}); }},
+    revealUncPath: function (path) {{ return invoke('reveal_unc_path', {{ path: path }}); }},
+    syncFileServersPolicy: function (snapshot) {{ return invoke('sync_file_servers_policy', {{ snapshot: snapshot }}); }},
+    clearSessionUi: function () {{ return invoke('clear_session_ui'); }},
     dismissPopups: function (conversationId, upToSeq) {{ return invoke('dismiss_popups', {{ conversationId: conversationId, upToSeq: upToSeq }}); }},
     setUiTheme: function (theme) {{ return invoke('set_ui_theme', {{ theme: theme }}); }},
     getUiTheme: function () {{ return invoke('get_ui_theme'); }},
@@ -58,8 +60,8 @@ pub fn initialization_script(shell_version: &str) -> String {
     windowFocus: function () {{ return invoke('window_focus'); }},
     copyText: function (text) {{ return invoke('copy_text', {{ text: text }}); }},
     downloadsList: function () {{ return invoke('downloads_list'); }},
-    downloadReveal: function (path) {{ return invoke('download_reveal', {{ path: path }}); }},
-    downloadOpen: function (path) {{ return invoke('download_open', {{ path: path }}); }},
+    downloadReveal: function (id) {{ return invoke('download_reveal', {{ id: id }}); }},
+    downloadOpen: function (id) {{ return invoke('download_open', {{ id: id }}); }},
     downloadsClear: function () {{ return invoke('downloads_clear'); }},
     setTimerWidgetState: function (state) {{ return invoke('set_timer_widget_state', {{ state: state }}); }},
     setPopupAvoidRect: function (rect) {{ return invoke('set_popup_avoid_rect', {{ rect: rect }}); }},
@@ -92,6 +94,8 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         .permission("allow-open-external")
         .permission("allow-open-unc-path")
         .permission("allow-reveal-unc-path")
+        .permission("allow-sync-file-servers-policy")
+        .permission("allow-clear-session-ui")
         .permission("allow-dismiss-popups")
         .permission("allow-set-ui-theme")
         .permission("allow-get-ui-theme")
@@ -119,12 +123,32 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
     app.add_capability(capability)
 }
 
-/// Пуш события «оболочка → веб» (eval в главное окно). JSON-строки — валидные
-/// JS-литералы, экранирование бесплатно.
+/// Проверяет, что текущий URL окна `main` совпадает с подключённым `portal_root` (same-origin).
+fn is_window_on_portal_origin(win: &tauri::WebviewWindow, root: &str) -> bool {
+    let Ok(current) = win.url() else {
+        return false;
+    };
+    let Ok(expected) = tauri::Url::parse(root) else {
+        return false;
+    };
+    current.scheme() == expected.scheme()
+        && current.host_str() == expected.host_str()
+        && current.port_or_known_default() == expected.port_or_known_default()
+}
+
+/// Пуш события «оболочка → веб» (eval в главное окно). Перед доставкой проверяет,
+/// что главное окно действительно находится на origin подключённого портала (W15-04).
 pub fn push_to_portal(app: &AppHandle, event_type: &str, payload: &impl Serialize) {
+    let Some(root) = portal::portal_root(app) else {
+        return;
+    };
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
+    if !is_window_on_portal_origin(&win, &root) {
+        log::warn!("пропуск события {event_type}: окно main не на origin портала");
+        return;
+    }
     let js = format!(
         "window.__nodusDesktopInvoke && window.__nodusDesktopInvoke({}, {})",
         serde_json::to_string(event_type).unwrap_or_default(),
@@ -546,6 +570,25 @@ pub fn dismiss_popups(
     }
     popups::dismiss_for_target(&app, &conversation_id, up_to_seq);
     Ok(())
+}
+
+/// Полная очистка пользовательских окон и данных сессии при выходе / смене аккаунта
+/// (W15-09, W15-10): закрывает все попапы и очередь `pending`, плашку таймера,
+/// сбрасывает бейдж, зону обхода, политику файловых серверов и реестр загрузок.
+#[tauri::command]
+pub fn clear_session_ui(app: AppHandle) {
+    popups::popup_close_all(app.clone());
+    crate::timer_widget::close_for_session_reset(&app);
+    badge::apply(&app, None);
+    {
+        let state = app.state::<crate::state::ShellState>();
+        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.popup_avoid_rect = None;
+        inner.file_servers_policy.clear();
+        inner.file_servers_policy_iat = 0;
+        inner.file_servers_policy_exp = 0;
+    }
+    crate::download_registry::clear_all_sync(&app);
 }
 
 #[tauri::command]

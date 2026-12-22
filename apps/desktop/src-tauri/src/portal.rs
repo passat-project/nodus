@@ -1,12 +1,14 @@
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url};
 
 use crate::bridge;
 use crate::portal_config::{
-    baked_portal_url, config_for_restart_change, config_for_submit, normalize_address,
-    read_saved_config, resolve_startup, write_saved_config, SavedPortalConfig,
+    allow_http_loopback, baked_portal_url, config_for_restart_change, config_for_submit,
+    normalize_address_with_policy, read_saved_config, resolve_startup, write_saved_config,
+    SavedPortalConfig,
 };
 use crate::state::{Phase, ShellState};
 
@@ -45,15 +47,29 @@ pub enum ConnectionState {
 struct DesktopConfig {
     server_name: String,
     min_shell_version: String,
+    policy_public_key: Option<[u8; 32]>,
 }
 
-/// GET /api/v1/desktop/config (ADR-0019). Ответ любого кода = сервер жив
-/// (404 на старом портале → толерантные дефолты); сетевая ошибка = офлайн.
+/// Разбирает сырой 32-байтный Ed25519 публичный ключ из base64.
+fn decode_policy_public_key(raw: Option<&str>) -> Option<[u8; 32]> {
+    let encoded = raw?.trim();
+    if encoded.is_empty() {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    bytes.try_into().ok()
+}
+
+/// GET /api/v1/desktop/config (ADR-0019): без редиректов, строго `200 OK`
+/// и валидный JSON с маркером Nodus — сторонний сайт не получит capability моста.
 async fn fetch_config(root: &str) -> Result<DesktopConfig, String> {
     // Провайдер rustls один на процесс; ошибка = уже установлен (updater).
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
     let resp = client
@@ -61,29 +77,39 @@ async fn fetch_config(root: &str) -> Result<DesktopConfig, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Ok(DesktopConfig {
-            server_name: "Nodus".into(),
-            min_shell_version: "0.0.0".into(),
-        });
+    if resp.status() != reqwest::StatusCode::OK {
+        return Err(format!("unexpected_status:{}", resp.status().as_u16()));
     }
-    #[derive(serde::Deserialize, Default)]
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Raw {
+        #[serde(default)]
+        app: Option<String>,
         #[serde(default)]
         server_name: Option<String>,
         #[serde(default)]
         min_shell_version: Option<String>,
+        #[serde(default)]
+        policy_public_key: Option<String>,
     }
-    let raw: Raw = resp.json().await.unwrap_or_default();
+    let raw: Raw = resp.json().await.map_err(|e| format!("invalid_json:{e}"))?;
+    if raw.app.as_deref() != Some("nodus") {
+        return Err("not_nodus_portal".into());
+    }
+    let server_name = raw
+        .server_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing_server_name".to_string())?;
+    let min_shell_version = raw
+        .min_shell_version
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing_min_shell_version".to_string())?;
     Ok(DesktopConfig {
-        server_name: raw
-            .server_name
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Nodus".into()),
-        min_shell_version: raw
-            .min_shell_version
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "0.0.0".into()),
+        server_name,
+        min_shell_version,
+        policy_public_key: decode_policy_public_key(raw.policy_public_key.as_deref()),
     })
 }
 
@@ -154,6 +180,8 @@ async fn connect(app: AppHandle, root: String, epoch: u64) -> ConnectionState {
     }
     if let Err(e) = bridge::grant_portal_capability(&app, &root) {
         log::error!("не выдана capability моста: {e}");
+        let _ = commit_phase_if_epoch(&app, epoch, Phase::Offline, Some(root.clone()), None, false);
+        return ConnectionState::Offline { address: root };
     }
     if let Some(win) = app.get_webview_window("main") {
         if let Ok(mut url) = Url::parse(&root) {
@@ -211,6 +239,7 @@ fn commit_phase_if_epoch(
     if let Some(cfg) = cfg {
         inner.server_name = Some(cfg.server_name.clone());
         inner.min_shell_version = Some(cfg.min_shell_version.clone());
+        inner.policy_public_key = cfg.policy_public_key;
     }
     if mark_capability_granted {
         inner.capability_granted = true;
@@ -292,7 +321,7 @@ pub async fn submit_portal_address(
     state: State<'_, ShellState>,
     address: String,
 ) -> Result<ConnectionState, String> {
-    let root = normalize_address(&address)?;
+    let root = normalize_address_with_policy(&address, allow_http_loopback(&app))?;
     let epoch = {
         let mut inner = state.inner.lock().unwrap();
         inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
@@ -347,6 +376,10 @@ enum ChangeServerPlan {
 /// и либо требует рестарт, либо атомарно инвалидирует in-flight `connect()` и
 /// переводит состояние в ручной `Idle` (исключая TOCTOU-окно).
 fn plan_change_server(inner: &mut crate::state::ShellInner) -> ChangeServerPlan {
+    inner.policy_public_key = None;
+    inner.file_servers_policy.clear();
+    inner.file_servers_policy_iat = 0;
+    inner.file_servers_policy_exp = 0;
     if inner.phase == Phase::Ready || inner.capability_granted {
         return ChangeServerPlan::Restart(inner.portal_root.clone());
     }
@@ -383,11 +416,17 @@ pub fn change_server(app: AppHandle) -> ConnectionState {
     };
     match plan {
         ChangeServerPlan::Restart(current) => {
+            crate::download_registry::clear_all_sync(&app);
+            crate::popups::popup_close_all(app.clone());
+            crate::timer_widget::close_for_session_reset(&app);
             write_saved_config(&app, &config_for_restart_change(current));
             crate::diagnostics::mark_clean_exit(&app, "change_server");
             app.restart();
         }
-        ChangeServerPlan::ManualIdle(last) => finish_manual_idle(&app, last),
+        ChangeServerPlan::ManualIdle(last) => {
+            crate::download_registry::clear_all_sync(&app);
+            finish_manual_idle(&app, last)
+        }
     }
 }
 
@@ -402,11 +441,15 @@ pub fn change_server_from_tray(app: AppHandle) {
     };
     match plan {
         ChangeServerPlan::Restart(current) => {
+            crate::download_registry::clear_all_sync(&app);
+            crate::popups::popup_close_all(app.clone());
+            crate::timer_widget::close_for_session_reset(&app);
             write_saved_config(&app, &config_for_restart_change(current));
             crate::diagnostics::mark_clean_exit(&app, "change_server");
             app.restart();
         }
         ChangeServerPlan::ManualIdle(last) => {
+            crate::download_registry::clear_all_sync(&app);
             let _ = finish_manual_idle(&app, last);
             crate::show_main_for(&app, "change_server");
             if let Some(win) = app.get_webview_window("main") {

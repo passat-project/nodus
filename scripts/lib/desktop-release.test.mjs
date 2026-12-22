@@ -322,3 +322,13 @@ test('compareSemver сравнивает по старшинству', () => {
 test('compareSemver отвергает не semver', () => {
   assert.throws(() => compareSemver('1.0', '1.0.0'), /не semver/);
 });
+
+test('нестроковые notes и невалидная pub_date отвергаются (W15-20)', () => {
+  const badNotes = buildRelease();
+  badNotes.manifest.notes = true;
+  assert.ok(validateRelease(badNotes).some((e) => e.includes('notes')));
+
+  const badDate = buildRelease();
+  badDate.manifest.pub_date = 'not-a-date';
+  assert.ok(validateRelease(badDate).some((e) => e.includes('pub_date')));
+});

@@ -62,10 +62,10 @@ interface DownloadsState {
   setFrameHostMounted: (mounted: boolean) => void;
   /** Очистить историю списка (файлы на диске не затрагиваются). */
   clearHistory: () => Promise<void>;
-  /** Показать скачанный файл в проводнике. */
-  reveal: (path: string) => Promise<boolean>;
-  /** Открыть скачанный файл системным приложением. */
-  openFile: (path: string) => Promise<DesktopDownloadOpenResult>;
+  /** Показать скачанный файл в проводнике по идентификатору записи (W15-09). */
+  reveal: (id: string) => Promise<boolean>;
+  /** Открыть скачанный файл системным приложением по идентификатору записи (W15-09). */
+  openFile: (id: string) => Promise<DesktopDownloadOpenResult>;
 }
 
 let autoHideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -190,9 +190,9 @@ export const useDownloadsStore = create<DownloadsState>((set, get) => ({
     }
   },
 
-  reveal: (path) => desktopDownloadReveal(path),
+  reveal: (id) => desktopDownloadReveal(id),
 
-  openFile: (path) => desktopDownloadOpen(path),
+  openFile: (id) => desktopDownloadOpen(id),
 }));
 
 /**
@@ -251,6 +251,8 @@ function resetDownloadsSession(): void {
 
 registerSessionReset(() => {
   resetDownloadsSession();
+  // При выходе очищаем и реестр загрузок на диске оболочки (W15-09).
+  void desktopDownloadsClear();
 });
 
 /** Сброс стора и таймеров (только для unit-тестов). */

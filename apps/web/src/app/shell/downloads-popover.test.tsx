@@ -31,7 +31,6 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 const OK = {
   id: '00000000-0000-4000-8000-0000000000d1',
   fileName: 'смета.pdf',
-  path: 'C:\\Users\\k\\Downloads\\смета.pdf',
   success: true,
   finishedAtMs: Date.now(),
   sizeBytes: 151_552,
@@ -39,7 +38,6 @@ const OK = {
 const FAILED = {
   id: '00000000-0000-4000-8000-0000000000d2',
   fileName: 'чертёж.dwg',
-  path: '',
   success: false,
   finishedAtMs: Date.now() - 86_400_000,
 };
@@ -107,7 +105,7 @@ afterEach(() => {
 });
 
 it('при сбросе сессии очищает историю и скрывает кнопку на экране входа (#1709)', async () => {
-  installBridge([OK]);
+  const { bridge } = installBridge([OK]);
   renderStandalone();
   await openList();
   expect(useDownloadsStore.getState().entries).toHaveLength(1);
@@ -119,6 +117,7 @@ it('при сбросе сессии очищает историю и скрыв
 
   expect(useDownloadsStore.getState().entries).toHaveLength(0);
   expect(useDownloadsStore.getState().panelMode).toBe('closed');
+  expect(bridge.downloadsClear).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Загрузки' })).toBeNull();
 });
 
@@ -136,10 +135,10 @@ describe('единая панель «Загрузки» — список (#1358
     expect(screen.getByText('Не удалось скачать')).toBeTruthy();
 
     fireEvent.click(screen.getByTitle('смета.pdf'));
-    await waitFor(() => expect(bridge.downloadOpen).toHaveBeenCalledWith(OK.path));
+    await waitFor(() => expect(bridge.downloadOpen).toHaveBeenCalledWith(OK.id));
 
     fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
-    await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.path));
+    await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.id));
     expect(toast.error).not.toHaveBeenCalled();
   });
 

@@ -167,6 +167,39 @@ fn push_state(app: &AppHandle, sample: PresenceSample) {
     );
 }
 
+/// Возвращает `true`, если пользовательская сессия Windows сейчас заблокирована (`Win+L` / RDP).
+pub(crate) fn is_locked() -> bool {
+    if let Some(sample) = *LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return sample.locked;
+    }
+    is_session_locked().unwrap_or(false)
+}
+
+/// Проверяет через Win32 `SHQueryUserNotificationState`, принимает ли оболочка ОС
+/// всплывающие уведомления (отсекает полноэкранные презентации, D3D fullscreen,
+/// режим «Не беспокоить» / презентации и отсутствие пользователя, W15-11).
+#[cfg(windows)]
+fn os_accepts_notifications() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP,
+    };
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(state) => state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP,
+        Err(_) => true,
+    }
+}
+
+#[cfg(not(windows))]
+fn os_accepts_notifications() -> bool {
+    true
+}
+
+/// Можно ли прямо сейчас показывать `always-on-top` попап поверх экрана (W15-11):
+/// запрещено при блокировке ОС (`Win+L`/RDP) и во время полноэкранных презентаций.
+pub(crate) fn can_show_popups() -> bool {
+    !is_locked() && os_accepts_notifications()
+}
+
 /// Один шаг фонового опроса: пушит событие в портал только при фактической смене
 /// активности или статуса блокировки сессии.
 fn poll_once(app: &AppHandle) {
@@ -186,6 +219,9 @@ fn poll_once(app: &AppHandle) {
         if portal::is_ready(app) {
             push_state(app, sample);
         }
+    }
+    if !sample.locked && os_accepts_notifications() {
+        crate::popups::flush_pending_if_allowed(app);
     }
 }
 

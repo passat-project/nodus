@@ -57,15 +57,49 @@ fn config_file(app: &AppHandle) -> Option<std::path::PathBuf> {
         .map(|dir| dir.join("portal.json"))
 }
 
-/// Валидация и нормализация адреса портала: схема http/https (без неё —
-/// https), обязателен хост, без user-info, без пути/запроса. Итог — origin.
-pub fn normalize_address(input: &str) -> Result<String, &'static str> {
+/// Проверяет, разрешён ли локальный `http://` на loopback для текущей сборки
+/// (debug-сборка или отдельный beta-идентификатор приложения).
+pub(crate) fn allow_http_loopback(app: &AppHandle) -> bool {
+    cfg!(debug_assertions) || app.config().identifier.ends_with(".beta")
+}
+
+/// Извлекает IP-адрес из `url.host_str()`, корректно снимая квадратные скобки IPv6 (`[::1]`).
+fn parse_host_ip(host: &str) -> Option<std::net::IpAddr> {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.parse::<std::net::IpAddr>().ok()
+}
+
+/// Является ли хост строгим loopback-адресом (`localhost`, `127.0.0.1`..`127.255.255.255`, `[::1]`).
+fn is_loopback_host(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    parse_host_ip(host).is_some_and(|ip| ip.is_loopback())
+}
+
+/// Валидация и нормализация адреса портала с явной политикой `http://` на loopback:
+/// - регистронезависимая схема `http://` / `https://` (без схемы — `https://`);
+/// - в release `http://` запрещён; в dev/beta `http://` допустим только на loopback;
+/// - запрещены userinfo, путь (кроме `/`), query, fragment, `tauri.localhost` и `*.localhost`.
+pub fn normalize_address_with_policy(
+    input: &str,
+    allow_http_on_loopback: bool,
+) -> Result<String, &'static str> {
     let trimmed = input.trim().trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.contains('@') || trimmed.contains(' ') {
+    if trimmed.is_empty() || trimmed.contains('@') || trimmed.chars().any(char::is_whitespace) {
         return Err("invalid_address");
     }
-    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    let lower_prefix = trimmed.get(..8).unwrap_or(trimmed).to_ascii_lowercase();
+    let candidate = if lower_prefix.starts_with("http://") || lower_prefix.starts_with("https://") {
         trimmed.to_string()
+    } else if trimmed.contains("://") {
+        return Err("invalid_address");
     } else {
         format!("https://{trimmed}")
     };
@@ -73,16 +107,36 @@ pub fn normalize_address(input: &str) -> Result<String, &'static str> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("invalid_address");
     }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || (url.path() != "/" && !url.path().is_empty())
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("invalid_address");
+    }
     let Some(host) = url.host_str() else {
         return Err("invalid_address");
     };
-    if host.is_empty() || !host.contains('.') && host.parse::<std::net::IpAddr>().is_err() {
-        // Либо домен с точкой, либо IP — отсекаем мусор вида «abc».
-        if !host.ends_with("localhost") {
+    if parse_host_ip(host).is_none() {
+        let lower = host.to_ascii_lowercase();
+        // Локальные поддомены `*.localhost` (включая `tauri.localhost`) не могут быть сервером портала.
+        if lower.is_empty() || lower.ends_with(".localhost") {
+            return Err("invalid_address");
+        }
+        if lower != "localhost" && !lower.contains('.') {
             return Err("invalid_address");
         }
     }
+    if url.scheme() == "http" && (!allow_http_on_loopback || !is_loopback_host(&url)) {
+        return Err("insecure_http");
+    }
     Ok(url.origin().ascii_serialization())
+}
+
+/// Валидация и нормализация адреса портала с дефолтной политикой сборки.
+pub fn normalize_address(input: &str) -> Result<String, &'static str> {
+    normalize_address_with_policy(input, cfg!(debug_assertions))
 }
 
 /// Нормализованный зашитый адрес сборки (`None`, если переменная пуста или не задана).
@@ -290,5 +344,46 @@ mod tests {
             serde_json::from_str(r#"{"address":"http://127.0.0.1:4173"}"#).unwrap();
         let saved = resolve_startup(Some(&old), None, false);
         assert_eq!(saved.auto_connect.as_deref(), Some("http://127.0.0.1:4173"));
+    }
+
+    #[test]
+    fn политика_http_и_нормализация_адреса_работают_строго() {
+        // В release (allow_http_on_loopback = false) любой http:// запрещён.
+        assert_eq!(
+            normalize_address_with_policy("http://127.0.0.1:4173", false),
+            Err("insecure_http")
+        );
+        assert_eq!(
+            normalize_address_with_policy("http://portal.example.com", true),
+            Err("insecure_http")
+        );
+        // В dev/beta loopback http:// допустим (включая IPv6 [::1] и регистр схемы HTTP://).
+        assert_eq!(
+            normalize_address_with_policy("HTTP://127.0.0.1:4173", true),
+            Ok("http://127.0.0.1:4173".into())
+        );
+        assert_eq!(
+            normalize_address_with_policy("http://[::1]:4173", true),
+            Ok("http://[::1]:4173".into())
+        );
+        assert_eq!(
+            normalize_address_with_policy("HTTPS://portal.example.com", false),
+            Ok("https://portal.example.com".into())
+        );
+        // Поддомены *.localhost, tauri.localhost, notlocalhost и пути отклоняются.
+        for bad in [
+            "https://tauri.localhost",
+            "https://evil.localhost",
+            "https://notlocalhost",
+            "https://portal.example.com/path",
+            "https://user@portal.example.com",
+            "ftp://portal.example.com",
+        ] {
+            assert_eq!(
+                normalize_address_with_policy(bad, true),
+                Err("invalid_address"),
+                "{bad}"
+            );
+        }
     }
 }

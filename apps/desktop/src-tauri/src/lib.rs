@@ -42,10 +42,10 @@ use state::ShellState;
 
 /// Аргументы браузерного процесса WebView2 — ОДНИ для всех окон (окна делят
 /// data directory, разные аргументы = отказ создания окна). Заменяют дефолт
-/// wry, поэтому его отключения и автоплей повторены явно. HideCursorWhileTyping
+/// wry, но НЕ отключают SmartScreen (W15-07). HideCursorWhileTyping
 /// (Chromium 152+, «скрывать указатель при вводе») в HWND-хостинге WebView2
 /// гасит каретку при наборе (#309; WebView2Feedback #5687/#5708).
-pub(crate) const WEBVIEW2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HideCursorWhileTyping --autoplay-policy=no-user-gesture-required";
+pub(crate) const WEBVIEW2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,HideCursorWhileTyping --autoplay-policy=no-user-gesture-required";
 
 /// DOM-id кнопки максимизации панели оболочки (ADR-0055): по нему snap-плагин
 /// навешивает HTMAXBUTTON-оверлей. Одно имя для mini-UI и портала — контрактом
@@ -93,8 +93,9 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(
-            tauri_plugin_log::Builder::new()
+        .plugin({
+            // В release ограничиваем шум и исключаем TRACE/DEBUG сторонних крейтов (W15-06).
+            let builder = tauri_plugin_log::Builder::new()
                 .targets([
                     Target::new(TargetKind::Stdout),
                     Target::new(TargetKind::LogDir {
@@ -104,9 +105,17 @@ pub fn run() {
                 // Активный файл ≤ 4 МБ + до 2 архивных (итого ≤ 12 МБ): при
                 // ротации хвост перед сбоем сохраняется (#1577).
                 .max_file_size(4_000_000)
-                .rotation_strategy(RotationStrategy::KeepSome(2))
-                .build(),
-        )
+                .rotation_strategy(RotationStrategy::KeepSome(2));
+            #[cfg(not(debug_assertions))]
+            let builder = builder
+                .level(log::LevelFilter::Warn)
+                .level_for("nodus_desktop_lib", log::LevelFilter::Info);
+            #[cfg(debug_assertions)]
+            let builder = builder
+                .level(log::LevelFilter::Info)
+                .level_for("nodus_desktop_lib", log::LevelFilter::Debug);
+            builder.build()
+        })
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Состояние главного окна между запусками (#722, ADR-0039):
         // восстановление идёт на on_window_ready — до `show()` в
@@ -251,6 +260,13 @@ pub fn run() {
             WindowEvent::Moved(_) if window.label() == timer_widget::LABEL => {
                 timer_widget::on_moved(window.app_handle());
             }
+            // Смена DPI монитора (W15-17): пересчитываем геометрию плашки таймера и стека попапов.
+            WindowEvent::ScaleFactorChanged { .. }
+                if window.label() == timer_widget::LABEL || window.label() == "main" =>
+            {
+                timer_widget::reposition(window.app_handle());
+                layout::reposition_all(window.app_handle());
+            }
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
@@ -268,6 +284,8 @@ pub fn run() {
             bridge::open_external,
             unc_paths::open_unc_path,
             unc_paths::reveal_unc_path,
+            unc_paths::sync_file_servers_policy,
+            bridge::clear_session_ui,
             bridge::dismiss_popups,
             bridge::set_popup_avoid_rect,
             bridge::set_ui_theme,
@@ -345,18 +363,23 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
                 open_in_system(&new_window_app, &url);
                 NewWindowResponse::Deny
             })
-            // Скачивания (#647, #1358): wry по умолчанию молча кладёт файл в
-            // «Загрузки» (download_completed_handler = None) — пушим порталу
-            // события старта (`download-started`) и завершения (`download-finished`,
-            // из async-контекста, чтобы запись в `downloads.json` не держала event loop).
+            // Скачивания (#647, #1358, W15-08): разрешаем только origin подключённого
+            // портала, `blob:` того же origin и ограниченный `data:image/png;base64,`,
+            // соблюдая лимит параллельных загрузок. Остальное отменяем (`return false`).
             .on_download(move |_webview, event| {
                 match event {
                     tauri::webview::DownloadEvent::Requested { url, destination } => {
+                        if !downloads::is_download_url_allowed(&download_app, &url)
+                            || !downloads::can_start_download()
+                        {
+                            log::warn!("загрузка отклонена политикой origin/лимита");
+                            return false;
+                        }
                         downloads::notify_started(&download_app, &url, destination);
                     }
                     tauri::webview::DownloadEvent::Finished { url, path, success } => {
                         let app = download_app.clone();
-                        tauri::async_runtime::spawn(async move {
+                        tauri::async_runtime::spawn_blocking(move || {
                             downloads::notify_finished(&app, &url, path, success);
                         });
                     }
@@ -381,19 +404,20 @@ fn open_in_system(app: &AppHandle, url: &Url) {
     }
 }
 
-/// Локальный мини-UI оболочки: схемы приложения И точный host
-/// `tauri.localhost`. Схема проверяется ДО host намеренно (#716): с нативным
-/// HTML5 drag&drop WebView2 навигирует на `file://`-URL брошенного файла, и
-/// UNC-форма `file://tauri.localhost/…` иначе сошла бы за локальный UI и
-/// загрузила сторонний HTML в окно с внедрённым мостом (security-ревью #716).
+/// Локальный мини-UI оболочки на Windows (W15-04): строго `http://tauri.localhost`
+/// без порта и без userinfo — wry перехватывает только этот локальный origin.
 fn is_local_ui_url(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https" | "tauri") && url.host_str() == Some("tauri.localhost")
+    url.scheme() == "http"
+        && url.host_str() == Some("tauri.localhost")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
-/// Гвард навигации: локальный мини-UI и origin портала — можно; всё прочее —
-/// в системный браузер, webview остаётся на портале (security-рамка ADR-0019).
+/// Гвард навигации: локальный мини-UI разрешён только до перехода в `Phase::Ready`
+/// (W15-04); origin портала — всегда; всё прочее уходит в системный браузер.
 fn navigation_allowed(app: &AppHandle, url: &Url) -> bool {
-    if is_local_ui_url(url) {
+    if is_local_ui_url(url) && !portal::is_ready(app) {
         return true;
     }
     // `file:` внешнему обработчику не отдаём (open_in_system пускает только
@@ -488,14 +512,13 @@ mod navigation_tests {
     use super::is_local_ui_url;
     use tauri::Url;
 
-    /// Таблица гварда навигации (#716): локальный UI — только схемы приложения
-    /// с точным host; file://-формы (в т.ч. UNC-подмена host) и чужие хосты —
-    /// отказ (иначе сторонний HTML грузится в окно с мостом оболочки).
+    /// Таблица гварда навигации (#716, W15-04): на Windows локальный UI `wry` —
+    /// строго `http://tauri.localhost` без порта и без userinfo.
     #[test]
     fn local_ui_url_checks_scheme_before_host() {
         let allowed = [
             "http://tauri.localhost/index.html",
-            "https://tauri.localhost/index.html",
+            "http://tauri.localhost/",
         ];
         for raw in allowed {
             assert!(
@@ -504,6 +527,10 @@ mod navigation_tests {
             );
         }
         let denied = [
+            "https://tauri.localhost/index.html",
+            "http://tauri.localhost:8443/index.html",
+            "http://user@tauri.localhost/index.html",
+            "tauri://tauri.localhost/index.html",
             "file://tauri.localhost/share/evil.html",
             "file:///C:/Windows/evil.html",
             "http://tauri.localhost.evil.com/",

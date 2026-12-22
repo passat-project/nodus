@@ -87,12 +87,31 @@ describe('UNC-путь значения', () => {
     expect(isPathOnFileServer('https://example.com/план.pdf', servers)).toBe(false);
   });
 
-  it('обход через .., NUL, устройство и пространство имён запрещён', () => {
+  it('отвергает локальные адреса и административные шары', () => {
+    for (const value of [
+      '\\\\localhost\\Projects',
+      '\\\\sub.localhost\\Projects',
+      '\\\\127.0.0.1\\Projects',
+      '\\\\0.0.0.0\\Projects',
+      '\\\\FS01\\C$',
+      '\\\\FS01\\ADMIN$',
+      '\\\\FS01\\IPC$',
+      '\\\\FS01\\PRINT$',
+    ]) {
+      expect(parseFileServer(value), value).toBeNull();
+      expect(parseUncPath(`${value}\\doc.pdf`), value).toBeNull();
+    }
+  });
+
+  it('обход через .., NUL, BiDi, прямой слэш, устройство и пространство имён запрещён', () => {
     for (const path of [
       '\\\\FS01\\Projects\\..\\Secret\\план.pdf',
       '\\\\FS01\\Projects\\.\\.hidden.pdf',
       '\\\\FS01\\Projects\\план\u0000.pdf',
+      '\\\\FS01\\Projects\\план\u202Efdp.exe',
+      '\\\\FS01\\Projects\\sub/../../Secret/doc.pdf',
       '\\\\FS01\\Projects\\CON.txt',
+      '\\\\FS01\\Projects\\CON .txt',
       '\\\\FS01\\Projects\\COM1\\план.pdf',
       '\\\\FS01\\Projects\\план.pdf ',
       '\\\\FS01\\Projects\\план.pdf.',
@@ -105,7 +124,7 @@ describe('UNC-путь значения', () => {
     }
   });
 
-  it('исполняемые файлы и ярлыки — только «Показать в папке»', () => {
+  it('прямое открытие только для белого списка форматов, остальное — «Показать в папке»', () => {
     for (const name of [
       'setup.exe',
       'run.BAT',
@@ -120,10 +139,24 @@ describe('UNC-путь значения', () => {
       'script.py',
       'letter.docm',
       '.exe',
+      'page.html',
+      'vector.svg',
+      'script.sh',
+      'note.one',
+      'legacy.doc',
+      'archive.zip',
+      'без-точки',
     ]) {
       expect(isRevealOnlyUncPath(`\\\\FS01\\Projects\\${name}`), name).toBe(true);
     }
-    for (const name of ['план.pdf', 'смета.xlsx', 'письмо.docx', 'архив.zip', 'без-точки']) {
+    for (const name of [
+      'план.pdf',
+      'смета.xlsx',
+      'письмо.docx',
+      'чертёж.dwg',
+      'модель.rvt',
+      'фото.png',
+    ]) {
       expect(isRevealOnlyUncPath(`\\\\FS01\\Projects\\${name}`), name).toBe(false);
     }
   });

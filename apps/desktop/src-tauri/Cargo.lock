@@ -2247,9 +2247,11 @@ dependencies = [
 name = "nodus-desktop"
 version = "1.0.0"
 dependencies = [
+ "base64 0.23.1",
  "image",
  "log",
  "reqwest",
+ "ring",
  "rustls",
  "semver",
  "serde",
@@ -2264,6 +2266,7 @@ dependencies = [
  "tauri-plugin-snap-layout",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tokio",
  "uuid",
  "webview2-com",
  "windows 0.61.3",

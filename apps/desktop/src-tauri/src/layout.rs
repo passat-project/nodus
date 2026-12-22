@@ -381,12 +381,19 @@ fn begin_hide_all_create(creating: &mut bool, full: bool, window_absent: bool) -
     true
 }
 
+/// Действие для плашки «Скрыть все» (W15-14): явное разделение состояний
+/// исключает TOCTOU-закрытие окна во время сборки и залипание `hide_all_creating`.
+enum HideAllAction {
+    Close,
+    InFlightNoop,
+    Create(Placement),
+    Reposition(Placement),
+}
+
 /// Окно «Скрыть все»: РОВНО межпопапный зазор (та же арифметика кумутива),
-/// живёт ТОЛЬКО при полном столбике. Создание/закрытие — под мьютексом
-/// (hide_all_live): два reposition_all подряд успевали создать ОКНО-ДУБЛЬ,
-/// которое вечно висело над стеком и ломало зазор.
+/// живёт ТОЛЬКО при непустом полном столбике (W15-14).
 fn place_hide_all(app: &AppHandle, anchor: &Anchor, bottom: i32) {
-    let action: Option<(bool, Placement)> = {
+    let action: HideAllAction = {
         let width = anchor.px(POPUP_W);
         let height = anchor.px(HIDE_ALL_H);
         let mut s = stack(app);
@@ -396,60 +403,73 @@ fn place_hide_all(app: &AppHandle, anchor: &Anchor, bottom: i32) {
         let top = column(bottom, &heights, anchor.scale, GAP)
             .last()
             .map(|(y, _)| *y);
-        let full = s.active.len() >= MAX_STACK as usize || !s.pending.is_empty();
-        s.hide_all_live = full;
-        if !full {
-            None
-        } else {
+        // Требуем непустой `active` и известную верхнюю координату до старта билда (W15-14).
+        let full =
+            !s.active.is_empty() && (s.active.len() >= MAX_STACK as usize || !s.pending.is_empty());
+        s.hide_all_live = full && top.is_some();
+        if let Some(top_y) = top.filter(|_| s.hide_all_live) {
+            let placement = Placement {
+                label: HIDE_ALL_LABEL.to_string(),
+                x: anchor.right(),
+                y: top_y - anchor.px(GAP) - height,
+                width,
+                height,
+                scale: anchor.scale,
+            };
             let window_absent = app.get_webview_window(HIDE_ALL_LABEL).is_none();
-            let create = begin_hide_all_create(&mut s.hide_all_creating, full, window_absent);
-            if !window_absent || create {
-                top.map(|top| {
-                    let placement = Placement {
-                        label: HIDE_ALL_LABEL.to_string(),
-                        x: anchor.right(),
-                        y: top - anchor.px(GAP) - height,
-                        width,
-                        height,
-                        scale: anchor.scale,
-                    };
-                    (create, placement)
-                })
+            if !window_absent {
+                HideAllAction::Reposition(placement)
+            } else if begin_hide_all_create(&mut s.hide_all_creating, true, true) {
+                // Сбрасываем `hide_all_shown` ДО асинхронного билда, чтобы не затереть ранний `popup_ready`.
+                s.hide_all_shown = false;
+                HideAllAction::Create(placement)
             } else {
-                None
+                // Билд уже в полёте — не закрываем окно по TOCTOU.
+                HideAllAction::InFlightNoop
             }
+        } else {
+            HideAllAction::Close
         }
     };
     match action {
-        None => {
+        HideAllAction::InFlightNoop => {}
+        HideAllAction::Close => {
             if let Some(w) = app.get_webview_window(HIDE_ALL_LABEL) {
                 let _ = w.close();
             }
         }
-        Some((true, placement)) => {
+        HideAllAction::Create(placement) => {
             let app = app.clone();
             let position = placement.logical_position();
             tauri::async_runtime::spawn(async move {
-                build_popup_window(&app, HIDE_ALL_LABEL, HIDE_ALL_H, Some(position));
+                let _permit = crate::popups::acquire_build_permit().await;
+                let still_wanted = stack(&app).hide_all_live;
+                if !still_wanted {
+                    stack(&app).hide_all_creating = false;
+                    return;
+                }
+                let created = build_popup_window(&app, HIDE_ALL_LABEL, HIDE_ALL_H, Some(position));
                 let still_full = {
                     let mut s = stack(&app);
                     s.hide_all_creating = false;
+                    if created.is_none() {
+                        s.hide_all_live = false;
+                    }
                     s.hide_all_live
                 };
                 if !still_full {
-                    if let Some(win) = app.get_webview_window(HIDE_ALL_LABEL) {
+                    if let Some(win) = created.or_else(|| app.get_webview_window(HIDE_ALL_LABEL)) {
                         let _ = win.close();
                     }
                     return;
                 }
-                stack(&app).hide_all_shown = false;
-                spawn_ready_fallback(&app, HIDE_ALL_LABEL);
-                if let Some(win) = app.get_webview_window(HIDE_ALL_LABEL) {
+                if let Some(win) = created {
+                    spawn_ready_fallback(&app, HIDE_ALL_LABEL);
                     place_window(&win, &placement);
                 }
             });
         }
-        Some((false, placement)) => {
+        HideAllAction::Reposition(placement) => {
             if let Some(win) = app.get_webview_window(HIDE_ALL_LABEL) {
                 place_window(&win, &placement);
                 if stack(app).mark_shown(HIDE_ALL_LABEL) {

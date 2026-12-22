@@ -33,6 +33,7 @@ import { NotificationsAccessRepository } from './notifications-access.repository
 import { NotificationsRepository, type NotificationInsert } from './notifications.repository.js';
 import { isDndActive } from './dnd.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
+import { WebPushPrivacyService } from './web-push-privacy.service.js';
 
 const CURSOR_PATTERN = /^[0-9]+$/;
 /** Подписанный аватар в Web Push живёт столько же, сколько push на провайдере
@@ -72,6 +73,7 @@ export class NotificationsService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chatMembership: ChatMembershipReader,
     @Optional() private readonly accessRepo?: NotificationsAccessRepository,
+    @Optional() private readonly privacy?: WebPushPrivacyService,
   ) {}
 
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
@@ -199,9 +201,7 @@ export class NotificationsService {
     return this.txRunner.run(async (tx) => {
       const read = await this.repo.markReadBySource(userId, sourceId, upToSeq, tx, threadRootId);
       await this.repo.stopRepeats(userId, { conversationId: sourceId, upToSeq, threadRootId }, tx);
-      if (read > 0) {
-        await this.emitRead(tx, userId, sourceId, null, 'conversation');
-      }
+      if (read > 0) await this.emitRead(tx, userId, sourceId, null, 'conversation');
       return read;
     });
   }
@@ -225,9 +225,8 @@ export class NotificationsService {
   async purgeByMessage(conversationId: string, messageId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
       const affected = [...new Set(await this.repo.deleteByMessage(messageId, tx))];
-      for (const userId of affected) {
+      for (const userId of affected)
         await this.emitRead(tx, userId, conversationId, null, 'conversation');
-      }
       return affected.length;
     });
   }
@@ -375,5 +374,10 @@ export class NotificationsService {
       avatarTtlSeconds: PUSH_AVATAR_URL_TTL_SECONDS,
     });
     return ref ?? null;
+  }
+
+  /** Проверяет, нужно ли скрывать содержимое уведомления во всплывающих попапах (ADR-0064). */
+  shouldMask(row: Parameters<WebPushPrivacyService['shouldMask']>[0]): Promise<boolean> {
+    return this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(false);
   }
 }

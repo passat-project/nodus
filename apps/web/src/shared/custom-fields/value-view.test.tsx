@@ -287,29 +287,29 @@ describe('ссылка или путь (Р11)', () => {
     const openUncPath = vi.fn(async () => undefined);
     const revealUncPath = vi.fn(async () => undefined);
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath,
       revealUncPath,
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
     const path = '\\\\FS01\\Projects\\план.pdf';
 
     view('link', path);
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.value.openPath }));
-    await vi.waitFor(() => expect(openUncPath).toHaveBeenCalledWith(path, ['\\\\FS01\\Projects']));
+    await vi.waitFor(() => expect(openUncPath).toHaveBeenCalledWith(path));
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.value.revealPath }));
-    await vi.waitFor(() =>
-      expect(revealUncPath).toHaveBeenCalledWith(path, ['\\\\FS01\\Projects']),
-    );
+    await vi.waitFor(() => expect(revealUncPath).toHaveBeenCalledWith(path));
   });
 
   it('исполняемый файл — только «Показать в папке»', () => {
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath: vi.fn(async () => undefined),
       revealUncPath: vi.fn(async () => undefined),
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
 
@@ -320,10 +320,11 @@ describe('ссылка или путь (Р11)', () => {
 
   it('чужой сервер — копирование и подсказка «Сервер не разрешён»', () => {
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath: vi.fn(async () => undefined),
       revealUncPath: vi.fn(async () => undefined),
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
 

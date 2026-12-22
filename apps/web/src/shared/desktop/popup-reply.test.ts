@@ -20,9 +20,13 @@ vi.mock('../chat/chat-queries.js', () => ({
     h.conversationType ? { id, type: h.conversationType } : undefined,
 }));
 
+import { useAuthStore } from '../auth-store.js';
+import { resetSessionState } from '../session-reset.js';
 import { rememberPopupTarget, resetPopupTargets } from './popup-targets.js';
 import { sendPopupReply } from './popup-reply.js';
 
+const ME = '99999999-9999-4999-8999-999999999999';
+const OTHER = '88888888-8888-4888-8888-888888888888';
 const CONV = '11111111-1111-4111-8111-111111111111';
 const MSG = '22222222-2222-4222-8222-222222222222';
 const ROOT = '33333333-3333-4333-8333-333333333333';
@@ -43,6 +47,7 @@ describe('sendPopupReply — адресат ответа из попапа (#107
   const client = new QueryClient();
 
   beforeEach(() => {
+    useAuthStore.setState({ user: { id: ME } as never });
     h.api.mockImplementation(async (path: string) =>
       path.includes('/lookup') ? { items: [] } : { id: 'sent', seq: 50 },
     );
@@ -53,6 +58,7 @@ describe('sendPopupReply — адресат ответа из попапа (#107
     h.settle.mockReset();
     h.conversationType = undefined;
     resetPopupTargets();
+    useAuthStore.setState({ user: null } as never);
   });
 
   it('ответ на сообщение обсуждения уходит в его тред', async () => {
@@ -144,6 +150,7 @@ describe('sendPopupReply — ответ гасит непрочитанност�
   const client = new QueryClient();
 
   beforeEach(() => {
+    useAuthStore.setState({ user: { id: ME } as never });
     h.api.mockImplementation(async (path: string) =>
       path.includes('/lookup') ? { items: [] } : { id: 'sent', seq: 50 },
     );
@@ -155,6 +162,7 @@ describe('sendPopupReply — ответ гасит непрочитанност�
     h.syncOwnRead.mockReset();
     h.conversationType = undefined;
     resetPopupTargets();
+    useAuthStore.setState({ user: null } as never);
   });
 
   it('ответ в обсуждении квитирует тред до отвеченного сообщения', async () => {
@@ -273,5 +281,27 @@ describe('sendPopupReply — ответ гасит непрочитанност�
 
     expect(onFailure).not.toHaveBeenCalled();
     expect(h.settle).not.toHaveBeenCalled();
+  });
+
+  it('при анонимной сессии или смене аккаунта во время lookup ответ и квитанция не отправляются (W15-10)', async () => {
+    useAuthStore.setState({ user: null } as never);
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+    expect(h.api).not.toHaveBeenCalled();
+
+    useAuthStore.setState({ user: { id: ME } as never });
+    let resolveLookup: ((value: unknown) => void) | undefined;
+    h.api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+    const pending = sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+    resetSessionState(ME);
+    useAuthStore.setState({ user: { id: OTHER } as never });
+    resolveLookup?.({ items: [{ id: MSG, threadRootId: null, seq: 9 }] });
+    await pending;
+    expect(sendCall()).toBeUndefined();
+    expect(readCall()).toBeUndefined();
   });
 });

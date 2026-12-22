@@ -63,10 +63,11 @@ describe('ссылка-путь в карточке (#558)', () => {
   it('в оболочке действия стоят рядом и не вкладываются в кнопку правки', async () => {
     const openUncPath = vi.fn(async () => undefined);
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath,
       revealUncPath: vi.fn(async () => undefined),
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
     editor();
@@ -76,7 +77,7 @@ describe('ссылка-путь в карточке (#558)', () => {
     expect(edit.contains(open)).toBe(false);
 
     fireEvent.click(open);
-    await vi.waitFor(() => expect(openUncPath).toHaveBeenCalledWith(PATH, ['\\\\FS01\\Projects']));
+    await vi.waitFor(() => expect(openUncPath).toHaveBeenCalledWith(PATH));
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 

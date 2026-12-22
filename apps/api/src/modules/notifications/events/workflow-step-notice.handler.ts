@@ -89,6 +89,15 @@ export class WorkflowStepNoticeHandler {
         ? await this.notifications.actorRef(event.actorId)
         : null;
 
+    const masked =
+      typeof this.notifications.shouldMask === 'function'
+        ? await this.notifications.shouldMask({
+            source_type: payload.recordKind,
+            source_id: payload.recordId,
+            conversation_id: null,
+          })
+        : false;
+
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         recipientIds.map((userId) => ({
@@ -133,6 +142,7 @@ export class WorkflowStepNoticeHandler {
               ...(event.actorId ? { actorId: event.actorId } : {}),
               ...(actorRef?.avatarUrl ? { actorAvatarUrl: actorRef.avatarUrl } : {}),
               silent,
+              ...(masked ? { masked: true } : {}),
             },
             attempt: 0,
             seq: Number(row.seq),

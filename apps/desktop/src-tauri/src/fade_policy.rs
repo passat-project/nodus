@@ -66,7 +66,7 @@ impl FadePolicy {
         fade_ms: u64,
         paused: bool,
     ) -> FadeStep {
-        if paused || last_input < self.created_ms {
+        if paused || last_input == 0 || last_input < self.created_ms {
             return self.pause();
         }
         let due = match self.wait_due_ms {
@@ -122,6 +122,14 @@ mod tests {
         let mut p = policy();
         for now in (1_000..=60_000).step_by(500) {
             assert_eq!(p.step(now, 0, DELAY, FADE, false), FadeStep::Hold);
+        }
+        // Даже при created_ms == 0 сентинел last_input == 0 означает «ввода не было» (W15-15).
+        let mut zero_created = FadePolicy::new(0);
+        for now in (0..=60_000).step_by(500) {
+            assert_eq!(
+                zero_created.step(now, 0, DELAY, FADE, false),
+                FadeStep::Hold
+            );
         }
     }
 

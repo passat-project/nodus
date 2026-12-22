@@ -21,26 +21,40 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs as nodeParseArgs } from 'node:util';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const args = parseArgs(process.argv.slice(2));
+const args = parseCliArgs(process.argv.slice(2));
 
 writeManifest(args);
 
-function parseArgs(argv) {
-  // Флаги без значения (--optional) — true, а не «съесть следующий аргумент»
-  const out = {};
-  for (let i = 0; i < argv.length; i++) {
-    const key = argv[i]?.replace(/^--/, '')?.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (!key) continue;
-    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
-      out[key] = true;
-    } else {
-      out[key] = argv[i + 1];
-      i += 1;
-    }
+/** Строгий разбор CLI-аргументов через `node:util` (W15-20): строковые значения,
+ *  начинающиеся с `--`, не превращаются в boolean и не ломают `latest.json`. */
+function parseCliArgs(argv) {
+  let parsed;
+  try {
+    parsed = nodeParseArgs({
+      args: argv,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        'bundle-dir': { type: 'string' },
+        out: { type: 'string' },
+        notes: { type: 'string' },
+        'url-prefix': { type: 'string' },
+        optional: { type: 'boolean', default: false },
+      },
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
   }
-  return out;
+  return {
+    bundleDir: parsed.values['bundle-dir'],
+    out: parsed.values.out,
+    notes: parsed.values.notes,
+    urlPrefix: parsed.values['url-prefix'],
+    optional: parsed.values.optional,
+  };
 }
 
 function fail(message) {
@@ -84,6 +98,9 @@ function writeManifest({ bundleDir, out, notes, urlPrefix, optional }) {
     ...(existsSync(`${msi}.sig`) ? { 'windows-x86_64-msi': platformEntry(prefix, msi) } : {}),
     'windows-x86_64': platformEntry(prefix, nsisExe),
   };
+  if (notes !== undefined && typeof notes !== 'string') {
+    fail('--notes должен быть строкой');
+  }
   const manifest = {
     version,
     notes: notes ?? `Nodus ${version}`,

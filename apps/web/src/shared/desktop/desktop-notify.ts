@@ -11,6 +11,7 @@ import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
+import { currentSessionEpoch } from '../lib/session-epoch.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
@@ -24,6 +25,11 @@ import {
 } from './desktop-bridge.js';
 import { recordPopupDecision, type PopupGateReason } from './popup-diagnostics.js';
 import { popupHeading } from './popup-heading.js';
+import {
+  redactedPopupPreview,
+  redactedPopupTitle,
+  shouldMaskDesktopPopup,
+} from './popup-privacy.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
 /**
@@ -57,11 +63,17 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     record(ids, 'invalid_payload', 'schema');
     return;
   }
-  const { conversationId, conversationType, urgent, mentionedUserIds } = parsed.data;
+  const { conversationId, conversationType, urgent, mentionedUserIds, masked } = parsed.data;
   // Сужаем один раз: вложенная showPopup не сохраняет narrowing `message`
   // (сообщение схемы опционально).
   const incoming = message;
-  const meId = useAuthStore.getState().user?.id ?? null;
+  const rawMeId = useAuthStore.getState().user?.id ?? null;
+  if (rawMeId === null) {
+    record(ids, 'muted', 'unauthenticated');
+    return;
+  }
+  const meId: string = rawMeId;
+  const sessionEpoch = currentSessionEpoch();
   if (incoming.author.id === meId) {
     record(ids, 'own');
     return;
@@ -125,6 +137,9 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       message.threadRootId,
       mentionedUserIds,
     ).then((allowed) => {
+      if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
+        return;
+      }
       if (!allowed) {
         record(ids, 'thread_wait');
         return;
@@ -147,9 +162,8 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
   function showPopup(): void {
     // Приоритет карточки в стеке оболочки (#1624, #1677):
     // urgent > high (direct / @упоминание / прямой reply на моё сообщение) > medium.
-    const mentionedMe =
-      meId !== null && (mentionedUserIds.includes(meId) || mentionedUserIds.includes('all'));
-    const isReplyToMe = meId !== null && incoming.reply?.author?.id === meId;
+    const mentionedMe = mentionedUserIds.includes(meId) || mentionedUserIds.includes('all');
+    const isReplyToMe = incoming.reply?.author?.id === meId;
     const convType = conversationType ?? cached?.type;
     const priority: PopupPriority = urgent
       ? 'urgent'
@@ -159,6 +173,37 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     // Гейт пропустил: пользователь не «смотрит в беседу» — фиксируем почему
     // (иначе успешный попап не отличить от «тишины без следа»).
     record(ids, 'not_active', passDetail);
+    const hideContent = shouldMaskDesktopPopup(masked);
+    if (hideContent) {
+      void desktopShowPopup({
+        id: incoming.id,
+        conversationId,
+        threadRootId: incoming.threadRootId ?? undefined,
+        title: redactedPopupTitle(urgent),
+        preview: redactedPopupPreview('generic'),
+        messageSeq: incoming.seq,
+        urgent,
+        priority,
+        canReply: false,
+        ...(inActiveChat ? { inActiveChat: true } : {}),
+      })
+        .then((delivery) => {
+          record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
+        })
+        .catch((error: unknown) => {
+          record(
+            ids,
+            'rejected',
+            typeof error === 'string'
+              ? error
+              : error instanceof Error
+                ? error.message
+                : 'bridge_error',
+          );
+        });
+      void desktopFlashTaskbar(urgent);
+      return;
+    }
     // Превью: текст сообщения; без текста — метка вложения («Фотография»),
     // попап красит её акцентом (модель Telegram, фидбек 08.10).
     const attachments = incoming.attachments ?? [];
@@ -181,6 +226,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     // Цель быстрого ответа (#1077, #1677): тип беседы, тред и seq сообщения — ответ из попапа
     // уходит туда же, куда ответ из интерфейса, даже при холодном кэше.
     rememberPopupTarget(incoming.id, {
+      userId: meId,
       conversationId,
       conversationType: convType ?? null,
       threadRootId: incoming.threadRootId,

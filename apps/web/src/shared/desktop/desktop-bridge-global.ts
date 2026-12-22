@@ -15,10 +15,14 @@ interface NodusDesktopGlobal {
   setUnreadBadge(count: number | null, priority?: 'urgent' | 'important' | null): Promise<void>;
   flashTaskbar(critical: boolean): Promise<void>;
   openExternal(url: string): Promise<void>;
-  /** Путь на файловом сервере (#558): только новые оболочки — старая не
-   *  знает команд, веб показывает «Скопировать путь». */
-  openUncPath?(path: string, servers: readonly string[]): Promise<void>;
-  revealUncPath?(path: string, servers: readonly string[]): Promise<void>;
+  /** Путь на файловом сервере (#558, W15-01): allowlist серверов хранится в Rust
+   *  из доверенного подписанного снимка / локальной политики, веб передаёт только путь. */
+  openUncPath?(path: string): Promise<void>;
+  revealUncPath?(path: string): Promise<void>;
+  /** Синхронизация подписанной политики разрешённых файловых серверов в Rust (W15-01). */
+  syncFileServersPolicy?(snapshot: unknown): Promise<void>;
+  /** Полный сброс пользовательского UI оболочки при выходе/смене аккаунта (W15-10). */
+  clearSessionUi?(): Promise<void>;
   /** Кнопки окна безрамочной оболочки (ADR-0055): только новые оболочки —
    *  установленная с системным заголовком команд не знает. */
   windowMinimize?(): Promise<void>;
@@ -30,11 +34,11 @@ interface NodusDesktopGlobal {
   windowFocus?(): Promise<void>;
   /** Записать текст в буфер обмена (только запись, ≤ 4096 символов). */
   copyText?(text: string): Promise<void>;
-  /** Реестр загрузок (#1038, #1358): команды списка, показа в папке,
-   *  безопасного открытия файла и очистки истории. */
+  /** Реестр загрузок (#1038, #1358, W15-09): команды списка, показа в папке,
+   *  безопасного открытия файла по идентификатору записи и очистки истории. */
   downloadsList?(): Promise<unknown>;
-  downloadReveal?(path: string): Promise<void>;
-  downloadOpen?(path: string): Promise<void>;
+  downloadReveal?(id: string): Promise<void>;
+  downloadOpen?(id: string): Promise<void>;
   downloadsClear?(): Promise<void>;
   dismissPopups(conversationId: string, upToSeq?: number): Promise<void>;
   /** Плашка таймера (#1049): пуш состояния (null — скрыть). Только новые

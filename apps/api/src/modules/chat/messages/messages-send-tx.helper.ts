@@ -256,6 +256,7 @@ export async function executeSendInTx(
     urgent,
     mentionMatches,
     payloadMessage,
+    masked: confidential,
   });
   if (conversation.projectId && !confidential) {
     let audience: string[] | null = null;

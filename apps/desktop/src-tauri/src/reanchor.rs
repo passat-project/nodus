@@ -167,9 +167,9 @@ pub(crate) fn note_layout(app: &AppHandle, anchor: &Anchor) {
     ensure_ticker(app);
 }
 
-/// Тикер один на процесс: запускается с первой раскладки и живёт до выхода.
-/// Пока стек пуст — спит, ничего не опрашивая тяжёлого.
-fn ensure_ticker(app: &AppHandle) {
+/// Тикер один на процесс: запускается с первой раскладки попапов или плашки таймера
+/// и живёт до выхода. Пока оба стека пусты — спит, ничего не опрашивая тяжёлого.
+pub(crate) fn ensure_ticker(app: &AppHandle) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         let app = app.clone();
@@ -182,7 +182,8 @@ fn ensure_ticker(app: &AppHandle) {
 
 fn tick(app: &AppHandle) {
     let stack_empty = stack(app).active.is_empty();
-    if stack_empty {
+    let timer_live = crate::timer_widget::is_live();
+    if stack_empty && !timer_live {
         let mut st = state();
         st.applied = None;
         st.applied_anchor = None;
@@ -196,6 +197,17 @@ fn tick(app: &AppHandle) {
             st.topology.as_ref() != Some(&current_topology),
         )
     };
+    if topology_changed && timer_live {
+        // Смена дисплеев, DPI или RDP (W15-17): пересчитываем позицию плашки таймера.
+        crate::timer_widget::reposition(app);
+    }
+    if stack_empty {
+        let mut st = state();
+        st.applied = None;
+        st.applied_anchor = None;
+        st.topology = Some(current_topology);
+        return;
+    }
     let Some(anchor) = resolve_anchor(app) else {
         return;
     };

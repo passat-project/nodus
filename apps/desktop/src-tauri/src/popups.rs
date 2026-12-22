@@ -331,6 +331,46 @@ pub(crate) fn stack(app: &AppHandle) -> std::sync::MutexGuard<'_, PopupStack> {
     app.state::<Mutex<PopupStack>>().inner().lock().unwrap()
 }
 
+/// Семафор сериализации `build_popup_window` (W15-18): при шторме уведомлений
+/// строится ровно одно WebView2-окно за раз, а вытесненные/прочитанные записи
+/// отсекаются проверкой `is_still_active` ДО вызова билдера.
+pub(crate) async fn acquire_build_permit() -> tokio::sync::SemaphorePermit<'static> {
+    static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(1))
+        .acquire()
+        .await
+        .expect("build semaphore never closed")
+}
+
+/// Поднять отложенные в `pending` попапы, когда экран разблокировался или завершилась
+/// полноэкранная презентация (W15-11).
+pub(crate) fn flush_pending_if_allowed(app: &AppHandle) {
+    if !crate::system_presence::can_show_popups() {
+        return;
+    }
+    let to_show: Vec<crate::bridge::PopupPayload> = {
+        let mut s = stack(app);
+        let free = (MAX_STACK as usize).saturating_sub(s.active.len());
+        let mut items = Vec::new();
+        for _ in 0..free {
+            let Some(next) = s.pop_next_pending() else {
+                break;
+            };
+            items.push(next);
+        }
+        items
+    };
+    if to_show.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for payload in to_show {
+            show(&app, payload);
+        }
+    });
+}
+
 /// Показать попап. Вызывать ТОЛЬКО из async-команд: на Windows билдер окна
 /// в синхронном контексте дедлокит WebView2 (см. bridge::notify_popup).
 pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
@@ -344,6 +384,17 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
         dismiss_key,
         payload.urgent
     );
+    // Приватность (W15-11): во время блокировки экрана (`Win+L`/RDP) или
+    // полноэкранной презентации не создаём `always-on-top` окна — откладываем
+    // важные/срочные в `pending` (бейдж трея обновляется отдельно).
+    if !crate::system_presence::can_show_popups() {
+        let mut s = stack(app);
+        if !s.contains_id(&payload.id) {
+            s.enqueue_pending(payload);
+        }
+        log::info!("popups::show: экран заблокирован или презентация — отложено в pending");
+        return;
+    }
     let placement = {
         let mut s = stack(app);
         crate::popup_stack::place_popup(
@@ -397,45 +448,48 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
             (label, slot)
         }
     };
-    // Окно рождается сразу в правом нижнем углу (позиция билдера) — системный
-    // каскад в левом верхнем углу не показывается даже при неудачной
-    // раскладке; дальше позицию уточнит reposition_all (кумулятив по стеку).
-    // Показ — ТОЛЬКО по готовности (#305): мини-UI применит тему из payload
-    // и отрисует карточку, позовёт popup_ready; не успел за таймаут —
-    // fallback показывает как есть. Клавиатуру у портала отбирает webview-
-    // ребёнок попапа — возвращает гвард `focus.rs` (#709, второй слой).
-    let position = crate::anchor::initial_position(app);
-    let win = build_popup_window(app, &label, POPUP_H, position);
-    // Защита от гонки (#1624): пока асинхронно собирался WebView2, могло прийти
-    // `dismiss_for_target` (прочтение на другом устройстве) и удалить запись из `active`.
-    // Проверяем ДО `reposition_all` и `spawn_ready_fallback`, чтобы не оставлять призрак.
-    if !stack(app).is_still_active(&label) {
-        log::info!(
-            "popups::show: запись {} уже погашена за время сборки WebView2 — закрываем без показа",
-            label
-        );
-        if let Some(w) = win {
-            let _ = w.close();
+    // Сериализованная сборка окна под семафором (W15-18): при шторме уведомлений
+    // вытесненные или уже прочитанные записи отсекаются ДО `WebviewWindowBuilder::build`.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _permit = acquire_build_permit().await;
+        if !stack(&app).is_still_active(&label) {
+            log::info!(
+                "popups::show: запись {} снята до сборки WebView2 — пропускаем билд",
+                label
+            );
+            return;
         }
-        return;
-    }
-    crate::layout::reposition_all(app);
-    match &win {
-        Some(_) => log::info!(
-            "popups::show: окно создано label={} slot={} (показ после popup_ready)",
-            label,
-            slot
-        ),
-        None => log::error!(
-            "popups::show: окно НЕ создано label={} slot={} — попап не показан",
-            label,
-            slot
-        ),
-    }
-    if win.is_some() {
-        spawn_ready_fallback(app, &label);
-    }
-    crate::fade::spawn_fade_ticker(app);
+        let position = crate::anchor::initial_position(&app);
+        let win = build_popup_window(&app, &label, POPUP_H, position);
+        if !stack(&app).is_still_active(&label) {
+            log::info!(
+                "popups::show: запись {} уже погашена за время сборки WebView2 — закрываем без показа",
+                label
+            );
+            if let Some(w) = win {
+                let _ = w.close();
+            }
+            return;
+        }
+        crate::layout::reposition_all(&app);
+        match &win {
+            Some(_) => log::info!(
+                "popups::show: окно создано label={} slot={} (показ после popup_ready)",
+                label,
+                slot
+            ),
+            None => log::error!(
+                "popups::show: окно НЕ создано label={} slot={} — попап не показан",
+                label,
+                slot
+            ),
+        }
+        if win.is_some() {
+            spawn_ready_fallback(&app, &label);
+        }
+        crate::fade::spawn_fade_ticker(&app);
+    });
 }
 
 /// Показать окно, если оно ещё не показано (первый вызов из popup_ready или
@@ -453,13 +507,12 @@ pub(crate) fn show_if_ready(app: &AppHandle, label: &str) {
     }
 }
 
-/// Страховка ready-gate (#305): мини-UI не поднялся/не позвал popup_ready —
-/// показываем окно принудительно, уведомление не теряем.
+/// Страховка ready-gate (#305, W15-18): `tokio::time::sleep` вместо спавна OS-потока.
 pub(crate) fn spawn_ready_fallback(app: &AppHandle, label: &str) {
     let app = app.clone();
     let label = label.to_string();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(READY_FALLBACK_MS));
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(READY_FALLBACK_MS)).await;
         show_if_ready(&app, &label);
     });
 }
@@ -757,11 +810,19 @@ pub(crate) fn focus_targets(app: &AppHandle) -> Vec<(isize, bool)> {
 pub fn on_popup_destroyed(app: &AppHandle, label: &str) {
     let next: Option<PopupPayload> = {
         let mut s = stack(app);
-        s.active.retain(|p| p.label != label);
-        if s.active.len() < MAX_STACK as usize {
-            s.pop_next_pending()
-        } else {
+        if label == HIDE_ALL_LABEL {
+            // Обнуляем stale HWND и флаги плашки «Скрыть все» при уничтожении окна (W15-14).
+            s.hide_all_hwnd = 0;
+            s.hide_all_live = false;
+            s.hide_all_shown = false;
             None
+        } else {
+            s.active.retain(|p| p.label != label);
+            if s.active.len() < MAX_STACK as usize && crate::system_presence::can_show_popups() {
+                s.pop_next_pending()
+            } else {
+                None
+            }
         }
     };
     // Хвост (док очереди строит ОКНО, reposition двигает/создаёт капсулу) —
@@ -834,34 +895,32 @@ fn dismissable_active(p: &ActivePopup, key: &str, up_to_seq: Option<u64>) -> boo
         }
 }
 
-/// «Скрыть все»: закрыть стек и очередь (бейджи не трогаем — их ведёт портал).
+/// «Скрыть все»: синхронно очищает стек `active` и очередь `pending` (W15-10, W15-14),
+/// чтобы идущие в полёте билды попапов отсекались проверкой `is_still_active`.
 #[tauri::command]
 pub fn popup_close_all(app: AppHandle) {
-    let labels: Vec<String> = {
+    let removed: Vec<(String, Option<isize>)> = {
         let mut s = stack(&app);
         s.pending.clear();
         s.hide_all_live = false;
         s.hide_all_shown = false;
-        s.active.iter().map(|p| p.label.clone()).collect()
+        s.hide_all_hwnd = 0;
+        s.active
+            .drain(..)
+            .map(|p| (p.label, p.activated_from))
+            .collect()
     };
-    // Режим ответа держал фокус в одном из попапов: вернуть его ДО close() —
-    // после уничтожения окна прежний владелец уже неизвестен (#709).
     let foreground = foreground_hwnd();
-    for label in &labels {
+    for (label, previous) in &removed {
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
         if hwnd_of(&win) == Some(foreground) {
-            let previous = stack(&app)
-                .active
-                .iter()
-                .find(|p| p.label == *label)
-                .and_then(|p| p.activated_from);
-            restore_focus(&app, &win, previous);
+            restore_focus(&app, &win, *previous);
             break;
         }
     }
-    for label in labels {
+    for (label, _) in removed {
         if let Some(w) = app.get_webview_window(&label) {
             let _ = w.close();
         }

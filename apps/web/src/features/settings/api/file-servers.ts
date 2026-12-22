@@ -39,6 +39,7 @@ export function useUpdateFileServers() {
       queryClient.setQueryData<FileServersResponse>(fileServersQueryKey, {
         servers: [...servers],
         updatedAt: new Date().toISOString(),
+        ...(previous.policySnapshot ? { policySnapshot: previous.policySnapshot } : {}),
       });
       return { previous };
     },

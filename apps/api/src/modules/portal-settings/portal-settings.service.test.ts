@@ -16,12 +16,15 @@ describe('PortalSettingsService: файловые серверы', () => {
     vi.clearAllMocks();
   });
 
-  it('нет строки — пустой список и метка «никогда»', async () => {
+  it('нет строки — пустой список, метка «никогда» и подписанный снимок политики', async () => {
     repo.get.mockResolvedValue(null);
-    await expect(service.getFileServers()).resolves.toEqual({
+    const result = await service.getFileServers();
+    expect(result).toMatchObject({
       servers: [],
       updatedAt: new Date(0).toISOString(),
     });
+    expect(result.policySnapshot?.payload).toBeTruthy();
+    expect(result.policySnapshot?.signature).toBeTruthy();
   });
 
   it('читает валидные значения, отбрасывает мусор и дубли', async () => {
@@ -36,10 +39,12 @@ describe('PortalSettingsService: файловые серверы', () => {
       },
       updatedAt: new Date('2026-11-16T10:00:00.000Z'),
     });
-    await expect(service.getFileServers()).resolves.toEqual({
+    const result = await service.getFileServers();
+    expect(result).toMatchObject({
       servers: ['\\\\FS01\\Projects', '\\\\FS02\\Docs'],
       updatedAt: '2026-11-16T10:00:00.000Z',
     });
+    expect(result.policySnapshot?.payload).toBeTruthy();
   });
 
   it('битая форма в БД — пустой список, не исключение', async () => {

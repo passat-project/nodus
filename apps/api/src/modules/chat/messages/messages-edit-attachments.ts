@@ -202,6 +202,8 @@ export async function emitMessageSentEvent(
     urgent: boolean;
     mentionMatches: readonly string[];
     payloadMessage: unknown;
+    /** Скрыть содержимое в системных попапах (конфиденциальная беседа / секретный проект, ADR-0064). */
+    masked?: boolean;
   },
 ): Promise<void> {
   const {
@@ -213,6 +215,7 @@ export async function emitMessageSentEvent(
     urgent,
     mentionMatches,
     payloadMessage,
+    masked,
   } = input;
   await eventBus.emit(
     tx,
@@ -228,6 +231,7 @@ export async function emitMessageSentEvent(
       urgent,
       mentionedUserIds: mentionMatches,
       ...(payloadMessage ? { message: payloadMessage } : {}),
+      ...(masked ? { masked: true } : {}),
     },
     { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
   );

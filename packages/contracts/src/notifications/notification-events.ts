@@ -60,6 +60,8 @@ export const notificationSnapshotSchema = z.object({
   /** #1142: тихая доставка — окно «Не беспокоить». Клиент обновляет журнал
    *  и бейдж, но не показывает тост/попап; сервер остаётся источником тишины. */
   silent: z.boolean().optional(),
+  /** Скрыть содержимое во всплывающих уведомлениях (ADR-0064: конфиденциальные письма/задачи, секретные проекты). */
+  masked: z.boolean().optional(),
 });
 export type NotificationSnapshot = z.infer<typeof notificationSnapshotSchema>;
 
@@ -97,6 +99,8 @@ export const notificationBatchSharedSnapshotSchema = z.object({
   /** Идентификатор и подписанный URL аватара актора для пачки (#1626). */
   actorId: z.uuid().nullable().optional(),
   actorAvatarUrl: z.string().nullable().optional(),
+  /** Скрыть содержимое во всплывающих уведомлениях для всей пачки (ADR-0064). */
+  masked: z.boolean().optional(),
 });
 export type NotificationBatchSharedSnapshot = z.infer<typeof notificationBatchSharedSnapshotSchema>;
 

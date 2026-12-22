@@ -51,7 +51,20 @@ unsafe fn attach(
         let Some(args) = args else {
             return Ok(());
         };
+        // Если on_download уже отменил загрузку — не подписываемся на прогресс (W15-08).
+        let mut cancelled = windows_core::BOOL(0);
+        if args.Cancel(&mut cancelled).is_ok() && cancelled.as_bool() {
+            return Ok(());
+        }
         let operation = args.DownloadOperation()?;
+        let mut total = 0i64;
+        if operation.TotalBytesToReceive(&mut total).is_ok()
+            && total > 0
+            && (total as u64) > downloads::MAX_DOWNLOAD_BYTES
+        {
+            let _ = args.SetCancel(true);
+            return Ok(());
+        }
         let mut raw = PWSTR::null();
         if operation.Uri(&mut raw).is_err() {
             return Ok(());

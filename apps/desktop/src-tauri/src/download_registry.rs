@@ -52,11 +52,39 @@ pub struct DownloadEntry {
     pub size_bytes: Option<u64>,
 }
 
+/// Публичная проекция записи реестра для веб-панели «Загрузки» (W15-09):
+/// НЕ содержит абсолютного пути ОС — веб работает строго по `id` записи,
+/// а резолв `id -> path` выполняется исключительно на стороне Rust.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadEntryPublic {
+    pub id: String,
+    pub file_name: String,
+    pub success: bool,
+    pub finished_at_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
+impl DownloadEntry {
+    fn to_public(&self) -> DownloadEntryPublic {
+        DownloadEntryPublic {
+            id: self.id.clone(),
+            file_name: self.file_name.clone(),
+            success: self.success,
+            finished_at_ms: self.finished_at_ms,
+            size_bytes: self.size_bytes,
+        }
+    }
+}
+
 /// Живой реестр. Мьютекс-статика: завершения приходят из async-контекста
 /// загрузчика, список и очистку вызывают команды портала.
 /// Внутри — от старейшей к новейшей (файл хранит тот же порядок),
 /// `downloads_list` отдаёт перевёрнутым.
 static REGISTRY: Mutex<Vec<DownloadEntry>> = Mutex::new(Vec::new());
+/// Сериализация записи `downloads.json` на диск (исключает гонку `record_finished` vs `clear`).
+static PERSIST_LOCK: Mutex<()> = Mutex::new(());
 
 fn registry() -> MutexGuard<'static, Vec<DownloadEntry>> {
     REGISTRY
@@ -128,29 +156,29 @@ pub(crate) fn record_finished(
     size_bytes: Option<u64>,
 ) {
     let entry = new_entry(id, file_name, path, success, unix_ms(), size_bytes);
-    let snapshot = {
-        let mut entries = registry();
-        entries.push(entry.clone());
-        cap_to_limit(&mut entries);
-        entries.clone()
-    };
-    if let Some(file) = registry_file(app) {
-        persist(&file, &snapshot);
+    {
+        let _io = PERSIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let snapshot = {
+            let mut entries = registry();
+            entries.push(entry.clone());
+            cap_to_limit(&mut entries);
+            entries.clone()
+        };
+        if let Some(file) = registry_file(app) {
+            persist(&file, &snapshot);
+        }
     }
-    bridge::push_to_portal(app, "download-finished", &entry);
+    bridge::push_to_portal(app, "download-finished", &entry.to_public());
 }
 
-/// Атомарная запись (tmp + rename, паттерн portal.json): читатель не видит
-/// половину файла; rename на Windows заменяет существующий файл.
+/// Атомарная запись (уникальный tmp + rename): читатель не видит половину файла.
 fn persist(file: &Path, entries: &[DownloadEntry]) {
     let Some(dir) = file.parent() else { return };
     if let Err(e) = fs::create_dir_all(dir) {
         log::warn!("downloads: каталог реестра не создан ({e})");
         return;
     }
-    let mut tmp_os = file.as_os_str().to_os_string();
-    tmp_os.push(".tmp");
-    let tmp = PathBuf::from(tmp_os);
+    let tmp = dir.join(format!("downloads.{}.tmp", uuid::Uuid::new_v4()));
     let Ok(json) = serde_json::to_string(entries) else {
         return;
     };
@@ -187,23 +215,31 @@ fn load_from(file: &Path) -> Vec<DownloadEntry> {
     }
 }
 
-/// Список реестра (команда моста, #1038): НОВЫЕ ПЕРВЫМИ — панель «Загрузки»
-/// показывает свежую загрузку сверху.
+/// Список реестра (команда моста, #1038, W15-09): НОВЫЕ ПЕРВЫМИ, без абсолютного пути ОС.
 #[tauri::command]
-pub fn downloads_list() -> Vec<DownloadEntry> {
-    let mut entries = registry().clone();
-    entries.reverse();
-    entries
+pub fn downloads_list() -> Vec<DownloadEntryPublic> {
+    let entries = registry();
+    entries.iter().rev().map(DownloadEntry::to_public).collect()
+}
+
+/// Синхронная очистка реестра в памяти и `downloads.json` (вызывается из `clear_session_ui`
+/// и при смене сервера, W15-09). Файлы на диске не затрагиваются.
+pub(crate) fn clear_all_sync(app: &AppHandle) {
+    let _io = PERSIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    registry().clear();
+    if let Some(file) = registry_file(app) {
+        persist(&file, &[]);
+    }
 }
 
 /// Очистить историю загрузок (#1358): обнуляет реестр в памяти и `downloads.json`,
 /// сами файлы в папке «Загрузки» на диске НЕ трогает.
 #[tauri::command]
-pub fn downloads_clear(app: AppHandle) {
-    registry().clear();
-    if let Some(file) = registry_file(&app) {
-        persist(&file, &[]);
-    }
+pub async fn downloads_clear(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        clear_all_sync(&app);
+    })
+    .await;
 }
 
 /// Снять Windows verbatim-префикс `\\?\` / `\\?\UNC\`, возвращаемый
@@ -223,68 +259,71 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Проверить, что путь принадлежит успешной записи реестра загрузок (#1358):
-/// команда из веб-контента не может адресовать произвольный файл пользователя в
-/// `Downloads\**` и не может использовать ошибку команды как oracle существования
-/// незарегистрированных файлов.
-fn is_registered_success_path(entries: &[DownloadEntry], raw: &str) -> bool {
-    !raw.is_empty() && entries.iter().any(|e| e.success && e.path == raw)
-}
-
-/// «Показать в папке» из реестра (панель «Загрузки»): путь обязан принадлежать
-/// успешной записи реестра и пройти гвард `downloads::checked_file_in_dir`
-/// (каталог «Загрузки», без ADS/`:`, канонизация симлинков, только файл).
-#[tauri::command]
-pub fn download_reveal(app: AppHandle, path: String) -> Result<(), String> {
-    if !is_registered_success_path(&registry(), &path) {
-        return Err("invalid_path".into());
+/// Найти путь успешной записи реестра по её идентификатору `id` (W15-09).
+fn resolve_registered_path(entries: &[DownloadEntry], id: &str) -> Option<String> {
+    if !bridge::is_valid_conversation(id) {
+        return None;
     }
-    let downloads_dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| "no_downloads_dir".to_string())?;
-    let file = downloads::checked_file_in_dir(&downloads_dir, Path::new(&path))?;
-    let display_path = strip_verbatim_prefix(&file);
-    app.opener()
-        .reveal_item_in_dir(&display_path)
-        .map_err(|e| e.to_string())
+    entries
+        .iter()
+        .find(|e| e.success && e.id == id && !e.path.is_empty())
+        .map(|e| e.path.clone())
 }
 
-/// Проверить файл перед прямым открытием системным приложением (#1358):
-/// (1) путь обязан быть в списке успешных записей реестра загрузок Nodus;
-/// (2) реальный файл внутри каталога «Загрузки» без ADS/`:` и симлинков наружу;
-/// (3) исполняемые файлы, скрипты, установщики и ярлыки (`unc_paths::is_reveal_only`)
-/// не запускаются — только «Показать в папке»;
+/// «Показать в папке» по `id` записи реестра (W15-09): резолв пути выполняется
+/// внутри Rust, затем путь проходит гвард `downloads::checked_file_in_dir`.
+#[tauri::command]
+pub async fn download_reveal(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw_path = resolve_registered_path(&registry(), &id).ok_or("invalid_path")?;
+        let downloads_dir = app
+            .path()
+            .download_dir()
+            .map_err(|_| "no_downloads_dir".to_string())?;
+        let file = downloads::checked_file_in_dir(&downloads_dir, Path::new(&raw_path))?;
+        let display_path = strip_verbatim_prefix(&file);
+        app.opener()
+            .reveal_item_in_dir(&display_path)
+            .map_err(|_| "reveal_failed".to_string())
+    })
+    .await
+    .map_err(|_| "internal_error".to_string())?
+}
+
+/// Проверить файл перед прямым открытием системным приложением (#1358, W15-02, W15-07, W15-09):
+/// (1) идентификатор `id` обязан принадлежать успешной записи реестра загрузок Nodus;
+/// (2) реальный файл внутри каталога «Загрузки» без ADS/`:`, BiDi, хвостовых `.`/` ` и симлинков наружу;
+/// (3) формат обязан входить в белый список `unc_paths::is_reveal_only`;
 /// (4) возвращается нормализованный путь без verbatim-префикса `\\?\` для ShellExecuteExW.
-fn validate_open_target(
+fn validate_open_target_by_id(
     entries: &[DownloadEntry],
     downloads_dir: &Path,
-    raw: &str,
+    id: &str,
 ) -> Result<PathBuf, String> {
-    if !is_registered_success_path(entries, raw) {
-        return Err("invalid_path".into());
-    }
-    let file = downloads::checked_file_in_dir(downloads_dir, Path::new(raw))?;
+    let raw = resolve_registered_path(entries, id).ok_or("invalid_path")?;
+    let file = downloads::checked_file_in_dir(downloads_dir, Path::new(&raw))?;
     if unc_paths::is_reveal_only(&file) {
         return Err("reveal_only".into());
     }
     Ok(strip_verbatim_prefix(&file))
 }
 
-/// Открыть скачанный файл системным приложением (#1358): единая политика
-/// безопасности с UNC-командами — только файл из реестра в каталоге «Загрузки»
-/// + запрет запуска опасных расширений (`.exe`, `.lnk`, `.bat`, `.rdp`, `.docm` и др.).
+/// Открыть скачанный файл системным приложением по `id` записи реестра (W15-09).
 #[tauri::command]
-pub fn download_open(app: AppHandle, path: String) -> Result<(), String> {
-    let snapshot = registry().clone();
-    let downloads_dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| "no_downloads_dir".to_string())?;
-    let file = validate_open_target(&snapshot, &downloads_dir, &path)?;
-    app.opener()
-        .open_path(file.to_string_lossy().into_owned(), None::<&str>)
-        .map_err(|_| "open_failed".to_string())
+pub async fn download_open(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = registry().clone();
+        let downloads_dir = app
+            .path()
+            .download_dir()
+            .map_err(|_| "no_downloads_dir".to_string())?;
+        let file = validate_open_target_by_id(&snapshot, &downloads_dir, &id)?;
+        app.opener()
+            .open_path(file.to_string_lossy().into_owned(), None::<&str>)
+            .map_err(|_| "open_failed".to_string())
+    })
+    .await
+    .map_err(|_| "internal_error".to_string())?
 }
 
 #[cfg(test)]
@@ -461,45 +500,59 @@ mod tests {
                 Some(2),
             )
         };
+        let doc_entry = mk(&doc, true);
+        let exe_entry = mk(&exe, true);
+        let rdp_entry = mk(&rdp, true);
+        let lnk_entry = mk(&lnk, true);
+        let unreg_entry = mk(&unregistered, false);
         let entries = vec![
-            mk(&doc, true),
-            mk(&exe, true),
-            mk(&rdp, true),
-            mk(&lnk, true),
-            mk(&unregistered, false),
+            doc_entry.clone(),
+            exe_entry.clone(),
+            rdp_entry.clone(),
+            lnk_entry.clone(),
+            unreg_entry.clone(),
         ];
 
+        // Публичная проекция не содержит абсолютного пути ОС (W15-09).
+        let pub_json = serde_json::to_value(doc_entry.to_public()).unwrap();
+        assert!(pub_json.get("path").is_none());
+
         let opened =
-            validate_open_target(&entries, &dir.0, doc.to_str().unwrap()).expect("документ открыт");
+            validate_open_target_by_id(&entries, &dir.0, &doc_entry.id).expect("документ открыт");
         assert!(
             !opened.to_string_lossy().starts_with(r"\\?\"),
             "verbatim-префикс снят перед ShellExecuteExW"
         );
 
-        // Неуспешная запись и файл вне реестра — отказ до обращения к ФС.
+        // Неуспешная запись и чужой id — отказ до обращения к ФС.
         assert_eq!(
-            validate_open_target(&entries, &dir.0, unregistered.to_str().unwrap()).unwrap_err(),
+            validate_open_target_by_id(&entries, &dir.0, &unreg_entry.id).unwrap_err(),
             "invalid_path"
         );
-        // Опасные форматы (включая расширенный список: .rdp) — reveal_only.
-        for blocked in [&exe, &rdp, &lnk] {
+        assert_eq!(
+            validate_open_target_by_id(&entries, &dir.0, "not-a-uuid").unwrap_err(),
+            "invalid_path"
+        );
+        // Форматы вне белого списка — reveal_only.
+        for blocked in [&exe_entry, &rdp_entry, &lnk_entry] {
             assert_eq!(
-                validate_open_target(&entries, &dir.0, blocked.to_str().unwrap()).unwrap_err(),
+                validate_open_target_by_id(&entries, &dir.0, &blocked.id).unwrap_err(),
                 "reveal_only"
             );
         }
         // NTFS Alternate Data Stream — отказ даже если бы строка попала в реестр.
         let ads = format!("{}:Zone.Identifier", exe.display());
-        let ads_entries = vec![new_entry(
+        let ads_entry = new_entry(
             uuid::Uuid::new_v4().to_string(),
             "evil.exe:Zone.Identifier",
-            Some(ads.clone()),
+            Some(ads),
             true,
             101,
             Some(2),
-        )];
+        );
+        let ads_entries = vec![ads_entry.clone()];
         assert_eq!(
-            validate_open_target(&ads_entries, &dir.0, &ads).unwrap_err(),
+            validate_open_target_by_id(&ads_entries, &dir.0, &ads_entry.id).unwrap_err(),
             "invalid_path"
         );
 
@@ -507,9 +560,10 @@ mod tests {
         let outside = TempDir::new("open-outside");
         let foreign = outside.0.join("Смета.xlsx");
         fs::write(&foreign, b"ok").unwrap();
-        let foreign_entries = vec![mk(&foreign, true)];
+        let foreign_entry = mk(&foreign, true);
+        let foreign_entries = vec![foreign_entry.clone()];
         assert_eq!(
-            validate_open_target(&foreign_entries, &dir.0, foreign.to_str().unwrap()).unwrap_err(),
+            validate_open_target_by_id(&foreign_entries, &dir.0, &foreign_entry.id).unwrap_err(),
             "invalid_path"
         );
     }

@@ -1,4 +1,4 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
@@ -10,6 +10,7 @@ import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 import { EventBus } from '../../core/events/event-bus.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { NotificationsRepository } from './notifications.repository.js';
+import { WebPushPrivacyService } from './web-push-privacy.service.js';
 import {
   UrgentRepeatQueue,
   URGENT_QUEUE_PREFIX,
@@ -37,6 +38,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
     private readonly eventBus: EventBus,
     private readonly repeats: UrgentRepeatQueue,
     private readonly logger: PinoLogger,
+    @Optional() private readonly privacy?: WebPushPrivacyService,
   ) {
     this.logger.setContext(UrgentRepeatWorker.name);
   }
@@ -86,6 +88,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
     // чтобы следующий jobId никогда не совпал с текущей/предыдущей задачей.
     const attempt = Math.max(currentAttempt, Math.floor(elapsedSec / urgentRepeatSec()), 1);
     const nextAttempt = attempt + 1;
+    const masked = this.privacy ? await this.privacy.shouldMask(row) : false;
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,
@@ -104,6 +107,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
             preview: row.preview,
             ...(row.conversation_id !== null ? { messageSeq: Number(row.source_seq) } : {}),
             actorName: null,
+            ...(masked ? { masked: true } : {}),
           },
           attempt,
           seq: Number(row.seq),

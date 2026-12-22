@@ -1,13 +1,16 @@
 import { useEffect } from 'react';
 
 import { useFileServersStore } from '../../../shared/desktop/file-servers-store.js';
-import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import {
+  desktopSyncFileServersPolicy,
+  isDesktopShell,
+} from '../../../shared/desktop/desktop-bridge.js';
 import { useFileServersQuery } from '../api/file-servers.js';
 
 /**
- * Один запрос списка файловых серверов на сессию оболочки (#558): кладёт
- * снимок в общий стор, который читает значение-путь. В браузере не нужен —
- * там путь только копируется; страница настроек грузит список сама.
+ * Один запрос списка файловых серверов на сессию оболочки (#558, W15-01):
+ * кладёт снимок в общий стор и передаёт подписанную политику серверов в Rust.
+ * В браузере не нужен — там путь только копируется; страница настроек грузит список сама.
  */
 export function FileServersSync() {
   const enabled = isDesktopShell();
@@ -20,7 +23,12 @@ export function FileServersSync() {
       reset();
       return;
     }
-    if (query.data) setServers(query.data.servers);
+    if (query.data) {
+      setServers(query.data.servers);
+      if (query.data.policySnapshot) {
+        void desktopSyncFileServersPolicy(query.data.policySnapshot);
+      }
+    }
   }, [enabled, query.data, setServers, reset]);
 
   // Сбрасываем кэш файловых серверов только при размонтировании, без мигания на WS-обновлениях.
