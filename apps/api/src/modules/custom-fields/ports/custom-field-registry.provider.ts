@@ -141,7 +141,15 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       args.authorId,
       tx,
     );
-    const defaultIssues = await this.validator.validate(definitions, candidates, tx);
+    const defaultNeedsFilter = Object.keys(candidates).some((fieldId) => {
+      const def = definitions.find((d) => d.id === fieldId);
+      return Boolean(def?.settings.filterTree && def.settings.filterTree.items.length > 0);
+    });
+    const defaultIssues = defaultNeedsFilter
+      ? await this.validator.validate(definitions, candidates, tx, args.actor, {
+          allDefinitions: all,
+        })
+      : await this.validator.validate(definitions, candidates, tx);
     const cleanDefaults = dropIssues(candidates, defaultIssues);
     if (defaultIssues.length > 0) {
       this.logger.warn(

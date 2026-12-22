@@ -127,7 +127,7 @@ export class RegistryRowsQueryService {
         tokens.length > 0 && this.actorResolver
           ? await this.actorResolver.resolveTokens(user, tokens)
           : EMPTY_RESOLVED_ACTORS;
-      const filterSpec = registryRowFilterSqlSpec(defsById);
+      const filterSpec = registryRowFilterSqlSpec(defsById, visibility.hiddenProjectIds);
       if (viewTree) {
         filterParts.push(
           filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
@@ -244,6 +244,7 @@ export class RegistryRowsQueryService {
       defsById,
       user,
       this.actorResolver,
+      visibility.hiddenProjectIds,
     );
     const where = buildRegistryRowsWhereSql({
       registryId: registry.id,

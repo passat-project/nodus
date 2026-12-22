@@ -169,16 +169,16 @@ export function FieldFilterSection({
 
   const hasRules = tree.items.length > 0;
   const debouncedTree = useDebouncedValue(tree, 250);
-  const canPreview = hasRules && (fieldType !== 'registry_row' || Boolean(registryId));
+  const treeJson = JSON.stringify(tree);
+  const debouncedJson = JSON.stringify(debouncedTree);
+  const isDebouncing = hasRules && treeJson !== debouncedJson;
+  const canPreview =
+    debouncedTree.items.length > 0 && (fieldType !== 'registry_row' || Boolean(registryId));
   const previewQuery = useQuery({
-    queryKey: [
-      'custom-fields',
-      'filter-preview',
-      fieldType,
-      registryId ?? '',
-      JSON.stringify(debouncedTree),
-    ],
-    queryFn: () => {
+    // Отдельный префикс (не `['custom-fields']`): оптимистичные правки реестра
+    // обходят `['custom-fields']` как списки `CustomFieldDefinition[]`.
+    queryKey: ['custom-field-filter-preview', fieldType, registryId ?? '', debouncedJson],
+    queryFn: ({ signal }) => {
       const body: CustomFieldFilterPreviewBody = {
         type: fieldType,
         filterTree: debouncedTree,
@@ -187,6 +187,7 @@ export function FieldFilterSection({
       return api<CustomFieldFilterPreviewResponse>('/custom-fields/filter-preview', {
         method: 'POST',
         body,
+        signal,
       });
     },
     enabled: canPreview,
@@ -202,9 +203,9 @@ export function FieldFilterSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <NodeLabel label={d.filterSection} />
         <div className="flex items-center gap-2">
-          {hasRules && canPreview && (previewQuery.isFetching || previewQuery.data) ? (
+          {hasRules && (isDebouncing || previewQuery.isFetching || previewQuery.data) ? (
             <span className="inline-flex h-6 items-center gap-1.5 rounded-md bg-muted px-2 text-xs text-secondary-foreground tabular-nums">
-              {previewQuery.isFetching && !previewQuery.data ? (
+              {isDebouncing || (previewQuery.isFetching && !previewQuery.data) ? (
                 <span className="text-muted-foreground optical-center">
                   {d.filterPreviewLoading}
                 </span>

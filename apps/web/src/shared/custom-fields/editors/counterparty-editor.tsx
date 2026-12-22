@@ -6,6 +6,7 @@ import { isMultipleCustomField, ui } from '@nodus/contracts';
 import { useCounterpartyOptions } from '../../counterparties/queries.js';
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
+import { useSanitizedFilterTree } from '../filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
 import { MultiEditorTrigger } from './multi-editor-trigger.js';
@@ -34,12 +35,12 @@ function cpRefOf(counterparty: CounterpartyListItem): CustomFieldRef {
  */
 export function CounterpartyEditor(props: EditorProps) {
   const multiple = isMultipleCustomField(props.definition);
-  const filterTree = props.definition.settings?.filterTree ?? null;
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [tab, setTab] = useState<MultiPickerTab>('all');
   const query = useDebouncedValue(text.trim(), 250);
-  const { data: options = [] } = useCounterpartyOptions(query, open, filterTree);
+  const { data: options = [], isError, refetch } = useCounterpartyOptions(query, open, filterTree);
 
   const ids = selectedIdsOf(props.value);
   const selected = new Set(ids);
@@ -108,6 +109,8 @@ export function CounterpartyEditor(props: EditorProps) {
       searchValue={text}
       onSearchChange={setText}
       searchPlaceholder={ui.counterparties.searchPlaceholder}
+      isError={effectiveTab === 'all' && isError}
+      onRetry={() => void refetch()}
       isEmpty={
         effectiveTab === 'selected' ? filteredSelectedIds.length === 0 : options.length === 0
       }

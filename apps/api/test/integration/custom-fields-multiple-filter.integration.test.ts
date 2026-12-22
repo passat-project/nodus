@@ -155,6 +155,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
         key: `it-mf-narrow-ok-${fx.runId}`,
       });
       expect(narrowOk.status, await narrowOk.clone().text()).toBe(200);
+
+      // 8. После сужения `multiple: true → false` значение `[pActive2]` атомарно нормализовалось в скаляр `pActive2`.
+      const getAfterNarrow = await fx.api(admin, 'GET', `/tasks/${taskId}`);
+      expect(getAfterNarrow.status, await getAfterNarrow.clone().text()).toBe(200);
+      const detailAfterNarrow = taskDetailSchema.parse(await getAfterNarrow.json());
+      expect(detailAfterNarrow.customFields[field.id]).toBe(pActive2);
     });
   },
 );

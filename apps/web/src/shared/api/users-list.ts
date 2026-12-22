@@ -4,6 +4,7 @@ import { PAGINATION_MAX_LIMIT } from '@nodus/contracts';
 import type { FilterGroup, Paginated, UserListItem } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { filterTreeHasRuleField } from '../custom-fields/filter-tree-sanitize.js';
 
 /** Справочник людей — ОДИН запрос на продукт, ключ shared (потребители:
  *  журнал сотрудников, фильтры и пикеры задач/проектов, палитра Ctrl+K).
@@ -69,13 +70,16 @@ export function useUsersSearch(
 ) {
   const q = search.trim();
   const filterKey = options.filterTree ? JSON.stringify(options.filterTree) : '';
+  const hasExplicitStatus = filterTreeHasRuleField(options.filterTree, 'status');
   return useQuery({
     queryKey: usersKeys.search('search', q, filterKey),
-    queryFn: () => {
-      const params = new URLSearchParams({ status: 'active', limit: '30' });
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: '30' });
+      // Не навязываем `status=active`, если `filterTree` явно фильтрует по статусу сотрудника (#1749).
+      if (!hasExplicitStatus) params.set('status', 'active');
       if (q) params.set('search', q);
       if (options.filterTree) params.set('filterTree', filterKey);
-      return api<Paginated<UserListItem>>(`/directory/users?${params}`);
+      return api<Paginated<UserListItem>>(`/directory/users?${params}`, { signal });
     },
     enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,

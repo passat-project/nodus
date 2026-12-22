@@ -4,6 +4,7 @@ import {
   formulaBodySchema,
   formulaEvaluateBodySchema,
   formulaValidateBodySchema,
+  isMultipleCustomField,
 } from '@nodus/contracts';
 import { evaluate, validateFormula } from '@nodus/formula-engine';
 import { http, HttpResponse } from 'msw';
@@ -103,10 +104,14 @@ export const formulaHandlers = [
     const definition = body.targetFieldId ? demoFieldById(body.targetFieldId) : undefined;
     if (body.targetFieldId && !definition) return notFound('Custom field not found');
     const targetFieldType = body.targetType ?? definition?.type;
+    const targetFieldMultiple = definition
+      ? isMultipleCustomField(definition)
+      : body.targetMultiple;
     const result = validateFormula(body.ast, {
       hostKind: body.hostKind,
       meta: demoFormulaMeta(),
       ...(targetFieldType ? { targetFieldType } : {}),
+      ...(targetFieldMultiple ? { targetFieldMultiple: true } : {}),
       ...(body.typeDefault ? { typeDefault: true } : {}),
     });
     return HttpResponse.json({

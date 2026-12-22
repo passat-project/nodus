@@ -12,10 +12,14 @@ import type { ListCfDef } from '../../../core/lists/list-ext-sql.js';
  * (`shortName`, `fullName`, `unp`, `address`, `archived`, `createdAt`)
  * и кастомные атрибуты `c.custom_fields` (`cf.*`).
  */
-export function counterpartyFilterSqlSpec(defs: ReadonlyMap<string, ListCfDef>): FilterSqlSpec {
+export function counterpartyFilterSqlSpec(
+  defs: ReadonlyMap<string, ListCfDef>,
+  hiddenProjectIds: readonly string[] = [],
+): FilterSqlSpec {
   return {
     cfColumn: Prisma.sql`c.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     fields: {
       shortName: { kind: 'text', expr: Prisma.sql`c.short_name` },
       fullName: { kind: 'text', expr: Prisma.sql`c.full_name` },

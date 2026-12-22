@@ -110,6 +110,8 @@ export const formulaValidateBodySchema = z
     hostKind: formulaHostKindSchema,
     targetFieldId: z.uuid().optional(),
     targetType: customFieldTypeSchema.optional(),
+    /** Множественный режим целевого слота (`settings.multiple`, #1748). */
+    targetMultiple: z.boolean().optional(),
     /** Формула типа/вида: запрещены related и цепочка папок (Р6). */
     typeDefault: z.boolean().optional(),
   })
@@ -136,6 +138,8 @@ export const formulaEvaluateBodySchema = z
      *  дата → ISO), иначе окно покажет код и сабмит получит 422. */
     targetFieldId: z.uuid().optional(),
     targetType: customFieldTypeSchema.optional(),
+    /** Множественный режим системного слота (`coexecutors`/`observers`, #1748). */
+    targetMultiple: z.boolean().optional(),
     context: z.union([
       z
         .object({

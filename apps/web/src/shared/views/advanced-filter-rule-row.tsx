@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import {
   filtersStrings,
+  ui,
   type FilterOp,
   type FilterRule,
   type ListGroup,
@@ -138,7 +139,8 @@ export function AdvancedFilterRuleRow<T>({
       !excludeFieldIds?.has(d.id),
   );
   const uiFieldId = reverseKeyMap?.[rule.field] ?? rule.field;
-  const currentDef = selectableDefs.find((d) => d.id === uiFieldId) ?? selectableDefs[0];
+  const currentDef = selectableDefs.find((d) => d.id === uiFieldId);
+  const isMissingField = !currentDef && selectableDefs.length > 0 && uiFieldId.length > 0;
   const ops = currentDef
     ? operatorsForFieldType(currentDef.type, currentDef.booleanValue === true)
     : (['eq', 'ne'] as const);
@@ -192,13 +194,13 @@ export function AdvancedFilterRuleRow<T>({
 
   return (
     <div className="flex items-center gap-1.5">
-      <Select
-        value={currentDef?.id ?? uiFieldId}
-        disabled={disabled}
-        onValueChange={handleFieldChange}
-      >
+      <Select value={currentDef?.id ?? ''} disabled={disabled} onValueChange={handleFieldChange}>
         <SelectTrigger className={cn('h-8 shrink-0 text-sm', compact ? 'w-36' : 'w-44')}>
-          <SelectValue placeholder={s.advanced.pickField} />
+          <SelectValue
+            placeholder={
+              isMissingField ? ui.automation.creation.unknownAttribute : s.advanced.pickField
+            }
+          />
         </SelectTrigger>
         <SelectContent position="popper" side="bottom" align="start">
           {selectableDefs.map((d) => (

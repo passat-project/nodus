@@ -3,6 +3,10 @@ import type { ListField, ListSort, ListTotal } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import {
+  countJsonbMultiValuesSql,
+  normalizeJsonbSingleValuesSql,
+} from '../../core/database/jsonb-multi.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import {
   cursorSelectSql,
@@ -274,11 +278,15 @@ export class RegistryRowsRepository {
 
   /** Число строк реестров с > 1 значением в массиве атрибута (#1748). */
   async countWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
-    const rows = await this.db(tx).$queryRaw<{ count: number }[]>`
-      SELECT count(*)::int AS count FROM registry_rows
-      WHERE jsonb_typeof(custom_fields -> ${fieldId}) = 'array'
-        AND jsonb_array_length(custom_fields -> ${fieldId}) > 1`;
+    const rows = await this.db(tx).$queryRaw<{ count: bigint }[]>(
+      countJsonbMultiValuesSql('registry_rows', fieldId),
+    );
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в строках реестров при сужении `multiple` (#1748). */
+  async normalizeSingleField(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await this.db(tx).$executeRaw(normalizeJsonbSingleValuesSql('registry_rows', fieldId));
   }
 
   /** Удаление ключа удалённого атрибута из JSONB всех строк (фоновая уборка). */

@@ -7,17 +7,45 @@ import {
   filterTreeHasField,
   type FilterTreeEvalContext,
 } from '../../../core/ports/filter-tree-eval.port.js';
-import { folderFilterSqlSpec, projectFilterSqlSpec } from '../project-filter-sql.js';
+import type { ProjectWorkflowBridge } from '../../workflows/ports/project-workflow-bridge.port.js';
+import {
+  collectStageBatchesFromTrees,
+  folderFilterSqlSpec,
+  hasStageExpander,
+  projectFilterSqlSpec,
+} from '../project-filter-sql.js';
 
 /**
  * Оценка `settings.filterTree` для ссылочных атрибутов типа `project` и `node` (#1749).
  * Выполняется строго поверх `visibleProjectIds` актёра (I8 — права доступа выше фильтра).
  */
 
+/** Дополнительные опции оценки `filterTree` проектов и папок (секретные проекты и копии стадий). */
+export interface ProjectMatchOptions {
+  hiddenProjectIds?: readonly string[];
+  expandedStages?: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Разворачивает ID стадий из `filterTree` с учётом копий маршрутов (`sourceStageId`, #1763). */
+export async function expandProjectFilterStages(
+  filterTree: FilterGroup | null | undefined,
+  workflowBridge: ProjectWorkflowBridge | undefined,
+): Promise<Map<string, readonly string[]>> {
+  const stageBatches = collectStageBatchesFromTrees([filterTree]);
+  if (stageBatches.size === 0 || !hasStageExpander(workflowBridge)) return new Map();
+  const entries = await Promise.all(
+    [...stageBatches.entries()].map(
+      async ([key, ids]) => [key, await workflowBridge.expandStageIdsBySource(ids)] as const,
+    ),
+  );
+  return new Map(entries);
+}
+
 /** Строит SQL-предикаты для `projects p` поверх видимых актёру проектов. */
 function buildProjectMatchParts(
   visibleProjectIds: readonly string[],
   ctx: FilterTreeEvalContext,
+  opts?: ProjectMatchOptions,
 ): Prisma.Sql[] {
   const parts: Prisma.Sql[] = [Prisma.sql`p.id = ANY(${[...visibleProjectIds]}::uuid[])`];
   // По умолчанию в пикере и превью скрыты архивные проекты, пока в `filterTree` нет явного правила по `archived`.
@@ -28,7 +56,7 @@ function buildProjectMatchParts(
     parts.push(
       filterTreeSql(
         ctx.filterTree,
-        projectFilterSqlSpec(ctx.defs),
+        projectFilterSqlSpec(ctx.defs, opts?.expandedStages, opts?.hiddenProjectIds),
         ctx.resolvedActors,
         ctx.now ?? new Date(),
         { tolerateUnknownCustomFields: true },
@@ -43,10 +71,11 @@ export async function countMatchingProjects(
   prisma: Pick<TransactionClient, '$queryRaw'>,
   visibleProjectIds: readonly string[],
   ctx: FilterTreeEvalContext,
+  opts?: ProjectMatchOptions,
 ): Promise<number> {
   if (visibleProjectIds.length === 0) return 0;
   const db = ctx.tx ?? prisma;
-  const where = Prisma.join(buildProjectMatchParts(visibleProjectIds, ctx), ' AND ');
+  const where = Prisma.join(buildProjectMatchParts(visibleProjectIds, ctx, opts), ' AND ');
   const rows = await db.$queryRaw<{ count: number }[]>(
     Prisma.sql`SELECT COUNT(*)::int AS count FROM projects p WHERE ${where}`,
   );
@@ -59,12 +88,13 @@ export async function filterMatchingProjectIds(
   visibleProjectIds: readonly string[],
   ids: readonly string[],
   ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
+  opts?: ProjectMatchOptions,
 ): Promise<ReadonlySet<string>> {
   if (ids.length === 0 || visibleProjectIds.length === 0) return new Set();
   const db = ctx.tx ?? prisma;
   const parts = [
     Prisma.sql`p.id = ANY(${[...new Set(ids)]}::uuid[])`,
-    ...buildProjectMatchParts(visibleProjectIds, ctx),
+    ...buildProjectMatchParts(visibleProjectIds, ctx, opts),
   ];
   const where = Prisma.join(parts, ' AND ');
   const rows = await db.$queryRaw<{ id: string }[]>(
@@ -77,13 +107,14 @@ export async function filterMatchingProjectIds(
 function buildNodeMatchParts(
   visibleProjectIds: readonly string[],
   ctx: FilterTreeEvalContext,
+  opts?: Pick<ProjectMatchOptions, 'hiddenProjectIds'>,
 ): Prisma.Sql[] {
   const parts: Prisma.Sql[] = [Prisma.sql`n.project_id = ANY(${[...visibleProjectIds]}::uuid[])`];
   if (ctx.filterTree) {
     parts.push(
       filterTreeSql(
         ctx.filterTree,
-        folderFilterSqlSpec(ctx.defs),
+        folderFilterSqlSpec(ctx.defs, undefined, undefined, opts?.hiddenProjectIds),
         ctx.resolvedActors,
         ctx.now ?? new Date(),
         { tolerateUnknownCustomFields: true },
@@ -98,10 +129,11 @@ export async function countMatchingNodes(
   prisma: Pick<TransactionClient, '$queryRaw'>,
   visibleProjectIds: readonly string[],
   ctx: FilterTreeEvalContext,
+  opts?: Pick<ProjectMatchOptions, 'hiddenProjectIds'>,
 ): Promise<number> {
   if (visibleProjectIds.length === 0) return 0;
   const db = ctx.tx ?? prisma;
-  const where = Prisma.join(buildNodeMatchParts(visibleProjectIds, ctx), ' AND ');
+  const where = Prisma.join(buildNodeMatchParts(visibleProjectIds, ctx, opts), ' AND ');
   const rows = await db.$queryRaw<{ count: number }[]>(
     Prisma.sql`SELECT COUNT(*)::int AS count FROM project_nodes n WHERE ${where}`,
   );
@@ -114,12 +146,13 @@ export async function filterMatchingNodeIds(
   visibleProjectIds: readonly string[],
   ids: readonly string[],
   ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
+  opts?: Pick<ProjectMatchOptions, 'hiddenProjectIds'>,
 ): Promise<ReadonlySet<string>> {
   if (ids.length === 0 || visibleProjectIds.length === 0) return new Set();
   const db = ctx.tx ?? prisma;
   const parts = [
     Prisma.sql`n.id = ANY(${[...new Set(ids)]}::uuid[])`,
-    ...buildNodeMatchParts(visibleProjectIds, ctx),
+    ...buildNodeMatchParts(visibleProjectIds, ctx, opts),
   ];
   const where = Prisma.join(parts, ' AND ');
   const rows = await db.$queryRaw<{ id: string }[]>(

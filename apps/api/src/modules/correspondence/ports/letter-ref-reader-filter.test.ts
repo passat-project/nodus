@@ -34,7 +34,7 @@ describe('LetterRefReaderProvider: filterTree (#1749)', () => {
         .mockResolvedValueOnce(new Set())
         .mockResolvedValueOnce(new Set([REC_1])),
     };
-    const projects = { viewScopeFor: vi.fn(async () => ({ hiddenProjectIds: [] })) };
+    const projects = { freshViewScopeFor: vi.fn(async () => ({ hiddenProjectIds: [] })) };
     const provider = new LetterRefReaderProvider(
       { $queryRaw: queryRaw } as never,
       visibility as never,

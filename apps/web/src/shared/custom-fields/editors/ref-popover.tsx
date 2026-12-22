@@ -62,6 +62,8 @@ export function RefPopover({
   onClosed,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
+  isError = false,
+  onRetry,
 }: {
   props: EditorProps;
   kind: CustomFieldRefKind;
@@ -73,6 +75,9 @@ export function RefPopover({
   onClosed?: () => void;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
+  /** Ошибка загрузки опций с сервера (показывает «Повторить» внутри поповера). */
+  isError?: boolean;
+  onRetry?: () => void;
 }) {
   const [innerOpen, setInnerOpen] = useState(false);
   const [tab, setTab] = useState<MultiPickerTab>('all');
@@ -144,6 +149,8 @@ export function RefPopover({
       searchValue={text}
       onSearchChange={onTextChange}
       searchPlaceholder={ui.common.searchPlaceholder}
+      isError={effectiveTab === 'all' && isError}
+      onRetry={onRetry}
       isEmpty={
         effectiveTab === 'selected' ? filteredSelectedIds.length === 0 : visible.length === 0
       }

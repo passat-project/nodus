@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { CounterpartiesRepository } from '../counterparties/counterparties.repository.js';
 import type { CounterpartyFieldValuesReader } from './counterparty-field-values.port.js';
 
@@ -14,7 +15,12 @@ export class CounterpartyFieldValuesProvider implements CounterpartyFieldValuesR
   }
 
   /** Число контрагентов с > 1 значением в массиве атрибута (#1748). */
-  countMultiValues(fieldId: string): Promise<number> {
-    return this.counterparties.countCustomFieldMultiValues(fieldId);
+  countMultiValues(fieldId: string, tx?: TransactionClient): Promise<number> {
+    return this.counterparties.countCustomFieldMultiValues(fieldId, tx);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в контрагентах при сужении `multiple` (#1748). */
+  normalizeSingleValues(fieldId: string, tx?: TransactionClient): Promise<void> {
+    return this.counterparties.normalizeCustomFieldSingleValues(fieldId, tx);
   }
 }

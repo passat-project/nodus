@@ -185,6 +185,7 @@ export function saveOwnFormula(
     hostKind: kind,
     meta: demoFormulaMeta(),
     targetFieldType: definition.type,
+    ...(isMultipleCustomField(definition) ? { targetFieldMultiple: true } : {}),
   });
   const blocking = validation.issues.filter((issue) => issue.blocking);
   const first = blocking[0];

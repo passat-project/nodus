@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 
 import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  countJsonbMultiValuesSql,
+  normalizeJsonbSingleValuesSql,
+} from '../../../core/database/jsonb-multi.sql.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValuesReader } from './custom-field-values.port.js';
 
 /**
@@ -25,12 +30,15 @@ export class TaskCustomFieldValuesProvider implements CustomFieldValuesReader {
   }
 
   /** Число задач с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
-  async countMultiValues(fieldId: string): Promise<number> {
-    const rows = await this.prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
-      SELECT count(*)::bigint AS count FROM tasks
-      WHERE jsonb_typeof(custom_fields -> ${fieldId}) = 'array'
-        AND jsonb_array_length(custom_fields -> ${fieldId}) > 1
-    `);
+  async countMultiValues(fieldId: string, tx?: TransactionClient): Promise<number> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ count: bigint }[]>(
+      countJsonbMultiValuesSql('tasks', fieldId),
+    );
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в задачах при сужении `multiple: true → false` (#1748). */
+  async normalizeSingleValues(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await (tx ?? this.prisma).$executeRaw(normalizeJsonbSingleValuesSql('tasks', fieldId));
   }
 }

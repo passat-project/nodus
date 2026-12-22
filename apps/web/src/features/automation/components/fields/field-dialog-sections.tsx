@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import type { CustomFieldDefinition } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { CustomFieldDefinition, CustomFieldValue } from '@nodus/contracts';
+import { isMultipleCapableType, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
@@ -57,16 +57,19 @@ export function CompanyValueSection({
   return (
     <FieldDialogLabeled label={ui.customFields.dialog.companyValue}>
       {/* У существующего атрибута берём настоящее определение (справочник и имена ссылок),
-          но подмешиваем актуальные настройки из черновика (`multiple`, `filterTree` — #1748/#1749). */}
+          но подмешиваем актуальный тип и настройки из черновика (`multiple`, `filterTree` — #1748/#1749). */}
       <CustomFieldEditor
+        key={`${preview.type}:${draft.modifier ? 'm' : 's'}`}
         definition={
           definition
             ? {
                 ...definition,
+                type: preview.type,
                 settings: {
                   ...definition.settings,
                   ...preview.settings,
-                  multiple: draft.modifier || undefined,
+                  multiple:
+                    isMultipleCapableType(preview.type) && draft.modifier ? true : undefined,
                   filterTree: draft.settings.filterTree ?? null,
                 },
               }
@@ -124,16 +127,30 @@ export function FieldSettingsGrid({
             registryLocked={definition !== null}
             disabled={disabled}
             onSettingsChange={(settings) => onChange({ settings })}
-            onModifierChange={(modifier) =>
+            onModifierChange={(modifier) => {
+              // Адаптируем значение глобальной переменной при переключении `multiple` (`x ↔ [x]`, #1748).
+              let nextCompany: Partial<FieldDraft> = {};
+              if (draft.isCompany && family !== 'text') {
+                const raw = draft.companyValue;
+                if (modifier && typeof raw === 'string') {
+                  nextCompany = { companyValue: [raw] as CustomFieldValue };
+                } else if (!modifier && Array.isArray(raw)) {
+                  nextCompany =
+                    raw.length === 1
+                      ? { companyValue: raw[0] as CustomFieldValue }
+                      : { companyValue: null, companyRefs: [] };
+                }
+              }
               onChange({
                 modifier,
+                ...nextCompany,
                 // При смене одиночного/множественного режима сбрасываем статическое умолчание,
                 // чтобы форма умолчания не держала несовместимый тип значения (#1748).
                 ...(family !== 'text' && draft.defaultMode === 'static'
                   ? { defaultValue: null, defaultRefs: [] }
                   : {}),
-              })
-            }
+              });
+            }}
           />
         </FieldDialogSection>
       ) : null}

@@ -197,10 +197,13 @@ describe('insertableNumberField: палитра вставок номера (#87
     }
   });
 
-  it('дата, деньги и ссылка не предлагаются — сервер их отвергнет', () => {
-    for (const type of ['date', 'money', 'link', 'bool', 'user', 'multienum']) {
+  it('дата, деньги, ссылки и множественный список не предлагаются — сервер их отвергнет', () => {
+    for (const type of ['date', 'money', 'link', 'bool', 'user', 'project']) {
       expect(insertableNumberField({ id: 'f1', type }, undefined), type).toBe(false);
     }
+    expect(
+      insertableNumberField({ id: 'f1', type: 'enum', settings: { multiple: true } }, undefined),
+    ).toBe(false);
   });
 
   it('сам атрибут и счётчики не вставляются', () => {

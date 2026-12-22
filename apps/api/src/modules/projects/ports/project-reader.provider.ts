@@ -12,7 +12,15 @@ import {
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
-import { countMatchingProjects, filterMatchingProjectIds } from './project-filter-match.js';
+import {
+  countMatchingProjects,
+  expandProjectFilterStages,
+  filterMatchingProjectIds,
+} from './project-filter-match.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../../workflows/ports/project-workflow-bridge.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
@@ -590,11 +598,25 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   async allSecretProjectIds(tx?: TransactionClient): Promise<string[]> {
     return this.projects.secretProjectIds(tx);
   }
+  /** Мост маршрутов проектов — лениво через ModuleRef, чтобы не менять конструктор и не плодить циклы DI. */
+  private get workflowBridge(): ProjectWorkflowBridge | undefined {
+    try {
+      return this.moduleRef?.get(PROJECT_WORKFLOW_BRIDGE, { strict: false });
+    } catch {
+      return undefined;
+    }
+  }
   /** Число видимых актёру проектов, подходящих под `filterTree` определения атрибута (#1749). */
   async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
     if (!this.prisma || !(await this.enabled())) return 0;
-    const scope = await this.freshViewScopeFor(ctx.actor);
-    return countMatchingProjects(this.prisma, scope.visibleProjectIds, ctx);
+    const [scope, expandedStages] = await Promise.all([
+      this.buildScope(ctx.actor, ctx.tx),
+      expandProjectFilterStages(ctx.filterTree, this.workflowBridge),
+    ]);
+    return countMatchingProjects(this.prisma, scope.visibleProjectIds, ctx, {
+      hiddenProjectIds: scope.hiddenProjectIds,
+      expandedStages,
+    });
   }
 
   /** Подмножество `projectIds`, видимых актёру и удовлетворяющих `filterTree` (#1749). */
@@ -603,7 +625,13 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
   ): Promise<ReadonlySet<string>> {
     if (projectIds.length === 0 || !this.prisma || !(await this.enabled())) return new Set();
-    const scope = await this.freshViewScopeFor(ctx.actor);
-    return filterMatchingProjectIds(this.prisma, scope.visibleProjectIds, projectIds, ctx);
+    const [scope, expandedStages] = await Promise.all([
+      this.buildScope(ctx.actor, ctx.tx),
+      expandProjectFilterStages(ctx.filterTree, this.workflowBridge),
+    ]);
+    return filterMatchingProjectIds(this.prisma, scope.visibleProjectIds, projectIds, ctx, {
+      hiddenProjectIds: scope.hiddenProjectIds,
+      expandedStages,
+    });
   }
 }

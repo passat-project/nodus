@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FilterGroup } from '@nodus/contracts';
+import { Permission, type FilterGroup } from '@nodus/contracts';
 
 import { EMPTY_RESOLVED_ACTORS } from '../../../core/ports/filter-actor-resolver.port.js';
 import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
@@ -8,9 +8,12 @@ import { EmployeeFieldValuesProvider } from './employee-field-values.provider.js
 const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
 const REC_1 = '22222222-2222-4222-8222-222222222222';
 
-function makeCtx(filterTree: FilterGroup | null = null): FilterTreeEvalContext {
+function makeCtx(
+  filterTree: FilterGroup | null = null,
+  permissions: readonly string[] = [Permission.DIRECTORY_READ],
+): FilterTreeEvalContext {
   return {
-    actor: { id: ACTOR_ID, permissions: [] },
+    actor: { id: ACTOR_ID, permissions },
     defs: new Map(),
     resolvedActors: EMPTY_RESOLVED_ACTORS,
     filterTree,
@@ -18,7 +21,7 @@ function makeCtx(filterTree: FilterGroup | null = null): FilterTreeEvalContext {
 }
 
 describe('EmployeeFieldValuesProvider: multiple и filterTree (#1748/#1749)', () => {
-  it('считает мультизначения и оценивает filterTree по сотрудникам', async () => {
+  it('считает мультизначения и оценивает filterTree по сотрудникам (с проверкой DIRECTORY_READ)', async () => {
     const usersRepo = {
       countCustomFieldValues: vi.fn(async () => 4),
       countCustomFieldMultiValues: vi.fn(async () => 2),
@@ -40,6 +43,10 @@ describe('EmployeeFieldValuesProvider: multiple и filterTree (#1748/#1749)', ()
       logic: 'and',
       items: [{ kind: 'rule', field: 'fullName', op: 'contains', value: 'Иван' }],
     };
+    // Без права DIRECTORY_READ предпросмотр закрыт (0, без обращения к БД).
+    expect(await provider.countMatchingFilter(makeCtx(tree, []))).toBe(0);
+    expect(queryRaw).not.toHaveBeenCalled();
+
     expect(await provider.countMatchingFilter(makeCtx(tree))).toBe(10);
     expect(await provider.filterMatchingIds([], { ...makeCtx(tree), filterTree: tree })).toEqual(
       new Set(),

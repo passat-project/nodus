@@ -123,6 +123,9 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
         onCommit={vi.fn()}
       />,
     );
+    // До открытия поповера без выбранного значения справочник не загружается (лениво).
+    expect(projects.lastQueryOpts).toMatchObject({ enabled: false, filterTree });
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
     expect(projects.lastQueryOpts).toMatchObject({ enabled: true, filterTree });
   });
 

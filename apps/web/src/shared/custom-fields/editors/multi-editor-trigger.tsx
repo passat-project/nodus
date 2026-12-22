@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import type { Ref } from 'react';
+import type { ComponentPropsWithoutRef, Ref } from 'react';
 import type { CustomFieldDefinition, CustomFieldRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -12,33 +12,45 @@ import type { EditorVariant } from './editor-kit.js';
  * выглядит 1-в-1 как одиночное поле Nodus (`h-8` в форме, `h-7` в карточке) —
  * чистое значение без серой коробки + штатный `CountBadge` (`+N`) + кнопка `+`.
  */
-export function MultiEditorTrigger({
-  definition,
-  ids,
-  refs,
-  variant,
-  disabled,
-  open,
-  onOpen,
-  onOpenSelected,
-  ref,
-}: {
-  definition: CustomFieldDefinition;
-  ids: readonly string[];
-  refs: ReadonlyMap<string, CustomFieldRef>;
-  variant: EditorVariant;
-  disabled: boolean;
-  open?: boolean;
-  onOpen: () => void;
-  /** Открыть поповер сразу на вкладке «Выбрано» при клике по `+N` (по умолчанию `onOpen`). */
-  onOpenSelected?: () => void;
-  /** Сохранено для совместимости вызовов; снятие значений — внутри поповера. */
-  onRemove?: (id: string) => void;
-  /** React 19: ref прокидывается Radix `PopoverTrigger asChild`. */
-  ref?: Ref<HTMLDivElement>;
-}) {
+export function MultiEditorTrigger(
+  props: Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
+    definition: CustomFieldDefinition;
+    ids: readonly string[];
+    refs: ReadonlyMap<string, CustomFieldRef>;
+    variant: EditorVariant;
+    disabled: boolean;
+    open?: boolean;
+    onOpen: () => void;
+    /** Открыть поповер сразу на вкладке «Выбрано» при клике по `+N` (по умолчанию `onOpen`). */
+    onOpenSelected?: () => void;
+    /** Сохранено для совместимости вызовов; снятие значений — внутри поповера. */
+    onRemove?: (id: string) => void;
+    /** React 19: ref прокидывается Radix `PopoverTrigger asChild`. */
+    ref?: Ref<HTMLDivElement>;
+  },
+) {
+  const {
+    definition,
+    ids,
+    refs,
+    variant,
+    disabled,
+    open,
+    onOpen,
+    onOpenSelected,
+    ref,
+    className,
+    ...rest
+  } = props;
+  // Пробрасываем ARIA/data атрибуты Radix `PopoverTrigger asChild`, но исключаем `onRemove`
+  // и внешний `onClick`, чтобы клик управлялся через `onOpen` без двойного toggle.
+  const divProps = { ...rest };
+  delete divProps.onRemove;
+  delete divProps.onClick;
+
   return (
     <div
+      {...divProps}
       ref={ref}
       role="group"
       aria-label={definition.name}
@@ -54,6 +66,7 @@ export function MultiEditorTrigger({
           : 'h-8 rounded-lg border border-input bg-transparent px-2.5 hover:bg-accent/40 dark:bg-transparent',
         !disabled && 'cursor-pointer',
         open && 'bg-accent/40',
+        className,
       )}
     >
       <div className="flex min-w-0 flex-1 items-center overflow-hidden">

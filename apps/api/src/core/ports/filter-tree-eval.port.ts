@@ -46,3 +46,15 @@ export function filterTreeHasField(tree: FilterGroup | null | undefined, field: 
   }
   return false;
 }
+
+/** Проверяет, содержит ли дерево `filterTree` хотя бы одно правило по кастомному атрибуту `cf.*`. */
+export function filterTreeHasCustomField(tree: FilterGroup | null | undefined): boolean {
+  if (!tree) return false;
+  for (const item of tree.items) {
+    if (item.kind === 'rule' && item.field.startsWith('cf.')) return true;
+    if (item.kind === 'group' && item.items.some((rule) => rule.field.startsWith('cf.'))) {
+      return true;
+    }
+  }
+  return false;
+}

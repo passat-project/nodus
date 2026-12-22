@@ -122,7 +122,9 @@ export class NodeRefReaderProvider implements NodeRefReader {
   /** Число видимых актёру папок проектов, подходящих под `filterTree` (#1749). */
   async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
     const scope = await this.projects.freshViewScopeFor(ctx.actor);
-    return countMatchingNodes(this.prisma, scope.visibleProjectIds, ctx);
+    return countMatchingNodes(this.prisma, scope.visibleProjectIds, ctx, {
+      hiddenProjectIds: scope.hiddenProjectIds,
+    });
   }
 
   /** Подмножество переданных `nodeIds`, видимых актёру и подходящих под `filterTree` (#1749). */
@@ -132,6 +134,8 @@ export class NodeRefReaderProvider implements NodeRefReader {
   ): Promise<ReadonlySet<string>> {
     if (nodeIds.length === 0) return new Set();
     const scope = await this.projects.freshViewScopeFor(ctx.actor);
-    return filterMatchingNodeIds(this.prisma, scope.visibleProjectIds, nodeIds, ctx);
+    return filterMatchingNodeIds(this.prisma, scope.visibleProjectIds, nodeIds, ctx, {
+      hiddenProjectIds: scope.hiddenProjectIds,
+    });
   }
 }

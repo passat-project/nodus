@@ -72,19 +72,21 @@ const PROJECTS_MAX_PAGES = 10;
  *  участия); опционально применяет серверный `filterTree` атрибута (#1749). */
 export async function fetchAllProjects(
   filterTree?: FilterGroup | null,
+  signal?: AbortSignal,
 ): Promise<Paginated<ProjectListItem>> {
   const items: ProjectListItem[] = [];
   let cursor: string | null = null;
   const serializedTree =
     filterTree && filterTree.items.length > 0 ? JSON.stringify(filterTree) : null;
   for (let page = 0; page < PROJECTS_MAX_PAGES; page += 1) {
+    if (signal?.aborted) break;
     const params = new URLSearchParams({
       scope: 'all',
       limit: String(PAGINATION_MAX_LIMIT),
     });
     if (serializedTree) params.set('filterTree', serializedTree);
     if (cursor) params.set('cursor', cursor);
-    const result = await api<Paginated<ProjectListItem>>(`/projects?${params}`);
+    const result = await api<Paginated<ProjectListItem>>(`/projects?${params}`, { signal });
     items.push(...result.items);
     cursor = result.nextCursor;
     if (!cursor) break;
@@ -101,7 +103,7 @@ export function useProjectsList(
       : undefined;
   return useQuery({
     queryKey: projectsKeys.options(key),
-    queryFn: () => fetchAllProjects(options.filterTree),
+    queryFn: ({ signal }) => fetchAllProjects(options.filterTree, signal),
     enabled: options.enabled ?? true,
   });
 }

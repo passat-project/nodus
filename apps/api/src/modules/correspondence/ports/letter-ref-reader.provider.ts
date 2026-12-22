@@ -4,6 +4,7 @@ import { Permission, type FilterGroup } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -23,6 +24,7 @@ export class LetterRefReaderProvider implements LetterRefReader {
     private readonly prisma: PrismaService,
     @Inject(LETTER_VISIBILITY_READER) private readonly visibility: LetterVisibilityReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
   ) {}
 
   async refs(letterIds: readonly string[], tx?: TransactionClient): Promise<LetterRefInfo[]> {
@@ -102,7 +104,8 @@ export class LetterRefReaderProvider implements LetterRefReader {
 
   /** Число видимых актёру писем, подходящих под `filterTree` определения атрибута (#1749). */
   async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
-    const scope = this.projects ? await this.projects.viewScopeFor(ctx.actor) : undefined;
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('correspondence'))) return 0;
+    const scope = this.projects ? await this.projects.freshViewScopeFor(ctx.actor) : undefined;
     const parts = this.letterVisibilityParts(ctx.actor);
     if (ctx.filterTree) {
       parts.push(
@@ -128,9 +131,12 @@ export class LetterRefReaderProvider implements LetterRefReader {
     ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
   ): Promise<ReadonlySet<string>> {
     if (letterIds.length === 0) return new Set();
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('correspondence'))) {
+      return new Set();
+    }
     const visible = await this.visibleForMany(letterIds, ctx.actor);
     if (visible.size === 0) return new Set();
-    const scope = this.projects ? await this.projects.viewScopeFor(ctx.actor) : undefined;
+    const scope = this.projects ? await this.projects.freshViewScopeFor(ctx.actor) : undefined;
     const parts: Prisma.Sql[] = [
       Prisma.sql`l.id = ANY(${[...visible]}::uuid[])`,
       filterTreeSql(

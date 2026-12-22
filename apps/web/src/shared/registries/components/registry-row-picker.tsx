@@ -4,6 +4,7 @@ import { isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
+import { useSanitizedFilterTree } from '../../custom-fields/filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../../custom-fields/value-view.js';
 import { EditorTrigger, type EditorProps } from '../../custom-fields/editors/editor-kit.js';
 import { MultiEditorTrigger } from '../../custom-fields/editors/multi-editor-trigger.js';
@@ -23,12 +24,12 @@ import { useRegistryRowLookup } from '../api/registries-api.js';
 export function RegistryRowEditor(props: EditorProps) {
   const multiple = isMultipleCustomField(props.definition);
   const registryId = props.definition.settings?.registryId ?? null;
-  const filterTree = props.definition.settings?.filterTree ?? null;
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [tab, setTab] = useState<MultiPickerTab>('all');
   const debounced = useDebouncedValue(text.trim(), 250);
-  const { data, isFetching } = useRegistryRowLookup(registryId, debounced, {
+  const { data, isFetching, isError, refetch } = useRegistryRowLookup(registryId, debounced, {
     enabled: open && Boolean(registryId),
     ...(filterTree ? { filterTree } : {}),
   });
@@ -105,6 +106,8 @@ export function RegistryRowEditor(props: EditorProps) {
       searchPlaceholder={ui.registries.searchLookup}
       searchAriaLabel={ui.common.search}
       isLoading={effectiveTab === 'all' && isFetching && items.length === 0}
+      isError={effectiveTab === 'all' && isError}
+      onRetry={() => void refetch()}
       isEmpty={effectiveTab === 'selected' ? filteredSelectedIds.length === 0 : items.length === 0}
       emptyText={ui.registries.picker.empty}
       footer={

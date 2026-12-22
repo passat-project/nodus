@@ -88,6 +88,11 @@ export class RegistryReaderProvider implements RegistryReader {
     return this.rows.countWithMultiField(fieldId, tx);
   }
 
+  /** Нормализует `[x] → x` и удаляет `[]` в строках реестров при сужении `multiple` (#1748). */
+  async normalizeRowsSingleField(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await this.rows.normalizeSingleField(fieldId, tx);
+  }
+
   async listFormsUsingField(
     fieldId: string,
     tx?: TransactionClient,
@@ -148,12 +153,8 @@ export class RegistryReaderProvider implements RegistryReader {
     if (!viewer.canView) return new Set();
     const found = await this.rows.findManyByIds([...new Set(rowIds)], tx);
     const matched = found.filter((row) => row.registryId === registryId);
-    const checks = await Promise.all(
-      matched.map(async (row) =>
-        (await this.access.isRowContextVisible(row, actor, { fresh: true })) ? row.id : null,
-      ),
-    );
-    return new Set(checks.filter((id): id is string => id !== null));
+    const visible = await this.access.filterVisibleRows(matched, actor, { fresh: true });
+    return new Set(visible.map((row) => row.id));
   }
 
   /** Проверка существования строки в активном реестре (trusted-запись шага/формулы). */

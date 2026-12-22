@@ -1,6 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { CustomFieldUsage } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 import {
   CUSTOM_FIELD_VALUES_READER,
   type CustomFieldValuesReader,
@@ -173,24 +175,39 @@ export class DefinitionsUsageService {
   /**
    * Суммарное число записей во всех владельцах (+ глобальное значение), где в массиве
    * данного атрибута лежит > 1 элемента — защита от потери данных при сужении `multiple` (#1748).
+   * Выполняется последовательно на переданном `tx`, чтобы не порождать pool-starvation под advisory-локом.
    */
   async countMultiValues(
     definition: Pick<FieldDefinitionRow, 'id' | 'companyValue'>,
+    tx?: TransactionClient,
   ): Promise<number> {
-    const counts = await Promise.all([
-      this.taskValues.countMultiValues?.(definition.id) ?? Promise.resolve(0),
-      this.letterValues.countMultiValues?.(definition.id) ?? Promise.resolve(0),
-      this.counterpartyValues.countMultiValues?.(definition.id) ?? Promise.resolve(0),
-      this.projectUsage.countMultiValues?.('project', definition.id) ?? Promise.resolve(0),
-      this.projectUsage.countMultiValues?.('node', definition.id) ?? Promise.resolve(0),
-      this.employeeValues?.countMultiValues?.(definition.id) ?? Promise.resolve(0),
-      this.registries?.countRowsWithMultiField?.(definition.id) ?? Promise.resolve(0),
-      this.resourceTypes?.countBookingsWithMultiField?.(definition.id) ?? Promise.resolve(0),
-    ]);
-    const companyMulti =
+    let total =
       Array.isArray(definition.companyValue?.value) && definition.companyValue.value.length > 1
         ? 1
         : 0;
-    return counts.reduce((sum, n) => sum + n, companyMulti);
+    total += (await this.taskValues.countMultiValues?.(definition.id, tx)) ?? 0;
+    total += (await this.letterValues.countMultiValues?.(definition.id, tx)) ?? 0;
+    total += (await this.counterpartyValues.countMultiValues?.(definition.id, tx)) ?? 0;
+    total += (await this.projectUsage.countMultiValues?.('project', definition.id, tx)) ?? 0;
+    total += (await this.projectUsage.countMultiValues?.('node', definition.id, tx)) ?? 0;
+    total += (await this.employeeValues?.countMultiValues?.(definition.id, tx)) ?? 0;
+    total += (await this.registries?.countRowsWithMultiField?.(definition.id, tx)) ?? 0;
+    total += (await this.resourceTypes?.countBookingsWithMultiField?.(definition.id, tx)) ?? 0;
+    return total;
+  }
+
+  /**
+   * Нормализует `[x] → x` и удаляет `[]` во всех таблицах-владельцах при сужении
+   * `settings.multiple: true → false` в той же транзакции под advisory-локом (#1748).
+   */
+  async normalizeSingleValues(fieldId: string, tx: TransactionClient): Promise<void> {
+    await this.taskValues.normalizeSingleValues?.(fieldId, tx);
+    await this.letterValues.normalizeSingleValues?.(fieldId, tx);
+    await this.counterpartyValues.normalizeSingleValues?.(fieldId, tx);
+    await this.projectUsage.normalizeSingleValues?.('project', fieldId, tx);
+    await this.projectUsage.normalizeSingleValues?.('node', fieldId, tx);
+    await this.employeeValues?.normalizeSingleValues?.(fieldId, tx);
+    await this.registries?.normalizeRowsSingleField?.(fieldId, tx);
+    await this.resourceTypes?.normalizeBookingsSingleField?.(fieldId, tx);
   }
 }

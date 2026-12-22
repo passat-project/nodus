@@ -142,7 +142,7 @@ export class TasksExtService {
         tokens.length > 0 && this.actorResolver
           ? await this.actorResolver.resolveTokens(user, tokens)
           : EMPTY_RESOLVED_ACTORS;
-      const filterSpec = taskFilterSqlSpec(ctx.defs, stages);
+      const filterSpec = taskFilterSqlSpec(ctx.defs, stages, viewer.hiddenProjectIds);
       if (viewTree) {
         whereParts.push(
           filterTreeSql(viewTree, filterSpec, resolvedActors, now, {

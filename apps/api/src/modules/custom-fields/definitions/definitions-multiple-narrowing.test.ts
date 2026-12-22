@@ -42,7 +42,10 @@ describe('DefinitionsService.update: сужение settings.multiple (#1748)', 
     h.dictionaries.dictionaryRefs.mockResolvedValue([
       { id: DICT_ID, code: 'd', name: 'Д', isSystem: false },
     ]);
-    const usageService = { countMultiValues: vi.fn(async () => 0) };
+    const usageService = {
+      countMultiValues: vi.fn(async () => 0),
+      normalizeSingleValues: vi.fn(async () => undefined),
+    };
     (h.service as unknown as { usageService: typeof usageService }).usageService = usageService;
 
     await h.service.update(DEF_ID, { settings: { multiple: false } }, 'actor-1', [
@@ -50,6 +53,7 @@ describe('DefinitionsService.update: сужение settings.multiple (#1748)', 
       Permission.DICTIONARY_MANAGE,
     ]);
 
+    expect(usageService.normalizeSingleValues).toHaveBeenCalledWith(DEF_ID, expect.anything());
     expect(h.definitions.update).toHaveBeenCalledWith(
       DEF_ID,
       expect.objectContaining({

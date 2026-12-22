@@ -71,7 +71,7 @@ export function collectStageIdsFromTrees(
 }
 
 /** Собирает уникальные батчи валидных UUID стадий по правилам (один вызов `expand` на правило `in` вместо поштучного цикла). */
-function collectStageBatchesFromTrees(
+export function collectStageBatchesFromTrees(
   trees: ReadonlyArray<FilterGroup | null | undefined>,
 ): Map<string, string[]> {
   const batches = new Map<string, string[]>();
@@ -187,10 +187,12 @@ function projectParticipantSql(
 export function projectFilterSqlSpec(
   defs: ReadonlyMap<string, ListCfDef>,
   expandedStages?: ReadonlyMap<string, readonly string[]>,
+  hiddenProjectIds: readonly string[] = [],
 ): FilterSqlSpec {
   return {
     cfColumn: Prisma.sql`p.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     fields: {
       code: {
         kind: 'text',
@@ -222,10 +224,12 @@ export function folderFilterSqlSpec(
   defs: ReadonlyMap<string, ListCfDef>,
   indicatorDefs?: ReadonlyMap<string, ListIndicatorDef>,
   ancestorKindIds?: ReadonlySet<string>,
+  hiddenProjectIds: readonly string[] = [],
 ): FilterSqlSpec {
   return {
     cfColumn: Prisma.sql`n.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     indicatorColumn: Prisma.sql`n.indicator_values`,
     ...(indicatorDefs ? { indicatorDefs } : {}),
     ancestorColumn: Prisma.sql`t.ancestor_map`,
@@ -233,6 +237,7 @@ export function folderFilterSqlSpec(
     fields: {
       name: { kind: 'text', expr: Prisma.sql`n.name` },
       kind: { kind: 'uuid', expr: Prisma.sql`n.kind_id` },
+      project: { kind: 'uuid', expr: Prisma.sql`n.project_id` },
       createdAt: { kind: 'timestamptz', expr: Prisma.sql`n.created_at` },
     },
   };
@@ -254,7 +259,7 @@ function treesHaveField(
 }
 
 /** Проверяет наличие `expandStageIdsBySource` у моста, не отрывая метод от объекта (#1763). */
-function hasStageExpander(
+export function hasStageExpander(
   bridge: ProjectWorkflowBridge | undefined,
 ): bridge is ProjectWorkflowBridge &
   Required<Pick<ProjectWorkflowBridge, 'expandStageIdsBySource'>> {

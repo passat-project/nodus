@@ -39,6 +39,9 @@ export interface RegistryReader extends FilterTreeEvalCapability {
   /** Число строк реестров с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
   countRowsWithMultiField?(fieldId: string, tx?: TransactionClient): Promise<number>;
 
+  /** Нормализует `[x] → x` и удаляет `[]` в строках реестров при сужении `multiple` (#1748). */
+  normalizeRowsSingleField?(fieldId: string, tx?: TransactionClient): Promise<void>;
+
   /** Реестры, в чьей форме строки используется указанный атрибут. */
   listFormsUsingField(fieldId: string, tx?: TransactionClient): Promise<RegistryFormUsageInfo[]>;
 

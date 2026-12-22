@@ -3,6 +3,7 @@ import type { UserListItem } from '@nodus/contracts';
 import { isMultipleCustomField } from '@nodus/contracts';
 
 import { PeoplePicker } from '../../ui/people-picker.js';
+import { useSanitizedFilterTree } from '../filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
 import { MultiEditorTrigger } from './multi-editor-trigger.js';
@@ -19,7 +20,7 @@ export function PeopleEditor(props: EditorProps) {
   const multiple = isMultipleCustomField(props.definition);
   const ids = selectedIdsOf(props.value);
   const refsMap = refsById(props.refs);
-  const filterTree = props.definition.settings.filterTree ?? null;
+  const filterTree = useSanitizedFilterTree(props.definition.settings.filterTree ?? null);
 
   function toggle(userId: string, user?: UserListItem) {
     const ref = user
@@ -76,7 +77,7 @@ export function PeopleEditor(props: EditorProps) {
           variant={props.variant}
           disabled={props.disabled}
           open={open}
-          onOpen={() => setOpen(true)}
+          onOpen={() => setOpen((prev) => !prev)}
           onRemove={removeId}
         />
       ) : (

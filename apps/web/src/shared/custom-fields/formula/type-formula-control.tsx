@@ -20,6 +20,7 @@ export function TypeFormulaControl({
   hostKind,
   definition,
   targetType,
+  targetMultiple,
   label,
   ownDefinitions,
   value,
@@ -33,6 +34,8 @@ export function TypeFormulaControl({
   definition?: CustomFieldDefinition;
   /** Тип результата системного поля окна (когда определения нет). */
   targetType?: CustomFieldType;
+  /** Множественный режим системного слота окна (#1748). */
+  targetMultiple?: boolean;
   /** Подпись слота, если определения нет. */
   label?: string;
   /** Атрибуты места — палитра «Свои поля» конструктора. */
@@ -80,6 +83,7 @@ export function TypeFormulaControl({
           hostKind={hostKind}
           {...(definition ? { definition } : {})}
           {...(targetType ? { targetType } : {})}
+          {...(targetMultiple ? { targetMultiple: true } : {})}
           {...(label ? { label } : {})}
           ownDefinitions={ownDefinitions}
           initial={value}

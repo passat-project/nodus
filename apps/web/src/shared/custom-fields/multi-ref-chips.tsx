@@ -77,7 +77,10 @@ function RefValueItem({
         title={fullTitle}
         onClick={(event) => {
           event.stopPropagation();
-          openCardViaBridge({ kind: refItem.kind, id: refItem.id });
+          openCardViaBridge({
+            kind: refItem.kind === 'user' ? 'employee' : refItem.kind,
+            id: refItem.id,
+          });
         }}
         className="inline-flex min-w-0 items-center gap-1.5 rounded text-left text-sm underline-offset-2 hover:underline"
       >

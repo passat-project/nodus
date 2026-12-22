@@ -84,6 +84,12 @@ export function presetText(slot: CreationFieldSlot, ctx: SlotSummaryContext): st
     case 'user':
       return Array.isArray(value) ? people(value, ctx) : known(ctx.userName(String(value)));
     case 'project':
+      if (Array.isArray(value)) {
+        const names = value.map((id) => ctx.projectName(String(id))).filter(Boolean) as string[];
+        if (names.length === 0) return c.summaryPresetSet;
+        const head = names.slice(0, 2).join(', ');
+        return value.length > 2 ? `${head} +${value.length - 2}` : head;
+      }
       return known(ctx.projectName(String(value)));
     default:
       return c.summaryPresetSet;

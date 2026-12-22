@@ -103,6 +103,10 @@ export function MultiRefOverflowPopover({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const close = () => {
+    setOpen(false);
+    setSearch('');
+  };
 
   const needle = search.trim().toLowerCase();
   const filteredIds = needle
@@ -210,8 +214,11 @@ export function MultiRefOverflowPopover({
                     key={id}
                     type="button"
                     onClick={() => {
-                      setOpen(false);
-                      openCardViaBridge({ kind: ref.kind, id: ref.id });
+                      close();
+                      openCardViaBridge({
+                        kind: ref.kind === 'user' ? 'employee' : ref.kind,
+                        id: ref.id,
+                      });
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent/60"
                   >

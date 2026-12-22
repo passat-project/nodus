@@ -32,6 +32,10 @@ export function FilterMultiSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const close = () => {
+    setOpen(false);
+    setSearch('');
+  };
   const selectedSet = useMemo(() => new Set(values), [values]);
   const optionByValue = useMemo(
     () => new Map(options.map((option) => [option.value, option] as const)),
@@ -81,11 +85,7 @@ export function FilterMultiSelect({
       emptyText={ui.filters.notFound}
       footer={
         values.length > 0 ? (
-          <MultiPickerFooter
-            count={values.length}
-            onClear={() => onChange([])}
-            onDone={() => setOpen(false)}
-          />
+          <MultiPickerFooter count={values.length} onClear={() => onChange([])} onDone={close} />
         ) : undefined
       }
       trigger={

@@ -22,6 +22,7 @@ import {
 export { assertBindingsUsable, assertNoCounterResourceBindings, createBindings, replaceBindings };
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -42,20 +43,48 @@ export async function requireDefinition(
   return row;
 }
 
+/** Адаптирует статическое умолчание при переключении `settings.multiple` (`x ↔ [x]`, #1748). */
+export function adaptDefaultForMultiple(
+  currentDefault: CustomFieldDefinition['defaultValue'],
+  wasMultiple: boolean,
+  nextMultiple: boolean,
+): CustomFieldDefinition['defaultValue'] {
+  if (currentDefault?.kind !== 'static' || wasMultiple === nextMultiple) return currentDefault;
+  if (nextMultiple && typeof currentDefault.value === 'string') {
+    return { kind: 'static', value: [currentDefault.value] };
+  }
+  if (!nextMultiple && Array.isArray(currentDefault.value) && currentDefault.value.length === 1) {
+    return { kind: 'static', value: currentDefault.value[0]! };
+  }
+  return currentDefault;
+}
+
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
- *  грамматика типа + существование/видимость ссылок. На создании это
- *  отдельный вызов — id определения ещё нет (#646). */
+ *  грамматика типа + существование/видимость ссылок + `filterTree`. На создании это
+ *  отдельный вызов — id определения ещё нет (#646, #1749). */
 export async function assertDefaultUsable(
   validator: CustomFieldValueValidator,
   definitionId: string,
   type: CustomFieldDefinition['type'],
   settings: CustomFieldDefinition['settings'],
   defaultValue: CustomFieldDefinition['defaultValue'],
+  opts?: {
+    actor?: ProjectActor;
+    allDefinitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
+  },
 ): Promise<void> {
   if (defaultValue?.kind !== 'static') return;
-  const issues = await validator.validate([{ id: definitionId, type, settings }], {
-    [definitionId]: defaultValue.value,
-  });
+  const target = [{ id: definitionId, type, settings }];
+  const issues =
+    opts?.actor || opts?.allDefinitions
+      ? await validator.validate(
+          target,
+          { [definitionId]: defaultValue.value },
+          undefined,
+          opts.actor,
+          opts.allDefinitions ? { allDefinitions: opts.allDefinitions } : undefined,
+        )
+      : await validator.validate(target, { [definitionId]: defaultValue.value });
   if (issues.length > 0) {
     throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Default value is invalid', {
       issues,
@@ -152,6 +181,8 @@ export async function assertUpdateAllowed(
     targets: FieldBindingTargetReader;
     registries?: RegistryReader;
     resourceTypes?: ResourceTypeReader;
+    actor?: ProjectActor;
+    allDefinitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
   },
   id: string,
   current: FieldDefinitionRow,
@@ -178,22 +209,12 @@ export async function assertUpdateAllowed(
     dto.defaultValue === undefined
       ? (current.defaultValue as CustomFieldDefinition['defaultValue'])
       : dto.defaultValue;
-  // При смене `settings.multiple` без явного `defaultValue` аккуратно адаптируем
-  // статическое умолчание (`x → [x]` при расширении, `[x] → x` при сужении, #1748).
-  if (
-    dto.defaultValue === undefined &&
-    nextDefault?.kind === 'static' &&
-    Boolean(currentSettings.multiple) !== Boolean(nextSettings.multiple)
-  ) {
-    if (nextSettings.multiple === true && typeof nextDefault.value === 'string') {
-      nextDefault = { kind: 'static', value: [nextDefault.value] };
-    } else if (
-      nextSettings.multiple !== true &&
-      Array.isArray(nextDefault.value) &&
-      nextDefault.value.length === 1
-    ) {
-      nextDefault = { kind: 'static', value: nextDefault.value[0]! };
-    }
+  if (dto.defaultValue === undefined) {
+    nextDefault = adaptDefaultForMultiple(
+      nextDefault,
+      Boolean(currentSettings.multiple),
+      Boolean(nextSettings.multiple),
+    );
   }
 
   const shape = checkDefinitionShape(nextType, nextSettings, nextDefault);
@@ -247,17 +268,10 @@ export async function assertUpdateAllowed(
     });
   }
   if (nextDefault?.kind === 'static') {
-    // Факты — из строки, без полной гидратации DTO (#646): нужны только
-    // id/type/settings, а mapper.toDto тянет справочники и ссылки.
-    const issues = await ctx.validator.validate(
-      [{ id: current.id, type: nextType, settings: nextSettings }],
-      { [id]: nextDefault.value },
-    );
-    if (issues.length > 0) {
-      throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Default value is invalid', {
-        issues,
-      });
-    }
+    await assertDefaultUsable(ctx.validator, current.id, nextType, nextSettings, nextDefault, {
+      actor: ctx.actor,
+      allDefinitions: ctx.allDefinitions,
+    });
   }
   return { nextType, nextSettings, nextDefault };
 }

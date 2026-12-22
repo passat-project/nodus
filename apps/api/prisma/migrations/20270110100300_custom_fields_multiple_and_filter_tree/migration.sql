@@ -34,8 +34,11 @@ SET "settings" = (COALESCE("settings", '{}'::jsonb) - 'projectTypeIds') || jsonb
   )
 )
 WHERE "type" = 'project'
-  AND jsonb_typeof("settings" -> 'projectTypeIds') = 'array'
-  AND jsonb_array_length("settings" -> 'projectTypeIds') > 0
+  AND CASE
+    WHEN jsonb_typeof("settings" -> 'projectTypeIds') = 'array'
+      THEN jsonb_array_length("settings" -> 'projectTypeIds') > 0
+    ELSE false
+  END
   AND ("settings" -> 'filterTree' IS NULL OR "settings" -> 'filterTree' = 'null'::jsonb);
 
 -- Удаляем пустой или остаточный ключ `projectTypeIds` (без легаси).

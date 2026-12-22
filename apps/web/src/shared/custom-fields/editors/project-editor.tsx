@@ -7,6 +7,7 @@ import { projectsAvailable } from '../../api/projects-available.js';
 import { useProjectsList } from '../../api/projects-list.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
 import { ProjectIdentityIcon } from '../../ui/project-identity-icon.js';
+import { useSanitizedFilterTree } from '../filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
 import { MultiEditorTrigger } from './multi-editor-trigger.js';
@@ -38,19 +39,26 @@ function projectRefOf(project: ProjectListItem): CustomFieldRef {
 export function ProjectEditor(props: EditorProps) {
   const available = projectsAvailable();
   const multiple = isMultipleCustomField(props.definition);
-  const filterTree = props.definition.settings?.filterTree ?? null;
-  const { data } = useProjectsList({ enabled: available, filterTree });
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<MultiPickerTab>('all');
 
-  const projects = data?.items ?? [];
   const ids = selectedIdsOf(props.value);
+  const existingRefs = refsById(props.refs);
+  // Запрашиваем список проектов лениво при открытии поповера или если нужно догидрировать выбранный ID.
+  const hasUnresolvedRefs = ids.some((id) => !existingRefs.has(id));
+  const { data, isError, refetch } = useProjectsList({
+    enabled: available && (open || hasUnresolvedRefs),
+    filterTree,
+  });
+
+  const projects = data?.items ?? [];
   const selected = new Set(ids);
   const effectiveTab: MultiPickerTab =
     multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
 
-  const refsMap = new Map(refsById(props.refs));
+  const refsMap = new Map(existingRefs);
   for (const project of projects) {
     if (selected.has(project.id) && !refsMap.has(project.id)) {
       refsMap.set(project.id, projectRefOf(project));
@@ -134,6 +142,8 @@ export function ProjectEditor(props: EditorProps) {
       searchValue={query}
       onSearchChange={setQuery}
       searchPlaceholder={ui.common.searchPlaceholder}
+      isError={effectiveTab === 'all' && isError}
+      onRetry={() => void refetch()}
       isEmpty={
         effectiveTab === 'selected' ? filteredSelectedIds.length === 0 : visible.length === 0
       }

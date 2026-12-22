@@ -1,13 +1,16 @@
-import { Injectable, Optional } from '@nestjs/common';
-import type { FilterGroup } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Permission, type FilterGroup } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import {
+  filterTreeHasCustomField,
   filterTreeHasField,
   type FilterTreeEvalContext,
 } from '../../../core/ports/filter-tree-eval.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { userFilterSqlSpec } from '../user-filter-sql.js';
 import { UsersRepository } from '../users.repository.js';
 import type { EmployeeFieldValuesReader } from './employee-field-values.port.js';
@@ -21,6 +24,7 @@ export class EmployeeFieldValuesProvider implements EmployeeFieldValuesReader {
   constructor(
     private readonly users: UsersRepository,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   countValues(fieldId: string): Promise<number> {
@@ -28,13 +32,26 @@ export class EmployeeFieldValuesProvider implements EmployeeFieldValuesReader {
   }
 
   /** Число карточек сотрудников с > 1 значением в массиве атрибута (#1748). */
-  countMultiValues(fieldId: string): Promise<number> {
-    return this.users.countCustomFieldMultiValues(fieldId);
+  countMultiValues(fieldId: string, tx?: TransactionClient): Promise<number> {
+    return this.users.countCustomFieldMultiValues(fieldId, tx);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в карточках сотрудников при сужении `multiple` (#1748). */
+  normalizeSingleValues(fieldId: string, tx?: TransactionClient): Promise<void> {
+    return this.users.normalizeCustomFieldSingleValues(fieldId, tx);
+  }
+
+  /** Скрытые секретные проекты актёра для маскирования `cf.*` типа `project` (#1749). */
+  private async hiddenProjectsFor(ctx: FilterTreeEvalContext): Promise<readonly string[]> {
+    if (!this.projects || !filterTreeHasCustomField(ctx.filterTree)) return [];
+    const scope = await this.projects.freshViewScopeFor(ctx.actor);
+    return scope.hiddenProjectIds;
   }
 
   /** Число сотрудников, подходящих под `filterTree` определения атрибута (#1749). */
   async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
-    if (!this.prisma) return 0;
+    if (!this.prisma || !ctx.actor.permissions.includes(Permission.DIRECTORY_READ)) return 0;
+    const hiddenProjectIds = await this.hiddenProjectsFor(ctx);
     const parts: Prisma.Sql[] = [];
     if (!filterTreeHasField(ctx.filterTree, 'status')) {
       parts.push(Prisma.sql`u.status = 'active'`);
@@ -43,7 +60,7 @@ export class EmployeeFieldValuesProvider implements EmployeeFieldValuesReader {
       parts.push(
         filterTreeSql(
           ctx.filterTree,
-          userFilterSqlSpec(ctx.defs),
+          userFilterSqlSpec(ctx.defs, hiddenProjectIds),
           ctx.resolvedActors,
           ctx.now ?? new Date(),
           { tolerateUnknownCustomFields: true },
@@ -63,11 +80,12 @@ export class EmployeeFieldValuesProvider implements EmployeeFieldValuesReader {
     ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
   ): Promise<ReadonlySet<string>> {
     if (userIds.length === 0 || !this.prisma) return new Set();
+    const hiddenProjectIds = await this.hiddenProjectsFor(ctx);
     const parts: Prisma.Sql[] = [
       Prisma.sql`u.id = ANY(${[...new Set(userIds)]}::uuid[])`,
       filterTreeSql(
         ctx.filterTree,
-        userFilterSqlSpec(ctx.defs),
+        userFilterSqlSpec(ctx.defs, hiddenProjectIds),
         ctx.resolvedActors,
         ctx.now ?? new Date(),
         { tolerateUnknownCustomFields: true },

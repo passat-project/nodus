@@ -6,7 +6,7 @@ import type {
   FormulaNode,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { isMultipleCustomField, ui } from '@nodus/contracts';
 import { validateFormula, type FormulaFieldMeta } from '@nodus/formula-engine';
 import { toast } from 'sonner';
 
@@ -41,6 +41,7 @@ export function useTypeFormulaEditor({
   open,
   hostKind,
   targetType,
+  targetMultiple = false,
   ownDefinitions,
   initial,
   allowRelated = false,
@@ -51,6 +52,8 @@ export function useTypeFormulaEditor({
   hostKind: FormulaHostKind;
   /** Тип атрибута-ячейки (результат обязан к нему подходить). */
   targetType: CustomFieldType;
+  /** Множественный режим атрибута-ячейки (`settings.multiple`, #1748). */
+  targetMultiple?: boolean;
   ownDefinitions: readonly CustomFieldDefinition[];
   initial: FormulaNode | null;
   /** Окно перехода: запись уже существует — связанные записи и цепочка
@@ -166,6 +169,7 @@ export function useTypeFormulaEditor({
           {
             number: entry.number,
             type: entry.type,
+            ...(isMultipleCustomField(entry) ? { multiple: true } : {}),
             dictionaryId: entry.settings.dictionaryId ?? null,
           },
         ]),
@@ -175,10 +179,11 @@ export function useTypeFormulaEditor({
       hostKind,
       meta,
       targetFieldType: targetType,
+      ...(targetMultiple ? { targetFieldMultiple: true } : {}),
       typeDefault: !allowRelated,
     });
     setIssues(result.issues.filter((issue) => issue.blocking));
-  }, [parse.ast, hostKind, targetType, definitions.data, allowRelated]);
+  }, [parse.ast, hostKind, targetType, targetMultiple, definitions.data, allowRelated]);
 
   const insertChip = (chip: FormulaChip) => {
     const root = rootRef.current;

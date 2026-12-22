@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Порт использования атрибутов в проектах (#556 Р11; ревизия #631): окно
  * последствий удаления спрашивает, сколько значений живёт в проектах и
@@ -27,7 +29,18 @@ export interface ProjectFieldUsageReader {
   countValues(scope: ProjectFieldScope, fieldId: string): Promise<number>;
 
   /** Сущностей области с > 1 значением в массиве атрибута (проверка сужения `multiple`, #1748). */
-  countMultiValues?(scope: ProjectFieldScope, fieldId: string): Promise<number>;
+  countMultiValues?(
+    scope: ProjectFieldScope,
+    fieldId: string,
+    tx?: TransactionClient,
+  ): Promise<number>;
+
+  /** Нормализует `[x] → x` и удаляет `[]` при сужении `multiple: true → false` (#1748). */
+  normalizeSingleValues?(
+    scope: ProjectFieldScope,
+    fieldId: string,
+    tx?: TransactionClient,
+  ): Promise<void>;
 
   /** Формы типов проектов и видов папок со слотом атрибута: удаление
    *  чистит слоты, поэтому окно последствий обязано их показать. */

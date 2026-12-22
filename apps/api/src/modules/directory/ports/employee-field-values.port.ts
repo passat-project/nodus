@@ -1,5 +1,6 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
@@ -17,5 +18,8 @@ export interface EmployeeFieldValuesReader extends FilterTreeEvalCapability {
   countValues(fieldId: string): Promise<number>;
 
   /** Сколько карточек сотрудников имеют > 1 значения в массиве атрибута (#1748). */
-  countMultiValues?(fieldId: string): Promise<number>;
+  countMultiValues?(fieldId: string, tx?: TransactionClient): Promise<number>;
+
+  /** Нормализует `[x] → x` и удаляет `[]` при сужении `multiple: true → false` (#1748). */
+  normalizeSingleValues?(fieldId: string, tx?: TransactionClient): Promise<void>;
 }

@@ -20,6 +20,7 @@ export async function compileRegistryLookupFilter(
   defsById: ReadonlyMap<string, ListCfDef>,
   user: AuthUser,
   actorResolver?: FilterActorResolver,
+  hiddenProjectIds: readonly string[] = [],
 ): Promise<Prisma.Sql | undefined> {
   if (!filterTree) return undefined;
   const tokens = extractActorTokens([filterTree]);
@@ -27,9 +28,15 @@ export async function compileRegistryLookupFilter(
     tokens.length > 0 && actorResolver
       ? await actorResolver.resolveTokens(user, tokens)
       : EMPTY_RESOLVED_ACTORS;
-  return filterTreeSql(filterTree, registryRowFilterSqlSpec(defsById), resolvedActors, new Date(), {
-    tolerateUnknownCustomFields: true,
-  });
+  return filterTreeSql(
+    filterTree,
+    registryRowFilterSqlSpec(defsById, hiddenProjectIds),
+    resolvedActors,
+    new Date(),
+    {
+      tolerateUnknownCustomFields: true,
+    },
+  );
 }
 
 /**
@@ -50,11 +57,14 @@ export async function buildRegistryMatchWhere(
     appendOnly: reg.appendOnly,
   });
   if (!viewer.canView) return null;
-  const visibility = await access.resolveVisibilityFilter(ctx.actor as AuthUser, { registryId });
+  const visibility = await access.resolveVisibilityFilter(ctx.actor as AuthUser, {
+    registryId,
+    fresh: true,
+  });
   const extraFilter = ctx.filterTree
     ? filterTreeSql(
         ctx.filterTree,
-        registryRowFilterSqlSpec(ctx.defs),
+        registryRowFilterSqlSpec(ctx.defs, visibility.hiddenProjectIds),
         ctx.resolvedActors,
         ctx.now ?? new Date(),
         { tolerateUnknownCustomFields: true },

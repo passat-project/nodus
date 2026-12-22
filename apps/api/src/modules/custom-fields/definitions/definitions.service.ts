@@ -65,6 +65,10 @@ import {
   replaceBindings,
   requireDefinition,
 } from './definition-guards.js';
+import {
+  loadAllDefinitionsMeta,
+  mergeAndNarrowMultipleInTx,
+} from './definition-multiple-narrow.js';
 import { assertEmployeeCardShape, assertRequiredOnInviteShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
@@ -137,12 +141,20 @@ export class DefinitionsService {
       dto.settings?.registryId,
       this.registries,
     );
+    const createAllDefs =
+      dto.defaultValue?.kind === 'static' && dto.settings?.filterTree?.items.length
+        ? await loadAllDefinitionsMeta(this.definitions)
+        : undefined;
     await assertDefaultUsable(
       this.validator,
       'new',
       dto.type,
       dto.settings ?? {},
       dto.defaultValue ?? null,
+      {
+        actor: { id: actorId, permissions },
+        ...(createAllDefs ? { allDefinitions: createAllDefs } : {}),
+      },
     );
     const bindings = createBindings(dto);
     assertNoCounterResourceBindings(dto.type, bindings.resourceTypeIds);
@@ -240,7 +252,14 @@ export class DefinitionsService {
       ...(current.settings as Record<string, unknown>),
       ...(dto.settings ?? {}),
     });
-    const { nextType, nextSettings, nextDefault } = await assertUpdateAllowed(
+    const effectiveFilterTree =
+      dto.settings && 'filterTree' in dto.settings
+        ? dto.settings.filterTree
+        : (current.settings as CustomFieldDefinition['settings'] | null)?.filterTree;
+    const updateAllDefs = effectiveFilterTree?.items.length
+      ? await loadAllDefinitionsMeta(this.definitions)
+      : undefined;
+    const { nextType } = await assertUpdateAllowed(
       {
         validator: this.validator,
         dictionaries: this.dictionaries,
@@ -248,6 +267,8 @@ export class DefinitionsService {
         targets: this.targets,
         registries: this.registries,
         resourceTypes: this.resourceTypes,
+        actor: { id: actorId, permissions },
+        ...(updateAllDefs ? { allDefinitions: updateAllDefs } : {}),
       },
       id,
       current,
@@ -325,22 +346,15 @@ export class DefinitionsService {
         }
         await this.counterRules.assertTriggers(nextRule, nextOnCreate, nextBindings);
       }
-      // Запрет сужения `multiple: true → false`, если есть записи с > 1 значением (#1748).
-      // Проверяем ПОД локом реестра по свежему снимку `fresh` (без гонки TOCTOU).
-      const wasMultiple =
-        ((fresh.settings as Record<string, unknown> | null)?.multiple as boolean | undefined) ===
-        true;
-      const nextMultiple = nextSettings.multiple === true;
-      if (wasMultiple && !nextMultiple && this.usageService) {
-        const multiCount = await this.usageService.countMultiValues(fresh);
-        if (multiCount > 0) {
-          throw new DomainException(
-            ErrorCode.CUSTOM_FIELD_MULTIPLE_IN_USE,
-            'Cannot disable multiple selection while records have multiple values',
-            { count: multiCount },
-          );
-        }
-      }
+      const { mergedSettings, mergedDefault, freshDefault } = await mergeAndNarrowMultipleInTx({
+        tx,
+        fresh,
+        nextType,
+        dto,
+        actorId,
+        definitions: this.definitions,
+        usageService: this.usageService,
+      });
       if (dto.name !== undefined && dto.name !== fresh.name) {
         const taken = await this.definitions.findByName(dto.name, id, tx);
         if (taken) throw nameTaken(taken.id, taken.name);
@@ -350,9 +364,9 @@ export class DefinitionsService {
       if (dto.hint !== undefined) data.hint = dto.hint;
       if (dto.type !== undefined) data.type = dto.type;
       if (dto.settings !== undefined)
-        data.settings = nextSettings as FieldDefinitionWriteData['settings'];
-      if (dto.defaultValue !== undefined || nextDefault !== current.defaultValue) {
-        data.defaultValue = nextDefault as FieldDefinitionWriteData['defaultValue'];
+        data.settings = mergedSettings as FieldDefinitionWriteData['settings'];
+      if (dto.defaultValue !== undefined || mergedDefault !== freshDefault) {
+        data.defaultValue = mergedDefault as FieldDefinitionWriteData['defaultValue'];
       }
       if (dto.reportIndexed !== undefined) data.reportIndexed = dto.reportIndexed;
       if (dto.requiredOnInvite !== undefined) data.requiredOnInvite = dto.requiredOnInvite;
@@ -506,11 +520,16 @@ export class DefinitionsService {
       const existing = extractScalarIds(definition.companyValue?.value as CustomFieldValue | null);
       const preservedIdsByField =
         existing.length > 0 ? new Map([[id, new Set(existing)]]) : undefined;
-      const issues = preservedIdsByField
-        ? await this.validator.validate([dto], { [id]: value }, undefined, actor, {
-            preservedIdsByField,
-          })
-        : await this.validator.validate([dto], { [id]: value }, undefined, actor);
+      const allDefinitions = dto?.settings?.filterTree?.items.length
+        ? await loadAllDefinitionsMeta(this.definitions)
+        : undefined;
+      const issues =
+        preservedIdsByField || allDefinitions
+          ? await this.validator.validate([dto], { [id]: value }, undefined, actor, {
+              ...(preservedIdsByField ? { preservedIdsByField } : {}),
+              ...(allDefinitions ? { allDefinitions } : {}),
+            })
+          : await this.validator.validate([dto], { [id]: value }, undefined, actor);
       if (issues.length > 0) {
         throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Value is invalid', {
           issues,
