@@ -4,10 +4,9 @@
 # порты публикуются через .env (шаблон — .env.example).
 name: nodus
 
-# Ротация логов контейнеров (#1051): json-file без лимита растёт бесконечно —
-# api и gateway пишут по строке на каждый запрос (~70 и ~60 МБ в сутки), лимитов
-# на проде не было. 50 МБ × 5 файлов на контейнер (~неделя диагностики);
-# действует после пересоздания контейнера.
+# Ротация логов контейнеров (#1051, #1775): json-file без лимита растёт бесконечно —
+# по умолчанию 50 МБ × 5 файлов на контейнер; для `api` задан расширенный конфигурируемый
+# лимит (100m × 5 = 500 МБ, ≥ 24 ч диагностики). Действует после пересоздания контейнера.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -48,7 +47,13 @@ services:
       dockerfile: apps/api/Dockerfile
     container_name: nodus_api
     restart: unless-stopped
-    logging: *default-logging
+    # Расширенная ротация логов api (#1775): 100m × 5 (500 МБ) держит ≥ 24 ч
+    # даже под пиковой нагрузкой фонового OCR/embed (конфигурируется через .env).
+    logging:
+      driver: json-file
+      options:
+        max-size: '${NODUS_API_LOG_MAX_SIZE:-100m}'
+        max-file: '${NODUS_API_LOG_MAX_FILE:-5}'
     environment:
       API_PORT: '3001'
       NODE_ENV: 'production'
@@ -616,6 +621,10 @@ services:
       dockerfile: Dockerfile
     container_name: nodus_ocr
     restart: unless-stopped
+    # Изоляция ядер CPU для фонового OCR (#1775): пустое значение опускается Compose и не ломает
+    # хосты с малым числом ядер; на гибридных CPU (i5-13600K) задаётся `OCR_CPUSET=12-19` (E-ядра),
+    # оставляя быстрые P-ядра 0-11 свободными для api/postgres/gateway/web.
+    cpuset: '${OCR_CPUSET:-${NODUS_OCR_CPUSET:-}}'
     security_opt:
       - no-new-privileges:true
     logging: *default-logging

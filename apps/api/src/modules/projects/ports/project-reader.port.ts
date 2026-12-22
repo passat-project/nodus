@@ -58,6 +58,9 @@ export interface ProjectReader {
   /** Ссылки проектов, видимых актёру; невидимые — пропущены (без оракула). */
   refsFor(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]>;
 
+  /** Служебные ссылки проектов с эффективным шифром (без фильтра видимости — для индексации, #1774). */
+  refs?(ids: readonly string[]): Promise<ProjectRef[]>;
+
   /** Множества видимости задач актёра; флаг выключен — оба пусты. */
   viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope>;
 

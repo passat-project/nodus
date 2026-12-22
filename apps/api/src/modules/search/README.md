@@ -53,7 +53,9 @@ Ctrl+K (без рабочего листа — вердикт владельца
   даты источника. Заполняется только провайдерами модулей-источников (исключение
   для чтения вложений — постраничные SQL-джойны к `file_text_pages`/`file_text_extracts`/`file_objects` ядра `files`, см. ниже).
 - `search_queries` — аналитика запросов (actor, query, types, project,
-  период, result_count, took_ms, hint). Пишется best-effort после ответа.
+  период, result_count, took_ms, hint). Пишется best-effort после ответа;
+  падения по `504 SEARCH_TIMEOUT` также фиксируются best-effort с `hint = 'timeout'`
+  и `result_count = 0` (#1774).
 - Индексы: FTS по **раскрытому выражению** `setweight(to_tsvector('russian', …))`
   (SQL-функция `search_tsv` инлайнится — индекс на вызове функции planner не
   видит; миграция `20261201130000_search_tsv_index_fix`), триграммы `pg_trgm`
@@ -91,8 +93,8 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
   `created_at`; в логи текст запроса не пишется — access-лог API вырезает
   query string `/search` (`core/logging`, сериализатор req), nginx для
   `/api/` access-log не ведёт (`infra/nginx/web.conf`, security-аудит #952).
-- Бэкфилл — CLI `pnpm search:reindex` (`--type=task|letter|message|project|employee|kb_page`,
-  `--rebuild`): скан провайдеров пачками 500, upsert идемпотентен, запускается с
+- Бэкфилл — CLI `pnpm search:reindex` (`--type=task|letter|message|project|project_node|employee|kb_page`,
+  поддерживает CSV-список, например `--type=project,task`, `#1774`; `--rebuild`): скан провайдеров пачками 500, upsert идемпотентен, запускается с
   `NODUS_WORKERS_DISABLED=1` (не поднимает фоновые воркеры и поллеры outbox/WS); после
   выкатки — шаг runbook `docs/runbooks/prod-update.md`.
 - Откат: удалить код, таблицы остаются (expand-only).
@@ -126,13 +128,15 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
   `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
   записей/закладок (без серверного поиска сообщений).
-- **Поиск по содержимому вложений и OCR (#1246, #1250, #1281):** `LetterSearchSourceProvider`,
+- **Поиск по содержимому вложений и OCR (#1246, #1250, #1281, #1774):** `LetterSearchSourceProvider`,
   `MessageSearchSourceProvider` и `KbSearchSourceProvider` подмешивают выжимки первых
   страниц через порт `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную
-  ногу `file_pages_leg` по `file_text_pages` через GIN-совместимый оператор `@>` (`doc.attachment_file_ids @> ARRAY[ftp.file_id]`,
-  с pre-filter прав `baseFilter`, запретом `doc.confidential = false` и `doc.ai_excluded = false` (в ИИ-контуре), мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR,
-  `SET LOCAL random_page_cost = 1.1` под NVMe/SSD и пометками сниппета `[стр. N]` / `[скриншот]`). В `buildCountsSql` ветка вложений
-  вынесена в отдельный CTE `att_matches` (`UNION ALL` + `GROUP BY`), чтобы не ломать `BitmapOr` по индексам `search_documents`.
+  ногу `file_pages_leg` и CTE `att_matches` по `file_text_pages`:
+  - для `file_text_pages` используется отдельный `att_tsq` (префикс `:*` только для токенов ≥ 3 символов, с сохранением 2-символьных марок/шифров точными в `AND`-цепочке вроде `АС & договор:*`, чтобы короткие 2-буквенные запросы вроде «Ша» не матчили десятки тысяч страниц PDF);
+  - при наличии узкого скоупа (`conversationId`/`projectId`) в начале транзакции один раз собираются уникальные `file_id` вложений этого скоупа (`≤ 5 000`): при 0 вложений ветки `file_text_pages` пропускаются за 0 мс, при 1..5 000 передаются явным bind-массивом `ftp.file_id = ANY($arr::uuid[])` для `BitmapAnd`;
+  - FTS-ветки (`att_matches`, `file_pages_leg`) ограничены двухступенчатыми `MATERIALIZED` CTE (`LIMIT 1500` страниц → `LIMIT 350` живых `file_id`) ДО одиночного GIN overlap `doc.attachment_file_ids && ...` (в `file_pages_leg` и `attachmentTrgmCandidatesSql` отбор `search_documents` вынесен в отдельный `MATERIALIZED` CTE + in-memory `unnest`, исключая `O(F²)` GIN Nested Loop; в `att_matches` действует независимый `LIMIT 1001` на каждый активный тип `letter`/`message`/`kb_page`), с `doc.confidential = false AND doc.ai_excluded = false`, `SET LOCAL random_page_cost = 1.1` и пометками сниппета `[стр. N]` / `[скриншот]`;
+  - мягкий `pg_trgm` fallback (`attachmentTrgmCandidatesSql`, порог `0.55`, `LIMIT 200` страниц до джойна с `search_documents`) в глобальном поиске ограничен 1–2 словами (в узком скоупе — до 4 слов) и выполняется внутри `SAVEPOINT att_trgm_sp` с изолированным таймаутом `700ms`: при таймауте откатывается только savepoint, а основной поиск возвращает результаты без `504`.
+- **Индексация шифра проекта (#1774):** системный атрибут «Шифр» (`SYSTEM_FIELD_IDS.projectCode`) индексируется в `payload.code` и начало `keywords` у проектов (`ProjectSearchSourceProvider`, через `reader.refs` с fallback на `codeOf(customFields)`) и их задач (`TaskSearchSourceProvider`), задействуя частичный B-tree индекс `search_documents_code_lower_prefix_idx`; при смене шифра проекта `SearchIndexRunner` каскадно переиндексирует задачи проекта.
 - **Двухрежимный гибридный поиск (#1252, #1275, #1431):** `mode=instant` (по умолчанию, < 80 мс, без сетевых вызовов к моделям; при контекстном сужении по `spaceIds` или `conversationId` `SearchVisibilityService` пропускает расчёт ACL остальных доменов fail-closed) и `mode=semantic` (параллельно лексический топ-40 + `pgvector` топ-40 с единым `pre-filter` `baseFilter` и жёстким исключением `doc.confidential = false AND doc.ai_excluded = false` → RRF `k=60` → кросс-энкодер `BAAI/bge-reranker-v2-m3` по живому тексту топ-25 ≤ 1 050 знаков → монотонная гибридная калибровка `combineRerankAndVectorScore` в `[0.00, 0.99]`; `SearchSemanticCache` кэширует векторы запросов на 10 мин и лёгкие ключи отранжированных кандидатов без контента на 2 мин под пагинацию по курсору с живой перепроверкой `baseFilter`/`confidential = false`/`ai_excluded = false` через `findSemanticDocsByKeys`, а `SearchIndexRepository.apply` пишет пачку одним дедуплицированным multi-row `INSERT ... ON CONFLICT DO UPDATE`). Сущности без записей в `search_chunks` не пропадают; при недоступности или ошибке/таймауте `embed`/`rerank` выполняется мягкий fallback на `instant` (`degradedToInstant: true`) без HTTP 500. В `search_queries` логируется `mode` и `took_ms` (миграция `20261207140000_search_queries_mode`).
 
 ## Единая векторная база `search_chunks` и локальный стек (#1251, ADR-0062)

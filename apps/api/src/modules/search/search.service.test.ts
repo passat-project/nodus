@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser, SearchRequest } from '@nodus/contracts';
+import { ErrorCode, type AuthUser, type SearchRequest } from '@nodus/contracts';
 
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { SearchService } from './search.service.js';
 
@@ -51,7 +52,7 @@ function makeService(visibleProjectIds: string[]) {
     chat as never,
     kb as never,
   );
-  return { service, repo, projects };
+  return { service, repo, analytics, projects };
 }
 
 describe('SearchService — защита фильтра projectId от скрытых проектов (SEC-10)', () => {
@@ -86,5 +87,46 @@ describe('SearchService — защита фильтра projectId от скры�
     await service.search(ACTOR, request);
 
     expect(repo.search).toHaveBeenCalledTimes(1);
+  });
+
+  it('логирует SEARCH_TIMEOUT в search_queries с hint="timeout" и пробрасывает 504 (#1774)', async () => {
+    const { service, repo, analytics } = makeService([VISIBLE_PROJECT]);
+    const timeoutErr = new DomainException(ErrorCode.SEARCH_TIMEOUT, 'Search timed out');
+    repo.search.mockRejectedValueOnce(timeoutErr);
+
+    const request: SearchRequest = {
+      q: 'подарок',
+      mode: 'instant',
+      sort: 'relevance',
+      limit: 20,
+    };
+
+    await expect(service.search(ACTOR, request)).rejects.toBe(timeoutErr);
+    expect(analytics.record).toHaveBeenCalledTimes(1);
+    expect(analytics.record).toHaveBeenCalledWith(
+      ACTOR,
+      request,
+      expect.objectContaining({
+        total: 0,
+        hint: 'timeout',
+        mode: 'instant',
+        tookMs: expect.any(Number),
+      }),
+    );
+  });
+
+  it('не пишет hint="timeout" при прочих ошибках репозитория (#1774)', async () => {
+    const { service, repo, analytics } = makeService([VISIBLE_PROJECT]);
+    repo.search.mockRejectedValueOnce(new Error('db connection lost'));
+
+    await expect(
+      service.search(ACTOR, {
+        q: 'подарок',
+        mode: 'instant',
+        sort: 'relevance',
+        limit: 20,
+      }),
+    ).rejects.toThrow('db connection lost');
+    expect(analytics.record).not.toHaveBeenCalled();
   });
 });

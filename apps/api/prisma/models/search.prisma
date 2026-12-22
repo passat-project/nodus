@@ -135,7 +135,7 @@ model SearchQuery {
   tookMs      Int       @map("took_ms")
   /// Режим поиска (#1252): `instant` | `semantic`.
   mode        String    @default("instant")
-  /// stopwords | index_empty — подсказка ответа (null — обычная выдача).
+  /// stopwords | index_empty | timeout — подсказка ответа или маркер таймаута 504 (null — обычная выдача).
   hint        String?
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 

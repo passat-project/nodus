@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { stripHighlightedAuthorPrefix } from './search-hit.mapper.js';
 import {
+  buildPrefixTsQuery,
   clampSearchText,
   digitsOf,
   likePrefixPattern,
@@ -71,5 +72,17 @@ describe('текст поисковой проекции (#952)', () => {
       stripHighlightedAuthorPrefix('\u0001Иванов Иван: смета\u0002 готова', ' Иванов Иван '),
     ).toBe('\u0001смета\u0002 готова');
     expect(stripHighlightedAuthorPrefix('Без автора', null)).toBe('Без автора');
+  });
+
+  it('buildPrefixTsQuery поддерживает minPrefixLength=3, сохраняя 2-символьные токены в AND без :* (#1774)', () => {
+    expect(buildPrefixTsQuery('Ша')).toBe('Ша:*');
+    expect(buildPrefixTsQuery('Ша', 3)).toBeNull();
+    expect(buildPrefixTsQuery('Шай', 3)).toBe('Шай:*');
+    expect(buildPrefixTsQuery('АС КЖ', 3)).toBeNull();
+    // Смешанные запросы сохраняют 2-символьные марки/шифры точными в AND, не теряя их в OR-ветке.
+    expect(buildPrefixTsQuery('АС договор', 3)).toBe('АС & договор:*');
+    expect(buildPrefixTsQuery('2053-АР', 3)).toBe('2053:* & АР');
+    // Лимит > 4 токенов проверяется ДО фильтрации коротких токенов (не деградирует до одного слова).
+    expect(buildPrefixTsQuery('05-26-37-48 договор', 3)).toBeNull();
   });
 });
