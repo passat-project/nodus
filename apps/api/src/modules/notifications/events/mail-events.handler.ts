@@ -13,7 +13,7 @@ import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 /**
  * Уведомления канцелярии о почте (#56, Р8): «Поступило письмо» — на КАЖДОЕ
@@ -48,6 +48,10 @@ class MailNotificationWriter {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const holders = await this.membership.holdersOf(Permission.CORRESPONDENCE_REGISTER);
     if (holders.length === 0) return;
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: notice.sourceType,
+      sourceId: notice.sourceId,
+    });
     const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         holders.map((holder) => ({
@@ -79,6 +83,7 @@ class MailNotificationWriter {
         actorId: event.actorId,
         actorName: null,
         sourceType: notice.sourceType,
+        masked,
         aggregateId: notice.sourceId,
       });
     });

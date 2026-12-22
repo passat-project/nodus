@@ -8,7 +8,7 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 export interface ProjectStageNotice {
   userId: string;
@@ -98,6 +98,10 @@ export class ProjectStageNotifyHandler {
     const notices = projectStageNotices(event.payload, event.actorId);
     if (notices.length === 0) return;
     const actorId = event.payload.automation === true ? null : event.actorId;
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: 'project',
+      sourceId: projectId,
+    });
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         notices.map((n) => ({
@@ -129,6 +133,7 @@ export class ProjectStageNotifyHandler {
         actorId,
         actorName: null,
         sourceType: 'project',
+        masked,
         aggregateId: projectId,
       });
     });

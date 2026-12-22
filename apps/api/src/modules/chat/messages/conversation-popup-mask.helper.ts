@@ -19,6 +19,10 @@ export async function resolveSendPrivacyState(params: {
   calendarPrivacy?: Pick<CalendarPrivacyReader, 'isPrivateConversation'>;
   conversationId: string;
 }): Promise<{ confidential: boolean; broadcastProjectActivity: boolean; masked: boolean }> {
+  const meta =
+    typeof params.conversations.findTypeAndPermissions === 'function'
+      ? await params.conversations.findTypeAndPermissions(params.conversationId)
+      : null;
   const confidential = await isConfidentialConversation(
     params.conversations,
     params.letterChat,
@@ -36,6 +40,7 @@ export async function resolveSendPrivacyState(params: {
   );
   const masked = await resolveChatPopupMasked({
     ...params,
+    ...(meta?.type ? { conversationType: meta.type } : {}),
     confidential,
     broadcastProjectActivity,
   });
@@ -87,6 +92,9 @@ export async function assertForwardConversationsAllowed(params: {
  * - конфиденциальные письма/задачи, удалённые сущности и секретные проекты (`isConfidentialConversation`);
  * - задачи ограниченных типов (`taskChat.isPublicToProject(taskId) === false`);
  * - чаты приватных встреч календаря (`calendarPrivacy.isPrivateConversation(conversationId)`).
+ *
+ * ВАЖНО: вызывать строго ДО `txRunner.run(...)` — порты `taskChat.isPublicToProject` и
+ * `calendarPrivacy.isPrivateConversation` читают через основной пул Prisma (без `tx`).
  */
 export async function resolveChatPopupMasked(params: {
   conversations: Partial<
@@ -100,7 +108,6 @@ export async function resolveChatPopupMasked(params: {
   conversationType?: string;
   confidential?: boolean;
   broadcastProjectActivity?: boolean;
-  tx?: TransactionClient;
 }): Promise<boolean> {
   if (params.confidential === true) return true;
   if (params.broadcastProjectActivity === false) return true;
@@ -112,24 +119,25 @@ export async function resolveChatPopupMasked(params: {
       params.letterChat,
       params.taskChat,
       params.conversationId,
-      params.tx,
+      undefined,
       params.projectReader,
     ));
   if (isConf) return true;
 
   let convType = params.conversationType;
   if (!convType && typeof params.conversations.findTypeAndPermissions === 'function') {
-    const meta = params.tx
-      ? await params.conversations.findTypeAndPermissions(params.conversationId, params.tx)
-      : await params.conversations.findTypeAndPermissions(params.conversationId);
+    const meta = await params.conversations.findTypeAndPermissions(params.conversationId);
     convType = meta?.type;
   }
 
   // Задачи ограниченных типов маскируются так же, как в `WebPushPrivacyService` (ADR-0064).
-  if (convType === 'task' && typeof params.conversations.findTaskId === 'function') {
-    const taskId = params.tx
-      ? await params.conversations.findTaskId(params.conversationId, params.tx)
-      : await params.conversations.findTaskId(params.conversationId);
+  // При `broadcastProjectActivity === true` публичность задачи уже подтверждена без лишнего SQL.
+  if (
+    convType === 'task' &&
+    params.broadcastProjectActivity !== true &&
+    typeof params.conversations.findTaskId === 'function'
+  ) {
+    const taskId = await params.conversations.findTaskId(params.conversationId);
     if (taskId && typeof params.taskChat?.isPublicToProject === 'function') {
       const isPublic = await params.taskChat.isPublicToProject(taskId);
       if (!isPublic) return true;

@@ -150,9 +150,15 @@ fn is_session_locked() -> Option<bool> {
     Some(session_flags_locked(state, flags))
 }
 
+/// Интерпретирует результат Win32-пробы блокировки: при ошибке WTS (`None`)
+/// возвращает `true` (fail-closed, W15-11), чтобы не снимать защиту приватности.
+fn resolve_locked_from_probe(probe: Option<bool>) -> bool {
+    probe.unwrap_or(true)
+}
+
 /// Снимает актуальное состояние активности ПК (сессия + таймер простоя).
 fn sample_presence() -> PresenceSample {
-    let locked = is_session_locked().unwrap_or(false);
+    let locked = resolve_locked_from_probe(is_session_locked());
     let idle = if locked { None } else { system_idle_ms() };
     let active = evaluate_active(locked, idle, IDLE_AWAY_MS);
     PresenceSample { active, locked }
@@ -168,16 +174,9 @@ fn push_state(app: &AppHandle, sample: PresenceSample) {
 }
 
 /// Возвращает `true`, если пользовательская сессия Windows сейчас заблокирована (`Win+L` / RDP).
-/// Опрашивает Win32 напрямую без 2-секундного кэша (fail-closed при ошибке WTS, W15-11).
+/// Опрашивает Win32 напрямую без кэша и работает fail-closed при ошибке WTS (W15-11).
 pub(crate) fn is_locked() -> bool {
-    match is_session_locked() {
-        Some(locked) => locked,
-        None => LAST_SAMPLE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .map(|s| s.locked)
-            .unwrap_or(true),
-    }
+    resolve_locked_from_probe(is_session_locked())
 }
 
 /// Проверяет через Win32 `SHQueryUserNotificationState`, принимает ли оболочка ОС
@@ -313,6 +312,14 @@ mod tests {
             WTSDisconnected,
             WTS_SESSIONSTATE_UNLOCK as i32
         ));
+    }
+
+    /// Ошибка опроса WTS (`None`) трактуется fail-closed как заблокированная сессия (W15-11).
+    #[test]
+    fn probe_error_defaults_to_locked_fail_closed() {
+        assert!(resolve_locked_from_probe(None));
+        assert!(resolve_locked_from_probe(Some(true)));
+        assert!(!resolve_locked_from_probe(Some(false)));
     }
 
     /// Живой вызов Win32 API на Windows-хосте: не падает и возвращает валидный простой.

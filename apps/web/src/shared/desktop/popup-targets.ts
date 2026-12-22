@@ -27,24 +27,25 @@ export interface PopupTarget {
 const LIMIT = 200;
 const targets = new Map<string, PopupTarget>();
 
-/** Запомнить цель попапа (повторный показ того же id — свежая запись). */
+/** Запомнить цель попапа (строго fail-closed: без `userId` текущей сессии цель не сохраняется). */
 export function rememberPopupTarget(popupId: string, target: PopupTarget): void {
   const userId = target.userId ?? useAuthStore.getState().user?.id;
+  if (!userId) return;
   targets.delete(popupId);
-  targets.set(popupId, userId ? { ...target, userId } : target);
+  targets.set(popupId, { ...target, userId });
   if (targets.size > LIMIT) {
     const oldest = targets.keys().next();
     if (!oldest.done) targets.delete(oldest.value);
   }
 }
 
-/** Цель попапа (одноразово: попап после ответа закрывается; чужой `userId` отбрасывается). */
+/** Цель попапа (одноразово: попап после ответа закрывается; без активной сессии или чужой `userId` отбрасывается). */
 export function takePopupTarget(popupId: string): PopupTarget | undefined {
   const target = targets.get(popupId);
   targets.delete(popupId);
   if (!target) return undefined;
   const currentUserId = useAuthStore.getState().user?.id ?? null;
-  if (target.userId && target.userId !== currentUserId) {
+  if (currentUserId === null || !target.userId || target.userId !== currentUserId) {
     return undefined;
   }
   return target;

@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { NotificationsService } from './notifications.service.js';
-import { dispatchCreatedNotifications } from './events/dispatch-batch.helper.js';
+import {
+  dispatchCreatedNotifications,
+  resolveBatchMasked,
+} from './events/dispatch-batch.helper.js';
 
 /**
  * Проверка делегирования маскировки содержимого десктоп-попапов (ADR-0064, W15-12)
- * и дедупликации in-flight вызовов `shouldMask` в пакетной диспетчеризации.
+ * и предвычисления `masked` ДО транзакции `txRunner.run` (исключает чтение мимо `tx`).
  */
-describe('NotificationsService.shouldMask и in-flight кэш батча (W15-12)', () => {
+describe('NotificationsService.shouldMask и resolveBatchMasked (W15-12)', () => {
   it('делегирует проверку приватности в WebPushPrivacyService и fail-closed возвращает true без сервиса', async () => {
     const privacy = { shouldMask: vi.fn(async () => false) };
     const service = new NotificationsService(
@@ -36,7 +39,25 @@ describe('NotificationsService.shouldMask и in-flight кэш батча (W15-12
     ).resolves.toBe(true);
   });
 
-  it('пакетная диспетчеризация вызывает shouldMask ровно один раз на уникальный источник (без N+1)', async () => {
+  it('resolveBatchMasked предвычисляет флаг до tx и fail-closed возвращает true при ошибке', async () => {
+    const shouldMask = vi.fn(async () => true);
+    await expect(
+      resolveBatchMasked(
+        { shouldMask },
+        { sourceType: 'conversation', sourceId: 'conv-1', conversationId: 'conv-1' },
+      ),
+    ).resolves.toBe(true);
+    expect(shouldMask).toHaveBeenCalledTimes(1);
+
+    const failing = vi.fn(async () => {
+      throw new Error('db timeout');
+    });
+    await expect(
+      resolveBatchMasked({ shouldMask: failing }, { sourceType: 'task', sourceId: 't-1' }),
+    ).resolves.toBe(true);
+  });
+
+  it('dispatchCreatedNotifications пробрасывает предвычисленный masked без вызова shouldMask внутри tx', async () => {
     const shouldMask = vi.fn(async () => true);
     const service = {
       shouldDeliverBatch: vi.fn(async () => [true, true, true]),
@@ -58,6 +79,11 @@ describe('NotificationsService.shouldMask и in-flight кэш батча (W15-12
       seq: BigInt(idx + 1),
     }));
 
+    const masked = await resolveBatchMasked(service, {
+      sourceType: 'conversation',
+      sourceId: 'conv-1',
+      conversationId: 'conv-1',
+    });
     await dispatchCreatedNotifications({
       tx: {} as never,
       created: rows,
@@ -67,6 +93,7 @@ describe('NotificationsService.shouldMask и in-flight кэш батча (W15-12
       actorId: null,
       actorName: null,
       sourceType: 'conversation',
+      masked,
       aggregateId: 'conv-1',
     });
 

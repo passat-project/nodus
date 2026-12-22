@@ -112,6 +112,16 @@ export class MessageActionsService {
             userId,
           )
         : [];
+    // Вычисляем `masked` ДО открытия транзакции `tx`, чтобы порты задач и календаря не занимали
+    // второе соединение пула поверх активного `$transaction` (docs/gotchas/database.md).
+    const masked = await resolveChatPopupMasked({
+      conversations: this.conversations,
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+      calendarPrivacy: this.calendarPrivacy,
+      conversationId: targetConversationId,
+    });
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(targetConversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
@@ -148,16 +158,6 @@ export class MessageActionsService {
         tx,
       );
       if (!conversation) throw DomainException.notFound('Conversation not found');
-      const masked = await resolveChatPopupMasked({
-        conversations: this.conversations,
-        letterChat: this.letterChat,
-        taskChat: this.taskChat,
-        projectReader: this.projectReader,
-        calendarPrivacy: this.calendarPrivacy,
-        conversationId: targetConversationId,
-        conversationType: conversation.type,
-        tx,
-      });
       const permissions = parsePermissions(conversation.permissions);
       const threadRootId = body.threadRootId ?? null;
 

@@ -21,7 +21,7 @@ import {
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 /** Типы уведомлений модуля уведомлений, относящиеся к бронированию ресурсов. */
 type ResourceBookingNotificationKind =
@@ -132,6 +132,10 @@ export class ResourceBookingNotificationsHandler {
     const payload = parsed.data;
     const notices = await this.buildNotices(event.type, payload, event.actorId ?? null);
     if (notices.length === 0) return;
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: 'resource_booking',
+      sourceId: payload.bookingId,
+    });
 
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
@@ -164,6 +168,7 @@ export class ResourceBookingNotificationsHandler {
         actorId: event.actorId ?? null,
         actorName: null,
         sourceType: 'resource_booking',
+        masked,
         aggregateId: payload.bookingId,
       });
     });
@@ -182,6 +187,10 @@ export class ResourceBookingNotificationsHandler {
     const payload = parsed.data;
     const subjectTitle = payload.resourceName.slice(0, PREVIEW_MAX);
     const preview = ui.notifications.reasonByKind['resource.booking_return_due'];
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: 'resource_booking',
+      sourceId: payload.bookingId,
+    });
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         [
@@ -215,6 +224,7 @@ export class ResourceBookingNotificationsHandler {
         actorId: null,
         actorName: null,
         sourceType: 'resource_booking',
+        masked,
         aggregateId: payload.bookingId,
       });
     });

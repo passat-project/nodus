@@ -10,7 +10,7 @@ import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { taskNotices } from '../task-notifications.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 /**
  * Уведомления о задачах (#37): назначение, выполнение, возврат, просрочка.
@@ -35,6 +35,10 @@ class TaskNotificationWriter {
     if (typeof taskId !== 'string') return;
     const notices = taskNotices(event.type, event.payload, event.actorId);
     if (notices.length === 0) return;
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: 'task',
+      sourceId: taskId,
+    });
     const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         notices.map((n) => ({
@@ -66,6 +70,7 @@ class TaskNotificationWriter {
         actorId: event.actorId,
         actorName: null,
         sourceType: 'task',
+        masked,
         aggregateId: taskId,
       });
     });
