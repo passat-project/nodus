@@ -5,8 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 import { RichTextBubbleMenu } from './rich-text-bubble-menu.js';
-import { createRichTextExtensions } from './rich-text-extensions.js';
+import {
+  createRichTextExtensions,
+  escapeLeadingPlusListLines,
+  NODUS_BULLET_LIST_INPUT_REGEX,
+} from './rich-text-extensions.js';
 import { RichTextEditor } from './rich-text-editor.js';
+import { RichTextView } from './rich-text-view.js';
 
 // Полифил геометрии для ProseMirror scrollToSelection в jsdom.
 if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
@@ -282,6 +287,52 @@ describe('RichTextEditor (профиль document, #720)', () => {
       expect(editor.isActive('code')).toBe(false);
       expect(press({ key: 'н', code: 'KeyY', ctrlKey: true }).defaultPrevented).toBe(true);
       expect(editor.isActive('code')).toBe(true);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+  });
+
+  it('NodusBulletList оставляет «+ » текстом (как в Slack), а «- » и «* » создают список (#1753)', () => {
+    expect(NODUS_BULLET_LIST_INPUT_REGEX.test('- ')).toBe(true);
+    expect(NODUS_BULLET_LIST_INPUT_REGEX.test('* ')).toBe(true);
+    expect(NODUS_BULLET_LIST_INPUT_REGEX.test('+ ')).toBe(false);
+
+    // Экранирование ведущего плюса работает и внутри цитат, но не трогает `++`, середину строки и fenced-блоки кода.
+    expect(escapeLeadingPlusListLines('+ ещё момент')).toBe('\\+ ещё момент');
+    expect(escapeLeadingPlusListLines('  + с отступом')).toBe('  \\+ с отступом');
+    expect(escapeLeadingPlusListLines('> + ещё момент')).toBe('> \\+ ещё момент');
+    expect(escapeLeadingPlusListLines('> > + вложенная цитата')).toBe('> > \\+ вложенная цитата');
+    expect(escapeLeadingPlusListLines('++подчёркнуто++')).toBe('++подчёркнуто++');
+    expect(escapeLeadingPlusListLines('a + b')).toBe('a + b');
+    expect(escapeLeadingPlusListLines('```\n+ внутри кода\n```')).toBe('```\n+ внутри кода\n```');
+
+    // Round-trip: RichTextView рендерит `\+ ещё момент` обычным абзацем без точки и слэша.
+    const { container } = render(
+      <RichTextView markdown={escapeLeadingPlusListLines('+ ещё момент')} density="chat" />,
+    );
+    expect(container.querySelector('ul')).toBeNull();
+    expect(container.textContent).toBe('+ ещё момент');
+
+    // В цитате `+ ещё момент` также остаётся абзацем без маркированного списка.
+    const quote = render(
+      <RichTextView markdown={escapeLeadingPlusListLines('> + ещё момент')} density="chat" />,
+    );
+    expect(quote.container.querySelector('blockquote ul')).toBeNull();
+    expect(quote.container.querySelector('blockquote p')?.textContent).toBe('+ ещё момент');
+
+    // Повторная загрузка в Tiptap также остаётся абзацем без слэша.
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: escapeLeadingPlusListLines('+ ещё момент'),
+      contentType: 'markdown',
+    });
+    try {
+      expect(editor.isActive('bulletList')).toBe(false);
+      expect(editor.getText()).toBe('+ ещё момент');
     } finally {
       editor.destroy();
       host.remove();

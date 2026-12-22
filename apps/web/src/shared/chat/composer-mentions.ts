@@ -5,8 +5,8 @@
  * функциями — unit-тесты без React; клавиатура и данные — в хуке панели.
  */
 
-import type { UserListItem, UserRef } from '@nodus/contracts';
-import { MENTION_ALL_ID, ui } from '@nodus/contracts';
+import type { ChatMessage, UserListItem, UserRef } from '@nodus/contracts';
+import { CHAT_SYSTEM_AUTHOR_ID, MENTION_ALL_ID, ui } from '@nodus/contracts';
 
 /** Кандидат автокомплита: участник беседы, сотрудник справочника или
  *  спец-кандидат «Все» (#224). */
@@ -18,6 +18,8 @@ export interface MentionCandidate {
   avatarUrl: string | null;
   /** Участник этой беседы — пингуется; прочие — с пометкой «не в беседе». */
   inConversation: boolean;
+  /** Состав беседы ещё догружается — не мигаем ложной пометкой «не в беседе» (#1753). */
+  membershipPending?: boolean;
   /** «Все» (#224): пинг всем участникам, иконка вместо аватара. */
   isAll?: boolean;
 }
@@ -97,21 +99,60 @@ export function detectMentionQuery(text: string, caret: number): MentionQuery | 
   return { query, start: at, end: caret };
 }
 
+/**
+ * Извлекает публичных участников треда строго из уже загруженных сообщений
+ * (#1753): первым — автор корневого поста, затем уникальные авторы живых
+ * ответов (свежие выше). Системные и удалённые сообщения пропускаются;
+ * скрытая таблица `thread_participants` (кнопка «Следить») сюда не попадает.
+ */
+export function extractThreadMentionAuthors(
+  messages: readonly Pick<ChatMessage, 'id' | 'author' | 'kind' | 'deletedAt'>[] | undefined,
+  threadRootId: string,
+): UserRef[] {
+  if (!messages || messages.length === 0) return [];
+  const isPublic = (m: Pick<ChatMessage, 'author' | 'kind' | 'deletedAt'>) =>
+    m.kind !== 'system' && m.deletedAt === null && m.author.id !== CHAT_SYSTEM_AUTHOR_ID;
+
+  const seen = new Set<string>();
+  const result: UserRef[] = [];
+  const root = messages.find((m) => m.id === threadRootId);
+  if (root && isPublic(root)) {
+    seen.add(root.author.id);
+    result.push(root.author);
+  }
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || message.id === threadRootId || !isPublic(message)) continue;
+    if (seen.has(message.author.id)) continue;
+    seen.add(message.author.id);
+    result.push(message.author);
+  }
+  return result;
+}
+
 /** Слияние кандидатов: «Все» закреплено первой строкой (показ при пустом
- *  запросе или вводе «все»), затем участники беседы (по подстроке query,
- *  без регистра), затем сотрудники поиска справочника, не-участники — с
- *  пометкой; дедуп по id, лимит списка. Справочник обогащает участников
- *  должностью/отделом (общий кэш usersList). Себя не предлагаем: сервер
- *  пингует только ≠ автора (упомянуть себя нельзя, канон Slack). */
+ *  запросе или вводе «все»), затем публичные авторы треда (автор поста,
+ *  затем свежие авторы ответов — #1753, без скрытых «Следить»), затем
+ *  остальные участники беседы (по подстроке query, без регистра), затем
+ *  сотрудники поиска справочника, не-участники — с пометкой; дедуп по id,
+ *  лимит списка. Пока страницы состава не догружены (`membersSettled === false`),
+ *  ставим `membershipPending`, чтобы не мигать ложной плашкой «не в беседе».
+ *  Себя не предлагаем: сервер пингует только ≠ автора (канон Slack). */
 export function mergeMentionCandidates(
   members: UserRef[],
   directory: UserListItem[],
   query: string,
   meId: string | undefined,
+  opts?: {
+    threadAuthors?: readonly UserRef[];
+    membersSettled?: boolean;
+  },
 ): MentionCandidate[] {
   const byId = new Map<string, MentionCandidate>();
   const lower = query.toLowerCase();
   const matches = (name: string) => name.toLowerCase().includes(lower);
+  const membersSettled = opts?.membersSettled ?? true;
+  const memberIds = new Set(members.map((m) => m.id));
 
   // «Все» (#224): первая строка панели — канал Slack @channel.
   const allLabel = ui.chat.mentionAllLabel.toLowerCase();
@@ -127,8 +168,26 @@ export function mergeMentionCandidates(
     });
   }
 
+  // Публичные авторы треда (#1753): автор корня и авторы ответов — сразу сверху,
+  // даже пока страницы состава >100 участников ещё догружаются.
+  for (const author of opts?.threadAuthors ?? []) {
+    if (author.id === meId || byId.has(author.id)) continue;
+    if (!matches(author.displayName)) continue;
+    const isMember = memberIds.has(author.id);
+    if (!isMember && membersSettled) continue;
+    byId.set(author.id, {
+      id: author.id,
+      displayName: author.displayName,
+      positionName: null,
+      departmentName: null,
+      avatarUrl: author.avatarUrl,
+      inConversation: isMember,
+      ...(isMember ? null : { membershipPending: true }),
+    });
+  }
+
   for (const member of members) {
-    if (member.id === meId) continue;
+    if (member.id === meId || byId.has(member.id)) continue;
     if (!matches(member.displayName)) continue;
     byId.set(member.id, {
       id: member.id,
@@ -156,6 +215,7 @@ export function mergeMentionCandidates(
       departmentName: person.departmentName,
       avatarUrl: person.avatarUrl,
       inConversation: false,
+      ...(membersSettled ? null : { membershipPending: true }),
     });
   }
   return [...byId.values()].slice(0, MENTION_CANDIDATES_MAX);

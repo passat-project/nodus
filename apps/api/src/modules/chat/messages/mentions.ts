@@ -26,31 +26,37 @@ import type { ConversationsRepository } from '../conversations/conversations.rep
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ThreadParticipantsRepository } from './thread-participants.repository.js';
 
-/** Потолок состава под «@Все» (#224): страница больше продуктового
- *  предела участников беседы — состав читается целиком одной страницей. */
-const ALL_MEMBERS_PAGE = 200;
-
-/** Токены упоминаний текста БЕЗ разворота «Все» (#239): прямые id +
- *  сентинел MENTION_ALL_ID, без автора, без дублей. Основа накопительного
- *  ever-множества сообщения: ЛИЧНЫЙ тэг ≠ broadcast — замена @Все на
- *  прямое упоминание человека считается его ПЕРВЫМ личным пингом
- *  (вердикт владельца 10.10: «высший приоритет»). */
+/**
+ * Токены упоминаний текста БЕЗ разворота «Все» (#239): прямые id +
+ * сентинел MENTION_ALL_ID, без автора, без дублей. Основа накопительного
+ * ever-множества сообщения: ЛИЧНЫЙ тэг ≠ broadcast — замена @Все на
+ * прямое упоминание человека считается его ПЕРВЫМ личным пингом
+ * (вердикт владельца 10.10: «высший приоритет»).
+ */
 export function mentionTokenIds(text: string, authorId: string): string[] {
   const ids = extractMentionIds(text).filter((id) => id !== authorId);
   return Array.from(new Set(ids));
 }
 
-/** userId упомянутых, кому летит уведомление: токены текста → активные
- *  участники беседы ∩ ≠ автор, в порядке появления. Справочник и состав
- *  читаются ДО транзакции отправки (текст известен заранее, второе
- *  соединение пула внутри tx голодает его — repro chat-reliability).
+/**
+ * userId упомянутых, кому летит уведомление: токены текста → активные
+ * участники беседы ∩ ≠ автор, в порядке появления. Справочник и состав
+ * читаются ДО транзакции отправки (текст известен заранее, второе
+ * соединение пула внутри tx голодает его — repro chat-reliability).
  *
- * Токен «Все» `@[Все](user:all)` (#224) разворачивается во ВСЕХ активных
- * участников беседы кроме автора; индивидуальные токены того же сообщения
- * поглощаются (их адресаты уже в составе «Все»). */
+ * Токен «Все» `@[Все](user:all)` (#224, #1753) разворачивается во ВСЕХ активных
+ * участников беседы кроме автора; в системных беседах компании нет лимита 200,
+ * поэтому читаем полный состав через обязательный `listMembers` без усечения.
+ * Индивидуальные токены того же сообщения поглощаются (их адресаты уже в составе «Все»).
+ */
 export async function resolveMentionTargets(
   userProfiles: Pick<UserProfileReader, 'filterActiveUserIds'>,
-  conversations: Pick<ConversationsRepository, 'listMembersPage'>,
+  conversations: Pick<ConversationsRepository, 'listMembersPage'> & {
+    listMembers: (
+      conversationIds: string[],
+      tx?: TransactionClient,
+    ) => Promise<Array<{ userId: string }>>;
+  },
   conversationId: string,
   text: string,
   authorId: string,
@@ -59,13 +65,9 @@ export async function resolveMentionTargets(
   const ids = extractMentionIds(text).filter((id) => id !== authorId);
   if (ids.length === 0) return [];
 
-  // «Все»: полный состав беседы одной страницей (без searchUserIds).
+  // «Все»: полный состав беседы без потолка 200 участников (компания > 200).
   if (ids.includes(MENTION_ALL_ID)) {
-    const allRows = await conversations.listMembersPage(
-      conversationId,
-      { limit: ALL_MEMBERS_PAGE },
-      tx,
-    );
+    const allRows = await conversations.listMembers([conversationId], tx);
     const memberIds = allRows.map((row) => row.userId).filter((id) => id !== authorId);
     if (memberIds.length === 0) return [];
     const activeAll = new Set(await userProfiles.filterActiveUserIds(memberIds, tx));
@@ -163,7 +165,8 @@ export async function resolveMentionNonMembers(
  *  чтобы само сообщение с `@упоминанием` было непрочитанным, а более старые ответы
  *  в треде не вспыхивали разом. */
 export async function addMentionWatchers(
-  threadParticipants: ThreadParticipantsRepository,
+  threadParticipants: Pick<ThreadParticipantsRepository, 'upsert'> &
+    Partial<Pick<ThreadParticipantsRepository, 'upsertMany'>>,
   tx: TransactionClient,
   threadRootId: string,
   mentionedIds: string[],
@@ -171,14 +174,25 @@ export async function addMentionWatchers(
   messageSeq?: bigint,
   initialLastReadSeqOverride?: bigint,
 ): Promise<void> {
+  const targetIds = Array.from(new Set(mentionedIds.filter((id) => id !== authorId)));
+  if (targetIds.length === 0) return;
   const initialLastReadSeq =
     initialLastReadSeqOverride !== undefined
       ? initialLastReadSeqOverride
       : messageSeq !== undefined && messageSeq > 0n
         ? messageSeq - 1n
         : undefined;
-  for (const mentionedId of mentionedIds) {
-    if (mentionedId === authorId) continue;
+  if (typeof threadParticipants.upsertMany === 'function') {
+    await threadParticipants.upsertMany(
+      threadRootId,
+      targetIds,
+      'mentioned',
+      tx,
+      initialLastReadSeq,
+    );
+    return;
+  }
+  for (const mentionedId of targetIds) {
     await threadParticipants.upsert(threadRootId, mentionedId, 'mentioned', tx, initialLastReadSeq);
   }
 }

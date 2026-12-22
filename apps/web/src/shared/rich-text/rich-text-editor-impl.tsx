@@ -3,7 +3,7 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { markEscapePassthrough } from '../lib/overlay-layers.js';
-import { createRichTextExtensions } from './rich-text-extensions.js';
+import { createRichTextExtensions, escapeLeadingPlusListLines } from './rich-text-extensions.js';
 import type { RichTextEditorProps } from './rich-text-editor.js';
 import { RichTextToolbar } from './rich-text-toolbar.js';
 import './rich-text.css';
@@ -74,7 +74,7 @@ export function RichTextEditorImpl({
       },
     },
     onUpdate: ({ editor: current }) => {
-      const md = current.getMarkdown().trimEnd();
+      const md = escapeLeadingPlusListLines(current.getMarkdown().trimEnd());
       lastEmittedRef.current = md;
       onChangeRef.current(md);
     },

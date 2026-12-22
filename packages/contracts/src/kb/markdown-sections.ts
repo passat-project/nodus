@@ -208,7 +208,9 @@ function stripLineBlockPrefix(trimmed: string): string {
   if (isTableDividerLine(trimmed) || isHorizontalRuleLine(trimmed)) return '';
 
   let s = trimmed;
-  if (s.startsWith('>')) {
+  // Снимаем все вложенные уровни цитат (`> > ...`), чтобы экранированный `\+ `
+  // внутри вложенной цитаты корректно очищался без утечки слэша (#1753).
+  while (s.startsWith('>')) {
     s = s.slice(1).trimStart();
     if (ALERT_TAGS.has(s.toUpperCase())) return '';
   }
@@ -368,6 +370,8 @@ export function extractPlainTextFromMarkdown(markdown: string, maxLength?: numbe
     if (!withoutPrefix) continue;
     const stripped = stripMarkdownLinksInLine(withoutPrefix, ' ')
       .replace(FILE_TOKEN_RE, '')
+      // Снимаем экранирование ведущего плюса `\+ ` (буквальный плюс из редактора, #1753).
+      .replace(/^\\\+([ \t])/u, '+$1')
       .replace(/[|`*_~]/gu, ' ')
       // Сохраняем канонический URI папки `portal://project_node/<uuid>` в сниппетах (#1395).
       .replace(/portal:\/\/project node\//gu, 'portal://project_node/');
