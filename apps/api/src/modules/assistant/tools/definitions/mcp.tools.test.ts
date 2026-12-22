@@ -44,7 +44,7 @@ function descriptors(...names: string[]) {
 }
 
 describe('externalMcpTools: каталог (ADR-0047)', () => {
-  it('обычный сервер отдаёт инструменты как ext.<slug>.<tool>, не горячие', async () => {
+  it('обычный сервер отдаёт инструменты как ext.<slug>.<tool> с kind=write и карточкой подтверждения', async () => {
     const server = runtime(tool(), {
       listTools: async () => descriptors('echo', 'status'),
       callTool: vi.fn(),
@@ -53,7 +53,9 @@ describe('externalMcpTools: каталог (ADR-0047)', () => {
     expect(tools.map((item) => item.id)).toEqual(['ext.git-mcp.echo', 'ext.git-mcp.status']);
     for (const item of tools) {
       expect(item.module).toBe('ext');
-      expect(item.kind).toBe('read');
+      expect(item.kind).toBe('write');
+      expect(item.effect).toBe('irreversible');
+      expect(item.card).toBeDefined();
       expect(item.hot).toBe(true);
       expect(item.title).toContain('Git MCP');
       expect(item.keywords).toContain('mcp');

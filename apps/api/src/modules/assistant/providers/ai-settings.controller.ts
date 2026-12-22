@@ -78,7 +78,6 @@ export class AiSettingsController {
   @ApiOperation({ summary: 'Проверка соединения с провайдером и ответа модели' })
   @ApiOkResponse({ standardSchema: assistantProviderTestResponseSchema })
   @ApiErrors(401, 403, 404)
-  @ApiIdempotencyKey()
   test(@Param('id', uuidPipe) id: string): Promise<AssistantProviderTestResponse> {
     return this.settings.test(id);
   }

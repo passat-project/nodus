@@ -1,14 +1,13 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Readable } from 'node:stream';
-import {
-  CHAT_EVENTS,
-  type ChatUnreadSummary,
-  type ConversationDraft,
-  type ConversationListItem,
-  type CreateConversationBody,
-  type FollowConversationResult,
-  type ListConversationsQuery,
-  type Paginated,
+import type {
+  ChatUnreadSummary,
+  ConversationDraft,
+  ConversationListItem,
+  CreateConversationBody,
+  FollowConversationResult,
+  ListConversationsQuery,
+  Paginated,
 } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -44,8 +43,16 @@ import {
 } from '../../correspondence/ports/letter-chat-reader.port.js';
 import {
   PROJECT_CHAT_READER,
+  PROJECT_READER,
   type ProjectChatReader,
+  type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
+import { assertConversationVisibleForAi } from './conversation-ai-privacy.js';
+import {
+  emitConversationUpdated,
+  emitConversationUserState,
+  executeFindOrCreateDirect,
+} from './conversation-direct.helper.js';
 import { LetterChatService } from '../letter-chat/letter-chat.service.js';
 import { TaskChatService } from '../task-chat/task-chat.service.js';
 import {
@@ -80,6 +87,7 @@ export class ConversationsService {
     @Optional() private readonly letterChatService?: LetterChatService,
     // #1238 (F2): отправка заменённого аватара беседы в 30-дневную корзину.
     @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   list(
@@ -87,14 +95,18 @@ export class ConversationsService {
     query: Omit<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'> &
       Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'>>,
   ): Promise<Paginated<ConversationListItem>> {
-    const deps = {
-      repo: this.repo,
-      items: this.items,
-      userProfiles: this.userProfiles,
-      taskChat: this.taskChat,
-      letterChat: this.letterChat,
-    };
-    return executeListConversations(deps, actorOrUserId, query);
+    return executeListConversations(
+      {
+        repo: this.repo,
+        items: this.items,
+        userProfiles: this.userProfiles,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+        projectReader: this.projectReader,
+      },
+      actorOrUserId,
+      query,
+    );
   }
 
   /** Сводка непрочитанных по вкладкам мессенджера: точная сумма по всем беседам. */
@@ -117,36 +129,21 @@ export class ConversationsService {
     return this.getItemOrThrow(id, userId);
   }
 
-  /** Find-or-create direct (включая «Избранное» с собой); 404 — нет такого
-   *  user. Новая беседа — только с действующим сотрудником (#343): с уволенным
-   *  открывается лишь существующая (история переписки), иначе 404. */
+  /** Find-or-create direct (включая «Избранное» с собой); 404 — нет такого user (#343). */
   async findOrCreateDirect(
     userId: string,
     peerId: string,
   ): Promise<{ item: ConversationListItem; created: boolean }> {
-    if ((await this.userProfiles.findRefs([peerId])).length === 0) {
-      throw DomainException.notFound('User not found');
-    }
-    const peerActive = (await this.userProfiles.filterActiveUserIds([peerId])).length === 1;
-    const result = await this.txRunner.run(async (tx) => {
-      const created = await this.writes.findOrCreateDirect(userId, peerId, tx, peerActive);
-      if (!created) throw DomainException.notFound('User not found');
-      if (created.created) {
-        await this.eventBus.emit(
-          tx,
-          CHAT_EVENTS.CONVERSATION_CREATED,
-          {
-            conversationId: created.id,
-            type: 'direct',
-            title: null,
-            createdBy: userId,
-            memberIds: [...new Set([userId, peerId])],
-          },
-          { actorId: userId, aggregateType: 'conversation', aggregateId: created.id },
-        );
-      }
-      return created;
-    });
+    const result = await executeFindOrCreateDirect(
+      {
+        writes: this.writes,
+        txRunner: this.txRunner,
+        eventBus: this.eventBus,
+        userProfiles: this.userProfiles,
+      },
+      userId,
+      peerId,
+    );
     return { item: await this.getItemOrThrow(result.id, userId), created: result.created };
   }
 
@@ -176,6 +173,7 @@ export class ConversationsService {
     if (!(await this.repo.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
+    await this.assertAiVisible(conversationId);
     const draft = await this.drafts.putDraft(conversationId, userId, text);
     return draft
       ? { text: draft.text, revision: draft.revision, updatedAt: draft.updatedAt.toISOString() }
@@ -290,18 +288,27 @@ export class ConversationsService {
     return taskId !== null && (await this.taskChat.isDecider(taskId, userId));
   }
 
+  /** Проверяет доступность беседы для облачного ИИ-ассистента (fail-closed). */
+  private assertAiVisible(conversationId: string): Promise<void> {
+    return assertConversationVisibleForAi(this.repo, conversationId, {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    });
+  }
+
   private async getItemOrThrow(
     conversationId: string,
     actorOrUserId: string | { id: string; permissions: readonly string[] },
   ): Promise<ConversationListItem> {
-    const deps = {
-      conversations: this.repo,
-      projects: this.projects,
-      taskChat: this.taskChat,
-      letterChat: this.letterChat,
-    };
+    await this.assertAiVisible(conversationId);
     const { row, viewerId } = await loadReadableConversationRow(
-      deps,
+      {
+        conversations: this.repo,
+        projects: this.projects,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
       conversationId,
       actorOrUserId,
     );
@@ -316,8 +323,7 @@ export class ConversationsService {
     userId: string,
     conversationId: string,
   ) {
-    const meta = { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId };
-    return this.eventBus.emit(tx, CHAT_EVENTS.USER_STATE_CHANGED, { userId, conversationId }, meta);
+    return emitConversationUserState(this.eventBus, tx, userId, conversationId);
   }
 
   private emitUpdated(
@@ -326,12 +332,6 @@ export class ConversationsService {
     actorId: string,
     changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
   ) {
-    const meta = { actorId, aggregateType: 'conversation', aggregateId: conversationId };
-    return this.eventBus.emit(
-      tx,
-      CHAT_EVENTS.CONVERSATION_UPDATED,
-      { conversationId, ...changes },
-      meta,
-    );
+    return emitConversationUpdated(this.eventBus, tx, conversationId, actorId, changes);
   }
 }

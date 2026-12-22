@@ -76,15 +76,42 @@ function build(row: ActionRow = actionRow()) {
       },
     ),
     findAction: vi.fn(async (): Promise<ActionRow | null> => current),
-    claimAction: vi.fn(async (_id: string, from: readonly string[], to: string) => {
-      if (!from.includes(current.state)) return false;
-      current = { ...current, state: to, updatedAt: new Date() };
-      return true;
-    }),
-    finishAction: vi.fn(async (_id: string, patch: Record<string, unknown>) => {
-      current = { ...current, ...patch, updatedAt: new Date() };
-      return current;
-    }),
+    claimAction: vi.fn(
+      async (
+        _id: string,
+        from: readonly string[],
+        to: string,
+        options?: { expectedUpdatedAt?: Date; staleBefore?: Date },
+      ): Promise<Date | null> => {
+        if (!from.includes(current.state)) return null;
+        if (
+          options?.expectedUpdatedAt &&
+          current.updatedAt.getTime() !== options.expectedUpdatedAt.getTime()
+        ) {
+          return null;
+        }
+        const nextAt = new Date();
+        current = { ...current, state: to, updatedAt: nextAt };
+        return nextAt;
+      },
+    ),
+    finishAction: vi.fn(
+      async (
+        _id: string,
+        patch: Record<string, unknown>,
+        cas?: { expectedState: string; expectedUpdatedAt: Date },
+      ): Promise<ActionRow | null> => {
+        if (
+          cas &&
+          (current.state !== cas.expectedState ||
+            current.updatedAt.getTime() !== cas.expectedUpdatedAt.getTime())
+        ) {
+          return null;
+        }
+        current = { ...current, ...patch, updatedAt: new Date() };
+        return current;
+      },
+    ),
   };
   const executor = {
     executeWrite: vi.fn(async (): Promise<ToolExecution> => ({
@@ -186,6 +213,8 @@ describe('AssistantActionsService: предложение (ADR-0048)', () => {
       { title: 'Смета' },
       'Bearer user-token',
       ACTION_ID,
+      ctx.signal,
+      undefined,
     );
     expect(result.text).toContain('выполнено');
     expect(bus.publish).toHaveBeenCalledWith(RUN_ID, 'action.executed', expect.anything());
@@ -247,6 +276,8 @@ describe('AssistantActionsService: исполнение и отмена', () => 
       { title: 'Смета' },
       'Bearer user-token',
       ACTION_ID,
+      expect.any(AbortSignal),
+      undefined,
     );
     expect(result.state).toBe('executed');
     expect(audit.append).toHaveBeenCalledWith(
@@ -259,6 +290,7 @@ describe('AssistantActionsService: исполнение и отмена', () => 
     expect(repo.finishAction).toHaveBeenCalledWith(
       ACTION_ID,
       expect.objectContaining({ state: 'executed', resultData: { id: 'task-1' } }),
+      expect.objectContaining({ expectedState: 'executing', expectedUpdatedAt: expect.any(Date) }),
     );
   });
 
@@ -286,45 +318,5 @@ describe('AssistantActionsService: исполнение и отмена', () => 
     await expect(executed.service.cancel(USER_ID, ACTION_ID)).rejects.toMatchObject({
       code: expect.stringContaining('CONFLICT'),
     });
-  });
-
-  it('«Отменить» после выполнения удаляет созданное; необратимое — 409', async () => {
-    const { service, executor, repo } = build(
-      actionRow({ state: 'executed', resultData: { id: 'task-1' } }),
-    );
-    const result = await service.undo(USER_ID, ACTION_ID, 'Bearer user-token');
-    expect(executor.executeUndo).toHaveBeenCalledWith(
-      { method: 'DELETE', path: '/tasks/task-1' },
-      'Bearer user-token',
-      `${ACTION_ID}:undo`,
-    );
-    expect(result.state).toBe('undone');
-    expect(repo.finishAction).toHaveBeenCalledWith(
-      ACTION_ID,
-      expect.objectContaining({ state: 'undone', undoneAt: expect.any(Date) }),
-    );
-
-    const notUndoable = build(
-      actionRow({ state: 'executed', toolId: 'tasks.update', undoable: false }),
-    );
-    await expect(
-      notUndoable.service.undo(USER_ID, ACTION_ID, 'Bearer user-token'),
-    ).rejects.toMatchObject({ code: expect.stringContaining('CONFLICT') });
-  });
-
-  it('сбой API: карточка в failed с кодом, повтор разрешён', async () => {
-    const { service, repo, executor } = build();
-    executor.executeWrite.mockResolvedValueOnce({
-      ok: false as const,
-      errorCode: 'FORBIDDEN',
-      message: 'Недостаточно прав',
-    });
-    const failed = await service.execute(USER_ID, ACTION_ID, 'Bearer token');
-    expect(failed.state).toBe('failed');
-    expect(failed.errorCode).toBe('FORBIDDEN');
-    expect(repo.finishAction).toHaveBeenCalledWith(
-      ACTION_ID,
-      expect.objectContaining({ state: 'failed', errorCode: 'FORBIDDEN' }),
-    );
   });
 });

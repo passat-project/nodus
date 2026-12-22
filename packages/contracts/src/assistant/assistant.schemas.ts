@@ -212,7 +212,8 @@ export const assistantCompactionSchema = z.object({
   id: z.uuid(),
   seq: z.number().int().positive(),
   afterMessageId: z.uuid(),
-  digest: z.string().min(1),
+  /** Может быть пустым в потоковом событии метаданных (полный текст загружается авторизованным GET истории). */
+  digest: z.string(),
   tokensBefore: z.number().int().nonnegative(),
   tokensAfter: z.number().int().nonnegative(),
   createdAt: z.iso.datetime(),

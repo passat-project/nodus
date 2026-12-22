@@ -7,7 +7,6 @@ import type {
   TaskSystemState,
 } from '@nodus/contracts';
 
-import { canViewLetter } from '../access/letter-access.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -146,26 +145,9 @@ export class LettersTreeService {
     return children;
   }
 
-  /** Множество писем, видимых зрителю (конфиденциальные и незарегистрированные
-   *  исходящие — по участникам, #464). */
+  /** Множество писем, видимых зрителю (с единой фильтрацией конфиденциальности и секретных проектов). */
   private async visibleRows(user: AuthUser, ids: readonly string[]): Promise<Set<string>> {
-    const rows = await this.repo.nodesByIds(ids);
-    const needParticipantsIds = rows
-      .filter(
-        (row) => row.confidential || (row.direction === 'outgoing' && row.registeredAt === null),
-      )
-      .map((row) => row.id);
-    const participants = await this.repo.participantsOf(needParticipantsIds);
-    const visible = new Set<string>();
-    for (const row of rows) {
-      if (row.deletedAt !== null) continue;
-      const members = new Set(
-        participants
-          .filter((participant) => participant.letterId === row.id)
-          .map((participant) => participant.userId),
-      );
-      if (canViewLetter(user, row, members)) visible.add(row.id);
-    }
-    return visible;
+    if (ids.length === 0) return new Set();
+    return new Set(await this.query.visibleIds(user, ids));
   }
 }

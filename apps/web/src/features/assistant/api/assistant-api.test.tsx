@@ -189,6 +189,7 @@ describe('useSendAssistantMessage: вопрос без фантомных пуз
     });
     vi.stubGlobal('fetch', fetchMock);
     const queryClient = client();
+    useAssistantStore.setState({ activeId: SESSION_ID });
     queryClient.setQueryData(assistantKeys.messages(SESSION_ID), {
       items: [],
       nextCursor: null,

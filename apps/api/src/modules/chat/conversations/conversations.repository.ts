@@ -50,6 +50,12 @@ interface ListOpts {
   includeClosed?: boolean;
   /** Показать только беседы с непрочитанными сообщениями (1-клик фильтр, #1510). */
   unreadOnly?: boolean;
+  /** Исключить конфиденциальные беседы (облачный ИИ-ассистент, ADR-0044/0050). */
+  excludeConfidential?: {
+    projectIds: readonly string[];
+    /** Если `true` — исключать любые беседы с `project_id IS NOT NULL` (fail-closed без порта проектов). */
+    excludeAllProjectConversations?: boolean;
+  };
 }
 
 /**
@@ -119,6 +125,22 @@ export class ConversationsRepository {
       conditions.push(
         Prisma.sql`NOT cm.snoozed AND (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0`,
       );
+    }
+    if (opts.excludeConfidential) {
+      const ex = opts.excludeConfidential;
+      // Fail-closed исключение бесед с нарушенной ссылкой на сущность.
+      conditions.push(Prisma.sql`NOT (c.type = 'letter' AND c.letter_id IS NULL)`);
+      conditions.push(Prisma.sql`NOT (c.type = 'task' AND c.task_id IS NULL)`);
+      conditions.push(
+        Prisma.sql`NOT (c.type IN ('project_chat', 'project_node') AND c.project_id IS NULL)`,
+      );
+      if (ex.excludeAllProjectConversations) {
+        conditions.push(Prisma.sql`c.project_id IS NULL`);
+      } else if (ex.projectIds.length > 0) {
+        conditions.push(
+          Prisma.sql`(c.project_id IS NULL OR c.project_id <> ALL(${[...ex.projectIds]}::uuid[]))`,
+        );
+      }
     }
     // Ось сортировки = выдаваемая last_activity_at (#215: «Избранное» живёт
     // и звёздами) — порядок/курсор совпадают с порядком клиента.

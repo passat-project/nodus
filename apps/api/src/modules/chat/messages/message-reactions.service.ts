@@ -1,9 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS, type MessageReactionToggleBody } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -24,6 +31,9 @@ export class MessageReactionsService {
     private readonly conversations: ConversationsRepository,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   // ===== Реакции =====
@@ -39,6 +49,16 @@ export class MessageReactionsService {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
       }
+      await assertConversationVisibleForAi(
+        this.conversations,
+        conversationId,
+        {
+          letterChat: this.letterChat,
+          taskChat: this.taskChat,
+          projectReader: this.projectReader,
+        },
+        tx,
+      );
       const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       if (message.kind === 'system') {

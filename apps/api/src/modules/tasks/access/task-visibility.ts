@@ -6,6 +6,7 @@ import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
 } from '../../../core/ports/org-structure.port.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
@@ -37,6 +38,8 @@ export interface Viewer {
    *  или он администратор (#437): открывают все неконфиденциальные задачи
    *  этого типа (вне чужих секретных проектов). */
   typeRoleAllowedTypeIds?: readonly string[];
+  /** Признак исключения конфиденциальных задач (облачный ИИ-ассистент, ADR-0044/0050). */
+  excludeConfidential?: boolean;
 }
 
 function involves(userIds: readonly string[]): Prisma.TaskWhereInput[] {
@@ -95,7 +98,11 @@ export function visibleTasksWhere(
   // «Моё участие» тоже гейтится скрытыми секретными: исключённый из проекта
   // (removeManual, open→secret) не сохраняет доступ к его задачам через
   // роль постановщика/ответственного (вердикт 29.10).
-  const mineGated: Prisma.TaskWhereInput = gate ? { AND: [{ OR: mine }, gate] } : { OR: mine };
+  const mineParts: Prisma.TaskWhereInput[] = [{ OR: mine }];
+  if (gate) mineParts.push(gate);
+  if (viewer.excludeConfidential) mineParts.push(openOnly);
+  const mineGated: Prisma.TaskWhereInput =
+    mineParts.length === 1 ? mineParts[0]! : { AND: mineParts };
   // Участник сбора (#434): карточка нужна, чтобы нажать свою кнопку. Явный
   // источник может быть и вне ролей задачи; скрытый секретный проект закрыт
   // той же щелью. В «Мои задачи» ветка тоже нужна — иначе внешний сотрудник
@@ -215,7 +222,10 @@ export function visibleTasksSql(viewer: Viewer, scope: 'mine' | 'all', t = 't'):
   const alive = Prisma.sql`${tbl}.deleted_at IS NULL`;
   const gate = notHiddenSql(t, viewer.hiddenProjectIds);
   const mine = involvesSql(t, [viewer.id]);
-  const mineGated = gate ? Prisma.sql`(${mine} AND ${gate})` : Prisma.sql`(${mine})`;
+  const mineConds: Prisma.Sql[] = [mine];
+  if (gate) mineConds.push(gate);
+  if (viewer.excludeConfidential) mineConds.push(Prisma.sql`${tbl}.confidential = false`);
+  const mineGated = Prisma.sql`(${Prisma.join(mineConds, ' AND ')})`;
   const pressIds = viewer.pressTaskIds ?? [];
   const pressBranch =
     pressIds.length > 0
@@ -275,25 +285,41 @@ export class ViewerResolver {
   ) {}
 
   async resolve(user: { id: AuthUser['id']; permissions: readonly string[] }): Promise<Viewer> {
-    const [subordinateIds, scope, deciderTaskIds, pressTaskIds, typeVis] = await Promise.all([
-      this.org.subordinateIds(user.id),
-      this.projects.viewScopeFor(user),
-      this.deciders.taskIdsFor(user.id),
-      this.press.waitingRecordIds('task', user.id),
-      this.catalog?.taskVisibilityScope
-        ? this.catalog.taskVisibilityScope(user.id)
-        : Promise.resolve({ restrictedTypeIds: [], allowedRestrictedTypeIds: [] }),
-    ]);
+    const excludeConfidential = AiPrivacyContext.shouldExcludeConfidential();
+    const [subordinateIds, scope, deciderTaskIds, pressTaskIds, typeVis, secretProjectIds] =
+      await Promise.all([
+        this.org.subordinateIds(user.id),
+        this.projects.viewScopeFor(user),
+        this.deciders.taskIdsFor(user.id),
+        this.press.waitingRecordIds('task', user.id),
+        this.catalog?.taskVisibilityScope
+          ? this.catalog.taskVisibilityScope(user.id)
+          : Promise.resolve({ restrictedTypeIds: [], allowedRestrictedTypeIds: [] }),
+        excludeConfidential && this.projects.allSecretProjectIds
+          ? this.projects.allSecretProjectIds()
+          : Promise.resolve<string[] | null>(null),
+      ]);
+    const secretSet = secretProjectIds ? new Set(secretProjectIds) : null;
+    const visibleProjectIds = excludeConfidential
+      ? secretSet
+        ? scope.visibleProjectIds.filter((id) => !secretSet.has(id))
+        : []
+      : scope.visibleProjectIds;
+    const hiddenProjectIds =
+      excludeConfidential && secretProjectIds
+        ? [...new Set([...scope.hiddenProjectIds, ...secretProjectIds])]
+        : scope.hiddenProjectIds;
     return {
       id: user.id,
       permissions: user.permissions,
       subordinateIds,
-      visibleProjectIds: scope.visibleProjectIds,
-      hiddenProjectIds: scope.hiddenProjectIds,
+      visibleProjectIds,
+      hiddenProjectIds,
       deciderTaskIds,
       pressTaskIds,
       restrictedTypeIds: typeVis.restrictedTypeIds,
       typeRoleAllowedTypeIds: typeVis.allowedRestrictedTypeIds,
+      ...(excludeConfidential ? { excludeConfidential: true } : {}),
     };
   }
 }

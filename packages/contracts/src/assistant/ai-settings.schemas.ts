@@ -31,18 +31,20 @@ export const assistantProviderUrlSchema = z
   .min(1)
   .max(500)
   .refine((value) => {
+    if (value.includes('?') || value.includes('#')) return false;
     try {
       const url = new URL(value);
       return (
         (url.protocol === 'http:' || url.protocol === 'https:') &&
         url.username === '' &&
         url.password === '' &&
-        url.search === ''
+        url.search === '' &&
+        url.hash === ''
       );
     } catch {
       return false;
     }
-  }, 'Нужен адрес http(s) без логина, пароля и параметров');
+  }, 'Нужен адрес http(s) без логина, пароля, параметров и фрагмента');
 
 /** Модель провайдера: id + подпись и возможности для выбора и подсказок. */
 export const assistantModelSchema = z.object({
@@ -67,6 +69,10 @@ export type AssistantModel = z.infer<typeof assistantModelSchema>;
  * не место — значение легло бы в БД открытым текстом и вернулось бы в ответе
  * API в обход шифрования (ADR-0044 п. 4). Ключ задаётся полем «Ключ».
  */
+/** Управляющие символы CR/LF/NUL запрещены в значениях HTTP-заголовков и ключах. */
+const HEADER_CONTROL_CHARS_RE = /[\r\n\0]/;
+
+/** Заголовки учётных данных: задаются только полем «Ключ» (ADR-0044 п. 4). */
 const SECRET_HEADER_NAMES = new Set([
   'authorization',
   'proxy-authorization',
@@ -75,6 +81,25 @@ const SECRET_HEADER_NAMES = new Set([
   'x-auth-token',
   'cookie',
   'set-cookie',
+]);
+
+/** Служебные и маршрутизирующие заголовки, которые нельзя переопределять из настроек провайдера. */
+const RESERVED_HEADER_NAMES = new Set([
+  'host',
+  'content-type',
+  'accept',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'upgrade',
+  'te',
+  'trailer',
+  'x-session-id',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'forwarded',
 ]);
 
 /** Дополнительный заголовок провайдера (например, HTTP-Referer для OpenRouter). */
@@ -86,9 +111,18 @@ export const assistantHeaderSchema = z.object({
     .max(100)
     .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/, 'Недопустимое имя заголовка')
     .refine((name) => !SECRET_HEADER_NAMES.has(name.toLowerCase()), {
-      message: 'Ключи и токены задаются полем «Ключ», а не заголовком',
+      message: 'Секретный заголовок задаётся полем «Ключ», а не дополнительными заголовками',
+    })
+    .refine((name) => !RESERVED_HEADER_NAMES.has(name.toLowerCase()), {
+      message: 'Этот заголовок зарезервирован и не может задаваться вручную',
     }),
-  value: z.string().trim().max(500),
+  value: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((value) => !HEADER_CONTROL_CHARS_RE.test(value), {
+      message: 'Значение заголовка не должно содержать переносы строк или управляющие символы',
+    }),
 });
 export type AssistantHeader = z.infer<typeof assistantHeaderSchema>;
 
@@ -114,7 +148,15 @@ export const assistantProviderInputSchema = z.object({
   baseUrl: assistantProviderUrlSchema,
   apiFormat: assistantApiFormatSchema.default('openai-chat'),
   authType: assistantAuthTypeSchema.default('bearer'),
-  apiKey: z.string().trim().min(1).max(500).optional(),
+  apiKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine((value) => !HEADER_CONTROL_CHARS_RE.test(value), {
+      message: 'Ключ не должен содержать переносы строк или управляющие символы',
+    })
+    .optional(),
   clearKey: z.boolean().optional(),
   headers: z.array(assistantHeaderSchema).max(10).default([]),
   enabled: z.boolean().default(true),

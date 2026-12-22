@@ -52,7 +52,7 @@
 | `chat.add_members` | Мессенджер: добавить участников | chat | запись | irreversible | create | участник | POST /chat/conversations/:id/members | — | chat | нет |
 | `chat.conversations` | Мессенджер: беседы | chat | чтение | read | list | чат | GET /chat/conversations | — | chat | да |
 | `chat.create_conversation` | Мессенджер: создать беседу | chat | запись | irreversible | create | беседа | POST /chat/conversations | — | chat | нет |
-| `chat.direct_message` | Написать сотруднику в личку | chat | запись | write | send | личное сообщение | POST /chat/conversations/direct/:userId | — | chat | нет |
+| `chat.direct_message` | Написать сотруднику в личку | chat | запись | irreversible | send | личное сообщение | POST /chat/conversations/direct/:userId | — | chat | нет |
 | `chat.edit_message` | Мессенджер: изменить сообщение | chat | запись | irreversible | update | сообщение | PATCH /chat/conversations/:id/messages/:messageId | — | chat | нет |
 | `chat.forward_message` | Мессенджер: переслать сообщения | chat | запись | irreversible | send | сообщение | POST /chat/conversations/:id/forward | — | chat | нет |
 | `chat.members` | Мессенджер: участники беседы | chat | чтение | read | members | участник | GET /chat/conversations/:id/members | — | chat | нет |
@@ -60,7 +60,7 @@
 | `chat.pin_message` | Мессенджер: закрепить сообщение | chat | запись | irreversible | update | сообщение | POST /chat/conversations/:id/messages/:messageId/pin | — | chat | нет |
 | `chat.react` | Мессенджер: поставить реакцию | chat | запись | irreversible | create | сообщение | POST /chat/conversations/:id/messages/:messageId/reactions | — | chat | нет |
 | `chat.save_draft` | Мессенджер: сохранить черновик | chat | запись | irreversible | create | сообщение | PUT /chat/conversations/:id/draft | — | chat | нет |
-| `chat.send` | Отправить сообщение | chat | запись | write | send | сообщение | POST /chat/conversations/:id/messages | — | chat | нет |
+| `chat.send` | Отправить сообщение | chat | запись | irreversible | send | сообщение | POST /chat/conversations/:id/messages | — | chat | нет |
 | `chat.set_member_role` | Мессенджер: сменить роль участника | chat | запись | irreversible | update | участник | PATCH /chat/conversations/:id/members/:userId | — | chat | нет |
 | `chat.task_conversation` | Мессенджер: чат задачи | chat | чтение | read | get | чат | GET /chat/conversations/by-task/:taskId | — | chat | нет |
 | `chat.unpin_message` | Мессенджер: открепить сообщение | chat | запись | irreversible | update | сообщение | DELETE /chat/conversations/:id/messages/:messageId/pin | — | chat | нет |

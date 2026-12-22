@@ -21,7 +21,12 @@ import {
   providerForRow,
   toProviderDto,
 } from './ai-settings.providers.js';
-import { LlmProviderError, type LlmProvider } from './llm-provider.port.js';
+import { type LlmProvider } from './llm-provider.port.js';
+import {
+  assertAllowedProviderUrl,
+  isLocalProviderUrl,
+  parseLocalLlmAllowlist,
+} from './provider-endpoint-guard.js';
 
 /** Провайдер и модель, выбранные для прогона (внутренний контракт движка). */
 export interface ResolvedProvider {
@@ -31,6 +36,8 @@ export interface ResolvedProvider {
   model: AssistantModel;
   instructions: string;
   provider: LlmProvider;
+  /** Признак локального self-hosted провайдера (false = облачный контур, ADR-0044/0050). */
+  isLocal: boolean;
 }
 
 /** Таймаут проверки соединения: админ ждёт ответа на экране. */
@@ -74,8 +81,10 @@ export class AiSettingsService {
    * форма не может «стереть» ключ, не зная его.
    */
   async put(body: AiSettingsBody): Promise<AiSettingsResponse> {
+    const allowlist = parseLocalLlmAllowlist();
     const existing = new Map((await this.repo.findProviders()).map((row) => [row.id, row]));
     const providers = body.providers.map((input, index) => {
+      assertAllowedProviderUrl(input.baseUrl, allowlist);
       const current = input.id ? existing.get(input.id) : undefined;
       this.assertProviderKeyConsistency(input);
       this.assertKeyBelongsToOrigin(input, current);
@@ -240,6 +249,7 @@ export class AiSettingsService {
       model,
       instructions: settings.instructions,
       provider: providerForRow(row, this.providerDeps),
+      isLocal: isLocalProviderUrl(row.baseUrl),
     };
   }
 
@@ -254,16 +264,6 @@ export class AiSettingsService {
       throw new DomainException(ErrorCode.ASSISTANT_PROVIDER_NOT_FOUND, 'Провайдер не найден');
     }
     return row;
-  }
-
-  /** Единый маппинг сбоев провайдера: доменная ошибка 502 для API-маршрутов. */
-  private providerFailure(error: unknown, fallback: string): LlmProviderError {
-    if (error instanceof LlmProviderError) return error;
-    if (error instanceof DomainException) {
-      return new LlmProviderError('provider_error', error.message);
-    }
-    this.logger.warn({ err: error }, 'Provider request failed');
-    return new LlmProviderError('provider_unavailable', fallback);
   }
 
   /** Задать и удалить ключ одновременно нельзя: форма не может «угадать». */

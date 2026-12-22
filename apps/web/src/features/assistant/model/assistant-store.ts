@@ -7,6 +7,7 @@ import type {
 } from '@nodus/contracts';
 
 import { safeLocalGet } from '../../../shared/lib/safe-storage.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
 
 /** Ширины окна ассистента (дизайн-px, масштаб --ui-scale): узкое окно чата
@@ -84,15 +85,16 @@ interface AssistantState {
     userText: string;
     userMessageId: string | null;
   }) => void;
-  patchLive: (patch: Partial<AssistantLiveRun>) => void;
-  appendDelta: (kind: 'text' | 'reasoning', chunk: string) => void;
+  patchLive: (patch: Partial<AssistantLiveRun>, runId?: string) => void;
+  appendDelta: (kind: 'text' | 'reasoning', chunk: string, runId?: string) => void;
   /** Текст шага оказался репликой перед вызовами: из пузыря — в ход работы. */
-  commitNote: (note: AssistantNote) => void;
-  upsertTool: (tool: AssistantToolCall) => void;
-  upsertAction: (action: AssistantAction) => void;
+  commitNote: (note: AssistantNote, runId?: string) => void;
+  upsertTool: (tool: AssistantToolCall, runId?: string) => void;
+  upsertAction: (action: AssistantAction, sessionId?: string) => void;
   finishLive: (
     status: AssistantLiveRun['status'],
     error?: { code: string; message: string },
+    runId?: string,
   ) => void;
   clearLive: () => void;
 }
@@ -169,11 +171,20 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
         outputTokens: null,
       },
     }),
-  patchLive: (patch) =>
-    set((state) => (state.live ? { live: { ...state.live, ...patch } } : state)),
-  appendDelta: (kind, chunk) =>
+  patchLive: (patch, runId) =>
+    set((state) => {
+      if (!state.live) return state;
+      if (runId !== undefined && state.live.runId !== runId) return state;
+      // События чужого или уже остановленного прогона не перезаписывают буфер.
+      if (runId !== undefined && state.live.status !== 'running' && patch.status === undefined) {
+        return state;
+      }
+      return { live: { ...state.live, ...patch } };
+    }),
+  appendDelta: (kind, chunk, runId) =>
     set((state) => {
       if (!state.live || state.live.status !== 'running') return state;
+      if (runId !== undefined && state.live.runId !== runId) return state;
       return {
         live:
           kind === 'text'
@@ -181,17 +192,23 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
             : { ...state.live, reasoning: state.live.reasoning + chunk },
       };
     }),
-  commitNote: (note) =>
+  commitNote: (note, runId) =>
     set((state) => {
       if (!state.live) return state;
+      if (runId !== undefined && (state.live.runId !== runId || state.live.status !== 'running')) {
+        return state;
+      }
       // Повтор события (переподключение к журналу) — без дублей и без
       // стирания текста, который уже печатает следующий шаг.
       if (state.live.notes.some((item) => item.step === note.step)) return state;
       return { live: { ...state.live, text: '', notes: [...state.live.notes, note] } };
     }),
-  upsertTool: (tool) =>
+  upsertTool: (tool, runId) =>
     set((state) => {
       if (!state.live) return state;
+      if (runId !== undefined && (state.live.runId !== runId || state.live.status !== 'running')) {
+        return state;
+      }
       const existing = state.live.tools.findIndex((item) => item.id === tool.id);
       const tools =
         existing === -1
@@ -206,29 +223,49 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
             );
       return { live: { ...state.live, tools } };
     }),
-  upsertAction: (action) =>
+  upsertAction: (action, sessionId) =>
     set((state) => {
       if (!state.live) return state;
+      if (sessionId !== undefined && state.live.sessionId !== sessionId) return state;
       const existing = state.live.actions.findIndex((item) => item.id === action.id);
+      // Карточка попадает в живой буфер только если уже там или относится к текущему сообщению.
+      const matchesLiveMessage =
+        Boolean(state.live.messageId) && action.messageId === state.live.messageId;
+      if (existing === -1 && !matchesLiveMessage) return state;
       const actions =
         existing === -1
           ? [...state.live.actions, action]
           : state.live.actions.map((item, index) => (index === existing ? action : item));
       return { live: { ...state.live, actions } };
     }),
-  finishLive: (status, error) =>
-    set((state) =>
-      state.live
-        ? {
-            live: {
-              ...state.live,
-              status,
-              compacting: false,
-              errorCode: error?.code ?? null,
-              errorMessage: error?.message ?? null,
-            },
-          }
-        : state,
-    ),
+  finishLive: (status, error, runId) =>
+    set((state) => {
+      if (!state.live) return state;
+      if (runId !== undefined && state.live.runId !== runId) return state;
+      return {
+        live: {
+          ...state.live,
+          status,
+          compacting: false,
+          errorCode: error?.code ?? null,
+          errorMessage: error?.message ?? null,
+        },
+      };
+    }),
   clearLive: () => set({ live: null }),
 }));
+
+/**
+ * Сброс состояния ассистента при выходе или смене пользователя в той же вкладке:
+ * регистрируется сразу в модуле стора, не дожидаясь загрузки ленивого чанка API.
+ */
+registerSessionReset(() => {
+  useAssistantStore.setState({
+    open: false,
+    dragging: false,
+    activeId: null,
+    pending: null,
+    live: null,
+    bypass: false,
+  });
+});

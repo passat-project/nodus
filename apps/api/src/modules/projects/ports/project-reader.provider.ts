@@ -6,6 +6,7 @@ import { ErrorCode, Permission, type ProjectRef, type ProjectRole } from '@nodus
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   FORMULA_CELLS,
   type FormulaCells,
@@ -279,6 +280,12 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
         projectId,
       });
     }
+    // В облачном контуре ИИ операции с секретным проектом отклоняются без раскрытия факта его существования.
+    if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
+        projectId,
+      });
+    }
   }
 
   async assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void> {
@@ -292,6 +299,11 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (project.status === 'archived') {
       // Архив — заморозка: новых привязок нет (Р1).
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
+        projectId,
+      });
+    }
+    if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
         projectId,
       });
     }

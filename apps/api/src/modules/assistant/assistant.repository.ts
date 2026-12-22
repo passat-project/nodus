@@ -24,8 +24,8 @@ import {
   type SessionRow,
   type ToolCallRow,
 } from './assistant.repository.types.js';
-import { AssistantActionsRepository } from './assistant-actions.repository.js';
-import { mapMemory, mapMessage, mapRun } from './assistant.repository.mappers.js';
+import { AssistantEventsRepository } from './assistant-events.repository.js';
+import { mapMessage, mapRun } from './assistant.repository.mappers.js';
 
 export type {
   ActionBatchRow,
@@ -51,7 +51,7 @@ const MESSAGE_INCLUDE = {
 } satisfies Prisma.AssistantMessageInclude;
 
 @Injectable()
-export class AssistantRepository extends AssistantActionsRepository {
+export class AssistantRepository extends AssistantEventsRepository {
   constructor(prisma: PrismaService) {
     super(prisma);
   }
@@ -321,6 +321,129 @@ export class AssistantRepository extends AssistantActionsRepository {
     );
   }
 
+  /** Восстановление зависших `running`-прогонов, вызовов и сообщений ассистента после рестарта API. */
+  async recoverRunningRuns(): Promise<number> {
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const stuck = await tx.assistantRun.findMany({
+        where: { status: 'running' },
+        select: { id: true },
+      });
+      if (stuck.length === 0) return 0;
+      const runIds = stuck.map((row) => row.id);
+      const runs = await tx.assistantRun.updateMany({
+        where: { id: { in: runIds }, status: 'running' },
+        data: {
+          status: 'failed',
+          finishedAt: now,
+          errorCode: 'interrupted',
+          errorMessage: 'Прогон прерван перезапуском сервера',
+        },
+      });
+      await tx.assistantToolCall.updateMany({
+        where: { runId: { in: runIds }, status: 'running' },
+        data: { status: 'error', errorCode: 'interrupted' },
+      });
+      await tx.assistantMessage.updateMany({
+        where: { runId: { in: runIds }, role: 'assistant', errorCode: null },
+        data: { errorCode: 'interrupted' },
+      });
+      return runs.count;
+    });
+  }
+
+  /** Атомарная отмена нетерминального прогона (`queued`/`running`): не затирает уже завершённый статус. */
+  async cancelNonTerminalRun(id: string): Promise<boolean> {
+    const result = await this.prisma.assistantRun.updateMany({
+      where: { id, status: { in: ['queued', 'running'] } },
+      data: {
+        status: 'cancelled',
+        finishedAt: new Date(),
+        errorCode: 'cancelled',
+        errorMessage: 'Прогон остановлен сотрудником',
+      },
+    });
+    return result.count === 1;
+  }
+
+  /** Атомарная финализация прогона только из активного статуса (`queued`/`running`). */
+  async finishRunIfActive(
+    id: string,
+    patch: {
+      status: string;
+      finishedAt: Date;
+      inputTokens?: number | null;
+      outputTokens?: number | null;
+      errorCode?: string | null;
+      errorMessage?: string | null;
+    },
+  ): Promise<boolean> {
+    const result = await this.prisma.assistantRun.updateMany({
+      where: { id, status: { in: ['queued', 'running'] } },
+      data: patch,
+    });
+    return result.count === 1;
+  }
+
+  /** Атомарное создание диалога с проверкой лимита активных сессий под advisory-локом пользователя. */
+  async createSessionWithinLimit(
+    userId: string,
+    title: string,
+    max: number,
+  ): Promise<SessionRow | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`assistant_sessions:${userId}`}))`;
+      const count = await tx.assistantSession.count({
+        where: { userId, archivedAt: null },
+      });
+      if (count >= max) return null;
+      const row = await tx.assistantSession.create({
+        data: { userId, title },
+        include: { _count: { select: { messages: true } } },
+      });
+      return {
+        id: row.id,
+        userId: row.userId,
+        title: row.title,
+        archivedAt: row.archivedAt,
+        lastMessageAt: row.lastMessageAt,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        messageCount: row._count.messages,
+      };
+    });
+  }
+
+  /** Атомарный перевод `queued → running`: возвращает `false`, если прогон уже отменён/завершён. */
+  async claimQueuedRunToRunning(
+    id: string,
+    patch: {
+      startedAt: Date;
+      providerId: string | null;
+      modelId: string | null;
+      continuationOfMessageId: string | null;
+    },
+  ): Promise<boolean> {
+    const result = await this.prisma.assistantRun.updateMany({
+      where: { id, status: 'queued' },
+      data: {
+        status: 'running',
+        startedAt: patch.startedAt,
+        providerId: patch.providerId,
+        modelId: patch.modelId,
+        continuationOfMessageId: patch.continuationOfMessageId,
+      },
+    });
+    return result.count === 1;
+  }
+
+  /** Количество неархивных диалогов пользователя (для защиты от неконтролируемого создания сессий). */
+  async countActiveSessions(userId: string): Promise<number> {
+    return this.prisma.assistantSession.count({
+      where: { userId, archivedAt: null },
+    });
+  }
+
   /** `queued` — только зарезервированные продолжения (#916): других нет. */
   private async queuedRunIds(where: { id?: string; sessionId?: string }): Promise<string[]> {
     const rows = await this.prisma.assistantRun.findMany({
@@ -378,114 +501,5 @@ export class AssistantRepository extends AssistantActionsRepository {
     },
   ): Promise<void> {
     await this.prisma.assistantRun.update({ where: { id }, data: patch });
-  }
-
-  // ----- События прогона -----
-
-  async appendEvent(
-    runId: string,
-    seq: number,
-    type: string,
-    payload: Record<string, unknown>,
-  ): Promise<void> {
-    await this.prisma.assistantRunEvent.create({
-      data: { runId, seq, type, payload: payload as Prisma.InputJsonValue },
-    });
-  }
-
-  async eventsAfter(runId: string, lastSeq: number): Promise<EventRow[]> {
-    const rows = await this.prisma.assistantRunEvent.findMany({
-      where: { runId, seq: { gt: lastSeq } },
-      orderBy: { seq: 'asc' },
-    });
-    return rows.map((row) => ({
-      seq: row.seq,
-      type: row.type,
-      payload: row.payload,
-      createdAt: row.createdAt,
-    }));
-  }
-
-  /** Максимальный seq прогона: продолжение нумерации после перезапуска. */
-  async maxEventSeq(runId: string): Promise<number> {
-    const row = await this.prisma.assistantRunEvent.findFirst({
-      where: { runId },
-      orderBy: { seq: 'desc' },
-      select: { seq: true },
-    });
-    return row?.seq ?? 0;
-  }
-
-  // ----- Вызовы инструментов -----
-
-  async createToolCall(input: {
-    runId: string;
-    messageId: string | null;
-    step: number;
-    seq: number;
-    toolId: string;
-    title: string;
-    args: unknown;
-  }): Promise<string> {
-    const row = await this.prisma.assistantToolCall.create({
-      data: {
-        runId: input.runId,
-        messageId: input.messageId,
-        step: input.step,
-        seq: input.seq,
-        toolId: input.toolId,
-        title: input.title,
-        args: (input.args ?? {}) as Prisma.InputJsonValue,
-      },
-      select: { id: true },
-    });
-    return row.id;
-  }
-
-  async finishToolCall(
-    id: string,
-    patch: {
-      status: string;
-      resultPreview: string | null;
-      durationMs: number | null;
-      errorCode: string | null;
-      href: string | null;
-      hrefLabel: string | null;
-    },
-  ): Promise<void> {
-    await this.prisma.assistantToolCall.update({ where: { id }, data: patch });
-  }
-
-  // ----- Личная память (#900) -----
-
-  async listMemories(userId: string, limit: number): Promise<MemoryRow[]> {
-    const rows = await this.prisma.assistantMemory.findMany({
-      where: { userId, archivedAt: null },
-      orderBy: { createdAt: 'desc' },
-      take: limit,
-    });
-    return rows.map(mapMemory);
-  }
-
-  async countMemories(userId: string): Promise<number> {
-    return this.prisma.assistantMemory.count({ where: { userId, archivedAt: null } });
-  }
-
-  async createMemory(input: {
-    userId: string;
-    text: string;
-    sourceRunId: string | null;
-  }): Promise<MemoryRow> {
-    const row = await this.prisma.assistantMemory.create({ data: input });
-    return mapMemory(row);
-  }
-
-  /** Архивация записи владельца; чужая/несуществующая — false (404 наружу). */
-  async archiveMemory(userId: string, id: string): Promise<boolean> {
-    const result = await this.prisma.assistantMemory.updateMany({
-      where: { id, userId, archivedAt: null },
-      data: { archivedAt: new Date() },
-    });
-    return result.count === 1;
   }
 }

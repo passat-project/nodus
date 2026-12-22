@@ -13,16 +13,20 @@ import type { TransactionRunner } from '../../../core/database/transaction-runne
 import type { EventBus } from '../../../core/events/event-bus.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { mergePermissions } from '../permissions.js';
 import type { ConversationItemMapper } from './conversation-item.mapper.js';
-import type { ConversationListCursor } from './conversations-list.select.js';
+import type { ConversationListCursor, ConversationListRow } from './conversations-list.select.js';
 import type { ConversationsWriteRepository } from './conversations-write.repository.js';
 import type { ConversationsRepository } from './conversations.repository.js';
 
 /** Потолок сущностных совпадений в поиске бесед (#956). */
 const SEARCH_ENTITY_LIMIT = 200;
+/** Максимум курсорных страниц при постраничной фильтрации конфиденциальных бесед в облачном ИИ. */
+const MAX_PRIVACY_PAGES = 10;
 
 const conversationCursorSchema = z.object({
   at: z.string().nullable(),
@@ -37,6 +41,7 @@ export interface ListConversationsDeps {
   userProfiles: UserProfileReader;
   taskChat: TaskChatReader;
   letterChat: LetterChatReader;
+  projectReader?: ProjectReader;
 }
 
 /** Выполняет поиск, пагинацию и гидратацию страницы списка бесед пользователя. */
@@ -65,7 +70,7 @@ export async function executeListConversations(
     searchLetterIds = letterIds;
   }
   const cursor = query.cursor ? decodeCursor(query.cursor, conversationCursorSchema) : undefined;
-  const rows = await deps.repo.listForUser(userId, {
+  const rows = await fetchVisibleConversations(deps, userId, {
     limit: query.limit,
     cursor: cursor as ConversationListCursor | undefined,
     searchTitle,
@@ -75,6 +80,7 @@ export async function executeListConversations(
     scope: query.scope,
     includeClosed: query.includeClosed,
     unreadOnly: query.unreadOnly,
+    hasSearch: Boolean(query.search),
   });
   const hasMore = rows.length > query.limit;
   const page = hasMore ? rows.slice(0, query.limit) : rows;
@@ -102,6 +108,83 @@ export async function executeListConversations(
           })
         : null,
   };
+}
+
+/**
+ * Постраничная выборка бесед с ограничением объёма проверок приватности (≤ `limit + 1`
+ * на итерацию): в облачном контуре ИИ исключает секретные проекты на уровне SQL и
+ * проверяет конфиденциальные задачи/письма только для текущей страницы без полного сканирования.
+ */
+async function fetchVisibleConversations(
+  deps: ListConversationsDeps,
+  userId: string,
+  opts: {
+    limit: number;
+    cursor?: ConversationListCursor;
+    searchTitle?: string;
+    searchUserIds?: string[];
+    searchTaskIds?: string[];
+    searchLetterIds?: string[];
+    scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';
+    includeClosed?: boolean;
+    unreadOnly?: boolean;
+    hasSearch: boolean;
+  },
+): Promise<ConversationListRow[]> {
+  if (!AiPrivacyContext.shouldExcludeConfidential()) {
+    return deps.repo.listForUser(userId, opts);
+  }
+  const secretProjectIds = deps.projectReader?.allSecretProjectIds
+    ? await deps.projectReader.allSecretProjectIds()
+    : null;
+  const excludeConfidential = {
+    projectIds: secretProjectIds ?? [],
+    ...(secretProjectIds === null ? { excludeAllProjectConversations: true } : {}),
+  };
+  // Вкладки `chats` и `direct` не содержат чатов задач и писем — достаточно одного SQL-запроса.
+  if (opts.scope === 'chats' || opts.scope === 'direct') {
+    return deps.repo.listForUser(userId, { ...opts, excludeConfidential });
+  }
+  const collected: ConversationListRow[] = [];
+  let pageCursor = opts.cursor;
+  for (let pageIndex = 0; pageIndex < MAX_PRIVACY_PAGES; pageIndex += 1) {
+    const batch = await deps.repo.listForUser(userId, {
+      ...opts,
+      cursor: pageCursor,
+      excludeConfidential,
+    });
+    if (batch.length === 0) break;
+    const taskIds = [...new Set(batch.map((r) => r.task_id).filter((id): id is string => !!id))];
+    const letterIds = [
+      ...new Set(batch.map((r) => r.letter_id).filter((id): id is string => !!id)),
+    ];
+    const [deniedTaskIds, deniedLetterIds] = await Promise.all([
+      taskIds.length > 0
+        ? deps.taskChat.confidentialTaskIds
+          ? deps.taskChat.confidentialTaskIds(taskIds)
+          : Promise.resolve(new Set<string>(taskIds))
+        : Promise.resolve(new Set<string>()),
+      letterIds.length > 0
+        ? deps.letterChat.textDeniedLetterIds(letterIds)
+        : Promise.resolve(new Set<string>()),
+    ]);
+    for (const row of batch) {
+      if (row.task_id && deniedTaskIds.has(row.task_id)) continue;
+      if (row.letter_id && deniedLetterIds.has(row.letter_id)) continue;
+      collected.push(row);
+      if (collected.length > opts.limit) return collected;
+    }
+    if (batch.length <= opts.limit) break;
+    const rawLast = batch.at(-1)!;
+    pageCursor = {
+      at: rawLast.last_activity_at?.toISOString() ?? null,
+      id: rawLast.id,
+      ...(opts.hasSearch && rawLast.search_match
+        ? { rank: rawLast.search_match === 'member' ? 1 : 0 }
+        : {}),
+    };
+  }
+  return collected;
 }
 
 /** Создаёт группу/канал в транзакции с фильтрацией активных участников и outbox-событиями (I5). */

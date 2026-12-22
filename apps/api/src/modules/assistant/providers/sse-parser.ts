@@ -14,26 +14,44 @@ export interface SseFrame {
   data: string;
 }
 
+import { LlmProviderError } from './llm-provider.port.js';
+
+/** Потолок одного незавершённого блока SSE в памяти парсера. */
+const MAX_SSE_BUFFER_CHARS = 256 * 1024;
+
 /**
  * Потоковый парсер: чанки транспортного потока могут резать блоки
  * произвольно (в том числе посреди UTF-8-последовательности, если читать
  * байтами — поэтому сюда приходит уже декодированный текст).
+ * Поиск разделителя инкрементальный (`scanOffset`), чтобы исключить квадратичный рост CPU.
  */
 export class SseParser {
   private buffer = '';
+  private scanOffset = 0;
 
   push(chunk: string): SseFrame[] {
+    if (!chunk) return [];
     this.buffer += chunk;
+    if (this.buffer.length > MAX_SSE_BUFFER_CHARS) {
+      this.buffer = '';
+      this.scanOffset = 0;
+      throw new LlmProviderError(
+        'provider_unavailable',
+        'Провайдер вернул слишком большой кадр потока',
+      );
+    }
     const frames: SseFrame[] = [];
     // Блок отделяется пустой строкой; CRLF нормализуем (провайдеры шлют оба).
-    let boundary = findBlockBoundary(this.buffer);
+    const initialSearchFrom = Math.max(0, this.scanOffset - 3);
+    let boundary = findBlockBoundary(this.buffer, initialSearchFrom);
     while (boundary !== -1) {
       const block = this.buffer.slice(0, boundary.index).replace(/\r\n/g, '\n');
       this.buffer = this.buffer.slice(boundary.index + boundary.length);
       const frame = parseBlock(block);
       if (frame) frames.push(frame);
-      boundary = findBlockBoundary(this.buffer);
+      boundary = findBlockBoundary(this.buffer, 0);
     }
+    this.scanOffset = this.buffer.length;
     return frames;
   }
 
@@ -41,14 +59,18 @@ export class SseParser {
   flush(): SseFrame[] {
     const rest = this.buffer.replace(/\r\n/g, '\n');
     this.buffer = '';
+    this.scanOffset = 0;
     const frame = rest.trim() ? parseBlock(rest) : null;
     return frame ? [frame] : [];
   }
 }
 
-function findBlockBoundary(buffer: string): { index: number; length: number } | -1 {
-  const crlf = buffer.indexOf('\r\n\r\n');
-  const lf = buffer.indexOf('\n\n');
+function findBlockBoundary(
+  buffer: string,
+  fromIndex: number,
+): { index: number; length: number } | -1 {
+  const crlf = buffer.indexOf('\r\n\r\n', fromIndex);
+  const lf = buffer.indexOf('\n\n', fromIndex);
   if (crlf === -1 && lf === -1) return -1;
   if (lf === -1) return { index: crlf, length: 4 };
   if (crlf === -1) return { index: lf, length: 2 };

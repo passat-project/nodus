@@ -4,11 +4,17 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ASSISTANT_PROVIDER_PRESETS, ui } from '@nodus/contracts';
 
 vi.mock('./ai-provider-models.js', () => ({
-  AiProviderModels: () => <div data-testid="provider-models">модели</div>,
+  AiProviderModels: () => (
+    <div data-testid="provider-models">
+      модели
+      <input data-esc-local="" aria-label="Поле ручной модели" />
+    </div>
+  ),
 }));
 
 import { AiProviderDialog } from './ai-provider-dialog.js';
 import type { ProviderDraft } from './ai-provider-columns.js';
+import { HeadersEditor } from './ai-provider-headers.js';
 import { model, provider } from './ai-provider-test-fixtures.js';
 
 /**
@@ -213,10 +219,7 @@ describe('AiProviderDialog: правка', () => {
         enabled: true,
         models: draft.models,
       }),
-      {
-        defaultProviderId: draft.id,
-        defaultModelId: 'm-on',
-      },
+      { defaultProviderId: draft.id, defaultModelId: 'm-on' },
       'Отвечай по-русски',
     );
     expect(onClose).toHaveBeenCalled();
@@ -247,10 +250,7 @@ describe('AiProviderDialog: правка', () => {
     expect(onApply).toHaveBeenCalledWith(
       draft.id,
       expect.any(Object),
-      {
-        defaultProviderId: null,
-        defaultModelId: null,
-      },
+      { defaultProviderId: null, defaultModelId: null },
       'Будь краток',
     );
   });
@@ -284,10 +284,48 @@ describe('AiProviderDialog: правка', () => {
 
     expect(onApply.mock.calls[0]![1]).toMatchObject({
       clearKey: true,
-      apiKey: undefined,
       hasKey: false,
       keyHint: null,
     });
+    expect(onApply.mock.calls[0]![1]).toHaveProperty('apiKey', undefined);
+  });
+
+  it('«Удалить ключ» с последующим вводом нового ключа сохраняет новый ключ без очистки', () => {
+    const draft = provider({ hasKey: true, keyHint: 'abcd' });
+    const { onApply } = renderEdit(draft);
+
+    fireEvent.click(screen.getByRole('button', { name: strings.apiKeyClear }));
+    const keyInput = screen.getByLabelText(strings.apiKey) as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: 's' } });
+    expect(screen.getByLabelText(strings.apiKey)).toBe(keyInput);
+    fireEvent.change(keyInput, { target: { value: 'sk-new' } });
+    submit(ui.common.save);
+
+    const patch = onApply.mock.calls[0]![1] as Record<string, unknown>;
+    expect(patch).toMatchObject({ apiKey: 'sk-new', clearKey: false });
+    expect(patch).not.toHaveProperty('hasKey');
+    expect(patch).not.toHaveProperty('keyHint');
+  });
+
+  it('Escape внутри поля ручного ввода модели не закрывает AiProviderDialog', () => {
+    const { onClose } = renderEdit(provider());
+    fireEvent.keyDown(screen.getByLabelText('Поле ручной модели'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('удаление заголовка внутри формы не вызывает onSubmit формы', () => {
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const onChange = vi.fn();
+    render(
+      <form onSubmit={onSubmit}>
+        <HeadersEditor headers={[{ name: 'X-Test', value: '1' }]} onChange={onChange} />
+      </form>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.common.remove }));
+
+    expect(onChange).toHaveBeenCalledWith([]);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('тумблер «Включён» и дополнительные заголовки уходят в патч', () => {
@@ -311,16 +349,12 @@ describe('AiProviderDialog: правка', () => {
 
   it('невалидный адрес и пустое имя блокируют сохранение', () => {
     renderEdit(provider());
+    const saveBtn = () => screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement;
     fireEvent.change(urlInput(), { target: { value: 'ftp://bad' } });
     expect(screen.getByRole('alert').textContent).toBe(strings.urlInvalid);
-    expect(
-      (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-
+    expect(saveBtn().disabled).toBe(true);
     fireEvent.change(urlInput(), { target: { value: 'https://api.example.com/v1' } });
     fireEvent.change(nameInput(), { target: { value: '' } });
-    expect(
-      (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(saveBtn().disabled).toBe(true);
   });
 });

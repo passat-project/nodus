@@ -12,7 +12,10 @@ const USER: AuthUser = {
 
 describe('LetterHistoryService — зеркальное событие второй стороны связи (#1454)', () => {
   it('пропускает события correspondence.letter_relations_changed с counterpart: true', async () => {
-    const query = { visibleRow: vi.fn(async () => ({ id: 'l-target' })) };
+    const query = {
+      visibleRow: vi.fn(async () => ({ id: 'l-target' })),
+      visibleIds: vi.fn(async (_u: unknown, ids: readonly string[]) => new Set(ids)),
+    };
     const letters = {
       visibilityRows: vi.fn(async () => [
         {

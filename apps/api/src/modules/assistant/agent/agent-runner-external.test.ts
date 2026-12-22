@@ -126,8 +126,8 @@ describe('AgentRunnerService: внешние MCP-серверы (ADR-0047)', () 
     expect(input).toMatchObject({ query: 'СП 20.13330', numResults: 3 });
   });
 
-  it('обычный MCP-сервер отдаёт свой инструмент как ext.<slug>.<tool>', async () => {
-    const { runner, bus, requests, executor } = build(
+  it('обычный MCP-сервер отдаёт свой инструмент как ext.<slug>.<tool> и требует подтверждения карточкой', async () => {
+    const { runner, bus, requests, executor, actions } = build(
       [
         [
           {
@@ -135,7 +135,13 @@ describe('AgentRunnerService: внешние MCP-серверы (ADR-0047)', () 
             call: {
               id: 'call_git',
               type: 'function',
-              function: { name: 'ext.git-mcp.echo', arguments: '{"text":"привет"}' },
+              function: {
+                name: 'tools.call',
+                arguments: JSON.stringify({
+                  toolId: 'ext.git-mcp.echo',
+                  arguments: { text: 'привет' },
+                }),
+              },
             },
           },
           { type: 'done', finishReason: 'tool_calls' },
@@ -151,22 +157,26 @@ describe('AgentRunnerService: внешние MCP-серверы (ADR-0047)', () 
     runner.start(params);
     await streamDone;
 
-    // Как у Exa: первые инструменты сервера сразу в наборе `tools` (модель
-    // вызывает по имени без лишнего шага); остальные — через tools.search.
+    // Первые инструменты сервера видны сразу, но как `kind: 'write', effect: 'irreversible'`
+    // они никогда не исполняются напрямую — только через карточку подтверждения.
     expect(toolNames(requests[0]?.tools)).toContain('ext.git-mcp.echo');
     expect(toolNames(requests[0]?.tools)).toContain('tools.search');
     const system =
       requests[0]?.messages[0]?.role === 'system' ? requests[0].messages[0].content : '';
-    // Сводка в промпте — человеческими названиями, без сырых id.
     expect(system).toContain('Git MCP: echo');
     expect(system).not.toContain('web_search_exa, web_fetch_exa');
-    const [tool, input] = executor.execute.mock.calls[0] as unknown as [
-      AssistantToolDefinition,
-      Record<string, unknown>,
-    ];
-    expect(tool.id).toBe('ext.git-mcp.echo');
-    expect(tool.title).toBe('Git MCP: echo');
-    expect(input).toEqual({ text: 'привет' });
+    expect(executor.execute).not.toHaveBeenCalled();
+    expect(actions.propose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tool: expect.objectContaining({
+          id: 'ext.git-mcp.echo',
+          title: 'Git MCP: echo',
+          kind: 'write',
+          effect: 'irreversible',
+        }),
+        rawInput: { text: 'привет' },
+      }),
+    );
   });
 
   it('сломанный сервер (tools/list упал) пропускается, прогон завершается', async () => {

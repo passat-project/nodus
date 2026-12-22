@@ -163,6 +163,11 @@ const envSchema = z
       unquoteOrUndefined,
       z.stringbool().optional().default(true),
     ),
+    /** Разрешённые локальные хосты (host или host:port через запятую) для self-hosted LLM-провайдеров (Ollama/vLLM). */
+    ASSISTANT_LOCAL_LLM_ALLOWLIST: z.preprocess(
+      unquoteOrUndefined,
+      z.string().max(1000).optional(),
+    ),
     /** Локальная транскрибация голосовых сообщений (STT, #1241, профиль `ai-stt`). */
     STT_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()),
     STT_BASE_URL: z

@@ -31,6 +31,13 @@ export const memorySaveTool = defineTool({
   kind: 'read',
   hot: false,
   input: saveInput,
+  card: {
+    title: 'Сохранить в личный блокнот',
+    summary: () => 'Добавить новую запись в личный блокнот ассистента',
+    fields: (input) => [{ label: 'Запись', value: String(input.text ?? '').slice(0, 300) }],
+    consequences:
+      'Запись будет учитываться в следующих диалогах; её можно удалить в окне «Блокнот».',
+  },
   handler: async (input, ctx) => {
     if (!ctx.memory) return { text: 'Блокнот недоступен в этом режиме' };
     const result = await ctx.memory.save(input.text);
@@ -84,6 +91,12 @@ export const memoryForgetTool = defineTool({
   kind: 'read',
   hot: false,
   input: forgetInput,
+  card: {
+    title: 'Удалить запись из блокнота',
+    summary: () => 'Архивировать запись из личного блокнота ассистента',
+    fields: (input) => [{ label: 'Идентификатор', value: String(input.id ?? '') }],
+    consequences: 'Запись перестанет учитываться в будущих диалогах.',
+  },
   handler: async (input, ctx) => {
     if (!ctx.memory) return { text: 'Блокнот недоступен в этом режиме' };
     const removed = await ctx.memory.forget(input.id);

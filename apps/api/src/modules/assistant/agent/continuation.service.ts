@@ -15,6 +15,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { AssistantRepository, type ActionBatchRow } from '../assistant.repository.js';
+import { RunBusService } from '../run-bus.service.js';
 import type { ScreenContext } from '../tools/tool-definition.js';
 import { AgentRunnerService } from './agent-runner.service.js';
 import { RunCompletionNotifier } from './run-completion.js';
@@ -71,6 +72,7 @@ export class AssistantContinuationService implements OnModuleInit {
     private readonly logger: PinoLogger,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+    @Optional() private readonly bus?: RunBusService,
   ) {
     this.logger.setContext(AssistantContinuationService.name);
     this.completion.register((sessionId) => {
@@ -229,13 +231,29 @@ export class AssistantContinuationService implements OnModuleInit {
     return this.pendingResumes.has(sessionId);
   }
 
+  /** Снимает отложенное продолжение конкретной сессии и возвращает отменённый `runId` (если был). */
+  async cancelBySession(sessionId: string): Promise<string | null> {
+    const pending = this.pendingResumes.get(sessionId);
+    if (!pending) return null;
+    this.pendingResumes.delete(sessionId);
+    await this.cancelReservedRun(pending.runId);
+    return pending.runId;
+  }
+
   /** Снимает все отложенные продолжения пользователя при деактивации или отзыве прав (SEC-16). */
   async cancelByUser(userId: string): Promise<void> {
     const entries = [...this.pendingResumes.entries()].filter(([, p]) => p.user.id === userId);
     for (const [sessionId, pending] of entries) {
       this.pendingResumes.delete(sessionId);
-      await this.repo.cancelQueuedRun(pending.runId).catch(() => undefined);
+      await this.cancelReservedRun(pending.runId);
     }
+  }
+
+  /** Отменяет зарезервированный queued-прогон и оповещает подключённый SSE-поток. */
+  private async cancelReservedRun(runId: string): Promise<void> {
+    await this.repo.cancelQueuedRun(runId).catch(() => undefined);
+    await this.bus?.publish(runId, 'run.cancelled', { workMs: null }).catch(() => undefined);
+    this.bus?.close(runId);
   }
 
   /**
@@ -257,9 +275,13 @@ export class AssistantContinuationService implements OnModuleInit {
         // Модули читаем до снятия резерва: сбой не оставит пачку в `continued`.
         const features = await this.featureFlags.enabledModules();
         this.pendingResumes.delete(sessionId);
-        // SEC-16: перепроверяем флаг, активность и актуальное право assistant.use перед стартом.
-        if (!(await this.canResumeUser(pending.user.id))) {
-          await this.repo.cancelQueuedRun(pending.runId).catch(() => undefined);
+        // SEC-16: перепроверяем флаг, активность и свежие права (без кэша) перед стартом.
+        const freshPermissions = await this.resolveFreshPermissions(
+          pending.user.id,
+          pending.user.permissions,
+        );
+        if (!freshPermissions) {
+          await this.cancelReservedRun(pending.runId);
           return;
         }
         // «Стоп» мог отменить зарезервированный прогон, пока печатался
@@ -272,13 +294,29 @@ export class AssistantContinuationService implements OnModuleInit {
           await this.repo.deleteRun(pending.runId);
           return;
         }
-        await this.start(pending.user, pending.authorization, batch, pending.runId, 0, features);
+        // За время ожидания в пачке могли появиться новые нерешённые карточки — не стартуем преждевременно.
+        const { pending: remainingPending } = await this.repo.countActionsByMessage(
+          pending.messageId,
+          pending.user.id,
+        );
+        if (remainingPending > 0) {
+          await this.cancelReservedRun(pending.runId);
+          return;
+        }
+        await this.start(
+          { ...pending.user, permissions: [...freshPermissions] },
+          pending.authorization,
+          batch,
+          pending.runId,
+          0,
+          features,
+        );
       });
     } catch (error) {
       // Сбой старта не должен оставлять вечный резерв: снимаем его и
       // возвращаем пачку в работу («Продолжить сейчас» остаётся у сотрудника).
       this.pendingResumes.delete(sessionId);
-      await this.repo.cancelQueuedRun(waiting.runId).catch(() => undefined);
+      await this.cancelReservedRun(waiting.runId);
       this.logger.warn(
         { err: error, sessionId, messageId: waiting.messageId },
         'Deferred continuation failed',
@@ -318,22 +356,26 @@ export class AssistantContinuationService implements OnModuleInit {
     );
   }
 
-  /** Проверка актуального доступа пользователя к ассистенту перед отложенным стартом (SEC-16). */
-  private async canResumeUser(userId: string): Promise<boolean> {
+  /** Проверка актуального доступа пользователя и загрузка свежих прав перед отложенным стартом (SEC-16). */
+  private async resolveFreshPermissions(
+    userId: string,
+    fallbackPermissions: readonly string[],
+  ): Promise<readonly string[] | null> {
     if (
       typeof this.featureFlags.isEnabled === 'function' &&
       !(await this.featureFlags.isEnabled('assistant'))
     ) {
-      return false;
+      return null;
     }
     if (this.profiles) {
       const active = await this.profiles.filterActiveUserIds([userId]);
-      if (!active.includes(userId)) return false;
+      if (!active.includes(userId)) return null;
     }
     if (this.roles) {
-      const perms = await this.roles.effectivePermissions(userId);
-      if (!perms.includes(Permission.ASSISTANT_USE)) return false;
+      const perms = await this.roles.effectivePermissions(userId, undefined, { fresh: true });
+      if (!perms.includes(Permission.ASSISTANT_USE)) return null;
+      return perms;
     }
-    return true;
+    return fallbackPermissions;
   }
 }

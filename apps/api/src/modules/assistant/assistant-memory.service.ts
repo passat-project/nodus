@@ -118,7 +118,21 @@ export class AssistantMemoryService {
         const rows = await this.repo.listMemories(userId, ASSISTANT_LIMITS.maxMemories);
         return rows.map(toMemoryDto);
       },
-      forget: (id) => this.repo.archiveMemory(userId, id),
+      forget: async (id) => {
+        const archived = await this.repo.archiveMemory(userId, id);
+        if (archived) {
+          await this.audit
+            .append({
+              actorId: userId,
+              action: 'assistant.memory_forget',
+              entityType: 'assistant_memory',
+              entityId: id,
+              details: { viaAi: true, runId },
+            })
+            .catch(() => undefined);
+        }
+        return archived;
+      },
     };
   }
 }
