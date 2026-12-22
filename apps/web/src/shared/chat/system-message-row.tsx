@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   CalendarClock,
   CornerDownRight,
+  CornerUpLeft,
   Image,
   Info,
   Mail,
@@ -32,7 +33,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useViewerHost } from '../files/viewer-host.js';
 import { JournalBlockFrame } from './journal-block-frame.js';
 import { useJumpStore } from './jump-store.js';
-import { LinkifiedText } from './message-text.js';
+import { LinkifiedEntityText } from './message-text.js';
 
 /** Иконка системной строки по типу события (чётный размер `0.7rem` = 14px при 1rem=20px). */
 function systemEventIcon(block: SystemBlock | null): ReactNode {
@@ -150,6 +151,26 @@ export function SystemMessageRow({
     useJumpStore.getState().request(message.conversationId, targetPinId, message.threadRootId);
   };
 
+  // Переход к сообщению-источнику (#1501): компактная строчная ссылка в том же
+  // потоке `JournalBlockFrame` (эталон — `chat_message_pinned`), без тяжёлого
+  // `ReplyHeader` и цветной заливки поверх обоев чата.
+  const reply = message.reply;
+  const replyAnchorId = message.replyToId ?? reply?.id ?? null;
+  const canJumpToReply = replyAnchorId !== null && !reply?.obliterated;
+  const replyTitle =
+    reply && !reply.deleted && !reply.obliterated
+      ? (reply.author
+          ? `${reply.author.displayName}: ${reply.quoteText ?? reply.text}`
+          : (reply.quoteText ?? reply.text)
+        )
+          .trim()
+          .slice(0, 160)
+      : undefined;
+  const jumpToReply = () => {
+    if (!replyAnchorId) return;
+    useJumpStore.getState().request(message.conversationId, replyAnchorId, message.threadRootId);
+  };
+
   return (
     <JournalBlockFrame
       message={message}
@@ -157,59 +178,79 @@ export function SystemMessageRow({
       systemActor={systemActor}
       showDate={showDate}
       header={
-        isPinnedEvent ? (
-          <button
-            type="button"
-            onClick={jumpToPinned}
-            className="inline cursor-pointer text-left text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-          >
-            {label}
-          </button>
-        ) : isTaskFilesAdded && block?.files ? (
-          <span>
-            {taskFilesPrefix}:{' '}
-            {block.files.map((file, index) => (
-              <span key={`${file.fileId}:${index}`}>
-                {index > 0 ? ', ' : null}
-                {file.url ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      viewer.open({
-                        fileId: file.fileId,
-                        name: file.name,
-                        mime: file.mime ?? 'application/octet-stream',
-                        size: file.size ?? 0,
-                        url: file.url!,
-                        pdfUrl: file.pdfUrl ?? null,
-                      })
-                    }
-                    className="inline cursor-pointer text-left text-foreground underline-offset-2 hover:underline"
-                  >
-                    {file.name}
-                  </button>
-                ) : (
-                  <span
-                    title={ui.tasks.files.fileRemovedTooltip}
-                    className="text-muted-foreground/70 line-through"
-                  >
-                    {file.name}
-                  </span>
-                )}
-              </span>
-            ))}
-          </span>
-        ) : (
-          <span className={cn(block?.event === 'task_overdue' && 'font-medium text-warning')}>
-            {!block || block.event === 'legacy' ? <LinkifiedText text={label} /> : label}
-          </span>
-        )
+        <>
+          {isPinnedEvent ? (
+            <button
+              type="button"
+              onClick={jumpToPinned}
+              className="inline cursor-pointer text-left text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {label}
+            </button>
+          ) : isTaskFilesAdded && block?.files ? (
+            <span>
+              {taskFilesPrefix}:{' '}
+              {block.files.map((file, index) => (
+                <span key={`${file.fileId}:${index}`}>
+                  {index > 0 ? ', ' : null}
+                  {file.url ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        viewer.open({
+                          fileId: file.fileId,
+                          name: file.name,
+                          mime: file.mime ?? 'application/octet-stream',
+                          size: file.size ?? 0,
+                          url: file.url!,
+                          pdfUrl: file.pdfUrl ?? null,
+                        })
+                      }
+                      className="inline cursor-pointer text-left text-foreground underline-offset-2 hover:underline"
+                    >
+                      {file.name}
+                    </button>
+                  ) : (
+                    <span
+                      title={ui.tasks.files.fileRemovedTooltip}
+                      className="text-muted-foreground/70 line-through"
+                    >
+                      {file.name}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span className={cn(block?.event === 'task_overdue' && 'font-medium text-warning')}>
+              {!block || block.event === 'legacy' ? <LinkifiedEntityText text={label} /> : label}
+            </span>
+          )}
+          {canJumpToReply ? (
+            <span className="whitespace-nowrap">
+              <span aria-hidden>{'\u00A0· '}</span>
+              <button
+                type="button"
+                onClick={jumpToReply}
+                title={replyTitle}
+                className="inline cursor-pointer text-left text-foreground/80 underline decoration-current/35 decoration-1 underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-none focus-visible:underline"
+              >
+                <CornerUpLeft
+                  className="mr-0.5 inline size-[0.65rem] align-[-0.1em]"
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+                {ui.chat.systemMessage.sourceMessageLink}
+              </button>
+            </span>
+          ) : null}
+        </>
       }
     >
       {note ? (
         <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
           {note.label ? <span className="text-muted-foreground">{note.label}: </span> : null}
-          <LinkifiedText text={note.text} />
+          <LinkifiedEntityText text={note.text} />
         </p>
       ) : null}
     </JournalBlockFrame>
