@@ -91,7 +91,10 @@ describe('Голосовая строка композера (#1172/#1301)', () 
     );
 
     expect(screen.getByText('0:12')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Поставить запись на паузу' }));
+    const pauseRecord = screen.getByRole('button', { name: 'Поставить запись на паузу' });
+    // Значок паузы — PauseGlyph (целочисленный viewBox 16), не lucide 24 (#1558 п.7).
+    expect(pauseRecord.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 16 16');
+    fireEvent.click(pauseRecord);
     expect(onPause).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Удалить запись' }));
     expect(onDiscard).toHaveBeenCalledTimes(1);

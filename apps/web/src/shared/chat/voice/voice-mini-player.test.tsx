@@ -68,7 +68,10 @@ describe('VoiceMiniPlayer', () => {
 
     // Пауза по клику
     const toggleSpy = vi.spyOn(useVoicePlayerStore.getState(), 'toggle');
-    fireEvent.click(screen.getByRole('button', { name: ui.chat.voicePause }));
+    const pauseBtn = screen.getByRole('button', { name: ui.chat.voicePause });
+    // Значок паузы — PauseGlyph (целочисленный viewBox 16), не lucide 24 (#1558 п.7).
+    expect(pauseBtn.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 16 16');
+    fireEvent.click(pauseBtn);
     expect(toggleSpy).toHaveBeenCalledWith(TRACK);
 
     // Смена скорости 1× → 1.5×
