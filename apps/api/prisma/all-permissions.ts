@@ -26,7 +26,9 @@ export const ALL_PERMISSIONS = [
   'user.manage',
   'role.manage',
   'dictionary.manage',
-  // #55: права корреспонденции v3; админу — миграцией 20261031120000_correspondence_permissions.
+  // #55, #1757: `correspondence.register` выдаётся системной роли «Канцелярия» (`office`)
+  // и исключено из дефолта «Администратора» (как `absence.approve` #1485);
+  // админу оставлено `correspondence.resolve`.
   'correspondence.register',
   'correspondence.resolve',
   // #461: конфиденциальные письма — каталог, никому по умолчанию (В3).
