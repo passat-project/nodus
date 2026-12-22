@@ -30,26 +30,37 @@ const MAX_MESSAGE_ENTITY_LINKS = 10;
 const MAX_FEED_PREVIEW_ENTITY_LINKS = 3;
 /** Максимум уникальных пассивных инлайн-ссылок в сниппете списка проектов/бесед. */
 const MAX_LIST_PASSIVE_ENTITY_LINKS = 2;
+/** Максимум уникальных инлайн-чипов сущностей в одной системной строке ленты (#1501). */
+const MAX_SYSTEM_ENTITY_LINKS = 3;
 
 /** Ключ сущности для дедупликации и лимитирования разворачиваемых ссылок. */
 function entityKey(entity: string, id: string): string {
-  return `${entity}:${id}`;
+  return `${entity}:${id.toLowerCase()}`;
 }
 
 /**
- * Собирает множество первых `limit` уникальных зарегистрированных сущностей в тексте.
+ * Собирает множество первых `limit` уникальных зарегистрированных сущностей из токенов.
  * Чистая функция без мутаций во время рендера: гарантирует жёсткий потолок уникальных
  * сетевых запросов на сообщение/сниппет при повторных рендерах и повторах одной ссылки.
  */
-function collectAllowedEntityKeys(text: string, limit: number): Set<string> {
+function collectAllowedEntityKeysFromTokens(
+  tokens: EntityTokenSegment[],
+  limit: number,
+): Set<string> {
   const allowed = new Set<string>();
-  for (const token of parseEntityTokens(text)) {
+  if (limit <= 0) return allowed;
+  for (const token of tokens) {
     if (token.kind !== 'entity') continue;
     if (!linkPreviewFor(token.entity)) continue;
     allowed.add(entityKey(token.entity, token.id));
     if (allowed.size >= limit) break;
   }
   return allowed;
+}
+
+/** Удобная обёртка над `collectAllowedEntityKeysFromTokens` для сырой строки. */
+function collectAllowedEntityKeys(text: string, limit: number): Set<string> {
+  return collectAllowedEntityKeysFromTokens(parseEntityTokens(text), limit);
 }
 
 /**
@@ -190,6 +201,35 @@ export function InlineEntityText({
 
   if (allowedKeys.size === 0) return <>{text}</>;
   return <>{renderEntityTokens(tokens, 'et', allowedKeys, (value) => value, passive)}</>;
+}
+
+/**
+ * Текст с автоссылками http(s) И инлайн-чипами сущностей портала (#1501):
+ * для компактных системных строк (`SystemMessageRow`) — `portal://<вид>/<uuid>`
+ * и `?cards=<вид>:<uuid>` разворачиваются через реестр `linkPreviewFor`,
+ * обычные `https://...` остаются ссылками `UrlLink`. Потолок `maxLinks` (по
+ * умолчанию 3) защищает от лишних GET-запросов превью (#1412).
+ */
+export function LinkifiedEntityText({
+  text,
+  maxLinks = MAX_SYSTEM_ENTITY_LINKS,
+}: {
+  text: string;
+  maxLinks?: number;
+}) {
+  const tokens = useMemo(() => parseEntityTokens(text), [text]);
+  const allowedKeys = useMemo(
+    () => collectAllowedEntityKeysFromTokens(tokens, maxLinks),
+    [tokens, maxLinks],
+  );
+  if (allowedKeys.size === 0) return <LinkifiedText text={text} />;
+  return (
+    <>
+      {renderEntityTokens(tokens, 'let', allowedKeys, (value, key) =>
+        renderPlainWithUrls(value, key),
+      )}
+    </>
+  );
 }
 
 /** Одиночный эмодзи сообщения (#130, канон Telegram single-emoji): крупный
