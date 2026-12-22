@@ -19,6 +19,7 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -30,6 +31,7 @@ import {
 } from '../../../core/ports/file-text-purger.port.js';
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -181,6 +183,17 @@ export class MessagesService {
         );
         if (!feedAccess.allowed) throw DomainException.notFound('Conversation not found');
       }
+    }
+    if (AiPrivacyContext.shouldExcludeConfidential()) {
+      const confidential = await isConfidentialConversation(
+        this.conversations,
+        this.letterChat,
+        this.taskChat,
+        conversationId,
+        undefined,
+        this.projectReader,
+      );
+      if (confidential) throw DomainException.notFound('Conversation not found');
     }
     const beforeSeq = query.cursor
       ? BigInt(decodeCursor(query.cursor, messageCursorSchema).s)
@@ -398,6 +411,9 @@ export class MessagesService {
       undefined,
       this.projectReader,
     );
+    if (AiPrivacyContext.shouldExcludeConfidential() && confidential) {
+      throw DomainException.notFound('Conversation not found');
+    }
     const broadcastProjectActivity = await canBroadcastProjectActivity(
       this.conversations,
       this.letterChat,
@@ -481,6 +497,11 @@ export class MessagesService {
     messageId: string,
     body: EditMessageBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
+    await assertConversationVisibleForAi(this.conversations, conversationId, {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    });
     const mentionMatches = await resolveMentionTargets(
       this.userProfiles,
       this.conversations,

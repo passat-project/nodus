@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
@@ -137,6 +138,9 @@ export class KbAccessService {
     actorId: string,
   ): boolean {
     if (!spaceAccess.canRead) return false;
+    if (AiPrivacyContext.shouldExcludeConfidential() && page.status !== 'published') {
+      return false;
+    }
     if (page.status === 'published') return true;
     return spaceAccess.canEdit || page.authorId === actorId;
   }
@@ -259,6 +263,12 @@ export class KbAccessService {
     if (!state || !ctx.projectScope.visibleProjectIds.includes(space.projectId)) {
       return NO_ACCESS;
     }
+    if (
+      AiPrivacyContext.shouldExcludeConfidential() &&
+      (state.visibility !== 'open' || space.archivedAt !== null || state.status === 'archived')
+    ) {
+      return NO_ACCESS;
+    }
 
     const roles = ctx.projectRoles[space.projectId] ?? [];
     const isProjectManager =
@@ -321,6 +331,7 @@ export class KbAccessService {
       actor.permissions.includes(Permission.KB_MANAGE_ALL) || space.curatorId === actor.id;
 
     if (space.archivedAt) {
+      if (AiPrivacyContext.shouldExcludeConfidential()) return NO_ACCESS;
       if (!canManage) return NO_ACCESS;
       return {
         canRead: true,

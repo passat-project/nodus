@@ -41,8 +41,13 @@ export interface RoleMembershipReader {
   /** Активные сотрудники — держатели права (#55): адресаты «сверху» в
    *  регистрации письма — держатели `correspondence.resolve`. Учитывает
    *  прямые роли и роли управленческих подразделений (та же семантика, что
-   *  `effectivePermissions`, но одним запросом на всех). По ФИО. */
-  holdersOf(permission: Permission, tx?: TransactionClient): Promise<PermissionHolder[]>;
+   *  `effectivePermissions`, но одним запросом на всех). По ФИО.
+   *  `opts.fresh = true` обходит 30-секундный кэш (обязательно в обработчиках отзыва прав). */
+  holdersOf(
+    permission: Permission,
+    tx?: TransactionClient,
+    opts?: { fresh?: boolean },
+  ): Promise<PermissionHolder[]>;
 
   /** Ссылки на роли по списку ID (#1208): для валидации и подписей правил доступа БЗ. */
   roleRefs?(

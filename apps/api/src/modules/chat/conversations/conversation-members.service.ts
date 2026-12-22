@@ -3,7 +3,7 @@
  * транзакционные операции под `lockConversation` — add/updateRole/remove/leave —
  * рядом с общим резолвером активных участников и передачей роли `owner`).
  */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   CHAT_EVENTS,
@@ -22,9 +22,17 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { CONVERSATION_ROLE_RANK } from '../permissions.js';
+import { assertConversationVisibleForAi } from './conversation-ai-privacy.js';
 import { requireConversationAction } from './conversation-guards.js';
 import { ConversationItemMapper } from './conversation-item.mapper.js';
+import { mapConversationMembers } from './conversation-members.mapper.js';
 import { ConversationsRepository } from './conversations.repository.js';
 import { ConversationsWriteRepository } from './conversations-write.repository.js';
 import { ConversationMembersRepository } from './conversation-members.repository.js';
@@ -62,6 +70,9 @@ export class ConversationMembersService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   /** Список участников с ролями: только член беседы; поиск — по отображаемому
@@ -75,6 +86,7 @@ export class ConversationMembersService {
     if (!(await this.repo.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
+    await this.assertAiVisible(conversationId);
     let searchUserIds: string[] | undefined;
     if (query.search) {
       searchUserIds = (await this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS)).map(
@@ -122,6 +134,7 @@ export class ConversationMembersService {
       'group',
       'project_channel',
     ]);
+    await this.assertAiVisible(conversationId);
     // Только действующие сотрудники (#343): уволенного в беседу не добавить.
     const known = new Set(await this.userProfiles.filterActiveUserIds([...new Set(body.userIds)]));
     const existing = new Set((await this.repo.listMembers([conversationId])).map((m) => m.userId));
@@ -175,6 +188,7 @@ export class ConversationMembersService {
         ['group', 'project_channel'],
         tx,
       );
+      await this.assertAiVisible(conversationId, tx);
       const current = await this.repo.findMembership(conversationId, memberUserId, tx);
       if (!current) throw DomainException.notFound('Member not found');
       if (current.role === 'owner') {
@@ -336,24 +350,22 @@ export class ConversationMembersService {
   }
 
   /** Строки участия → DTO участников (профили — read-порт справочника). */
-  private async toMembers(
+  private toMembers(
     rows: Array<{ userId: string; role: string; joinedAt: Date }>,
   ): Promise<ConversationMember[]> {
-    if (rows.length === 0) return [];
-    const refs = new Map(
-      (await this.userProfiles.findRefs(rows.map((r) => r.userId))).map((r) => [r.id, r]),
-    );
-    return rows.flatMap((row) => {
-      const user = refs.get(row.userId);
-      return user
-        ? [
-            {
-              user,
-              role: row.role as ConversationMember['role'],
-              joinedAt: row.joinedAt.toISOString(),
-            },
-          ]
-        : [];
-    });
+    return mapConversationMembers(rows, this.userProfiles);
+  }
+
+  /** Проверяет доступность беседы для облачного ИИ-ассистента (fail-closed). */
+  private assertAiVisible(
+    conversationId: string,
+    tx?: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
+  ): Promise<void> {
+    const ports = {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    };
+    return assertConversationVisibleForAi(this.repo, conversationId, ports, tx);
   }
 }

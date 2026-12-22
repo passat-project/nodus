@@ -12,7 +12,7 @@ import {
 
 import { SecretBoxService } from '../../../core/crypto/secret-box.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { McpClient, McpError } from './mcp-client.js';
+import { assertAllowedEndpoint, McpClient, McpError } from './mcp-client.js';
 import { McpSettingsRepository, type McpServerRow } from './mcp-settings.repository.js';
 
 /** Таймаут проверки соединения: администратор ждёт ответа на экране. */
@@ -51,6 +51,13 @@ export class McpSettingsService {
   async put(body: AssistantMcpBody): Promise<AssistantMcpResponse> {
     const existing = new Map((await this.repo.findServers()).map((row) => [row.id, row]));
     const servers = body.servers.map((input, index) => {
+      try {
+        assertAllowedEndpoint(input.url);
+      } catch (error) {
+        const message =
+          error instanceof McpError ? error.message : 'Адрес MCP-сервера не прошёл проверку';
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, message, { field: 'url' });
+      }
       const current = input.id ? existing.get(input.id) : undefined;
       if (input.apiKey && input.clearKey) {
         throw new DomainException(
@@ -110,8 +117,9 @@ export class McpSettingsService {
     const started = Date.now();
     try {
       const client = this.clientForRow(row);
-      const info = await client.initialize();
-      const tools = await client.listTools();
+      const signal = AbortSignal.timeout(TEST_TIMEOUT_MS);
+      const info = await client.initialize(signal);
+      const tools = await client.listTools(signal);
       return {
         ok: true,
         latencyMs: Date.now() - started,

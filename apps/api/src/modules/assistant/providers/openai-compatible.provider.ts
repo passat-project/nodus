@@ -1,5 +1,6 @@
 import type { AssistantModelCatalogItem } from '@nodus/contracts';
 
+import { pinnedFetch, SsrfBlockedError } from '../../../core/http/ssrf-fetch.js';
 import { normalizeModelCatalog } from './model-catalog.js';
 import {
   LlmProviderError,
@@ -8,9 +9,26 @@ import {
   type LlmStreamEvent,
   type LlmToolCall,
 } from './llm-provider.port.js';
+import {
+  isOpenRouterBaseUrl,
+  parseOpenAiChatFrame,
+  safeProviderExtra,
+} from './openai-compatible.chunk.js';
+import { assertAllowedProviderUrl } from './provider-endpoint-guard.js';
+import {
+  normalizedProviderError,
+  readBoundedText,
+  redactProviderSecret,
+  sanitizeCustomHeaders,
+} from './provider-http.helpers.js';
 import { SseParser } from './sse-parser.js';
 
-/** Настройки подключения — из записи провайдера (ключа в открытом виде). */
+/** Потолки потокового чтения ответов провайдера. */
+const MAX_MODELS_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES = 8 * 1024;
+const MAX_STREAM_BYTES = 8 * 1024 * 1024;
+
+/** Настройки подключения — из записи провайдера (ключ в открытом виде). */
 export interface OpenAiProviderConfig {
   baseUrl: string;
   authType: 'bearer' | 'x-api-key';
@@ -19,60 +37,10 @@ export interface OpenAiProviderConfig {
   headers: { name: string; value: string }[];
   /** Таймаут одного HTTP-обращения к провайдеру (не прогона целиком). */
   requestTimeoutMs?: number;
-}
-
-/** Ошибка провайдера по HTTP-статусу — человеческий код для UI. */
-function providerError(status: number, detail: string): LlmProviderError {
-  const safe = detail.slice(0, 300).replace(/\s+/g, ' ').trim();
-  if (status === 401 || status === 403) {
-    return new LlmProviderError('provider_auth', `Ключ провайдера отклонён (${status})`, status);
-  }
-  if (status === 429) {
-    return new LlmProviderError(
-      'provider_rate_limited',
-      `Провайдер ограничил частоту запросов (${status})`,
-      status,
-    );
-  }
-  if (status >= 500) {
-    return new LlmProviderError('provider_unavailable', `Провайдер недоступен (${status})`, status);
-  }
-  return new LlmProviderError(
-    'provider_error',
-    safe ? `Ошибка провайдера (${status}): ${safe}` : `Ошибка провайдера (${status})`,
-    status,
-  );
-}
-
-/** Ответ Chat Completions (стриминговый чанк) — только читаемые поля. */
-interface ChatChunk {
-  choices?: {
-    index?: number;
-    delta?: {
-      content?: string | null;
-      /** Размышления модели: OpenRouter/DeepSeek шлют `reasoning`,
-       *  vLLM и часть локальных — `reasoning_content`. */
-      reasoning?: string | null;
-      reasoning_content?: string | null;
-      tool_calls?: {
-        index?: number;
-        id?: string;
-        function?: { name?: string; arguments?: string };
-      }[];
-    };
-    finish_reason?: string | null;
-  }[];
-  usage?: {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    /** OpenAI / OpenRouter / DeepSeek (OpenAI-compatible) детализация кэша промпта. */
-    prompt_tokens_details?: { cached_tokens?: number } | null;
-    /** Официальный DeepSeek API (`prompt_cache_hit_tokens`). */
-    prompt_cache_hit_tokens?: number;
-    /** Anthropic-совместимые шлюзы (`cache_read_input_tokens`). */
-    cache_read_input_tokens?: number;
-  } | null;
-  error?: { message?: string } | string;
+  /** Явный список разрешённых локальных хостов (для self-hosted LLM). */
+  localAllowlist?: readonly string[];
+  /** Переопределение транспорта (используется в unit-тестах). */
+  fetchImpl?: typeof fetch;
 }
 
 /**
@@ -103,7 +71,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       // `extra` модели (reasoning, max_completion_tokens…) не может переопределить
       // сам запрос: иначе настройка модели подменила бы диалог или сняла
       // стриминг/инструменты (#891).
-      ...safeExtra(request.extra),
+      ...safeProviderExtra(request.extra),
     };
 
     const response = await this.chatRequest(body, request.signal, request.sessionId);
@@ -113,64 +81,29 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     let finishReason: string | null = null;
 
     const handle = (frameData: string): LlmStreamEvent[] => {
-      if (frameData === '[DONE]') return [];
-      let chunk: ChatChunk;
-      try {
-        chunk = JSON.parse(frameData) as ChatChunk;
-      } catch {
-        return [];
-      }
-      if (chunk.error) {
-        const message =
-          typeof chunk.error === 'string' ? chunk.error : (chunk.error.message ?? 'provider error');
-        throw new LlmProviderError('provider_error', message.slice(0, 300));
-      }
-      const events: LlmStreamEvent[] = [];
-      if (chunk.usage) {
-        const cachedInputTokens =
-          chunk.usage.prompt_tokens_details?.cached_tokens ??
-          chunk.usage.prompt_cache_hit_tokens ??
-          chunk.usage.cache_read_input_tokens ??
-          null;
-        events.push({
-          type: 'usage',
-          inputTokens: chunk.usage.prompt_tokens ?? null,
-          outputTokens: chunk.usage.completion_tokens ?? null,
-          ...(cachedInputTokens !== null ? { cachedInputTokens } : {}),
-        });
-      }
-      for (const choice of chunk.choices ?? []) {
-        const delta = choice.delta;
-        const reasoning = delta?.reasoning ?? delta?.reasoning_content;
-        if (reasoning) events.push({ type: 'reasoning.delta', text: reasoning });
-        if (delta?.content) events.push({ type: 'text.delta', text: delta.content });
-        for (const part of delta?.tool_calls ?? []) {
-          const index = part.index ?? 0;
-          const current = calls.get(index) ?? {
-            id: part.id ?? `call_${index}`,
-            type: 'function' as const,
-            function: { name: '', arguments: '' },
-          };
-          if (part.id) current.id = part.id;
-          if (part.function?.name) current.function.name += part.function.name;
-          if (part.function?.arguments) current.function.arguments += part.function.arguments;
-          calls.set(index, current);
-        }
-        if (choice.finish_reason) finishReason = choice.finish_reason;
-      }
-      return events;
+      const parsed = parseOpenAiChatFrame(frameData, calls, this.config.apiKey);
+      if (parsed.finishReason) finishReason = parsed.finishReason;
+      return parsed.events;
     };
 
     const reader = response.body?.getReader();
     if (!reader) throw new LlmProviderError('provider_error', 'Провайдер не вернул поток');
     const decoder = new TextDecoder();
     let completed = false;
+    let totalStreamBytes = 0;
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) {
           completed = true;
           break;
+        }
+        totalStreamBytes += value.byteLength;
+        if (totalStreamBytes > MAX_STREAM_BYTES) {
+          throw new LlmProviderError(
+            'provider_unavailable',
+            'Поток ответа провайдера превысил допустимый размер',
+          );
         }
         for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
           for (const event of handle(frame.data)) yield event;
@@ -179,6 +112,20 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       for (const frame of parser.flush()) {
         for (const event of handle(frame.data)) yield event;
       }
+    } catch (error) {
+      if (error instanceof LlmProviderError) throw error;
+      if (request.signal.aborted) throw error;
+      if (error instanceof DOMException && error.name === 'TimeoutError') {
+        throw new LlmProviderError(
+          'provider_unavailable',
+          'Провайдер не ответил вовремя',
+          undefined,
+          {
+            cause: error,
+          },
+        );
+      }
+      throw error;
     } finally {
       // Потребитель мог прервать чтение (tool_choice/compaction/лимит) до конца
       // потока: отменяем тело ответа, иначе соединение висит до таймаута.
@@ -199,9 +146,17 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       signal,
     });
     if (!response.ok) {
-      throw providerError(response.status, await safeText(response));
+      await readBoundedText(response, MAX_ERROR_BODY_BYTES, false).catch(() => '');
+      throw normalizedProviderError(response.status);
     }
-    return normalizeModelCatalog(await response.json());
+    const rawText = await readBoundedText(response, MAX_MODELS_RESPONSE_BYTES, true);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new LlmProviderError('provider_error', 'Провайдер вернул некорректный каталог моделей');
+    }
+    return normalizeModelCatalog(parsed);
   }
 
   /**
@@ -223,7 +178,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       extraHeaders,
     });
     if (response.ok) return response;
-    const detail = await safeText(response);
+    const detail = redactProviderSecret(
+      await readBoundedText(response, MAX_ERROR_BODY_BYTES, false).catch(() => ''),
+      this.config.apiKey,
+    );
     if (response.status === 400 && /stream_options|unknown|unsupported/i.test(detail)) {
       const retry = await this.fetchWithTimeout(`${this.config.baseUrl}/chat/completions`, {
         method: 'POST',
@@ -232,9 +190,16 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         extraHeaders,
       });
       if (retry.ok) return retry;
-      throw providerError(retry.status, await safeText(retry));
+      await readBoundedText(retry, MAX_ERROR_BODY_BYTES, false).catch(() => '');
+      throw normalizedProviderError(retry.status);
     }
-    throw providerError(response.status, detail);
+    if (
+      response.status === 400 &&
+      /context.{0,30}(length|window|limit)|maximum context/i.test(detail)
+    ) {
+      throw new LlmProviderError('provider_error', 'Превышен размер контекста модели', 400);
+    }
+    throw normalizedProviderError(response.status);
   }
 
   private async fetchWithTimeout(
@@ -246,31 +211,54 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       extraHeaders?: Record<string, string>;
     },
   ): Promise<Response> {
+    let allowPrivate: boolean;
+    try {
+      allowPrivate = assertAllowedProviderUrl(
+        this.config.baseUrl,
+        this.config.localAllowlist,
+      ).isLocal;
+    } catch (error) {
+      throw new LlmProviderError(
+        'provider_error',
+        error instanceof Error ? error.message : 'Адрес провайдера запрещён политикой безопасности',
+      );
+    }
     const timeout = AbortSignal.timeout(this.config.requestTimeoutMs ?? 60_000);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     const headers: Record<string, string> = {
+      ...sanitizeCustomHeaders(this.config.headers),
       accept: 'application/json',
       ...(init.body ? { 'content-type': 'application/json' } : {}),
       ...(init.extraHeaders ?? {}),
-      ...Object.fromEntries(this.config.headers.map((header) => [header.name, header.value])),
     };
     if (this.config.apiKey) {
       if (this.config.authType === 'x-api-key') headers['x-api-key'] = this.config.apiKey;
       else headers.authorization = `Bearer ${this.config.apiKey}`;
     }
     try {
-      return await fetch(url, {
+      const requestInit: RequestInit = {
         method: init.method,
         headers,
         body: init.body ? JSON.stringify(init.body) : undefined,
         signal,
-        // 30x уводил бы запрос (и заголовки с ключом) на чужой хост:
-        // редирект провайдера — ошибка, а не переход (находка security #906).
         redirect: 'error',
-      });
+      };
+      if (this.config.fetchImpl) {
+        return await this.config.fetchImpl(url, requestInit);
+      }
+      return await pinnedFetch(url, requestInit, { allowPrivate });
     } catch (error) {
       // Отмена прогона не должна выглядеть как недоступность провайдера.
       if (init.signal?.aborted) throw error;
+      const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+      if (error instanceof SsrfBlockedError || cause instanceof SsrfBlockedError) {
+        throw new LlmProviderError(
+          'provider_error',
+          'Адрес провайдера заблокирован политикой сети',
+          undefined,
+          { cause: error },
+        );
+      }
       if (error instanceof DOMException && error.name === 'TimeoutError') {
         throw new LlmProviderError(
           'provider_unavailable',
@@ -289,42 +277,4 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       );
     }
   }
-}
-
-/** Тело ошибки провайдера — обрезанный текст (без утечки ключей/заголовков). */
-async function safeText(response: Response): Promise<string> {
-  try {
-    const text = await response.text();
-    return text.slice(0, 500);
-  } catch {
-    return '';
-  }
-}
-
-/** Определяет OpenRouter по hostname URL провайдера для безопасной передачи `session_id` в теле запроса. */
-function isOpenRouterBaseUrl(baseUrl: string): boolean {
-  try {
-    const host = new URL(baseUrl).hostname.toLowerCase();
-    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
-  } catch {
-    return false;
-  }
-}
-
-/** Поля запроса, которыми модель НЕ управляет: их задаёт движок. */
-const RESERVED_REQUEST_KEYS = new Set([
-  'model',
-  'messages',
-  'tools',
-  'tool_choice',
-  'stream',
-  'session_id',
-]);
-
-/** `extra` без зарезервированных полей: настройка модели — только параметры. */
-function safeExtra(extra: Record<string, unknown> | undefined): Record<string, unknown> {
-  if (!extra) return {};
-  return Object.fromEntries(
-    Object.entries(extra).filter(([key]) => !RESERVED_REQUEST_KEYS.has(key)),
-  );
 }

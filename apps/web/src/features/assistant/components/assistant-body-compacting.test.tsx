@@ -26,6 +26,7 @@ vi.mock('../api/assistant-api.js', () => ({
   mergeLiveMessage: (items: unknown[]) => items,
   recoverAssistantRun: vi.fn(),
   stopRunStream: vi.fn(),
+  clearPendingAttach: vi.fn(),
 }));
 vi.mock('../model/use-assistant-context.js', () => ({
   useAssistantContext: () => ({ moduleId: 'tasks', cardKind: null, cardId: null }),

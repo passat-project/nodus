@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { Plus, X, Zap } from 'lucide-react';
+import { Zap } from 'lucide-react';
 import { ErrorCode, ui, type AssistantMessage } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../shared/api-client.js';
@@ -9,7 +8,9 @@ import { toastApiError } from '../../../shared/api/error-toast.js';
 import { ChatComposer } from '../../../shared/chat/chat-composer.js';
 import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
 import { useScrollEndStore } from '../../../shared/chat/scroll-end-store.js';
+import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 import {
+  clearPendingAttach,
   isRunStreamActive,
   mergeLiveMessage,
   recoverAssistantRun,
@@ -27,9 +28,8 @@ import { useAssistantContext } from '../model/use-assistant-context.js';
 import { AssistantBatchStrip } from './assistant-batch-strip.js';
 import { AssistantBypassButton } from './assistant-bypass-button.js';
 import { ASSISTANT_SCROLL_SCOPE } from '../model/assistant-scroll.js';
-import { AssistantFeed, AssistantGlyph } from './assistant-feed.js';
-import { AssistantMemoryPicker } from './assistant-memory-picker.js';
-import { AssistantSessionPicker } from './assistant-session-picker.js';
+import { AssistantFeed } from './assistant-feed.js';
+import { AssistantBodyHeader } from './assistant-body-header.js';
 import { AssistantWelcome } from './assistant-welcome.js';
 import { transcribeAssistantVoice } from '../api/assistant-voice-api.js';
 
@@ -135,10 +135,20 @@ export function AssistantBody() {
   // обязана подписаться заново, иначе «печатается» замёрзнет навсегда.
   const recoveredRef = useRef<string | null>(null);
   useEffect(() => {
-    if (open) return;
-    stopRunStream();
-    recoveredRef.current = null;
+    if (!open) {
+      stopRunStream();
+      recoveredRef.current = null;
+    }
+    return () => {
+      stopRunStream();
+    };
   }, [open]);
+
+  // Смена диалога сбрасывает отметку подхвата, чтобы при возврате
+  // на незавершённый диалог лента заново подписалась на поток.
+  useEffect(() => {
+    recoveredRef.current = null;
+  }, [activeId]);
 
   // Незавершённый прогон (закрыли окно/перезагрузили во время ответа):
   // последнее сообщение ещё `streaming` — подцепляемся к его потоку, иначе
@@ -179,6 +189,8 @@ export function AssistantBody() {
   async function ask(text: string, onFail?: () => void) {
     const prompt = text.trim();
     if (!prompt || compacting) return;
+    const epoch = currentSessionEpoch();
+    const initialActiveId = activeId;
     // Режим «без подтверждений» — снимок на ОТПРАВКУ: включённый байпас
     // действует для этого вопроса, даже если диалог создаётся сейчас
     // (ADR-0048; сброс режима — при смене диалога/закрытии окна).
@@ -193,9 +205,15 @@ export function AssistantBody() {
       setPending(prompt);
       try {
         const session = await createSession.mutateAsync();
-        setActive(session.id);
+        if (currentSessionEpoch() !== epoch) return;
+        // Если пользователь успел переключиться на другую сессию во время создания,
+        // не перезаписываем выбранный им activeId.
+        if (useAssistantStore.getState().activeId === initialActiveId) {
+          setActive(session.id);
+        }
         sessionId = session.id;
       } catch {
+        if (currentSessionEpoch() !== epoch) return;
         setPending(null);
         onFail?.();
         return;
@@ -231,6 +249,8 @@ export function AssistantBody() {
       // временный пузырь первого вопроса.
       {
         onError: () => {
+          // После смены пользователя/выхода черновик прошлой сессии не возвращаем.
+          if (currentSessionEpoch() !== epoch) return;
           setPending(null);
           onFail?.();
         },
@@ -250,51 +270,19 @@ export function AssistantBody() {
   }
 
   function stop() {
+    stopRunStream();
+    clearPendingAttach();
     if (live) void cancelRun.mutateAsync(live.runId).catch(() => undefined);
-    useAssistantStore.getState().finishLive('cancelled');
+    useAssistantStore.getState().finishLive('cancelled', undefined, live?.runId);
   }
 
   return (
     <>
-      {/* Шапка — КАЛИБР ТОПБАРА h-14 МИНУС 1px верхнего бордюра окна
-          (замечание владельца 17.11.2026): бордюр не сдвигает контент, и
-          нижняя линия шапки пиксель-в-пиксель совпадает с разделителем
-          карточки мессенджера (h-14); линия графа на оси рисуется поверх
-          верхнего бордюра окна. */}
-      <header className="flex h-[calc(3.5rem-1px)] shrink-0 items-center gap-1 border-b border-border px-2.5 md:gap-2 md:px-3">
-        <AssistantGlyph className="size-7 shrink-0" />
-        {/* Телефон (#1283): название сессии строкой под заголовком — заголовок не выталкивает X на 360px. */}
-        <div className="flex min-w-0 flex-1 items-baseline gap-2 max-md:flex-col max-md:items-start max-md:gap-0">
-          <span className="max-w-full truncate text-sm font-semibold text-foreground md:shrink-0">
-            {strings.title}
-          </span>
-          <span className="min-w-0 max-w-full truncate text-label text-muted-foreground">
-            {active?.title ?? strings.newChat}
-          </span>
-        </div>
-        <AssistantMemoryPicker />
-        <AssistantSessionPicker onNewChat={newChat} />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground hover:bg-accent hover:text-foreground"
-          onClick={newChat}
-          aria-label={strings.newChat}
-          title={strings.newChat}
-        >
-          <Plus className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground hover:bg-accent hover:text-foreground"
-          onClick={() => setOpen(false)}
-          aria-label={strings.close}
-          title={strings.close}
-        >
-          <X className="size-4" />
-        </Button>
-      </header>
+      <AssistantBodyHeader
+        activeTitle={active?.title}
+        onNewChat={newChat}
+        onClose={() => setOpen(false)}
+      />
       <div className="chat-wallpaper flex min-h-0 flex-1 flex-col bg-chat-zone">
         {empty && !running ? (
           <AssistantWelcome hasCard={Boolean(ctx.cardKind)} onPick={(text) => void ask(text)} />

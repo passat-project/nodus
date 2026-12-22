@@ -71,6 +71,10 @@ function setup(graph: GraphNode[], visibleIds: string[] = graph.map((node) => no
       if (!node || !visibleIds.includes(id)) throw Object.assign(new Error('nf'), { status: 404 });
       return rowOf(node);
     }),
+    visibleIds: vi.fn(
+      async (_user: unknown, ids: readonly string[]) =>
+        new Set(ids.filter((id) => visibleIds.includes(id))),
+    ),
   };
   const service = new LettersTreeService(repo as never, relations as never, query as never);
   return { service, repo, relations };

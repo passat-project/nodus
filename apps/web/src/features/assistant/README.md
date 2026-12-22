@@ -153,8 +153,9 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 ## Файлы
 
 - `api/assistant-queries.ts` — ключи кэша, сессии и история диалога.
-- `api/assistant-api.ts` — отправка, SSE-подписка, подхват незавершённого
-  прогона, обработчик сброса сессии (AUD-005).
+- `api/assistant-api.ts` — отправка (с проверкой `currentSessionEpoch`), подхват незавершённого
+  прогона, координация с `assistant-run-stream.ts`.
+- `api/assistant-run-stream.ts` + `api/assistant-run-events.ts` — SSE-подписка с проверкой `runId`/эпохи и лимитом пустых переподключений, разбор событий прогона.
 - `api/assistant-actions-api.ts` — решения по карточкам (выполнить/отмена/
   отменить), решения по пачке (`execute-all`/`cancel-all`/`continue`) и
   блокнот агента (#900).
@@ -165,7 +166,7 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
   («К карточкам», «Продолжить сейчас»), скрыта пока агент отвечает.
 - `components/assistant-bypass-button.tsx` — байпас: только долгое нажатие.
 - `components/assistant-memory-picker.tsx` — блокнот: список и удаление.
-- `model/assistant-store.ts` — open/width/dragging, activeId, живой буфер прогона.
+- `model/assistant-store.ts` — open/width/dragging, activeId, живой буфер прогона, саморегистрация `registerSessionReset` и изоляция `upsertAction` по `sessionId`/`messageId`.
 - `model/assistant-merge.ts` — слияние серверной истории и живого буфера.
 - `model/assistant-stream.ts` — разбор SSE-кадров и событий прогона.
 - `model/assistant-messages.ts` — маппинг сообщений в канон `ChatMessage`.

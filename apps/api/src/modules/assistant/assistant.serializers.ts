@@ -161,6 +161,7 @@ function actionFields(value: unknown): AssistantActionField[] {
 }
 
 function normalizeActionState(state: string): AssistantActionState {
+  if (state === 'undoing') return 'executing';
   return ACTION_STATES.includes(state as AssistantActionState)
     ? (state as AssistantActionState)
     : 'proposed';

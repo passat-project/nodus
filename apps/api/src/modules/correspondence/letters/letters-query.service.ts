@@ -12,6 +12,7 @@ import type {
 import { z } from 'zod';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
@@ -39,6 +40,7 @@ import {
   REGISTRY_READER,
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
@@ -64,8 +66,10 @@ import {
   buildSearchWhere,
   collectRequiresMyAction,
   confidentialityWhere,
+  filterCloudLetterRows,
   filterVisibleLetterIds,
   outgoingVisibilityWhere,
+  secretProjectsExclusionWhere,
 } from './letter-query-where.js';
 import { loadLetterResolvers } from './letter-default-signers.helper.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
@@ -108,18 +112,26 @@ export class LettersQueryService {
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
     if (q.box === 'new' && !canRegisterLetters(user)) {
       throw DomainException.forbidden('Letter registration permission required');
     }
+    const excludeConfidential = AiPrivacyContext.shouldExcludeConfidential();
+    const secretProjectFilter = excludeConfidential ? await this.excludeSecretProjectsWhere() : [];
     const where = {
       AND: [
         boxWhere(q),
         ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
         ...(q.box === 'outgoing' ? [outgoingVisibilityWhere(user)] : []),
-        ...(q.box === 'new' ? [] : [confidentialityWhere(user)]),
+        ...(excludeConfidential
+          ? [{ confidential: false }]
+          : q.box === 'new'
+            ? []
+            : [confidentialityWhere(user)]),
+        ...secretProjectFilter,
         ...(await this.searchWhere(q.search)),
       ],
     };
@@ -224,6 +236,12 @@ export class LettersQueryService {
   async visibleRow(user: AuthUser, id: string): Promise<LetterDetailRow> {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) throw DomainException.notFound('Letter not found');
+    if (AiPrivacyContext.shouldExcludeConfidential()) {
+      if (row.confidential) throw DomainException.notFound('Letter not found');
+      if (row.projectId && (await this.isSecretProject(row.projectId))) {
+        throw DomainException.notFound('Letter not found');
+      }
+    }
     const needMembers = row.confidential || row.direction === 'outgoing';
     const participants = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
@@ -268,11 +286,28 @@ export class LettersQueryService {
   /** Из переданных писем — видимые сотруднику (один батч на ссылки). */
   async visibleIds(user: AuthUser, letterIds: readonly string[]): Promise<ReadonlySet<string>> {
     const rows = await this.repo.visibilityRows([...new Set(letterIds)]);
-    const needMembersIds = rows
+    const filteredRows = AiPrivacyContext.shouldExcludeConfidential()
+      ? await filterCloudLetterRows(rows, this.projects?.allSecretProjectIds?.bind(this.projects))
+      : rows;
+    const needMembersIds = filteredRows
       .filter((row) => row.confidential || row.direction === 'outgoing')
       .map((row) => row.id);
-    const participants = await this.repo.participantsOf(needMembersIds);
-    return filterVisibleLetterIds(user, rows, participants);
+    return filterVisibleLetterIds(
+      user,
+      filteredRows,
+      await this.repo.participantsOf(needMembersIds),
+    );
+  }
+
+  /** Проверяет, принадлежит ли `projectId` секретному проекту (fail-closed при отсутствии порта). */
+  private async isSecretProject(projectId: string): Promise<boolean> {
+    if (!this.projects) return true;
+    return (await this.projects.knowledgeStates([projectId])).get(projectId)?.visibility !== 'open';
+  }
+
+  /** Prisma-условие исключения писем секретных проектов (fail-closed при отсутствии порта). */
+  private excludeSecretProjectsWhere() {
+    return secretProjectsExclusionWhere(this.projects?.allSecretProjectIds?.bind(this.projects));
   }
 
   /** «Принимают решения» (#55): активные держатели `correspondence.resolve`. */

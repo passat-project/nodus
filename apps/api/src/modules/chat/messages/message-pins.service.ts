@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS, type MessagePin, type UserRef } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -8,6 +8,13 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -31,7 +38,18 @@ export class MessagePinsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
+
+  private privacyPorts() {
+    return {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    };
+  }
 
   // ===== Закрепы =====
 
@@ -40,6 +58,7 @@ export class MessagePinsService {
     if (!(await this.conversations.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
+    await assertConversationVisibleForAi(this.conversations, conversationId, this.privacyPorts());
     const records = await this.pins.listWithMessages(conversationId);
     const members = await this.conversations.listMembers([conversationId]);
     const dtos = await this.mapper.toDtos(
@@ -75,6 +94,12 @@ export class MessagePinsService {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
       }
+      await assertConversationVisibleForAi(
+        this.conversations,
+        conversationId,
+        this.privacyPorts(),
+        tx,
+      );
       const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       if (message.kind === 'system') {
@@ -118,6 +143,12 @@ export class MessagePinsService {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
       }
+      await assertConversationVisibleForAi(
+        this.conversations,
+        conversationId,
+        this.privacyPorts(),
+        tx,
+      );
       if (!(await this.pins.unpin(conversationId, messageId, tx))) {
         throw DomainException.notFound('Message not found');
       }

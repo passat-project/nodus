@@ -63,6 +63,15 @@ function setup(
   const query = {
     visibleRow: vi.fn(async () => row(LETTER)),
     detail: vi.fn(async () => ({ id: LETTER })),
+    visibleIds: vi.fn(async (_user: unknown, ids: readonly string[]) => {
+      const visible = new Set<string>();
+      for (const id of ids) {
+        const target =
+          options.rows?.[id] ?? (id === LETTER ? row(LETTER) : (options.target ?? row(TARGET)));
+        if (target && target.deletedAt === null && !target.confidential) visible.add(id);
+      }
+      return visible;
+    }),
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
   const service = new LettersRelationService(

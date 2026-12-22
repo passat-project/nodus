@@ -20,6 +20,8 @@ export async function compactBeforeStep(input: {
   sourceRows: readonly HistoryMessageRow[];
   currentQuestion: HistoryMessageRow | null;
   prompt: string;
+  /** Неавторитетное `user`-сообщение личного блокнота (сохраняется при пересборке контекста). */
+  memoryMessage?: LlmMessage | null;
   continuationTail: readonly LlmMessage[];
   messages: LlmMessage[];
   resolved: ResolvedProvider;
@@ -28,13 +30,16 @@ export async function compactBeforeStep(input: {
   compaction: AssistantCompactionService;
   logger: PinoLogger;
   timeoutMs: number;
-  armTimer: (ms: number) => void;
-  remainingMainMs: () => number;
 }): Promise<boolean> {
-  const anchor = input.sourceRows.at(-1)?.id ?? input.currentQuestion?.id;
+  // Сжимаем только предшествующую историю: при пустом `sourceRows` якорить на текущем вопросе нельзя.
+  const anchor = input.sourceRows.at(-1)?.id;
   if (!anchor || input.active.phase === 'compacting') return false;
   input.active.phase = 'compacting';
-  input.armTimer(input.timeoutMs);
+  // Дочерний сигнал таймаута сжатия: его истечение не прерывает основной контроллер прогона.
+  const compactionSignal = AbortSignal.any([
+    input.active.controller.signal,
+    AbortSignal.timeout(input.timeoutMs),
+  ]);
   await input.bus.publish(input.runId, 'compaction.started', { afterMessageId: anchor });
   try {
     const compaction = await input.compaction.compactBeforeRun({
@@ -43,7 +48,8 @@ export async function compactBeforeStep(input: {
       currentQuestion: input.currentQuestion,
       anchorMessageId: anchor,
       resolved: input.resolved,
-      signal: input.active.controller.signal,
+      signal: compactionSignal,
+      userSignal: input.active.controller.signal,
     });
     if (!compaction) {
       await input.bus.publish(input.runId, 'compaction.failed', {
@@ -51,12 +57,16 @@ export async function compactBeforeStep(input: {
       });
       return false;
     }
-    await input.bus.publish(input.runId, 'compaction.completed', { compaction });
+    // В поток событий пишем метаданные сжатия без полного тела дайджеста.
+    await input.bus.publish(input.runId, 'compaction.completed', {
+      compaction: { ...compaction, digest: '' },
+    });
     const fresh = await input.compaction.buildHistory(input.sessionId, input.excludeMessageId);
     input.messages.splice(
       0,
       input.messages.length,
       { role: 'system', content: input.prompt },
+      ...(input.memoryMessage ? [input.memoryMessage] : []),
       ...fresh.prior,
       ...input.continuationTail,
     );
@@ -71,7 +81,6 @@ export async function compactBeforeStep(input: {
     return false;
   } finally {
     input.active.phase = 'answering';
-    input.armTimer(input.remainingMainMs());
   }
 }
 
@@ -90,10 +99,12 @@ export async function compactAfterAnswer(input: {
   compaction: AssistantCompactionService;
   logger: PinoLogger;
   timeoutMs: number;
-  armTimer: (ms: number) => void;
 }): Promise<AssistantCompaction | null> {
   input.active.phase = 'compacting';
-  input.armTimer(input.timeoutMs);
+  const compactionSignal = AbortSignal.any([
+    input.active.controller.signal,
+    AbortSignal.timeout(input.timeoutMs),
+  ]);
   await input.bus.publish(input.runId, 'compaction.started', {
     afterMessageId: input.afterMessageId,
   });
@@ -107,15 +118,24 @@ export async function compactAfterAnswer(input: {
       prefixMessages: input.prefixMessages,
       contextRows: input.contextRows,
       contextTokens: input.contextTokens,
-      signal: input.active.controller.signal,
+      signal: compactionSignal,
+      userSignal: input.active.controller.signal,
     });
-    await input.bus.publish(input.runId, 'compaction.completed', { compaction });
+    // В журнал событий прогона передаём только метаданные сжатия без текста дайджеста.
+    await input.bus.publish(input.runId, 'compaction.completed', {
+      compaction: { ...compaction, digest: '' },
+    });
     return compaction;
   } catch (error) {
+    if (input.active.controller.signal.aborted && input.active.reason === 'user') {
+      throw error;
+    }
     input.logger.warn({ err: error, runId: input.runId }, 'Post-run compaction failed');
-    await input.bus.publish(input.runId, 'compaction.failed', {
-      message: ui.assistant.compactionFailed,
-    });
+    if (!input.active.controller.signal.aborted) {
+      await input.bus.publish(input.runId, 'compaction.failed', {
+        message: ui.assistant.compactionFailed,
+      });
+    }
     return null;
   } finally {
     input.active.phase = 'answering';

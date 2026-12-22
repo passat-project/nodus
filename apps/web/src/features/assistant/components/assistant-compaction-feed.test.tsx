@@ -204,4 +204,21 @@ describe('AssistantFeed: чип сжатия контекста (#1489)', () => 
     expect(withCompaction).toHaveLength(2);
     expect(withCompaction[0]?.lastMessageId).toBe(first.id);
   });
+
+  it('чип с пустым digest не раскрывается и не показывает пустой блок (W8-22)', () => {
+    render(
+      <AssistantFeed
+        messages={[message('user', 'Вопрос'), message('assistant', 'Ответ')]}
+        compactions={[{ ...compaction, digest: '   ' }]}
+        live={null}
+        activeSessionId="s-1"
+        onRetry={vi.fn()}
+      />,
+    );
+    const chip = document.querySelector(`[data-assistant-compaction="${compaction.id}"]`);
+    expect(chip).toBeTruthy();
+    expect(chip?.tagName).toBe('DIV');
+    expect(screen.queryByRole('button', { name: /Контекст сжат/ })).toBeNull();
+    expect(screen.queryByText(ui.assistant.compactedSummaryLabel)).toBeNull();
+  });
 });

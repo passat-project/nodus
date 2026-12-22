@@ -12,6 +12,7 @@ import {
 
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import {
   FILTER_ACTOR_RESOLVER,
   type FilterActorResolver,
@@ -229,6 +230,9 @@ export class ProjectsQueryService {
   private async assertVisible(user: AuthUser, id: string) {
     const row = await this.repo.findById(id);
     if (!row) throw DomainException.notFound('Project not found');
+    if (AiPrivacyContext.shouldExcludeConfidential() && row.visibility !== 'open') {
+      throw DomainException.notFound('Project not found');
+    }
     if (row.visibility === 'secret') {
       const mine = await this.participantsRepo.hasRow(id, user.id);
       if (!mine && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {

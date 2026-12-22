@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PinoLogger } from 'nestjs-pino';
 import type { AssistantMcpBody } from '@nodus/contracts';
 
+vi.mock('../../../core/http/ssrf-fetch.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../core/http/ssrf-fetch.js')>();
+  return {
+    ...original,
+    pinnedFetch: (target: string, init?: RequestInit) => globalThis.fetch(target, init),
+  };
+});
+
 import type { SecretBoxService } from '../../../core/crypto/secret-box.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { McpSettingsRepository, McpServerRow } from './mcp-settings.repository.js';

@@ -65,7 +65,6 @@ export class McpSettingsController {
   @ApiOperation({ summary: 'Проверка соединения: handshake MCP и список инструментов' })
   @ApiOkResponse({ standardSchema: assistantMcpTestResponseSchema })
   @ApiErrors(401, 403, 404)
-  @ApiIdempotencyKey()
   test(
     @Param('id', new ZodValidationPipe(z.uuid())) id: string,
   ): Promise<AssistantMcpTestResponse> {

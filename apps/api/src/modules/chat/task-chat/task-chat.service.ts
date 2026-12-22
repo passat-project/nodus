@@ -7,6 +7,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
@@ -285,6 +286,12 @@ export class TaskChatService {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<string> {
+    if (AiPrivacyContext.shouldExcludeConfidential()) {
+      const denied = this.tasks.confidentialTaskIds
+        ? await this.tasks.confidentialTaskIds([taskId])
+        : new Set([taskId]);
+      if (denied.has(taskId)) throw DomainException.notFound('Task not found');
+    }
     const roster = (await this.tasks.canView(taskId, user))
       ? await this.tasks.roster(taskId)
       : null;
