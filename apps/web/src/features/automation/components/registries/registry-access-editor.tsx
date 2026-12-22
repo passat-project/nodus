@@ -4,9 +4,10 @@ import { ui, type RegistryAccess } from '@nodus/contracts';
 
 import { useDepartmentsList } from '../../../../shared/api/departments-list.js';
 import { useRoles } from '../../../../shared/api/roles.js';
-import { useActiveUsersList } from '../../../../shared/api/users-list.js';
+import { useUsersList } from '../../../../shared/api/users-list.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 import { RegistryAccessAddPopover } from './registry-access-add-popover.js';
 import { RegistryAccessLevelPopover } from './registry-access-level-popover.js';
 import {
@@ -39,8 +40,9 @@ export function RegistryAccessEditor({ access, onChange }: RegistryAccessEditorP
   const { data: rolesData } = useRoles();
   const roles = useMemo(() => rolesData ?? [], [rolesData]);
   const departments = useDepartmentsList();
-  const { data: usersPage } = useActiveUsersList();
+  const { data: usersPage } = useUsersList();
   const users = useMemo(() => usersPage?.items ?? [], [usersPage?.items]);
+  const activeUsers = useMemo(() => users.filter((u) => u.status === 'active'), [users]);
   const t = ui.registries.access;
 
   const everyoneFlags = useMemo(() => getEveryoneFlags(access), [access]);
@@ -92,6 +94,7 @@ export function RegistryAccessEditor({ access, onChange }: RegistryAccessEditorP
     return {
       title: displayName,
       subtitle: user?.positionName || t.subjectKinds.user,
+      status: user?.status,
       avatar: (
         <PersonAvatar
           name={user?.displayName ?? entry.id}
@@ -146,7 +149,7 @@ export function RegistryAccessEditor({ access, onChange }: RegistryAccessEditorP
             <RegistryAccessAddPopover
               roles={roles}
               departments={departments}
-              users={users}
+              users={activeUsers}
               existingKeys={existingKeys}
               onAdd={handleAddSubject}
             />
@@ -175,7 +178,10 @@ export function RegistryAccessEditor({ access, onChange }: RegistryAccessEditorP
                     <div className="flex min-w-0 items-center gap-3">
                       {meta.avatar}
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-foreground">{meta.title}</p>
+                        <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+                          <span className="truncate">{meta.title}</span>
+                          <UserDeactivatedBadge status={meta.status} />
+                        </p>
                         <p className="truncate text-xs text-muted-foreground">{meta.subtitle}</p>
                       </div>
                     </div>

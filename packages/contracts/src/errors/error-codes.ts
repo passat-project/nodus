@@ -160,6 +160,8 @@ export const ErrorCode = {
   CHAT_URGENT_GROUP_TOO_LARGE: 'CHAT_URGENT_GROUP_TOO_LARGE',
   /** Лимит участников беседы (200) достигнут — добавление отклонено (#186). */
   CHAT_MEMBERS_LIMIT_REACHED: 'CHAT_MEMBERS_LIMIT_REACHED',
+  /** Отправка сообщения в личный чат с уволенным сотрудником запрещена (#1686). */
+  CHAT_PEER_DEACTIVATED: 'CHAT_PEER_DEACTIVATED',
   /** Опрос закрыт — голосовать/менять голос нельзя (#1121). */
   CHAT_POLL_CLOSED: 'CHAT_POLL_CLOSED',
   /** Переголосование запрещено настройкой опроса (#1121). */

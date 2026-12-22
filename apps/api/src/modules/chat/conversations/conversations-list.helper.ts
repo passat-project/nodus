@@ -56,18 +56,27 @@ export async function executeListConversations(
     typeof actorOrUserId === 'string' ? undefined : actorOrUserId.permissions;
   let searchTitle: string | undefined;
   let searchUserIds: string[] | undefined;
+  let searchDirectUserIds: string[] | undefined;
   let searchTaskIds: string[] | undefined;
   let searchLetterIds: string[] | undefined;
+  let deactivatedUserIds: string[] | undefined;
   if (query.search) {
     searchTitle = escapeLikePattern(query.search);
-    const [users, taskIds, letterIds] = await Promise.all([
+    const [activeUsers, allUsers, taskIds, letterIds] = await Promise.all([
       deps.userProfiles.searchByDisplayName(query.search, 100),
+      deps.userProfiles.searchAllByDisplayName
+        ? deps.userProfiles.searchAllByDisplayName(query.search, 100)
+        : Promise.resolve(null),
       deps.taskChat.searchIds(query.search, SEARCH_ENTITY_LIMIT),
       deps.letterChat.searchIds(query.search, SEARCH_ENTITY_LIMIT),
     ]);
-    searchUserIds = users.map((ref) => ref.id);
+    searchUserIds = activeUsers.map((ref) => ref.id);
+    // Поиск существующих `direct`-чатов включает уволенных; группы ищутся только по активным (#1686).
+    searchDirectUserIds = allUsers ? allUsers.map((ref) => ref.id) : searchUserIds;
     searchTaskIds = taskIds;
     searchLetterIds = letterIds;
+  } else if (deps.userProfiles.listDeactivatedIds) {
+    deactivatedUserIds = await deps.userProfiles.listDeactivatedIds();
   }
   const cursor = query.cursor ? decodeCursor(query.cursor, conversationCursorSchema) : undefined;
   const rows = await fetchVisibleConversations(deps, userId, {
@@ -75,6 +84,8 @@ export async function executeListConversations(
     cursor: cursor as ConversationListCursor | undefined,
     searchTitle,
     searchUserIds,
+    searchDirectUserIds,
+    deactivatedUserIds,
     searchTaskIds,
     searchLetterIds,
     scope: query.scope,
@@ -123,6 +134,8 @@ async function fetchVisibleConversations(
     cursor?: ConversationListCursor;
     searchTitle?: string;
     searchUserIds?: string[];
+    searchDirectUserIds?: string[];
+    deactivatedUserIds?: string[];
     searchTaskIds?: string[];
     searchLetterIds?: string[];
     scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';

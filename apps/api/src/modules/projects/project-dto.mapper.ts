@@ -129,7 +129,7 @@ export class ProjectDtoMapper {
       userIds.add(row.managerId);
       userIds.add(row.creatorId);
       for (const id of toFacts(row).assistantIds) userIds.add(id);
-      for (const id of [...new Set(participants.map((p) => p.userId))].slice(0, 5)) userIds.add(id);
+      for (const p of participants) userIds.add(p.userId);
     }
     const states = await this.formulas.stateFor(
       'project',
@@ -200,8 +200,10 @@ export class ProjectDtoMapper {
       ...((state?.values ?? {}) as Record<string, never>),
     } as Record<string, never>;
     const userIds = new Set<string>([row.managerId, row.creatorId, ...facts.assistantIds]);
-    for (const id of [...new Set(participants.map((entry) => entry.userId))].slice(0, 5)) {
-      userIds.add(id);
+    // Загружаем профили всех участников, чтобы `membersCount` и `membersPreview`
+    // точно исключали уволенных независимо от порядка записей (#1686).
+    for (const entry of participants) {
+      userIds.add(entry.userId);
     }
     const clientId = clientOf(effective);
     const [refs, creatorRefs, observerRefs, userRefs, clientRefs, stage] = await Promise.all([
@@ -304,12 +306,19 @@ export class ProjectDtoMapper {
         const clientId = clientOf(values);
         return clientId ? (clients.get(clientId) ?? null) : null;
       })(),
-      // «Участники» — roster БЕЗ наблюдателей: наблюдатель видит проект без
-      // прав правки и живёт отдельным полем карточки (вердикт 07.11.2026).
-      membersCount: new Set(roster.map((p) => p.userId)).size,
-      membersPreview: [...new Set(roster.map((p) => p.userId))]
-        .slice(0, 5)
-        .map((id) => users.get(id) ?? fallback(id)),
+      // «Участники» — roster БЕЗ наблюдателей и без уволенных в счётчике/превью
+      // (вердикт 07.11.2026, #1686). Во вкладке «Участники» и секретных проектах
+      // уволенные сохраняются с пометкой «Уволен» через `UserRef.status`.
+      ...(() => {
+        const activeRosterIds = [...new Set(roster.map((p) => p.userId))].filter((id) => {
+          const ref = users.get(id);
+          return ref !== undefined && (ref.status === undefined || ref.status === 'active');
+        });
+        return {
+          membersCount: activeRosterIds.length,
+          membersPreview: activeRosterIds.slice(0, 5).map((id) => users.get(id) ?? fallback(id)),
+        };
+      })(),
       endDate: row.endsAt?.toISOString().slice(0, 10) ?? null,
       activityAt: row.updatedAt.toISOString(),
       // Атрибуты строки журнала (#632, Р9): значения с формулами типа,

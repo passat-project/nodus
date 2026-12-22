@@ -41,6 +41,7 @@ describe('ConversationMembersService.updateRole (#1711)', () => {
     const eventBus = { emit: vi.fn(async () => undefined) };
     const userProfiles = {
       findRefs: vi.fn(async () => [{ id: 'u-target', displayName: 'Борис', avatarUrl: null }]),
+      filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
     };
     const service = new ConversationMembersService(
       repo as never,

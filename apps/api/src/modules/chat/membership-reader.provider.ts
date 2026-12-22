@@ -3,6 +3,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
+import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import type {
   ChatConversationRef,
@@ -43,6 +44,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     // Гейтованный набор решающего (#952) — через порт задач, не таблицу.
     @Inject(TASK_CHAT_READER) private readonly taskChat: TaskChatReader,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
   ) {}
 
   async conversationState(conversationId: string): Promise<ChatConversationState | null> {
@@ -56,10 +58,16 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND hidden = false
     `);
+    // Уволенные остаются в `conversation_members` (#1686), но НЕ получают уведомлений и `UrgentRepeatQueue`.
+    const activeIds =
+      this.userProfiles && members.length > 0
+        ? new Set(await this.userProfiles.filterActiveUserIds(members.map((m) => m.user_id)))
+        : null;
+    const activeMembers = activeIds ? members.filter((m) => activeIds.has(m.user_id)) : members;
     return {
       type: conversation[0]!.type as ChatConversationState['type'],
       title: conversation[0]!.title,
-      members: members.map((m) => ({
+      members: activeMembers.map((m) => ({
         userId: m.user_id,
         muted: m.muted,
         snoozed: m.snoozed,
@@ -90,6 +98,10 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     `);
     const m = rows[0];
     if (!m) return null;
+    if (this.userProfiles) {
+      const active = await this.userProfiles.filterActiveUserIds([userId]);
+      if (active.length === 0) return null;
+    }
     let lastReadSeq = Number(m.last_read_seq);
     let lastReadAt = m.last_read_at?.toISOString() ?? null;
     if (threadRootId) {
@@ -117,7 +129,9 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     const rows = await this.prisma.$queryRaw<{ user_id: string }[]>(Prisma.sql`
       SELECT user_id FROM thread_participants WHERE thread_root_id = ${threadRootId}::uuid
     `);
-    return rows.map((r) => r.user_id);
+    const ids = rows.map((r) => r.user_id);
+    if (!this.userProfiles || ids.length === 0) return ids;
+    return this.userProfiles.filterActiveUserIds(ids);
   }
 
   /** Курсоры чтения ответов конкретного треда (`thread_reads`) для `buildInsertsFromEditedEvent` (#1624). */

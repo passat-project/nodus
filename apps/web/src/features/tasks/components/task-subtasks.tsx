@@ -7,6 +7,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { openProjectFolderViaBridge } from '../../../shared/lib/card-bridge.js';
 import { formatDate, withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { isDeactivatedUser } from '../../../shared/ui/user-deactivated-badge.js';
 import { TaskStatusBadge } from '../../../shared/ui/task-status-badge.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { isTempId } from '../lib/temp-records.js';
@@ -84,11 +85,14 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
                 </span>
               ) : null}
               {s.assignee ? (
-                <span title={withoutPatronymic(s.assignee.displayName)} className="shrink-0">
+                <span
+                  title={`${withoutPatronymic(s.assignee.displayName)}${isDeactivatedUser(s.assignee) ? ` (${ui.employees.statusDeactivated})` : ''}`}
+                  className="shrink-0"
+                >
                   <PersonAvatar
                     name={s.assignee.displayName}
                     avatarUrl={s.assignee.avatarUrl}
-                    className="size-5"
+                    className={cn('size-5', isDeactivatedUser(s.assignee) && 'opacity-60')}
                   />
                 </span>
               ) : null}

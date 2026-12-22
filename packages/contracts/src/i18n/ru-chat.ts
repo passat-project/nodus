@@ -178,7 +178,10 @@ export const chatStrings = {
   backToFeed: 'К ленте',
   feedEmpty: 'В канале пока нет сообщений',
   directEmpty: 'Сообщений пока нет — напишите первое',
-  directUnavailable: 'Сотрудник деактивирован — новой переписки нет',
+  directUnavailable: 'Сотрудник уволен — отправка сообщений недоступна',
+  /** Секция скрытых уволенных участников в панели «О чате» (#1686). */
+  deactivatedMembersSection: 'Уволенные',
+  deactivatedMembersEmpty: 'Уволенных участников нет',
   notes: 'Избранное',
   tabSettings: 'Настройка',
   settingsAppearance: 'Оформление',

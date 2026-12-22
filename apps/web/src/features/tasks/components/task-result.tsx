@@ -10,6 +10,7 @@ import { formatDateTime, withoutPatronymic } from '../../../shared/lib/format.js
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import { TaskResultView } from '../../../shared/tasks/task-result-view.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useSaveTaskResult } from '../api/task-edit-api.js';
 
 /** Результат задачи (Битрикс24 «Результат», гейт DoD `result_present`):
@@ -75,13 +76,15 @@ export function TaskResultSection({ task }: { task: TaskDetail }) {
       ) : result ? (
         <div className="mt-2 rounded-lg bg-success-soft/40 px-3 py-2.5">
           <TaskResultView result={result} conversationId={conversation?.id ?? null} />
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             <PersonAvatar
               name={result.author.displayName}
               avatarUrl={result.author.avatarUrl}
               className="size-4"
             />
-            {withoutPatronymic(result.author.displayName)} · {formatDateTime(result.createdAt)}
+            {withoutPatronymic(result.author.displayName)}
+            <UserDeactivatedBadge user={result.author} />
+            <span>· {formatDateTime(result.createdAt)}</span>
           </p>
         </div>
       ) : canWrite ? (

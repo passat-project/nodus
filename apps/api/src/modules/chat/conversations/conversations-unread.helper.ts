@@ -2,7 +2,10 @@ import { EMPTY_UNREAD_BUCKETS, type ChatUnreadSummary, type UnreadBuckets } from
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { UNREAD_BUCKETS_LATERAL } from './conversations-list.select.js';
+import {
+  buildExcludeDirectDeactivatedSql,
+  UNREAD_BUCKETS_LATERAL,
+} from './conversations-list.select.js';
 
 /** Минимальный клиент Prisma для сырых SELECT-запросов непрочитанных. */
 type RawSqlClient = Pick<TransactionClient, '$queryRaw'>;
@@ -16,6 +19,7 @@ type RawSqlClient = Pick<TransactionClient, '$queryRaw'>;
 export async function queryUnreadSummaryForUser(
   prisma: RawSqlClient,
   userId: string,
+  deactivatedUserIds: readonly string[] = [],
 ): Promise<ChatUnreadSummary> {
   type SummarySqlRow = Record<
     `${'chats' | 'projects' | 'total'}_${'urgent' | 'important' | 'normal' | 'quiet'}`,
@@ -23,6 +27,10 @@ export async function queryUnreadSummaryForUser(
   >;
   const chatsFilter = Prisma.sql`(c.type IN ('direct', 'group') OR (c.type = 'project_channel' AND c.project_id IS NULL))`;
   const projectsFilter = Prisma.sql`NOT ${chatsFilter}`;
+  const excludeDeactivatedDirect = buildExcludeDirectDeactivatedSql(userId, deactivatedUserIds);
+  const deactivatedWhere = excludeDeactivatedDirect
+    ? Prisma.sql`AND ${excludeDeactivatedDirect}`
+    : Prisma.empty;
   const rows = await prisma.$queryRaw<SummarySqlRow[]>(Prisma.sql`
     SELECT
       COALESCE(SUM(ub.unread_urgent) FILTER (WHERE ${chatsFilter}), 0)::int AS chats_urgent,
@@ -43,6 +51,7 @@ export async function queryUnreadSummaryForUser(
     WHERE cm.user_id = ${userId}::uuid
       AND cm.hidden = false
       AND cm.snoozed = false
+      ${deactivatedWhere}
   `);
   const r = rows[0];
   if (!r) {

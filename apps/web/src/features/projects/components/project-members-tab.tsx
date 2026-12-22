@@ -6,9 +6,14 @@ import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import {
+  isDeactivatedUser,
+  UserDeactivatedBadge,
+} from '../../../shared/ui/user-deactivated-badge.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import { useRemoveProjectMember } from '../api/project-member-mutations.js';
 import { useProjectMembers } from '../api/projects-api.js';
@@ -155,9 +160,17 @@ function MemberRow({
         <PersonAvatar
           name={group.user.displayName}
           avatarUrl={group.user.avatarUrl}
-          className="size-7 shrink-0"
+          className={cn('size-7 shrink-0', isDeactivatedUser(group.user) && 'opacity-60')}
         />
-        <span className="min-w-0 truncate text-sm font-medium">{group.user.displayName}</span>
+        <span
+          className={cn(
+            'min-w-0 truncate text-sm font-medium',
+            isDeactivatedUser(group.user) && 'text-muted-foreground',
+          )}
+        >
+          {group.user.displayName}
+        </span>
+        <UserDeactivatedBadge user={group.user} />
       </button>
       <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
         {group.sources.map((source) => (

@@ -20,6 +20,10 @@ import type { CardRef } from '../../../app/shell/card-stack.js';
 import { formatDate, formatDateTime } from '../../../shared/lib/format.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import {
+  isDeactivatedUser,
+  UserDeactivatedBadge,
+} from '../../../shared/ui/user-deactivated-badge.js';
 import type { EntityFieldDef } from '../../../shared/ui/entity-fields.js';
 import {
   ProjectStatusChip,
@@ -29,9 +33,15 @@ import {
 const monoValue = 'font-mono text-label-sm tabular-nums';
 
 function personLink(
-  user: { id: string; displayName: string; avatarUrl: string | null },
+  user: {
+    id: string;
+    displayName: string;
+    avatarUrl: string | null;
+    status?: 'active' | 'deactivated' | 'invited';
+  },
   openCard: (ref: CardRef) => void,
 ) {
+  const deactivated = isDeactivatedUser(user);
   return (
     <button
       type="button"
@@ -41,9 +51,12 @@ function personLink(
       <PersonAvatar
         name={user.displayName}
         avatarUrl={user.avatarUrl}
-        className="size-6 shrink-0"
+        className={cn('size-6 shrink-0', deactivated && 'opacity-60')}
       />
-      <span className="truncate">{user.displayName}</span>
+      <span className={cn('truncate', deactivated && 'text-muted-foreground')}>
+        {user.displayName}
+      </span>
+      <UserDeactivatedBadge user={user} />
     </button>
   );
 }

@@ -20,8 +20,8 @@ vi.mock('../../../../shared/api/roles.js', () => ({
 vi.mock('../../../../shared/api/departments-list.js', () => ({
   useDepartmentsList: () => [{ id: 'dept-1', name: 'Отдел ПТО', depth: 0, isActive: true }],
 }));
-vi.mock('../../../../shared/api/users-list.js', () => ({
-  useActiveUsersList: () => ({
+vi.mock('../../../../shared/api/users-list.js', () => {
+  const usersPage = {
     data: {
       items: [
         {
@@ -30,11 +30,16 @@ vi.mock('../../../../shared/api/users-list.js', () => ({
           avatarUrl: null,
           positionName: 'ГИП',
           email: 'ivanov@nodus.by',
+          status: 'active',
         },
       ],
     },
-  }),
-}));
+  };
+  return {
+    useUsersList: () => usersPage,
+    useActiveUsersList: () => usersPage,
+  };
+});
 
 afterEach(() => {
   cleanup();

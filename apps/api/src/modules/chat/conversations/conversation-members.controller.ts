@@ -15,6 +15,7 @@ import {
   paginatedSchema,
   updateConversationMemberBodySchema,
   type AddConversationMembersBody,
+  type AuthUser,
   type ConversationListItem,
   type ConversationMember,
   type ListConversationMembersQuery,
@@ -48,9 +49,9 @@ export class ConversationMembersController {
   @Get(':id/members')
   @ApiOperation({ summary: 'Участники беседы с ролями (курсор + поиск)' })
   @ApiOkResponse({ standardSchema: paginatedSchema(conversationMemberSchema) })
-  @ApiErrors(400, 401, 404)
+  @ApiErrors(400, 401, 403, 404)
   list(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
     @Query({
       schema: listConversationMembersQuerySchema,
@@ -58,7 +59,7 @@ export class ConversationMembersController {
     })
     query: ListConversationMembersQuery,
   ): Promise<Paginated<ConversationMember>> {
-    return this.members.list(user.id, id, query);
+    return this.members.list(user, id, query);
   }
 
   @Post(':id/members')
@@ -69,7 +70,7 @@ export class ConversationMembersController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   add(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
     @Body({
       schema: addConversationMembersBodySchema,
@@ -77,7 +78,7 @@ export class ConversationMembersController {
     })
     dto: AddConversationMembersBody,
   ): Promise<ConversationListItem> {
-    return this.members.add(user.id, id, dto);
+    return this.members.add(user, id, dto);
   }
 
   @Patch(':id/members/:userId')
@@ -85,7 +86,7 @@ export class ConversationMembersController {
   @Audit({ action: 'chat.member_role_change', entity: 'conversation' })
   @ApiOperation({ summary: 'Смена роли участника: модератор ⇄ участник (manageSettings)' })
   @ApiOkResponse({ standardSchema: conversationMemberSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   updateRole(
     @GetUser() user: { id: string },

@@ -1,6 +1,7 @@
 import { DIRECTORY_BROADCAST_EVENTS, DIRECTORY_EVENTS } from '@nodus/contracts';
 
 import { absencesKeys } from '../absences/absences-keys.js';
+import { chatKeys } from '../chat/chat-keys.js';
 import { positionsKeys } from '../api/positions.js';
 import { rolesKeys } from '../api/roles.js';
 import { usersListKey } from '../api/users-list.js';
@@ -15,6 +16,19 @@ const DEPARTMENTS_PREFIX = ['directory', 'departments'] as const;
 /** Общий префикс открытых карточек сотрудников (`directoryKeys.userCards()`). */
 const USER_CARDS_PREFIX = ['directory', 'user'] as const;
 
+/** События смены состава/жизненного цикла пользователя, требующие обновления чатов (#1686). */
+const USER_LIFECYCLE_EVENTS = new Set<string>([
+  DIRECTORY_EVENTS.USER_CREATED,
+  DIRECTORY_EVENTS.USER_ACTIVATED,
+  DIRECTORY_EVENTS.USER_DEACTIVATED,
+  DIRECTORY_EVENTS.USER_DELETED,
+]);
+
+/** Одиночные ключи бесед, обновляемые без запуска find-or-create на task/letter/project* (#1686). */
+const DIRECT_CONVERSATIONS_PREFIX = ['chat', 'conversations', 'direct'] as const;
+const ITEM_CONVERSATIONS_PREFIX = ['chat', 'conversations', 'item'] as const;
+const LOOKUP_CONVERSATIONS_PREFIX = ['chat', 'conversations', 'lookup'] as const;
+const CHAT_MEMBERS_PREFIX = ['chat', 'members'] as const;
 /** События людей и подразделений, влияющие на эффективный состав и счётчики ролей (W9-14). */
 const ROLE_AFFECTING_EVENTS = new Set<string>([
   DIRECTORY_EVENTS.USER_UPDATED,
@@ -50,6 +64,19 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
     // Изменение оргструктуры или статуса сотрудника меняет область ведения и текущие значки отсутствий (W9-21).
     batcher.push(absencesKeys.scope(), 'list');
     batcher.push(absencesKeys.current(), 'list');
+  }
+  if (USER_LIFECYCLE_EVENTS.has(type)) {
+    // При найме/увольнении/восстановлении обновляем списки, участников и открытые
+    // одиночные чаты (direct / item / lookup), не задевая find-or-create задач/писем/проектов (#1686).
+    batcher.push(chatKeys.conversations(), 'list');
+    batcher.push(CHAT_MEMBERS_PREFIX, 'list');
+    batcher.push(DIRECT_CONVERSATIONS_PREFIX, 'list');
+    batcher.push(ITEM_CONVERSATIONS_PREFIX, 'list');
+    batcher.push(LOOKUP_CONVERSATIONS_PREFIX, 'list');
+  } else if (type === DIRECTORY_EVENTS.USER_UPDATED) {
+    // На правку профиля обновляем только участников и уже открытые прямые диалоги, без сброса unreadSummary.
+    batcher.push(CHAT_MEMBERS_PREFIX, 'list');
+    batcher.push(DIRECT_CONVERSATIONS_PREFIX, 'list');
   }
   if (type.startsWith('directory.position.')) {
     batcher.push(positionsKeys.all, 'list');

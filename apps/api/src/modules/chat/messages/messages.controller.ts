@@ -117,7 +117,7 @@ export class MessagesController {
   @Audit({ action: 'chat.message_send', entity: 'message' })
   @ApiOperation({ summary: 'Отправка: seq+идемпотентность+outbox в одной транзакции' })
   @ApiCreatedResponse({ standardSchema: messageSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   async send(
     @GetUser() user: { id: string; permissions: readonly string[] },

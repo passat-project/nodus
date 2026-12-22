@@ -89,7 +89,9 @@ export function ConversationAvatar({
           <TypeIcon className="size-3" strokeWidth={1.75} />
         </span>
       ) : null}
-      {peer ? <UserPresenceDot userId={peer.id} size="md" ring={presenceRing} /> : null}
+      {peer && peer.status !== 'deactivated' ? (
+        <UserPresenceDot userId={peer.id} size="md" ring={presenceRing} />
+      ) : null}
     </span>
   );
 }

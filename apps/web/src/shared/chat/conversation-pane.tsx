@@ -16,7 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
-import { canPostFeed } from './conversations.js';
+import { canPostFeed, isDeactivatedDirect } from './conversations.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
@@ -155,6 +155,7 @@ function ConversationBody({
   fallback?: ConversationListItem;
   composerClassName?: string;
 }) {
+  const meId = useAuthStore((s) => s.user?.id);
   const listQuery = useConversations();
   const fromList = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
   const needsById = !fallback && !fromList;
@@ -182,7 +183,7 @@ function ConversationBody({
           реактивно получает `canUnpin` из загруженной беседы (#1711). */}
       <PinBar
         conversationId={conversationId}
-        canUnpin={conversation ? canPostFeed(conversation) : false}
+        canUnpin={conversation ? canPostFeed(conversation, meId) : false}
       />
       {gatePending ? (
         <FeedSkeleton />
@@ -358,7 +359,7 @@ function ConversationFeed({
     firstUnreadId,
   });
 
-  const canPin = conversation ? canPostFeed(conversation) : true;
+  const canPin = conversation ? canPostFeed(conversation, me?.id) : true;
   // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
   const blocks = useConversationBlocks({
     segments,
@@ -455,6 +456,7 @@ function ConversationFeed({
     <>
       <FeedDropzone
         className="relative flex min-h-0 flex-1 flex-col"
+        disabled={Boolean(conversation && isDeactivatedDirect(conversation, me?.id))}
         onFiles={(files) => addFiles(scope, files)}
       >
         {/* Штатный прыжок примитива «в конец» при первых данных не выключается
@@ -581,7 +583,13 @@ function ConversationFeed({
         attachmentsEnabled
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}
-        disabledPlaceholder={conversation?.readOnly && !canAutoJoin ? ui.chat.readOnlyChat : null}
+        disabledPlaceholder={
+          conversation && isDeactivatedDirect(conversation, me?.id)
+            ? ui.chat.directUnavailable
+            : conversation?.readOnly && !canAutoJoin
+              ? ui.chat.readOnlyChat
+              : null
+        }
         onSubmit={handleSubmit}
         className={composerClassName}
       />

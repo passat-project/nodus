@@ -1,16 +1,15 @@
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useActiveUsersList } from '../api/users-list.js';
+import { useUsersList } from '../api/users-list.js';
 import { PeoplePicker } from './people-picker.js';
 import { PersonAvatar } from './person-avatar.js';
+import { UserDeactivatedBadge } from './user-deactivated-badge.js';
 
 /**
- * Поле «сотрудники» настроек маршрута (#1076): выбор КЛИКОМ ПО ПОЛЮ (канон
- * форм) — триггер в рамке, как у выпадающих списков, внутри аватары и имена
- * выбранных, справа шеврон; поповер — общий `PeoplePicker` с поиском по
- * справочнику. Заменяет outline-кнопку со склейкой имён (outline в панелях
- * и окнах настроек запрещён каноном).
+ * Поле «сотрудники» настроек маршрута (#1076, #1686): выбор КЛИКОМ ПО ПОЛЮ
+ * (канон форм). Имена уже выбранных резолвятся по полному справочнику, чтобы
+ * уволенные не превращались в `'…'`, а поповер `PeoplePicker` показывает только активных.
  */
 export function PeopleField({
   selectedIds,
@@ -25,11 +24,15 @@ export function PeopleField({
   disabled: boolean;
   onToggle: (userId: string) => void;
 }) {
-  const users = useActiveUsersList().data?.items ?? [];
-  const people = selectedIds.map((id) => ({
-    id,
-    name: users.find((user) => user.id === id)?.displayName ?? '…',
-  }));
+  const users = useUsersList().data?.items ?? [];
+  const people = selectedIds.map((id) => {
+    const user = users.find((item) => item.id === id);
+    return {
+      id,
+      name: user?.displayName ?? '…',
+      status: user?.status,
+    };
+  });
   const trigger = (
     <button
       type="button"
@@ -47,6 +50,7 @@ export function PeopleField({
             <span key={person.id} className="flex min-w-0 shrink-0 items-center gap-1">
               <PersonAvatar name={person.name} className="size-5" />
               <span className="max-w-40 truncate">{person.name}</span>
+              <UserDeactivatedBadge status={person.status} />
             </span>
           ))}
         </span>

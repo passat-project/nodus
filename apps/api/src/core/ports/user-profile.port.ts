@@ -30,13 +30,25 @@ export interface UserProfileReader {
    *  id пропускаются. */
   findExportProfiles(userIds: string[], tx?: TransactionClient): Promise<UserExportProfile[]>;
 
-  /** Подстрочный поиск по отображаемому имени (ILIKE, без курсора — объём ≤ штата). */
+  /** Подстрочный поиск по отображаемому имени (только `active`, ILIKE, без курсора — объём ≤ штата). */
   searchByDisplayName(query: string, limit: number): Promise<UserRef[]>;
+
+  /** Подстрочный поиск по отображаемому имени среди ВСЕХ статусов (включая уволенных, #1686):
+   *  нужен для поиска существующих `direct`-чатов и поиска в секции «Уволенные» беседы. */
+  searchAllByDisplayName?(query: string, limit: number): Promise<UserRef[]>;
 
   /** Активные сотрудники из списка id (#176, chat): @упоминание уведомляет
    *  только действующих — деактивированный остаётся чипом-ссылкой в истории.
    *  tx: чтение по соединению транзакции отправителя. */
   filterActiveUserIds(userIds: string[], tx?: TransactionClient): Promise<string[]>;
+
+  /** Уволенные (`deactivated`) сотрудники из списка id (#1686): для скрытой секции
+   *  участников чата и разделения счётчиков без загрузки полных профилей. */
+  findDeactivatedUserIds?(userIds: string[], tx?: TransactionClient): Promise<string[]>;
+
+  /** Все уволенные (`deactivated`) сотрудники (#1686): фильтр скрытия старых
+   *  личных чатов (`direct`) и уволенных участников в `chat` без `JOIN users` (I3/I6). */
+  listDeactivatedIds?(tx?: TransactionClient): Promise<string[]>;
 
   /** Все активные сотрудники (#434, источник «Все сотрудники»): снимок
    *  состава на старте сбора; порядок — по ФИО для стабильных отметок. */

@@ -172,6 +172,7 @@ export function mergeMentionCandidates(
   // даже пока страницы состава >100 участников ещё догружаются.
   for (const author of opts?.threadAuthors ?? []) {
     if (author.id === meId || byId.has(author.id)) continue;
+    if (author.status === 'deactivated' || author.status === 'invited') continue;
     if (!matches(author.displayName)) continue;
     const isMember = memberIds.has(author.id);
     if (!isMember && membersSettled) continue;
@@ -188,6 +189,7 @@ export function mergeMentionCandidates(
 
   for (const member of members) {
     if (member.id === meId || byId.has(member.id)) continue;
+    if (member.status === 'deactivated' || member.status === 'invited') continue;
     if (!matches(member.displayName)) continue;
     byId.set(member.id, {
       id: member.id,
@@ -199,6 +201,7 @@ export function mergeMentionCandidates(
     });
   }
   for (const person of directory) {
+    if (person.status !== 'active') continue;
     const existing = byId.get(person.id);
     if (existing) {
       existing.positionName = person.positionName;

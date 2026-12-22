@@ -6,6 +6,7 @@ import { shortPersonName } from '../lib/format.js';
 import { useReactionToggle } from './reaction-mutations.js';
 import { ReactionGlyph } from './reaction-glyph.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 
 /** Реакции сообщения: плоские моно-чипы на токенах. Чип — кнопка
  *  (#124, канон Telegram): клик toggle'ит свою реакцию оптимистично. Ховер по
@@ -81,6 +82,7 @@ export function MessageReactions({
                       className="size-5 shrink-0"
                     />
                     <span className="text-xs">{shortPersonName(user.displayName)}</span>
+                    <UserDeactivatedBadge user={user} />
                   </span>
                 ))}
               </span>

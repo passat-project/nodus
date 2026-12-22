@@ -2,7 +2,7 @@ import { useQueries } from '@tanstack/react-query';
 import type { ProcessType, WorkflowDraftDocument, WorkflowStep } from '@nodus/contracts';
 import { customFieldIdOfKey } from '@nodus/contracts';
 
-import { useActiveUsersList } from '../../../../../shared/api/users-list.js';
+import { useUsersList } from '../../../../../shared/api/users-list.js';
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { workflowDetailOptions } from '../../../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from '../../../api/automation-api.js';
@@ -33,7 +33,7 @@ export function useStepLookups(
 ): StepPhraseLookups & { types: readonly ProcessType[] } {
   const types = useProcessTypes().data ?? [];
   const definitions = useCustomFieldDefinitions().data ?? [];
-  const users = useActiveUsersList().data?.items ?? [];
+  const users = useUsersList().data?.items ?? [];
   const templates = useAllTaskTemplates(types);
   const typeIds = buttonTypeIds(steps);
   const workflowIds = typeIds

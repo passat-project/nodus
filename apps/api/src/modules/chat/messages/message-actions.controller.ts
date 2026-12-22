@@ -244,7 +244,7 @@ export class MessageActionsController {
   @Audit({ action: 'chat.message_forward', entity: 'message' })
   @ApiOperation({ summary: 'Пересылка копий в эту беседу (комментарий — перед блоком)' })
   @ApiCreatedResponse({ standardSchema: messageSchema, isArray: true })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   async forward(
     @GetUser() user: { id: string; permissions: readonly string[] },

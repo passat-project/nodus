@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 
 const t = ui.letters.resolutionBlock;
 
@@ -38,9 +39,13 @@ export function LetterReadersList({ letter }: { letter: LetterDetail }) {
                 className="size-5"
               />
               <span
-                className={cn('min-w-0 flex-1 truncate text-sm', done && 'text-muted-foreground')}
+                className={cn(
+                  'flex min-w-0 flex-1 items-center gap-1.5 text-sm',
+                  done && 'text-muted-foreground',
+                )}
               >
-                {withoutPatronymic(reader.displayName)}
+                <span className="truncate">{withoutPatronymic(reader.displayName)}</span>
+                <UserDeactivatedBadge user={reader} />
               </span>
               <span
                 className={cn(

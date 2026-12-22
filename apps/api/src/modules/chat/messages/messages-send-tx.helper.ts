@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { SendMessageBody } from '@nodus/contracts';
+import { type SendMessageBody } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
 import type { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
@@ -18,6 +19,7 @@ import type { StickersRepository } from '../stickers/stickers.repository.js';
 import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import type { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
+import { assertDirectPeerActive } from './direct-peer-guard.js';
 import { addMentionWatchers } from './mentions.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
 import type { MessageRow } from './message-row.js';
@@ -59,6 +61,7 @@ export interface SendInTxDeps {
   projectChat: ProjectChatReader;
   polls?: PollsRepository;
   voiceTranscribe?: VoiceTranscribeService;
+  userProfiles?: UserProfileReader;
 }
 
 /** Входные параметры транзакционной отправки одного сообщения. */
@@ -123,6 +126,8 @@ export async function executeSendInTx(
 
   const conversation = await deps.conversations.findTypeAndPermissions(conversationId, tx);
   if (!conversation) throw DomainException.notFound('Conversation not found');
+  // В личном чате с уволенным сотрудником отправка новых сообщений заблокирована (#1686).
+  await assertDirectPeerActive(deps, conversationId, conversation.type, userId, tx);
   const entityRef = resolveConversationEntityRef(conversation);
   const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
   const threadRootId = pollDraft === null ? (body.threadRootId ?? null) : null;
@@ -131,7 +136,17 @@ export async function executeSendInTx(
     await deps.writes.lockUrgentLimit(userId, tx);
     await assertUrgentSendAllowedBy({
       conversationType: conversation.type,
-      countMembers: () => deps.conversations.countMembers(conversationId, tx),
+      countMembers: async () => {
+        if (!deps.userProfiles?.filterActiveUserIds) {
+          return deps.conversations.countMembers(conversationId, tx);
+        }
+        const allMembers = await deps.conversations.listMembers([conversationId], tx);
+        const activeIds = await deps.userProfiles.filterActiveUserIds(
+          allMembers.map((m) => m.userId),
+          tx,
+        );
+        return activeIds.length;
+      },
       countUrgentSent: () =>
         deps.writes.countUrgentSentSince(userId, new Date(Date.now() - 24 * 3600 * 1000), tx),
     });

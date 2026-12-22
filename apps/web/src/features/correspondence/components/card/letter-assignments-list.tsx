@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { formatDate, formatMinutes, withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { isDeactivatedUser } from '../../../../shared/ui/user-deactivated-badge.js';
 import { TaskStatusBadge } from '../../../../shared/ui/task-status-badge.js';
 import { useLetterAssignments } from '../../api/letters-queries.js';
 import { isAssignmentAction } from '../../lib/assignment-action.js';
@@ -90,14 +91,18 @@ function AssignmentRow({ item }: { item: LetterAssignment }) {
         {item.deadline ? formatDate(item.deadline) : ''}
       </span>
       <span
-        title={item.assignee ? withoutPatronymic(item.assignee.displayName) : undefined}
+        title={
+          item.assignee
+            ? `${withoutPatronymic(item.assignee.displayName)}${isDeactivatedUser(item.assignee) ? ` (${ui.employees.statusDeactivated})` : ''}`
+            : undefined
+        }
         className="flex w-5 shrink-0 justify-center"
       >
         {item.assignee ? (
           <PersonAvatar
             name={item.assignee.displayName}
             avatarUrl={item.assignee.avatarUrl}
-            className="size-5"
+            className={cn('size-5', isDeactivatedUser(item.assignee) && 'opacity-60')}
           />
         ) : null}
       </span>

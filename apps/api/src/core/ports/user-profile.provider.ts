@@ -9,14 +9,20 @@ import type { TransactionClient } from '../database/transaction-runner.js';
 import { nextBirthday } from '../time/next-birthday.js';
 import type { UserProfileReader, UserExportProfile } from './user-profile.port.js';
 
-/** Минимум полей профиля для гидратации чужих DTO (ADR-0012). */
+/** Минимум полей профиля для гидратации чужих DTO (ADR-0012, #1686). */
 const userRefSelect = {
   id: true,
   displayName: true,
   avatarFileId: true,
+  status: true,
 } as const;
 
-type UserRefRow = { id: string; displayName: string; avatarFileId: string | null };
+type UserRefRow = {
+  id: string;
+  displayName: string;
+  avatarFileId: string | null;
+  status: UserRef['status'];
+};
 
 /**
  * Реализация read-порта UserProfileReader (ADR-0012): единственное место,
@@ -85,6 +91,19 @@ export class UserProfileProvider implements UserProfileReader {
     return rows.map((row) => this.toRef(row));
   }
 
+  /** Подстрочный поиск по отображаемому имени среди всех статусов (вкл. уволенных, #1686). */
+  async searchAllByDisplayName(query: string, limit: number): Promise<UserRef[]> {
+    const rows = await this.prisma.user.findMany({
+      where: {
+        displayName: { contains: escapeLikePattern(query), mode: 'insensitive' },
+      },
+      select: userRefSelect,
+      take: limit,
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => this.toRef(row));
+  }
+
   /** Активные сотрудники из списка id (#176): уведомление @упоминания летит
    *  только действующим — деактивированный остаётся чипом-ссылкой в истории. */
   async filterActiveUserIds(userIds: string[], tx?: TransactionClient): Promise<string[]> {
@@ -92,6 +111,26 @@ export class UserProfileProvider implements UserProfileReader {
     const rows = await (tx ?? this.prisma).user.findMany({
       where: { id: { in: userIds }, status: 'active' },
       select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Уволенные (`deactivated`) сотрудники из списка id (#1686). */
+  async findDeactivatedUserIds(userIds: string[], tx?: TransactionClient): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    const rows = await (tx ?? this.prisma).user.findMany({
+      where: { id: { in: userIds }, status: 'deactivated' },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Все уволенные (`deactivated`) сотрудники (#1686) для SQL-фильтров модуля `chat`. */
+  async listDeactivatedIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).user.findMany({
+      where: { status: 'deactivated' },
+      select: { id: true },
+      orderBy: [{ id: 'asc' }],
     });
     return rows.map((row) => row.id);
   }
@@ -202,6 +241,7 @@ export class UserProfileProvider implements UserProfileReader {
               : { ttlSeconds: avatarTtlSeconds },
           )
         : null,
+      ...(row.status !== undefined ? { status: row.status } : {}),
     };
   }
 }

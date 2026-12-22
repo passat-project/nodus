@@ -48,6 +48,9 @@ export function buildSubtitle(
       : `${live.typingName} ${ui.chat.typing}`;
   }
   if (conversation.type === 'direct' && !isNotesConversation(conversation, meId)) {
+    if (findPeer(conversation, meId)?.status === 'deactivated') {
+      return ui.employees.statusDeactivated;
+    }
     return presenceSubtitle(live.peerStatus);
   }
   // Чат задачи — как группа (вердикт владельца 16.10, #252): число участников.

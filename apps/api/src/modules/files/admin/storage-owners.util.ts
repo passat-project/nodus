@@ -72,6 +72,7 @@ export async function loadStorageOwners(
       displayName: ref.displayName,
       departmentName: deptById.get(ref.id) ?? null,
       avatarUrl: ref.avatarUrl,
+      ...(ref.status !== undefined ? { status: ref.status } : {}),
     });
   }
   return map;

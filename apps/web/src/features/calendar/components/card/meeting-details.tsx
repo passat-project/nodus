@@ -8,6 +8,7 @@ import { LinkifiedText } from '../../../../shared/chat/message-text.js';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 import { meetingWhen } from '../../lib/meeting-calendar.js';
 import { reminderText } from '../../lib/meeting-draft.js';
 
@@ -94,7 +95,10 @@ export function MeetingDetails({ meeting }: { meeting: Meeting }) {
                   decorative
                 />
                 <span className="flex min-w-0 flex-col break-words">
-                  {withoutPatronymic(user.displayName)}
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span>{withoutPatronymic(user.displayName)}</span>
+                    <UserDeactivatedBadge user={user} />
+                  </span>
                   {comment ? (
                     <span className="text-xs text-muted-foreground">{comment}</span>
                   ) : null}

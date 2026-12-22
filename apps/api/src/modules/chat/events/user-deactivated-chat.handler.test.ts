@@ -41,7 +41,7 @@ describe('UserDeactivatedChatHandler (#1711)', () => {
     return { handler, tx, conversations, writes, memberships, eventBus, userProfiles };
   }
 
-  it('передаёт роль owner активному кандидату в ручной группе и исключает уволенного', async () => {
+  it('при увольнении (USER_DEACTIVATED) сохраняет членство, передаёт роль owner и понижает уволенного до member без системного сообщения', async () => {
     const { handler, tx, conversations, memberships, eventBus, userProfiles } = makeDeps();
     memberships.listNonDirectConversationIdsForUser.mockResolvedValue(['g-1']);
     conversations.findMembership.mockResolvedValue({ role: 'owner' });
@@ -65,7 +65,9 @@ describe('UserDeactivatedChatHandler (#1711)', () => {
     });
 
     expect(memberships.updateMemberRole).toHaveBeenCalledWith('g-1', 'u-active', 'owner', tx);
-    expect(memberships.removeMember).toHaveBeenCalledWith('g-1', 'u-fired', tx);
+    expect(memberships.updateMemberRole).toHaveBeenCalledWith('g-1', 'u-fired', 'member', tx);
+    expect(memberships.removeMember).not.toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
     expect(eventBus.emit).toHaveBeenCalledWith(
       tx,
       CHAT_EVENTS.MEMBER_ROLE_CHANGED,
@@ -74,8 +76,47 @@ describe('UserDeactivatedChatHandler (#1711)', () => {
     );
     expect(eventBus.emit).toHaveBeenCalledWith(
       tx,
+      CHAT_EVENTS.MEMBER_ROLE_CHANGED,
+      {
+        conversationId: 'g-1',
+        userId: 'u-fired',
+        role: 'member',
+        actorId: 'u-admin',
+        silent: true,
+      },
+      { actorId: 'u-admin', aggregateType: 'conversation', aggregateId: 'g-1' },
+    );
+  });
+
+  it('при физическом удалении (USER_DELETED) исключает из не-личной беседы с передачей owner', async () => {
+    const { handler, tx, conversations, memberships, eventBus, userProfiles } = makeDeps();
+    memberships.listNonDirectConversationIdsForUser.mockResolvedValue(['g-1']);
+    conversations.findMembership.mockResolvedValue({ role: 'owner' });
+    conversations.findTypeAndPermissions.mockResolvedValue({
+      type: 'group',
+      projectId: null,
+      systemKey: null,
+      permissions: null,
+    });
+    memberships.listNextOwnerCandidates.mockResolvedValue(['u-active']);
+    userProfiles.filterActiveUserIds.mockResolvedValue(['u-active']);
+
+    await handler.handle({
+      id: 'ev-1-del',
+      type: DIRECTORY_EVENTS.USER_DELETED,
+      actorId: 'u-admin',
+      aggregateType: 'user',
+      aggregateId: 'u-deleted',
+      payload: { userId: 'u-deleted' },
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(memberships.updateMemberRole).toHaveBeenCalledWith('g-1', 'u-active', 'owner', tx);
+    expect(memberships.removeMember).toHaveBeenCalledWith('g-1', 'u-deleted', tx);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
       CHAT_EVENTS.MEMBER_REMOVED,
-      { conversationId: 'g-1', userId: 'u-fired', actorId: 'u-admin' },
+      { conversationId: 'g-1', userId: 'u-deleted', actorId: 'u-admin' },
       { actorId: 'u-admin', aggregateType: 'conversation', aggregateId: 'g-1' },
     );
   });

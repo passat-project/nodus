@@ -195,6 +195,7 @@ export class GroupSystemMessagesHandler {
     conversationId: string,
     event: DomainEvent<ChatMemberRoleChangedPayload>,
   ): Promise<void> {
+    if (event.payload.silent === true) return;
     const actorId = event.payload.actorId ?? event.actorId;
     if (!actorId) return;
     const { userNames } = await resolveInlineUserNames(this.userProfiles, [event.payload.userId]);
