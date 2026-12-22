@@ -60,6 +60,30 @@ async function mk({ email, password }, first, last) {
 }
 await mk(USERS.nightA, 'Анна', 'Ночная');
 await mk(USERS.nightB, 'Борис', 'Ночной');
+// Системные чаты компании создаёт миграция (#1590) и зачисляет в них
+// действующих сотрудников; night-учётки вставляются прямым SQL в обход
+// события directory.user.created — дозачисляем их сами (#1608), идемпотентно.
+await client.query(
+  `
+  INSERT INTO conversation_members (
+    conversation_id,
+    user_id,
+    role,
+    last_read_seq,
+    last_feed_read_seq,
+    last_read_at,
+    last_feed_read_at,
+    joined_at,
+    updated_at
+  )
+  SELECT c.id, u.id, 'member', c.last_seq, c.last_seq, now(), now(), now(), now()
+  FROM conversations c
+  JOIN users u ON u.email = ANY($1::text[])
+  WHERE c.system_key IN ('company_general', 'company_news')
+  ON CONFLICT (conversation_id, user_id) DO NOTHING
+`,
+  [[USERS.nightA.email, USERS.nightB.email]],
+);
 // Роль admin: песочница — место приёмки владельца, night-учёткам нужен
 // полный доступ (workflow.manage #378: типы/маршруты/публикация;
 // task.manage_any/override_gate: любые задачи и обход гейтов). БД только
