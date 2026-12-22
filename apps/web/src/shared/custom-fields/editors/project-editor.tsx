@@ -1,48 +1,71 @@
+import { Check } from 'lucide-react';
 import { useState } from 'react';
-import { ui } from '@nodus/contracts';
+import type { CustomFieldRef, ProjectListItem } from '@nodus/contracts';
+import { isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { projectsAvailable } from '../../api/projects-available.js';
 import { useProjectsList } from '../../api/projects-list.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
 import { ProjectIdentityIcon } from '../../ui/project-identity-icon.js';
+import { useSanitizedFilterTree } from '../filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
+import { MultiEditorTrigger } from './multi-editor-trigger.js';
+import {
+  MultiCheckBox,
+  MultiPickerFooter,
+  selectedIdsOf,
+  type MultiPickerTab,
+} from './multi-picker-sections.js';
+
+/** Преобразует элемент списка проектов в `CustomFieldRef` с шифром. */
+function projectRefOf(project: ProjectListItem): CustomFieldRef {
+  return {
+    kind: 'project',
+    id: project.id,
+    name: project.name,
+    avatarUrl: null,
+    archived: project.archivedAt !== null,
+    hint: project.code ?? null,
+  };
+}
 
 /**
- * Проект: выбор из справочника проектов. До модуля проектов (#52) тип в вебе
- * недоступен — плитка в «Новом поле» приглушена, существующее значение
- * показывается именем из ссылок (Р11); в моках проекты есть.
+ * Проект (одиночный и множественный `#1748` + встроенный `filterTree` `#1749`):
+ * список на вкладке «Все» остаётся на месте (клик ставит/снимает галочку без
+ * скачков и без дублирования), а вкладка «Выбрано» показывает все выбранные
+ * проекты, включая сохранённые архивные.
  */
 export function ProjectEditor(props: EditorProps) {
   const available = projectsAvailable();
-  const { data } = useProjectsList({ enabled: available });
+  const multiple = isMultipleCustomField(props.definition);
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const allowedTypeIds = props.definition.settings?.projectTypeIds;
-  const allProjects = data?.items ?? [];
-  // Ограничение доступных типов проектов из настроек атрибута (#1616); пустой список = все типы.
-  const projects =
-    allowedTypeIds && allowedTypeIds.length > 0
-      ? allProjects.filter(
-          (project) => project.type != null && allowedTypeIds.includes(project.type.id),
-        )
-      : allProjects;
-  // Фолбэк ссылки из уже загруженного справочника проектов (#1616): если родительская форма
-  // (окно создания, конструктор условий, пресеты) передала `refs={[]}`, выбранный проект всё равно
-  // отображается своим названием, а не заглушкой «Запись недоступна».
-  const refsMap = new Map(refsById(props.refs));
-  if (typeof props.value === 'string' && !refsMap.has(props.value)) {
-    const selected = allProjects.find((project) => project.id === props.value);
-    if (selected) {
-      refsMap.set(selected.id, {
-        kind: 'project',
-        id: selected.id,
-        name: selected.name,
-        avatarUrl: null,
-        archived: false,
-      });
+  const [tab, setTab] = useState<MultiPickerTab>('all');
+
+  const ids = selectedIdsOf(props.value);
+  const existingRefs = refsById(props.refs);
+  // Запрашиваем список проектов лениво при открытии поповера или если нужно догидрировать выбранный ID.
+  const hasUnresolvedRefs = ids.some((id) => !existingRefs.has(id));
+  const { data, isError, refetch } = useProjectsList({
+    enabled: available && (open || hasUnresolvedRefs),
+    filterTree,
+  });
+
+  const projects = data?.items ?? [];
+  const selected = new Set(ids);
+  const effectiveTab: MultiPickerTab =
+    multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
+
+  const refsMap = new Map(existingRefs);
+  for (const project of projects) {
+    if (selected.has(project.id) && !refsMap.has(project.id)) {
+      refsMap.set(project.id, projectRefOf(project));
     }
   }
+
+  const projectById = new Map(projects.map((p) => [p.id, p]));
   const q = query.trim().toLowerCase();
   const visible = q
     ? projects.filter(
@@ -50,6 +73,31 @@ export function ProjectEditor(props: EditorProps) {
           project.name.toLowerCase().includes(q) || (project.code ?? '').toLowerCase().includes(q),
       )
     : projects;
+  const filteredSelectedIds = q
+    ? ids.filter((id) => {
+        const live = projectById.get(id);
+        const ref = refsMap.get(id);
+        const name = (live?.name ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
+        const code = (live?.code ?? ref?.hint ?? '').toLowerCase();
+        return name.includes(q) || code.includes(q);
+      })
+    : ids;
+
+  function toggle(projectId: string, project?: ProjectListItem) {
+    if (multiple) {
+      const next = selected.has(projectId)
+        ? ids.filter((entry) => entry !== projectId)
+        : [...ids, projectId];
+      const ref = project ? [projectRefOf(project)] : undefined;
+      props.onCommit(next.length > 0 ? next : null, ref);
+      return;
+    }
+    if (props.value !== projectId && project) {
+      props.onCommit(projectId, [projectRefOf(project)]);
+    }
+    setOpen(false);
+    setQuery('');
+  }
 
   if (!available) {
     return (
@@ -59,65 +107,126 @@ export function ProjectEditor(props: EditorProps) {
     );
   }
 
+  const renderProjectOption = (project: ProjectListItem) => {
+    const on = selected.has(project.id);
+    return (
+      <EntityPickerOption
+        key={project.id}
+        selected={on}
+        onSelect={() => toggle(project.id, project)}
+      >
+        {multiple ? <MultiCheckBox checked={on} /> : null}
+        <ProjectIdentityIcon color={project.color} className="size-[0.8rem] shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        {project.code ? (
+          <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+            {project.code}
+          </span>
+        ) : null}
+        {!multiple && on ? <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} /> : null}
+      </EntityPickerOption>
+    );
+  };
+
   return (
     <EntityPickerPopover
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setQuery('');
+        if (!next) {
+          setQuery('');
+          setTab('all');
+        }
       }}
       width={props.variant === 'inline' ? 'inline' : 'field'}
       searchValue={query}
       onSearchChange={setQuery}
       searchPlaceholder={ui.common.searchPlaceholder}
-      isEmpty={visible.length === 0}
-      emptyText={ui.filters.notFound}
-      trigger={
-        <EditorTrigger
-          variant={props.variant}
-          disabled={props.disabled}
-          ariaLabel={props.definition.name}
-          open={open}
-        >
-          <CustomFieldValueView
-            definition={props.definition}
-            value={props.value}
-            refs={refsMap}
-            interactive={false}
-          />
-        </EditorTrigger>
+      isError={effectiveTab === 'all' && isError}
+      onRetry={() => void refetch()}
+      isEmpty={
+        effectiveTab === 'selected' ? filteredSelectedIds.length === 0 : visible.length === 0
       }
-    >
-      {visible.map((project) => {
-        const on = props.value === project.id;
-        return (
-          <EntityPickerOption
-            key={project.id}
-            selected={on}
-            onSelect={() => {
-              props.onCommit(project.id, [
-                {
-                  kind: 'project',
-                  id: project.id,
-                  name: project.name,
-                  avatarUrl: null,
-                  archived: false,
-                },
-              ]);
+      emptyText={ui.filters.notFound}
+      footer={
+        multiple ? (
+          <MultiPickerFooter
+            count={ids.length}
+            tab={effectiveTab}
+            onTabChange={setTab}
+            onClear={() => {
+              props.onCommit(null, []);
+              setTab('all');
+            }}
+            onDone={() => {
               setOpen(false);
               setQuery('');
+              setTab('all');
             }}
+          />
+        ) : undefined
+      }
+      trigger={
+        multiple ? (
+          <MultiEditorTrigger
+            definition={props.definition}
+            ids={ids}
+            refs={refsMap}
+            variant={props.variant}
+            disabled={props.disabled}
+            open={open}
+            onOpen={() => {
+              setTab('all');
+              setOpen((prev) => !prev);
+            }}
+            onOpenSelected={() => {
+              setTab('selected');
+              setOpen(true);
+            }}
+            onRemove={(id) => toggle(id)}
+          />
+        ) : (
+          <EditorTrigger
+            variant={props.variant}
+            disabled={props.disabled}
+            ariaLabel={props.definition.name}
+            open={open}
           >
-            <ProjectIdentityIcon color={project.color} className="size-[0.8rem] shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{project.name}</span>
-            {project.code ? (
-              <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                {project.code}
-              </span>
-            ) : null}
-          </EntityPickerOption>
-        );
-      })}
+            <CustomFieldValueView
+              definition={props.definition}
+              value={props.value}
+              refs={refsMap}
+              interactive={false}
+            />
+          </EditorTrigger>
+        )
+      }
+    >
+      {effectiveTab === 'selected'
+        ? filteredSelectedIds.map((id) => {
+            const live = projectById.get(id);
+            if (live) return renderProjectOption(live);
+            const fallback = refsMap.get(id);
+            return (
+              <EntityPickerOption key={id} selected onSelect={() => toggle(id)}>
+                <MultiCheckBox checked />
+                <span className="min-w-0 flex-1 truncate opacity-75">
+                  {fallback?.name ?? ui.customFields.block.unavailable}
+                </span>
+                {fallback?.archived ? (
+                  <span className="inline-flex h-[18px] shrink-0 items-center rounded bg-muted px-1.5 text-[10px] font-medium text-muted-foreground">
+                    <span className="optical-center">{ui.customFields.bind.archived}</span>
+                  </span>
+                ) : null}
+                {fallback?.hint ? (
+                  <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                    {fallback.hint}
+                  </span>
+                ) : null}
+              </EntityPickerOption>
+            );
+          })
+        : visible.map(renderProjectOption)}
     </EntityPickerPopover>
   );
 }

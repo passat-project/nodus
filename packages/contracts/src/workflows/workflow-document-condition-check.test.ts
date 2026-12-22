@@ -279,8 +279,9 @@ describe('CONDITION_FIELD_OPS_BY_TYPE (#635): матрица операторо�
     expect(CONDITION_FIELD_OPS_BY_TYPE.date).toContain('lt');
     expect(CONDITION_FIELD_OPS_BY_TYPE.text).not.toContain('gt');
     expect(CONDITION_FIELD_OPS_BY_TYPE.text).toContain('contains');
-    expect(CONDITION_FIELD_OPS_BY_TYPE.multienum).toContain('in_any');
-    expect(CONDITION_FIELD_OPS_BY_TYPE.users).toContain('in_any');
+    expect(CONDITION_FIELD_OPS_BY_TYPE.enum).toContain('in_any');
+    expect(CONDITION_FIELD_OPS_BY_TYPE.user).toContain('in_any');
+    expect(CONDITION_FIELD_OPS_BY_TYPE.project).toContain('in_any');
     expect(CONDITION_FIELD_OPS_BY_TYPE.bool).not.toContain('contains');
     // filled/not_filled доступны всем типам.
     for (const ops of Object.values(CONDITION_FIELD_OPS_BY_TYPE)) {
@@ -303,16 +304,14 @@ const EXPECTED_OPS: Record<string, readonly string[]> = {
   duration: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'filled', 'not_filled'],
   bool: ['eq', 'ne', 'filled', 'not_filled'],
   enum: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
-  multienum: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
   user: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
-  users: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
-  department: ['eq', 'ne', 'filled', 'not_filled'],
-  project: ['eq', 'ne', 'filled', 'not_filled'],
-  counterparty: ['eq', 'ne', 'filled', 'not_filled'],
-  task: ['eq', 'ne', 'filled', 'not_filled'],
-  letter: ['eq', 'ne', 'filled', 'not_filled'],
-  node: ['eq', 'ne', 'filled', 'not_filled'],
-  registry_row: ['eq', 'ne', 'filled', 'not_filled'],
+  department: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
+  project: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
+  counterparty: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
+  task: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
+  letter: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
+  node: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
+  registry_row: ['eq', 'ne', 'in_any', 'filled', 'not_filled'],
   link: ['eq', 'ne', 'contains', 'not_contains', 'filled', 'not_filled'],
   counter: ['eq', 'ne', 'contains', 'not_contains', 'filled', 'not_filled'],
 };

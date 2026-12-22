@@ -68,12 +68,15 @@ describe('toFormulaValue: значение атрибута → язык фор�
     expect(toFormulaValue({ type: 'enum' }, 'gone', items)).toBe('gone');
   });
 
-  it('multienum — массив кодов; деньги — объект; bool — boolean; число — number', () => {
+  it('множественный enum — массив кодов; деньги — объект; bool — boolean; число — number', () => {
     const items = new Map([[KJ, item(KJ, 'KJ', 'КЖ')]]);
-    expect(toFormulaValue({ type: 'multienum' }, [KJ, 'gone'] as CustomFieldValue, items)).toEqual([
-      'KJ',
-      'gone',
-    ]);
+    expect(
+      toFormulaValue(
+        { type: 'enum', settings: { multiple: true } },
+        [KJ, 'gone'] as CustomFieldValue,
+        items,
+      ),
+    ).toEqual(['KJ', 'gone']);
     expect(toFormulaValue({ type: 'money' }, { amount: 12.5, currencyId: 'c1' }, items)).toEqual({
       amount: 12.5,
       currencyId: 'c1',
@@ -88,18 +91,26 @@ describe('toFormulaValue: значение атрибута → язык фор�
 
   it('сотрудники — массив id, а не строка «id1,id2» (A1-05)', () => {
     const items = new Map([[U1, item(U1, 'KJ', 'Иван')]]);
-    expect(toFormulaValue({ type: 'users' }, [U1, U2] as CustomFieldValue, items)).toEqual([
-      U1,
-      U2,
-    ]);
+    expect(
+      toFormulaValue(
+        { type: 'user', settings: { multiple: true } },
+        [U1, U2] as CustomFieldValue,
+        items,
+      ),
+    ).toEqual([U1, U2]);
     // Скаляр расширяющего типа читается как список из одного id.
-    expect(toFormulaValue({ type: 'users' }, U1 as CustomFieldValue, items)).toEqual([U1]);
+    expect(
+      toFormulaValue({ type: 'user', settings: { multiple: true } }, U1 as CustomFieldValue, items),
+    ).toEqual([U1]);
   });
 });
 
 describe('FormulaValuesService.materialize: язык формул → значение атрибута', () => {
   const service = new FormulaValuesService(reader(), profiles());
-  const multienum = { type: 'multienum', settings: { dictionaryId: 'd1' } } as const;
+  const multienum = {
+    type: 'enum',
+    settings: { dictionaryId: 'd1', multiple: true },
+  } as const;
 
   it('enum: код варианта → id; неизвестный код не материализуется', async () => {
     expect(
@@ -150,12 +161,14 @@ describe('FormulaValuesService.materialize: язык формул → значе
   });
 
   it('сотрудники: любой деактивированный — значение целиком не материализуется (A8-5)', async () => {
-    const users = { type: 'users', settings: {} } as const;
+    const users = { type: 'user', settings: { multiple: true } } as const;
     expect(await service.materialize(users, [U1, U2])).toEqual([U1, U2]);
     expect(await service.materialize(users, [U1, U3])).toBeNull();
   });
 
   it('сотрудники: скаляр расширяется в список из одного id (Р3)', async () => {
-    expect(await service.materialize({ type: 'users', settings: {} }, U1)).toEqual([U1]);
+    expect(await service.materialize({ type: 'user', settings: { multiple: true } }, U1)).toEqual([
+      U1,
+    ]);
   });
 });

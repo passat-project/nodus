@@ -83,7 +83,7 @@ export class FormulaMetaService {
   }
 }
 
-/** Мета для тайпинга: номер, тип и справочник (УНИКАЛЬНЫЕ, Р2). */
+/** Мета для тайпинга: номер, тип, справочник и множественность (#1748). */
 export function metaOf(rows: readonly FieldDefinitionRow[]): FormulaRegistryMeta {
   const byNumber = new Map<number, FormulaFieldMeta>();
   for (const row of rows) {
@@ -91,6 +91,7 @@ export function metaOf(rows: readonly FieldDefinitionRow[]): FormulaRegistryMeta
       number: row.number,
       type: row.type as FormulaFieldMeta['type'],
       dictionaryId: dictionaryIdOf(row),
+      ...(isMultipleOf(row) ? { multiple: true } : {}),
     });
   }
   return { byNumber };
@@ -99,4 +100,9 @@ export function metaOf(rows: readonly FieldDefinitionRow[]): FormulaRegistryMeta
 function dictionaryIdOf(row: FieldDefinitionRow): string | null {
   const settings = (row.settings ?? {}) as { dictionaryId?: unknown };
   return typeof settings.dictionaryId === 'string' ? settings.dictionaryId : null;
+}
+
+function isMultipleOf(row: FieldDefinitionRow): boolean {
+  const settings = (row.settings ?? {}) as { multiple?: unknown };
+  return settings.multiple === true;
 }

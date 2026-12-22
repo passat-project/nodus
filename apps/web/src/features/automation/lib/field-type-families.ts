@@ -1,10 +1,12 @@
-import type { CustomFieldType } from '@nodus/contracts';
+import { isMultipleCapableType, type CustomFieldType } from '@nodus/contracts';
 
 /**
- * Семейства типов полей (#431, Р1; ссылки на записи — #631 Р5): 19 типов →
- * 16 плиток «Нового поля». Модификаторы («Многострочный», «Несколько
- * значений») — односторонние расширения одного семейства (Р3): обратно
- * только новым полем.
+ * Семейства типов полей (#431, Р1; ссылки на записи — #631 Р5; унификация
+ * множественности через `settings.multiple` — #1748): 19 базовых типов →
+ * 18 плиток «Нового поля».
+ * Модификатор `multiline` (text → long_text) — одностороннее расширение типа.
+ * Модификатор `multiple` (`settings.multiple`) доступен всем 9 списковым и
+ * ссылочным типам и может сужаться обратно, если нет записей с >1 значением.
  */
 export const FIELD_FAMILIES = [
   'text',
@@ -51,47 +53,46 @@ const BASE_TYPE: Record<FieldFamily, CustomFieldType> = {
   counter: 'counter',
 };
 
+/** Семейство базового типа атрибута (для плитки и редактора). */
 export function familyOf(type: CustomFieldType): FieldFamily {
   switch (type) {
     case 'text':
     case 'long_text':
       return 'text';
     case 'enum':
-    case 'multienum':
       return 'list';
     case 'user':
-    case 'users':
       return 'employee';
     default:
       return type;
   }
 }
 
+/** Базовый `CustomFieldType` для семейства. */
 export function baseTypeOf(family: FieldFamily): CustomFieldType {
   return BASE_TYPE[family];
 }
 
-/** Модификатор типа: многострочность или множественность (null — нет). */
-export function modifierOf(type: CustomFieldType): 'multiline' | 'multiple' | null {
+/** Модификатор уровня типа: только многострочность (`long_text`); множественность
+ *  хранится в `settings.multiple` (#1748). */
+export function modifierOf(type: CustomFieldType): 'multiline' | null {
   if (type === 'long_text') return 'multiline';
-  if (type === 'multienum' || type === 'users') return 'multiple';
   return null;
 }
 
-/** Тип с включённым модификатором семейства (расширение, Р3). */
+/** Тип с включённым модификатором семейства (`multiline` меняет `text` → `long_text`,
+ *  `multiple` не меняет базовый `CustomFieldType` — хранится в `settings.multiple`). */
 export function typeWithModifier(
   family: FieldFamily,
   modifier: 'multiline' | 'multiple',
 ): CustomFieldType {
   if (modifier === 'multiline' && family === 'text') return 'long_text';
-  if (modifier === 'multiple' && family === 'list') return 'multienum';
-  if (modifier === 'multiple' && family === 'employee') return 'users';
   return baseTypeOf(family);
 }
 
-/** Семейство вообще имеет модификатор (для переключателя в редакторе). */
+/** Какой модификатор поддерживает семейство (для переключателя в редакторе). */
 export function familyModifier(family: FieldFamily): 'multiline' | 'multiple' | null {
   if (family === 'text') return 'multiline';
-  if (family === 'list' || family === 'employee') return 'multiple';
+  if (isMultipleCapableType(BASE_TYPE[family])) return 'multiple';
   return null;
 }

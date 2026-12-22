@@ -11,6 +11,7 @@ import {
 import type {
   CreateRegistryBody,
   CreateRegistryRowBody,
+  FilterGroup,
   ListRegistryRowsQuery,
   ListResult,
   Registry,
@@ -39,8 +40,10 @@ export const registryKeys = {
   rowsRoot: (registryId: string) => [...registryKeys.all, 'rows', registryId] as const,
   rows: (registryId: string, params: Record<string, unknown>) =>
     [...registryKeys.rowsRoot(registryId), params] as const,
-  lookup: (registryId: string, search: string) =>
-    [...registryKeys.all, 'lookup', registryId, { search }] as const,
+  lookup: (registryId: string, search: string, filterKey = '') =>
+    filterKey
+      ? ([...registryKeys.all, 'lookup', registryId, { search, filterKey }] as const)
+      : ([...registryKeys.all, 'lookup', registryId, { search }] as const),
 };
 
 /** Запасной клиент для изолированных unit-тестов без QueryClientProvider (enabled: false). */
@@ -220,17 +223,20 @@ export function useRegistryRows(registryId: string | null, args: RegistryRowsQue
   });
 }
 
-/** Серверный поиск видимых строк реестра для выпадающего списка поля `registry_row`. */
+/** Серверный поиск видимых строк реестра для выпадающего списка поля `registry_row` (#636, #1749). */
 export function useRegistryRowLookup(
   registryId: string | null | undefined,
   search: string,
-  opts: { enabled?: boolean } = {},
+  opts: { enabled?: boolean; filterTree?: FilterGroup | null } = {},
 ) {
+  const filterJson =
+    opts.filterTree && opts.filterTree.items.length > 0 ? JSON.stringify(opts.filterTree) : '';
   return useQuery({
-    queryKey: registryKeys.lookup(registryId ?? '', search),
+    queryKey: registryKeys.lookup(registryId ?? '', search, filterJson),
     queryFn: () => {
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
+      if (filterJson) qs.set('filterTree', filterJson);
       return api<RegistryRowLookupResponse>(
         `/registries/${registryId}/rows/lookup${qs.size > 0 ? `?${qs.toString()}` : ''}`,
       );

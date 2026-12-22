@@ -36,6 +36,7 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { InvitationsRepository } from './invitations.repository.js';
@@ -85,6 +86,7 @@ export class UsersService {
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
     @Optional() private readonly invitations?: InvitationsRepository,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Аватар — файл-дериват (#186): подписная ссылка отдачи; null — инициалы.
@@ -115,6 +117,7 @@ export class UsersService {
         this.fields,
         this.savedViews,
         this.actorResolver,
+        this.projects,
       ),
       actor,
     );

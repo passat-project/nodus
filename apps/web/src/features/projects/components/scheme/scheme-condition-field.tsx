@@ -10,16 +10,7 @@ import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { SchemeSelectField, type SchemeSelectOption } from './scheme-select-field.js';
 
 /** Типы атрибутов, поддерживаемые компактным редактором равенства `eq`. */
-const SUPPORTED_TYPES = new Set([
-  'bool',
-  'number',
-  'duration',
-  'money',
-  'enum',
-  'multienum',
-  'text',
-  'link',
-]);
+const SUPPORTED_TYPES = new Set(['bool', 'number', 'duration', 'money', 'enum', 'text', 'link']);
 
 /** Извлекает простое равенство одного поля (`where: [{ kind: 'field', op: 'eq' }]`) с сохранением типа значения. */
 function extractSimpleEqCondition(
@@ -42,10 +33,7 @@ function extractSimpleEqCondition(
     return null;
   }
   if (
-    (def.type === 'enum' ||
-      def.type === 'multienum' ||
-      def.type === 'text' ||
-      def.type === 'link') &&
+    (def.type === 'enum' || def.type === 'text' || def.type === 'link') &&
     typeof rule.value !== 'string'
   ) {
     return null;
@@ -96,9 +84,7 @@ export function SchemeSimpleConditionField({
   const isComplex = Boolean(condition) && simple === null;
 
   const dictCode =
-    simple && (simple.def.type === 'enum' || simple.def.type === 'multienum')
-      ? (simple.def.dictionary?.code ?? null)
-      : null;
+    simple && simple.def.type === 'enum' ? (simple.def.dictionary?.code ?? null) : null;
   const { data: dictItems = [] } = useDictionaryItems(dictCode);
 
   const fieldOptions: SchemeSelectOption[] = [
@@ -179,7 +165,7 @@ export function SchemeSimpleConditionField({
                 }
               }}
             />
-          ) : simple.def.type === 'enum' || simple.def.type === 'multienum' ? (
+          ) : simple.def.type === 'enum' ? (
             <SchemeSelectField
               value={typeof simple.value === 'string' && simple.value ? simple.value : null}
               options={dictItems

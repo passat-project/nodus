@@ -5,106 +5,22 @@ import type {
   CustomFieldRef,
   CustomFieldValue,
 } from '@nodus/contracts';
-import { SystemDictionary, ui } from '@nodus/contracts';
+import { isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
-import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { useResourceTypes } from '../../../../shared/calendar/calendar-api.js';
 import { calendarAvailable } from '../../../../shared/api/calendar-available.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import { CustomFieldTypeIcon } from '../../../../shared/custom-fields/field-type-icon.js';
+import { DefaultCell, SettingsCell } from './field-column-cells.js';
 import { CompanyValueEditor } from './field-company-value-editor.js';
-import { CustomFieldValueView, refsById } from '../../../../shared/custom-fields/value-view.js';
 import { formatDateTimeShort, plural } from '../../../../shared/lib/format.js';
 import { monoCell } from '../../../../shared/ui/person-cell.js';
 import type { DataTableField } from '../../../../shared/views/data-table.js';
 
 const muted = 'truncate text-sm text-muted-foreground';
-
-/** Заглушка загрузки ячейки: «нет» и «—» до ответа — ложное утверждение
- *  («ни в одном виде папок», «настроек нет») на глазах пользователя. */
-function CellLoading() {
-  return <span className={muted}>…</span>;
-}
-
-/** Варианты списка в ячейке «Настройки»: короткий справочник — подписями,
- *  длинный (45 марок СТБ, #556) — счётчиком: перечисление в строку таблицы
- *  не читается, а колонка «Настройки» отвечает на вопрос «сколько».
- *  Полный список — в окне атрибута. */
-function OptionsSummary({ code }: { code: string }) {
-  const { data: items = [], isLoading } = useDictionaryItems(code);
-  if (isLoading) return <CellLoading />;
-  if (items.length === 0) return <span className={muted}>—</span>;
-  const count = `${items.length} ${plural(items.length, ui.customFields.cells.options)}`;
-  if (items.length > 4) {
-    return (
-      <span className="truncate text-sm text-secondary-foreground tabular-nums" title={count}>
-        {count}
-      </span>
-    );
-  }
-  return (
-    <span
-      className="truncate text-sm text-secondary-foreground"
-      title={items.map((i) => i.name).join(', ')}
-    >
-      {items.map((item) => item.name).join(', ')}
-    </span>
-  );
-}
-
-function CurrencyName({ id }: { id: string | null | undefined }) {
-  const { data: items = [] } = useDictionaryItems(SystemDictionary.CURRENCY);
-  const name = items.find((item) => item.id === id)?.name;
-  return <span className={monoCell}>{name ?? '—'}</span>;
-}
-
-/** Название целевого реестра для атрибута типа «Строка реестра». */
-function RegistryName({ id }: { id: string | null | undefined }) {
-  const { data: registries = [] } = useRegistries({ includeArchived: true, enabled: Boolean(id) });
-  const name = registries.find((reg) => reg.id === id)?.name;
-  return <span className="truncate text-sm text-secondary-foreground">{name ?? '—'}</span>;
-}
-
-function SettingsCell({ definition }: { definition: CustomFieldDefinition }) {
-  if (definition.dictionary && (definition.type === 'enum' || definition.type === 'multienum')) {
-    return <OptionsSummary code={definition.dictionary.code} />;
-  }
-  if (definition.type === 'number') {
-    return (
-      <span className={muted}>
-        {ui.customFields.cells.precision}{' '}
-        <span className="font-mono tabular-nums">{definition.settings.precision ?? 0}</span>
-      </span>
-    );
-  }
-  if (definition.type === 'money') return <CurrencyName id={definition.settings.currencyId} />;
-  if (definition.type === 'registry_row') {
-    return <RegistryName id={definition.settings.registryId} />;
-  }
-  return <span className={muted}>—</span>;
-}
-
-function DefaultCell({ definition }: { definition: CustomFieldDefinition }) {
-  const value = definition.defaultValue;
-  if (value === null) return <span className={muted}>—</span>;
-  if (value.kind === 'author_department') {
-    return <span className="truncate text-sm">{ui.customFields.cells.authorDepartment}</span>;
-  }
-  return (
-    <span className="flex min-w-0 truncate text-sm">
-      <CustomFieldValueView
-        definition={definition}
-        value={value.value}
-        refs={refsById(definition.defaultRefs)}
-        compact
-        interactive={false}
-      />
-    </span>
-  );
-}
 
 /** Сводка «Где используется» (Р11): модули с числом мест — «Задачи · 2,
  *  Письма · 1, Папки · 1», глобальная — «Глобальная переменная». Категории
@@ -240,11 +156,17 @@ export function fieldColumns(
       label: ui.customFields.columns.type,
       defaultVisible: true,
       defaultWidth: 180,
-      render: (definition) => (
-        <span className="truncate text-sm text-secondary-foreground">
-          {ui.customFields.types[definition.type]}
-        </span>
-      ),
+      render: (definition) => {
+        const baseLabel = ui.customFields.types[definition.type];
+        const label = isMultipleCustomField(definition)
+          ? `${baseLabel} (${ui.customFields.multipleTypeSuffix})`
+          : baseLabel;
+        return (
+          <span className="truncate text-sm text-secondary-foreground" title={label}>
+            {label}
+          </span>
+        );
+      },
       sortValue: (definition) => ui.customFields.types[definition.type],
     },
     {

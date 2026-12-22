@@ -1,6 +1,7 @@
 import type { ProjectNodeChatRef, ProjectRef, ProjectRole } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
  * Read-порт проектов для чужих модулей (ADR-0012, #52 Р11): задачи
@@ -54,7 +55,7 @@ export interface NumberProjectContexts {
   nodes: NumberNodeContext[];
 }
 
-export interface ProjectReader {
+export interface ProjectReader extends FilterTreeEvalCapability {
   /** Ссылки проектов, видимых актёру; невидимые — пропущены (без оракула). */
   refsFor(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]>;
 

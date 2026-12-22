@@ -74,7 +74,7 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     const text = withFamily(emptyDraft, 'text');
     expect(draftType(text)).toBe('text');
     expect(draftType({ ...text, modifier: true })).toBe('long_text');
-    expect(draftType({ ...withFamily(emptyDraft, 'list'), modifier: true })).toBe('multienum');
+    expect(draftType({ ...withFamily(emptyDraft, 'list'), modifier: true })).toBe('enum');
     expect(draftType(emptyDraft)).toBeNull();
   });
 
@@ -143,8 +143,8 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     });
     expect(
       listDefault(
-        { ...draft, defaultOptionIds: [ITEM_A, tmp] },
-        'multienum',
+        { ...draft, modifier: true, defaultOptionIds: [ITEM_A, tmp] },
+        'enum',
         new Map([[tmp, created]]),
       ),
     ).toEqual({ kind: 'static', value: [ITEM_A, created] });
@@ -240,9 +240,9 @@ describe('черновик окна атрибута (#431, ревизия UI)',
         employeeCard: false,
       },
     };
-    const body = patchBody(saved, next, listDefault(next, 'multienum', new Map()));
+    const body = patchBody(saved, next, listDefault(next, 'enum', new Map()));
     expect(body).toEqual({
-      type: 'multienum',
+      settings: { multiple: true },
       bindings: {
         processTypeIds: [ID],
         projectTypeIds: [],

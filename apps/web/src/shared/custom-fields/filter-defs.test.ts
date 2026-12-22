@@ -161,7 +161,7 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
     ).toHaveLength(1);
 
     const multi = customFieldFilterDef<Row>(
-      definition('multienum', { settings: { dictionaryId: 'dict' } }),
+      definition('enum', { settings: { dictionaryId: 'dict', multiple: true } }),
       (row) => row.customFields ?? {},
       [{ value: ITEM, label: 'Проектирование' }],
       [],
@@ -197,7 +197,7 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
     ).toHaveLength(1);
 
     const [users] = customFieldFilterDef<Row>(
-      definition('users'),
+      definition('user', { settings: { multiple: true } }),
       (row) => row.customFields ?? {},
       [],
       [{ value: USER, label: 'Иван Петров' }],

@@ -51,7 +51,7 @@ export function inferAggregateNode(
     issue(issues, 'attribute_deleted', path, `attribute ${node.field} is deleted`, node.field);
     return null;
   }
-  const fieldType = formulaTypeOfField(field.type);
+  const fieldType = formulaTypeOfField(field.type, field.multiple);
   switch (node.fn) {
     case 'sum':
     case 'avg':
@@ -118,5 +118,5 @@ export function inferRegistryLookupNode(
       node.returnAttr,
     );
   }
-  return formulaTypeOfField(returnField.type);
+  return formulaTypeOfField(returnField.type, returnField.multiple);
 }

@@ -32,12 +32,12 @@ const USER: AuthUser = {
 };
 
 describe('folderFilterSqlSpec + ProjectFoldersService + FolderListExportSource (#1319)', () => {
-  it('folderFilterSqlSpec поддерживает name/kind/createdAt, cf.*, ind.*, ancestor.*', () => {
+  it('folderFilterSqlSpec поддерживает name/kind/createdAt/project (#1749), cf.*, ind.*, ancestor.*', () => {
     const cfDefs = new Map<string, ListCfDef>([[CF1, { id: CF1, type: 'text', settings: {} }]]);
     const indDefs = new Map<string, ListIndicatorDef>([[IND1, { id: IND1, valueKind: 'numeric' }]]);
     const spec = folderFilterSqlSpec(cfDefs, indDefs, new Set([KIND1]));
     expect(Object.keys(spec.fields).sort()).toEqual(
-      [...LIST_SYSTEM_FIELDS_BY_ENTITY.folder].sort(),
+      [...LIST_SYSTEM_FIELDS_BY_ENTITY.folder, 'project'].sort(),
     );
 
     const tree: FilterGroup = {
@@ -46,6 +46,7 @@ describe('folderFilterSqlSpec + ProjectFoldersService + FolderListExportSource (
       items: [
         { kind: 'rule', field: 'name', op: 'contains', value: 'КР' },
         { kind: 'rule', field: 'kind', op: 'eq', value: KIND1 },
+        { kind: 'rule', field: 'project', op: 'eq', value: P1 },
         { kind: 'rule', field: `cf.${CF1}`, op: 'not_empty' },
         { kind: 'rule', field: `ind.${IND1}`, op: 'gt', value: 2 },
         { kind: 'rule', field: `ancestor.${KIND1}`, op: 'eq', value: P1 },
@@ -54,6 +55,7 @@ describe('folderFilterSqlSpec + ProjectFoldersService + FolderListExportSource (
     const text = textOf(filterTreeSql(tree, spec));
     expect(text).toContain('n.name ILIKE');
     expect(text).toContain('n.kind_id = ?::uuid');
+    expect(text).toContain('n.project_id = ?::uuid');
     expect(text).toContain('n.custom_fields');
     expect(text).toContain('n.indicator_values');
     expect(text).toContain('t.ancestor_map');

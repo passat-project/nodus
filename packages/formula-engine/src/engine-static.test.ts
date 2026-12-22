@@ -121,8 +121,6 @@ describe('inferType: типы атрибутов и системные поля'
       ['date', 'date'],
       ['datetime', 'datetime'],
       ['bool', 'boolean'],
-      ['multienum', 'list'],
-      ['users', 'list'],
       ['user', 'ref'],
       ['department', 'ref'],
       ['project', 'ref'],
@@ -132,6 +130,10 @@ describe('inferType: типы атрибутов и системные поля'
       ['node', 'ref'],
     ];
     for (const [type, expected] of cases) expect(formulaTypeOfField(type)).toBe(expected);
+    // Множественный режим (#1748) для списков и ссылок даёт 'list'.
+    expect(formulaTypeOfField('enum', true)).toBe('list');
+    expect(formulaTypeOfField('user', true)).toBe('list');
+    expect(formulaTypeOfField('project', true)).toBe('list');
   });
 
   it('литералы и системные поля каталога', () => {
@@ -153,7 +155,7 @@ describe('inferType: операторы и функции', () => {
     [4, 'bool'],
     [5, 'date'],
     [6, 'enum'],
-    [7, 'multienum'],
+    [7, 'enum', true],
   );
 
   it('арифметика выводит тип, несовместимости — type_mismatch', () => {
@@ -215,7 +217,7 @@ describe('inferType: агрегаты', () => {
     [4, 'bool'],
     [5, 'date'],
     [6, 'enum'],
-    [7, 'multienum'],
+    [7, 'enum', true],
   );
 
   it('без поля — тип каталога; СКОЛЬКО — число, ВСЕ/ХОТЯ БЫ ОДНА — флаг', () => {

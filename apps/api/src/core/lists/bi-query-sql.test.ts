@@ -49,7 +49,7 @@ const spec: BiEntitySqlSpec = {
   cfDefs: new Map([
     [cfNumId, { id: cfNumId, name: 'Площадь', type: 'number' }],
     [cfMoneyId, { id: cfMoneyId, name: 'Бюджет', type: 'money' }],
-    [cfMultiId, { id: cfMultiId, name: 'Марки', type: 'multienum' }],
+    [cfMultiId, { id: cfMultiId, name: 'Марки', type: 'enum', settings: { multiple: true } }],
   ]),
   indicatorColumn: Prisma.sql`n."indicator_values"`,
   indicatorDefs: new Map([[indId, { id: indId, name: 'Готовность %', kind: 'number' }]]),

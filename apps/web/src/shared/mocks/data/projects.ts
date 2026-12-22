@@ -13,6 +13,7 @@ import { counterpartyIds } from './counterparties.js';
 import { isoAgo, isoDateIn } from './dates.js';
 import { fieldIds } from './field-ids.js';
 import { typeId } from './project-types.js';
+import { buildExtraDemoProjects } from './projects-extra.js';
 import { projectRefs } from './task-item-factory.js';
 import { userIds } from './users.js';
 
@@ -222,6 +223,7 @@ export const demoProjectRows: DemoProjectRow[] = [
     createdAt: isoAgo(500),
     updatedAt: isoAgo(180),
   },
+  ...buildExtraDemoProjects(groupId),
 ];
 
 const row = (
@@ -253,6 +255,13 @@ export const demoParticipantRows: DemoParticipantRow[] = [
   row('40000000-0000-4000-8000-000000000006', userIds.shaiderova, 'manager'),
   row('40000000-0000-4000-8000-000000000006', userIds.karpovich, 'member'),
   row('40000000-0000-4000-8000-000000000007', userIds.klimovich, 'manager'),
+  row('40000000-0000-4000-8000-000000000008', userIds.klimovich, 'manager'),
+  row('40000000-0000-4000-8000-000000000009', userIds.klevantovich, 'manager'),
+  row('40000000-0000-4000-8000-000000000010', userIds.vinnichek, 'manager'),
+  row('40000000-0000-4000-8000-000000000010', userIds.klimovich, 'assistant'),
+  row('40000000-0000-4000-8000-000000000011', userIds.klimovich, 'manager'),
+  row('40000000-0000-4000-8000-000000000012', userIds.klevantovich, 'manager'),
+  row('40000000-0000-4000-8000-000000000013', userIds.klimovich, 'manager'),
 ];
 
 export function findDemoProjectRow(id: string): DemoProjectRow | undefined {

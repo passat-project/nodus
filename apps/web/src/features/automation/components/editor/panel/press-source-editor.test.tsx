@@ -10,7 +10,7 @@ vi.mock('../../../../../shared/api/users-list.js', () => ({
 }));
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({
-    data: [{ id: 'f1', name: 'Сотрудники', type: 'users' }],
+    data: [{ id: 'f1', name: 'Сотрудники', type: 'user', settings: { multiple: true } }],
   }),
 }));
 vi.mock('../../../../../shared/ui/people-picker.js', () => ({

@@ -160,7 +160,7 @@ describe('CustomFieldValueValidator (#431/#631)', () => {
   it('сотрудник: отсутствует — not_found, деактивирован — inactive', async () => {
     const { validator } = makeValidator();
     const user = definition('f-user', 'user');
-    const users = definition('f-users', 'users');
+    const users = definition('f-users', 'user', { multiple: true });
 
     expect(
       (await validator.validate([user], { 'f-user': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }))[0]
@@ -187,7 +187,10 @@ describe('CustomFieldValueValidator (#431/#631)', () => {
   it('список: вариант чужого справочника — not_found, архивный — inactive', async () => {
     const { validator } = makeValidator();
     const list = definition('f-list', 'enum', { dictionaryId: DICTIONARY });
-    const other = definition('f-other', 'multienum', { dictionaryId: CURRENCY_DICTIONARY });
+    const other = definition('f-other', 'enum', {
+      dictionaryId: CURRENCY_DICTIONARY,
+      multiple: true,
+    });
     expect((await validator.validate([list], { 'f-list': ARCHIVED_ITEM }))[0]?.reason).toBe(
       'inactive',
     );

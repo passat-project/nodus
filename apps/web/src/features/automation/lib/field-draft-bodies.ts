@@ -1,17 +1,21 @@
-import type {
-  CreateCustomFieldBody,
-  CustomFieldDefault,
-  CustomFieldDefinition,
-  CustomFieldSettings,
-  CustomFieldType,
-  UpdateCustomFieldBody,
+import {
+  isFilterableRefType,
+  isMultipleCapableType,
+  type CreateCustomFieldBody,
+  type CustomFieldDefault,
+  type CustomFieldDefinition,
+  type CustomFieldSettings,
+  type CustomFieldSettingsPatch,
+  type CustomFieldType,
+  type FilterGroup,
+  type UpdateCustomFieldBody,
 } from '@nodus/contracts';
 
 import { onCreateOf } from './counter-draft.js';
 import { draftType, type FieldDraft } from './field-draft.js';
 
-/** Тела API окна атрибута (#431, ревизия #631/#630): создание и правка из
- *  черновика — только изменённые ключи. Вынесено из field-draft.ts (I5). */
+/** Тела API окна атрибута (#431, ревизия #631/#630, расширение #1748/#1749):
+ *  создание и правка из черновика — только изменённые ключи. */
 
 /** Умолчание не-списка: режим «Нет» сбрасывает выбранное значение. */
 export function scalarDefault(draft: FieldDraft): CustomFieldDefault | null {
@@ -21,38 +25,54 @@ export function scalarDefault(draft: FieldDraft): CustomFieldDefault | null {
 /** Умолчание списка из отмеченных вариантов (временные id → серверные). */
 export function listDefault(
   draft: FieldDraft,
-  type: CustomFieldType,
+  _type: CustomFieldType,
   ids: ReadonlyMap<string, string>,
 ): CustomFieldDefault | null {
   const kept = new Set(draft.options.map((option) => option.id));
   const picked = draft.defaultOptionIds.filter((id) => kept.has(id)).map((id) => ids.get(id) ?? id);
   if (picked.length === 0) return null;
-  return { kind: 'static', value: type === 'multienum' ? picked : picked[0]! };
+  return { kind: 'static', value: draft.modifier ? picked : picked[0]! };
 }
 
+/** Нормализует `filterTree`: пустое дерево без условий считается отсутствующим (`null`). */
+function normalizedFilterTree(tree: FilterGroup | null | undefined): FilterGroup | null {
+  if (!tree || tree.items.length === 0) return null;
+  return tree;
+}
+
+/** Настройки нового атрибута по его типу и состоянию черновика. */
 function settingsOf(draft: FieldDraft, type: CustomFieldType): CustomFieldSettings {
-  if (type === 'number') return { precision: draft.settings.precision ?? 0 };
-  if (type === 'money') return { currencyId: draft.settings.currencyId ?? null };
+  const settings: CustomFieldSettings = {};
+  if (type === 'number') settings.precision = draft.settings.precision ?? 0;
+  if (type === 'money') settings.currencyId = draft.settings.currencyId ?? null;
   if (type === 'registry_row' && draft.settings.registryId) {
-    return { registryId: draft.settings.registryId };
+    settings.registryId = draft.settings.registryId;
   }
-  if (type === 'project' && (draft.settings.projectTypeIds?.length ?? 0) > 0) {
-    return { projectTypeIds: draft.settings.projectTypeIds };
+  if (isMultipleCapableType(type) && draft.modifier) {
+    settings.multiple = true;
   }
-  return {};
+  if (isFilterableRefType(type)) {
+    const tree = normalizedFilterTree(draft.settings.filterTree);
+    if (tree) settings.filterTree = tree;
+  }
+  return settings;
 }
 
+/** Тело `POST /custom-fields` для создания нового атрибута. */
 export function createBody(
   draft: FieldDraft,
   extra: { dictionaryId?: string; defaultValue?: CustomFieldDefault | null },
 ): CreateCustomFieldBody {
   const type = draftType(draft)!;
   const hint = draft.hint.trim();
+  const baseSettings = settingsOf(draft, type);
   return {
     type,
     name: draft.name.trim(),
     ...(hint ? { hint } : {}),
-    settings: extra.dictionaryId ? { dictionaryId: extra.dictionaryId } : settingsOf(draft, type),
+    settings: extra.dictionaryId
+      ? { ...baseSettings, dictionaryId: extra.dictionaryId }
+      : baseSettings,
     defaultValue: extra.defaultValue !== undefined ? extra.defaultValue : scalarDefault(draft),
     reportIndexed: draft.reportIndexed,
     isCompany: draft.isCompany,
@@ -90,17 +110,32 @@ export function patchBody(
   if (name !== definition.name) body.name = name;
   if (hint !== definition.hint) body.hint = hint;
   if (type !== definition.type) body.type = type;
-  if (type === 'number' && (draft.settings.precision ?? 0) !== (definition.settings.precision ?? 0))
-    body.settings = { precision: draft.settings.precision ?? 0 };
-  if (type === 'money' && draft.settings.currencyId !== definition.settings.currencyId)
-    body.settings = { currencyId: draft.settings.currencyId ?? null };
-  if (type === 'project') {
-    const nextIds = [...(draft.settings.projectTypeIds ?? [])].sort();
-    const prevIds = [...(definition.settings.projectTypeIds ?? [])].sort();
-    if (JSON.stringify(nextIds) !== JSON.stringify(prevIds)) {
-      body.settings = { projectTypeIds: draft.settings.projectTypeIds ?? [] };
+
+  const settingsPatch: CustomFieldSettingsPatch = {};
+  if (
+    type === 'number' &&
+    (draft.settings.precision ?? 0) !== (definition.settings.precision ?? 0)
+  ) {
+    settingsPatch.precision = draft.settings.precision ?? 0;
+  }
+  if (type === 'money' && draft.settings.currencyId !== definition.settings.currencyId) {
+    settingsPatch.currencyId = draft.settings.currencyId ?? null;
+  }
+  if (isMultipleCapableType(type)) {
+    const prevMultiple = definition.settings.multiple === true;
+    if (draft.modifier !== prevMultiple) {
+      settingsPatch.multiple = draft.modifier;
     }
   }
+  if (isFilterableRefType(type)) {
+    const nextTree = normalizedFilterTree(draft.settings.filterTree);
+    const prevTree = normalizedFilterTree(definition.settings.filterTree);
+    if (JSON.stringify(nextTree) !== JSON.stringify(prevTree)) {
+      settingsPatch.filterTree = nextTree;
+    }
+  }
+  if (Object.keys(settingsPatch).length > 0) body.settings = settingsPatch;
+
   if (JSON.stringify(defaultValue) !== JSON.stringify(definition.defaultValue))
     body.defaultValue = defaultValue;
   if (

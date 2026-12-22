@@ -2,6 +2,7 @@ import type { InjectionToken } from '@nestjs/common';
 import type { ProjectNodePreview } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
  * Read-порт узлов структуры для ссылок-значений атрибутов (Р5 #631):
@@ -21,7 +22,7 @@ export interface NodeRefInfo {
   projectId?: string;
 }
 
-export interface NodeRefReader {
+export interface NodeRefReader extends FilterTreeEvalCapability {
   /** Узлы по id (удалённого нет — пусто в ответе). При передаче `tx`
    *  читает в рамках текущей транзакции. */
   refs(nodeIds: readonly string[], tx?: TransactionClient): Promise<NodeRefInfo[]>;

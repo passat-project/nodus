@@ -45,15 +45,17 @@ export function formatCfValue(
     case 'task':
     case 'letter':
     case 'node':
-    case 'registry_row':
+    case 'registry_row': {
+      // Толерантное чтение (#1748): одиночный и множественный режим всех 9 типов.
+      if (Array.isArray(raw) || def.settings.multiple === true) {
+        const value = readCustomFieldValue(def as ListCfDef, raw);
+        const items = Array.isArray(value) ? value : value !== undefined ? [value] : [];
+        const names = items
+          .map((item) => nameOf(item, refs))
+          .filter((n): n is string => n !== null);
+        return names.length > 0 ? names.join(', ') : null;
+      }
       return nameOf(raw, refs);
-    case 'multienum':
-    case 'users': {
-      // Толерантное чтение (Р3): скаляр — как массив одного элемента.
-      const value = readCustomFieldValue(def as ListCfDef, raw);
-      const items = Array.isArray(value) ? value : value !== undefined ? [value] : [];
-      const names = items.map((item) => nameOf(item, refs)).filter((n): n is string => n !== null);
-      return names.length > 0 ? names.join(', ') : null;
     }
     default:
       return readable(raw, refs, labels);

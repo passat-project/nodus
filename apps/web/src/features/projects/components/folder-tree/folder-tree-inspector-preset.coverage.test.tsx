@@ -148,7 +148,7 @@ describe('FolderTreeNodeInspector и FolderTreePresetFieldsEditor (#468)', () =>
   it('меняет название, режим с автоподстановкой listFieldId, закрытие и удаление', () => {
     defsState.items = [
       makeDef(CF_LIST_1, 'enum', 'Марка', [K1], 'marks'),
-      makeDef(CF_LIST_2, 'multienum', 'Разделы', ['other-kind'], 'sections'),
+      makeDef(CF_LIST_2, 'enum', 'Разделы', ['other-kind'], 'sections'),
     ];
     const onPatch = vi.fn();
     const onRemove = vi.fn();
@@ -181,7 +181,7 @@ describe('FolderTreeNodeInspector и FolderTreePresetFieldsEditor (#468)', () =>
   it('в режиме list_values управляет allowedOptionIds, defaultOptionIds и сбрасывает при смене поля', () => {
     defsState.items = [
       makeDef(CF_LIST_1, 'enum', 'Марка', [], 'marks'),
-      makeDef(CF_LIST_2, 'multienum', 'Стадии', [], 'stages'),
+      makeDef(CF_LIST_2, 'enum', 'Стадии', [], 'stages'),
     ];
     dictState.items = [
       { id: 'o1', name: 'АР', isActive: true },

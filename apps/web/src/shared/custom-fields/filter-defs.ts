@@ -50,7 +50,7 @@ export function useCustomFieldFilterDefs<T>(
   }, [data, enabled, module, opts?.registryId]);
   // Справочники пользователей, подразделений и проектов грузятся только при наличии таких атрибутов.
   const hasUserField = useMemo(
-    () => enabled && definitions.some((d) => d.type === 'user' || d.type === 'users'),
+    () => enabled && definitions.some((d) => d.type === 'user'),
     [definitions, enabled],
   );
   const hasDeptField = useMemo(
@@ -238,24 +238,14 @@ export function customFieldFilterDef<T>(
           ...base,
           type: 'select',
           options: dictionaryOptions,
-          match: (item, value) => (typeof value === 'string' ? read(item) === value : true),
-        },
-      ];
-    case 'multienum':
-      return [
-        {
-          ...base,
-          type: 'select',
-          options: dictionaryOptions,
           match: (item, value) => {
             if (typeof value !== 'string') return true;
             const raw = read(item);
-            return Array.isArray(raw) && raw.includes(value);
+            return Array.isArray(raw) ? raw.includes(value) : raw === value;
           },
         },
       ];
     case 'user':
-    case 'users':
       return [
         {
           ...base,
@@ -274,7 +264,11 @@ export function customFieldFilterDef<T>(
           ...base,
           type: 'select',
           options: departmentOptions,
-          match: (item, value) => (typeof value === 'string' ? read(item) === value : true),
+          match: (item, value) => {
+            if (typeof value !== 'string') return true;
+            const raw = read(item);
+            return Array.isArray(raw) ? raw.includes(value) : raw === value;
+          },
         },
       ];
     case 'project':
@@ -284,10 +278,14 @@ export function customFieldFilterDef<T>(
           ...base,
           type: 'select',
           options: projectOptions,
-          match: (item, value) => (typeof value === 'string' ? read(item) === value : true),
+          match: (item, value) => {
+            if (typeof value !== 'string') return true;
+            const raw = read(item);
+            return Array.isArray(raw) ? raw.includes(value) : raw === value;
+          },
         },
       ];
-    // Ссылки на записи (контрагент, задача, письмо, папка, строка реестра, #1319 Р7).
+    // Ссылки на записи (контрагент, задача, письмо, папка, строка реестра, #1319 Р7, #1748).
     case 'counterparty':
     case 'task':
     case 'letter':
@@ -304,9 +302,9 @@ export function customFieldFilterDef<T>(
           refKind: definition.type,
           ...(refRegistryId ? { refRegistryId } : {}),
           match: (item, value) => {
+            if (typeof value !== 'string') return true;
             const raw = read(item);
-            if (typeof value === 'string') return raw === value;
-            return true;
+            return Array.isArray(raw) ? raw.includes(value) : raw === value;
           },
         },
       ];

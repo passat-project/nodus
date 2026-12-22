@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { FormulaHostKind, FormulaNode, FormulaResponse } from '@nodus/contracts';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, isMultipleCustomField } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -114,7 +114,7 @@ export class FormulaCellsService implements FormulaCells {
     const snapshot = await this.meta.snapshot(tx);
     const definition = snapshot.byId.get(args.fieldId);
     if (!definition) throw DomainException.notFound('Custom field not found');
-    this.assertValid(args.ast, args.hostKind, snapshot, definition.type);
+    this.assertValid(args.ast, args.hostKind, snapshot, definition);
 
     const context = await this.context.build(
       { hostKind: args.hostKind, hostId: args.hostId, asts: [args.ast], snapshot },
@@ -129,9 +129,7 @@ export class FormulaCellsService implements FormulaCells {
       throw new DomainException(
         ErrorCode.FORMULA_SOURCE_FORBIDDEN,
         'Formula is invalid',
-        {
-          issues: [{ code: 'source_forbidden', path: '', message: rejection.message }],
-        },
+        { issues: [{ code: 'source_forbidden', path: '', message: rejection.message }] },
         422,
       );
     }
@@ -320,21 +318,23 @@ export class FormulaCellsService implements FormulaCells {
     ast: FormulaNode,
     hostKind: FormulaHostKind,
     snapshot: FormulaRegistrySnapshot,
-    fieldType: string,
+    definition: { type: string; settings?: unknown },
   ): void {
+    const multiple = isMultipleCustomField(
+      definition as { type: string; settings?: { multiple?: boolean } },
+    );
     const validation = this.engine.validate(ast, {
       hostKind,
       meta: snapshot.meta,
-      targetFieldType: fieldType as never,
+      targetFieldType: definition.type as never,
+      ...(multiple ? { targetFieldMultiple: true } : {}),
     });
     const blocking = validation.issues.filter((issue) => issue.blocking);
     if (blocking.length === 0) return;
     throw new DomainException(
       errorCodeOf(blocking[0]!),
       'Formula is invalid',
-      {
-        issues: blocking,
-      },
+      { issues: blocking },
       422,
     );
   }

@@ -16,9 +16,10 @@ export const positionsKeys = {
 };
 
 /** Должности одного вида (management/legal): архива у справочника нет (#768). */
-export function usePositions(kind: OrgUnitKind) {
+export function usePositions(kind: OrgUnitKind, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: positionsKeys.kind(kind),
     queryFn: () => api<Position[]>(`/directory/positions?kind=${kind}`),
+    enabled: options.enabled ?? true,
   });
 }

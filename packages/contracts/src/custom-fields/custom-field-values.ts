@@ -162,10 +162,7 @@ export function customFieldValueSchemaOf(
     case 'letter':
     case 'node':
     case 'registry_row':
-      return z.uuid();
-    case 'multienum':
-    case 'users':
-      return multiSchema;
+      return definition.settings?.multiple === true ? multiSchema : z.uuid();
     case 'link':
       return linkSchema;
     case 'counter':
@@ -176,15 +173,24 @@ export function customFieldValueSchemaOf(
   }
 }
 
-/** Тип значения, который читается как массив (Р3: скаляр → массив). */
-function readsAsArray(type: CustomFieldType): boolean {
-  return type === 'multienum' || type === 'users';
-}
+/** Ссылочный/списковый тип, способный хранить UUID или массив UUID (#1748). */
+const UUID_REF_TYPES = new Set<CustomFieldType>([
+  'enum',
+  'user',
+  'department',
+  'project',
+  'counterparty',
+  'task',
+  'letter',
+  'node',
+  'registry_row',
+]);
 
 /**
- * Толерантное чтение (Р3/ADR-0029): несовместимое хранимое значение — не
- * ошибка экрана, а «не задано» (undefined). Расширяющие типы читают скаляр
- * как массив (enum → multienum, user → users).
+ * Толерантное чтение (Р3/ADR-0029, #1748): несовместимое хранимое значение — не
+ * ошибка экрана, а «не задано» (undefined).
+ * - При `multiple: true` старый скалярный UUID читается как `[uuid]`.
+ * - При `multiple: false` одиночный массив `[uuid]` (после сужения) читается как `uuid`.
  */
 export function readCustomFieldValue(
   definition: Pick<CustomFieldDefinition, 'type' | 'settings'>,
@@ -193,7 +199,19 @@ export function readCustomFieldValue(
   if (raw === null || raw === undefined) return undefined;
   const parsed = customFieldValueSchemaOf(definition).safeParse(raw);
   if (parsed.success) return parsed.data;
-  if (readsAsArray(definition.type) && z.uuid().safeParse(raw).success) return [raw as string];
+  if (UUID_REF_TYPES.has(definition.type)) {
+    if (definition.settings?.multiple === true && z.uuid().safeParse(raw).success) {
+      return [raw as string];
+    }
+    if (
+      definition.settings?.multiple !== true &&
+      Array.isArray(raw) &&
+      raw.length === 1 &&
+      z.uuid().safeParse(raw[0]).success
+    ) {
+      return raw[0] as string;
+    }
+  }
   return undefined;
 }
 
@@ -241,11 +259,10 @@ export function sameCustomFieldValue(left: unknown, right: unknown): boolean {
   return left === right;
 }
 
-/** Белый список смены типа (Р3): только расширяющая, без сканов данных. */
+/** Белый список смены типа (Р3, #1748): только `text → long_text`; множественность
+ *  переключается через `settings.multiple`, не сменой типа. */
 const TYPE_WIDENING: Partial<Record<CustomFieldType, CustomFieldType>> = {
   text: 'long_text',
-  enum: 'multienum',
-  user: 'users',
 };
 
 export function isCompatibleTypeChange(from: CustomFieldType, to: CustomFieldType): boolean {

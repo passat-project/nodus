@@ -114,14 +114,19 @@ describe('грамматика значений полей', () => {
     expect(schema.safeParse(false).success).toBe(false);
   });
 
-  it('список и сотрудники: массивы без повторов до 50', () => {
-    const multi = customFieldValueSchemaOf(def({ type: 'multienum' }));
-    expect(multi.safeParse([ID, OTHER]).success).toBe(true);
-    expect(multi.safeParse([ID, ID]).success).toBe(false);
-    expect(multi.safeParse([]).success).toBe(false);
-    expect(multi.safeParse(Array.from({ length: 51 }, () => crypto.randomUUID())).success).toBe(
+  it('список и ссылочные типы с multiple: true — массивы без повторов до 50 (#1748)', () => {
+    const multiEnum = customFieldValueSchemaOf(def({ type: 'enum', settings: { multiple: true } }));
+    expect(multiEnum.safeParse([ID, OTHER]).success).toBe(true);
+    expect(multiEnum.safeParse([ID, ID]).success).toBe(false);
+    expect(multiEnum.safeParse([]).success).toBe(false);
+    expect(multiEnum.safeParse(Array.from({ length: 51 }, () => crypto.randomUUID())).success).toBe(
       false,
     );
+    const multiProj = customFieldValueSchemaOf(
+      def({ type: 'project', settings: { multiple: true } }),
+    );
+    expect(multiProj.safeParse([ID, OTHER]).success).toBe(true);
+    expect(multiProj.safeParse(ID).success).toBe(false);
   });
 
   it('ссылка: http(s) или путь \\\\сервер\\ресурс, без управляющих символов', () => {
@@ -139,9 +144,17 @@ describe('грамматика значений полей', () => {
 });
 
 describe('толерантное чтение и совместимость типов', () => {
-  it('скаляр читается как массив при расширении типа', () => {
-    expect(readCustomFieldValue(def({ type: 'multienum' }), ID)).toEqual([ID]);
-    expect(readCustomFieldValue(def({ type: 'users' }), ID)).toEqual([ID]);
+  it('толерантное чтение в обе стороны при смене multiple (#1748)', () => {
+    expect(readCustomFieldValue(def({ type: 'enum', settings: { multiple: true } }), ID)).toEqual([
+      ID,
+    ]);
+    expect(readCustomFieldValue(def({ type: 'user', settings: { multiple: true } }), ID)).toEqual([
+      ID,
+    ]);
+    expect(
+      readCustomFieldValue(def({ type: 'project', settings: { multiple: true } }), ID),
+    ).toEqual([ID]);
+    expect(readCustomFieldValue(def({ type: 'project', settings: {} }), [ID])).toBe(ID);
   });
 
   it('несовместимое хранимое значение — «не задано»', () => {
@@ -150,10 +163,8 @@ describe('толерантное чтение и совместимость ти
     expect(readCustomFieldValue(def({ type: 'date' }), null)).toBeUndefined();
   });
 
-  it('белый список смены типа — только расширение', () => {
+  it('белый список смены типа — только text → long_text (#1748)', () => {
     expect(isCompatibleTypeChange('text', 'long_text')).toBe(true);
-    expect(isCompatibleTypeChange('enum', 'multienum')).toBe(true);
-    expect(isCompatibleTypeChange('user', 'users')).toBe(true);
     expect(isCompatibleTypeChange('long_text', 'text')).toBe(false);
     expect(isCompatibleTypeChange('number', 'text')).toBe(false);
     expect(isCompatibleTypeChange('date', 'date')).toBe(true);

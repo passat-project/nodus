@@ -1,71 +1,9 @@
-import { listSystemFieldLabel, ui, type CounterpartyListItem } from '@nodus/contracts';
-
-import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
-
-/** Базовые видимые поля быстрого поповера Контрагентов по умолчанию (#1319). */
-export const COUNTERPARTY_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
-  'shortName',
-  'fullName',
-  'unp',
-  'address',
-  'createdAt',
-];
-
-/** Поля `archived` (ожидают boolean на сервере в `counterpartyFilterSqlSpec`). */
-export const COUNTERPARTY_BOOLEAN_FIELDS: ReadonlySet<string> = new Set(['archived']);
-
 /**
- * Реестр фильтруемых полей Контрагентов (#1319):
- * ключи 1:1 совпадают с `counterpartyFilterSqlSpec` (`shortName`, `fullName`, `unp`,
- * `address`, `archived`, `createdAt`).
+ * Реэкспорт из `shared/views/counterparty-filter-fields.ts` (#1749):
+ * определения полей Контрагентов используются и в модуле CRM, и в конструкторе фильтра атрибутов.
  */
-export function counterpartyFilterDefs(): FilterFieldDef<CounterpartyListItem>[] {
-  return [
-    {
-      id: 'shortName',
-      label: listSystemFieldLabel('counterparty', 'shortName'),
-      type: 'text',
-      defaultVisible: true,
-      match: () => true,
-    },
-    {
-      id: 'fullName',
-      label: listSystemFieldLabel('counterparty', 'fullName'),
-      type: 'text',
-      defaultVisible: true,
-      match: () => true,
-    },
-    {
-      id: 'unp',
-      label: listSystemFieldLabel('counterparty', 'unp'),
-      type: 'text',
-      defaultVisible: true,
-      match: () => true,
-    },
-    {
-      id: 'address',
-      label: listSystemFieldLabel('counterparty', 'address'),
-      type: 'text',
-      defaultVisible: true,
-      match: () => true,
-    },
-    {
-      id: 'createdAt',
-      label: listSystemFieldLabel('counterparty', 'createdAt'),
-      type: 'dateRange',
-      defaultVisible: true,
-      match: () => true,
-    },
-    {
-      id: 'archived',
-      label: ui.counterparties.showArchived,
-      type: 'select',
-      booleanValue: true,
-      options: [
-        { value: 'true', label: ui.customFields.value.yes },
-        { value: 'false', label: ui.customFields.value.no },
-      ],
-      match: () => true,
-    },
-  ];
-}
+export {
+  COUNTERPARTY_BOOLEAN_FIELDS,
+  COUNTERPARTY_DEFAULT_VISIBLE_FIELDS,
+  counterpartyFilterDefs,
+} from '../../../shared/views/counterparty-filter-fields.js';

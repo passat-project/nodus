@@ -49,9 +49,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const suffix = runTag('replay');
       const collisionBase = `Куда (адрес) ${suffix}`;
       const collisionAlt = `${collisionBase} (поездка)`;
+      // Адаптируем DO-блок старой миграции к актуальной схеме БД: после #1748 легаси-тип `users`
+      // переведён в `user` с `settings.multiple = true` и запрещён CHECK-ограничением.
       const adaptedDo = doMatch![0]
         .replace("'vehicles'", `'vehicles_${suffix}'`)
-        .replace("'Куда (адрес)'", `'${collisionBase}'`);
+        .replace("'Куда (адрес)'", `'${collisionBase}'`)
+        .replace("'users'", "'user'");
 
       // Создаём временный тип `vehicles_<suffix>` и 2 конфликтующих атрибута типа `number`.
       const tempType = await cal.fx.prisma.resourceType.create({

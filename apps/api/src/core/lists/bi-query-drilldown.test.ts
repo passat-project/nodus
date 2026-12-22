@@ -38,7 +38,9 @@ function makeSpec(): BiEntitySqlSpec {
       },
     },
     cfColumn: Prisma.sql`t."custom_fields"`,
-    cfDefs: new Map([[CF_MULTI, { id: CF_MULTI, name: 'Теги', type: 'multienum' }]]),
+    cfDefs: new Map([
+      [CF_MULTI, { id: CF_MULTI, name: 'Теги', type: 'enum', settings: { multiple: true } }],
+    ]),
     indicatorColumn: Prisma.sql`t."indicator_values"`,
     indicatorDefs: new Map([[IND_NUM, { id: IND_NUM, name: 'Листов', kind: 'number' }]]),
     ancestorColumn: Prisma.sql`anc."ancestor_map"`,

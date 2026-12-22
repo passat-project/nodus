@@ -33,5 +33,7 @@ export const customFieldRefSchema = z.object({
   archived: z.boolean(),
   /** Цвет варианта списка (только dictionary_item, Р6 #631). */
   color: stageColorSchema.nullable().optional(),
+  /** Короткая мета-подсказка записи (шифр проекта, № задачи, рег. № письма, УНП — #1748). */
+  hint: z.string().nullable().optional(),
 });
 export type CustomFieldRef = z.infer<typeof customFieldRefSchema>;

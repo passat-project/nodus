@@ -19,7 +19,6 @@ export function previewOfFieldType(type: CustomFieldType): PreviewKind {
     case 'datetime':
       return 'date';
     case 'user':
-    case 'users':
       return 'people';
     case 'bool':
       return 'toggle';

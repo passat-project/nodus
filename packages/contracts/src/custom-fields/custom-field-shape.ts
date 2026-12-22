@@ -1,7 +1,9 @@
-import type {
-  CustomFieldDefault,
-  CustomFieldSettings,
-  CustomFieldType,
+import {
+  isFilterableRefType,
+  isMultipleCapableType,
+  type CustomFieldDefault,
+  type CustomFieldSettings,
+  type CustomFieldType,
 } from './custom-field.schemas.js';
 import { customFieldValueSchemaOf } from './custom-field-values.js';
 
@@ -36,7 +38,8 @@ export function checkDefinitionShape(
     currency: settings.currencyId !== undefined && settings.currencyId !== null,
     dictionary: settings.dictionaryId !== undefined,
     registry: settings.registryId !== undefined,
-    projectTypes: settings.projectTypeIds !== undefined,
+    multiple: settings.multiple === true,
+    filterTree: settings.filterTree !== undefined && settings.filterTree !== null,
   };
 
   if (has.precision && type !== 'number') {
@@ -53,7 +56,7 @@ export function checkDefinitionShape(
       message: 'currency is only allowed for money fields',
     });
   }
-  if (has.dictionary && type !== 'enum' && type !== 'multienum') {
+  if (has.dictionary && type !== 'enum') {
     issues.push({
       code: 'settings_not_allowed',
       path: 'settings',
@@ -67,11 +70,18 @@ export function checkDefinitionShape(
       message: 'registry is only allowed for registry_row fields',
     });
   }
-  if (has.projectTypes && type !== 'project') {
+  if (has.multiple && !isMultipleCapableType(type)) {
     issues.push({
       code: 'settings_not_allowed',
       path: 'settings',
-      message: 'projectTypeIds is only allowed for project fields',
+      message: 'multiple is only allowed for list and reference fields',
+    });
+  }
+  if (has.filterTree && !isFilterableRefType(type)) {
+    issues.push({
+      code: 'settings_not_allowed',
+      path: 'settings',
+      message: 'filterTree is only allowed for filterable reference fields',
     });
   }
   if (type === 'money' && !has.currency) {
@@ -81,7 +91,7 @@ export function checkDefinitionShape(
       message: 'money field requires currency',
     });
   }
-  if ((type === 'enum' || type === 'multienum') && !has.dictionary) {
+  if (type === 'enum' && !has.dictionary) {
     issues.push({
       code: 'dictionary_required',
       path: 'settings',

@@ -34,10 +34,14 @@ export function registryRowListSqlContext(defs: ListSqlContext['defs']): ListSql
 }
 
 /** SQL-спецификация универсального фильтра `FilterGroup` для строк реестра (#1319). */
-export function registryRowFilterSqlSpec(defs: ReadonlyMap<string, ListCfDef>): FilterSqlSpec {
+export function registryRowFilterSqlSpec(
+  defs: ReadonlyMap<string, ListCfDef>,
+  hiddenProjectIds: readonly string[] = [],
+): FilterSqlSpec {
   return {
     cfColumn: Prisma.sql`r.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     fields: {
       createdAt: { kind: 'timestamptz', expr: Prisma.sql`r.created_at` },
       author: { kind: 'actor', expr: Prisma.sql`r.created_by` },

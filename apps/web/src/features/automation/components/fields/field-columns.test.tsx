@@ -97,9 +97,9 @@ const definitions: CustomFieldDefinition[] = [
     },
   }),
   definition('c0000000-0000-4000-8000-0000000000a2', {
-    type: 'multienum',
+    type: 'enum',
     name: 'Объекты',
-    settings: { dictionaryId: DICT_OBJECT },
+    settings: { dictionaryId: DICT_OBJECT, multiple: true },
     dictionary: { id: DICT_OBJECT, code: 'object', name: 'Объекты', isSystem: false },
   }),
   definition('c0000000-0000-4000-8000-0000000000a3', {
@@ -251,7 +251,10 @@ describe('колонки реестра атрибутов (#631)', () => {
   it('типы подписаны по-русски: Список, Список (несколько), Число, Деньги', () => {
     renderTable();
     expect(screen.getAllByText(ui.customFields.types.enum).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(ui.customFields.types.multienum).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(`${ui.customFields.types.enum} (${ui.customFields.multipleTypeSuffix})`)
+        .length,
+    ).toBeGreaterThan(0);
     expect(screen.getAllByText(ui.customFields.types.number).length).toBeGreaterThan(0);
     expect(screen.getAllByText(ui.customFields.types.money).length).toBeGreaterThan(0);
   });

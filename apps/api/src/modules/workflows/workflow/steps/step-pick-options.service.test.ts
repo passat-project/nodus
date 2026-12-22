@@ -51,7 +51,8 @@ function harness(opts: { definition?: CustomFieldDefinition | null } = {}) {
   };
   const registry = {
     definitions: vi.fn(async () => {
-      const def = opts.definition === undefined ? definition('users') : opts.definition;
+      const def =
+        opts.definition === undefined ? definition('user', { multiple: true }) : opts.definition;
       return def ? [def] : [];
     }),
   };
@@ -110,7 +111,7 @@ describe('StepPickOptions — подразделения шага (#436)', () =>
 
 describe('StepPickOptions — сотрудники значения (#436)', () => {
   it('действующие сотрудники с подписями в порядке значения', async () => {
-    const { service, users } = harness({ definition: definition('users') });
+    const { service, users } = harness({ definition: definition('user', { multiple: true }) });
     const options = await service.options(
       TX,
       source({ [FIELD]: ['u2', 'gone', 'u1'] }),
@@ -140,7 +141,7 @@ describe('StepPickOptions — сотрудники значения (#436)', () 
 describe('StepPickOptions — варианты справочника (#436)', () => {
   it('действующие варианты по порядку плюс стоящий в записи архивный', async () => {
     const { service, dictionaries } = harness({
-      definition: definition('multienum', { dictionaryId: 'dict-1' }),
+      definition: definition('enum', { dictionaryId: 'dict-1', multiple: true }),
     });
     const options = await service.options(
       TX,
@@ -238,7 +239,7 @@ describe('StepPickOptions — сотрудники нажавшего (#463)', (
 
 describe('StepPickOptions — пустой источник (#436)', () => {
   it('пустое поле — вариантов нет', async () => {
-    const { service, users } = harness({ definition: definition('users') });
+    const { service, users } = harness({ definition: definition('user', { multiple: true }) });
     await expect(
       service.options(TX, source(), { kind: 'field', field: `cf.${FIELD}` }, ACTOR),
     ).resolves.toEqual([]);
@@ -270,7 +271,7 @@ describe('StepPickOptions — пустой источник (#436)', () => {
   });
 
   it('больше потолка значений — обрезаем с сохранением порядка', async () => {
-    const { service } = harness({ definition: definition('users') });
+    const { service } = harness({ definition: definition('user', { multiple: true }) });
     const ids = Array.from({ length: PICK_OPTIONS_LIMIT + 5 }, (_row, index) => `u${index}`);
     const options = await service.options(
       TX,

@@ -1,10 +1,11 @@
-import type {
-  CustomFieldDefinition,
-  CustomFieldType,
-  CustomFieldValue,
-  CustomFieldValues,
+import {
+  isDashOnlyMarker,
+  isMultipleCustomField,
+  type CustomFieldDefinition,
+  type CustomFieldType,
+  type CustomFieldValue,
+  type CustomFieldValues,
 } from '@nodus/contracts';
-import { isDashOnlyMarker } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
@@ -23,7 +24,7 @@ import type {
  * их значения либо создают риск утечки имён скрытых сущностей, либо зашумляют FTS.
  */
 export const SEARCHABLE_CUSTOM_FIELD_TYPES: ReadonlySet<CustomFieldType> = new Set<CustomFieldType>(
-  ['text', 'counter', 'number', 'money', 'link', 'enum', 'multienum'],
+  ['text', 'counter', 'number', 'money', 'link', 'enum'],
 );
 
 /** Максимум пар `{ label, value }`, сохраняемых в `search_documents.payload.attrs` на одну сущность. */
@@ -58,11 +59,13 @@ function collectDictionaryItemIds(
     for (const [fieldId, value] of Object.entries(values)) {
       const def = defById.get(fieldId);
       if (!def || def.isCompany || !SEARCHABLE_CUSTOM_FIELD_TYPES.has(def.type)) continue;
-      if (def.type === 'enum' && typeof value === 'string' && value.length > 0) {
-        ids.add(value);
-      } else if (def.type === 'multienum' && Array.isArray(value)) {
-        for (const item of value) {
-          if (typeof item === 'string' && item.length > 0) ids.add(item);
+      if (def.type === 'enum') {
+        if (typeof value === 'string' && value.length > 0) {
+          ids.add(value);
+        } else if (Array.isArray(value)) {
+          for (const item of value) {
+            if (typeof item === 'string' && item.length > 0) ids.add(item);
+          }
         }
       } else if (
         def.type === 'money' &&
@@ -124,6 +127,26 @@ function formatSafeValue(
       };
     }
     case 'enum': {
+      if (Array.isArray(value) || isMultipleCustomField(def)) {
+        const list = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+        const names: string[] = [];
+        const keywordParts: string[] = [];
+        for (const id of list) {
+          if (typeof id !== 'string') continue;
+          const item = itemById.get(id);
+          if (!item) continue;
+          const name = item.name.trim();
+          if (!name) continue;
+          names.push(name);
+          keywordParts.push(name);
+          if (item.code && item.code !== name) keywordParts.push(item.code);
+        }
+        if (names.length === 0) return null;
+        return {
+          display: clipText(names.join(', '), MAX_SEARCHABLE_ATTR_VALUE_CHARS),
+          keywordParts,
+        };
+      }
       if (typeof value !== 'string') return null;
       const item = itemById.get(value);
       if (!item) return null;
@@ -131,26 +154,6 @@ function formatSafeValue(
       if (!name) return null;
       const keywordParts = item.code && item.code !== name ? [name, item.code] : [name];
       return { display: clipText(name, MAX_SEARCHABLE_ATTR_VALUE_CHARS), keywordParts };
-    }
-    case 'multienum': {
-      if (!Array.isArray(value)) return null;
-      const names: string[] = [];
-      const keywordParts: string[] = [];
-      for (const id of value) {
-        if (typeof id !== 'string') continue;
-        const item = itemById.get(id);
-        if (!item) continue;
-        const name = item.name.trim();
-        if (!name) continue;
-        names.push(name);
-        keywordParts.push(name);
-        if (item.code && item.code !== name) keywordParts.push(item.code);
-      }
-      if (names.length === 0) return null;
-      return {
-        display: clipText(names.join(', '), MAX_SEARCHABLE_ATTR_VALUE_CHARS),
-        keywordParts,
-      };
     }
     default:
       return null;

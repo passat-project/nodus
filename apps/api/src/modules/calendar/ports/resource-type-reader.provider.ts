@@ -62,6 +62,16 @@ export class ResourceTypeReaderProvider implements ResourceTypeReader {
     return this.repo.countBookingsWithField(fieldId, tx);
   }
 
+  /** Число броней с > 1 значением в массиве атрибута (даже при выключенном флаге проверяем БД честно, #1748). */
+  async countBookingsWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    return this.repo.countBookingsWithMultiField(fieldId, tx);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в бронированиях при сужении `multiple` (#1748). */
+  async normalizeBookingsSingleField(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await this.repo.normalizeBookingsSingleField(fieldId, tx);
+  }
+
   async listFormsUsingField(
     fieldId: string,
     tx?: TransactionClient,

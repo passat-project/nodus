@@ -64,27 +64,35 @@ describe('numberInsertionValue (AUD-010): печатное значение по
     'date',
     'datetime',
     'bool',
-    'multienum',
     'user',
-    'users',
     'department',
     'project',
     'counterparty',
     'task',
     'letter',
     'node',
+    'registry_row',
     'link',
     'counter',
   ])('неподдержанный тип %s — пусто, печатного вида нет', (type) => {
     const raw =
       type === 'bool'
         ? true
-        : type === 'multienum' || type === 'users'
-          ? ['item-uuid']
-          : type === 'money'
-            ? { amount: 10, currencyId: 'currency-uuid' }
-            : 'item-uuid';
+        : type === 'money'
+          ? { amount: 10, currencyId: 'currency-uuid' }
+          : 'item-uuid';
     expect(numberInsertionValue(field(type), raw, CODES)).toBe('');
+  });
+
+  it('множественный список enum (settings.multiple: true) — не печатается в номер (#1748)', () => {
+    expect(isNumberInsertionType('enum', true)).toBe(false);
+    expect(
+      numberInsertionValue(
+        { type: 'enum', settings: { multiple: true } } as never,
+        ['item-uuid'],
+        CODES,
+      ),
+    ).toBe('');
   });
 
   it('пустое значение и отсутствующее поле — пусто', () => {
@@ -95,7 +103,7 @@ describe('numberInsertionValue (AUD-010): печатное значение по
     expect(numberInsertionValue(undefined, 'А-101', CODES)).toBe('');
   });
 
-  it('isNumberInsertionType: печатаются только текст, число и список', () => {
+  it('isNumberInsertionType: печатаются только текст, число и одиночный список', () => {
     for (const type of ['text', 'long_text', 'number', 'duration', 'enum']) {
       expect(isNumberInsertionType(type), type).toBe(true);
     }
@@ -104,15 +112,14 @@ describe('numberInsertionValue (AUD-010): печатное значение по
       'date',
       'datetime',
       'bool',
-      'multienum',
       'user',
-      'users',
       'department',
       'project',
       'counterparty',
       'task',
       'letter',
       'node',
+      'registry_row',
       'link',
       'counter',
     ]) {

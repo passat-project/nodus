@@ -175,6 +175,7 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.CUSTOM_FIELD_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.CUSTOM_FIELD_NAME_TAKEN]: HttpStatus.CONFLICT,
   [ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE]: HttpStatus.CONFLICT,
+  [ErrorCode.CUSTOM_FIELD_MULTIPLE_IN_USE]: HttpStatus.CONFLICT,
   [ErrorCode.CUSTOM_FIELD_LIMIT_REACHED]: HttpStatus.CONFLICT,
   // Формулы ячейки (#632): AST/тип/источник/лимит — семантика тела, не форма.
   [ErrorCode.FORMULA_AST_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,

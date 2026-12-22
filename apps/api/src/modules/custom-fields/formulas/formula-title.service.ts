@@ -20,7 +20,6 @@ const TITLE_MAX_LENGTH = 200;
 /** Карта «тип кастомного атрибута → вид ссылки в CustomFieldRefsHydrator». */
 const REF_KIND_BY_FIELD_TYPE: Readonly<Partial<Record<CustomFieldType, string>>> = {
   user: 'user',
-  users: 'user',
   department: 'department',
   project: 'project',
   counterparty: 'counterparty',
@@ -131,7 +130,7 @@ export class FormulaTitleService implements FormulaTitleEvaluator {
       if (!def || keepUuidNumbers.has(def.number)) continue;
       const kind = REF_KIND_BY_FIELD_TYPE[def.type as CustomFieldType];
       if (!kind) continue;
-      if (def.type === 'users' && Array.isArray(raw)) {
+      if (Array.isArray(raw)) {
         const names = raw
           .map((id) => refNames.get(`${kind}:${String(id)}`))
           .filter((name): name is string => Boolean(name));

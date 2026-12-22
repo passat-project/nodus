@@ -46,7 +46,7 @@ describe('extractSearchableAttrsBatch (#1395)', () => {
     const defMoney = makeDef('f-money', 'Бюджет', 'money');
     const defLink = makeDef('f-link', 'Папка CAD', 'link');
     const defEnum = makeDef('f-enum', 'Стадия', 'enum');
-    const defMulti = makeDef('f-multi', 'Разделы', 'multienum');
+    const defMulti = makeDef('f-multi', 'Разделы', 'enum', { settings: { multiple: true } });
     const defCompany = makeDef('f-company', 'Глобальная', 'text', { isCompany: true });
 
     // Опасные ссылочные и зашумляющие типы — должны быть строго исключены.

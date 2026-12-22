@@ -13,10 +13,16 @@ import { visibleTasksSql, type Viewer } from '../access/task-visibility.js';
 export function taskFilterSqlSpec(
   defs: ReadonlyMap<string, ListCfDef>,
   stages: StageFlagIndex,
+  hiddenProjectIds: readonly string[] = [],
 ): FilterSqlSpec {
+  const projectExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.project_id END`
+      : Prisma.sql`t.project_id`;
   return {
     cfColumn: Prisma.sql`t.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     fields: {
       number: { kind: 'numeric', expr: Prisma.sql`t.number` },
       title: { kind: 'text', expr: Prisma.sql`t.title` },
@@ -29,7 +35,7 @@ export function taskFilterSqlSpec(
       assignee: { kind: 'actor', expr: Prisma.sql`t.assignee_id` },
       creator: { kind: 'actor', expr: Prisma.sql`t.creator_id` },
       type: { kind: 'uuid', expr: Prisma.sql`t.type_id` },
-      project: { kind: 'uuid', expr: Prisma.sql`t.project_id` },
+      project: { kind: 'uuid', expr: projectExpr },
       folder: { kind: 'uuid', expr: Prisma.sql`t.node_id` },
       decidedBy: { kind: 'actor', expr: Prisma.sql`d.decided_by` },
       decidedAt: { kind: 'timestamptz', expr: Prisma.sql`d.decided_at` },

@@ -10,6 +10,7 @@ import { numberIssuerSchema } from '../workflows/number-series-api.schemas.js';
 
 import { customFieldValueSchema, CUSTOM_FIELD_LIMITS } from './custom-field-values.js';
 import { customFieldRefSchema } from './custom-field-refs.js';
+import { filterTreeBodySchema } from '../lists/filter-query.schemas.js';
 
 /**
  * Реестр определений атрибутов портала (#631, ADR-0037 п.2): одно
@@ -35,9 +36,9 @@ export const customFieldModuleSchema = z.enum([
 ]);
 export type CustomFieldModule = z.infer<typeof customFieldModuleSchema>;
 
-/** Тип поля (Р1). UI показывает семейства — модификаторы типа («Многострочный»,
- *  «Несколько значений») включаются односторонне (Р3). Ссылки на записи
- *  (`task`, `letter`, `node`) — #631 Р5; «строка реестра» добавит #636.
+/** Тип поля (Р1, #1748): базовый тип сущности без парных множественных дублей.
+ *  Множественность задаётся единым флагом `settings.multiple` для 9 списковых
+ *  и ссылочных типов; «Многострочный» (`text` → `long_text`) остаётся типом.
  *  `counter` (#630, Р1): значение-номер, только чтение; пишет движок
  *  (пост-функция `assign_number`), ручной ввод запрещён (Р10). */
 export const customFieldTypeSchema = z.enum([
@@ -50,9 +51,7 @@ export const customFieldTypeSchema = z.enum([
   'duration',
   'bool',
   'enum',
-  'multienum',
   'user',
-  'users',
   'department',
   'project',
   'counterparty',
@@ -65,7 +64,61 @@ export const customFieldTypeSchema = z.enum([
 ]);
 export type CustomFieldType = z.infer<typeof customFieldTypeSchema>;
 
-/** Настройки типа: точность числа, валюта денег, справочник списка, целевой реестр, типы проектов. */
+/** 9 списковых и ссылочных типов, поддерживающих режим «Несколько значений» (#1748). */
+export const MULTIPLE_CAPABLE_FIELD_TYPES = [
+  'enum',
+  'user',
+  'department',
+  'project',
+  'counterparty',
+  'task',
+  'letter',
+  'node',
+  'registry_row',
+] as const satisfies readonly CustomFieldType[];
+export type MultipleCapableFieldType = (typeof MULTIPLE_CAPABLE_FIELD_TYPES)[number];
+
+const MULTIPLE_CAPABLE_SET: ReadonlySet<string> = new Set(MULTIPLE_CAPABLE_FIELD_TYPES);
+
+/** Проверяет, допускает ли тип атрибута настройку `settings.multiple`. */
+export function isMultipleCapableType(
+  type: CustomFieldType | string,
+): type is MultipleCapableFieldType {
+  return MULTIPLE_CAPABLE_SET.has(type);
+}
+
+/** 7 ссылочных типов, поддерживающих встроенный фильтр выбора `settings.filterTree` (#1749). */
+export const FILTERABLE_REF_FIELD_TYPES = [
+  'project',
+  'task',
+  'letter',
+  'counterparty',
+  'user',
+  'node',
+  'registry_row',
+] as const satisfies readonly CustomFieldType[];
+export const filterableRefFieldTypeSchema = z.enum(FILTERABLE_REF_FIELD_TYPES);
+export type FilterableRefFieldType = z.infer<typeof filterableRefFieldTypeSchema>;
+
+const FILTERABLE_REF_SET: ReadonlySet<string> = new Set(FILTERABLE_REF_FIELD_TYPES);
+
+/** Проверяет, поддерживает ли тип атрибута встроенный конструктор фильтра `settings.filterTree`. */
+export function isFilterableRefType(
+  type: CustomFieldType | string,
+): type is FilterableRefFieldType {
+  return FILTERABLE_REF_SET.has(type);
+}
+
+/** Единый предикат множественности атрибута (#1748). */
+export function isMultipleCustomField(definition: {
+  type: CustomFieldType | string;
+  settings?: { multiple?: boolean } | null;
+}): boolean {
+  return isMultipleCapableType(definition.type) && definition.settings?.multiple === true;
+}
+
+/** Настройки типа: точность числа, валюта денег, справочник списка, целевой реестр,
+ *  множественный выбор (#1748) и встроенный фильтр выбора ссылочных сущностей (#1749). */
 export const customFieldSettingsSchema = z
   .object({
     precision: z.number().int().min(0).max(6).optional(),
@@ -73,22 +126,51 @@ export const customFieldSettingsSchema = z
     dictionaryId: z.uuid().optional(),
     /** Идентификатор целевого реестра для типа `registry_row` (#636, неизменен после создания). */
     registryId: z.uuid().optional(),
-    /** Ограничение доступных типов проектов для типа `project` (#1616); пусто = все типы. */
-    projectTypeIds: z.array(z.uuid()).max(100).optional(),
+    /** Режим «Несколько значений» для 9 списковых и ссылочных типов (#1748). */
+    multiple: z.boolean().optional(),
+    /** Универсальный фильтр допустимых значений для 7 ссылочных типов (#1749, AST #1319). */
+    filterTree: filterTreeBodySchema.nullable().optional(),
   })
   .strict();
 export type CustomFieldSettings = z.infer<typeof customFieldSettingsSchema>;
 
-/** Правка настроек: справочник списка после создания неизменен (Р3). */
+/** Правка настроек: справочник списка и целевой реестр после создания неизменны (Р3). */
 export const customFieldSettingsPatchSchema = z
   .object({
     precision: z.number().int().min(0).max(6).optional(),
     currencyId: z.uuid().nullable().optional(),
-    /** Обновление разрешённых типов проектов для атрибута типа `project` (#1616). */
-    projectTypeIds: z.array(z.uuid()).max(100).optional(),
+    /** Переключение множественного режима (#1748): `false → true` всегда; `true → false` при отсутствии 2+ значений. */
+    multiple: z.boolean().optional(),
+    /** Обновление или снятие (`null`) фильтра выбора ссылочного атрибута (#1749). */
+    filterTree: filterTreeBodySchema.nullable().optional(),
   })
   .strict();
 export type CustomFieldSettingsPatch = z.infer<typeof customFieldSettingsPatchSchema>;
+
+/** Запрос живого предпросмотра фильтра определения атрибута (`POST /custom-fields/filter-preview`, #1749). */
+export const customFieldFilterPreviewBodySchema = z
+  .object({
+    type: filterableRefFieldTypeSchema,
+    registryId: z.uuid().optional(),
+    filterTree: filterTreeBodySchema.nullable().optional(),
+  })
+  .strict();
+export type CustomFieldFilterPreviewBody = z.infer<typeof customFieldFilterPreviewBodySchema>;
+
+/** Ответ предпросмотра фильтра определения атрибута (#1749). */
+export const customFieldFilterPreviewResponseSchema = z
+  .object({
+    /** Количество доступных текущему пользователю записей, подходящих под фильтр. */
+    count: z.number().int().min(0),
+    /** Есть ли в дереве динамические токены оргструктуры (`me` / отдел / роль). */
+    hasDynamicActor: z.boolean(),
+    /** Предупреждения (например, правило ссылается на удалённый кастомный атрибут целевой сущности). */
+    warnings: z.array(z.string()),
+  })
+  .strict();
+export type CustomFieldFilterPreviewResponse = z.infer<
+  typeof customFieldFilterPreviewResponseSchema
+>;
 
 /** Умолчание: статическое значение или «подразделение автора» (снимок, Р5). */
 export const customFieldDefaultSchema = z.discriminatedUnion('kind', [
@@ -262,74 +344,7 @@ export type ListCustomFieldsQuery = z.infer<typeof listCustomFieldsQuerySchema>;
  * маршруты (окна, гейты, условия решающих), привязки, глобальное значение.
  * Удаление разрешено всегда — usage информирует, не блокирует.
  */
-export const customFieldUsageSchema = z.object({
-  /** Число записей со значением по видам сущностей. Контрагенты — пятый
-   *  носитель (колонка `counterparties.custom_fields` живёт с #431, пути
-   *  записи — Н2 CRM; миграция #631 переписывает её ключи, поэтому честный
-   *  счётчик и уборка обязательны уже сейчас). */
-  values: z.object({
-    task: z.number().int().min(0),
-    letter: z.number().int().min(0),
-    project: z.number().int().min(0),
-    node: z.number().int().min(0),
-    counterparty: z.number().int().min(0),
-    /** Карточки сотрудников (#814): значения в `users.custom_fields`. */
-    employee: z.number().int().min(0),
-    /** Строки реестров (#636): значения в `registry_rows.custom_fields`. */
-    registryRow: z.number().int().min(0).default(0),
-    /** Бронирования ресурсов (#470): значения в `resource_bookings.custom_fields`. */
-    resourceBooking: z.number().int().min(0).default(0),
-  }),
-  /** Формы, где атрибут стоит слотом: формы создания типов процессов
-   *  (`task`/`letter`), формы типов проектов, формы видов папок и формы реестров.
-   *  `draft` — форма создания непубликуемого черновика процесса: удаление
-   *  она не блокирует, но окно последствий обязано её показать (Review
-   *  Focus §9 #631). */
-  forms: z.array(
-    z
-      .object({
-        kind: z.enum([
-          'task',
-          'letter',
-          'project_type',
-          'node_kind',
-          'registry_kind',
-          'resource_type',
-        ]),
-        name: z.string().min(1),
-        draft: z.boolean(),
-      })
-      .strict(),
-  ),
-  /** Опубликованные маршруты с `cf.<id>` в окне, гейте или условии решающего. */
-  workflows: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-  /** Места привязки (типы задач/писем, типы проектов, виды папок, реестры) и
-   *  «Карточка сотрудника» (#814) — место без цели. */
-  bindings: z.object({
-    processTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-    projectTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-    nodeKinds: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-    registries: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()).default([]),
-    resourceTypes: z
-      .array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict())
-      .default([]),
-    /** Карточка сотрудника отмечена в «Где используется». */
-    employeeCard: z.boolean(),
-  }),
-  /** Заполнено ли глобальное значение (для isCompany). */
-  companyValue: z.boolean(),
-  /** Формулы (#632, F1): свои ячейки, формулы привязок типа/вида и слоты
-   *  окон с формулой-подстановкой — окно удаления показывает последствия. */
-  formulas: z
-    .object({
-      ownCells: z.number().int().min(0),
-      typeDefaults: z.number().int().min(0),
-      windowSlots: z.number().int().min(0),
-    })
-    .strict()
-    .optional(),
-});
-export type CustomFieldUsage = z.infer<typeof customFieldUsageSchema>;
+export { customFieldUsageSchema, type CustomFieldUsage } from './custom-field-usage.schemas.js';
 
 function refineShape(
   body: {

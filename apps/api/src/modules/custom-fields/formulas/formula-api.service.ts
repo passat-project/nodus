@@ -10,7 +10,7 @@ import type {
   FormulaValidateResponse,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { ErrorCode, FORMULA_LIMITS } from '@nodus/contracts';
+import { ErrorCode, FORMULA_LIMITS, isMultipleCustomField } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
@@ -46,19 +46,26 @@ export class FormulaApiService {
     hostKind: FormulaHostKind;
     targetFieldId?: string;
     targetType?: CustomFieldType;
+    targetMultiple?: boolean;
     typeDefault?: boolean;
   }): Promise<FormulaValidateResponse> {
     const snapshot = await this.meta.snapshot();
     let targetFieldType = body.targetType;
+    let targetFieldMultiple = body.targetMultiple;
     if (body.targetFieldId) {
       const definition = snapshot.byId.get(body.targetFieldId);
       if (!definition) throw DomainException.notFound('Custom field not found');
       targetFieldType = definition.type as CustomFieldType;
+      targetFieldMultiple = isMultipleCustomField({
+        type: definition.type,
+        settings: (definition.settings ?? {}) as { multiple?: boolean },
+      });
     }
     const result = this.engine.validate(body.ast, {
       hostKind: body.hostKind,
       meta: snapshot.meta,
       ...(targetFieldType ? { targetFieldType } : {}),
+      ...(targetFieldMultiple ? { targetFieldMultiple: true } : {}),
       ...(body.typeDefault ? { typeDefault: true } : {}),
     });
     return {
@@ -80,12 +87,19 @@ export class FormulaApiService {
     const hostKind = creation?.hostKind ?? ctx.hostKind!;
     const definition = body.targetFieldId ? snapshot.byId.get(body.targetFieldId) : undefined;
     const targetType = (definition?.type as CustomFieldType | undefined) ?? body.targetType;
+    const targetMultiple = definition
+      ? isMultipleCustomField({
+          type: definition.type,
+          settings: (definition.settings ?? {}) as { multiple?: boolean },
+        })
+      : body.targetMultiple;
     // Форма AST (лимиты, матрица источников) проверяется и в превью:
     // иначе evaluate обходил бы запреты матрицы и лимиты языка (Р2/Р7).
     const shape = this.engine.validate(body.ast, {
       hostKind,
       meta: snapshot.meta,
       ...(targetType ? { targetFieldType: targetType } : {}),
+      ...(targetMultiple ? { targetFieldMultiple: true } : {}),
     });
     const blocking = shape.issues.filter((issue) => issue.blocking);
     if (blocking.length > 0) {
@@ -124,7 +138,11 @@ export class FormulaApiService {
       };
     }
     const materialized = await this.values.materialize(
-      { type: targetType, settings: (definition?.settings ?? {}) as never },
+      {
+        type: targetType,
+        settings: (definition?.settings ??
+          (body.targetMultiple ? { multiple: true } : {})) as never,
+      },
       evaluation.value,
     );
     if (materialized === null && evaluation.value !== null) {

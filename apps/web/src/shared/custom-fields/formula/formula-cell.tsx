@@ -67,7 +67,7 @@ export function FormulaCell({
     // data-testid — адрес ячейки для живых e2e (#632): формульная строка
     // атрибутов адресуется по полю, иначе спека не отличит шифр от марки.
     <div
-      className="group/formula flex min-w-0 items-center gap-1"
+      className="group/formula flex w-full min-w-0 items-center gap-1"
       data-testid="formula-cell"
       data-field-id={definition.id}
     >

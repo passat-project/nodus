@@ -63,6 +63,7 @@ function makeHydrator() {
   const counterparties = {
     refs: vi.fn(async (ids: string[]) => ids.map((id) => ({ id, name: 'ООО «Проба»' }))),
     activeRef: vi.fn(async (id: string) => ({ id, name: 'ООО «Проба»' })),
+    activeRefs: vi.fn(async (ids: string[]) => ids.map((id) => ({ id, name: 'ООО «Проба»' }))),
   };
   const projects = {
     refsFor: vi.fn(async (_actor: unknown, ids: string[]) =>
@@ -114,7 +115,7 @@ describe('CustomFieldRefsHydrator (#431, Р6)', () => {
   it('сотрудники: имя и аватар, деактивированный — archived', async () => {
     const { hydrator } = makeHydrator();
     const refs = await hydrator.hydrate(
-      [{ id: 'f-users', type: 'users' }],
+      [{ id: 'f-users', type: 'user' }],
       {
         'f-users': [USER, RETIRED],
       },
@@ -167,7 +168,14 @@ describe('CustomFieldRefsHydrator (#431, Р6)', () => {
       ACTOR,
     );
     expect(refs).toEqual([
-      { kind: 'project', id: PROJECT, name: 'Тендер УП', avatarUrl: null, archived: false },
+      {
+        kind: 'project',
+        id: PROJECT,
+        name: 'Тендер УП',
+        avatarUrl: null,
+        archived: false,
+        hint: '2026-1',
+      },
     ]);
     expect(projects.refsFor).toHaveBeenCalledWith(ACTOR, [PROJECT]);
 

@@ -21,6 +21,8 @@ export interface FormulaValidateOptions {
   hostKind: FormulaHostKind;
   meta: FormulaRegistryMeta;
   targetFieldType?: CustomFieldType;
+  /** Множественный режим атрибута-цели (`settings.multiple`, #1748). */
+  targetFieldMultiple?: boolean;
   /** Формула типа/вида: запрещены related и цепочка папок (Р6). */
   typeDefault?: boolean;
 }

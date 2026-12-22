@@ -64,7 +64,7 @@ function host(taskOverrides: Record<string, unknown> = {}) {
   };
   const customFields = {
     definitions: vi.fn(async () => [
-      { id: FIELD1, name: 'Сотрудники', type: 'users' },
+      { id: FIELD1, name: 'Сотрудники', type: 'user', settings: { multiple: true } },
       { id: FIELD2, name: 'Текст', type: 'text' },
     ]),
   };

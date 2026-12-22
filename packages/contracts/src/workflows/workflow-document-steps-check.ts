@@ -97,7 +97,7 @@ const SUBJECTS_BY_STEP: Partial<Record<WorkflowStepKind, readonly ConditionSubje
   for_each: ORIGIN_SUBJECTS.filter((kind) => kind !== 'self'),
 };
 
-const USER_FIELD_TYPES = new Set(['user', 'users']);
+const USER_FIELD_TYPES = new Set(['user']);
 
 /** Виды шагов, которые письмо и проект исполняют (словари категорий). */
 const LETTER_STEP_KINDS: readonly string[] = WORKFLOW_STEPS_BY_CATEGORY.letter;
@@ -490,7 +490,10 @@ function actorWritable(field: string, ctx: StepCheckContext): boolean {
   const id = customFieldIdOfKey(field);
   if (id === null) return (STEP_PERSON_SYSTEM_FIELDS as readonly string[]).includes(field);
   const definition = ctx.definitionsById.get(id);
-  return definition === undefined || definition.type === 'user';
+  return (
+    definition === undefined ||
+    (definition.type === 'user' && definition.settings?.multiple !== true)
+  );
 }
 
 function checkPeople(

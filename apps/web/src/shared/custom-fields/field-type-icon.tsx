@@ -10,7 +10,6 @@ import {
   Hash,
   Link2,
   List,
-  ListChecks,
   ListTodo,
   Mail,
   Network,
@@ -19,7 +18,6 @@ import {
   Timer,
   Type,
   User,
-  Users,
   type LucideIcon,
 } from 'lucide-react';
 import type { CustomFieldType } from '@nodus/contracts';
@@ -37,9 +35,7 @@ const TYPE_ICONS: Record<CustomFieldType, LucideIcon> = {
   duration: Timer,
   bool: SquareCheck,
   enum: List,
-  multienum: ListChecks,
   user: User,
-  users: Users,
   department: Network,
   project: FolderKanban,
   counterparty: Building2,

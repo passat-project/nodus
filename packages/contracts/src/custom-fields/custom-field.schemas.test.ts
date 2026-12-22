@@ -24,7 +24,9 @@ describe('форма определения поля', () => {
     expect(checkDefinitionShape('money', {}, null)[0]?.code).toBe('currency_required');
     expect(checkDefinitionShape('money', { currencyId: CURRENCY }, null)).toEqual([]);
     expect(checkDefinitionShape('enum', {}, null)[0]?.code).toBe('dictionary_required');
-    expect(checkDefinitionShape('multienum', { dictionaryId: DICTIONARY }, null)).toEqual([]);
+    expect(
+      checkDefinitionShape('enum', { dictionaryId: DICTIONARY, multiple: true }, null),
+    ).toEqual([]);
   });
 
   it('«подразделение автора» — только у подразделения', () => {
@@ -111,25 +113,60 @@ describe('форма определения поля', () => {
     ).toBe(true);
   });
 
-  it('разрешает settings.projectTypeIds только для атрибутов типа project (#1616)', () => {
-    const ptId = '11111111-1111-4111-8111-111111111111';
+  it('разрешает settings.multiple только для 9 списковых и ссылочных типов (#1748)', () => {
     expect(
       createCustomFieldBodySchema.safeParse({
         type: 'project',
-        name: 'Проект переработки',
-        settings: { projectTypeIds: [ptId] },
+        name: 'Проекты переработки',
+        settings: { multiple: true },
+      }).success,
+    ).toBe(true);
+    expect(
+      createCustomFieldBodySchema.safeParse({
+        type: 'text',
+        name: 'Текст',
+        settings: { multiple: true },
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomFieldBodySchema.safeParse({
+        settings: { multiple: false },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('разрешает settings.filterTree только для 7 ссылочных типов и отвергает projectTypeIds (#1749)', () => {
+    const ptId = '11111111-1111-4111-8111-111111111111';
+    const tree = {
+      kind: 'group' as const,
+      logic: 'and' as const,
+      items: [{ kind: 'rule' as const, field: 'type', op: 'in' as const, value: [ptId] }],
+    };
+    expect(
+      createCustomFieldBodySchema.safeParse({
+        type: 'project',
+        name: 'Активные проекты',
+        settings: { multiple: true, filterTree: tree },
       }).success,
     ).toBe(true);
     expect(
       createCustomFieldBodySchema.safeParse({
         type: 'text',
         name: 'Обычный текст',
-        settings: { projectTypeIds: [ptId] },
+        settings: { filterTree: tree },
+      }).success,
+    ).toBe(false);
+    // Легаси settings.projectTypeIds удалён подчистую.
+    expect(
+      createCustomFieldBodySchema.safeParse({
+        type: 'project',
+        name: 'Легаси',
+        settings: { projectTypeIds: [ptId] } as never,
       }).success,
     ).toBe(false);
     expect(
       updateCustomFieldBodySchema.safeParse({
-        settings: { projectTypeIds: [ptId] },
+        settings: { filterTree: tree },
       }).success,
     ).toBe(true);
   });

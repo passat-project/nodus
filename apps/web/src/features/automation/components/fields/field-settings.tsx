@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import type { CustomFieldSettings } from '@nodus/contracts';
 import { SystemDictionary, ui } from '@nodus/contracts';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
   Select,
   SelectContent,
@@ -11,14 +10,13 @@ import {
 } from '@nodus/ui/components/select';
 import { Switch } from '@nodus/ui/components/switch';
 
-import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { familyModifier, type FieldFamily } from '../../lib/field-type-families.js';
 
 type Settings = Pick<
   CustomFieldSettings,
-  'precision' | 'currencyId' | 'registryId' | 'projectTypeIds'
+  'precision' | 'currencyId' | 'registryId' | 'multiple' | 'filterTree'
 >;
 
 /** Строка настройки окна: подпись (+ пояснение) слева, контрол справа.
@@ -45,17 +43,19 @@ export function SettingRow({
 }
 
 /**
- * «Настройки» типа в окне атрибута (#431, Р1/Р3): модификатор семейства
- * («Многострочный» у текста, «Несколько значений» у списка и сотрудника),
- * точность числа, валюта денег. Модификатор у сохранённого атрибута
- * включается в одну сторону (обратно — новым атрибутом): включённый —
- * неактивен, подсказка честная. Нет настроек у типа — секции нет.
+ * «Настройки» типа в окне атрибута (#431, Р1/Р3, #1748): модификатор семейства
+ * («Многострочный» у текста, «Несколько значений» у всех 9 списковых и ссылочных
+ * типов), точность числа, валюта денег, целевой реестр.
+ * «Многострочный» односторонний (выключить у сохранённого нельзя); «Несколько
+ * значений» можно выключить обратно, если ни в одной записи нет >1 значения
+ * (сервер проверит при сохранении).
  */
 export function FieldSettings({
   family,
   settings,
   modifier,
   modifierLocked,
+  savedMultiple = false,
   registryLocked = false,
   disabled,
   onSettingsChange,
@@ -64,8 +64,10 @@ export function FieldSettings({
   family: FieldFamily;
   settings: Settings;
   modifier: boolean;
-  /** Сохранённый атрибут уже с модификатором — выключить нельзя. */
+  /** Сохранённый атрибут уже многострочный — выключить нельзя. */
   modifierLocked: boolean;
+  /** Сохранённый атрибут уже множественный — показываем подсказку про условие сужения. */
+  savedMultiple?: boolean;
   /** Целевой реестр атрибута `registry_row` фиксируется при создании (#636). */
   registryLocked?: boolean;
   disabled: boolean;
@@ -73,22 +75,19 @@ export function FieldSettings({
   onModifierChange: (on: boolean) => void;
 }) {
   const kind = familyModifier(family);
-  if (
-    !kind &&
-    family !== 'number' &&
-    family !== 'money' &&
-    family !== 'registry_row' &&
-    family !== 'project'
-  ) {
+  if (!kind && family !== 'number' && family !== 'money' && family !== 'registry_row') {
     return null;
   }
+  const locked = kind === 'multiline' && modifierLocked;
   const label =
     kind === 'multiline' ? ui.customFields.dialog.multiline : ui.customFields.dialog.multiple;
-  const hint = modifierLocked
+  const hint = locked
     ? ui.customFields.dialog.oneWayHint
     : kind === 'multiline'
       ? ui.customFields.dialog.multilineHint
-      : ui.customFields.dialog.multipleHint;
+      : savedMultiple
+        ? ui.customFields.dialog.multipleShrinkHint
+        : ui.customFields.dialog.multipleHint;
 
   return (
     <div className="flex flex-col gap-3">
@@ -96,7 +95,7 @@ export function FieldSettings({
         <SettingRow label={label} hint={hint}>
           <Switch
             checked={modifier}
-            disabled={disabled || modifierLocked}
+            disabled={disabled || locked}
             aria-label={label}
             onCheckedChange={onModifierChange}
           />
@@ -134,9 +133,6 @@ export function FieldSettings({
           onChange={onSettingsChange}
         />
       ) : null}
-      {family === 'project' ? (
-        <ProjectTypesSelect settings={settings} disabled={disabled} onChange={onSettingsChange} />
-      ) : null}
     </div>
   );
 }
@@ -157,7 +153,7 @@ function RegistrySelect({
       <Select
         value={settings.registryId ?? ''}
         disabled={disabled || registries.length === 0}
-        onValueChange={(id) => onChange({ ...settings, registryId: id })}
+        onValueChange={(id) => onChange({ ...settings, registryId: id, filterTree: null })}
       >
         <SelectTrigger className="w-48" aria-label={ui.customFields.dialog.registry}>
           <SelectValue placeholder={ui.customFields.dialog.registryPlaceholder} />
@@ -181,6 +177,7 @@ export function useDefaultCurrencyId(): string | null {
   return active.find((currency) => currency.name === 'BYN')?.id ?? active[0]?.id ?? null;
 }
 
+/** Выбор валюты для атрибута «Деньги». */
 function CurrencySelect({
   settings,
   disabled,
@@ -213,62 +210,5 @@ function CurrencySelect({
         </SelectContent>
       </Select>
     </SettingRow>
-  );
-}
-
-/** Выбор разрешённых типов проектов для атрибута «Проект» (#1616). Пусто = все типы. */
-function ProjectTypesSelect({
-  settings,
-  disabled,
-  onChange,
-}: {
-  settings: Settings;
-  disabled: boolean;
-  onChange: (next: Settings) => void;
-}) {
-  // Загружаем с архивом, чтобы ранее выбранный и затем архивированный тип можно было снять (#1616).
-  const { data: allProjectTypes = [] } = useProjectTypes(true);
-  const selected = settings.projectTypeIds ?? [];
-  const selectedSet = new Set(selected);
-  const projectTypes = allProjectTypes.filter((t) => !t.archivedAt || selectedSet.has(t.id));
-
-  /** Переключает тип проекта в списке разрешённых для выбора. */
-  function toggle(typeId: string) {
-    const next = selectedSet.has(typeId)
-      ? selected.filter((id) => id !== typeId)
-      : [...selected, typeId];
-    onChange({ ...settings, projectTypeIds: next });
-  }
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm">{ui.customFields.dialog.projectTypes}</span>
-        <span className="text-xs text-muted-foreground">
-          {ui.customFields.dialog.projectTypesHint}
-        </span>
-      </div>
-      {projectTypes.length === 0 ? (
-        <span className="text-xs text-muted-foreground">
-          {ui.customFields.dialog.projectTypesAll}
-        </span>
-      ) : (
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          {projectTypes.map((projectType) => (
-            <label
-              key={projectType.id}
-              className="inline-flex cursor-pointer items-center gap-2 text-sm"
-            >
-              <Checkbox
-                checked={selectedSet.has(projectType.id)}
-                disabled={disabled}
-                onCheckedChange={() => toggle(projectType.id)}
-              />
-              <span>{projectType.name}</span>
-            </label>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }

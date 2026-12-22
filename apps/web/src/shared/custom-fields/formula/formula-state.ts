@@ -5,7 +5,12 @@ import type {
   FormulaHostKind,
   FormulaNode,
 } from '@nodus/contracts';
-import type { FormulaCellError, FormulaRegistryMeta } from '@nodus/formula-engine';
+import { isMultipleCustomField } from '@nodus/contracts';
+import type {
+  FormulaCellError,
+  FormulaFieldMeta,
+  FormulaRegistryMeta,
+} from '@nodus/formula-engine';
 
 import { demoCustomFieldDefinitions } from '../../mocks/data/custom-fields.js';
 import { findLetter } from '../../mocks/data/letters.js';
@@ -199,14 +204,12 @@ export function fieldByNumber(number: number): CustomFieldDefinition | undefined
 
 /** Мета реестра для статического тайпинга формулы: number → тип. */
 export function demoFormulaMeta(): FormulaRegistryMeta {
-  const byNumber = new Map<
-    number,
-    { number: number; type: CustomFieldDefinition['type']; dictionaryId: string | null }
-  >();
+  const byNumber = new Map<number, FormulaFieldMeta>();
   for (const definition of demoCustomFieldDefinitions) {
     byNumber.set(definition.number, {
       number: definition.number,
       type: definition.type,
+      ...(isMultipleCustomField(definition) ? { multiple: true } : {}),
       dictionaryId: definition.settings.dictionaryId ?? null,
     });
   }

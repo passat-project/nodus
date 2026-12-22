@@ -70,9 +70,7 @@ export function FolderTreeBuilder({
   const problems = useMemo(() => {
     if (draft.length === 0) return [];
     const listFieldIds = new Set(
-      (nodeFieldsQuery.data ?? [])
-        .filter((d) => d.type === 'enum' || d.type === 'multienum')
-        .map((d) => d.id),
+      (nodeFieldsQuery.data ?? []).filter((d) => d.type === 'enum').map((d) => d.id),
     );
     return checkFolderTree(draft, {
       knownKindIds: new Set(kinds.map((k) => k.id)),

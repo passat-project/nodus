@@ -266,9 +266,7 @@ export async function updateProjectType(
       deps.nodeKinds.list(),
       deps.registry.definitions({}, tx),
     ]);
-    const listFieldIds = new Set(
-      definitions.filter((d) => d.type === 'enum' || d.type === 'multienum').map((d) => d.id),
-    );
+    const listFieldIds = new Set(definitions.filter((d) => d.type === 'enum').map((d) => d.id));
     const problems = checkFolderTree(dto.folderTree, {
       knownKindIds: new Set(activeKinds.map((k) => k.id)),
       activeKindIds: new Set(activeKinds.filter((k) => !k.archivedAt).map((k) => k.id)),

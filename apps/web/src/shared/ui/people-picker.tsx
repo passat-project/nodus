@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { UserListItem } from '@nodus/contracts';
+import type { FilterGroup, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -14,6 +14,7 @@ import {
 
 import { AbsenceStatusOr } from '../absences/absence-badge.js';
 import { useActiveUsersList, useUsersSearch } from '../api/users-list.js';
+import { useFilteredUsersList } from '../api/users-filtered-list.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import { useIsMobile } from '../lib/use-mobile.js';
@@ -40,6 +41,10 @@ export function PeoplePicker({
   ariaLabel,
   children,
   width = 'field',
+  filterTree,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  footer,
 }: {
   selectedIds: readonly string[];
   /** Кого нельзя выбрать в этом поле (постановщик/ответственный и т.п.). */
@@ -53,21 +58,42 @@ export function PeoplePicker({
   children: ReactNode;
   /** Ширина списка: поле формы — по триггеру, инлайн-кнопка — 22rem (#1195). */
   width?: EntityPickerWidth;
+  /** Преднастроенный фильтр атрибута `filterTree` (#1749). */
+  filterTree?: FilterGroup | null;
+  /** Контролируемое состояние открытия поповера (нужно для триггеров с `+N`). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Нижняя панель поповера (например, «Выбрано: N» и «Очистить» для мульти-атрибута). */
+  footer?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = controlledOpen ?? innerOpen;
+  const setOpen = (next: boolean) => {
+    setInnerOpen(next);
+    controlledOnOpenChange?.(next);
+  };
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
   const search = useDebouncedValue(text, 250);
-  // На телефоне читаем общий предзагруженный справочник активных сотрудников:
-  // список открывается мгновенно без сетевого мигания и «Ничего не найдено» (#1283).
-  const activeUsers = useActiveUsersList({ enabled: isMobile });
-  const desktopSearch = useUsersSearch(search, { enabled: !isMobile && open });
+  const hasFilter = Boolean(filterTree && filterTree.items.length > 0);
+  // На телефоне без `filterTree` читаем общий предзагруженный справочник активных
+  // сотрудников; при наличии `filterTree` запрашиваем отфильтрованный список с сервера.
+  const activeUsers = useActiveUsersList({ enabled: isMobile && !hasFilter });
+  const filteredMobileUsers = useFilteredUsersList(
+    { filterTree },
+    { enabled: isMobile && open && hasFilter },
+  );
+  const desktopSearch = useUsersSearch(search, {
+    enabled: !isMobile && open,
+    filterTree: hasFilter ? filterTree : null,
+  });
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
+  const mobileSource = hasFilter ? filteredMobileUsers : activeUsers;
   // Локальная фильтрация на телефоне работает мгновенно без задержки debounce (#1431).
   const q = text.trim().toLocaleLowerCase();
   const people = isMobile
-    ? (activeUsers.data?.items ?? []).filter(
+    ? (mobileSource.data?.items ?? []).filter(
         (u) =>
           !excluded.has(u.id) &&
           (!q ||
@@ -109,11 +135,11 @@ export function PeoplePicker({
           </DialogHeader>
           <MobilePeopleChoice
             people={people}
-            allPeople={activeUsers.data?.items ?? []}
+            allPeople={mobileSource.data?.items ?? []}
             selectedIds={selectedIds}
             query={text}
             multiple={multiple}
-            loading={activeUsers.isPending && people.length === 0}
+            loading={mobileSource.isPending && people.length === 0}
             onQuery={setText}
             onPick={(u) => {
               onToggle(u.id, u);
@@ -147,6 +173,7 @@ export function PeoplePicker({
       isEmpty={people.length === 0}
       emptyText={ui.filters.notFound}
       trigger={children}
+      footer={footer}
     >
       {people.map((u) => {
         const on = selected.has(u.id);

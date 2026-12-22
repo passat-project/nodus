@@ -71,7 +71,7 @@ function host(
   };
   const customFields = {
     definitions: vi.fn(async () => [
-      { id: FIELD_USERS, name: 'Сотрудники', type: 'users' },
+      { id: FIELD_USERS, name: 'Сотрудники', type: 'user', settings: { multiple: true } },
       { id: FIELD_TEXT, name: 'Текст', type: 'text' },
     ]),
   };

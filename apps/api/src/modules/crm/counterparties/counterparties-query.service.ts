@@ -15,6 +15,7 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { filterTreeHasCustomField } from '../../../core/ports/filter-tree-eval.port.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   FILTER_ACTOR_RESOLVER,
@@ -133,7 +134,13 @@ export class CounterpartiesQueryService {
         ? await this.actorResolver.resolveTokens(actor, tokens)
         : EMPTY_RESOLVED_ACTORS;
     const defs = this.customFields ? await this.customFields.definitions() : [];
-    const spec = counterpartyFilterSqlSpec(new Map(defs.map((d) => [d.id, d])));
+    const needsHidden =
+      Boolean(this.projects) &&
+      (filterTreeHasCustomField(viewTree) || filterTreeHasCustomField(query.filterTree));
+    const hiddenProjectIds = needsHidden
+      ? (await this.projects!.viewScopeFor(actor)).hiddenProjectIds
+      : [];
+    const spec = counterpartyFilterSqlSpec(new Map(defs.map((d) => [d.id, d])), hiddenProjectIds);
     const parts: Prisma.Sql[] = [];
     if (viewTree) {
       parts.push(

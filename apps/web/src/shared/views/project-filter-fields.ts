@@ -27,6 +27,16 @@ export const PROJECT_EXCLUDE_FROM_SERVER_TREE: ReadonlySet<string> = new Set([
   'archived',
 ]);
 
+/** Исключения для конструктора фильтра атрибута «Проект» (#1749): оставляем `archived` (boolean),
+ *  убираем только контекстные фильтры текущего пользователя и портфель. */
+export const PROJECT_ATTR_FILTER_EXCLUDE: ReadonlySet<string> = new Set([
+  'scope',
+  'role',
+  'visibility',
+  'actionRequired',
+  'portfolio',
+]);
+
 /** Поисковая строка проекта: шифр (может отсутствовать) + название. */
 export const projectSearchText = (p: ProjectListItem) => `${p.code ?? ''} ${p.name}`;
 
@@ -60,15 +70,20 @@ function stageOptionsOf(stages: readonly ProjectStage[]) {
 /** Реестр фильтруемых полей журнала проектов (стандарт списков, #52, #856, #1319):
  *  портфель, тип, статус маршрута, архив, руководитель, участник, шифр, название, дата создания,
  *  моя роль, видимость и кастомные атрибуты проектов (`cf.*`). */
-export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
-  const { data: groups } = useProjectGroups();
-  const { data: types } = useProjectTypes();
-  const { data: stages } = useProjectStages();
-  const { data: users } = useActiveUsersList();
+export function useProjectFilterDefs(
+  options: { enabled?: boolean; archivedBoolean?: boolean } = {},
+): FilterFieldDef<ProjectListItem>[] {
+  const enabled = options.enabled ?? true;
+  const archivedBoolean = options.archivedBoolean ?? false;
+  const { data: groups } = useProjectGroups({ enabled });
+  const { data: types } = useProjectTypes(false, { enabled });
+  const { data: stages } = useProjectStages({ enabled });
+  const { data: users } = useActiveUsersList({ enabled });
   // Кастомные поля области «Проекты» — группой «Атрибуты» в конце панели (#1319).
-  const customDefs = useCustomFieldFilterDefs('project', customFieldValuesOf);
+  const customDefs = useCustomFieldFilterDefs('project', customFieldValuesOf, { enabled });
 
   return useMemo(() => {
+    if (!enabled) return [];
     const people = (users?.items ?? []).map((u) => ({
       value: u.id,
       label: u.displayName,
@@ -106,15 +121,25 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         id: 'archived',
         label: ui.projects.filterArchived,
         type: 'select' as const,
-        simpleOnly: true,
-        options: [
-          { value: 'exclude', label: ui.projects.archivedOptions.exclude },
-          { value: 'only', label: ui.projects.archivedOptions.only },
-          { value: 'all', label: ui.projects.archivedOptions.all },
-        ],
+        ...(archivedBoolean
+          ? {
+              booleanValue: true,
+              options: [
+                { value: 'false', label: ui.customFields.value.no },
+                { value: 'true', label: ui.customFields.value.yes },
+              ],
+            }
+          : {
+              simpleOnly: true,
+              options: [
+                { value: 'exclude', label: ui.projects.archivedOptions.exclude },
+                { value: 'only', label: ui.projects.archivedOptions.only },
+                { value: 'all', label: ui.projects.archivedOptions.all },
+              ],
+            }),
         match: (p: ProjectListItem, v: FilterValue) => {
-          if (v === 'only') return p.archivedAt !== null;
-          if (v === 'exclude') return p.archivedAt === null;
+          if (v === 'only' || v === 'true') return p.archivedAt !== null;
+          if (v === 'exclude' || v === 'false') return p.archivedAt === null;
           return true;
         },
       },
@@ -199,5 +224,13 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
       },
       ...customDefs,
     ];
-  }, [groups, types, stages, users, customDefs]);
+  }, [enabled, archivedBoolean, groups, types, stages, users, customDefs]);
+}
+
+/** Реестр полей Проекта для конструктора `filterTree` в определении атрибута (#1749):
+ *  `archived` представлен булевым полем «Нет / Да» 1-в-1 с `projectArchivedSql`. */
+export function useProjectAttrFilterDefs(
+  options: { enabled?: boolean } = {},
+): FilterFieldDef<ProjectListItem>[] {
+  return useProjectFilterDefs({ enabled: options.enabled ?? true, archivedBoolean: true });
 }

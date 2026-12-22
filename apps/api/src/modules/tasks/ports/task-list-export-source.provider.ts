@@ -113,7 +113,7 @@ export class TaskListExportSource implements ListExportSource {
       parts.push(
         filterTreeSql(
           query.filterTrees,
-          taskFilterSqlSpec(defOf, stageIdx),
+          taskFilterSqlSpec(defOf, stageIdx, viewer.hiddenProjectIds),
           query.resolvedActors,
           new Date(),
           { tolerateUnknownCustomFields: true },
