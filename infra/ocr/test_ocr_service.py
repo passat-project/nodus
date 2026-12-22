@@ -1542,6 +1542,123 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
             asyncio.run(ocr_app._stream_bounded_multipart(req, max_bytes=1024 * 1024, suffix=".img"))
         self.assertEqual(ctx.exception.status_code, 413)
 
+    def test_cleanup_stale_temp_files_removes_only_old_inactive_ocr_files(self) -> None:
+        """Очистка удаляет только старые неактивные `nodus-ocr-*`, не трогая свежие, активные и чужие (#1773)."""
+        import http_helpers
+        import time
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_orphan = os.path.join(tmpdir, "nodus-ocr-old.pdf")
+            fresh_other_worker = os.path.join(tmpdir, "nodus-ocr-fresh.pdf")
+            active_mine = os.path.join(tmpdir, "nodus-ocr-active.pdf")
+            unrelated = os.path.join(tmpdir, "other-app.pdf")
+
+            for p in (old_orphan, fresh_other_worker, active_mine, unrelated):
+                with open(p, "wb") as fh:
+                    fh.write(b"%PDF-1.4")
+
+            old_mtime = time.time() - 3600.0
+            os.utime(old_orphan, (old_mtime, old_mtime))
+            os.utime(active_mine, (old_mtime, old_mtime))
+            os.utime(unrelated, (old_mtime, old_mtime))
+
+            with http_helpers._active_temp_files_lock:
+                http_helpers._active_temp_files.add(active_mine)
+            try:
+                removed = http_helpers.cleanup_stale_temp_files(max_age_sec=600.0, temp_dir=tmpdir)
+            finally:
+                with http_helpers._active_temp_files_lock:
+                    http_helpers._active_temp_files.discard(active_mine)
+
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(old_orphan))
+            self.assertTrue(os.path.exists(fresh_other_worker))
+            self.assertTrue(os.path.exists(active_mine))
+            self.assertTrue(os.path.exists(unrelated))
+
+            # При холодном старте (`max_age_sec=0`) удаляются все неактивные `nodus-ocr-*`, но не чужие.
+            removed_all = http_helpers.cleanup_stale_temp_files(max_age_sec=0.0, temp_dir=tmpdir)
+            self.assertEqual(removed_all, 2)
+            self.assertFalse(os.path.exists(fresh_other_worker))
+            self.assertFalse(os.path.exists(active_mine))
+            self.assertTrue(os.path.exists(unrelated))
+
+    def test_run_main_cleans_stale_temp_files_before_starting_uvicorn(self) -> None:
+        """Мастер `run.main()` зачищает брошенные `nodus-ocr-*` до спавна Uvicorn-воркеров (#1773)."""
+        calls: list[str] = []
+
+        def fake_cleanup(*, max_age_sec: float = 0.0) -> int:
+            self.assertEqual(max_age_sec, 0.0)
+            calls.append("cleanup")
+            return 3
+
+        def fake_uvicorn_run(**_kwargs: object) -> None:
+            calls.append("uvicorn")
+
+        fake_uvicorn = SimpleNamespace(run=fake_uvicorn_run)
+        with (
+            patch.object(ocr_run, "uvicorn", fake_uvicorn),
+            patch.object(ocr_run, "cleanup_stale_temp_files", side_effect=fake_cleanup),
+        ):
+            ocr_run.main()
+
+        self.assertEqual(calls, ["cleanup", "uvicorn"])
+
+    def test_stale_temp_max_age_sec_respects_floor_and_double_timeout(self) -> None:
+        """Возраст осиротевших файлов в воркере = max(2 × request_timeout_sec, 600 с) (#1773)."""
+        short_cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 240.0})
+        with patch.object(ocr_app, "config", short_cfg):
+            self.assertEqual(ocr_app._stale_temp_max_age_sec(), 600.0)
+
+        long_cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 450.0})
+        with patch.object(ocr_app, "config", long_cfg):
+            self.assertEqual(ocr_app._stale_temp_max_age_sec(), 900.0)
+
+    def test_lifespan_runs_safe_stale_cleanup_cancels_sweep_and_cleans_active(self) -> None:
+        """`lifespan` чистит только старые temp-файлы (>= 2×timeout), отменяет sweep-задачу и чистит активные (#1773)."""
+        stale_args: list[float] = []
+        active_cleanup_calls = 0
+        sweep_started = False
+        sweep_cancelled = False
+
+        async def fake_sweep() -> None:
+            nonlocal sweep_started, sweep_cancelled
+            sweep_started = True
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                sweep_cancelled = True
+                raise
+
+        def fake_stale_cleanup(*, max_age_sec: float = 0.0) -> int:
+            stale_args.append(max_age_sec)
+            return 0
+
+        def fake_active_cleanup() -> int:
+            nonlocal active_cleanup_calls
+            active_cleanup_calls += 1
+            return 0
+
+        cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 400.0})
+
+        async def _run() -> None:
+            with (
+                patch.object(ocr_app, "config", cfg),
+                patch.object(ocr_app.engine, "initialize"),
+                patch.object(ocr_app, "_cleanup_stale_temp_files", side_effect=fake_stale_cleanup),
+                patch.object(ocr_app, "_cleanup_active_temp_files", side_effect=fake_active_cleanup),
+                patch.object(ocr_app, "_periodic_stale_temp_cleanup", side_effect=fake_sweep),
+            ):
+                async with ocr_app.lifespan(ocr_app.app):
+                    await asyncio.sleep(0)
+                    self.assertTrue(sweep_started)
+                    self.assertFalse(sweep_cancelled)
+
+        asyncio.run(_run())
+        self.assertEqual(stale_args, [800.0])
+        self.assertTrue(sweep_cancelled)
+        self.assertEqual(active_cleanup_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

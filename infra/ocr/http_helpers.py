@@ -15,6 +15,7 @@ import os
 import struct
 import tempfile
 import threading
+import time
 import zlib
 from typing import Callable, TypeVar
 
@@ -34,6 +35,9 @@ MULTIPART_OVERHEAD_BYTES = 1_048_576
 MAX_FORM_FIELDS_BYTES = 65_536
 """Максимальный суммарный размер заголовков одной multipart-части (защита RAM от аномального потока)."""
 MAX_MULTIPART_HEADERS_BYTES = 16_384
+
+# Префикс всех временных файлов сервиса OCR (используется при создании и очистке осиротевших, #1773).
+TEMP_FILE_PREFIX = "nodus-ocr-"
 
 # Реестр активных временных файлов текущего процесса для гарантированной очистки
 # перед экстренным `os._exit(1)` при фатальном сбое CUDA (#1667).
@@ -214,6 +218,42 @@ def cleanup_active_temp_files() -> int:
     return removed
 
 
+def cleanup_stale_temp_files(
+    max_age_sec: float = 0.0,
+    temp_dir: str | None = None,
+) -> int:
+    """Удаляет осиротевшие `nodus-ocr-*` старше `max_age_sec` (защита от утечки /tmp после SIGKILL, #1773).
+
+    Не трогает посторонние файлы без префикса `TEMP_FILE_PREFIX`, симлинки и файлы,
+    активные в текущем процессе. При `max_age_sec <= 0` удаляет все неактивные файлы
+    (безопасно при холодном старте мастера до спавна воркеров).
+    """
+    target_dir = temp_dir or tempfile.gettempdir()
+    cutoff = time.time() - max(0.0, max_age_sec)
+    with _active_temp_files_lock:
+        active = set(_active_temp_files)
+    removed = 0
+    try:
+        entries = list(os.scandir(target_dir))
+    except OSError:
+        return 0
+    for entry in entries:
+        if not entry.name.startswith(TEMP_FILE_PREFIX):
+            continue
+        if entry.path in active:
+            continue
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            if max_age_sec > 0.0 and entry.stat(follow_symlinks=False).st_mtime > cutoff:
+                continue
+            os.unlink(entry.path)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def has_pdf_header(head: bytes) -> bool:
     """Проверяет наличие сигнатуры `%PDF-` в первых 1024 байтах файла (ISO 32000-1)."""
     return head.find(b"%PDF-") >= 0
@@ -347,7 +387,7 @@ async def stream_bounded_multipart(
         raise HTTPException(status_code=400, detail="Ожидается запрос multipart/form-data с boundary")
     boundary = params[b"boundary"]
 
-    fd, tmp_path = tempfile.mkstemp(prefix="nodus-ocr-", suffix=suffix)
+    fd, tmp_path = tempfile.mkstemp(prefix=TEMP_FILE_PREFIX, suffix=suffix)
     with _active_temp_files_lock:
         _active_temp_files.add(tmp_path)
 
@@ -558,7 +598,7 @@ async def spool_bounded_upload(
     suffix: str = ".bin",
 ) -> tuple[str, bytes]:
     """Спулит UploadFile чанками по 1 МБ во временный файл (используется тестами/утилитами)."""
-    fd, tmp_path = tempfile.mkstemp(prefix="nodus-ocr-", suffix=suffix)
+    fd, tmp_path = tempfile.mkstemp(prefix=TEMP_FILE_PREFIX, suffix=suffix)
     with _active_temp_files_lock:
         _active_temp_files.add(tmp_path)
     chunk_size = 1024 * 1024
