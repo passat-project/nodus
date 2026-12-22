@@ -290,7 +290,7 @@ describe('AiProviderDialog: правка', () => {
     expect(onApply.mock.calls[0]![1]).toHaveProperty('apiKey', undefined);
   });
 
-  it('«Удалить ключ» с последующим вводом нового ключа сохраняет новый ключ без очистки', () => {
+  it('«Удалить ключ» с последующим вводом нового ключа сохраняет обрезанный новый ключ без очистки (#1723)', () => {
     const draft = provider({ hasKey: true, keyHint: 'abcd' });
     const { onApply } = renderEdit(draft);
 
@@ -298,7 +298,7 @@ describe('AiProviderDialog: правка', () => {
     const keyInput = screen.getByLabelText(strings.apiKey) as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 's' } });
     expect(screen.getByLabelText(strings.apiKey)).toBe(keyInput);
-    fireEvent.change(keyInput, { target: { value: 'sk-new' } });
+    fireEvent.change(keyInput, { target: { value: ' sk-new ' } });
     submit(ui.common.save);
 
     const patch = onApply.mock.calls[0]![1] as Record<string, unknown>;
@@ -326,19 +326,6 @@ describe('AiProviderDialog: правка', () => {
 
     expect(onChange).toHaveBeenCalledWith([]);
     expect(onSubmit).not.toHaveBeenCalled();
-  });
-
-  it('«Удалить ключ» → ввод нового ключа: новый ключ сильнее удаления (#1723)', () => {
-    const draft = provider({ hasKey: true, keyHint: 'abcd' });
-    const { onApply } = renderEdit(draft);
-
-    fireEvent.click(screen.getByRole('button', { name: strings.apiKeyClear }));
-    fireEvent.change(screen.getByLabelText(strings.apiKey), { target: { value: ' sk-new ' } });
-    submit(ui.common.save);
-
-    expect(onApply.mock.calls[0]![1]).toMatchObject({ apiKey: 'sk-new', clearKey: false });
-    expect(onApply.mock.calls[0]![1]).not.toHaveProperty('hasKey');
-    expect(onApply.mock.calls[0]![1]).not.toHaveProperty('keyHint');
   });
 
   it('тумблер «Включён» и дополнительные заголовки уходят в патч', () => {
