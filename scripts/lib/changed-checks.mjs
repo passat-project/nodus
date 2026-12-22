@@ -15,7 +15,8 @@ export const CHANGED_COMMANDS = ['format', 'lint', 'test', 'typecheck'];
 
 /**
  * Разбирает `argv` CLI: подкоманда + опциональный `--base <ref>`.
- * Неизвестная команда — ошибка (опечатка не должна молча форматировать всё).
+ * Неизвестная команда или `--base` без значения — ошибка (опечатка не должна
+ * молча форматировать всё и сравнивать не с той базой).
  */
 export function parseChangedArgs(argv, defaultBase = DEFAULT_BASE) {
   const [command, ...rest] = argv;
@@ -26,9 +27,24 @@ export function parseChangedArgs(argv, defaultBase = DEFAULT_BASE) {
   }
   let base = defaultBase;
   for (let i = 0; i < rest.length; i += 1) {
-    if (rest[i] === '--base' && rest[i + 1]) base = rest[++i];
+    if (rest[i] === '--base') {
+      if (!rest[i + 1]) {
+        throw new Error('Флаг --base требует значение (например, --base origin/main).');
+      }
+      base = rest[++i];
+    }
   }
   return { command, base };
+}
+
+/** Делит список на батчи не больше `size` (лимит командной строки Windows — ~32 КБ). */
+export function chunkItems(items, size) {
+  if (!Number.isInteger(size) || size <= 0) {
+    throw new Error('chunkItems: размер батча должен быть положительным целым');
+  }
+  const out = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
 }
 
 /** Объединяет списки путей из git-команд в отсортированный уникальный список. */
@@ -87,8 +103,9 @@ export function computeAffectedPackages(changedFiles, packages) {
  * План прогона юнит-тестов по затронутым vitest-пакетам (#1401):
  *  - пакет с СОБСТВЕННЫМИ изменёнными файлами — `vitest run --changed <base>`
  *    (фильтрация по графу импортов внутри пакета);
- *  - пакет, затронутый только через зависимость, — полный `vitest run`
- *    (изменённый файл лежит вне его каталога, `--changed` его не увидит).
+ *  - пакет, затронутый только через зависимость, — полный `turbo run test`
+ *    (изменённый файл лежит вне его каталога, `--changed` его не увидит, а
+ *    turbo перед тестами поднимает `^build` — свежий dist workspace-библиотек).
  */
 export function planChangedTests(changedFiles, packages) {
   const { direct, affected } = computeAffectedPackages(changedFiles, packages);

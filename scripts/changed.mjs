@@ -3,10 +3,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   DEFAULT_BASE,
+  chunkItems,
   mergeChangedFiles,
   parseChangedArgs,
   pickLintTargets,
@@ -20,15 +21,22 @@ import { resolveLintHeapLimitMb } from './lint-monorepo.mjs';
  *   node scripts/changed.mjs format   [--base origin/main]  → pnpm format:changed
  *   node scripts/changed.mjs lint     [--base origin/main]  → pnpm lint:changed
  *   node scripts/changed.mjs test     [--base origin/main]  → pnpm test:changed
- *   node scripts/changed.mjs typecheck                      → pnpm typecheck:affected
+ *   node scripts/changed.mjs typecheck [--base origin/main] → pnpm typecheck:affected
  *
  * Задуманы для петли итераций (обратная связь за секунды): в сравнение входят
  * коммиты ветки относительно базы, незакоммиченные правки и untracked-файлы.
  * Финальный полный прогон перед PR — по-прежнему `pnpm gate:verify`/CI.
+ * Запускать из корня репозитория (pnpm-скрипты так и делают).
  */
 
 /** Предел файлов на один запуск CLI — защита от переполнения командной строки Windows. */
 const CHUNK_SIZE = 200;
+
+/** Корень репозитория, где лежат node_modules (скрипт может запускаться из другого cwd в тестах). */
+const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PRETTIER_BIN = path.join(SCRIPT_ROOT, 'node_modules/prettier/bin/prettier.cjs');
+const ESLINT_BIN = path.join(SCRIPT_ROOT, 'node_modules/eslint/bin/eslint.js');
+const TURBO_BIN = path.join(SCRIPT_ROOT, 'node_modules/turbo/bin/turbo');
 
 function git(args) {
   return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
@@ -68,23 +76,19 @@ function collectChangedFiles(base) {
   return mergeChangedFiles(committed, working, untracked);
 }
 
-function chunk(items, size) {
-  const out = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
-
 function runFormat(base) {
   const files = pickPrettierTargets(collectChangedFiles(base), (f) => fs.existsSync(f));
   if (files.length === 0) {
     console.log('format:changed — изменённых файлов для Prettier нет.');
     return 0;
   }
-  const bin = path.resolve('node_modules/prettier/bin/prettier.cjs');
   console.log(`format:changed — Prettier по ${files.length} ф.`);
   let status = 0;
-  for (const part of chunk(files, CHUNK_SIZE)) {
-    const res = spawnSync(process.execPath, [bin, '--write', ...part], { stdio: 'inherit' });
+  for (const part of chunkItems(files, CHUNK_SIZE)) {
+    // `--` отделяет пути от опций: файл с именем «--plugin=...» не станет флагом Prettier.
+    const res = spawnSync(process.execPath, [PRETTIER_BIN, '--write', '--', ...part], {
+      stdio: 'inherit',
+    });
     if (res.status !== 0) status = res.status ?? 1;
   }
   return status;
@@ -96,15 +100,15 @@ function runLint(base) {
     console.log('lint:changed — изменённых JS/TS-файлов нет.');
     return 0;
   }
-  const bin = path.resolve('node_modules/eslint/bin/eslint.js');
   const heapMb = resolveLintHeapLimitMb();
   const heapArgs = heapMb === null ? [] : [`--max-old-space-size=${heapMb}`];
   console.log(`lint:changed — ESLint по ${files.length} ф.`);
   let status = 0;
-  for (const part of chunk(files, CHUNK_SIZE)) {
+  for (const part of chunkItems(files, CHUNK_SIZE)) {
+    // `--` отделяет пути от опций (файл «--ignore-pattern=...» не станет флагом ESLint).
     const res = spawnSync(
       process.execPath,
-      [...heapArgs, bin, '--max-warnings', '0', '--no-warn-ignored', ...part],
+      [...heapArgs, ESLINT_BIN, '--max-warnings', '0', '--no-warn-ignored', '--', ...part],
       { stdio: 'inherit' },
     );
     if (res.status !== 0) status = res.status ?? 1;
@@ -146,26 +150,35 @@ function runTest(base) {
   }
   let status = 0;
   for (const item of plan) {
-    const vitestBin = path.resolve(item.dir, 'node_modules/vitest/vitest.mjs');
-    const args =
-      item.mode === 'changed' ? ['run', '--changed', base, '--passWithNoTests'] : ['run'];
-    console.log(
-      `test:changed — ${item.name} (${item.mode === 'changed' ? `--changed ${base}` : 'полный прогон пакета'})`,
+    if (item.mode === 'full') {
+      // Потребитель затронут через зависимость: turbo сам поднимает `^build`
+      // (свежий dist workspace-библиотек) перед `test` пакета.
+      console.log(`test:changed — ${item.name} (полный прогон пакета, turbo)`);
+      const res = spawnSync(process.execPath, [TURBO_BIN, 'run', 'test', '--filter', item.name], {
+        stdio: 'inherit',
+      });
+      if (res.status !== 0) status = res.status ?? 1;
+      continue;
+    }
+    const packageDir = path.resolve(item.dir);
+    const vitestBin = path.resolve(packageDir, 'node_modules/vitest/vitest.mjs');
+    console.log(`test:changed — ${item.name} (--changed ${base})`);
+    const res = spawnSync(
+      process.execPath,
+      [vitestBin, 'run', '--changed', base, '--passWithNoTests'],
+      { stdio: 'inherit', cwd: packageDir },
     );
-    const res = spawnSync(process.execPath, [vitestBin, ...args], {
-      stdio: 'inherit',
-      cwd: path.resolve(item.dir),
-    });
     if (res.status !== 0) status = res.status ?? 1;
   }
   return status;
 }
 
-function runTypecheck() {
-  const turboBin = path.resolve('node_modules/turbo/bin/turbo');
+function runTypecheck(base) {
+  // `...[base]` — изменённые с базы пакеты и их потребители (то же, что
+  // `--affected`, но с явной базой сравнения — origin/main, а не локальный main).
   const res = spawnSync(
     process.execPath,
-    [turboBin, 'run', 'typecheck', '--affected', '--continue'],
+    [TURBO_BIN, 'run', 'typecheck', '--continue', `--filter=...[${base}]`],
     { stdio: 'inherit' },
   );
   return res.status ?? 1;
@@ -184,16 +197,19 @@ function main() {
   }
 
   let status;
-  if (opts.command === 'typecheck') {
-    status = runTypecheck();
-  } else {
+  try {
     const base = resolveBase(opts.base);
     status =
       opts.command === 'format'
         ? runFormat(base)
         : opts.command === 'lint'
           ? runLint(base)
-          : runTest(base);
+          : opts.command === 'test'
+            ? runTest(base)
+            : runTypecheck(base);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(2);
   }
   process.exit(status);
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  chunkItems,
   computeAffectedPackages,
   mergeChangedFiles,
   ownerPackage,
@@ -42,6 +43,28 @@ describe('parseChangedArgs (#1401)', () => {
   it('неизвестная команда (или пустая) — ошибка', () => {
     assert.throws(() => parseChangedArgs(['nope']), /Неизвестная команда/);
     assert.throws(() => parseChangedArgs([]), /Неизвестная команда/);
+  });
+
+  it('--base без значения — ошибка, а не молчаливый откат на origin/main', () => {
+    assert.throws(() => parseChangedArgs(['format', '--base']), /--base требует значение/);
+    assert.throws(() => parseChangedArgs(['lint', '--base', '']), /--base требует значение/);
+  });
+});
+
+describe('chunkItems (#1401)', () => {
+  it('режет список на батчи не больше size', () => {
+    assert.deepEqual(chunkItems([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+    assert.deepEqual(chunkItems([1, 2, 3, 4], 2), [
+      [1, 2],
+      [3, 4],
+    ]);
+    assert.deepEqual(chunkItems([], 10), []);
+  });
+
+  it('некорректный размер батча — ошибка', () => {
+    assert.throws(() => chunkItems([1], 0), /положительным/);
+    assert.throws(() => chunkItems([1], -1), /положительным/);
+    assert.throws(() => chunkItems([1], 1.5), /положительным/);
   });
 });
 
@@ -96,6 +119,17 @@ describe('ownerPackage / computeAffectedPackages (#1401)', () => {
     const { direct, affected } = computeAffectedPackages(['packages/contracts/src/a.ts'], PACKAGES);
     assert.deepEqual([...direct], ['@nodus/contracts']);
     assert.deepEqual([...affected].sort(), ['@nodus/api', '@nodus/contracts', '@nodus/web']);
+  });
+
+  it('транзитивность: цепочка A → B → C (потребитель потребителя тоже затронут)', () => {
+    const chain = [
+      { name: '@nodus/deep', dir: 'packages/deep', deps: [], vitest: true },
+      { name: '@nodus/mid', dir: 'packages/mid', deps: ['@nodus/deep'], vitest: false },
+      { name: '@nodus/web', dir: 'apps/web', deps: ['@nodus/mid'], vitest: true },
+    ];
+    const { direct, affected } = computeAffectedPackages(['packages/deep/src/a.ts'], chain);
+    assert.deepEqual([...direct], ['@nodus/deep']);
+    assert.deepEqual([...affected].sort(), ['@nodus/deep', '@nodus/mid', '@nodus/web']);
   });
 
   it('изменение пакета без своих тестов (ui) задевает потребителя', () => {
