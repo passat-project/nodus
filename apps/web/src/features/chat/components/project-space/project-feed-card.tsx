@@ -11,6 +11,7 @@ import {
 import {
   stripMentionTokens,
   stripRichTextToPlain,
+  totalUnreadBuckets,
   ui,
   type ProjectFeedCard,
   type ProjectFeedCardKind,
@@ -84,9 +85,7 @@ export function ProjectFeedCardView({
   // Сервер уже обнуляет `normal`/`quiet` для неотслеживаемых папок (`following=false`),
   // оставляя `urgent` (молния) и `important` (@упоминания/ответы) видимыми на карточке.
   const showUnread = card.isMember && hasAnyUnread(card.unread);
-  const totalUnread = card.isMember
-    ? card.unread.urgent + card.unread.important + card.unread.normal + card.unread.quiet
-    : 0;
+  const totalUnread = card.isMember ? totalUnreadBuckets(card.unread) : 0;
   // В шапке оставляем только приоритетные индикаторы (молния/красный), чтобы не дублировать
   // обычные и тихие непрочитанные — их точное число показывает `ThreadStrip` снизу (#1761).
   const showHeaderPriority = card.isMember && (card.unread.urgent > 0 || card.unread.important > 0);

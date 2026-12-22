@@ -128,7 +128,7 @@ export function ProjectFeed({
   function jumpToUnread() {
     const target = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
     if (!target) return;
-    detachForJump();
+    detachForJump(target.card.id);
     const el = viewportRef.current?.querySelector<HTMLElement>(
       `[data-feed-card-id="${CSS.escape(target.card.id)}"]`,
     );

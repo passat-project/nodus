@@ -81,7 +81,7 @@ export function ThreadStrip({
           {showCount ? (
             <span
               data-slot="thread-unread-count"
-              aria-label={`${unreadCount} ${ui.chat.unreadHint}`}
+              aria-label={newRepliesLabel(unreadCount)}
               className={cn(
                 'inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full px-1.5 font-sans text-[11px] font-medium tabular-nums select-none',
                 surface.onFilled

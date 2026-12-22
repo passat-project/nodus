@@ -210,12 +210,20 @@ describe('useProjectFeedScroll (#1761)', () => {
     act(() => result.current.finishLoadOlderIfUnchanged(2));
     act(() => fireRo());
 
-    // detachForJump снимает удержание, приклейку к дну и пропускает следующий захват hold при смене activeCardId.
-    act(() => result.current.detachForJump());
-    rerender({ activeCardId: null, pagesCount: 2, cardsLength: 2 });
+    // detachForJump(targetId) пропускает захват hold для той же цели, но не залипает при неизменном activeCardId.
+    act(() => result.current.detachForJump('card-1'));
+    rerender({ activeCardId: 'card-1', pagesCount: 2, cardsLength: 2 });
     dom.setCardBottom(950);
     dom.setScrollHeight(2200);
     act(() => fireRo());
     expect(dom.getScrollTop()).toBe(600);
+
+    // Если карточка уже открыта, флаг пропуска не ставится и не ломает следующее удержание.
+    dom.setCardBottom(600);
+    act(() => result.current.detachForJump('card-1'));
+    rerender({ activeCardId: null, pagesCount: 2, cardsLength: 2 });
+    dom.setCardBottom(640);
+    act(() => fireRo());
+    expect(dom.getScrollTop()).toBe(640);
   });
 });

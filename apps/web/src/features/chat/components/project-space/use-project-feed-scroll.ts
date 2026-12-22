@@ -67,9 +67,9 @@ export function useProjectFeedScroll({
   const holdRef = useRef<CardHold | null>(null);
   const prevActiveCardIdRef = useRef<string | null>(activeCardId);
   const holdTimerRef = useRef(0);
-  // Одноразовый пропуск захвата hold при программном прыжке к непрочитанному (`jumpToUnread`),
-  // чтобы ResizeObserver не спорил со smooth `scrollIntoView({ block: 'center' })` (#1761).
-  const skipNextHoldRef = useRef(false);
+  // Одноразовый пропуск захвата hold для конкретной карточки при программном прыжке
+  // к непрочитанному (`jumpToUnread`), чтобы не спорить со smooth `scrollIntoView` (#1761).
+  const skipHoldForCardIdRef = useRef<string | null>(null);
 
   /** Останавливает удержание и при переданном живом `vp` пересчитывает приклейку к дну. */
   const stopHold = (vp: HTMLElement | null) => {
@@ -86,7 +86,7 @@ export function useProjectFeedScroll({
   useEffect(() => {
     pinnedToBottomRef.current = true;
     loadingOlderRef.current = false;
-    skipNextHoldRef.current = false;
+    skipHoldForCardIdRef.current = null;
     prevPagesCountRef.current = 0;
     stopHold(null);
   }, [projectId]);
@@ -95,11 +95,11 @@ export function useProjectFeedScroll({
   useLayoutEffect(() => {
     const prev = prevActiveCardIdRef.current;
     prevActiveCardIdRef.current = activeCardId;
+    const skipFor = skipHoldForCardIdRef.current;
+    skipHoldForCardIdRef.current = null;
     if (prev === activeCardId || loadingOlderRef.current) return;
-    if (skipNextHoldRef.current) {
-      skipNextHoldRef.current = false;
-      return;
-    }
+    if (skipFor && skipFor === activeCardId) return;
+    stopHold(null);
     const affected = activeCardId ?? prev;
     const vp = viewportRef.current;
     if (!affected || !vp || !vp.isConnected) return;
@@ -231,9 +231,12 @@ export function useProjectFeedScroll({
   }
 
   /** Снимает приклейку к дну и удержание перед программным прыжком к непрочитанному. */
-  function detachForJump() {
+  function detachForJump(targetCardId?: string) {
     stopHold(null);
-    skipNextHoldRef.current = true;
+    skipHoldForCardIdRef.current =
+      targetCardId && targetCardId !== prevActiveCardIdRef.current && !loadingOlderRef.current
+        ? targetCardId
+        : null;
     pinnedToBottomRef.current = false;
   }
 
