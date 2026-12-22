@@ -32,7 +32,6 @@ import { NotificationsCenterDialog } from '../../features/notifications/componen
 import { NotificationToasts } from '../../features/notifications/components/notification-toasts.js';
 import { useNotificationSink } from '../../features/notifications/model/use-notification-sink.js';
 import { usePortalUpdate } from '../../features/portal-update/model/use-portal-update.js';
-import { WhatsNewPanel } from '../../features/whats-new/components/whats-new-panel.js';
 import { useWhatsNewAutoOpen } from '../../features/whats-new/model/use-whats-new-auto-open.js';
 import { useAbsenceStatusSync } from '../../shared/absences/use-absence-status-sync.js';
 import { useUnreadTitle } from '../../shared/chat/unread-title.js';
@@ -45,7 +44,7 @@ import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
 import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js';
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
-import { AppBadgeSync, AssistantPanelHost } from './app-shell-aux.js';
+import { AppBadgeSync, AssistantPanelHost, WhatsNewPanelHost } from './app-shell-aux.js';
 import { CardStackHost } from './card-stack-host.js';
 import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
@@ -359,7 +358,7 @@ export function AppShell() {
         <PopupDebugBadge />
         <SearchCommand mobileLayer={mobileSearch.layer} />
         <NotificationsCenterDialog />
-        <WhatsNewPanel />
+        <WhatsNewPanelHost />
         <ChatDialogHosts />
         {/* Единое окно создания задачи (#432): один хост на все входы. */}
         <TaskCreateHost />

@@ -38,8 +38,8 @@ vi.mock('../../shared/lib/pwa-service-worker.js', () => ({
   refreshPwa: () => mockRefreshPwa(),
 }));
 
-vi.mock('../../features/whats-new/model/releases.js', () => ({
-  LATEST_RELEASE: { version: '1.2.3' },
+vi.mock('../../features/whats-new/model/latest-release-version.js', () => ({
+  LATEST_RELEASE_VERSION: '1.2.3',
 }));
 
 vi.mock('../../features/whats-new/model/whats-new-store.js', () => ({
