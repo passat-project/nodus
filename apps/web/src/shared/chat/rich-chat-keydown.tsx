@@ -251,6 +251,8 @@ export function handleRichChatKeyDown(
     !event.metaKey &&
     !event.altKey &&
     !inTable &&
+    view.state.doc.childCount === 1 &&
+    view.state.doc.firstChild?.type.name === 'paragraph' &&
     view.state.doc.textContent.length === 0 &&
     !ctx.hasEdit &&
     !ctx.hasReply &&

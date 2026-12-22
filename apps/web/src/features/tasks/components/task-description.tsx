@@ -96,7 +96,11 @@ export function TaskDescription({ task }: { task: TaskDetail }) {
           }}
           onKeyDown={(e) => {
             if (!e.currentTarget.contains(e.target as Node)) return;
-            if (e.key === 'Enter') setDraft(task.description);
+            if (e.key !== 'Enter') return;
+            // Enter на кнопках/ссылках внутри описания (кнопки таблицы, ссылки)
+            // — их собственное действие, а не вход в правку (#1702).
+            if (e.target instanceof Element && e.target.closest('button, a')) return;
+            setDraft(task.description);
           }}
           className="-mx-2 cursor-text rounded-md px-2 py-1 text-foreground/90 transition-colors hover:bg-accent/40"
         >

@@ -153,6 +153,23 @@ describe('handleRichChatKeyDown — клавиатура визуального 
     }
   });
 
+  it('ArrowUp в пустом абзаце рядом с пустой таблицей не правит последнее сообщение (#1702)', () => {
+    const { editor, destroy } = makeChatEditor('');
+    try {
+      editor.commands.setContent('| | |\n| --- | --- |\n| | |', { contentType: 'markdown' });
+      editor.commands.insertContentAt(0, { type: 'paragraph' });
+      const doc = editor.state.doc;
+      expect(doc.textContent.length).toBe(0);
+      expect(doc.childCount).toBeGreaterThan(1);
+      editor.commands.setTextSelection(1);
+      const ctx = makeCtx();
+      expect(handleRichChatKeyDown(editor.view, keyEvt('ArrowUp'), ctx)).toBe(false);
+      expect(ctx.onEditLast).not.toHaveBeenCalled();
+    } finally {
+      destroy();
+    }
+  });
+
   it('управляет автокомплитом @упоминаний и плашкой стикеров', () => {
     const { editor, destroy } = makeChatEditor('@ив');
     try {
