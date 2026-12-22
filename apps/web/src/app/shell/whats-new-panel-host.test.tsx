@@ -11,7 +11,7 @@ import { WhatsNewPanelHost } from './app-shell-aux.js';
 
 afterEach(() => {
   cleanup();
-  useWhatsNewStore.setState({ open: false, openReason: null, seen: {} });
+  useWhatsNewStore.setState({ open: false, openReason: 'manual', seen: {} });
 });
 
 describe('WhatsNewPanelHost', () => {
@@ -26,7 +26,7 @@ describe('WhatsNewPanelHost', () => {
     expect(await screen.findByTestId('lazy-whats-new-panel')).not.toBeNull();
 
     act(() => {
-      useWhatsNewStore.setState({ open: false, openReason: null });
+      useWhatsNewStore.setState({ open: false });
     });
 
     expect(screen.getByTestId('lazy-whats-new-panel')).not.toBeNull();
