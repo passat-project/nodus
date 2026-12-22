@@ -9,7 +9,7 @@
 //
 // Шаги: проверить .env → достать kit версии из тега (рабочее дерево не трогаем)
 // → записать NODUS_VERSION → config → pull → up -d → дождаться healthy → смок
-// → строка в deployments.log. Провал печатает команду отката, но сам не
+// → строка в deployments.log → автоочистка старых образов Nodus (оставляем 3). Провал печатает команду отката, но сам не
 // откатывает: решение за оператором.
 
 import { execFileSync } from 'node:child_process';
@@ -38,6 +38,11 @@ import {
   verifyAiSearchModelsVolume,
   waitHealthy,
 } from './lib/prod-deploy-io.mjs';
+import {
+  buildProtectedImageRefs,
+  isVersionAtLeast,
+  pruneOldNodusImages,
+} from './lib/prod-deploy-prune.mjs';
 import {
   ensureKit,
   pinDigests,
@@ -270,6 +275,11 @@ function deployLocked({
     status: 'ok',
     note: digests(registry, target, deployServices),
   });
+  // Автоочистка старых образов Nodus (#1777): не при `--current`/`--dry-run`/откате; previous защищён.
+  if (current !== true && (!SEMVER.test(previous) || isVersionAtLeast(target, previous))) {
+    const activeRefs = buildProtectedImageRefs({ registry, deployServices, previous, env });
+    pruneOldNodusImages({ registry, activeRefs });
+  }
   console.log(`prod-deploy: версия ${target} на проде`);
 }
 
