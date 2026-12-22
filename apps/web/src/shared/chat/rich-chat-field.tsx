@@ -4,7 +4,10 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
 import { RichTextBubbleMenu } from '../rich-text/rich-text-bubble-menu.js';
-import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
+import {
+  createRichTextExtensions,
+  escapeLeadingPlusListLines,
+} from '../rich-text/rich-text-extensions.js';
 import '../rich-text/rich-text.css';
 import { emitTyping } from '../socket/typing-emitter.js';
 import {
@@ -171,7 +174,7 @@ export function RichChatField({
       },
     },
     onUpdate: ({ editor: current }) => {
-      const md = current.getMarkdown().trimEnd();
+      const md = escapeLeadingPlusListLines(current.getMarkdown().trimEnd());
       const plain = current.getText();
       // Смещение каретки в координатах plain (не ProseMirror +1) — иначе стикеры-подсказки не открываются (#720).
       const caret = current.state.selection.empty
@@ -200,7 +203,12 @@ export function RichChatField({
 
   // Приоритет: если активна панель `++`/`@@` (сущности), панель `@`/`+` (люди) закрыта (Р3 #1395).
   const syntheticText = !entity.entityOpen && mentionHit ? `@${mentionHit.query}` : '';
-  const autocomplete = useMentionAutocomplete(conversationId, syntheticText, syntheticText.length);
+  const autocomplete = useMentionAutocomplete(
+    conversationId,
+    syntheticText,
+    syntheticText.length,
+    typingThreadRootId,
+  );
   const mentionOpen =
     !entity.entityOpen && mentionHit !== null && mentionHit.start !== dismissedStart;
   mentionRef.current = {

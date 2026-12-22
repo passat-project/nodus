@@ -25,6 +25,7 @@ import { ComposerBanner } from './composer-banner.js';
 import { FileDropOverlay, useFileDrop } from './feed-dropzone.js';
 import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
 import { scopeConversationOf, scopeEditNotifyAllowed } from './scope-conversations.js';
+import { threadRootIdFromScope } from './use-mention-sources.js';
 import { useAttachCaptionFocus } from './use-attach-caption-focus.js';
 import { useAttachSend } from './use-attach-send.js';
 
@@ -307,6 +308,7 @@ export function AttachSendDialogHost() {
           <RichChatField
             focusId={scope}
             conversationId={scopeConversationOf(scope)}
+            typingThreadRootId={threadRootIdFromScope(scope)}
             value={caption}
             onChange={(md) => setCaption(md)}
             onSubmit={() => void send()}
