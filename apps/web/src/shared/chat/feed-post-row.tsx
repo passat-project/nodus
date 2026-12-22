@@ -26,6 +26,7 @@ export const FeedPostRow = memo(function FeedPostRow({
   showName,
   replies,
   threadUnread,
+  threadUnreadCount = 0,
   selectionActive,
   selected,
   onToggle,
@@ -45,6 +46,8 @@ export const FeedPostRow = memo(function FeedPostRow({
   showName: boolean;
   replies: ChatMessage[];
   threadUnread: boolean;
+  /** Точное число непрочитанных ответов треда для общей полосы `ThreadStrip` (#1761). */
+  threadUnreadCount?: number;
   selectionActive: boolean;
   selected: boolean;
   onToggle: (shiftKey: boolean) => void;
@@ -112,6 +115,7 @@ export const FeedPostRow = memo(function FeedPostRow({
               participants={participants}
               lastReplyAt={last?.createdAt ?? null}
               threadUnread={threadUnread}
+              threadUnreadCount={threadUnreadCount}
               reactionsHidden
               threadOpen={threadOpen}
               onToggleThread={toggleThread}
@@ -136,6 +140,7 @@ export const FeedPostRow = memo(function FeedPostRow({
                 participants={participants}
                 lastReplyAt={last?.createdAt ?? null}
                 threadUnread={threadUnread}
+                threadUnreadCount={threadUnreadCount}
                 reactionsHidden={selectionActive}
                 threadOpen={threadOpen}
                 onToggleThread={toggleThread}

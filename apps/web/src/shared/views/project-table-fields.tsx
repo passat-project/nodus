@@ -134,7 +134,9 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
     render: (project) => (
       <>
         <ProjectIdentityIcon color={project.color} />
-        <span className="truncate text-sm font-medium">{project.name}</span>
+        <span className="truncate text-sm font-medium" title={project.name}>
+          {project.name}
+        </span>
         {project.visibility === 'secret' ? (
           <span
             className="flex shrink-0 items-center text-muted-foreground"
@@ -197,7 +199,9 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
     minWidth: 120,
     render: (project) =>
       project.portfolio ? (
-        <span className="truncate text-sm">{project.portfolio.name}</span>
+        <span className="truncate text-sm" title={project.portfolio.name}>
+          {project.portfolio.name}
+        </span>
       ) : (
         <span className={monoCell}>—</span>
       ),
@@ -211,7 +215,9 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
     minWidth: 96,
     render: (project) =>
       project.type ? (
-        <span className="truncate text-sm">{project.type.name}</span>
+        <span className="truncate text-sm" title={project.type.name}>
+          {project.type.name}
+        </span>
       ) : (
         <span className={monoCell}>—</span>
       ),
@@ -252,7 +258,9 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
     minWidth: 140,
     render: (project) =>
       project.client ? (
-        <span className="truncate text-sm">{project.client.name}</span>
+        <span className="truncate text-sm" title={project.client.name}>
+          {project.client.name}
+        </span>
       ) : (
         <span className={monoCell}>—</span>
       ),

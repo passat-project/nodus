@@ -12,11 +12,16 @@ export function repliesLabel(count: number): string {
   return `${count} ${plural(count, [ui.chat.repliesOne, ui.chat.repliesFew, ui.chat.repliesMany])}`;
 }
 
+/** «+N новых» — счётчик непрочитанных ответов в общей полосе `ThreadStrip` (#1761). */
+export function newRepliesLabel(count: number): string {
+  return `+${count} ${plural(count, [ui.chat.newRepliesOne, ui.chat.newRepliesFew, ui.chat.newRepliesMany])}`;
+}
+
 /**
- * Нижняя полоса обсуждения поста канала (в живом посте — хвост карточки, в
- * надгробии — содержимое кнопки): участники треда, счётчик с точкой «есть
- * новые», время последнего ответа. Вынесено из post-card (I5): потребляют
- * живой пост и надгробие.
+ * Нижняя полоса обсуждения поста канала и карточки общей «Ленты» проекта (#1761):
+ * участники треда, счётчик ответов, точное число непрочитанных `+N новых` (либо
+ * фолбэк-точка при одном булевом `threadUnread`) и время последнего ответа.
+ * Вынесено из post-card (I5): потребляют живой пост, надгробие и карточка Ленты.
  */
 export function ThreadStrip({
   surface,
@@ -24,13 +29,17 @@ export function ThreadStrip({
   repliesCount,
   lastReplyAt,
   threadUnread,
+  unreadCount,
 }: {
   surface: ReturnType<typeof messageSurface>;
   participants: ChatMessage['author'][];
   repliesCount: number;
   lastReplyAt: string | null;
   threadUnread: boolean;
+  /** Точное число непрочитанных сообщений (включая `quiet` у muted-наблюдателей Ленты). */
+  unreadCount?: number;
 }) {
+  const showCount = typeof unreadCount === 'number' && unreadCount > 0;
   return (
     <>
       {participants.length > 0 ? (
@@ -47,23 +56,44 @@ export function ThreadStrip({
         </span>
       ) : null}
       {/* Счётчик — ТОЛЬКО при ответах (баг-вердикт 30.09: «0 ответов» в пустой
-          полосе — мусор; раньше было пусто, остаётся пусто). */}
-      {repliesCount > 0 ? (
+          полосе — мусор; при непрочитанном корневом посте Ленты без ответов
+          показываем пилюлю `+N новых` без подписи «0 ответов», #1761). */}
+      {repliesCount > 0 || showCount ? (
         <span
           className={cn(
-            'flex items-center gap-1.5 font-mono text-label-sm tabular-nums',
+            'flex min-w-0 items-center gap-1.5 font-mono text-label-sm tabular-nums',
             // Тон счётчика — тон поверхности (AA на любой заливке, валидатор #127).
             surface.stripText,
           )}
         >
-          {threadUnread ? (
+          {repliesCount > 0 && !showCount && threadUnread ? (
             <span
               aria-label={ui.chat.threadUnreadHint}
               className={cn('size-1.5 shrink-0 rounded-full', surface.accentBg)}
             />
           ) : null}
-          {repliesLabel(repliesCount)}
-          {lastReplyAt ? ` · ${formatTime(lastReplyAt)}` : ''}
+          {repliesCount > 0 ? (
+            <span className="truncate">
+              {repliesLabel(repliesCount)}
+              {lastReplyAt ? ` · ${formatTime(lastReplyAt)}` : ''}
+            </span>
+          ) : null}
+          {showCount ? (
+            <span
+              data-slot="thread-unread-count"
+              aria-label={newRepliesLabel(unreadCount)}
+              className={cn(
+                'inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full px-1.5 font-sans text-[11px] font-medium tabular-nums select-none',
+                surface.onFilled
+                  ? 'bg-bubble-out-foreground/15 text-bubble-out-foreground'
+                  : 'bg-info/15 text-info',
+              )}
+            >
+              {/* Внутренний блочный flex-item: по CSS Inline 3 text-box-trim не работает
+                  на flex-контейнере — только на вложенном span (канон CountBadge, #1195). */}
+              <span className="optical-center">{newRepliesLabel(unreadCount)}</span>
+            </span>
+          ) : null}
         </span>
       ) : null}
     </>

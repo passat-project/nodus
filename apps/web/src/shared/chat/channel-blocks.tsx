@@ -145,6 +145,7 @@ export function useChannelBlocks({
                     showName={part.head && message.id === part.first.id && !run.mine}
                     replies={repliesByRoot.get(message.id) ?? []}
                     threadUnread={Boolean(threadStates?.get(message.id)?.unreadCount)}
+                    threadUnreadCount={threadStates?.get(message.id)?.unreadCount ?? 0}
                     selectionActive={selectionActive}
                     selected={selectedSet.has(message.clientMessageId)}
                     onToggle={(shift) =>

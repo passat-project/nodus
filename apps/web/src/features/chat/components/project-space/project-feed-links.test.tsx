@@ -119,4 +119,31 @@ describe('Инлайн-ссылки на сущности в Ленте и сп�
     expect(el.getAttribute('data-passive')).toBe('true');
     expect(container.textContent).not.toContain('https://nodus.by');
   });
+
+  it('channel_post без ответов с обычным/тихим непрочитанным сохраняет пилюлю +N новых (#1761)', () => {
+    const card: ProjectFeedCard = {
+      id: 'c-post-root-unread',
+      kind: 'channel_post',
+      conversationId: 'conv-ch',
+      rootMessageId: 'root-2',
+      rootSeq: 6,
+      title: 'Новый пост канала',
+      entityId: null,
+      entityNumber: null,
+      entityStatus: null,
+      entityClosed: false,
+      at: '2026-12-10T10:51:00.000Z',
+      isMember: true,
+      canJoin: false,
+      following: true,
+      unread: { ...EMPTY_UNREAD_BUCKETS, normal: 1 },
+      hiddenCount: 0,
+      totalRepliesCount: 0,
+      participants: [],
+      previewMessages: [],
+    };
+    wrap(<ProjectFeedCardView card={card} open={false} onToggleDiscussion={vi.fn()} />);
+    expect(screen.getByText('+1 новое')).toBeTruthy();
+    expect(screen.queryByText(/0 ответов/)).toBeNull();
+  });
 });
