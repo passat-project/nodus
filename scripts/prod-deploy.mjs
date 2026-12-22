@@ -9,7 +9,7 @@
 //
 // Шаги: проверить .env → достать kit версии из тега (рабочее дерево не трогаем)
 // → записать NODUS_VERSION → config → pull → up -d → дождаться healthy → смок
-// → строка в deployments.log. Провал печатает команду отката, но сам не
+// → строка в deployments.log → автоочистка старых образов Nodus (оставляем 3). Провал печатает команду отката, но сам не
 // откатывает: решение за оператором.
 
 import { execFileSync } from 'node:child_process';
@@ -38,7 +38,11 @@ import {
   verifyAiSearchModelsVolume,
   waitHealthy,
 } from './lib/prod-deploy-io.mjs';
-import { pruneOldNodusImages } from './lib/prod-deploy-prune.mjs';
+import {
+  buildProtectedImageRefs,
+  isVersionAtLeast,
+  pruneOldNodusImages,
+} from './lib/prod-deploy-prune.mjs';
 import {
   ensureKit,
   pinDigests,
@@ -271,23 +275,12 @@ function deployLocked({
     status: 'ok',
     note: digests(registry, target, deployServices),
   });
-  // Автоочистка старых образов Nodus (#1777): только после здорового и принятого смоком релиза
-  // (не при `--current`, не при `--dry-run` и не при откате на более старую версию).
+  // Автоочистка старых образов Nodus (#1777): не при `--current`/`--dry-run`/откате; previous защищён.
   if (current !== true && (!SEMVER.test(previous) || isVersionAtLeast(target, previous))) {
-    const activeRefs = deployServices.map((svc) => svc.ref).filter(Boolean);
+    const activeRefs = buildProtectedImageRefs({ registry, deployServices, previous, env });
     pruneOldNodusImages({ registry, activeRefs });
   }
   console.log(`prod-deploy: версия ${target} на проде`);
-}
-
-/** Сравнивает semver X.Y.Z: true, если `a >= b` (чтобы не запускать очистку при откате, #1777). */
-function isVersionAtLeast(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i];
-  }
-  return true;
 }
 
 // Kit — единственная часть поставки без своего хеша: перемещённый тег увёз бы

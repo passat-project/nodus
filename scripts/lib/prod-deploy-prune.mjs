@@ -14,6 +14,45 @@ export const OWN_IMAGE_REPOS = [
 /** Число сохраняемых последних версий каждого образа (текущая + 2 прошлые для быстрого отката). */
 export const DEFAULT_KEEP_IMAGE_COUNT = 3;
 
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+/** Сравнивает semver X.Y.Z: true, если `a >= b` (чтобы не запускать очистку при откате, #1777). */
+export function isVersionAtLeast(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i];
+  }
+  return true;
+}
+
+/**
+ * Собирает защищённый список ссылок для автоочистки: текущий деплой + предыдущая
+ * версия портала (`web`/`api`/`gateway`) и предыдущие теги infra-образов (`postgres`/`ocr`),
+ * чтобы после переката с отката предыдущая версия для возврата гарантированно не удалилась (#1777).
+ */
+export function buildProtectedImageRefs({
+  registry,
+  deployServices = [],
+  previous = '',
+  env = {},
+}) {
+  const normalizedRegistry = String(registry ?? '').replace(/\/+$/, '');
+  const refs = new Set(deployServices.map((svc) => svc.ref).filter(Boolean));
+  if (normalizedRegistry && SEMVER.test(previous)) {
+    for (const name of ['nodus-web', 'nodus-api', 'nodus-gateway']) {
+      refs.add(`${normalizedRegistry}/${name}:${previous}`);
+    }
+  }
+  if (normalizedRegistry) {
+    for (const image of ['postgres', 'ocr']) {
+      const prevTag = String(env[`NODUS_${image.toUpperCase()}_TAG`] ?? '').trim();
+      if (prevTag) refs.add(`${normalizedRegistry}/nodus-${image}:${prevTag}`);
+    }
+  }
+  return [...refs];
+}
+
 /**
  * Чистый отбор устаревших тегов собственных образов Nodus для удаления (#1777).
  *
@@ -103,12 +142,16 @@ export function pruneOldNodusImages({
   }
 
   const allowedRepos = new Set(OWN_IMAGE_REPOS.map((name) => `${normalizedRegistry}/${name}`));
+  const seenRefs = new Set();
   const candidates = [];
   for (const line of String(rawList).split(/\r?\n/)) {
     if (!line.trim()) continue;
     const [repo = '', tag = '', id = ''] = line.split('\t');
     if (!allowedRepos.has(repo) || !tag || tag === '<none>' || !id) continue;
-    candidates.push({ repo, tag, ref: `${repo}:${tag}` });
+    const ref = `${repo}:${tag}`;
+    if (seenRefs.has(ref)) continue;
+    seenRefs.add(ref);
+    candidates.push({ repo, tag, ref });
   }
   if (candidates.length === 0) return { removed: [], failed: [] };
 
@@ -116,19 +159,12 @@ export function pruneOldNodusImages({
   try {
     const rawCreated = exec(
       'docker',
-      [
-        'image',
-        'inspect',
-        '--format',
-        '{{index .RepoTags 0}}\t{{.Created}}',
-        ...candidates.map((c) => c.ref),
-      ],
+      ['image', 'inspect', '--format', '{{.Created}}', ...candidates.map((c) => c.ref)],
       { encoding: 'utf8', env: dockerEnv },
     );
     const lines = String(rawCreated).trimEnd().split(/\r?\n/);
     for (let i = 0; i < candidates.length && i < lines.length; i++) {
-      const createdRaw = lines[i].split('\t')[1] ?? '';
-      const ms = Date.parse(createdRaw);
+      const ms = Date.parse(lines[i].trim());
       if (Number.isFinite(ms)) createdByRef.set(candidates[i].ref, ms);
     }
   } catch (error) {
