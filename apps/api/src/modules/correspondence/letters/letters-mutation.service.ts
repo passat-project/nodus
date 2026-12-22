@@ -218,6 +218,7 @@ export class LettersMutationService {
           changes,
           ...(body.counterpartyId !== undefined ? { counterpartyId: body.counterpartyId } : {}),
           ...(signerChange ? { signerId: signerChange.to as string | null } : {}),
+          registered: fresh.registeredAt !== null,
           // Передаём `fileIds` при смене грифа или привязки к проекту (ADR-0050, #1275, #1709).
           ...(body.confidential !== undefined ? { confidential: body.confidential } : {}),
           ...(letterFileIds !== undefined ? { fileIds: letterFileIds } : {}),

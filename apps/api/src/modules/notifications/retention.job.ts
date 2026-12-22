@@ -41,6 +41,11 @@ export class BackgroundRetentionJob implements OnModuleInit, OnModuleDestroy {
       connection: this.connection,
       prefix: RETENTION_PREFIX,
     });
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (error) => {
+        this.logger.warn({ err: error }, 'Ошибка Redis-соединения очереди уборки фоновых');
+      });
+    }
   }
 
   async onModuleInit(): Promise<void> {

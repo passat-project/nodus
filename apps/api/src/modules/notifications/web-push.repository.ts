@@ -8,6 +8,7 @@ const MAX_SUBSCRIPTIONS_PER_USER = 20;
 export interface PushSubscriptionRecord {
   id: string;
   userId: string;
+  sessionId: string | null;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -32,13 +33,21 @@ export class WebPushRepository {
    */
   async upsert(
     userId: string,
-    input: { endpoint: string; p256dh: string; auth: string; userAgent: string | null },
+    input: {
+      endpoint: string;
+      p256dh: string;
+      auth: string;
+      userAgent: string | null;
+      sessionId?: string | null;
+    },
   ): Promise<PushSubscriptionRecord> {
+    const sessionId = input.sessionId ?? null;
     return this.prisma.$transaction(async (tx) => {
       const saved = await tx.pushSubscription.upsert({
         where: { endpoint: input.endpoint },
         create: {
           userId,
+          sessionId,
           endpoint: input.endpoint,
           p256dh: input.p256dh,
           auth: input.auth,
@@ -46,6 +55,7 @@ export class WebPushRepository {
         },
         update: {
           userId,
+          sessionId,
           p256dh: input.p256dh,
           auth: input.auth,
           userAgent: input.userAgent,
@@ -87,6 +97,31 @@ export class WebPushRepository {
   async deleteAllByUserId(userId: string): Promise<number> {
     const res = await this.prisma.pushSubscription.deleteMany({
       where: { userId },
+    });
+    return res.count;
+  }
+
+  /** Удаляет push-подписки конкретной сессии сотрудника. */
+  async deleteBySessionId(userId: string, sessionId: string): Promise<number> {
+    const res = await this.prisma.pushSubscription.deleteMany({
+      where: { userId, sessionId },
+    });
+    return res.count;
+  }
+
+  /** Удаляет push-подписки для набора сессий (и опционально legacy-подписки с `sessionId = null`). */
+  async deleteBySessionIds(
+    userId: string,
+    sessionIds: readonly string[],
+    includeLegacyNull: boolean,
+  ): Promise<number> {
+    const unique = [...new Set(sessionIds.filter(Boolean))];
+    if (unique.length === 0 && !includeLegacyNull) return 0;
+    const orConditions: Array<{ sessionId: { in: string[] } | null }> = [];
+    if (unique.length > 0) orConditions.push({ sessionId: { in: unique } });
+    if (includeLegacyNull) orConditions.push({ sessionId: null });
+    const res = await this.prisma.pushSubscription.deleteMany({
+      where: { userId, OR: orConditions },
     });
     return res.count;
   }

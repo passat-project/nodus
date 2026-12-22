@@ -9,6 +9,7 @@ import {
   stageMessengerConversation,
   stageMessengerThread,
 } from '../../../shared/chat/messenger-nav.js';
+import { useReadNotification } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from './detail-store.js';
 
 /**
@@ -24,6 +25,7 @@ export function useOpenNotification(options?: {
   fromList?: boolean;
 }): (item: Notification, sourceRect?: SourceRect) => void {
   const openCard = useOpenCard();
+  const read = useReadNotification();
   const fromList = options?.fromList ?? false;
   return (item, sourceRect) => {
     const card = item.priority === 'urgent' ? null : sourceCardOf(item);
@@ -34,6 +36,7 @@ export function useOpenNotification(options?: {
     }
     const section = item.priority === 'urgent' ? null : sourceSectionOf(item);
     if (section && item.sourceType === 'absence') {
+      if (item.readAt === null) read.mutate(item.id);
       useNotificationDetailStore.getState().closeCenter();
       openSourceSection(item);
       return;

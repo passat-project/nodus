@@ -1,9 +1,27 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { z } from 'zod';
 
+import { getCurrentUserId } from '../../../shared/lib/current-user-id.js';
 import { zodPersistMerge } from '../../../shared/lib/persist-zod.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
+import {
+  clearLegacyPortalTabsStorage,
+  createScopedPortalTabsStorage,
+  PORTAL_TABS_STORE_NAME,
+  portalTabsEnvelopeSchema,
+  portalTabsStorageKey,
+  readScopedPortalTabs,
+  withSuppressedPortalTabsPersist,
+} from './tabs-persist.js';
 import { computeSanitizedTabs } from './tabs-sanitize.js';
+
+export {
+  clearLegacyPortalTabsStorage,
+  PORTAL_TABS_STORE_NAME,
+  portalTabsEnvelopeSchema,
+  portalTabsStorageKey,
+  readScopedPortalTabs,
+};
 
 /**
  * Вкладки браузерного типа (#1038 фаза C, ADR-0055): полоса живёт в панели
@@ -95,30 +113,6 @@ function unpinnedRange(tabs: readonly PortalTab[]): { from: number; to: number }
 function withCurrentUrl(tabs: PortalTab[], id: string, url: string): PortalTab[] {
   return tabs.map((t) => (t.id === id ? { ...t, url } : t));
 }
-
-/**
- * Envelope персиста (I7 «zod на границах», канон persist-zod.ts): битая
- * вкладка или activeId вне состава вкладок отбрасывают хранилище целиком —
- * контроллер на старте засеет одну вкладку текущим адресом.
- */
-export const portalTabsEnvelopeSchema = z
-  .object({
-    tabs: z
-      .array(
-        z.object({
-          id: z.string().min(1),
-          url: z.string().min(1),
-          pinned: z.boolean().catch(false),
-        }),
-      )
-      .catch([]),
-    activeId: z.string().nullable().catch(null),
-  })
-  .superRefine((value, ctx) => {
-    if (value.activeId && !value.tabs.some((t) => t.id === value.activeId)) {
-      ctx.addIssue({ code: 'custom', message: 'activeId вне состава вкладок' });
-    }
-  });
 
 export const usePortalTabsStore = create<TabsState>()(
   persist(
@@ -284,8 +278,9 @@ export const usePortalTabsStore = create<TabsState>()(
       },
     }),
     {
-      name: 'nodus-portal-tabs-v1',
+      name: PORTAL_TABS_STORE_NAME,
       version: 1,
+      storage: createScopedPortalTabsStorage<Pick<TabsState, 'tabs' | 'activeId'>>(),
       // Персистится только состав вкладок (без сессионных заголовков) и
       // активная; истории сессионные — после рестарта история вкладки =
       // её текущий адрес (фабрика historyOf).
@@ -297,6 +292,20 @@ export const usePortalTabsStore = create<TabsState>()(
     },
   ),
 );
+
+/**
+ * Перечитывает вкладки указанного пользователя из его scoped-ключа localStorage,
+ * сбрасывая сессионную историю и не затирая чужой/прежний кэш в хранилище.
+ */
+export function rehydrateForUser(userId: string | null = getCurrentUserId()): void {
+  const { tabs, activeId } = readScopedPortalTabs(userId);
+  withSuppressedPortalTabsPersist(() => {
+    usePortalTabsStore.setState({ tabs, activeId, histories: {}, navSeq: 0 });
+  });
+}
+
+// Сброс сессии: очищаем память вкладок (без перезаписи per-user localStorage) и legacy-ключ.
+registerSessionReset(() => rehydrateForUser(null));
 
 /** Селекторы ◀▶ (подписка на выведенный boolean — лишних перерисовок нет). */
 export function canBack(

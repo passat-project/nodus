@@ -117,4 +117,23 @@ describe('CounterpartyCombobox: похожие и права (#460)', () => {
     fireEvent.click(option);
     expect(onChange).toHaveBeenCalledWith({ id: existing.id, name: existing.shortName });
   });
+
+  it('при isError показывает ошибку с кнопкой «Повторить» и отключает быстрое создание (W14-17)', async () => {
+    setPermissions([Permission.CRM_CREATE]);
+    const { api } = await import('../api-client.js');
+    let fail = true;
+    vi.mocked(api).mockImplementation(async (url: string) => {
+      if (url.startsWith('/counterparties/similar')) return [] as never;
+      if (fail) throw new Error('503');
+      return { items: [existing], nextCursor: null } as never;
+    });
+    renderCombobox();
+
+    await waitFor(() => expect(screen.getByText(ui.common.loadError)).toBeTruthy());
+    expect(screen.queryByText(new RegExp(ui.counterparties.createInline))).toBeNull();
+
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(await screen.findByText(existing.shortName)).toBeTruthy();
+  });
 });

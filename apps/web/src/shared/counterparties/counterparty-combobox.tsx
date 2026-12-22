@@ -54,7 +54,7 @@ export function CounterpartyCombobox({
   const [text, setText] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const query = useDebouncedValue(text.trim(), 250);
-  const { data: options = [] } = useCounterpartyOptions(query);
+  const { data: options = [], isError, refetch } = useCounterpartyOptions(query);
   const { data: similar = [] } = useSimilarCounterparties({ name: query, unp: '' });
   const create = useCreateCounterparty();
   const canCreate = useCanCreateCounterparties();
@@ -72,7 +72,8 @@ export function CounterpartyCombobox({
     options.some((c) => c.shortName.toLowerCase() === q || c.fullName.toLowerCase() === q);
   const similarOnly =
     q !== '' && !exact ? similar.filter((m) => !options.some((o) => o.id === m.id)) : [];
-  const canCreateInline = q !== '' && !exact && canCreate;
+  // При сбое загрузки справочника отключаем быстрое создание, чтобы не плодить дубли (W14-17).
+  const canCreateInline = q !== '' && !exact && canCreate && !isError;
 
   const entries: Entry[] = [
     ...options.map((c) => ({
@@ -263,7 +264,23 @@ export function CounterpartyCombobox({
             </>
           ) : null}
 
-          {pickEntries.length === 0 && archivedSimilar.length === 0 && !canCreateInline ? (
+          {isError ? (
+            <div className="flex flex-col items-center gap-1.5 px-3 py-4 text-center">
+              <p className="text-xs text-muted-foreground">{ui.common.loadError}</p>
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                className="text-xs font-medium text-info underline-offset-2 hover:underline"
+              >
+                {ui.common.retry}
+              </button>
+            </div>
+          ) : null}
+
+          {!isError &&
+          pickEntries.length === 0 &&
+          archivedSimilar.length === 0 &&
+          !canCreateInline ? (
             <div className="px-3 py-6 text-center text-sm text-muted-foreground">
               {q !== '' && !exact && !canCreate
                 ? ui.counterparties.noCreatePermission

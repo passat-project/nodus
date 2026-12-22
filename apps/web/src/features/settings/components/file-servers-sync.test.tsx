@@ -42,4 +42,12 @@ describe('FileServersSync', () => {
     render(<FileServersSync />);
     expect(useFileServersStore.getState()).toMatchObject({ servers: [], loaded: false });
   });
+
+  it('при размонтировании очищает снимок серверов в сторе', async () => {
+    bridge();
+    const { unmount } = render(<FileServersSync />);
+    await waitFor(() => expect(useFileServersStore.getState().loaded).toBe(true));
+    unmount();
+    expect(useFileServersStore.getState()).toMatchObject({ servers: [], loaded: false });
+  });
 });

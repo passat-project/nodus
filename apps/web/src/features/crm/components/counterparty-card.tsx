@@ -1,10 +1,12 @@
 import { Building2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useSplitWidth } from '../../../shared/ui/use-split-width.js';
@@ -42,6 +44,19 @@ function CardNotFound() {
   );
 }
 
+/** Состояние ошибки загрузки карточки (5xx / обрыв сети) с кнопкой «Повторить». */
+function CardLoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="content-fade flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+      <Building2 className="size-6 text-muted-foreground" strokeWidth={1.5} />
+      <p className="text-sm font-medium text-foreground">{ui.common.loadError}</p>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {ui.common.retry}
+      </Button>
+    </div>
+  );
+}
+
 type CounterpartyTab = 'contacts' | 'letters' | 'projects';
 
 /**
@@ -61,9 +76,16 @@ type CounterpartyTab = 'contacts' | 'letters' | 'projects';
  */
 export function CounterpartyCard({ counterpartyId }: { counterpartyId: string }) {
   const isMobile = useIsMobile();
-  const { data: card, isLoading } = useCounterpartyCard(counterpartyId);
+  const { data: card, isLoading, isError, error, refetch } = useCounterpartyCard(counterpartyId);
   const canManage = useCanManageCounterparties();
   const [tab, setTab] = useState<CounterpartyTab>('contacts');
+  const [prevCounterpartyId, setPrevCounterpartyId] = useState(counterpartyId);
+
+  // Сбрасываем активную вкладку при смене контрагента в стеке (W14-01).
+  if (prevCounterpartyId !== counterpartyId) {
+    setPrevCounterpartyId(counterpartyId);
+    setTab('contacts');
+  }
   const projectsQuery = useClientProjects(counterpartyId, {
     enabled: card !== undefined && (isDomainMocked('projects') || card.projectsCount > 0),
   });
@@ -80,7 +102,14 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   });
 
   if (isLoading) return <CardSkeleton />;
-  if (!card) return <CardNotFound />;
+  if (!card) {
+    const isNotFoundOrForbidden =
+      error instanceof ApiError && (error.status === 404 || error.status === 403);
+    if (isError && !isNotFoundOrForbidden) {
+      return <CardLoadError onRetry={() => void refetch()} />;
+    }
+    return <CardNotFound />;
+  }
   const archived = card.archivedAt !== null;
   const projects = projectsQuery.data?.items ?? [];
 
@@ -106,6 +135,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   if (isMobile) {
     return (
       <MobileCounterpartyCard
+        key={card.id}
         card={card}
         archived={archived}
         lettersEnabled={isDomainMocked('letters') || card.lettersCount > 0}
@@ -113,7 +143,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
         projectsCount={projectsQuery.data ? projects.length : card.projectsCount}
         bottomBar={
           canManage || archived ? (
-            <CounterpartyBottomBar counterpartyId={card.id} archived={archived} />
+            <CounterpartyBottomBar key={card.id} counterpartyId={card.id} archived={archived} />
           ) : undefined
         }
       />
@@ -156,7 +186,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
             ref={actionBarRef}
             className="flex h-16 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-t border-border px-5"
           >
-            <CounterpartyBottomBar counterpartyId={card.id} archived={archived} />
+            <CounterpartyBottomBar key={card.id} counterpartyId={card.id} archived={archived} />
           </div>
         ) : null}
 
@@ -206,6 +236,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
         <div className="content-fade min-h-0 flex-1 overflow-hidden">
           {tab === 'contacts' ? (
             <CounterpartyContactsTab
+              key={card.id}
               counterpartyId={card.id}
               contacts={card.contactPersons}
               readOnly={archived}

@@ -1,5 +1,6 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { CheckCheck, ClipboardCheck, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ui,
   type Absence,
@@ -10,7 +11,10 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
+import { api } from '../../../shared/api-client.js';
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
+import { desktopDismissPopups, isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import { PriorityCountBadge } from '../../../shared/chat/priority-count-badge.js';
 import { useAbsenceRequestsState } from '../lib/use-absence-requests-state.js';
 import { AbsenceRequestRow } from './absence-request-row.js';
@@ -52,8 +56,29 @@ export function AbsenceRequestsDialog({
   onResubmit,
 }: AbsenceRequestsDialogProps) {
   const t = ui.absences.requests;
+  const queryClient = useQueryClient();
+  const readAbsenceRef = useRef<string | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const state = useAbsenceRequestsState({ open, initialTab, initialRequestId, scrollRoot });
+
+  // Гасим уведомления по открытой заявке напрямую, т.к. диалог регистрируется в modal-layers (W14-14).
+  useEffect(() => {
+    if (!open || !initialRequestId || initialRequestId.startsWith('temp-')) {
+      readAbsenceRef.current = null;
+      return;
+    }
+    if (readAbsenceRef.current === initialRequestId) return;
+    readAbsenceRef.current = initialRequestId;
+    if (isDesktopShell()) void desktopDismissPopups(initialRequestId);
+    void api<{ read: number }>('/notifications/read-by-source', {
+      method: 'POST',
+      body: { sourceType: 'absence', sourceId: initialRequestId },
+    })
+      .then((res) => {
+        if (res.read > 0) void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
+      })
+      .catch(() => {});
+  }, [open, initialRequestId, queryClient]);
 
   const handleClose = () => {
     state.setRejectDraft(null);

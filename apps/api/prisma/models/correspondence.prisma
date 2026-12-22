@@ -279,6 +279,8 @@ model LetterAttachedRef {
   letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
 
   @@index([letterId, sortOrder])
+  /// Быстрая проверка ссылок на контрагента при удалении в CRM (`hasCounterpartyReferences`).
+  @@index([counterpartyId])
   /// Поиск «найди письмо с приложенным № 456» (Р8): подстрока по номеру.
   @@index([number])
   @@index([number(ops: raw("gin_trgm_ops"))], type: Gin, map: "letter_attached_refs_number_trgm_idx")

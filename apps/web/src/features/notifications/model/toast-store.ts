@@ -1,5 +1,9 @@
 import { create } from 'zustand';
-import type { NotificationSnapshot } from '@nodus/contracts';
+import {
+  companyMinutesOfDay,
+  DEFAULT_COMPANY_TIMEZONE,
+  type NotificationSnapshot,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isUserActive } from '../../../shared/attention/attention-store.js';
@@ -80,11 +84,19 @@ interface NotificationsToastState {
     snoozed: ReadonlySet<string>;
   }) => void;
   setDnd: (dnd: { enabled: boolean; start: string; end: string }) => void;
+  /** Полный сброс состояния тост-контура при завершении или смене сессии (W14-13). */
+  resetSession: () => void;
 }
 
-function inDndWindow(dnd: { enabled: boolean; start: string; end: string }, now: Date): boolean {
+const DEFAULT_DND = { enabled: true, start: '22:00', end: '08:00' } as const;
+
+function inDndWindow(
+  dnd: { enabled: boolean; start: string; end: string },
+  now: Date,
+  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
+): boolean {
   if (!dnd.enabled) return false;
-  const minutes = now.getHours() * 60 + now.getMinutes();
+  const minutes = companyMinutesOfDay(now, timeZone);
   const [sh, sm] = dnd.start.split(':').map(Number);
   const [eh, em] = dnd.end.split(':').map(Number);
   if (!Number.isFinite(sh) || !Number.isFinite(eh) || sh === undefined || eh === undefined) {
@@ -111,6 +123,8 @@ export function shouldToast(
     muted: ReadonlySet<string>;
     snoozed: ReadonlySet<string>;
     dnd: { enabled: boolean; start: string; end: string };
+    /** Часовой пояс компании для локального расчёта окна DND (по умолчанию DEFAULT_COMPANY_TIMEZONE). */
+    timeZone?: string;
     /** Пользователь реально смотрит (#770): окно на виду + ввод за 30 с. */
     userActive: boolean;
     now: Date;
@@ -120,7 +134,11 @@ export function shouldToast(
   if (snapshot.userId !== ctx.viewerId) return null; // чужие будила
   if (snapshot.priority === 'low') return null; // F4: низкий — никогда
   if (snapshot.priority !== 'urgent') {
-    if (inDndWindow(ctx.dnd, ctx.now)) return null; // F6
+    // Серверный silent имеет приоритет; локальный DND-расчёт применяем только при silent === undefined (W14-12).
+    if (snapshot.silent === true) return null;
+    if (snapshot.silent === undefined && inDndWindow(ctx.dnd, ctx.now, ctx.timeZone)) {
+      return null; // F6
+    }
   }
   if (snapshot.conversationId && ctx.muted.has(snapshot.conversationId)) {
     if (snapshot.priority !== 'urgent') return null; // B3 (срочное пробивает)
@@ -156,10 +174,11 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
   mutedConversations: new Set<string>(),
   snoozedConversations: new Set<string>(),
   // Начальное окно тихих часов до ответа `/notifications/settings` (#1578).
-  dnd: { enabled: true, start: '22:00', end: '08:00' },
+  dnd: { ...DEFAULT_DND },
 
   push: (snapshot, attempt) => {
     const state = get();
+    const authUser = useAuthStore.getState?.()?.user;
     const openConversationId = getOpenConversation();
     const openThread = getOpenThread();
     const userActive = isUserActive() && !isModalLayerOpen();
@@ -168,7 +187,7 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       : true;
     const openThreadAtBottom = openThread ? isOpenThreadAtBottom(openThread) : true;
     const lane = shouldToast(snapshot, attempt, {
-      viewerId: useAuthStore.getState().user?.id ?? null,
+      viewerId: authUser?.id ?? null,
       openConversationId,
       openConversationAtBottom,
       openThread,
@@ -176,6 +195,7 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       muted: state.mutedConversations,
       snoozed: state.snoozedConversations,
       dnd: state.dnd,
+      timeZone: authUser?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE,
       // Модальный слой (#809): пользователь в окне/просмотрщике — чат под ним
       // не «активно просматриваемый», тост обязан прийти.
       userActive,
@@ -286,6 +306,14 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
   setConversationFlags: (flags) =>
     set({ mutedConversations: flags.muted, snoozedConversations: flags.snoozed }),
   setDnd: (dnd) => set({ dnd }),
+  resetSession: () =>
+    set({
+      personal: [],
+      actions: { count: 0, latest: null },
+      mutedConversations: new Set<string>(),
+      snoozedConversations: new Set<string>(),
+      dnd: { ...DEFAULT_DND },
+    }),
 }));
 
 function stackKeyOf(toast: PersonalToast): string {

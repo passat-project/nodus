@@ -14,6 +14,10 @@ import type {
   WorkflowEntityStage,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
+import {
+  COUNTERPARTY_READER,
+  type CounterpartyReader,
+} from '../../crm/ports/counterparty-reader.port.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
@@ -32,6 +36,7 @@ export class LetterStageMover {
     private readonly eventBus: EventBus,
     @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(COUNTERPARTY_READER) private readonly counterparties?: CounterpartyReader,
   ) {}
 
   async apply(
@@ -50,6 +55,30 @@ export class LetterStageMover {
         'Letter is already registered',
         { regNumber: letter.regNumber },
       );
+    }
+
+    // Перед регистрацией перепроверяем, что указанные контрагент и подписант не были удалены (в той же `tx`).
+    if (numbering && this.counterparties) {
+      if (letter.counterpartyId) {
+        const refs = await this.counterparties.refs([letter.counterpartyId], tx);
+        if (refs.length === 0) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Указанный контрагент не найден в справочнике',
+            { counterpartyId: letter.counterpartyId },
+          );
+        }
+      }
+      if (letter.signerId) {
+        const contacts = await this.counterparties.contactRefs([letter.signerId], tx);
+        if (contacts.length === 0) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Указанный подписант не найден в справочнике',
+            { signerId: letter.signerId },
+          );
+        }
+      }
     }
 
     // Выход исходящего из черновика (`backlog` → `active`, #464): требуем

@@ -14,10 +14,66 @@ import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { lettersKeys } from '../../../shared/api/letters-keys.js';
+import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { counterpartiesKeys } from '../../../shared/counterparties/keys.js';
 
 type ListPage = Paginated<CounterpartyListItem>;
 type ListPages = InfiniteData<ListPage, string | null>;
+type QueryClient = ReturnType<typeof useQueryClient>;
+/** Снапшот кэшей списков и подсказок контрагентов до оптимистичной мутации (I4). */
+function snapshotLists(queryClient: QueryClient) {
+  return [
+    ...queryClient.getQueriesData({ queryKey: [...counterpartiesKeys.all, 'pages'] }),
+    ...queryClient.getQueriesData({ queryKey: [...counterpartiesKeys.all, 'options'] }),
+  ];
+}
+
+/** Восстанавливает кэши списков и подсказок из снапшота при ошибке (I4). */
+function restoreSnapshot(
+  queryClient: QueryClient,
+  snapshot: ReturnType<QueryClient['getQueriesData']> | undefined,
+): void {
+  for (const [key, data] of snapshot ?? []) queryClient.setQueryData(key, data);
+}
+
+/** Инвалидирует списки и карточки писем, журналы и детали проектов после изменения контрагента (W14-15). */
+function invalidateRelatedModules(queryClient: QueryClient): void {
+  for (const queryKey of [
+    lettersKeys.lists(),
+    lettersKeys.detailsAll(),
+    projectsKeys.journals(),
+    projectsKeys.options(),
+    projectsKeys.detailsAll(),
+  ])
+    void queryClient.invalidateQueries({ queryKey });
+}
+
+/** Откат карточки при ошибке и показ тоста. */
+function onCardError(
+  queryClient: QueryClient,
+  detailKey: readonly unknown[],
+  previous: CounterpartyCard | undefined,
+  error: unknown,
+): void {
+  if (previous !== undefined) queryClient.setQueryData(detailKey, previous);
+  toastApiError(error);
+}
+
+/** Инвалидация всех запросов контрагентов после завершения мутации. */
+const invalidateAll = (queryClient: QueryClient) => () => {
+  void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
+};
+/** Тост результата массовой операции (успех / частичный успех). */
+function toastBulkResult(done: number, total: number): void {
+  if (done === total) toast.success(ui.counterparties.bulkDone.replace('{n}', String(done)));
+  else
+    toast.warning(
+      ui.counterparties.bulkPartial
+        .replace('{done}', String(done))
+        .replace('{total}', String(total)),
+    );
+}
 
 const patchRow = (row: CounterpartyListItem, id: string, patch: Partial<CounterpartyListItem>) =>
   row.id === id ? { ...row, ...patch } : row;
@@ -64,21 +120,21 @@ export function useUpdateCounterparty(id: string) {
     onMutate: async (body) => {
       await queryClient.cancelQueries({ queryKey: counterpartiesKeys.all });
       const previous = queryClient.getQueryData<CounterpartyCard>(detailKey);
+      const lists = snapshotLists(queryClient);
       if (previous) queryClient.setQueryData<CounterpartyCard>(detailKey, { ...previous, ...body });
       patchLists(queryClient, id, body);
-      return { previous };
+      return { previous, lists };
     },
     onError: (error, _body, context) => {
-      if (context?.previous !== undefined) queryClient.setQueryData(detailKey, context.previous);
-      toastApiError(error);
+      restoreSnapshot(queryClient, context?.lists);
+      onCardError(queryClient, detailKey, context?.previous, error);
     },
     onSuccess: (card) => {
       queryClient.setQueryData(detailKey, card);
+      invalidateRelatedModules(queryClient);
       toast.success(ui.counterparties.updatedDone);
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -95,27 +151,27 @@ export function useSetCounterpartyArchived() {
       await queryClient.cancelQueries({ queryKey: counterpartiesKeys.all });
       const detailKey = counterpartiesKeys.detail(id);
       const previous = queryClient.getQueryData<CounterpartyCard>(detailKey);
+      const lists = snapshotLists(queryClient);
       const archivedAt = archived ? new Date().toISOString() : null;
       if (previous)
         queryClient.setQueryData<CounterpartyCard>(detailKey, { ...previous, archivedAt });
       patchLists(queryClient, id, { archivedAt });
-      return { previous, id };
+      return { previous, lists, id };
     },
     onError: (error, _vars, context) => {
-      if (context?.previous !== undefined) {
-        queryClient.setQueryData(counterpartiesKeys.detail(context.id), context.previous);
-      }
-      toastApiError(error);
+      restoreSnapshot(queryClient, context?.lists);
+      if (context)
+        onCardError(queryClient, counterpartiesKeys.detail(context.id), context.previous, error);
+      else toastApiError(error);
     },
     onSuccess: (card) => {
       queryClient.setQueryData(counterpartiesKeys.detail(card.id), card);
+      invalidateRelatedModules(queryClient);
       toast.success(
         card.archivedAt ? ui.counterparties.archivedDone : ui.counterparties.restoredDone,
       );
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -125,12 +181,11 @@ export function useDeleteCounterparty() {
   return useMutation({
     mutationFn: (id: string) => api<void>(`/counterparties/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
+      invalidateRelatedModules(queryClient);
       toast.success(ui.counterparties.deletedDone);
     },
     onError: (error) => toastApiError(error),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -169,17 +224,13 @@ export function useUpdateContactPerson(counterpartyId: string, contactId: string
       patchContact(queryClient, detailKey, contactId, body);
       return { previous };
     },
-    onError: (error, _body, context) => {
-      if (context?.previous !== undefined) queryClient.setQueryData(detailKey, context.previous);
-      toastApiError(error);
-    },
+    onError: (error, _body, context) =>
+      onCardError(queryClient, detailKey, context?.previous, error),
     onSuccess: (contact) => {
       patchContact(queryClient, detailKey, contactId, contact);
       toast.success(ui.counterparties.contactUpdated);
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -201,16 +252,12 @@ export function useDeleteContactPerson(counterpartyId: string) {
       );
       return { previous };
     },
-    onError: (error, _vars, context) => {
-      if (context?.previous !== undefined) queryClient.setQueryData(detailKey, context.previous);
-      toastApiError(error);
-    },
+    onError: (error, _vars, context) =>
+      onCardError(queryClient, detailKey, context?.previous, error),
     onSuccess: () => {
       toast.success(ui.counterparties.contactDeletedDone);
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -232,10 +279,8 @@ export function useSetContactArchived(counterpartyId: string) {
       });
       return { previous };
     },
-    onError: (error, _vars, context) => {
-      if (context?.previous !== undefined) queryClient.setQueryData(detailKey, context.previous);
-      toastApiError(error);
-    },
+    onError: (error, _vars, context) =>
+      onCardError(queryClient, detailKey, context?.previous, error),
     onSuccess: (contact) => {
       patchContact(queryClient, detailKey, contact.id, contact);
       toast.success(
@@ -244,9 +289,7 @@ export function useSetContactArchived(counterpartyId: string) {
           : ui.counterparties.contactRestoredDone,
       );
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -258,20 +301,11 @@ export function useBulkCounterparties() {
     mutationFn: (body: BulkCounterpartiesBody) =>
       api<CounterpartyBulkResult>('/counterparties/bulk', { method: 'POST', body }),
     onSuccess: (result) => {
-      const done = result.results.filter((row) => row.ok).length;
-      const total = result.results.length;
-      if (done === total) toast.success(ui.counterparties.bulkDone.replace('{n}', String(done)));
-      else
-        toast.warning(
-          ui.counterparties.bulkPartial
-            .replace('{done}', String(done))
-            .replace('{total}', String(total)),
-        );
+      invalidateRelatedModules(queryClient);
+      toastBulkResult(result.results.filter((row) => row.ok).length, result.results.length);
     },
     onError: (error) => toastApiError(error),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
-    },
+    onSettled: invalidateAll(queryClient),
   });
 }
 
@@ -302,16 +336,7 @@ export function useBulkContacts(counterpartyId: string) {
       );
       return results.filter((result) => result.status === 'fulfilled').length;
     },
-    onSuccess: (done, { ids }) => {
-      const total = ids.length;
-      if (done === total) toast.success(ui.counterparties.bulkDone.replace('{n}', String(done)));
-      else
-        toast.warning(
-          ui.counterparties.bulkPartial
-            .replace('{done}', String(done))
-            .replace('{total}', String(total)),
-        );
-    },
+    onSuccess: (done, { ids }) => toastBulkResult(done, ids.length),
     onError: (error) => toastApiError(error),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: detailKey });

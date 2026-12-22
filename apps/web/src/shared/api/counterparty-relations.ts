@@ -11,6 +11,8 @@ import { api } from '../api-client.js';
  */
 
 export const counterpartyRelationsKeys = {
+  /** Префикс всех кэшей проектов по заказчику для кросс-инвалидации (W14-15). */
+  projectsByClientAll: () => ['projects', 'client'] as const,
   projects: (counterpartyId: string, search?: string) =>
     search
       ? ([...['projects', 'client', counterpartyId], { search }] as const)

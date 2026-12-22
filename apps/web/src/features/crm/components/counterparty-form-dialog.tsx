@@ -75,12 +75,15 @@ export function CounterpartyFormDialog({
   const create = useCreateCounterparty();
   const update = useUpdateCounterparty(target?.id ?? '');
   const openCard = useOpenCard();
+  const targetId = target?.id ?? null;
   const [draft, setDraft] = useState<Draft>(() => draftOf(target));
   const [prevOpen, setPrevOpen] = useState(open);
+  const [prevTargetId, setPrevTargetId] = useState(targetId);
 
-  // Сброс черновика при каждом открытии (рендер-тайм по переходу open, #45).
-  if (prevOpen !== open) {
+  // Сброс черновика при каждом открытии или смене целевого контрагента при открытом окне (#45, W14-01).
+  if (prevOpen !== open || prevTargetId !== targetId) {
     setPrevOpen(open);
+    setPrevTargetId(targetId);
     if (open) setDraft(draftOf(target));
   }
 

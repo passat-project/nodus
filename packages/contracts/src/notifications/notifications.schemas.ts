@@ -161,9 +161,16 @@ export const notificationSourceSchema = z.enum([
 ]);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
-/** Прочитать все уведомления сущности (открыта карточка задачи/письма/проекта, #252, #856). */
+/** Прочитать все уведомления сущности (открыта карточка задачи/письма/проекта/заявки, #252, #856, #1710). */
 export const readNotificationsBySourceBodySchema = z.object({
-  sourceType: z.enum(['task', 'letter', 'project', 'resource_booking', 'calendar_event']),
+  sourceType: z.enum([
+    'task',
+    'letter',
+    'project',
+    'resource_booking',
+    'calendar_event',
+    'absence',
+  ]),
   sourceId: z.uuid(),
 });
 export type ReadNotificationsBySourceBody = z.infer<typeof readNotificationsBySourceBodySchema>;

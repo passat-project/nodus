@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   CRM_EVENTS,
@@ -14,6 +14,10 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  LETTER_VISIBILITY_READER,
+  type LetterVisibilityReader,
+} from '../../correspondence/ports/letter-visibility.port.js';
 import { CounterpartiesQueryService } from './counterparties-query.service.js';
 import {
   CounterpartiesRepository,
@@ -65,6 +69,9 @@ export class CounterpartiesService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(LETTER_VISIBILITY_READER)
+    private readonly letterVisibility?: LetterVisibilityReader,
   ) {
     this.logger.setContext(CounterpartiesService.name);
   }
@@ -169,7 +176,10 @@ export class CounterpartiesService {
   async remove(id: string, actorId: string): Promise<void> {
     const before = await this.counterparties.findById(id);
     if (!before) throw DomainException.notFound('Counterparty not found');
-    if (await this.counterparties.hasUsages(id)) {
+    if (
+      (await this.counterparties.hasUsages(id)) ||
+      (await this.letterVisibility?.hasCounterpartyReferences?.(id))
+    ) {
       throw new DomainException(
         ErrorCode.CRM_COUNTERPARTY_IN_USE,
         'Counterparty is referenced by letters or projects',

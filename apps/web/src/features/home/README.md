@@ -28,7 +28,7 @@
     `model/use-width-preference.ts`):** 12-колоночный нативный CSS Grid + Pointer
     Events; в режиме просмотра на широких экранах (`≥ 1800px`) `useWidthPreference`
     даёт личный переключатель ширины `standard` | `full` (`localStorage` ключ
-    `nodus-dashboard-width-override-v1`) без старого режима «Две колонки»;
+    `nodus-dashboard-width-override-v1:<userId>`) без старого режима «Две колонки»;
   - **Редактор и No-Code конструктор (`model/use-dashboard-editor.ts`,
     `components/widget-catalog-dialog.tsx`, `components/widget-inspector-panel.tsx`,
     `components/widget-inspector-builder*.tsx`, `components/widget-inspector-media.tsx`,

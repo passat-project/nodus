@@ -28,8 +28,14 @@ vi.mock('../model/use-pause-escalation.js', () => ({ usePauseEscalation: () => u
 
 // Сводка журнала — единственный источник внимания (#616): данные теста.
 const summary = vi.hoisted(() => ({ attention: 1 }));
+const settingsData = vi.hoisted(() => ({
+  current: undefined as { dndEnabled: boolean; dndStart: string; dndEnd: string } | undefined,
+}));
+const readMutate = vi.hoisted(() => vi.fn());
 vi.mock('../api/notifications-api.js', () => ({
   useNotificationSummary: () => ({ data: summary }),
+  useNotificationSettings: () => ({ data: settingsData.current }),
+  useReadNotification: () => ({ mutate: readMutate }),
 }));
 
 function mountToasts(): void {
@@ -42,6 +48,7 @@ function mountToasts(): void {
 
 afterEach(() => {
   cleanup();
+  settingsData.current = undefined;
   delete window.nodusDesktop;
   window.history.replaceState(null, '', '/');
 });
@@ -133,6 +140,50 @@ describe('NotificationToasts: клик ведёт к источнику', () => 
     const preview = screen.getAllByText('Письмо пришло').at(-1)!;
     fireEvent.click(preview);
     expect(openCard).toHaveBeenCalledWith({ kind: 'letter', id: LETTER }, undefined);
+  });
+
+  it('уведомление об отсутствии помечает прочитанным и переводит в раздел отсутствий (W14-14)', () => {
+    const ABSENCE = '66666666-6666-4666-8666-666666666666';
+    const NOTIF_ID = '77777777-7777-4777-8777-777777777777';
+    useNotificationsToastStore.setState({
+      personal: [
+        {
+          key: 'abs-1',
+          count: 1,
+          attempt: 0,
+          addedAt: Date.now(),
+          snapshot: {
+            notificationId: NOTIF_ID,
+            userId: '22222222-2222-4222-8222-222222222222',
+            priority: 'high',
+            kind: 'absence.requested',
+            sourceType: 'absence',
+            sourceId: ABSENCE,
+            conversationId: null,
+            conversationTitle: null,
+            messageId: null,
+            threadRootId: null,
+            preview: 'Заявка на отпуск',
+            actorName: null,
+          },
+        },
+      ],
+    });
+    mountToasts();
+    fireEvent.click(screen.getByText('Заявка на отпуск'));
+    expect(readMutate).toHaveBeenCalledWith(NOTIF_ID);
+  });
+
+  it('синхронизирует DND-расписание из useNotificationSettings в toast-store (W14-12)', async () => {
+    settingsData.current = { dndEnabled: false, dndStart: '23:15', dndEnd: '07:45' };
+    mountToasts();
+    await waitFor(() => {
+      expect(useNotificationsToastStore.getState().dnd).toEqual({
+        enabled: false,
+        start: '23:15',
+        end: '07:45',
+      });
+    });
   });
 });
 

@@ -11,6 +11,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { absencesKeys } from '../../../shared/absences/absences-keys.js';
+import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import { AbsenceRequestsDialog } from './absence-requests-dialog.js';
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -301,5 +302,35 @@ describe('AbsenceRequestsDialog (#1485)', () => {
     expect(screen.getByRole('radio', { name: /Входящие/ }).getAttribute('aria-checked')).toBe(
       'true',
     );
+  });
+
+  it('при открытии на конкретной заявке гасит уведомления sourceType: absence и инвалидирует кэш (W14-14)', async () => {
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+      const item = makeItem();
+      client.setQueryData(absencesKeys.counters(), makeCounters());
+      apiMock.mockImplementation((path: string) => {
+        if (path.startsWith('/absences/counters')) return Promise.resolve(makeCounters());
+        if (path.startsWith('/absences/requests'))
+          return Promise.resolve({ items: [item], nextCursor: null });
+        if (path === '/notifications/read-by-source') return Promise.resolve({ read: 2 });
+        return Promise.resolve({});
+      });
+      renderDialog(client, { initialRequestId: item.absence.id });
+      await waitFor(() =>
+        expect(apiMock).toHaveBeenCalledWith('/notifications/read-by-source', {
+          method: 'POST',
+          body: { sourceType: 'absence', sourceId: item.absence.id },
+        }),
+      );
+      await waitFor(() =>
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: notificationsKeys.all }),
+      );
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+    }
   });
 });

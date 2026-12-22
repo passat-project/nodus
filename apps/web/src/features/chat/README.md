@@ -163,7 +163,7 @@ removed/role_changed → user-комната целевого, deleted → вс�
 и при переключении `Чаты ↔ Проекты`), а персональный выбор фона чата
 (стандартный Nodus, 10 размытых пейзажей `/themes/*.webp` или своя картинка с
 живым предпросмотром в `ChatSettings`, #1652) персистится в `useChatPrefs`
-(`nodus-chat-prefs-v1`) и синхронизируется в `useThemeSync` через
+(`nodus-chat-prefs-v1:<userId>`) и синхронизируется в `useThemeSync` через
 `data-chat-wp-kind="photo"` + `--chat-wp-photo`; в `ChannelView` разделитель закрытого треда уходит в `w-0 overflow-hidden
 opacity-0` (исключает сдвиг на 1 px в каналах вроде «Новостей компании»);
 пузыри — выделенные токены `bubble-in`/`bubble-out` поверх углубления (канон
@@ -696,10 +696,10 @@ Ctrl/Meta/Alt+Enter вставляется кодом в каретку (`insert
 **Настройки пользователя мессенджера** (вкладка «Настройка»):
 выравнивание пузырей `ChatAlign` ('one' — все с одной стороны, дефолт,
 модель Телеграма-широкой ленты; 'both' — свои справа, классика) — стор
-`shared/chat/chat-prefs.ts` (persist `nodus-chat-prefs-v1`, zod-валидация
+`shared/chat/chat-prefs.ts` (persist `nodus-chat-prefs-v1:<userId>`, zod-валидация
 rehydrate, аудит #45).
 
-**Персист-ключи модуля:** `nodus-chat-prefs-v1` (выравнивание),
+**Персист-ключи модуля:** `nodus-chat-prefs-v1:<userId>` (выравнивание),
 `nodus-card-chat-w-v1` (ширина чата карточек, дефолт 680, MIN_W 420,
 MAX_RATIO 0.66, `shared/ui/use-chat-width.ts`; при открытой панели «О задаче»
 или навигаторе ветки пол чата карточки задачи — `MIN_CHAT_WITH_PANEL = 280`), `nodus-thread-w-v2`

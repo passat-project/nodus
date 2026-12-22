@@ -54,8 +54,9 @@ describe('WebPushController', () => {
       keys: { p256dh: 'p256dh-key-1234567890', auth: 'auth-key-1234' },
       userAgent: 'Android',
     };
-    expect(await controller.upsert(USER, body)).toEqual(SUMMARY);
-    expect(service.upsertSubscription).toHaveBeenCalledWith(USER.id, body);
+    const sessionId = '33333333-3333-4333-8333-333333333333';
+    expect(await controller.upsert(USER, sessionId, body)).toEqual(SUMMARY);
+    expect(service.upsertSubscription).toHaveBeenCalledWith(USER.id, body, sessionId);
 
     expect(await controller.remove(USER, { endpoint: ENDPOINT })).toEqual({ deleted: 1 });
     expect(service.deleteSubscription).toHaveBeenCalledWith(USER.id, ENDPOINT);

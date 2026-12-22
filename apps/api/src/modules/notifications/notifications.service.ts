@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   ListNotificationsQuery,
   Notification,
@@ -29,6 +29,7 @@ import {
   type MessageEditedInsertEvent,
   type MessageSentInsertEvent,
 } from './notification-builders.js';
+import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsRepository, type NotificationInsert } from './notifications.repository.js';
 import { isDndActive } from './dnd.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
@@ -70,6 +71,7 @@ export class NotificationsService {
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chatMembership: ChatMembershipReader,
+    @Optional() private readonly accessRepo?: NotificationsAccessRepository,
   ) {}
 
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
@@ -252,6 +254,54 @@ export class NotificationsService {
       ];
       for (const userId of affected) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return affected.length;
+    });
+  }
+
+  /**
+   * Пакетная чистка множества источников у набора пользователей в одной транзакции:
+   * эмитит не более ОДНОГО `notification.read` (`sourceId: null`) на затронутого пользователя,
+   * предотвращая шторм outbox/WS при смене видимости крупных проектов.
+   */
+  async purgeBySourcesForUsers(
+    sourceType: string,
+    sourceIds: readonly string[],
+    userIds: readonly string[],
+  ): Promise<number> {
+    if (sourceIds.length === 0 || userIds.length === 0) return 0;
+    if (!this.accessRepo) {
+      let total = 0;
+      for (const sourceId of sourceIds) {
+        total += await this.purgeBySourceForUsers(sourceType, sourceId, [...userIds]);
+      }
+      return total;
+    }
+    const accessRepo = this.accessRepo;
+    return this.txRunner.run(async (tx) => {
+      const affected = await accessRepo.deleteBySourcesForUsers(sourceType, sourceIds, userIds, tx);
+      for (const userId of affected) await this.emitRead(tx, userId, null, null, sourceType);
+      return affected.length;
+    });
+  }
+
+  /** Пакетная чистка множества источников у одного пользователя с одним `notification.read`. */
+  async purgeByUserSources(
+    sourceType: string,
+    userId: string,
+    sourceIds: readonly string[],
+  ): Promise<boolean> {
+    if (sourceIds.length === 0) return false;
+    if (!this.accessRepo) {
+      let removed = false;
+      for (const sourceId of sourceIds) {
+        if ((await this.purgeBySourceForUsers(sourceType, sourceId, [userId])) > 0) removed = true;
+      }
+      return removed;
+    }
+    const accessRepo = this.accessRepo;
+    return this.txRunner.run(async (tx) => {
+      const removed = await accessRepo.deleteByUserAndSources(sourceType, userId, sourceIds, tx);
+      if (removed) await this.emitRead(tx, userId, null, null, sourceType);
+      return removed;
     });
   }
 
