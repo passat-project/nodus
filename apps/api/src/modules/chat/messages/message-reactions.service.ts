@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { CHAT_EVENTS, type MessageReactionToggleBody } from '@nodus/contracts';
+import { CHAT_EVENTS, ErrorCode, type MessageReactionToggleBody } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -18,6 +18,11 @@ import {
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+
+/** Максимум разных реакций одного пользователя на одно сообщение (#1711). */
+export const MAX_USER_REACTIONS_PER_MESSAGE = 10;
+/** Максимум уникальных эмодзи-реакций на одно сообщение (защита payload ленты, #1711). */
+export const MAX_UNIQUE_REACTIONS_PER_MESSAGE = 50;
 
 /**
  * Реакции сообщений: toggle своей реакции. Выделено из MessageActionsService
@@ -59,10 +64,40 @@ export class MessageReactionsService {
         },
         tx,
       );
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      // Блокируем строку сообщения `FOR UPDATE` при добавлении, чтобы точно соблюсти лимиты (#1711).
+      const message =
+        !body.remove && typeof this.messages.findByIdInConversationForUpdate === 'function'
+          ? await this.messages.findByIdInConversationForUpdate(conversationId, messageId, tx)
+          : await this.messages.findByIdInConversation(conversationId, messageId, tx);
+      if (!message || message.deletedAt || message.obliterated) {
+        throw DomainException.notFound('Message not found');
+      }
       if (message.kind === 'system') {
         throw DomainException.forbidden('System messages cannot have reactions');
+      }
+      if (!body.remove && typeof this.reactionsRepo.countStatsForMessage === 'function') {
+        const stats = await this.reactionsRepo.countStatsForMessage(
+          messageId,
+          userId,
+          body.emoji,
+          tx,
+        );
+        if (!stats.userHasEmoji) {
+          if (stats.userCount >= MAX_USER_REACTIONS_PER_MESSAGE) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Reaction limit per user on this message reached',
+              { max: MAX_USER_REACTIONS_PER_MESSAGE },
+            );
+          }
+          if (!stats.emojiExists && stats.uniqueEmojiCount >= MAX_UNIQUE_REACTIONS_PER_MESSAGE) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Unique reaction limit on this message reached',
+              { max: MAX_UNIQUE_REACTIONS_PER_MESSAGE },
+            );
+          }
+        }
       }
       const changed = body.remove
         ? await this.reactionsRepo.removeReaction(messageId, userId, body.emoji, tx)

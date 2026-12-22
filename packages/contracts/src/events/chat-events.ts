@@ -405,15 +405,16 @@ export const chatVoiceListenedPayloadSchema = z.object({
 });
 export type ChatVoiceListenedPayload = z.infer<typeof chatVoiceListenedPayloadSchema>;
 
-/** Транскрибация голосового сообщения обновилась (#1241): доставляется в
- *  комнату беседы (все участники сразу видят кнопку текста/повтор без рефетча)
- *  и слушается модулем search для переиндексации сообщения в search_documents. */
+/** Транскрибация голосового сообщения обновилась (#1241, #1711): доставляется в
+ *  комнату беседы и слушается модулем search для переиндексации. Полный текст
+ *  расшифровки в таблицу `events` не записывается (приватность ADR-0050);
+ *  поле `transcriptText` оставлено опциональным для обратной совместимости. */
 export const chatVoiceTranscribedPayloadSchema = z.object({
   conversationId: z.uuid(),
   messageId: z.uuid(),
   attachmentId: z.uuid(),
   transcriptStatus: voiceTranscriptStatusSchema,
-  transcriptText: z.string().nullable(),
+  transcriptText: z.string().nullable().optional(),
   /** Длительность распознавания на STT-сервере в миллисекундах (метрика). */
   transcriptionMs: z.number().int().min(0).nullable().optional(),
 });

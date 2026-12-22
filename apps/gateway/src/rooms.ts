@@ -107,12 +107,15 @@ export function registerRoomHandlers(socket: Socket, store: MembershipStore): vo
       }
       await socket.join(room);
       rooms.add(room);
+      // Гонка с уходом клиента во время join (#1711): отдаём `unavailable`, не `forbidden`.
+      if (socket.disconnected || leftDuringJoin.has(room)) {
+        rooms.delete(room);
+        await socket.leave(room);
+        safeAck(ack, { ok: false, error: 'unavailable' });
+        return;
+      }
       // Гонка с ревокацией (#252): исключение могло закоммититься между проверкой и join.
-      if (
-        socket.disconnected ||
-        leftDuringJoin.has(room) ||
-        !(await store.isMember(socket.data.userId as string, conversationId))
-      ) {
+      if (!(await store.isMember(socket.data.userId as string, conversationId))) {
         rooms.delete(room);
         await socket.leave(room);
         safeAck(ack, { ok: false, error: 'forbidden' });

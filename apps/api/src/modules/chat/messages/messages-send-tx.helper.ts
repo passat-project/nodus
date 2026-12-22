@@ -191,7 +191,14 @@ export async function executeSendInTx(
       voiceTranscribe: deps.voiceTranscribe,
       eventBus: deps.eventBus,
     },
-    { messageId: inserted.id, userId, body, isPoll: pollDraft !== null, stickerHit, skipOcr },
+    {
+      messageId: inserted.id,
+      userId,
+      body,
+      isPoll: pollDraft !== null,
+      stickerHit,
+      skipOcr: skipOcr || confidential,
+    },
     tx,
   );
   await deps.vault.applyMessageSent(

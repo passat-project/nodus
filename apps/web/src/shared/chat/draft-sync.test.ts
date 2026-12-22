@@ -203,4 +203,21 @@ describe('draft-sync — реконсилейшн серверного черн�
     reconcileServerDraft('thread:root9', { draft: { text: '🔥' } });
     expect(useChatDrafts.getState().drafts['thread:root9']).toBeUndefined();
   });
+
+  it('сохраняет черновики ленты канала (feed:<id>) при visibilitychange hidden без создания лишнего conversation-скоупа (#1711)', async () => {
+    const feedConvId = conv(15);
+    const feedKey = `feed:${feedConvId}`;
+    useChatDrafts.setState({
+      drafts: { [feedKey]: { ...EMPTY_DRAFT, text: 'черновик канала' } },
+    });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        `/chat/conversations/${feedConvId}/draft`,
+        expect.objectContaining({ method: 'PUT', body: { text: 'черновик канала' } }),
+      ),
+    );
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
 });

@@ -19,6 +19,7 @@ import {
   joinConversationRoom,
   leaveConversationRoom,
   rejoinAllConversations,
+  rejoinConversationRoom,
   resetConversationRooms,
 } from './socket-rooms.js';
 import { useSocketStatusStore } from './socket-status-store.js';
@@ -353,17 +354,13 @@ export function disconnectChatSocket(): void {
   usePresenceStore.getState().reset();
 }
 
-/** Подписка на комнату беседы (членство проверяет gateway). */
-export function joinConversation(conversationId: string): void {
+/** Подписка, отписка и принудительный ре-джоин комнаты беседы (членство проверяет gateway). */
+export const joinConversation = (conversationId: string): void =>
   joinConversationRoom(conversationId, getChatSocket);
-}
-
-/** Отписка от комнаты беседы при закрытии последнего хоста. */
-export function leaveConversation(conversationId: string): void {
+export const leaveConversation = (conversationId: string): void =>
   leaveConversationRoom(conversationId, getChatSocket);
-}
+export const rejoinConversation = (conversationId: string): void =>
+  rejoinConversationRoom(conversationId, getChatSocket);
 
 // Синхронный разрыв WS при любом сбросе сессии (logout, смена аккаунта, истёкший refresh, W1-01).
-registerSessionReset(() => {
-  disconnectChatSocket();
-});
+registerSessionReset(disconnectChatSocket);

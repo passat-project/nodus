@@ -35,6 +35,7 @@ export const FeedPostRow = memo(function FeedPostRow({
   onCloseThread,
   openThreadId,
   getSelectedMessages,
+  canPin,
   style,
 }: {
   message: ChatMessage;
@@ -55,6 +56,8 @@ export const FeedPostRow = memo(function FeedPostRow({
   /** Какой тред канала сейчас открыт (для состояния полосы). */
   openThreadId: string | null;
   getSelectedMessages: () => ChatMessage[];
+  /** Право закреплять/откреплять посты в ленте канала (#1711). */
+  canPin?: boolean;
   style?: React.CSSProperties;
 }) {
   if (message.kind === 'system') {
@@ -122,6 +125,7 @@ export const FeedPostRow = memo(function FeedPostRow({
               replyMode="thread"
               onOpenThread={onOpenThread}
               messagesOfSelection={getSelectedMessages}
+              canPin={canPin}
             >
               <PostCard
                 message={message}

@@ -74,6 +74,9 @@ function makeService(
   const projectChat = {
     canView: vi.fn(async () => overrides.canViewProject ?? true),
     refs: vi.fn(async () => [{ id: 'p-1', name: 'ЖК Парк' }]),
+    refsFor: vi.fn(async (_actor: AuthUser, ids: readonly string[]) =>
+      ids.includes('p-1') ? [{ id: 'p-1', name: 'ЖК Парк' }] : [],
+    ),
   } as unknown as ProjectChatReader;
 
   const nodeRef = {
@@ -82,6 +85,13 @@ function makeService(
     ),
     refs: vi.fn(async () => [{ id: 'n-1', name: 'Раздел КР', deleted: false }]),
   } as unknown as NodeRefReader;
+
+  const projectReader = {
+    viewScopeFor: vi.fn(async () => ({ hiddenProjectIds: [] as string[] })),
+    refsFor: vi.fn(async (_actor: AuthUser, ids: readonly string[]) =>
+      ids.includes('p-1') ? [{ id: 'p-1', name: 'ЖК Парк' }] : [],
+    ),
+  };
 
   const service = new BacklinksService(
     repo,
@@ -92,6 +102,7 @@ function makeService(
     letterChat,
     projectChat,
     nodeRef,
+    projectReader as never,
   );
   return { service, repo };
 }

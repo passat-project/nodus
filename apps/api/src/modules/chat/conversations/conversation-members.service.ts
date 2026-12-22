@@ -189,10 +189,19 @@ export class ConversationMembersService {
         tx,
       );
       await this.assertAiVisible(conversationId, tx);
-      const current = await this.repo.findMembership(conversationId, memberUserId, tx);
+      if (memberUserId === userId) throw DomainException.forbidden('Cannot change own role');
+      const [actor, current] = await Promise.all([
+        this.repo.findMembership(conversationId, userId, tx),
+        this.repo.findMembership(conversationId, memberUserId, tx),
+      ]);
+      if (!actor) throw DomainException.notFound('Conversation not found');
       if (!current) throw DomainException.notFound('Member not found');
-      if (current.role === 'owner') {
-        throw DomainException.forbidden('Owner role cannot be changed');
+      if (current.role === 'owner') throw DomainException.forbidden('Owner role cannot be changed');
+      // Строгая иерархия ролей (#1711): актёр обязан быть строго старше текущей и назначаемой роли.
+      const rankOf = (r: string) =>
+        CONVERSATION_ROLE_RANK[r as keyof typeof CONVERSATION_ROLE_RANK] ?? 0;
+      if (rankOf(actor.role) <= rankOf(current.role) || rankOf(actor.role) <= rankOf(body.role)) {
+        throw DomainException.forbidden('Actor rank must exceed target and requested role');
       }
       if (current.role !== body.role) {
         const updated = await this.memberships.updateMemberRole(

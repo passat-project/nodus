@@ -29,7 +29,7 @@ import {
   type CapturedMessageSelection,
 } from './selection-fragment.js';
 import { useSelectionStore } from './selection-store.js';
-import { useCanModerateMessages } from './use-can-moderate.js';
+import { useCanModerateMessages, useCanPinMessages } from './use-can-moderate.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
 import { MessageMenuContextContent } from './viewers-submenu.js';
 
@@ -75,6 +75,7 @@ export function MessageMenu({
   messagesOfSelection,
   hideFavorite = false,
   inThread = false,
+  canPin,
   variant,
   children,
 }: {
@@ -93,6 +94,8 @@ export function MessageMenu({
   /** Хост — окно обсуждения (тред канала, #968): внутри треда цитата —
    *  легитимный ответ конкретному человеку, тип беседы «канал» её не гасит. */
   inThread?: boolean;
+  /** Явное переопределение права закрепления/открепления (например, в проектном канале с `canPost`). */
+  canPin?: boolean;
   /** Окно-источник «Избранного» (#237): набор Telegram — только копировать/
    *  переслать/выбрать/удалить; команды ленты не показываются. */
   variant?: 'source-window';
@@ -107,6 +110,8 @@ export function MessageMenu({
   const addFavorites = useAddFavorites();
   const removeFavorite = useRemoveFavorite();
   const canModerate = useCanModerateMessages(conversationId);
+  const canPinFromConv = useCanPinMessages(conversationId);
+  const canPinEffective = canPin ?? canPinFromConv;
   const selectionActive = useSelectionStore((s) => s.scope === scope && s.ids.length > 0);
   const selectedIds = useSelectionStore((s) => (s.scope === scope ? s.ids : EMPTY_IDS));
   /** Захваченное при открытии меню выделение: отдельно для цитаты и копирования. */
@@ -202,6 +207,7 @@ export function MessageMenu({
         replyMode,
         isFavorite,
         canModerate,
+        canPin: canPinEffective,
         hideFavorite,
         variant,
         taskId: ownerConversation?.task?.id,

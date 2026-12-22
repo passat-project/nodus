@@ -4,56 +4,20 @@ import {
   mergeAudioSegments,
   selectVoiceMimeType,
 } from './voice-format.js';
+import {
+  classifyMicError,
+  type FinishedVoiceRecording,
+  type RecorderCallbacks,
+  type VoiceRecordingDraft,
+} from './voice-recorder.types.js';
+
+export * from './voice-recorder.types.js';
 
 /**
  * Движок записи голосовых сообщений (#1172): инкапсулирует MediaRecorder,
  * Web Audio AnalyserNode (честная громкость речи через time-domain RMS),
  * освобождение микрофона на паузе, склейку дозаписи и лимит 10 минут.
  */
-
-export type VoiceRecorderErrorCode = 'denied' | 'not-found' | 'unsupported' | 'too-short' | 'error';
-
-/** Готовый черновик голосового на паузе (для голосовой строки композера). */
-export interface VoiceRecordingDraft {
-  blob: Blob;
-  objectUrl: string;
-  mime: string;
-  ext: string;
-  durationMs: number;
-  waveform: number[];
-}
-
-/** Финальный результат записи, готовый к загрузке на сервер. */
-export interface FinishedVoiceRecording {
-  file: File;
-  durationMs: number;
-  waveform: number[];
-}
-
-export interface RecorderCallbacks {
-  /** Обновление длительности и нового столбика живой волны (~12 раз/с). */
-  onTick: (durationMs: number, liveLevel: number) => void;
-  /** Достигнут потолок — движок автоматически перешёл на паузу. */
-  onMaxDurationReached: (draft: VoiceRecordingDraft) => void;
-  /** Сбой во время записи. */
-  onError: (code: VoiceRecorderErrorCode) => void;
-  /** Индивидуальный потолок записи (по умолчанию `MAX_VOICE_DURATION_MS`). */
-  maxDurationMs?: number;
-}
-
-/** Классификация ошибки `getUserMedia` для показа точного сообщения пользователю. */
-export function classifyMicError(error: unknown): VoiceRecorderErrorCode {
-  if (error instanceof DOMException) {
-    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-      return 'denied';
-    }
-    if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-      return 'not-found';
-    }
-  }
-  return 'error';
-}
-
 export class VoiceRecorderEngine {
   private mediaStream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
@@ -72,6 +36,10 @@ export class VoiceRecorderEngine {
   private maxDurationMs = MAX_VOICE_DURATION_MS;
   /** Монотонный номер сессии записи: отсекает устаревший `getUserMedia` после `discard()` (PERF-08). */
   private sessionSeq = 0;
+  /** Ожидающий резолвер `stopCurrentRecorder()`, чтобы `discard()` и `onerror` не подвешивали промис. */
+  private stopWaiter: ((blob: Blob | null) => void) | null = null;
+  /** Единственный промис выполняющейся паузы (защита от повторного входа и гонки). */
+  private pauseInFlight: Promise<VoiceRecordingDraft | null> | null = null;
 
   /** Запустить запись нового сегмента (с нуля или дозапись после паузы). */
   async start(callbacks: RecorderCallbacks): Promise<void> {
@@ -127,9 +95,13 @@ export class VoiceRecorderEngine {
         this.chunks.push(event.data);
       }
     };
+    const startSeq = this.sessionSeq;
     recorder.onerror = () => {
+      this.resolvePendingStop(null);
       this.cleanupStream();
-      callbacks.onError('error');
+      if (startSeq === this.sessionSeq) {
+        callbacks.onError('error');
+      }
     };
 
     this.setupAnalyser(stream);
@@ -139,6 +111,7 @@ export class VoiceRecorderEngine {
     recorder.start();
 
     this.tickTimer = globalThis.setInterval(() => {
+      if (startSeq !== this.sessionSeq) return;
       const elapsed = this.currentDurationMs();
       const level = this.readRmsLevel();
       this.liveLevels.push(level);
@@ -147,9 +120,13 @@ export class VoiceRecorderEngine {
         this.stopping = true;
         void this.pause()
           .then((pausedDraft) => {
-            if (pausedDraft) callbacks.onMaxDurationReached(pausedDraft);
+            if (startSeq === this.sessionSeq && pausedDraft) {
+              callbacks.onMaxDurationReached(pausedDraft);
+            }
           })
-          .catch(() => callbacks.onError('error'));
+          .catch(() => {
+            if (startSeq === this.sessionSeq) callbacks.onError('error');
+          });
       }
     }, 80);
   }
@@ -164,31 +141,44 @@ export class VoiceRecorderEngine {
 
   /** Поставить запись на паузу, освободить микрофон и вернуть черновик для прослушки. */
   async pause(): Promise<VoiceRecordingDraft | null> {
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      const segmentBlob = await this.stopCurrentRecorder();
-      if (segmentBlob && segmentBlob.size > 0) {
-        this.segments.push(segmentBlob);
+    if (this.pauseInFlight) return this.pauseInFlight;
+    const seq = this.sessionSeq;
+    const run = (async (): Promise<VoiceRecordingDraft | null> => {
+      if (this.recorder && this.recorder.state !== 'inactive') {
+        const segmentBlob = await this.stopCurrentRecorder();
+        if (seq !== this.sessionSeq) return null;
+        if (segmentBlob && segmentBlob.size > 0) {
+          this.segments.push(segmentBlob);
+        }
       }
-    }
-    if (this.segments.length === 0) return null;
+      if (seq !== this.sessionSeq || this.segments.length === 0) return null;
 
-    this.revokeDraftUrl();
-    const merged = await mergeAudioSegments(this.segments, this.liveLevels);
-    const durationMs = Math.min(
-      this.maxDurationMs,
-      merged.durationMs ?? Math.max(this.accumulatedMs, 0),
-    );
-    this.accumulatedMs = durationMs;
-    const objectUrl = URL.createObjectURL(merged.blob);
-    this.draft = {
-      blob: merged.blob,
-      objectUrl,
-      mime: merged.mime,
-      ext: merged.ext,
-      durationMs,
-      waveform: merged.waveform,
-    };
-    return this.draft;
+      const merged = await mergeAudioSegments(this.segments, this.liveLevels);
+      // Проверяем поколение ПОСЛЕ декодирования/склейки, до `URL.createObjectURL` и записи `draft` (#1711).
+      if (seq !== this.sessionSeq) return null;
+      const durationMs = Math.min(
+        this.maxDurationMs,
+        merged.durationMs ?? Math.max(this.accumulatedMs, 0),
+      );
+      this.accumulatedMs = durationMs;
+      this.revokeDraftUrl();
+      const objectUrl = URL.createObjectURL(merged.blob);
+      this.draft = {
+        blob: merged.blob,
+        objectUrl,
+        mime: merged.mime,
+        ext: merged.ext,
+        durationMs,
+        waveform: merged.waveform,
+      };
+      return this.draft;
+    })();
+    this.pauseInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.pauseInFlight === run) this.pauseInFlight = null;
+    }
   }
 
   /**
@@ -228,9 +218,12 @@ export class VoiceRecorderEngine {
 
   /** Полностью сбросить запись, освободить микрофон и удалить локальный черновик. */
   discard(): void {
-    // Инвалидируем незавершённый вызов `start()` до освобождения ресурсов (PERF-08).
+    // Инвалидируем незавершённые `start()`/`pause()` и гарантированно резолвим
+    // ожидающий `stopCurrentRecorder()`, исключая вечный deadlock `busyRef` (#1711).
     this.sessionSeq += 1;
+    this.pauseInFlight = null;
     this.stopTimer();
+    this.resolvePendingStop(null);
     if (this.recorder && this.recorder.state !== 'inactive') {
       try {
         this.recorder.ondataavailable = null;
@@ -251,6 +244,13 @@ export class VoiceRecorderEngine {
     this.stopping = false;
   }
 
+  /** Гарантированно завершает ожидающий промис остановки `MediaRecorder`. */
+  private resolvePendingStop(blob: Blob | null): void {
+    const resolve = this.stopWaiter;
+    this.stopWaiter = null;
+    resolve?.(blob);
+  }
+
   private stopCurrentRecorder(): Promise<Blob | null> {
     this.stopTimer();
     const recorder = this.recorder;
@@ -261,20 +261,21 @@ export class VoiceRecorderEngine {
     const elapsed = Math.max(0, Math.round(performance.now() - this.segmentStartedAt));
     this.accumulatedMs += elapsed;
     return new Promise((resolve) => {
+      this.stopWaiter = resolve;
       recorder.onstop = () => {
         const mime = recorder.mimeType || this.mime || 'audio/webm';
         const blob = this.chunks.length > 0 ? new Blob(this.chunks, { type: mime }) : null;
         this.chunks = [];
         this.recorder = null;
         this.cleanupStream();
-        resolve(blob);
+        this.resolvePendingStop(blob);
       };
       try {
         recorder.stop();
       } catch {
         this.recorder = null;
         this.cleanupStream();
-        resolve(null);
+        this.resolvePendingStop(null);
       }
     });
   }

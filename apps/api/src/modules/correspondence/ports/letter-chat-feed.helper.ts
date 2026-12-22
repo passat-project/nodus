@@ -92,6 +92,8 @@ export async function joinLetterAsObserverTx(
 ): Promise<'joined' | 'already_member' | 'forbidden'> {
   const [locked] = await tx.$queryRaw<
     {
+      reg_number: string | null;
+      subject: string | null;
       confidential: boolean;
       system_state: string;
       registered_at: Date | null;
@@ -102,7 +104,7 @@ export async function joinLetterAsObserverTx(
       created_by: string;
     }[]
   >(Prisma.sql`
-    SELECT confidential, system_state, registered_at, deleted_at,
+    SELECT reg_number, subject, confidential, system_state, registered_at, deleted_at,
            addressee_id, executor_id, resolver_id, created_by
     FROM letters WHERE id = ${letterId}::uuid FOR UPDATE
   `);
@@ -115,10 +117,11 @@ export async function joinLetterAsObserverTx(
   ) {
     return 'forbidden';
   }
-  const existing = await tx.letterParticipant.findFirst({
-    where: { letterId, userId },
+  const participants = await tx.letterParticipant.findMany({
+    where: { letterId },
     select: { userId: true },
   });
+  const existing = participants.some((p) => p.userId === userId);
   if (
     locked.addressee_id === userId ||
     locked.executor_id === userId ||
@@ -134,10 +137,30 @@ export async function joinLetterAsObserverTx(
     update: {},
   });
   if (eventBus) {
+    const audience = [
+      ...new Set(
+        [
+          locked.addressee_id,
+          locked.executor_id,
+          locked.resolver_id,
+          locked.created_by,
+          ...participants.map((p) => p.userId),
+          userId,
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    ];
     await eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-      { letterId, addedUserIds: [userId], removedUserIds: [] },
+      {
+        letterId,
+        added: [userId],
+        removed: [],
+        role: 'observer' as const,
+        regNumber: locked.reg_number,
+        subject: locked.subject,
+        audience,
+      },
       { actorId: userId, aggregateType: 'letter', aggregateId: letterId },
     );
   }
@@ -180,6 +203,66 @@ export async function resolveTextDeniedLetterIds(
         const pid = denied.has(id) ? null : (byId.get(id)?.projectId ?? null);
         if (pid && states.get(pid)?.visibility !== 'open') denied.add(id);
       }
+    }
+  }
+  return denied;
+}
+
+/** Собирает членов беседы письма без дублей: чистые наблюдатели входят с `muted: true` (#463, #440). */
+export function buildLetterRosterMembers(
+  activeIds: readonly (string | null | undefined)[],
+  participants: readonly { userId: string; role: string }[],
+): { userId: string; muted: boolean }[] {
+  const members = new Map<string, boolean>();
+  for (const userId of activeIds) {
+    if (userId) members.set(userId, false);
+  }
+  for (const item of participants) {
+    const prev = members.get(item.userId);
+    const isObserver = item.role === 'observer';
+    if (prev === undefined) members.set(item.userId, isObserver);
+    else if (!isObserver) members.set(item.userId, false);
+  }
+  return [...members].map(([userId, muted]) => ({ userId, muted }));
+}
+
+/** Фильтрует состав беседы письма по активным сотрудникам (#1711). */
+export async function filterLetterRosterActive(
+  roster: { ownerId: string; ownerActive?: boolean; members: { userId: string; muted: boolean }[] },
+  userProfiles?: { filterActiveUserIds(ids: readonly string[]): Promise<string[]> },
+): Promise<{
+  ownerId: string;
+  ownerActive?: boolean;
+  members: { userId: string; muted: boolean }[];
+}> {
+  if (!userProfiles) return roster;
+  const allIds = [...new Set([roster.ownerId, ...roster.members.map((m) => m.userId)])];
+  if (allIds.length === 0) return roster;
+  const activeSet = new Set(await userProfiles.filterActiveUserIds(allIds));
+  return {
+    ownerId: roster.ownerId,
+    ownerActive: activeSet.has(roster.ownerId),
+    members: roster.members.filter((m) => activeSet.has(m.userId)),
+  };
+}
+
+/** Определяет письма, недоступные не-участникам в «Ленте» и «Витрине» проекта (#1711). */
+export async function resolveNonPublicLetterIds(
+  ids: readonly string[],
+  loadDenied: (unique: readonly string[]) => Promise<Set<string>>,
+  loadStates: (
+    unique: readonly string[],
+  ) => Promise<
+    Map<string, { confidential: boolean; deletedAt: Date | null; registeredAt: Date | null }>
+  >,
+): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Set();
+  const [denied, states] = await Promise.all([loadDenied(unique), loadStates(unique)]);
+  for (const id of unique) {
+    const st = states.get(id);
+    if (!st || st.confidential || st.deletedAt !== null || st.registeredAt === null) {
+      denied.add(id);
     }
   }
   return denied;

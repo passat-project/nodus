@@ -16,11 +16,18 @@ function makeDeps(available = true) {
   const repo = {
     markAttachmentsPending: vi.fn().mockResolvedValue(undefined),
     findAttachmentForTranscription: vi.fn(),
-    applyTranscriptionByFileId: vi.fn(),
+    findLiveCandidatesByFileId: vi.fn().mockResolvedValue([]),
+    applyTranscriptionByAttachmentIds: vi.fn().mockResolvedValue([]),
+    clearAttachmentsTranscript: vi.fn().mockResolvedValue(undefined),
     tryMarkForRetry: vi.fn(),
   };
   const conversations = {
     findMembership: vi.fn().mockResolvedValue({ role: 'member' }),
+    findTypeAndPermissions: vi.fn().mockResolvedValue({
+      type: 'group',
+      projectId: null,
+      permissions: null,
+    }),
   };
   const queue = {
     enqueue: vi.fn().mockResolvedValue(undefined),
@@ -95,7 +102,7 @@ describe('VoiceTranscribeService (#1241)', () => {
     expect(out.find((a) => a.id === 'att-long')?.transcriptStatus).toBe('none');
   });
 
-  it('processJob расшифровывает файл, обновляет все копии по fileId и эмитит chat.voice_transcribed', async () => {
+  it('processJob расшифровывает файл, обновляет только неконфиденциальные копии и не кладёт transcriptText в events.payload', async () => {
     const { service, repo, eventBus, tx } = makeDeps(true);
     repo.findAttachmentForTranscription.mockResolvedValue({
       id: 'att-1',
@@ -108,15 +115,19 @@ describe('VoiceTranscribeService (#1241)', () => {
       transcriptText: null,
       deleted: false,
     });
-    repo.applyTranscriptionByFileId.mockResolvedValue([
+    repo.findLiveCandidatesByFileId.mockResolvedValue([
+      { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
+      { attachmentId: 'att-copy', messageId: 'msg-copy', conversationId: 'conv-2' },
+    ]);
+    repo.applyTranscriptionByAttachmentIds.mockResolvedValue([
       { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
       { attachmentId: 'att-copy', messageId: 'msg-copy', conversationId: 'conv-2' },
     ]);
 
     await service.processJob('att-1', 'file-1');
 
-    expect(repo.applyTranscriptionByFileId).toHaveBeenCalledWith(
-      'file-1',
+    expect(repo.applyTranscriptionByAttachmentIds).toHaveBeenCalledWith(
+      ['att-1', 'att-copy'],
       'ready',
       'Текст расшифровки',
       tx,
@@ -131,26 +142,33 @@ describe('VoiceTranscribeService (#1241)', () => {
         messageId: 'msg-1',
         attachmentId: 'att-1',
         transcriptStatus: 'ready',
-        transcriptText: 'Текст расшифровки',
         transcriptionMs: 320,
       },
       { aggregateType: 'conversation', aggregateId: 'conv-1' },
     );
   });
 
-  it('markFailedByFileId фиксирует failed и рассылает событие участникам беседы', async () => {
+  it('markFailedByFileId фиксирует failed и рассылает событие участникам беседы без transcriptText', async () => {
     const { service, repo, eventBus, tx } = makeDeps(true);
-    repo.applyTranscriptionByFileId.mockResolvedValue([
+    repo.findLiveCandidatesByFileId.mockResolvedValue([
+      { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
+    ]);
+    repo.applyTranscriptionByAttachmentIds.mockResolvedValue([
       { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
     ]);
 
     await service.markFailedByFileId('file-1');
 
-    expect(repo.applyTranscriptionByFileId).toHaveBeenCalledWith('file-1', 'failed', null, tx);
+    expect(repo.applyTranscriptionByAttachmentIds).toHaveBeenCalledWith(
+      ['att-1'],
+      'failed',
+      null,
+      tx,
+    );
     expect(eventBus.emit).toHaveBeenCalledWith(
       tx,
       CHAT_EVENTS.VOICE_TRANSCRIBED,
-      expect.objectContaining({ transcriptStatus: 'failed', transcriptText: null }),
+      expect.objectContaining({ transcriptStatus: 'failed' }),
       { aggregateType: 'conversation', aggregateId: 'conv-1' },
     );
   });
@@ -245,14 +263,60 @@ describe('VoiceTranscribeService (#1241)', () => {
       transcriptText: null,
       deleted: false,
     });
-    repo.applyTranscriptionByFileId.mockResolvedValue([]);
+    repo.findLiveCandidatesByFileId.mockResolvedValue([
+      { attachmentId: 'att-big', messageId: 'msg-1', conversationId: 'conv-1' },
+    ]);
+    repo.applyTranscriptionByAttachmentIds.mockResolvedValue([]);
 
     await service.processJob('att-big', 'file-big');
-    expect(repo.applyTranscriptionByFileId).toHaveBeenCalledWith(
-      'file-big',
+    expect(repo.applyTranscriptionByAttachmentIds).toHaveBeenCalledWith(
+      ['att-big'],
       'ready',
       'я'.repeat(MAX_TRANSCRIPT_CHARS),
       tx,
     );
+  });
+
+  it('processJob и retry блокируют расшифровку в конфиденциальных беседах и очищают конфиденциальные копии (#1711)', async () => {
+    const deps = makeDeps(true);
+    const projectReader = {
+      knowledgeStates: vi.fn().mockResolvedValue(new Map([['p-secret', { visibility: 'secret' }]])),
+    };
+    const secretService = new VoiceTranscribeService(
+      deps.transcriber,
+      deps.repo as never,
+      deps.conversations as never,
+      deps.queue as never,
+      deps.txRunner as never,
+      deps.eventBus as never,
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+      undefined,
+      undefined,
+      projectReader as never,
+    );
+    deps.conversations.findTypeAndPermissions.mockResolvedValue({
+      type: 'project_chat',
+      projectId: 'p-secret',
+      permissions: null,
+    });
+
+    await expect(secretService.retry('u-1', 'conv-sec', 'msg-1', 'att-1')).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+
+    deps.repo.findAttachmentForTranscription.mockResolvedValue({
+      id: 'att-sec',
+      messageId: 'msg-1',
+      conversationId: 'conv-sec',
+      fileId: 'file-sec',
+      mime: 'audio/webm',
+      durationMs: 10_000,
+      transcriptStatus: 'pending',
+      transcriptText: null,
+      deleted: false,
+    });
+    await secretService.processJob('att-sec', 'file-sec');
+    expect(deps.transcriber.transcribe).not.toHaveBeenCalled();
+    expect(deps.repo.clearAttachmentsTranscript).toHaveBeenCalledWith(['att-sec'], deps.tx);
   });
 });

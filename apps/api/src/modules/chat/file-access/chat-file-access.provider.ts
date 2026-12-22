@@ -1,20 +1,48 @@
 import { Injectable, Optional } from '@nestjs/common';
+import type { ConversationMemberRole } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
 } from '../../../core/ports/file-access.port.js';
-import { ChatFileAccessRepository } from './chat-file-access.repository.js';
+import { can, parsePermissions } from '../permissions.js';
+import {
+  ChatFileAccessRepository,
+  type ChatFileMemberConversationRow,
+} from './chat-file-access.repository.js';
 
 /**
- * Контрибьютор прав chat для движка просмотра файлов (#138): файл виден
- * участникам бесед, где он приложен к сообщению. Право правки = право
- * контекста: участник беседы может править вложение (ко-эдитинг модели
- * Битрикс24; вложение принадлежит беседе, а не автору сообщения).
+ * Проверяет, даёт ли данная беседа участнику право на редактирование офисных
+ * вложений без привлечения внешних модулей (#1711):
+ * - закрытые сущности (`entityClosed === true`) — только чтение;
+ * - проектный канал (`project_channel` с `projectId !== null`) оценивается
+ *   отдельным контрибьютором `ProjectChannelFileAccess` в `ChatModule`
+ *   (через `PROJECT_CHAT_READER.canPost`), поэтому здесь всегда `false`;
+ * - для ручных каналов (`company_news`, каналы без проекта) и остальных бесед
+ *   проверяется матрица `can(role, permissions, 'post')`.
+ */
+/** Проверяет, что строковое значение из БД является валидной ролью участника беседы. */
+function isMemberRole(role: string): role is ConversationMemberRole {
+  return role === 'owner' || role === 'admin' || role === 'member';
+}
+
+function canEditInChatConversation(row: ChatFileMemberConversationRow): boolean {
+  if (row.entityClosed) return false;
+  if (row.type === 'project_channel' && row.projectId !== null) return false;
+  if (!isMemberRole(row.role)) return false;
+  return can(row.role, parsePermissions(row.permissions), 'post');
+}
+
+/**
+ * Контрибьютор прав chat для движка просмотра файлов (#138, #1711): файл виден
+ * участникам бесед, где он приложен к сообщению. Право правки выдаётся только
+ * при наличии права публикации (`permissions.post` / `ProjectChannelFileAccess`)
+ * и незакрытой сущности (`!entityClosed`).
  *
- * Самодостаточен внутри `@Global()` `ChatFileAccessModule`; приватность текста
- * проектных бесед (ADR-0050) проверяет `ProjectChatConfidentialFileAccess` в `ChatModule`.
+ * Самодостаточен внутри `@Global()` `ChatFileAccessModule`; права правки в
+ * проектных каналах (`ProjectChannelFileAccess`) и приватность текста проектных
+ * бесед (`ProjectChatConfidentialFileAccess`) живут в `ChatModule`.
  */
 @Injectable()
 export class ChatFileAccess implements FileAccessContributor {
@@ -41,10 +69,18 @@ export class ChatFileAccess implements FileAccessContributor {
     if (this.featureFlags && !(await this.featureFlags.isEnabled('chat'))) {
       return { canView: false, canEdit: false, deny: true };
     }
-    for (const conversationId of conversationIds) {
-      const role = await this.repository.membershipRole(conversationId, userId);
-      if (role) return { canView: true, canEdit: true };
+
+    const memberConversations = await this.repository.memberConversationsByFileId(fileId, userId);
+    if (memberConversations.length === 0) {
+      return { canView: false, canEdit: false, deny: true };
     }
-    return { canView: false, canEdit: false, deny: true };
+    const canEdit = memberConversations.some((row) => canEditInChatConversation(row));
+    if (canEdit) {
+      return { canView: true, canEdit: true };
+    }
+    // Просмотр разрешён, но редактирование через owner-fallback закрыто (`deny: true`):
+    // если у пользователя есть право публикации в проектном канале или другой контекст
+    // даёт `canEdit: true`, `evaluateFileAccess` объединит их через `contextCanEdit`.
+    return { canView: true, canEdit: false, deny: true };
   }
 }

@@ -14,6 +14,7 @@ import { formatTime, withoutPatronymic } from '../lib/format.js';
 import { usePins } from './pin-mutations.js';
 
 import { useUnpinDialog } from './dialog-stores.js';
+import { useCanPinMessages } from './use-can-moderate.js';
 import { useJumpStore } from './jump-store.js';
 
 /** Выдержка закрепа: текст или подпись медиа (канон Telegram: бар показывает
@@ -51,13 +52,18 @@ function pinSnippet(
 export function PinBar({
   conversationId,
   onOpenThread,
+  canUnpin,
 }: {
   conversationId: string;
   /** Закреп-ответ из треда канала: клик открывает окно треда. */
   onOpenThread?: (rootId: string) => void;
+  /** Явное переопределение права открепления (для проектного канала с `canPost`). */
+  canUnpin?: boolean;
 }) {
   const { data: pins } = usePins(conversationId);
   const ask = useUnpinDialog((s) => s.ask);
+  const canPinFromConv = useCanPinMessages(conversationId);
+  const canUnpinEffective = canUnpin ?? canPinFromConv;
   const [index, setIndex] = useState(0);
 
   const count = pins?.length ?? 0;
@@ -181,34 +187,38 @@ export function PinBar({
                       )}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => ask(conversationId, p.message.id)}
-                    aria-label={ui.chat.unpin}
-                    title={ui.chat.unpin}
-                    className={cn(
-                      'shrink-0 rounded-md p-1 text-muted-foreground transition-colors',
-                      'hover:bg-accent hover:text-foreground',
-                    )}
-                  >
-                    <PinOff className="size-3.5" strokeWidth={1.75} />
-                  </button>
+                  {canUnpinEffective ? (
+                    <button
+                      type="button"
+                      onClick={() => ask(conversationId, p.message.id)}
+                      aria-label={ui.chat.unpin}
+                      title={ui.chat.unpin}
+                      className={cn(
+                        'shrink-0 rounded-md p-1 text-muted-foreground transition-colors',
+                        'hover:bg-accent hover:text-foreground',
+                      )}
+                    >
+                      <PinOff className="size-3.5" strokeWidth={1.75} />
+                    </button>
+                  ) : null}
                 </span>
               </li>
             ))}
           </ul>
         </PopoverContent>
       </Popover>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="shrink-0 text-muted-foreground"
-        aria-label={ui.chat.unpin}
-        title={ui.chat.unpin}
-        onClick={() => ask(conversationId, message.id)}
-      >
-        <PinOff />
-      </Button>
+      {canUnpinEffective ? (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0 text-muted-foreground"
+          aria-label={ui.chat.unpin}
+          title={ui.chat.unpin}
+          onClick={() => ask(conversationId, message.id)}
+        >
+          <PinOff />
+        </Button>
+      ) : null}
     </div>
   );
 }

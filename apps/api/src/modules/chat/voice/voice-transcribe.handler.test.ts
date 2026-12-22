@@ -13,7 +13,10 @@ describe('VoiceTranscribeOnSentHandler (#1241)', () => {
         { id: 'a3', fileId: 'f3', kind: 'image', transcriptStatus: null },
       ]),
     };
-    const service = { isAvailable: vi.fn(() => true) };
+    const service = {
+      isAvailable: vi.fn(() => true),
+      isConversationConfidential: vi.fn().mockResolvedValue(false),
+    };
     const queue = { enqueue: vi.fn().mockResolvedValue(undefined) };
 
     const handler = new VoiceTranscribeOnSentHandler(
@@ -33,6 +36,33 @@ describe('VoiceTranscribeOnSentHandler (#1241)', () => {
 
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
     expect(queue.enqueue).toHaveBeenCalledWith('a1', 'f1');
+  });
+
+  it('пропускает постановку в очередь для конфиденциальной беседы (#1711)', async () => {
+    const messages = { attachmentsFor: vi.fn() };
+    const service = {
+      isAvailable: vi.fn(() => true),
+      isConversationConfidential: vi.fn().mockResolvedValue(true),
+    };
+    const queue = { enqueue: vi.fn() };
+    const handler = new VoiceTranscribeOnSentHandler(
+      messages as never,
+      service as never,
+      queue as never,
+    );
+
+    await handler.handle({
+      id: 'ev-conf',
+      type: CHAT_EVENTS.MESSAGE_SENT,
+      actorId: 'u-1',
+      aggregateType: 'conversation',
+      aggregateId: 'conv-secret',
+      payload: { conversationId: 'conv-secret', messageId: 'msg-secret' },
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(messages.attachmentsFor).not.toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
   it('не читает БД и не ставит задачи при выключенном STT', async () => {

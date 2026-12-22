@@ -50,7 +50,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
   roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null> {
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null> {
     return this.base.roster(projectId, tx);
   }
 

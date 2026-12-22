@@ -244,10 +244,10 @@ export class TasksQueryRepository {
     });
   }
 
-  /** Номер, название и typeId задач по id (ссылки чата). */
+  /** Номер, название и typeId живых задач по id (ссылки чата, #1711). */
   findRefs(taskIds: string[]) {
     return this.prisma.task.findMany({
-      where: { id: { in: taskIds } },
+      where: { id: { in: taskIds }, deletedAt: null },
       select: {
         id: true,
         number: true,

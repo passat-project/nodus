@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -8,7 +8,11 @@ import { PinoLogger } from 'nestjs-pino';
 
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import { VOICE_WAVEFORM_BARS } from '../messages/attachments.constants.js';
-import { defaultVideoTools, type VideoTools } from '../messages/video-thumbnail.js';
+import {
+  defaultVideoTools,
+  isToolBinaryNotFoundError,
+  type VideoTools,
+} from '../messages/video-thumbnail.js';
 import {
   computeWaveformFromPcm16,
   isVoiceDurationAllowed,
@@ -23,6 +27,83 @@ const DEFAULT_MAX_QUEUED_PROBES = 6;
 /** Ограничение памяти декодера ffmpeg (256 МиБ) и длительности PCM-выгрузки (10 мин + 10 с). */
 const FFMPEG_MAX_ALLOC = '268435456';
 const FFMPEG_MAX_SECONDS = '610';
+
+/** Белый список допустимых аудио-демуксеров для `ffprobe`/`ffmpeg` (#1711). */
+export const VOICE_FORMAT_WHITELIST = 'ogg,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,aac';
+const ALLOWED_VOICE_FORMAT_TOKENS = new Set(VOICE_FORMAT_WHITELIST.split(','));
+
+/**
+ * Проверяет magic bytes начала файла (первые 16 байт) на принадлежность к
+ * поддерживаемому аудиоконтейнеру (OGG, WebM/Matroska, MP4/M4A, WAV, MP3, AAC ADTS, #1711).
+ */
+export function hasValidVoiceMagicBytes(header: Buffer): boolean {
+  if (header.length < 4) return false;
+  // OGG (`OggS`)
+  if (header[0] === 0x4f && header[1] === 0x67 && header[2] === 0x67 && header[3] === 0x53) {
+    return true;
+  }
+  // WebM / Matroska EBML (`1A 45 DF A3`)
+  if (header[0] === 0x1a && header[1] === 0x45 && header[2] === 0xdf && header[3] === 0xa3) {
+    return true;
+  }
+  // WAV (`RIFF....WAVE`)
+  if (
+    header.length >= 12 &&
+    header[0] === 0x52 &&
+    header[1] === 0x49 &&
+    header[2] === 0x46 &&
+    header[3] === 0x46 &&
+    header[8] === 0x57 &&
+    header[9] === 0x41 &&
+    header[10] === 0x56 &&
+    header[11] === 0x45
+  ) {
+    return true;
+  }
+  // ISO BMFF / MP4 / M4A (`....ftyp`)
+  if (
+    header.length >= 8 &&
+    header[4] === 0x66 &&
+    header[5] === 0x74 &&
+    header[6] === 0x79 &&
+    header[7] === 0x70
+  ) {
+    return true;
+  }
+  // MP3 (`ID3`)
+  if (header[0] === 0x49 && header[1] === 0x44 && header[2] === 0x33) {
+    return true;
+  }
+  // MP3 / AAC ADTS frame sync (`11111111 111xxxxx`)
+  if (header[0] === 0xff && (header[1]! & 0xe0) === 0xe0) {
+    return true;
+  }
+  return false;
+}
+
+/** Проверяет, что `format.format_name` из `ffprobe` входит в белый список аудио-демуксеров. */
+function isAllowedProbeFormat(json: unknown): boolean {
+  if (!json || typeof json !== 'object') return false;
+  const format = (json as { format?: { format_name?: unknown } }).format;
+  if (!format || typeof format.format_name !== 'string') return true;
+  const names = format.format_name
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return names.length > 0 && names.some((name) => ALLOWED_VOICE_FORMAT_TOKENS.has(name));
+}
+
+/** Читает первые 16 байт файла для проверки magic bytes до запуска `ffprobe`. */
+async function readMagicHeader(filePath: string): Promise<Buffer> {
+  const handle = await open(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(16);
+    const { bytesRead } = await handle.read(buf, 0, 16, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Результат серверной проверки голосового файла через `ffprobe` (и опционально `ffmpeg`). */
 export type VoiceProbeOutcome =
@@ -93,8 +174,14 @@ export class VoiceProbeService {
       dir = await mkdtemp(path.join(tmpdir(), 'nodus-voice-'));
       const filePath = path.join(dir, 'input.audio');
       const content = await this.storage.get(fileId);
-      if (!content) return { status: 'unavailable' };
+      // Отсутствие сохранённого файла — не `unavailable`, а ошибка проверки (fail-closed, #1711).
+      if (!content) return { status: 'invalid', reason: 'no_audio_stream' };
       await pipeline(content.stream, createWriteStream(filePath));
+      const header = await readMagicHeader(filePath);
+      if (!hasValidVoiceMagicBytes(header)) {
+        this.logger.warn({ fileId }, 'Загруженный голосовой файл не прошёл проверку magic bytes');
+        return { status: 'invalid', reason: 'no_audio_stream' };
+      }
       const { stdout } = await tools.run(
         tools.ffprobe,
         [
@@ -102,6 +189,8 @@ export class VoiceProbeService {
           'error',
           '-protocol_whitelist',
           'file',
+          '-format_whitelist',
+          VOICE_FORMAT_WHITELIST,
           '-probesize',
           '1000000',
           '-analyzeduration',
@@ -120,6 +209,9 @@ export class VoiceProbeService {
       } catch {
         return { status: 'invalid', reason: 'no_audio_stream' };
       }
+      if (!isAllowedProbeFormat(json)) {
+        return { status: 'invalid', reason: 'no_audio_stream' };
+      }
       const probe = parseAudioProbe(json);
       if (!probe) {
         return { status: 'invalid', reason: 'no_audio_stream' };
@@ -132,9 +224,9 @@ export class VoiceProbeService {
         : null;
       return { status: 'ok', probe, waveform };
     } catch (error) {
+      // Отличаем строго `ENOENT` самого `spawn` бинаря от подстроки `ENOENT` в stderr `ffprobe` (#1711).
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      const msg = error instanceof Error ? error.message : String(error);
-      if (code === 'ENOENT' || /ENOENT/i.test(msg)) {
+      if (isToolBinaryNotFoundError(error) || code === 'ENOENT') {
         this.logger.debug(
           { fileId },
           'ffprobe недоступен в окружении — используем метаданные клиента',
@@ -170,6 +262,8 @@ export class VoiceProbeService {
           FFMPEG_MAX_ALLOC,
           '-protocol_whitelist',
           'file',
+          '-format_whitelist',
+          VOICE_FORMAT_WHITELIST,
           '-i',
           filePath,
           '-vn',

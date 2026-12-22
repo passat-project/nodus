@@ -198,13 +198,18 @@ export class ProjectVaultService {
         ? this.letterChat.visibleLetterIdsInProject(actor, projectId, candidateLetterIds)
         : Promise.resolve([]),
     ]);
+    // Для не-участников витрины скрываем также `restricted`-задачи и незарегистрированные письма (#1711).
     const [confTasks, confLetters] = await Promise.all([
-      visibleTaskIds.length > 0 && this.taskChat?.confidentialTaskIds
-        ? this.taskChat.confidentialTaskIds(visibleTaskIds)
-        : Promise.resolve(new Set<string>()),
-      visibleLetterIds.length > 0 && this.letterChat
-        ? this.letterChat.textDeniedLetterIds(visibleLetterIds)
-        : Promise.resolve(new Set<string>()),
+      visibleTaskIds.length > 0 && this.taskChat?.nonPublicTaskIds
+        ? this.taskChat.nonPublicTaskIds(visibleTaskIds)
+        : visibleTaskIds.length > 0 && this.taskChat?.confidentialTaskIds
+          ? this.taskChat.confidentialTaskIds(visibleTaskIds)
+          : Promise.resolve(new Set<string>()),
+      visibleLetterIds.length > 0 && this.letterChat?.nonPublicLetterIds
+        ? this.letterChat.nonPublicLetterIds(visibleLetterIds)
+        : visibleLetterIds.length > 0 && this.letterChat
+          ? this.letterChat.textDeniedLetterIds(visibleLetterIds)
+          : Promise.resolve(new Set<string>()),
     ]);
     const visibleTaskSet = new Set(visibleTaskIds);
     const visibleLetterSet = new Set(visibleLetterIds);

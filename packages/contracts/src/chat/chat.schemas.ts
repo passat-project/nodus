@@ -42,28 +42,15 @@ export type ConversationType = z.infer<typeof conversationTypeSchema>;
 export const companySystemChatKeySchema = z.enum(['company_general', 'company_news']);
 export type CompanySystemChatKey = z.infer<typeof companySystemChatKeySchema>;
 
-export const messageReactionSchema = z.object({
-  emoji: z.string().min(1),
-  count: z.number().int().min(1),
-  mine: z.boolean(),
-  /** Поставившие реакцию (в порядке постановки): тултип чипа — аватар+ФИО
-   *  (вердикт владельца 27.09, реф Битрикс24). Инвариант: count === users.length. */
-  users: z.array(userRefSchema),
-});
+import { messageReactionSchema } from './chat-reactions.schema.js';
 
-export type MessageReaction = z.infer<typeof messageReactionSchema>;
-
-/** Задел ЛИНИИ РЕАКЦИЙ (вердикт 24.09: реакции в компании — необходимость;
- *  контракт отображения уже выше: message.reactions c mine): toggle своей
- *  реакции. Эндпоинт и пикер придут со своей линией — схема готова заранее,
- *  чтобы без сюрпризов и переименований. */
-export const messageReactionToggleBodySchema = z.object({
-  emoji: z.string().min(1),
-  /** true — снять свою реакцию; по умолчанию поставить. */
-  remove: z.boolean().optional(),
-});
-
-export type MessageReactionToggleBody = z.infer<typeof messageReactionToggleBodySchema>;
+export {
+  MESSAGE_REACTION_EMOJI_MAX_LENGTH,
+  messageReactionSchema,
+  messageReactionToggleBodySchema,
+  type MessageReaction,
+  type MessageReactionToggleBody,
+} from './chat-reactions.schema.js';
 
 /** Данные цитаты-ответа — ЗАМОРОЖЕННЫЙ снапшот на момент отправки (вердикт
  *  владельца 24.09: «нужно видеть то, на что отвечал сотрудник»; правка
@@ -446,7 +433,11 @@ export const createConversationBodySchema = z.object({
   visibility: z.enum(['closed', 'open']).optional(),
   /** Без создателя: сервер добавляет владельца первым участником (role=owner). */
   memberIds: z.array(z.uuid()).max(200).optional(),
-  permissions: conversationPermissionsSchema.partial().optional(),
+  permissions: conversationPermissionsSchema
+    .omit({ manageSettings: true })
+    .extend({ manageSettings: z.literal('owner') })
+    .partial()
+    .optional(),
 });
 export type CreateConversationBody = z.infer<typeof createConversationBodySchema>;
 

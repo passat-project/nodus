@@ -13,6 +13,8 @@ export const LETTER_CHAT_READER = Symbol('LETTER_CHAT_READER');
 /** Состав беседы письма: адресат — владелец, участники — члены. */
 export interface LetterChatRoster {
   ownerId: string;
+  /** Признак активности владельца (`false`, если `ownerId` деактивирован и не должен возвращаться в чат, #1711). */
+  ownerActive?: boolean;
   members: { userId: string; muted: boolean }[];
 }
 
@@ -112,9 +114,15 @@ export interface LetterChatReader {
   /**
    * Возвращает `true`, только если письмо живо, не конфиденциально и уже
    * зарегистрировано: незарегистрированные письма не рассылают `chat.project_activity`
-   * всему составу проекта (#456).
+   * и не открываются не-участникам в «Ленте»/«Витрине» проекта (#456, #1711).
    */
   isPublicToProject?(letterId: string): Promise<boolean>;
+
+  /**
+   * Батчево возвращает id писем из пачки, недоступных не-участникам проекта
+   * (конфиденциальные, незарегистрированные, удалённые/отсутствующие или из секретных проектов, #1711).
+   */
+  nonPublicLetterIds?(ids: readonly string[]): Promise<Set<string>>;
 
   /** Добавляет участника проекта в обсуждение неконфиденциального зарегистрированного письма (#456). */
   joinAsObserver?(

@@ -96,7 +96,10 @@ export function runTool(
     child.stderr.on('data', (chunk: Buffer) => {
       stderr = `${stderr}${chunk.toString('utf8')}`.slice(-STDERR_KEEP_CHARS);
     });
-    child.on('error', (error) => finish(error));
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') finish(new ToolBinaryNotFoundError(bin, error));
+      else finish(error);
+    });
     child.on('close', (code) => {
       if (code === 0) finish(undefined, { stdout, stderr });
       else finish(new Error(`${path.basename(bin)}: код ${code}: ${stderr.slice(-500)}`));
@@ -108,6 +111,33 @@ export function runTool(
 export function posterPositionSeconds(durationMs: number | null): number {
   const seconds = (durationMs ?? 5_000) / 1000;
   return Math.min(Math.max(seconds * POSTER_POSITION_RATIO, 0.1), POSTER_POSITION_MAX_SECONDS);
+}
+
+/** Белый список допустимых демуксеров видео для `ffprobe`/`ffmpeg` (#1711). */
+export const VIDEO_FORMAT_WHITELIST = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv,ogg';
+
+/** Явная ошибка отсутствия бинаря (`spawn ENOENT`), отличимая от stderr самого процесса (#1711). */
+export class ToolBinaryNotFoundError extends Error {
+  readonly code = 'ENOENT';
+  readonly isBinaryNotFound = true;
+  constructor(bin: string, cause?: unknown) {
+    super(`spawn ${path.basename(bin)} ENOENT`, { cause });
+    this.name = 'ToolBinaryNotFoundError';
+  }
+}
+
+/** Проверяет, вызвана ли ошибка именно отсутствием бинаря при `spawn` (а не stderr утилиты). */
+export function isToolBinaryNotFoundError(error: unknown): boolean {
+  if (error instanceof ToolBinaryNotFoundError) return true;
+  if (
+    error &&
+    typeof error === 'object' &&
+    'isBinaryNotFound' in error &&
+    (error as { isBinaryNotFound?: unknown }).isBinaryNotFound === true
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -138,6 +168,8 @@ export async function buildVideoPoster(
         // сходит по адресу из пользовательского файла (SSRF, security #250).
         '-protocol_whitelist',
         'file',
+        '-format_whitelist',
+        VIDEO_FORMAT_WHITELIST,
         '-print_format',
         'json',
         '-show_streams',
@@ -169,6 +201,8 @@ export async function buildVideoPoster(
         // Тот же whitelist, что у ffprobe: только локальный файл.
         '-protocol_whitelist',
         'file',
+        '-format_whitelist',
+        VIDEO_FORMAT_WHITELIST,
         '-max_alloc',
         FFMPEG_MAX_ALLOC,
         '-threads',

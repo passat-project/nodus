@@ -152,6 +152,13 @@ export class AttachmentsService {
               : 'Uploaded file does not contain a valid audio stream',
           );
         }
+        // Fail-closed в production (#1711): без работающего `ffprobe` не принимаем непроверенное аудио.
+        if (outcome.status === 'unavailable' && process.env.NODE_ENV === 'production') {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Voice audio verification is unavailable',
+          );
+        }
         if (outcome.status === 'ok') {
           if (outcome.probe.durationMs !== null) {
             durationMs = outcome.probe.durationMs;

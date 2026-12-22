@@ -97,4 +97,49 @@ describe('socket-client: комната беседы со счётчиком х�
       ).length,
     ).toBe(1);
   });
+
+  it('компенсирует conv:leave при гонке ack после ухода и поддерживает rejoinConversation (#1711)', async () => {
+    const { joinConversation, leaveConversation, rejoinConversation } =
+      await import('./socket-client.js');
+
+    let deferredAck!: (res: { ok?: boolean; error?: string }) => void;
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        if (ack) deferredAck = ack;
+      },
+    );
+    joinConversation('c-race');
+    leaveConversation('c-race');
+    deferredAck({ ok: true });
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:leave' && (p as { conversationId?: string })?.conversationId === 'c-race',
+      ).length,
+    ).toBe(2);
+
+    // После forbidden хост ещё держит refcount — rejoinConversation заново отправляет conv:join.
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        ack?.({ ok: false, error: 'forbidden' });
+      },
+    );
+    joinConversation('c-rejoin');
+    rejoinConversation('c-rejoin');
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:join' && (p as { conversationId?: string })?.conversationId === 'c-rejoin',
+      ).length,
+    ).toBe(2);
+    leaveConversation('c-rejoin');
+  });
 });

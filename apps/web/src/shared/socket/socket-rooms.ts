@@ -5,12 +5,22 @@ const joinedConversations = new Set<string>();
 /** Счётчик хостов одной беседы (#351): беседа может быть открыта сразу в
  *  мессенджере и в карточке задачи — закрытие одного хоста не выводит другой из комнаты. */
 const conversationRoomRefs = new Map<string, number>();
+/** Поколение подписки per-conversation (#1711): отсекает запоздалые `ack` при быстром join/leave. */
+const joinGenerations = new Map<string, number>();
+/** Глобальное поколение сессии для защиты от запоздалых `ack` после `resetConversationRooms`. */
+let sessionGeneration = 0;
 /** Таймеры и счётчики повторов `conv:join` при `rate_limited`/`unavailable` (W1-12). */
 const joinRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const joinRetryAttempts = new Map<string, number>();
 
 const JOIN_RETRY_BASE_MS = 250;
 const JOIN_RETRY_MAX_ATTEMPTS = 5;
+
+function bumpGeneration(conversationId: string): number {
+  const next = (joinGenerations.get(conversationId) ?? 0) + 1;
+  joinGenerations.set(conversationId, next);
+  return next;
+}
 
 function clearJoinRetry(conversationId: string): void {
   const timer = joinRetryTimers.get(conversationId);
@@ -26,11 +36,13 @@ export function getJoinedConversations(): ReadonlySet<string> {
 
 /** Очищает все подписки и таймеры повтора `conv:join` при разрыве сессии. */
 export function resetConversationRooms(): void {
+  sessionGeneration += 1;
   for (const timer of joinRetryTimers.values()) clearTimeout(timer);
   joinRetryTimers.clear();
   joinRetryAttempts.clear();
   joinedConversations.clear();
   conversationRoomRefs.clear();
+  joinGenerations.clear();
 }
 
 /** Повторно отправляет `conv:join` по всем активным беседам после `connect`. */
@@ -49,31 +61,65 @@ export function joinConversationRoom(conversationId: string, getSocket: () => So
   emitConversationJoin(conversationId, getSocket);
 }
 
+/**
+ * Повторный `conv:join` без изменения refcount (#1711): используется после
+ * `POST /chat/conversations/:id/join`, когда хост уже смонтирован, но первый
+ * `conv:join` получил `forbidden` до вступления в беседу.
+ */
+export function rejoinConversationRoom(
+  conversationId: string,
+  getSocket: () => Socket | null,
+): void {
+  if ((conversationRoomRefs.get(conversationId) ?? 0) <= 0) return;
+  if (joinedConversations.has(conversationId)) return;
+  joinedConversations.add(conversationId);
+  clearJoinRetry(conversationId);
+  emitConversationJoin(conversationId, getSocket);
+}
+
 /** Отписка от комнаты беседы при закрытии последнего хоста. */
 export function leaveConversationRoom(
   conversationId: string,
   getSocket: () => Socket | null,
 ): void {
-  const refs = (conversationRoomRefs.get(conversationId) ?? 1) - 1;
+  const currentRefs = conversationRoomRefs.get(conversationId);
+  if (currentRefs === undefined) return;
+  const refs = currentRefs - 1;
   if (refs > 0) {
     conversationRoomRefs.set(conversationId, refs);
     return;
   }
   conversationRoomRefs.delete(conversationId);
   joinedConversations.delete(conversationId);
+  bumpGeneration(conversationId);
   clearJoinRetry(conversationId);
   getSocket()?.emit('conv:leave', { conversationId });
 }
 
-/** Отправляет `conv:join` с отложенным backoff-повтором при `rate_limited`/`unavailable`. */
+/** Отправляет `conv:join` с generation-гардом и отложенным backoff-повтором (#1711, W1-12). */
 function emitConversationJoin(conversationId: string, getSocket: () => Socket | null): void {
   const activeSocket = getSocket();
-  if (!activeSocket) return;
+  // Не буферизуем `conv:join` на неподключённом сокете — `connect` сам вызовет `rejoinAllConversations`.
+  if (!activeSocket || activeSocket.connected === false) return;
+  const gen = bumpGeneration(conversationId);
+  const sessGen = sessionGeneration;
   activeSocket.emit(
     'conv:join',
     { conversationId },
     (ack: { ok?: boolean; error?: string } | null) => {
-      if (getSocket() !== activeSocket || !joinedConversations.has(conversationId)) return;
+      const sameSocket = getSocket() === activeSocket && sessGen === sessionGeneration;
+      const isLatest = joinGenerations.get(conversationId) === gen;
+      const stillJoined = joinedConversations.has(conversationId);
+
+      if (!sameSocket || !isLatest || !stillJoined) {
+        // Компенсирующий `conv:leave` при гонке async `conv:join` vs sync `conv:leave` (#1711):
+        // сервер мог добавить комнату уже после ухода клиента — освобождаем слот `convRooms`.
+        if (ack?.ok && !stillJoined) {
+          activeSocket.emit('conv:leave', { conversationId });
+        }
+        return;
+      }
+
       if (ack?.ok) {
         clearJoinRetry(conversationId);
         return;
@@ -87,7 +133,12 @@ function emitConversationJoin(conversationId: string, getSocket: () => Socket | 
           );
           const timer = setTimeout(() => {
             joinRetryTimers.delete(conversationId);
-            if (getSocket() === activeSocket && joinedConversations.has(conversationId)) {
+            if (
+              sessGen === sessionGeneration &&
+              getSocket() === activeSocket &&
+              joinGenerations.get(conversationId) === gen &&
+              joinedConversations.has(conversationId)
+            ) {
               emitConversationJoin(conversationId, getSocket);
             }
           }, delay);

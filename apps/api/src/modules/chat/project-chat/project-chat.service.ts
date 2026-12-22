@@ -233,7 +233,7 @@ export class ProjectChatService {
       type: 'project_channel' | 'project_chat' | 'project_node';
       title: string | null;
       created: boolean;
-      roster: { managerId: string; memberIds: string[] };
+      roster: { managerId: string; managerActive?: boolean; memberIds: string[] };
       actorId: string | null;
       defaultFollowing: boolean;
     },
@@ -241,7 +241,11 @@ export class ProjectChatService {
     const { id, type, title, created, roster, actorId, defaultFollowing } = params;
     const current = await this.repo.members(tx, id);
     const currentSet = new Set(current);
-    const desired = new Set([roster.managerId, ...roster.memberIds]);
+    // Деактивированный руководитель (`managerActive === false`) не возвращается в чат (#1711).
+    const desired = new Set([
+      ...(roster.managerActive === false ? [] : [roster.managerId]),
+      ...roster.memberIds,
+    ]);
     const roleChanges = (await this.repo.roles(tx, id))
       .filter(
         (row) =>

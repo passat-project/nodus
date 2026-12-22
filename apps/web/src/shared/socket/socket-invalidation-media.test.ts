@@ -69,4 +69,24 @@ describe('socket-invalidation: стикеры (#318) и расшифровка �
     invalidator.dispose();
     vi.useRealTimers();
   });
+
+  it('при chat.voice_transcribed(ready) без transcriptText ставит беседу на батч-инвалидацию (#1711)', () => {
+    vi.useFakeTimers();
+    const { client, setQueriesData, invalidateQueries } = fakeQueryClient();
+    const invalidator = createRealtimeInvalidator(client as never);
+    invalidator.handle(
+      envelope('chat.voice_transcribed', {
+        conversationId: CONV,
+        messageId: '00000000-0000-4000-8000-000000000045',
+        attachmentId: '00000000-0000-4000-8000-000000000056',
+        transcriptStatus: 'ready',
+        transcriptionMs: 280,
+      }),
+    );
+    vi.advanceTimersByTime(700);
+    expect(setQueriesData).not.toHaveBeenCalled();
+    expect(invalidateQueries).toHaveBeenCalled();
+    invalidator.dispose();
+    vi.useRealTimers();
+  });
 });

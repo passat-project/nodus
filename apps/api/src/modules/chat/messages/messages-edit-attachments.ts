@@ -176,8 +176,9 @@ export async function attachSendFiles(
         tx,
         input.body.attachmentRenames ?? [],
       );
+  // В конфиденциальных беседах (`skipOcr === true`) не ставим голосовые в STT и вложения в OCR (ADR-0050, #1711).
   const attachments =
-    deps.voiceTranscribe && input.stickerHit === null
+    deps.voiceTranscribe && input.stickerHit === null && !input.skipOcr
       ? await deps.voiceTranscribe.markPendingForSend(claimed as ClaimedAttachmentRow[], tx)
       : claimed;
   if (!input.skipOcr && input.stickerHit === null && attachments.length > 0) {

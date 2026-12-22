@@ -58,7 +58,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       // Включаем удалённые сообщения (`m.deleted_at IS NOT NULL`), чтобы файлы в 30-дневной
       // корзине не теряли домен приватности (#1709); при этом удалённые помечаются `deletedContextOnly`.
       db.$queryRaw<ChatAttachmentUsageRow[]>(Prisma.sql`
-        SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
+        SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.visibility, c.title,
                c.letter_id AS "letterId", c.task_id AS "taskId", c.project_id AS "projectId",
                c.user_min AS "userMin", c.user_max AS "userMax",
                (m.deleted_at IS NOT NULL) AS "deletedMessage"
@@ -68,7 +68,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
         WHERE ma.file_id = ANY(${fileIds}::uuid[])
       `),
       db.$queryRaw<ChatAvatarUsageRow[]>(Prisma.sql`
-        SELECT avatar_file_id AS "fileId", id, title,
+        SELECT avatar_file_id AS "fileId", id, type, visibility, title,
                project_id AS "projectId", letter_id AS "letterId", task_id AS "taskId"
         FROM conversations
         WHERE avatar_file_id = ANY(${fileIds}::uuid[])
@@ -98,7 +98,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
   async collectAll(): Promise<StorageFileUsageRecord[]> {
     const [attRows, avatarRows, stickerRows, previewRows] = await Promise.all([
       this.prisma.$queryRaw<ChatAttachmentUsageRow[]>(Prisma.sql`
-        SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
+        SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.visibility, c.title,
                c.letter_id AS "letterId", c.task_id AS "taskId", c.project_id AS "projectId",
                c.user_min AS "userMin", c.user_max AS "userMax",
                (m.deleted_at IS NOT NULL) AS "deletedMessage"
@@ -107,7 +107,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
         INNER JOIN conversations c ON c.id = m.conversation_id
       `),
       this.prisma.$queryRaw<ChatAvatarUsageRow[]>(Prisma.sql`
-        SELECT avatar_file_id AS "fileId", id, title,
+        SELECT avatar_file_id AS "fileId", id, type, visibility, title,
                project_id AS "projectId", letter_id AS "letterId", task_id AS "taskId"
         FROM conversations
         WHERE avatar_file_id IS NOT NULL
@@ -248,7 +248,7 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       // Для удалённых сообщений возвращаем запись только если контекст приватный
       // (чтобы в корзине не терялся домен приватности, не мешая обычной уборке).
       if (r.deletedMessage && !confidential) continue;
-      const { source, contextLabel } = classifyConversation(r);
+      const { source, contextLabel } = classifyConversation(r, confidential);
       records.push({
         fileId: r.fileId,
         source,
@@ -263,11 +263,13 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
     for (const r of avatarRows) {
       const domains = resolveRowPrivacyDomains(r, conf);
       const confidential = domains.length > 0;
+      // Для конфиденциальных бесед и закрытых групп/каналов не раскрываем сырое название (#1711).
+      const hideTitle = confidential || r.visibility === 'closed';
       records.push({
         fileId: r.fileId,
         source: 'avatar',
         contextId: r.id,
-        contextLabel: confidential ? 'Аватар беседы' : (r.title ?? 'Аватар беседы'),
+        contextLabel: hideTitle ? 'Аватар беседы' : (r.title ?? 'Аватар беседы'),
         locked: false,
         confidential,
         ...(confidential ? { privacyDomains: domains } : {}),

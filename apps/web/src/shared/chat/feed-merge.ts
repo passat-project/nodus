@@ -64,18 +64,47 @@ export function mergeHistoryPage(
   options?: { threadRootId?: string | null },
 ): HistoryPage {
   if (!prev || prev.items.length === 0) return server;
-  const serverOldest = snapshotOldest(server.items, options?.threadRootId);
+  const threadRootId = options?.threadRootId ?? null;
+  const serverIds = new Set(server.items.map((m) => m.id));
+  const serverNonRootCount = threadRootId
+    ? server.items.filter((m) => m.id !== threadRootId).length
+    : server.items.length;
+  const serverOldest = snapshotOldest(server.items, threadRootId);
   const marker = prev.oldestLoadedSeq;
-  const history: ChatMessage[] = [];
-  for (const item of prev.items) {
-    // История — только между маркером бэкфилла и границей свежего окна.
-    // Корень треда живёт в снимке первым блоком, в историю не попадает.
-    if (item.id === options?.threadRootId) continue;
-    if (marker !== undefined && item.seq >= marker && item.seq < serverOldest) {
-      history.push(item);
+
+  // Проверяем стыковку догруженной истории со свежим окном (#1711):
+  // если за время офлайна/бурста пришло больше окна сообщений и пересечения
+  // нет, оторванный кусок истории не склеиваем (иначе образуется неустранимая
+  // «дыра» seq, которую нельзя догрузить пагинацией вверх).
+  let historyConnected = false;
+  if (marker !== undefined && serverNonRootCount > 0) {
+    if (threadRootId) {
+      historyConnected =
+        server.nextCursor === null ||
+        prev.items.some((m) => m.id !== threadRootId && m.seq > 0 && serverIds.has(m.id));
+    } else {
+      let prevMaxSeq = 0;
+      let hasOverlap = false;
+      for (const item of prev.items) {
+        if (item.seq <= 0) continue;
+        if (item.seq > prevMaxSeq) prevMaxSeq = item.seq;
+        if (serverIds.has(item.id)) hasOverlap = true;
+      }
+      historyConnected = server.nextCursor === null || hasOverlap || prevMaxSeq >= serverOldest - 1;
     }
   }
-  const serverIds = new Set(server.items.map((m) => m.id));
+
+  const history: ChatMessage[] = [];
+  if (historyConnected && marker !== undefined) {
+    for (const item of prev.items) {
+      // История — только между маркером бэкфилла и границей свежего окна.
+      // Корень треда живёт в снимке первым блоком, в историю не попадает.
+      if (item.id === threadRootId) continue;
+      if (item.seq >= marker && item.seq < serverOldest) {
+        history.push(item);
+      }
+    }
+  }
   const serverAuthorKeys = new Set(server.items.map((m) => `${m.author.id}|${m.clientMessageId}`));
   const carry = prev.items.filter(
     (m) =>
@@ -92,9 +121,7 @@ export function mergeHistoryPage(
   // Тред: корень — первый блок окна (seq меньше ответов), поэтому он идёт
   // перед историей; иначе плоский кэш перестаёт быть возрастающим по seq и
   // Shift-выделение/копирование через диапазон индексов ломаются (#1089).
-  const root = options?.threadRootId
-    ? server.items.find((m) => m.id === options.threadRootId)
-    : undefined;
+  const root = threadRootId ? server.items.find((m) => m.id === threadRootId) : undefined;
   const items = root
     ? [root, ...history, ...server.items.filter((m) => m.id !== root.id), ...fresh, ...carry]
     : [...history, ...server.items, ...fresh, ...carry];

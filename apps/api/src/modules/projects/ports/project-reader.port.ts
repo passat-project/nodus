@@ -229,7 +229,7 @@ export interface ProjectChatReader {
   roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null>;
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null>;
 
   /** Проект виден акту (участие или view_secret) — открытие канала. */
   canView(projectId: string, actor: ProjectActor): Promise<boolean>;

@@ -28,10 +28,17 @@ export interface ProjectFeedAccessResult {
 export interface ProjectFeedAccessDeps {
   conversations: Pick<ConversationsRepository, 'findTypeAndPermissions'>;
   projects?: Pick<ProjectChatReader, 'canView' | 'roster'>;
-  taskChat?: Pick<TaskChatReader, 'confidentialTaskIds' | 'canView' | 'projectIdAndClosed'>;
+  taskChat?: Pick<
+    TaskChatReader,
+    'confidentialTaskIds' | 'canView' | 'projectIdAndClosed' | 'isPublicToProject'
+  >;
   letterChat?: Pick<
     LetterChatReader,
-    'textDeniedLetterIds' | 'canView' | 'projectIdAndClosed' | 'letterFeedMeta'
+    | 'textDeniedLetterIds'
+    | 'canView'
+    | 'projectIdAndClosed'
+    | 'letterFeedMeta'
+    | 'isPublicToProject'
   >;
 }
 
@@ -65,6 +72,10 @@ export async function checkProjectFeedAccess(
     if (!deps.taskChat?.confidentialTaskIds) return { allowed: false, canJoin: false };
     const denied = await deps.taskChat.confidentialTaskIds([conv.taskId]);
     if (denied.has(conv.taskId)) return { allowed: false, canJoin: false };
+    // Изоляция задач ограниченных типов (`restricted`, #1711): не-участникам через «Ленту» закрыто.
+    if (!deps.taskChat.isPublicToProject || !(await deps.taskChat.isPublicToProject(conv.taskId))) {
+      return { allowed: false, canJoin: false };
+    }
     if (!(await deps.taskChat.canView(conv.taskId, actor))) {
       return { allowed: false, canJoin: false };
     }
@@ -88,9 +99,17 @@ export async function checkProjectFeedAccess(
     const entity = await deps.letterChat.projectIdAndClosed?.(conv.letterId);
     if (!entity || entity.projectId !== conv.projectId) return { allowed: false, canJoin: false };
     const [meta] = (await deps.letterChat.letterFeedMeta?.([conv.letterId])) ?? [];
+    // Незарегистрированные письма не открываются не-участникам через «Ленту» (#1711).
+    if (!meta || !meta.registered) return { allowed: false, canJoin: false };
+    if (
+      deps.letterChat.isPublicToProject &&
+      !(await deps.letterChat.isPublicToProject(conv.letterId))
+    ) {
+      return { allowed: false, canJoin: false };
+    }
     return {
       allowed: true,
-      canJoin: Boolean(meta && !entity.closed && !meta.closed && meta.registered),
+      canJoin: Boolean(!entity.closed && !meta.closed && meta.registered),
       entityType: 'letter',
       entityId: conv.letterId,
     };

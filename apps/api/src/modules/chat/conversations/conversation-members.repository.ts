@@ -195,4 +195,21 @@ export class ConversationMembersRepository {
         AND following IS DISTINCT FROM ${following}
     `);
   }
+
+  /**
+   * Список всех не-личных бесед (`type <> 'direct'`, без системных корпоративных чатов),
+   * в которых состоит пользователь — для полного исключения при деактивации/удалении (#1711).
+   */
+  async listNonDirectConversationIdsForUser(userId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ conversation_id: string }[]>(Prisma.sql`
+      SELECT cm.conversation_id
+      FROM conversation_members cm
+      JOIN conversations c ON c.id = cm.conversation_id
+      WHERE cm.user_id = ${userId}::uuid
+        AND c.type <> 'direct'
+        AND c.system_key IS NULL
+      ORDER BY cm.conversation_id ASC
+    `);
+    return rows.map((row) => row.conversation_id);
+  }
 }

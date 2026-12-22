@@ -180,13 +180,16 @@ export class TaskSystemMessagesHandler {
   ): Promise<void> {
     const p = event.payload;
     if (!event.actorId || p.silent) return;
-    if (p.added.length === 0 && p.removed.length === 0) return;
+    // Защитный разбор массивов на случай неполного или исторического payload в outbox (#1711).
+    const added = Array.isArray(p.added) ? p.added : [];
+    const removed = Array.isArray(p.removed) ? p.removed : [];
+    if (added.length === 0 && removed.length === 0) return;
     const conversationId = await this.taskChat.sync(taskId, event.actorId);
     if (!conversationId) return;
 
     const roles = ui.chat.systemMessage.roleLabels;
-    const coexecutors = p.added.filter((a) => a.role === 'coexecutor').map((a) => a.userId);
-    const observers = p.added.filter((a) => a.role === 'observer').map((a) => a.userId);
+    const coexecutors = added.filter((a) => a.role === 'coexecutor').map((a) => a.userId);
+    const observers = added.filter((a) => a.role === 'observer').map((a) => a.userId);
     const groups: Array<{
       suffix: string;
       action: 'added' | 'removed';
@@ -199,8 +202,8 @@ export class TaskSystemMessagesHandler {
     if (observers.length > 0) {
       groups.push({ suffix: 'add-obs', action: 'added', ids: observers, role: roles.observer });
     }
-    if (p.removed.length > 0) {
-      groups.push({ suffix: 'rem', action: 'removed', ids: p.removed });
+    if (removed.length > 0) {
+      groups.push({ suffix: 'rem', action: 'removed', ids: removed });
     }
     for (const [idx, group] of groups.entries()) {
       const { userNames, extraCount } = await resolveInlineUserNames(this.userProfiles, group.ids);

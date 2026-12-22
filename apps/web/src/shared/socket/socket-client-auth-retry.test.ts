@@ -230,6 +230,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
   });
 
   it('W1-12: emitJoin при rate_limited планирует повторный conv:join с backoff', () => {
+    fakeSocket.connected = true;
     let calls = 0;
     fakeSocket.emit.mockImplementation(
       (event: string, _payload: unknown, ack?: (res: { ok?: boolean; error?: string }) => void) => {
@@ -242,5 +243,6 @@ describe('socket-client: повтор хендшейка после refresh', ()
     expect(calls).toBe(1);
     vi.advanceTimersByTime(250);
     expect(calls).toBe(2);
+    fakeSocket.connected = false;
   });
 });

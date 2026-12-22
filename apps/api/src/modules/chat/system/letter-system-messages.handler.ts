@@ -291,15 +291,19 @@ export class LetterSystemMessagesHandler {
       p.role === 'observer'
         ? ui.chat.systemMessage.roleLabels.observer
         : ui.chat.systemMessage.roleLabels.participant;
+    const added = Array.isArray(p.added) ? p.added : [];
+    const removed = Array.isArray(p.removed) ? p.removed : [];
     const groups: Array<{
       suffix: string;
       action: 'added' | 'removed';
       ids: string[];
       role?: string;
-    }> = [];
-    if (p.added.length > 0)
-      groups.push({ suffix: 'add', action: 'added', ids: p.added, role: roleLabel });
-    if (p.removed.length > 0) groups.push({ suffix: 'rem', action: 'removed', ids: p.removed });
+    }> = [
+      ...(added.length > 0
+        ? [{ suffix: 'add', action: 'added' as const, ids: added, role: roleLabel }]
+        : []),
+      ...(removed.length > 0 ? [{ suffix: 'rem', action: 'removed' as const, ids: removed }] : []),
+    ];
     if (groups.length === 0) return;
     const conversationId = await this.letterChat.sync(letterId, event.actorId);
     if (!conversationId) return;

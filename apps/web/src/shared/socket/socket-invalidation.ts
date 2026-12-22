@@ -1,10 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import {
-  CHAT_EVENTS,
-  chatVoiceTranscribedPayloadSchema,
-  isQuietUnreadSystemBlock,
-  type RealtimeEnvelope,
-} from '@nodus/contracts';
+import { isQuietUnreadSystemBlock, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
@@ -24,10 +19,7 @@ import {
 } from '../chat/ws-apply.js';
 import { createReadReceiptCoalescer } from '../chat/read-receipt-coalescer.js';
 import { dispatchMessageReadInvalidation } from './socket-invalidation-read.js';
-import {
-  applyVoiceListenedEvent,
-  applyVoiceTranscribedEvent,
-} from '../chat/voice/ws-apply-voice.js';
+import { applyVoiceListenedEvent } from '../chat/voice/ws-apply-voice.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import {
@@ -254,21 +246,6 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             applyVoiceListenedEvent(queryClient, {
               conversationId,
               messageId: payload.messageId,
-            });
-          }
-          return;
-        }
-        case CHAT_EVENTS.VOICE_TRANSCRIBED: {
-          // Расшифровка голосового дозрела или перезапущена (#1241): патчим
-          // вложение в кэше ленты и тредов на месте без рефетча.
-          const parsed = chatVoiceTranscribedPayloadSchema.safeParse(payload);
-          if (parsed.success) {
-            applyVoiceTranscribedEvent(queryClient, {
-              conversationId: parsed.data.conversationId,
-              messageId: parsed.data.messageId,
-              attachmentId: parsed.data.attachmentId,
-              transcriptStatus: parsed.data.transcriptStatus,
-              transcriptText: parsed.data.transcriptText,
             });
           }
           return;

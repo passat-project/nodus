@@ -199,3 +199,30 @@ describe('mergeHistoryPage — гонка рефеча с подтвержден
     expect(merged.items.map((m) => m.id)).toEqual(['a']);
   });
 });
+
+describe('mergeHistoryPage — защита от разрыва seq при рефече (#1711)', () => {
+  it('при разрыве между старым окном и новым снимком сбрасывает историю вместо склейки с дырой', () => {
+    const prev: HistoryPage = {
+      items: [m('h1', 10), m('h2', 11), m('old', 20)],
+      nextCursor: 'cursor-9',
+      oldestLoadedSeq: 10,
+    };
+    const server = page([m('new1', 150), m('new2', 151)], 'cursor-149');
+    const merged = mergeHistoryPage(prev, server);
+    expect(merged.items.map((x) => x.seq)).toEqual([150, 151]);
+    expect(merged.nextCursor).toBe('cursor-149');
+    expect(merged.oldestLoadedSeq).toBeUndefined();
+  });
+
+  it('при пустом снимке сервера не воскрешает старую историю', () => {
+    const prev: HistoryPage = {
+      items: [m('h1', 10), m('w1', 20)],
+      nextCursor: 'cursor-9',
+      oldestLoadedSeq: 10,
+    };
+    const server = page([], null);
+    const merged = mergeHistoryPage(prev, server);
+    expect(merged.items).toEqual([]);
+    expect(merged.oldestLoadedSeq).toBeUndefined();
+  });
+});
