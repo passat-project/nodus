@@ -41,8 +41,12 @@ const {
   moveNodeMutate: vi.fn(),
   createNodeMutate: vi.fn(),
   updateNodeMutate: vi.fn(),
-  // Переключаемое состояние мира: загрузка / пусто / дерево.
-  world: { loading: true, structure: null as ProjectStructureResponse | null },
+  // Переключаемое состояние мира: загрузка / пусто / дерево / задачи без папок.
+  world: {
+    loading: true,
+    structure: null as ProjectStructureResponse | null,
+    tasks: [] as TaskListItem[],
+  },
 }));
 
 const ZERO_ROLLUP = {
@@ -108,7 +112,13 @@ const TASK_STAGE = {
   outcome: null,
 } as const;
 
-function taskOf(id: string, number: number, title: string, nodeId: string | null): TaskListItem {
+function taskOf(
+  id: string,
+  number: number,
+  title: string,
+  nodeId: string | null,
+  parentId: string | null = null,
+): TaskListItem {
   return {
     id,
     number,
@@ -122,7 +132,7 @@ function taskOf(id: string, number: number, title: string, nodeId: string | null
     assignee: USER,
     participants: [],
     project: { id: PROJECT_ID, code: '22-01', name: 'Главный корпус', color: 'blue' },
-    parentId: null,
+    parentId,
     nodeId,
     spentMinutes: 0,
     plannedMinutes: null,
@@ -270,7 +280,7 @@ vi.mock('../../api/projects-api.js', () => ({
   useProjectDetail: () => ({
     data: { id: PROJECT_ID, name: 'Главный корпус', type: { id: TYPE_ID, name: 'Договор' } },
   }),
-  useProjectTaskPages: () => ({ data: { pages: [{ items: TREE_TASKS, nextCursor: null }] } }),
+  useProjectTaskPages: () => ({ data: { pages: [{ items: world.tasks, nextCursor: null }] } }),
 }));
 
 vi.mock('../../node-kinds/api/node-kinds-api.js', () => ({ useRefreshNodeKinds: () => vi.fn() }));
@@ -303,6 +313,7 @@ describe('StructureTab: дерево папок с задачами и филь�
     localStorage.clear();
     world.loading = true;
     world.structure = null;
+    world.tasks = TREE_TASKS;
   });
 
   afterEach(() => {
@@ -318,9 +329,10 @@ describe('StructureTab: дерево папок с задачами и филь�
     expect(screen.queryByText('Здание 1')).toBeNull();
   });
 
-  it('пустая структура: кнопка пустоты открывает окно создания папки', async () => {
+  it('пустая структура: при 0 папок и 0 задач кнопка пустоты открывает окно создания папки', async () => {
     world.loading = false;
     world.structure = { nodes: [], kinds: KINDS, customFieldRefs: [] };
+    world.tasks = [];
     renderTab();
 
     expect(screen.getByText(ui.structure.empty)).toBeTruthy();
@@ -331,6 +343,59 @@ describe('StructureTab: дерево папок с задачами и филь�
         screen.getByText(ui.structure.createNode, { selector: '[data-slot="dialog-title"]' }),
       ).toBeTruthy(),
     );
+  });
+
+  it('0 папок и задачи с подзадачами: вместо заглушки показывается секция «Без папки» с деревом (#1738)', () => {
+    const parentId = '21000000-0000-4000-8000-000000000010';
+    const childId = '21000000-0000-4000-8000-000000000011';
+    world.loading = false;
+    world.structure = { nodes: [], kinds: KINDS, customFieldRefs: [] };
+    world.tasks = [
+      taskOf(parentId, 301, 'Родительская задача', null),
+      taskOf(childId, 302, 'Вложенная подзадача', null, parentId),
+    ];
+    renderTab();
+
+    expect(screen.queryByText(ui.structure.empty)).toBeNull();
+    expect(screen.getByRole('table', { name: ui.projects.tabStructure })).toBeTruthy();
+    expect(screen.getByText(ui.structure.noNodeSection)).toBeTruthy();
+    expect(screen.getByText('Родительская задача')).toBeTruthy();
+    expect(screen.getByText('Вложенная подзадача')).toBeTruthy();
+    expect(screen.getByRole('button', { name: ui.structure.createNode })).toBeTruthy();
+
+    // Сворачивание ветки задачи скрывает подзадачу и оставляет счётчик +1.
+    const parentRow = screen.getByText('Родительская задача').closest('[role="row"]')!;
+    fireEvent.click(
+      parentRow.querySelector(`button[aria-label="${ui.tasks.collapseBranch}"]`) as HTMLElement,
+    );
+    expect(screen.queryByText('Вложенная подзадача')).toBeNull();
+    expect(screen.getByText('+1')).toBeTruthy();
+
+    // Разворачивание возвращает подзадачу, а клик открывает её карточку.
+    fireEvent.click(
+      parentRow.querySelector(`button[aria-label="${ui.tasks.expandBranch}"]`) as HTMLElement,
+    );
+    fireEvent.click(screen.getByText('Вложенная подзадача'));
+    expect(openCard).toHaveBeenCalledWith({ kind: 'task', id: childId }, expect.any(Object));
+
+    // Поиск без совпадений показывает пустой результат и кнопку сброса.
+    const searchInput = screen.getByLabelText(ui.common.search);
+    fireEvent.change(searchInput, { target: { value: 'несуществующая-задача' } });
+    expect(screen.getByText(ui.structure.searchEmpty)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.structure.searchReset }));
+    expect(screen.getByText('Родительская задача')).toBeTruthy();
+  });
+
+  it('0 папок и задачи в режиме readOnly: дерево доступно, кнопка создания папки скрыта (#1738)', () => {
+    world.loading = false;
+    world.structure = { nodes: [], kinds: KINDS, customFieldRefs: [] };
+    world.tasks = [taskOf('21000000-0000-4000-8000-000000000010', 301, 'Только чтение', null)];
+    renderTab({ readOnly: true });
+
+    expect(screen.queryByText(ui.structure.empty)).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.structure.createNode })).toBeNull();
+    expect(screen.getByText(ui.structure.noNodeSection)).toBeTruthy();
+    expect(screen.getByText('Только чтение')).toBeTruthy();
   });
 
   it('дерево: папки с задачами, секция «Без папки», клики по строкам', async () => {

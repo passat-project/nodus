@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+/* eslint-disable nodus-internal/max-lines-warn -- единый сценарный набор мобильной
+   ветки вкладки «Структура» (пусто, задачи без папок, действия и поиск) на общей фикстуре */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +23,7 @@ const { PROJECT_ID, TYPE_ID, B1_ID, AR_ID, TASK_IN_ID, ME_ID, openCard, moveTask
     ME_ID: '11000000-0000-4000-8000-000000000001',
     openCard: vi.fn(),
     moveTaskMutate: vi.fn(),
-    world: { structure: null as ProjectStructureResponse | null },
+    world: { structure: null as ProjectStructureResponse | null, tasks: [] as TaskListItem[] },
   }));
 
 const ZERO_ROLLUP = {
@@ -80,7 +82,13 @@ function makeNode(id: string, parentId: string | null, name: string): ProjectNod
   };
 }
 
-function makeTask(id: string, number: number, title: string, nodeId: string | null): TaskListItem {
+function makeTask(
+  id: string,
+  number: number,
+  title: string,
+  nodeId: string | null,
+  parentId: string | null = null,
+): TaskListItem {
   return {
     id,
     number,
@@ -94,7 +102,7 @@ function makeTask(id: string, number: number, title: string, nodeId: string | nu
     assignee: USER,
     participants: [],
     project: { id: PROJECT_ID, code: '22-01', name: 'Главный корпус', color: 'blue' },
-    parentId: null,
+    parentId,
     nodeId,
     spentMinutes: 0,
     plannedMinutes: null,
@@ -212,7 +220,7 @@ vi.mock('../../api/projects-api.js', () => ({
   useProjectDetail: () => ({
     data: { id: PROJECT_ID, name: 'Главный корпус', type: { id: TYPE_ID, name: 'Договор' } },
   }),
-  useProjectTaskPages: () => ({ data: { pages: [{ items: TREE_TASKS, nextCursor: null }] } }),
+  useProjectTaskPages: () => ({ data: { pages: [{ items: world.tasks, nextCursor: null }] } }),
 }));
 vi.mock('../../node-kinds/api/node-kinds-api.js', () => ({ useRefreshNodeKinds: () => vi.fn() }));
 
@@ -235,6 +243,7 @@ describe('StructureTab — мобильная ветка (< 768px)', () => {
       kinds: KINDS,
       customFieldRefs: [],
     };
+    world.tasks = TREE_TASKS;
   });
 
   afterEach(() => {
@@ -243,8 +252,9 @@ describe('StructureTab — мобильная ветка (< 768px)', () => {
     localStorage.clear();
   });
 
-  it('рендерит пустое состояние и открывает создание папки по FAB', async () => {
+  it('рендерит пустое состояние при 0 папок и 0 задач и открывает создание папки по FAB', async () => {
     world.structure = { nodes: [], kinds: KINDS, customFieldRefs: [] };
+    world.tasks = [];
     renderMobileTab();
 
     expect(screen.getByText(ui.structure.empty)).toBeTruthy();
@@ -254,6 +264,33 @@ describe('StructureTab — мобильная ветка (< 768px)', () => {
         screen.getByText(ui.structure.createNode, { selector: '[data-slot="dialog-title"]' }),
       ).toBeTruthy(),
     );
+  });
+
+  it('0 папок и задачи с подзадачами на мобильном: показывает секцию «Без папки», поиск и FAB (#1738)', () => {
+    const parentId = '21000000-0000-4000-8000-000000000010';
+    const childId = '21000000-0000-4000-8000-000000000011';
+    world.structure = { nodes: [], kinds: KINDS, customFieldRefs: [] };
+    world.tasks = [
+      makeTask(parentId, 301, 'Родительская задача', null),
+      makeTask(childId, 302, 'Вложенная подзадача', null, parentId),
+    ];
+    renderMobileTab();
+
+    expect(screen.queryByText(ui.structure.empty)).toBeNull();
+    expect(screen.getByText(ui.structure.noNodeSection)).toBeTruthy();
+    expect(screen.getByText('Родительская задача')).toBeTruthy();
+    expect(screen.getByText('Вложенная подзадача')).toBeTruthy();
+    expect(screen.getByRole('button', { name: ui.structure.createNode })).toBeTruthy();
+
+    fireEvent.click(screen.getByText('Вложенная подзадача'));
+    expect(openCard).toHaveBeenCalledWith({ kind: 'task', id: childId });
+
+    // Поиск и сброс работают, когда в проекте нет ни одной папки.
+    const searchInput = screen.getByLabelText(ui.common.search);
+    fireEvent.change(searchInput, { target: { value: 'нет-такой-задачи' } });
+    expect(screen.getByText(ui.structure.searchEmpty)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.structure.searchReset }));
+    expect(screen.getByText('Родительская задача')).toBeTruthy();
   });
 
   it('показывает чистый список без таблицы/чекбоксов, открывает свойства, задачу, шторку и сбрасывает поиск', async () => {
