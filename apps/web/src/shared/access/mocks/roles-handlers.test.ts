@@ -219,6 +219,28 @@ describe('roles-handlers (#379)', () => {
       ErrorCode.ROLE_PERMISSION_NOT_HELD,
     );
 
+    // Владелец core.admin вправе делегировать correspondence.register и назначать роль office,
+    // не имея этого права сам (#1757).
+    actor([
+      Permission.CORE_ADMIN,
+      Permission.ROLE_MANAGE,
+      Permission.CRM_CREATE,
+      Permission.CRM_MANAGE,
+      Permission.DIRECTORY_READ,
+      Permission.PROJECT_CREATE,
+    ]);
+    expect(
+      (
+        await fetch(permissionUrl(headRole.id, Permission.CORRESPONDENCE_REGISTER), {
+          method: 'PUT',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${BASE}/${office.id}/members/users/${userIds.matorin}`, { method: 'PUT' }))
+        .status,
+    ).toBe(200);
+
     actor(Object.values(Permission));
     for (const id of [userIds.shaiderova, userIds.klimovich]) {
       const res = await fetch(`${BASE}/${adminRole.id}/members/users/${id}`, { method: 'DELETE' });
