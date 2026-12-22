@@ -32,7 +32,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useViewerHost } from '../files/viewer-host.js';
 import { JournalBlockFrame } from './journal-block-frame.js';
 import { useJumpStore } from './jump-store.js';
-import { LinkifiedText } from './message-text.js';
+import { ReplyHeader } from './message-headers.js';
+import { LinkifiedEntityText } from './message-text.js';
 
 /** Иконка системной строки по типу события (чётный размер `0.7rem` = 14px при 1rem=20px). */
 function systemEventIcon(block: SystemBlock | null): ReactNode {
@@ -150,6 +151,20 @@ export function SystemMessageRow({
     useJumpStore.getState().request(message.conversationId, targetPinId, message.threadRootId);
   };
 
+  // Сообщение-источник (#1501): у системной строки может быть замороженная
+  // цитата (например, перенесённое из Bitrix24 «создал задачу на основании
+  // сообщения»). Показываем компактную кликабельную цитату — клик прыгает
+  // к оригиналу в той же ленте/треде (jump-store, как у пузырей).
+  const reply = message.reply;
+  const replyAnchorId = message.replyToId ?? reply?.id ?? null;
+  const jumpToReply =
+    replyAnchorId !== null
+      ? () =>
+          useJumpStore
+            .getState()
+            .request(message.conversationId, replyAnchorId, message.threadRootId)
+      : undefined;
+
   return (
     <JournalBlockFrame
       message={message}
@@ -201,16 +216,21 @@ export function SystemMessageRow({
           </span>
         ) : (
           <span className={cn(block?.event === 'task_overdue' && 'font-medium text-warning')}>
-            {!block || block.event === 'legacy' ? <LinkifiedText text={label} /> : label}
+            {!block || block.event === 'legacy' ? <LinkifiedEntityText text={label} /> : label}
           </span>
         )
       }
     >
-      {note ? (
-        <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
-          {note.label ? <span className="text-muted-foreground">{note.label}: </span> : null}
-          <LinkifiedText text={note.text} />
-        </p>
+      {reply || note ? (
+        <div className="min-w-0 space-y-1 text-left">
+          {reply && jumpToReply ? <ReplyHeader reply={reply} onClick={jumpToReply} /> : null}
+          {note ? (
+            <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
+              {note.label ? <span className="text-muted-foreground">{note.label}: </span> : null}
+              <LinkifiedEntityText text={note.text} />
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </JournalBlockFrame>
   );
