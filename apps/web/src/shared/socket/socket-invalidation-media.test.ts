@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
+const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
+vi.mock('../api-client.js', () => ({ api: apiMock }));
+
+import { resetVoiceTranscriptLookups } from '../chat/voice/ws-apply-voice.js';
 import { createRealtimeInvalidator } from './socket-invalidation.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
@@ -31,6 +35,12 @@ function envelope(type: string, payload: Record<string, unknown>): RealtimeEnvel
 }
 
 describe('socket-invalidation: стикеры (#318) и расшифровка голосовых (#1241)', () => {
+  afterEach(() => {
+    resetVoiceTranscriptLookups();
+    apiMock.mockReset();
+    vi.useRealTimers();
+  });
+
   it('chat.sticker_* (#318): пикер паков и окно затронутого пака — по быстрому окну', () => {
     vi.useFakeTimers();
     const { client, invalidateQueries } = fakeQueryClient();
@@ -46,7 +56,6 @@ describe('socket-invalidation: стикеры (#318) и расшифровка �
       ].sort(),
     );
     invalidator.dispose();
-    vi.useRealTimers();
   });
 
   it('chat.voice_transcribed (#1241): патчит вложение на месте без инвалидации ленты', () => {
@@ -67,26 +76,53 @@ describe('socket-invalidation: стикеры (#318) и расшифровка �
     expect(setQueriesData).toHaveBeenCalledTimes(1);
     expect(invalidateQueries).not.toHaveBeenCalled();
     invalidator.dispose();
-    vi.useRealTimers();
   });
 
-  it('при chat.voice_transcribed(ready) без transcriptText ставит беседу на батч-инвалидацию (#1711)', () => {
+  it('при chat.voice_transcribed(ready) без transcriptText дотягивает одно сообщение через lookup и патчит кэши, а при сбое делает fallback-инвалидацию (#1711)', async () => {
     vi.useFakeTimers();
+    const msgId = '00000000-0000-4000-8000-000000000045';
+    const attId = '00000000-0000-4000-8000-000000000056';
+    apiMock.mockResolvedValueOnce({
+      items: [
+        {
+          id: msgId,
+          attachments: [
+            { id: attId, transcriptStatus: 'ready', transcriptText: 'Точечная расшифровка' },
+          ],
+        },
+      ],
+    });
     const { client, setQueriesData, invalidateQueries } = fakeQueryClient();
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(
       envelope('chat.voice_transcribed', {
         conversationId: CONV,
-        messageId: '00000000-0000-4000-8000-000000000045',
-        attachmentId: '00000000-0000-4000-8000-000000000056',
+        messageId: msgId,
+        attachmentId: attId,
         transcriptStatus: 'ready',
         transcriptionMs: 280,
       }),
     );
-    vi.advanceTimersByTime(700);
-    expect(setQueriesData).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(apiMock).toHaveBeenCalledWith(
+      `/chat/conversations/${CONV}/messages/lookup?ids=${msgId}`,
+    );
+    expect(setQueriesData).toHaveBeenCalledTimes(1);
+    expect(invalidateQueries).not.toHaveBeenCalled();
+
+    // При сбое lookup откатываемся к батч-инвалидации ленты.
+    apiMock.mockRejectedValueOnce(new Error('offline'));
+    invalidator.handle(
+      envelope('chat.voice_transcribed', {
+        conversationId: CONV,
+        messageId: '00000000-0000-4000-8000-000000000046',
+        attachmentId: '00000000-0000-4000-8000-000000000057',
+        transcriptStatus: 'ready',
+        transcriptionMs: 290,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(invalidateQueries).toHaveBeenCalled();
     invalidator.dispose();
-    vi.useRealTimers();
   });
 });

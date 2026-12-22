@@ -41,15 +41,22 @@ export class ProjectChannelFileAccess implements FileAccessContributor {
     if (this.featureFlags && !(await this.featureFlags.isEnabled('chat'))) {
       return null;
     }
-    const projectIds = await this.repository.projectChannelIdsForMemberFile(fileId, userId);
-    if (projectIds.length === 0) return null;
+    const channels = await this.repository.projectChannelsByFileId(fileId, userId);
+    if (channels.length === 0) return null;
+
+    // Если хотя бы один проектный канал с этим fileId закрыт или пользователь в нём
+    // не состоит — ставим вето `immutable: true`, запрещая редактирование общего файла
+    // даже через пересланную копию в другом чате (#1711).
+    if (channels.some((ch) => ch.entityClosed || !ch.isMember)) {
+      return { canView: false, canEdit: false, immutable: true };
+    }
 
     const permissions = await this.roles.effectivePermissions(userId, undefined, { fresh: true });
-    for (const projectId of projectIds) {
-      if (await this.projectChat.canPost(projectId, { id: userId, permissions })) {
-        return { canView: true, canEdit: true };
+    for (const ch of channels) {
+      if (!(await this.projectChat.canPost(ch.projectId, { id: userId, permissions }))) {
+        return { canView: false, canEdit: false, immutable: true };
       }
     }
-    return null;
+    return { canView: true, canEdit: true };
   }
 }

@@ -128,5 +128,6 @@ export interface LetterChatReader {
   joinAsObserver?(
     letterId: string,
     viewer: LetterViewer,
+    expectedProjectId?: string,
   ): Promise<'joined' | 'already_member' | 'forbidden'>;
 }

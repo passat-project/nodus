@@ -11,6 +11,10 @@ import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
+import {
+  activeProjectRosterIds,
+  isActiveProjectRosterMember,
+} from '../conversations/roster-active.helper.js';
 import { ProjectChatRepository } from './project-chat.repository.js';
 
 /**
@@ -177,7 +181,7 @@ export class ProjectChatService {
   async emitProjectActivity(projectId: string, actorId: string | null): Promise<void> {
     const roster = await this.projects.roster(projectId);
     if (!roster) return;
-    const audience = [...new Set([roster.managerId, ...roster.memberIds])];
+    const audience = activeProjectRosterIds(roster);
     if (audience.length === 0) return;
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
@@ -214,8 +218,7 @@ export class ProjectChatService {
     const roster = (await this.projects.canView(projectId, user))
       ? await this.projects.roster(projectId)
       : null;
-    const isMember =
-      roster !== null && (roster.memberIds.includes(user.id) || roster.managerId === user.id);
+    const isMember = isActiveProjectRosterMember(roster, user.id);
     if (!isMember) throw DomainException.notFound('Project not found');
     // Быстрый read-only путь (#1431): если обе беседы уже существуют и пользователь
     // в них состоит, не берём `FOR UPDATE` транзакцией `syncAll` на каждое открытие карточки.
@@ -242,10 +245,7 @@ export class ProjectChatService {
     const current = await this.repo.members(tx, id);
     const currentSet = new Set(current);
     // Деактивированный руководитель (`managerActive === false`) не возвращается в чат (#1711).
-    const desired = new Set([
-      ...(roster.managerActive === false ? [] : [roster.managerId]),
-      ...roster.memberIds,
-    ]);
+    const desired = new Set(activeProjectRosterIds(roster));
     const roleChanges = (await this.repo.roles(tx, id))
       .filter(
         (row) =>

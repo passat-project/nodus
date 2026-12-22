@@ -4,9 +4,29 @@ import { TASK_EVENTS } from '@nodus/contracts';
 import { TaskChatReaderProvider } from './task-chat-reader.provider.js';
 import { joinTaskAsObserverTx } from './task-chat-join.helper.js';
 
+/** Строит тестовую залоченную строку задачи для проверок `joinTaskAsObserverTx`. */
+function taskRow(overrides: Record<string, unknown> = {}) {
+  return {
+    number: 42,
+    title: 'Кровля',
+    project_id: 'p-1',
+    type_id: 'type-open',
+    creator_id: 'u-1',
+    assignee_id: 'u-2',
+    confidential: false,
+    system_state: 'open',
+    deleted_at: null,
+    ...overrides,
+  };
+}
+
 /** Модульные тесты `TaskChatReaderProvider` и `joinTaskAsObserverTx` (#1711). */
 describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
   const ACTOR = { id: 'u-join', permissions: [] as string[] };
+  const openProjects = {
+    visibilityOf: vi.fn(async () => 'open' as const),
+    rolesIn: vi.fn(async () => ({})),
+  };
 
   it('roster фильтрует неактивных сотрудников через userProfiles.filterActiveUserIds', async () => {
     const reads = {
@@ -17,9 +37,7 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
         participants: [{ userId: 'u-inactive', role: 'observer' }],
       })),
     };
-    const userProfiles = {
-      filterActiveUserIds: vi.fn(async () => ['u-1', 'u-2']),
-    };
+    const userProfiles = { filterActiveUserIds: vi.fn(async () => ['u-1', 'u-2']) };
     const provider = new TaskChatReaderProvider(
       reads as never,
       {} as never,
@@ -56,12 +74,8 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
         ]),
       },
     };
-    const reads = {
-      findConfidentialIds: vi.fn(async () => new Set<string>()),
-    };
-    const catalog = {
-      restrictedTaskTypeIds: vi.fn(async () => ['type-restr']),
-    };
+    const reads = { findConfidentialIds: vi.fn(async () => new Set<string>()) };
+    const catalog = { restrictedTaskTypeIds: vi.fn(async () => ['type-restr']) };
     const provider = new TaskChatReaderProvider(
       reads as never,
       {} as never,
@@ -79,7 +93,6 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
     expect(denied.has('t-missing')).toBe(true);
     expect(await provider.nonPublicTaskIds([])).toEqual(new Set());
 
-    // Fail-closed без catalog.restrictedTaskTypeIds.
     const noCatalog = new TaskChatReaderProvider(
       reads as never,
       {} as never,
@@ -90,7 +103,7 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
     expect(await noCatalog.nonPublicTaskIds(['t-open'])).toEqual(new Set(['t-open']));
   });
 
-  it('joinTaskAsObserverTx отклоняет restricted/closed/confidential и публикует строгий payload при вступлении', async () => {
+  it('joinTaskAsObserverTx отклоняет restricted/closed/moved/secret и публикует строгий payload при вступлении', async () => {
     const makeTx = (
       row: Record<string, unknown> | null,
       participants: { userId: string }[] = [],
@@ -103,76 +116,81 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
     });
     const eventBus = { emit: vi.fn(async () => undefined) };
 
-    const restrictedTx = makeTx({
-      number: 1,
-      title: 'T',
-      project_id: 'p-1',
-      type_id: 'type-restr',
-      creator_id: 'u-1',
-      assignee_id: 'u-2',
-      confidential: false,
-      system_state: 'open',
-      deleted_at: null,
-    });
     expect(
       await joinTaskAsObserverTx(
-        restrictedTx as never,
+        makeTx(taskRow({ type_id: 'type-restr' })) as never,
         eventBus as never,
         't-1',
         ACTOR.id,
         new Set(['type-restr']),
+        'p-1',
+        openProjects as never,
       ),
     ).toBe('forbidden');
 
-    const alreadyTx = makeTx(
-      {
-        number: 2,
-        title: 'T2',
-        project_id: 'p-1',
-        type_id: 'type-open',
-        creator_id: ACTOR.id,
-        assignee_id: 'u-2',
-        confidential: false,
-        system_state: 'open',
-        deleted_at: null,
-      },
-      [],
-    );
     expect(
-      await joinTaskAsObserverTx(alreadyTx as never, eventBus as never, 't-2', ACTOR.id, new Set()),
+      await joinTaskAsObserverTx(
+        makeTx(taskRow({ creator_id: ACTOR.id })) as never,
+        eventBus as never,
+        't-2',
+        ACTOR.id,
+        new Set(),
+        'p-1',
+        openProjects as never,
+      ),
     ).toBe('already_member');
 
-    const closedTx = makeTx({
-      number: 3,
-      title: 'T3',
-      project_id: 'p-1',
-      type_id: 'type-open',
-      creator_id: 'u-1',
-      assignee_id: 'u-2',
-      confidential: false,
-      system_state: 'closed',
-      deleted_at: null,
-    });
     expect(
-      await joinTaskAsObserverTx(closedTx as never, eventBus as never, 't-3', ACTOR.id, new Set()),
+      await joinTaskAsObserverTx(
+        makeTx(taskRow({ system_state: 'closed' })) as never,
+        eventBus as never,
+        't-3',
+        ACTOR.id,
+        new Set(),
+        'p-1',
+        openProjects as never,
+      ),
     ).toBe('forbidden');
 
-    const okTx = makeTx(
-      {
-        number: 42,
-        title: 'Кровля',
-        project_id: 'p-1',
-        type_id: 'type-open',
-        creator_id: 'u-1',
-        assignee_id: 'u-2',
-        confidential: false,
-        system_state: 'open',
-        deleted_at: null,
-      },
-      [{ userId: 'u-3' }],
-    );
     expect(
-      await joinTaskAsObserverTx(okTx as never, eventBus as never, 't-4', ACTOR.id, new Set()),
+      await joinTaskAsObserverTx(
+        makeTx(taskRow({ project_id: 'p-other' })) as never,
+        eventBus as never,
+        't-4m',
+        ACTOR.id,
+        new Set(),
+        'p-1',
+        openProjects as never,
+      ),
+    ).toBe('forbidden');
+
+    const secretProjects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      rolesIn: vi.fn(async () => ({})),
+    };
+    expect(
+      await joinTaskAsObserverTx(
+        makeTx(taskRow()) as never,
+        eventBus as never,
+        't-5s',
+        ACTOR.id,
+        new Set(),
+        'p-1',
+        secretProjects as never,
+      ),
+    ).toBe('forbidden');
+
+    const okTx = makeTx(taskRow(), [{ userId: 'u-3' }]);
+    expect(
+      await joinTaskAsObserverTx(
+        okTx as never,
+        eventBus as never,
+        't-4',
+        ACTOR.id,
+        new Set(),
+        'p-1',
+        openProjects as never,
+      ),
     ).toBe('joined');
     expect(okTx.taskParticipant.upsert).toHaveBeenCalledTimes(1);
     expect(eventBus.emit).toHaveBeenCalledWith(
@@ -193,23 +211,8 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
 
   it('TaskChatReaderProvider.joinAsObserver проверяет видимость и делегирует транзакцию', async () => {
     const okTx = {
-      $queryRaw: vi.fn(async () => [
-        {
-          number: 7,
-          title: 'Задача',
-          project_id: 'p-1',
-          type_id: 'type-open',
-          creator_id: 'u-1',
-          assignee_id: 'u-2',
-          confidential: false,
-          system_state: 'open',
-          deleted_at: null,
-        },
-      ]),
-      taskParticipant: {
-        findMany: vi.fn(async () => []),
-        upsert: vi.fn(async () => undefined),
-      },
+      $queryRaw: vi.fn(async () => [taskRow({ number: 7, title: 'Задача' })]),
+      taskParticipant: { findMany: vi.fn(async () => []), upsert: vi.fn(async () => undefined) },
     };
     const prisma = {
       $transaction: vi.fn(async <T>(fn: (tx: typeof okTx) => Promise<T>) => fn(okTx)),
@@ -239,7 +242,10 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
       undefined,
       { isEnabled: vi.fn(async () => true) } as never,
       catalog as never,
+      undefined,
+      undefined,
+      openProjects as never,
     );
-    expect(await provider.joinAsObserver('t-7', ACTOR)).toBe('joined');
+    expect(await provider.joinAsObserver('t-7', ACTOR, 'p-1')).toBe('joined');
   });
 });

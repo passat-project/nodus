@@ -18,6 +18,7 @@ import { ConversationsRepository } from '../conversations/conversations.reposito
 import type { ClaimedAttachmentRow } from '../messages/message-row.js';
 import { isConfidentialConversation } from '../messages/messages-send-prepare.js';
 import { VOICE_TRANSCRIBER, type VoiceTranscriberPort } from './voice-transcriber.port.js';
+import { partitionVoiceCandidatesByPrivacy } from './voice-transcribe-privacy.helper.js';
 import { VoiceTranscribeQueue } from './voice-transcribe.queue.js';
 import { VoiceTranscribeRepository } from './voice-transcribe.repository.js';
 
@@ -130,6 +131,22 @@ export class VoiceTranscribeService {
     );
   }
 
+  /** Батчево разделяет кандидатов по `file_id` на разрешённых и конфиденциальных в рамках одной транзакции без N+1 (#1711). */
+  private partitionCandidatesByPrivacy(
+    candidates: readonly import('./voice-transcribe.repository.js').VoiceAttachmentCandidateRow[],
+    tx: TransactionClient,
+  ) {
+    return partitionVoiceCandidatesByPrivacy(
+      candidates,
+      {
+        letterChat: this.letterChat,
+        taskChat: this.taskChat,
+        projectReader: this.projectReader,
+      },
+      tx,
+    );
+  }
+
   /** Основной шаг воркера BullMQ: распознать аудио и разослать событие по беседам. */
   async processJob(attachmentId: string, fileId: string): Promise<void> {
     if (!this.transcriber.isAvailable()) {
@@ -171,19 +188,7 @@ export class VoiceTranscribeService {
 
     await this.txRunner.run(async (tx) => {
       const candidates = await this.repo.findLiveCandidatesByFileId(target.fileId, 'ready', tx);
-      const uniqueConvIds = [...new Set(candidates.map((row) => row.conversationId))];
-      const confidentialConvs = new Set<string>();
-      for (const cid of uniqueConvIds) {
-        if (await this.isConversationConfidential(cid, tx)) {
-          confidentialConvs.add(cid);
-        }
-      }
-      const allowedIds = candidates
-        .filter((row) => !confidentialConvs.has(row.conversationId))
-        .map((row) => row.attachmentId);
-      const blockedIds = candidates
-        .filter((row) => confidentialConvs.has(row.conversationId))
-        .map((row) => row.attachmentId);
+      const { allowedIds, blockedIds } = await this.partitionCandidatesByPrivacy(candidates, tx);
       if (blockedIds.length > 0) {
         await this.repo.clearAttachmentsTranscript(blockedIds, tx);
       }
@@ -225,19 +230,7 @@ export class VoiceTranscribeService {
   async markFailedByFileId(fileId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
       const candidates = await this.repo.findLiveCandidatesByFileId(fileId, 'failed', tx);
-      const uniqueConvIds = [...new Set(candidates.map((row) => row.conversationId))];
-      const confidentialConvs = new Set<string>();
-      for (const cid of uniqueConvIds) {
-        if (await this.isConversationConfidential(cid, tx)) {
-          confidentialConvs.add(cid);
-        }
-      }
-      const allowedIds = candidates
-        .filter((row) => !confidentialConvs.has(row.conversationId))
-        .map((row) => row.attachmentId);
-      const blockedIds = candidates
-        .filter((row) => confidentialConvs.has(row.conversationId))
-        .map((row) => row.attachmentId);
+      const { allowedIds, blockedIds } = await this.partitionCandidatesByPrivacy(candidates, tx);
       if (blockedIds.length > 0) {
         await this.repo.clearAttachmentsTranscript(blockedIds, tx);
       }

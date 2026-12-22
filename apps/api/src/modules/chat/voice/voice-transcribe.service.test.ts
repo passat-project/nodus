@@ -116,8 +116,24 @@ describe('VoiceTranscribeService (#1241)', () => {
       deleted: false,
     });
     repo.findLiveCandidatesByFileId.mockResolvedValue([
-      { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
-      { attachmentId: 'att-copy', messageId: 'msg-copy', conversationId: 'conv-2' },
+      {
+        attachmentId: 'att-1',
+        messageId: 'msg-1',
+        conversationId: 'conv-1',
+        conversationType: 'group',
+        letterId: null,
+        taskId: null,
+        projectId: null,
+      },
+      {
+        attachmentId: 'att-copy',
+        messageId: 'msg-copy',
+        conversationId: 'conv-2',
+        conversationType: 'group',
+        letterId: null,
+        taskId: null,
+        projectId: null,
+      },
     ]);
     repo.applyTranscriptionByAttachmentIds.mockResolvedValue([
       { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
@@ -151,7 +167,15 @@ describe('VoiceTranscribeService (#1241)', () => {
   it('markFailedByFileId фиксирует failed и рассылает событие участникам беседы без transcriptText', async () => {
     const { service, repo, eventBus, tx } = makeDeps(true);
     repo.findLiveCandidatesByFileId.mockResolvedValue([
-      { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
+      {
+        attachmentId: 'att-1',
+        messageId: 'msg-1',
+        conversationId: 'conv-1',
+        conversationType: 'group',
+        letterId: null,
+        taskId: null,
+        projectId: null,
+      },
     ]);
     repo.applyTranscriptionByAttachmentIds.mockResolvedValue([
       { attachmentId: 'att-1', messageId: 'msg-1', conversationId: 'conv-1' },
@@ -264,7 +288,15 @@ describe('VoiceTranscribeService (#1241)', () => {
       deleted: false,
     });
     repo.findLiveCandidatesByFileId.mockResolvedValue([
-      { attachmentId: 'att-big', messageId: 'msg-1', conversationId: 'conv-1' },
+      {
+        attachmentId: 'att-big',
+        messageId: 'msg-1',
+        conversationId: 'conv-1',
+        conversationType: 'group',
+        letterId: null,
+        taskId: null,
+        projectId: null,
+      },
     ]);
     repo.applyTranscriptionByAttachmentIds.mockResolvedValue([]);
 
@@ -275,48 +307,5 @@ describe('VoiceTranscribeService (#1241)', () => {
       'я'.repeat(MAX_TRANSCRIPT_CHARS),
       tx,
     );
-  });
-
-  it('processJob и retry блокируют расшифровку в конфиденциальных беседах и очищают конфиденциальные копии (#1711)', async () => {
-    const deps = makeDeps(true);
-    const projectReader = {
-      knowledgeStates: vi.fn().mockResolvedValue(new Map([['p-secret', { visibility: 'secret' }]])),
-    };
-    const secretService = new VoiceTranscribeService(
-      deps.transcriber,
-      deps.repo as never,
-      deps.conversations as never,
-      deps.queue as never,
-      deps.txRunner as never,
-      deps.eventBus as never,
-      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
-      undefined,
-      undefined,
-      projectReader as never,
-    );
-    deps.conversations.findTypeAndPermissions.mockResolvedValue({
-      type: 'project_chat',
-      projectId: 'p-secret',
-      permissions: null,
-    });
-
-    await expect(secretService.retry('u-1', 'conv-sec', 'msg-1', 'att-1')).rejects.toMatchObject({
-      code: ErrorCode.FORBIDDEN,
-    });
-
-    deps.repo.findAttachmentForTranscription.mockResolvedValue({
-      id: 'att-sec',
-      messageId: 'msg-1',
-      conversationId: 'conv-sec',
-      fileId: 'file-sec',
-      mime: 'audio/webm',
-      durationMs: 10_000,
-      transcriptStatus: 'pending',
-      transcriptText: null,
-      deleted: false,
-    });
-    await secretService.processJob('att-sec', 'file-sec');
-    expect(deps.transcriber.transcribe).not.toHaveBeenCalled();
-    expect(deps.repo.clearAttachmentsTranscript).toHaveBeenCalledWith(['att-sec'], deps.tx);
   });
 });

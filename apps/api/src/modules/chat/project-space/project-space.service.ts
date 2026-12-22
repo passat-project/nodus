@@ -40,6 +40,7 @@ import {
   type TaskFeedMeta,
 } from '../../tasks/ports/task-chat-reader.port.js';
 import { ProjectChatService } from '../project-chat/project-chat.service.js';
+import { isActiveProjectRosterMember } from '../conversations/roster-active.helper.js';
 import { ProjectFeedRepository, type ProjectFeedCandidateRow } from './project-feed.repository.js';
 import {
   buildProjectFeedCard,
@@ -240,7 +241,7 @@ export class ProjectSpaceService {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    if (!isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
   }

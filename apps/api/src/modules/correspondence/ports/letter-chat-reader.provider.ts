@@ -233,16 +233,8 @@ export class LetterChatReaderProvider implements LetterChatReader {
   async deletedLetterIds(ids: readonly string[]): Promise<Set<string>> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return new Set();
-    const rows = await this.letters.visibilityRows(unique);
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const deleted = new Set<string>();
-    for (const id of unique) {
-      const row = byId.get(id);
-      if (!row || row.deletedAt !== null) {
-        deleted.add(id);
-      }
-    }
-    return deleted;
+    const byId = new Map((await this.letters.visibilityRows(unique)).map((row) => [row.id, row]));
+    return new Set(unique.filter((id) => !byId.get(id) || byId.get(id)!.deletedAt !== null));
   }
 
   async projectIdAndClosed(
@@ -313,35 +305,38 @@ export class LetterChatReaderProvider implements LetterChatReader {
 
   /** Батчево определяет письма, недоступные не-участникам в «Ленте» и «Витрине» проекта (#1711). */
   async nonPublicLetterIds(ids: readonly string[]): Promise<Set<string>> {
-    return resolveNonPublicLetterIds(
-      ids,
-      (u) => this.textDeniedLetterIds(u),
-      (u) => this.letterPrivacyStates(u),
-    );
+    return resolveNonPublicLetterIds(this.letters, ids, this.projects);
   }
 
   async joinAsObserver(
     letterId: string,
     viewer: LetterViewer,
+    expectedProjectId?: string,
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('correspondence'))) return 'forbidden';
     const row = await this.letters.findDetailById(letterId);
-    if (
+    const unavailable =
       !row ||
       row.deletedAt !== null ||
       row.confidential ||
       row.registeredAt === null ||
-      row.systemState === 'closed'
-    ) {
-      return 'forbidden';
-    }
-    const existing = await this.letters.participants(letterId);
-    const participantIds = new Set(existing.map((p) => p.userId));
+      row.systemState === 'closed' ||
+      (expectedProjectId !== undefined && row.projectId !== expectedProjectId);
+    if (unavailable) return 'forbidden';
+    const participantIds = new Set(
+      (await this.letters.participants(letterId)).map((p) => p.userId),
+    );
     if (!canViewLetter(viewer, row, participantIds)) return 'forbidden';
-    // Под строчным замком `FOR UPDATE` перепроверяем статусы письма и добавляем `role: 'observer'`.
     return this.prisma.$transaction((tx) =>
-      joinLetterAsObserverTx(tx, letterId, viewer.id, this.eventBus),
+      joinLetterAsObserverTx(
+        tx,
+        letterId,
+        viewer.id,
+        this.eventBus,
+        expectedProjectId,
+        this.projects,
+      ),
     );
   }
 }

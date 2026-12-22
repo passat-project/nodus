@@ -82,18 +82,21 @@ export async function loadLetterFeedMeta(
 
 /**
  * Транзакционное добавление участника проекта наблюдателем (`role: 'observer'`)
- * в открытое зарегистрированное неконфиденциальное письмо под `FOR UPDATE` (#456).
+ * в открытое зарегистрированное неконфиденциальное письмо под `FOR UPDATE` (#456, #1711).
  */
 export async function joinLetterAsObserverTx(
   tx: TransactionClient,
   letterId: string,
   userId: string,
   eventBus?: EventBus,
+  expectedProjectId?: string,
+  projects?: Pick<ProjectReader, 'visibilityOf' | 'rolesIn'>,
 ): Promise<'joined' | 'already_member' | 'forbidden'> {
   const [locked] = await tx.$queryRaw<
     {
       reg_number: string | null;
       subject: string | null;
+      project_id: string | null;
       confidential: boolean;
       system_state: string;
       registered_at: Date | null;
@@ -104,7 +107,7 @@ export async function joinLetterAsObserverTx(
       created_by: string;
     }[]
   >(Prisma.sql`
-    SELECT reg_number, subject, confidential, system_state, registered_at, deleted_at,
+    SELECT reg_number, subject, project_id, confidential, system_state, registered_at, deleted_at,
            addressee_id, executor_id, resolver_id, created_by
     FROM letters WHERE id = ${letterId}::uuid FOR UPDATE
   `);
@@ -113,9 +116,20 @@ export async function joinLetterAsObserverTx(
     locked.deleted_at !== null ||
     locked.confidential ||
     locked.registered_at === null ||
-    locked.system_state === 'closed'
+    locked.system_state === 'closed' ||
+    (expectedProjectId !== undefined && locked.project_id !== expectedProjectId)
   ) {
     return 'forbidden';
+  }
+  // Защита от TOCTOU переноса/смены видимости проекта: под тем же `tx` проверяем секретность и членство.
+  if (locked.project_id !== null) {
+    if (!projects) return 'forbidden';
+    const visibility = await projects.visibilityOf(locked.project_id, tx);
+    if (visibility === null) return 'forbidden';
+    if (visibility === 'secret') {
+      const roles = await projects.rolesIn(userId, [locked.project_id], tx);
+      if ((roles[locked.project_id]?.length ?? 0) === 0) return 'forbidden';
+    }
   }
   const participants = await tx.letterParticipant.findMany({
     where: { letterId },
@@ -167,6 +181,30 @@ export async function joinLetterAsObserverTx(
   return 'joined';
 }
 
+/** Отфильтровывает из оставшихся писем те, что принадлежат секретным проектам (fail-closed при отсутствии `projects`). */
+async function denyByProjectVisibility(
+  unique: readonly string[],
+  byId: ReadonlyMap<string, { projectId: string | null }>,
+  denied: Set<string>,
+  projectIds: readonly string[],
+  projects?: ProjectReader,
+  tx?: TransactionClient,
+): Promise<Set<string>> {
+  if (projectIds.length === 0) return denied;
+  if (!projects) {
+    for (const id of unique) {
+      if (!denied.has(id) && byId.get(id)?.projectId) denied.add(id);
+    }
+    return denied;
+  }
+  const states = await projects.knowledgeStates([...new Set(projectIds)], tx);
+  for (const id of unique) {
+    const pid = denied.has(id) ? null : (byId.get(id)?.projectId ?? null);
+    if (pid && states.get(pid)?.visibility !== 'open') denied.add(id);
+  }
+  return denied;
+}
+
 /** Определяет id конфиденциальных, удалённых, отсутствующих писем или писем секретных проектов (ADR-0050, #1709). */
 export async function resolveTextDeniedLetterIds(
   letters: {
@@ -192,20 +230,7 @@ export async function resolveTextDeniedLetterIds(
     if (!row || row.deletedAt !== null || row.confidential) denied.add(id);
     else if (row.projectId) projectIds.push(row.projectId);
   }
-  if (projectIds.length > 0) {
-    if (!projects) {
-      for (const id of unique) {
-        if (!denied.has(id) && byId.get(id)?.projectId) denied.add(id);
-      }
-    } else {
-      const states = await projects.knowledgeStates([...new Set(projectIds)], tx);
-      for (const id of unique) {
-        const pid = denied.has(id) ? null : (byId.get(id)?.projectId ?? null);
-        if (pid && states.get(pid)?.visibility !== 'open') denied.add(id);
-      }
-    }
-  }
-  return denied;
+  return denyByProjectVisibility(unique, byId, denied, projectIds, projects, tx);
 }
 
 /** Собирает членов беседы письма без дублей: чистые наблюдатели входят с `muted: true` (#463, #440). */
@@ -246,24 +271,42 @@ export async function filterLetterRosterActive(
   };
 }
 
-/** Определяет письма, недоступные не-участникам в «Ленте» и «Витрине» проекта (#1711). */
+/**
+ * Определяет письма, недоступные не-участникам в «Ленте» и «Витрине» проекта за один
+ * запрос `visibilityRows` (конфиденциальные, незарегистрированные, удалённые и секретные проекты, #1711).
+ */
 export async function resolveNonPublicLetterIds(
+  letters: {
+    visibilityRows(
+      ids: readonly string[],
+      tx?: TransactionClient,
+    ): Promise<
+      Array<{
+        id: string;
+        confidential: boolean;
+        registeredAt: Date | null;
+        deletedAt: Date | null;
+        projectId: string | null;
+      }>
+    >;
+  },
   ids: readonly string[],
-  loadDenied: (unique: readonly string[]) => Promise<Set<string>>,
-  loadStates: (
-    unique: readonly string[],
-  ) => Promise<
-    Map<string, { confidential: boolean; deletedAt: Date | null; registeredAt: Date | null }>
-  >,
+  projects?: ProjectReader,
+  tx?: TransactionClient,
 ): Promise<Set<string>> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Set();
-  const [denied, states] = await Promise.all([loadDenied(unique), loadStates(unique)]);
+  const rows = tx ? await letters.visibilityRows(unique, tx) : await letters.visibilityRows(unique);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const denied = new Set<string>();
+  const projectIds: string[] = [];
   for (const id of unique) {
-    const st = states.get(id);
-    if (!st || st.confidential || st.deletedAt !== null || st.registeredAt === null) {
+    const row = byId.get(id);
+    if (!row || row.deletedAt !== null || row.confidential || row.registeredAt === null) {
       denied.add(id);
+    } else if (row.projectId) {
+      projectIds.push(row.projectId);
     }
   }
-  return denied;
+  return denyByProjectVisibility(unique, byId, denied, projectIds, projects, tx);
 }

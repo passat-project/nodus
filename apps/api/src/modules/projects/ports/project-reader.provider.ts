@@ -545,10 +545,10 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     );
   }
 
-  async canPost(projectId: string, actor: ProjectActor): Promise<boolean> {
+  async canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean> {
     if (!(await this.enabled())) return false;
     if (actor.permissions.includes(Permission.PROJECT_CHANNEL_POST)) return true;
-    return this.participants.isManagement(projectId, actor.id);
+    return this.participants.isManagement(projectId, actor.id, tx);
   }
 
   async refs(ids: readonly string[]): Promise<ProjectRef[]> {

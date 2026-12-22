@@ -29,6 +29,7 @@ import {
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { isActiveProjectRosterMember } from '../conversations/roster-active.helper.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
 import { normalizeUrl } from '../link-previews/url-normalize.js';
 import { toAttachmentDto } from '../messages/message-attachment.dto.js';
@@ -176,7 +177,7 @@ export class ProjectVaultService {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    if (!isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
 

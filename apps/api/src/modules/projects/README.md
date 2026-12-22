@@ -256,7 +256,9 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   `refs`, а также расширение #456/#1510 (`userProjectStates` c `membersCount`, `nodeInfo`, `nodeRefs`,
   `projectStatus`, `lockNodeStructureForChat`) для вкладки «Проекты», общей
   «Ленты», панели «О проекте» и ленивых чатов папок `project_node`. `roster(projectId, tx?)`
-  принимает соединение транзакции (AUD-022, #866). Выключенный флаг — нейтрален.
+  и `canPost(projectId, actor, tx?)` принимают соединение транзакции (AUD-022, #866, #1711),
+  а `roster` дополнительно фильтрует неактивных сотрудников и отдаёт флаг `managerActive`
+  (мапперы вынесены в `ports/project-reader.mappers.ts`). Выключенный флаг — нейтрален.
 - `CHAT_NODE_READER` (живёт в изолированном `ChatNodePortsModule` без циклов DI,
   #456): `hasLiveMessages(nodeId, tx)` — используется в `ProjectStructureService.remove`
   под `lockStructure`, чтобы вернуть `409 PROJECT_NODE_NOT_EMPTY` для папки с

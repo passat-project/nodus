@@ -300,6 +300,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
   async joinAsObserver(
     taskId: string,
     actor: { id: string; permissions: readonly string[] },
+    expectedProjectId?: string,
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
@@ -308,9 +309,17 @@ export class TaskChatReaderProvider implements TaskChatReader {
     const visible = await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
     if (!visible) return 'forbidden';
     const restrictedTypeIds = new Set(await this.catalog.restrictedTaskTypeIds());
-    // Блокируем строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/статуса, #456, #1711).
+    // Блокируем строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711).
     return this.prisma.$transaction((tx) =>
-      joinTaskAsObserverTx(tx, this.eventBus, taskId, actor.id, restrictedTypeIds),
+      joinTaskAsObserverTx(
+        tx,
+        this.eventBus,
+        taskId,
+        actor.id,
+        restrictedTypeIds,
+        expectedProjectId,
+        this.projects,
+      ),
     );
   }
 

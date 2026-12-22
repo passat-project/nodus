@@ -214,6 +214,18 @@ describe('BacklinksService, BacklinksController и BacklinksRepository (#1395)',
     expect(page.items[0]?.projectName).toBe('ЖК Парк');
     expect(page.nextCursor).not.toBeNull();
 
+    // Секретный проект, отсутствующий в `projectReader.refsFor`, скрывает имя (`projectName: null`, #1711).
+    const secretRow = makeRow('9', 'c-sec', 'group', {
+      conversationTitle: 'Чат',
+      conversationProjectId: 'p-secret',
+    });
+    const secretPage = await makeService({ rows: [secretRow] }).service.list(USER, {
+      entityKind: 'task',
+      entityId: TARGET_ID,
+      limit: 20,
+    });
+    expect(secretPage.items[0]?.projectName).toBeNull();
+
     // Повторный вызов с курсором декодирует его без ошибок.
     const next = await service.list(USER, {
       entityKind: 'letter',

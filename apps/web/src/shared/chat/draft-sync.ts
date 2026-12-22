@@ -77,9 +77,8 @@ async function putDraft(conversationId: string, scopeKey: string, text: string):
       // #132: flush на pagehide должен пережить закрытие вкладки.
       keepalive: true,
     });
-    if (epoch === currentSessionEpoch()) {
-      lastSent.set(conversationId, { scopeKey, text });
-    }
+    if (epoch !== currentSessionEpoch()) return false;
+    lastSent.set(conversationId, { scopeKey, text });
     return true;
   } catch {
     // abort/сеть: локальный слой первичен, следующий уход перезапишет сервер.

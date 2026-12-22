@@ -3,10 +3,12 @@ import { TASK_EVENTS } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 /**
  * Атомарно подключает участника проекта наблюдателем к открытой неконфиденциальной
- * задаче под блокировкой `FOR UPDATE` и публикует `task.participants_changed` (#456, #1711).
+ * задаче под блокировкой `FOR UPDATE`, перепроверяя проект и его секретность,
+ * и публикует `task.participants_changed` (#456, #1711).
  */
 export async function joinTaskAsObserverTx(
   tx: TransactionClient,
@@ -14,6 +16,8 @@ export async function joinTaskAsObserverTx(
   taskId: string,
   actorId: string,
   restrictedTypeIds: ReadonlySet<string>,
+  expectedProjectId?: string,
+  projects?: Pick<ProjectReader, 'visibilityOf' | 'rolesIn'>,
 ): Promise<'joined' | 'already_member' | 'forbidden'> {
   const [locked] = await tx.$queryRaw<
     {
@@ -36,9 +40,20 @@ export async function joinTaskAsObserverTx(
     !locked ||
     locked.deleted_at !== null ||
     locked.confidential ||
-    restrictedTypeIds.has(locked.type_id)
+    restrictedTypeIds.has(locked.type_id) ||
+    (expectedProjectId !== undefined && locked.project_id !== expectedProjectId)
   ) {
     return 'forbidden';
+  }
+  // Защита от TOCTOU переноса/смены видимости проекта: под тем же `tx` проверяем секретность и членство.
+  if (locked.project_id !== null) {
+    if (!projects) return 'forbidden';
+    const visibility = await projects.visibilityOf(locked.project_id, tx);
+    if (visibility === null) return 'forbidden';
+    if (visibility === 'secret') {
+      const roles = await projects.rolesIn(actorId, [locked.project_id], tx);
+      if ((roles[locked.project_id]?.length ?? 0) === 0) return 'forbidden';
+    }
   }
   const participants = await tx.taskParticipant.findMany({
     where: { taskId },

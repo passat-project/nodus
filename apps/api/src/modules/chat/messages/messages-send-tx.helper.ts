@@ -11,6 +11,7 @@ import type {
   ConversationsRepository,
   MemberRow,
 } from '../conversations/conversations.repository.js';
+import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import type { PollsRepository } from '../polls/polls.repository.js';
 import type { StickersRepository } from '../stickers/stickers.repository.js';
@@ -135,7 +136,7 @@ export async function executeSendInTx(
   }
 
   if (threadRootId === null) {
-    await assertCanPostRoot(deps.projectChat, actor, membership, conversation);
+    await assertCanPostRoot(deps.projectChat, actor, membership, conversation, tx);
   }
 
   const threadRoot = await loadValidatedThreadRoot(deps.repo, conversationId, threadRootId, tx);
@@ -271,7 +272,7 @@ export async function executeSendInTx(
       typeof deps.projectChat?.roster === 'function'
     ) {
       const roster = await deps.projectChat.roster(conversation.projectId, tx);
-      if (roster) audience = [roster.managerId, ...roster.memberIds];
+      if (roster) audience = activeProjectRosterIds(roster);
     } else if (params.broadcastProjectActivity === false) {
       // Незарегистрированное письмо или задача ограниченного типа: уведомляем
       // только фактических участников беседы без раскрытия факта активности посторонним (#456).

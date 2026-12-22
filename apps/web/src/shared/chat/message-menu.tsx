@@ -110,8 +110,7 @@ export function MessageMenu({
   const addFavorites = useAddFavorites();
   const removeFavorite = useRemoveFavorite();
   const canModerate = useCanModerateMessages(conversationId);
-  const canPinFromConv = useCanPinMessages(conversationId);
-  const canPinEffective = canPin ?? canPinFromConv;
+  const canPinEffective = useCanPinMessages(conversationId, canPin);
   const selectionActive = useSelectionStore((s) => s.scope === scope && s.ids.length > 0);
   const selectedIds = useSelectionStore((s) => (s.scope === scope ? s.ids : EMPTY_IDS));
   /** Захваченное при открытии меню выделение: отдельно для цитаты и копирования. */

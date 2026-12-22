@@ -18,6 +18,14 @@ export interface VoiceAttachmentJobTarget {
   deleted: boolean;
 }
 
+/** Строка живого голосового вложения с контекстом беседы для батчевой проверки приватности (#1711). */
+export interface VoiceAttachmentCandidateRow extends UpdatedVoiceAttachmentRow {
+  conversationType: string;
+  letterId: string | null;
+  taskId: string | null;
+  projectId: string | null;
+}
+
 /** Затронутая строка вложения после массового обновления по `file_id`. */
 export interface UpdatedVoiceAttachmentRow {
   attachmentId: string;
@@ -103,29 +111,35 @@ export class VoiceTranscribeRepository {
   }
 
   /**
-   * Возвращает все живые голосовые вложения с данным `file_id`, для которых
-   * можно записать результат транскрибации (при `failed` уже готовые `ready` не трогаем).
+   * Возвращает живые голосовые вложения с данным `file_id` вместе с контекстом
+   * беседы для батчевой проверки приватности без N+1 (ADR-0050, #1711).
    */
   async findLiveCandidatesByFileId(
     fileId: string,
     status: 'ready' | 'failed',
     tx: TransactionClient,
-  ): Promise<UpdatedVoiceAttachmentRow[]> {
+  ): Promise<VoiceAttachmentCandidateRow[]> {
     const guard =
       status === 'failed'
         ? Prisma.sql`AND COALESCE(ma.transcript_status, 'none') <> 'ready'`
         : Prisma.empty;
-    return tx.$queryRaw<UpdatedVoiceAttachmentRow[]>(Prisma.sql`
+    return tx.$queryRaw<VoiceAttachmentCandidateRow[]>(Prisma.sql`
       SELECT ma.id AS "attachmentId",
              ma.message_id AS "messageId",
-             m.conversation_id AS "conversationId"
+             m.conversation_id AS "conversationId",
+             c.type AS "conversationType",
+             c.letter_id AS "letterId",
+             c.task_id AS "taskId",
+             c.project_id AS "projectId"
       FROM message_attachments ma
       INNER JOIN messages m ON m.id = ma.message_id
+      INNER JOIN conversations c ON c.id = m.conversation_id
       WHERE ma.file_id = ${fileId}::uuid
         AND ma.kind = 'voice'
         AND m.deleted_at IS NULL
         AND NOT m.obliterated
         ${guard}
+      LIMIT 500
     `);
   }
 

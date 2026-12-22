@@ -30,40 +30,81 @@ describe('letter-chat-feed.helper (#1711)', () => {
     });
   });
 
-  it('resolveNonPublicLetterIds отсекает незарегистрированные, конфиденциальные и удалённые письма', async () => {
+  it('resolveNonPublicLetterIds за один запрос visibilityRows отсекает черновики, конфиденциальные, удалённые и секретные проекты', async () => {
+    const letters = {
+      visibilityRows: vi.fn(async () => [
+        {
+          id: 'l-ok',
+          confidential: false,
+          deletedAt: null,
+          registeredAt: new Date(),
+          projectId: 'p-open',
+        },
+        {
+          id: 'l-draft',
+          confidential: false,
+          deletedAt: null,
+          registeredAt: null,
+          projectId: 'p-open',
+        },
+        {
+          id: 'l-conf',
+          confidential: true,
+          deletedAt: null,
+          registeredAt: new Date(),
+          projectId: 'p-open',
+        },
+        {
+          id: 'l-del',
+          confidential: false,
+          deletedAt: new Date(),
+          registeredAt: new Date(),
+          projectId: 'p-open',
+        },
+        {
+          id: 'l-sec',
+          confidential: false,
+          deletedAt: null,
+          registeredAt: new Date(),
+          projectId: 'p-secret',
+        },
+      ]),
+    };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () =>
+          new Map([
+            ['p-open', { status: 'active', visibility: 'open' as const, name: 'Open' }],
+            ['p-secret', { status: 'active', visibility: 'secret' as const, name: 'Secret' }],
+          ]),
+      ),
+    };
     const denied = await resolveNonPublicLetterIds(
+      letters,
       ['l-ok', 'l-draft', 'l-conf', 'l-del', 'l-sec'],
-      async () => new Set(['l-sec']),
-      async () =>
-        new Map([
-          ['l-ok', { confidential: false, deletedAt: null, registeredAt: new Date() }],
-          ['l-draft', { confidential: false, deletedAt: null, registeredAt: null }],
-          ['l-conf', { confidential: true, deletedAt: null, registeredAt: new Date() }],
-          ['l-del', { confidential: false, deletedAt: new Date(), registeredAt: new Date() }],
-          ['l-sec', { confidential: false, deletedAt: null, registeredAt: new Date() }],
-        ]),
+      projects as never,
     );
+    expect(letters.visibilityRows).toHaveBeenCalledTimes(1);
     expect(denied.has('l-ok')).toBe(false);
     expect(denied.has('l-draft')).toBe(true);
     expect(denied.has('l-conf')).toBe(true);
     expect(denied.has('l-del')).toBe(true);
     expect(denied.has('l-sec')).toBe(true);
-    expect(
-      await resolveNonPublicLetterIds(
-        [],
-        async () => new Set(),
-        async () => new Map(),
-      ),
-    ).toEqual(new Set());
+    expect(await resolveNonPublicLetterIds(letters, [], projects as never)).toEqual(new Set());
   });
 
-  it('joinLetterAsObserverTx добавляет наблюдателя и публикует строгий payload LETTER_PARTICIPANTS_CHANGED', async () => {
+  it('joinLetterAsObserverTx проверяет expectedProjectId/секретность и публикует строгий payload LETTER_PARTICIPANTS_CHANGED', async () => {
     const eventBus = { emit: vi.fn(async () => undefined) };
+    const openProjects = {
+      visibilityOf: vi.fn(async () => 'open' as const),
+      rolesIn: vi.fn(async () => ({})),
+    };
     const tx = {
       $queryRaw: vi.fn(async () => [
         {
           reg_number: 'Вх-12',
           subject: 'Запрос',
+          project_id: 'p-1',
           confidential: false,
           system_state: 'open',
           registered_at: new Date(),
@@ -79,7 +120,26 @@ describe('letter-chat-feed.helper (#1711)', () => {
         upsert: vi.fn(async () => undefined),
       },
     };
-    const status = await joinLetterAsObserverTx(tx as never, 'l-1', 'u-obs', eventBus as never);
+    // Смена проекта в гонке — отказ.
+    expect(
+      await joinLetterAsObserverTx(
+        tx as never,
+        'l-1',
+        'u-obs',
+        eventBus as never,
+        'p-other',
+        openProjects as never,
+      ),
+    ).toBe('forbidden');
+
+    const status = await joinLetterAsObserverTx(
+      tx as never,
+      'l-1',
+      'u-obs',
+      eventBus as never,
+      'p-1',
+      openProjects as never,
+    );
     expect(status).toBe('joined');
     expect(eventBus.emit).toHaveBeenCalledWith(
       tx,

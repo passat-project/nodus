@@ -5,6 +5,7 @@ const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('../api-client.js', () => ({ api: apiMock }));
 
 import { queryClient } from '../lib/query-client.js';
+import { nextSessionEpoch } from '../lib/session-epoch.js';
 import { flushDraftSync, reconcileServerDraft } from './draft-sync.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
 
@@ -219,5 +220,20 @@ describe('draft-sync — реконсилейшн серверного черн�
       ),
     );
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+
+  it('возвращает false при смене sessionEpoch во время полёта PUT, чтобы не инвалидировать кэш новой сессии (#1711)', async () => {
+    let resolvePut!: () => void;
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePut = resolve;
+        }),
+    );
+    useChatDrafts.getState().setText(key(16), 'старый черновик');
+    const pending = flushDraftSync(key(16));
+    nextSessionEpoch();
+    resolvePut();
+    await expect(pending).resolves.toBe(false);
   });
 });

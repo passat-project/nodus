@@ -37,6 +37,8 @@ export interface BuildThreadBlocksParams {
   live: RefObject<ThreadSelectionLive>;
   /** Выше есть недогруженные ответы треда. */
   hasMore?: boolean;
+  /** Право закреплять/откреплять сообщения в канале/треде. */
+  canPin?: boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ export function buildThreadBlocks({
   selectedSet,
   live,
   hasMore = false,
+  canPin,
 }: BuildThreadBlocksParams): FeedBlock[] {
   const list: FeedBlock[] = [];
   if (root) {
@@ -81,6 +84,7 @@ export function buildThreadBlocks({
                 mine={rootMine}
                 conversationId={conversationId}
                 scope={scope}
+                canPin={canPin}
                 messagesOfSelection={() => live.current.getSelectedMessages()}
                 /* #968: окно обсуждения — язычок «Ответить» нужен и у корня
                    треда: цитата поста в ответе — ответ конкретному человеку,
@@ -163,6 +167,7 @@ export function buildThreadBlocks({
                       mine={run.mine}
                       conversationId={conversationId}
                       scope={scope}
+                      canPin={canPin}
                       messagesOfSelection={live.current.getSelectedMessages}
                       /* #968: ответы треда — цитата соседнего
                          сообщения тем же композером треда. */

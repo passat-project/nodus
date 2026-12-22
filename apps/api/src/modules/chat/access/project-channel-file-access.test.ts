@@ -1,17 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProjectChannelFileAccess } from './project-channel-file-access.js';
+import type { ChatFileProjectChannelRow } from '../file-access/chat-file-access.repository.js';
 
 /** Модульные тесты `ProjectChannelFileAccess` (#1711): право правки файлов в проектных каналах. */
 describe('ProjectChannelFileAccess (#1711)', () => {
   function setup(opts: {
     chatEnabled?: boolean;
-    projectIds?: string[];
+    channels?: ChatFileProjectChannelRow[];
     permissions?: string[];
     canPostIds?: string[];
   }) {
     const repo = {
-      projectChannelIdsForMemberFile: vi.fn(async () => opts.projectIds ?? []),
+      projectChannelsByFileId: vi.fn(async () => opts.channels ?? []),
     };
     const projectChat = {
       canPost: vi.fn(async (projectId: string) => (opts.canPostIds ?? []).includes(projectId)),
@@ -34,7 +35,7 @@ describe('ProjectChannelFileAccess (#1711)', () => {
 
   it('выдаёт canView=true, canEdit=true участнику незакрытого проектного канала с правом canPost', async () => {
     const { contributor, roles, projectChat } = setup({
-      projectIds: ['p-1'],
+      channels: [{ projectId: 'p-1', entityClosed: false, isMember: true }],
       permissions: ['project.channel.post'],
       canPostIds: ['p-1'],
     });
@@ -47,18 +48,49 @@ describe('ProjectChannelFileAccess (#1711)', () => {
     });
   });
 
-  it('возвращает null, если у участника нет права публикации в проектном канале', async () => {
-    const { contributor } = setup({ projectIds: ['p-1'], canPostIds: [] });
-    expect(await contributor.check('file-1', 'u-1')).toBeNull();
+  it('возвращает immutable вето при отсутствии права canPost, закрытом канале или неучастии (защита от пересылки)', async () => {
+    const noPost = setup({
+      channels: [{ projectId: 'p-1', entityClosed: false, isMember: true }],
+      canPostIds: [],
+    });
+    expect(await noPost.contributor.check('file-1', 'u-1')).toEqual({
+      canView: false,
+      canEdit: false,
+      immutable: true,
+    });
+
+    const closed = setup({
+      channels: [{ projectId: 'p-1', entityClosed: true, isMember: true }],
+      canPostIds: ['p-1'],
+    });
+    expect(await closed.contributor.check('file-1', 'u-1')).toEqual({
+      canView: false,
+      canEdit: false,
+      immutable: true,
+    });
+
+    const outsider = setup({
+      channels: [{ projectId: 'p-1', entityClosed: false, isMember: false }],
+      canPostIds: ['p-1'],
+    });
+    expect(await outsider.contributor.check('file-1', 'u-1')).toEqual({
+      canView: false,
+      canEdit: false,
+      immutable: true,
+    });
   });
 
-  it('возвращает null, если файл не в проектных каналах пользователя или модуль chat выключен', async () => {
-    const empty = setup({ projectIds: [] });
+  it('возвращает null, если файл не в проектных каналах или модуль chat выключен', async () => {
+    const empty = setup({ channels: [] });
     expect(await empty.contributor.check('file-1', 'u-1')).toBeNull();
     expect(empty.roles.effectivePermissions).not.toHaveBeenCalled();
 
-    const disabled = setup({ chatEnabled: false, projectIds: ['p-1'], canPostIds: ['p-1'] });
+    const disabled = setup({
+      chatEnabled: false,
+      channels: [{ projectId: 'p-1', entityClosed: false, isMember: true }],
+      canPostIds: ['p-1'],
+    });
     expect(await disabled.contributor.check('file-1', 'u-1')).toBeNull();
-    expect(disabled.repo.projectChannelIdsForMemberFile).not.toHaveBeenCalled();
+    expect(disabled.repo.projectChannelsByFileId).not.toHaveBeenCalled();
   });
 });

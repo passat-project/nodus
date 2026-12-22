@@ -24,6 +24,10 @@ import {
 } from '../../projects/ports/project-reader.port.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import {
+  activeProjectRosterIds,
+  isActiveProjectRosterMember,
+} from '../conversations/roster-active.helper.js';
 import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
 import { everMentionedFromMatches, resolveMentionTargetsFromRoster } from '../messages/mentions.js';
 import { MessagesService } from '../messages/messages.service.js';
@@ -76,16 +80,13 @@ export class ProjectNodeChatService {
       const locked = await this.projects.lockNodeStructureForChat?.(projectId, tx);
       if (!locked) throw DomainException.notFound('Project not found');
       const freshRoster = await this.projects.roster(projectId, tx);
-      if (
-        !freshRoster ||
-        (freshRoster.managerId !== actor.id && !freshRoster.memberIds.includes(actor.id))
-      ) {
+      if (!isActiveProjectRosterMember(freshRoster, actor.id)) {
         throw DomainException.notFound('Project not found');
       }
       await this.repo.addMembers(
         tx,
         conversationId,
-        [{ userId: actor.id, role: actor.id === freshRoster.managerId ? 'owner' : 'member' }],
+        [{ userId: actor.id, role: actor.id === freshRoster!.managerId ? 'owner' : 'member' }],
         false,
       );
     });
@@ -107,12 +108,7 @@ export class ProjectNodeChatService {
   ): Promise<SendProjectNodeMessageResult> {
     const preRoster = await this.requireProjectMember(projectId, actor);
     const clientMessageId = idempotencyKey ?? randomUUID();
-    const rosterIds = [
-      ...new Set([
-        ...(preRoster.managerActive === false ? [] : [preRoster.managerId]),
-        ...preRoster.memberIds,
-      ]),
-    ];
+    const rosterIds = activeProjectRosterIds(preRoster);
     const mentionMatches = body.poll
       ? []
       : await resolveMentionTargetsFromRoster(this.userProfiles, rosterIds, body.text, actor.id);
@@ -133,7 +129,7 @@ export class ProjectNodeChatService {
       if (!node) throw DomainException.notFound('Project node not found');
 
       const roster = await this.projects.roster(projectId, tx);
-      if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+      if (!roster || !isActiveProjectRosterMember(roster, actor.id)) {
         throw DomainException.notFound('Project not found');
       }
       const status = await this.projects.projectStatus?.(projectId, tx);
@@ -144,12 +140,7 @@ export class ProjectNodeChatService {
         entityClosed: status?.closed ?? false,
       });
 
-      const desired = [
-        ...new Set([
-          ...(roster.managerActive === false ? [] : [roster.managerId]),
-          ...roster.memberIds,
-        ]),
-      ];
+      const desired = activeProjectRosterIds(roster);
       const added = await this.repo.addMembers(
         tx,
         id,
@@ -223,9 +214,7 @@ export class ProjectNodeChatService {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    const isActiveManager =
-      roster !== null && roster.managerActive !== false && roster.managerId === actor.id;
-    if (!roster || (!isActiveManager && !roster.memberIds.includes(actor.id))) {
+    if (!roster || !isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
     return roster;

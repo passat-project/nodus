@@ -35,6 +35,10 @@ import {
 } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationItemMapper } from '../conversations/conversation-item.mapper.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
+import {
+  activeProjectRosterIds,
+  isActiveProjectRosterMember,
+} from '../conversations/roster-active.helper.js';
 import { ProjectFeedRepository } from './project-feed.repository.js';
 import { ProjectSpaceEntitiesRepository } from './project-space-entities.repository.js';
 import { buildProjectFeedCard } from './project-space.mappers.js';
@@ -86,8 +90,8 @@ export class ProjectSpaceEntitiesService {
     }
     const roster = await this.assertProjectMember(projectId, actor);
     const summary = await this.entitiesRepo.spaceSummary(actor.id, projectId, []);
-    const uniqueMembers = new Set([roster.managerId, ...roster.memberIds]);
-    return { ...summary, membersCount: uniqueMembers.size };
+    const uniqueMembers = activeProjectRosterIds(roster);
+    return { ...summary, membersCount: uniqueMembers.length };
   }
 
   /** Список задач или писем внутри проекта либо виртуального «Без проекта». */
@@ -257,12 +261,12 @@ export class ProjectSpaceEntitiesService {
   private async assertProjectMember(
     projectId: string,
     actor: SpaceEntitiesActor,
-  ): Promise<{ managerId: string; memberIds: string[] }> {
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] }> {
     if (!(await this.projects.canView(projectId, actor))) {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    if (!roster || !isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
     return roster;

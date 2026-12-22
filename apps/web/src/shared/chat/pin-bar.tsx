@@ -62,8 +62,7 @@ export function PinBar({
 }) {
   const { data: pins } = usePins(conversationId);
   const ask = useUnpinDialog((s) => s.ask);
-  const canPinFromConv = useCanPinMessages(conversationId);
-  const canUnpinEffective = canUnpin ?? canPinFromConv;
+  const canUnpinEffective = useCanPinMessages(conversationId, canUnpin);
   const [index, setIndex] = useState(0);
 
   const count = pins?.length ?? 0;

@@ -85,7 +85,7 @@ export function hasValidVoiceMagicBytes(header: Buffer): boolean {
 function isAllowedProbeFormat(json: unknown): boolean {
   if (!json || typeof json !== 'object') return false;
   const format = (json as { format?: { format_name?: unknown } }).format;
-  if (!format || typeof format.format_name !== 'string') return true;
+  if (!format || typeof format.format_name !== 'string') return false;
   const names = format.format_name
     .split(',')
     .map((s) => s.trim().toLowerCase())

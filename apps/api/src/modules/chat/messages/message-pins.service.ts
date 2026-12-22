@@ -67,7 +67,7 @@ export class MessagePinsService {
     if (!conv) throw DomainException.notFound('Conversation not found');
     if (conv.type === 'project_channel' && conv.projectId) {
       const allowed = this.projectChat
-        ? await this.projectChat.canPost(conv.projectId, actor)
+        ? await this.projectChat.canPost(conv.projectId, actor, tx)
         : false;
       if (!allowed) {
         throw DomainException.forbidden('No permission to manage pins in this channel');

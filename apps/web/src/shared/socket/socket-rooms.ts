@@ -71,7 +71,6 @@ export function rejoinConversationRoom(
   getSocket: () => Socket | null,
 ): void {
   if ((conversationRoomRefs.get(conversationId) ?? 0) <= 0) return;
-  if (joinedConversations.has(conversationId)) return;
   joinedConversations.add(conversationId);
   clearJoinRetry(conversationId);
   emitConversationJoin(conversationId, getSocket);
@@ -113,8 +112,8 @@ function emitConversationJoin(conversationId: string, getSocket: () => Socket | 
 
       if (!sameSocket || !isLatest || !stillJoined) {
         // Компенсирующий `conv:leave` при гонке async `conv:join` vs sync `conv:leave` (#1711):
-        // сервер мог добавить комнату уже после ухода клиента — освобождаем слот `convRooms`.
-        if (ack?.ok && !stillJoined) {
+        // отправляем только на том же актуальном сокете текущей сессии.
+        if (sameSocket && ack?.ok && !stillJoined) {
           activeSocket.emit('conv:leave', { conversationId });
         }
         return;

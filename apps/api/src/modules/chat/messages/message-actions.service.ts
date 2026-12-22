@@ -169,7 +169,7 @@ export class MessageActionsService {
         // не знает. Треды канала открыты всем участникам — без проверки.
         const allowed =
           conversation.type === 'project_channel' && conversation.projectId
-            ? await this.projectChat.canPost(conversation.projectId, actor)
+            ? await this.projectChat.canPost(conversation.projectId, actor, tx)
             : can(membership.role as 'owner' | 'admin' | 'member', permissions, 'post');
         if (!allowed) {
           throw DomainException.forbidden('Posting in this conversation requires permission');

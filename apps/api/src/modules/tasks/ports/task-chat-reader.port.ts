@@ -106,6 +106,7 @@ export interface TaskChatReader {
   joinAsObserver?(
     taskId: string,
     actor: { id: string; permissions: readonly string[] },
+    expectedProjectId?: string,
   ): Promise<'joined' | 'already_member' | 'forbidden'>;
 
   /** Идентификаторы файлов, активно привязанных к живым задачам (`detached_at IS NULL`, #495):

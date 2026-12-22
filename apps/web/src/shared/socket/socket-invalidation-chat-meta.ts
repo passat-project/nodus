@@ -17,7 +17,10 @@ import {
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { stickerKeys } from '../chat/sticker-api.js';
 import { vaultKeys } from '../chat/vault-api.js';
-import { applyVoiceTranscribedEvent } from '../chat/voice/ws-apply-voice.js';
+import {
+  applyVoiceTranscribedEvent,
+  scheduleVoiceTranscriptLookup,
+} from '../chat/voice/ws-apply-voice.js';
 import { notificationsKeys } from '../notifications-keys.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { handleConversationDeleted } from './socket-domain-invalidation.js';
@@ -47,7 +50,11 @@ export function dispatchChatMetaInvalidation(
         transcriptText,
       } = parsed.data;
       if (transcriptText === undefined && transcriptStatus === 'ready') {
-        batcher.push(chatKeys.messages(cid), 'feed');
+        scheduleVoiceTranscriptLookup(
+          queryClient,
+          { conversationId: cid, messageId, attachmentId },
+          () => batcher.push(chatKeys.messages(cid), 'list'),
+        );
       } else {
         applyVoiceTranscribedEvent(queryClient, {
           conversationId: cid,

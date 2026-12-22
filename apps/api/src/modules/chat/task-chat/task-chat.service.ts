@@ -13,6 +13,7 @@ import {
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
 /**
@@ -219,7 +220,7 @@ export class TaskChatService {
     for (const pid of affected) {
       const roster = await this.projects.roster(pid, tx);
       if (!roster) continue;
-      const projectMembers = new Set([roster.managerId, ...roster.memberIds]);
+      const projectMembers = new Set(activeProjectRosterIds(roster));
       const audience = members.filter((uid) => projectMembers.has(uid));
       if (audience.length === 0) continue;
       await this.eventBus.emit(

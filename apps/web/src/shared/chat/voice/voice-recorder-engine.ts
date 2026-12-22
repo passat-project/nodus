@@ -190,8 +190,12 @@ export class VoiceRecorderEngine {
     recording: FinishedVoiceRecording;
     draft: VoiceRecordingDraft;
   }> {
-    const readyDraft =
-      this.recorder && this.recorder.state !== 'inactive' ? await this.pause() : this.draft;
+    // Если `pause()` уже в полёте, дожидаемся его, иначе не ловим `this.draft === null` (#1711).
+    const readyDraft = this.pauseInFlight
+      ? await this.pauseInFlight
+      : this.recorder && this.recorder.state !== 'inactive'
+        ? await this.pause()
+        : this.draft;
     if (!readyDraft || readyDraft.durationMs < MIN_VOICE_DURATION_MS) {
       throw new Error('too-short');
     }

@@ -293,12 +293,7 @@ export class LetterSystemMessagesHandler {
         : ui.chat.systemMessage.roleLabels.participant;
     const added = Array.isArray(p.added) ? p.added : [];
     const removed = Array.isArray(p.removed) ? p.removed : [];
-    const groups: Array<{
-      suffix: string;
-      action: 'added' | 'removed';
-      ids: string[];
-      role?: string;
-    }> = [
+    const groups = [
       ...(added.length > 0
         ? [{ suffix: 'add', action: 'added' as const, ids: added, role: roleLabel }]
         : []),

@@ -31,6 +31,9 @@ describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов п
       fileIdsByLetterId: vi.fn(async () => ['file-l1', 'file-l2']),
       fileIdsByTaskId: vi.fn(async () => ['file-t1']),
       fileIdsByProjectId: vi.fn(async () => ['file-p1']),
+      clearVoiceTranscriptsByLetterId: vi.fn(async () => 1),
+      clearVoiceTranscriptsByTaskId: vi.fn(async () => 1),
+      clearVoiceTranscriptsByProjectId: vi.fn(async () => 1),
     };
     const purger = { purgeByFileIds: vi.fn(async () => 2) };
     const tasks = {
@@ -67,6 +70,7 @@ describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов п
     const { handler, repository, purger } = setup();
 
     await handler.handle(makeEvent(CORRESPONDENCE_EVENTS.LETTER_DELETED, { letterId: 'letter-1' }));
+    expect(repository.clearVoiceTranscriptsByLetterId).toHaveBeenCalledWith('letter-1');
     expect(repository.fileIdsByLetterId).toHaveBeenCalledWith('letter-1');
     expect(purger.purgeByFileIds).toHaveBeenCalledWith(['file-l1', 'file-l2']);
 
@@ -118,6 +122,7 @@ describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов п
     const { handler, repository, purger, tasks } = setup();
 
     await handler.handle(makeEvent(TASK_EVENTS.DELETED, { taskId: 'task-1' }));
+    expect(repository.clearVoiceTranscriptsByTaskId).toHaveBeenCalledWith('task-1');
     expect(repository.fileIdsByTaskId).toHaveBeenCalledWith('task-1');
     expect(purger.purgeByFileIds).toHaveBeenCalledWith(['file-t1']);
 
@@ -219,6 +224,7 @@ describe('ChatConfidentialFilesHandler (ADR-0050: вложения чатов п
       makeEvent(PROJECT_EVENTS.UPDATED, { projectId: 'proj-secret', fields: ['visibility'] }),
     );
     expect(projects.knowledgeStates).toHaveBeenCalledWith(['proj-secret']);
+    expect(repository.clearVoiceTranscriptsByProjectId).toHaveBeenCalledWith('proj-secret');
     expect(repository.fileIdsByProjectId).toHaveBeenCalledWith('proj-secret');
     expect(purger.purgeByFileIds).toHaveBeenCalledWith(['file-p1']);
 

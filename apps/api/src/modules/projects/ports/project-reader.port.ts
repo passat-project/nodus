@@ -235,7 +235,7 @@ export interface ProjectChatReader {
   canView(projectId: string, actor: ProjectActor): Promise<boolean>;
 
   /** Право публикации в канал: руководство проекта или project.channel.post. */
-  canPost(projectId: string, actor: ProjectActor): Promise<boolean>;
+  canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean>;
 
   /** Ссылки проектов для строк списка бесед (видимость гарантирует
    *  членство в беседе — здесь проверка не нужна). */
