@@ -2,7 +2,9 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, SECOND } from '../e2e-users.js';
 
 /**
- * Живой e2e корреспонденции (#56, критичный путь): канцелярия (админ) ведёт
+ * Живой e2e корреспонденции (#56, критичный путь): изначально у роли `admin`
+ * нет `correspondence.register` (#1757), поэтому в `beforeAll` администратор
+ * временно назначает себе системную роль «Канцелярия» (`office`) и ведёт
  * бумажное письмо из «Новых» к регистрации по канону редизайна «≤ 30 секунд
  * без окна» — обязательные поля заполняются ПО МЕСТУ в карточке (кнопка
  * значения → ввод → Enter), заполненное письмо «Зарегистрировать» в баре
@@ -35,12 +37,12 @@ interface LetterDto {
   subject: string | null;
 }
 
-async function apiLogin(email: string, password: string): Promise<string> {
+async function apiLogin(email: string, password: string, keySuffix = ''): Promise<string> {
   const res = await fetch(`${BASE_URL}/api/v1/auth/login`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'Idempotency-Key': `e2e-letter-${RUN}-${email}`,
+      'Idempotency-Key': `e2e-letter-${RUN}-${email}${keySuffix}`,
     },
     body: JSON.stringify({ email, password }),
   });
@@ -59,11 +61,51 @@ async function loginUi(page: Page, email: string, password: string): Promise<voi
 
 test.describe('живая корреспонденция (#56)', () => {
   let adminToken: string;
+  let adminUserId: string | null = null;
+  let officeRoleId: string | null = null;
+  let assignedOffice = false;
   let letterId: string;
   let regNumber: string;
 
   test.beforeAll(async () => {
-    adminToken = await apiLogin(ADMIN.email, ADMIN.password);
+    const baseAdminToken = await apiLogin(ADMIN.email, ADMIN.password);
+
+    // #1757: по умолчанию роль `admin` не имеет `correspondence.register`, но может
+    // временно назначить себе системную роль «Канцелярия» (`office`).
+    const adminNoBoxNew = await fetch(`${BASE_URL}/api/v1/letters?box=new`, {
+      headers: { authorization: `Bearer ${baseAdminToken}` },
+    });
+    expect(adminNoBoxNew.status, 'admin без роли office не видит box=new').toBe(403);
+
+    const meRes = await fetch(`${BASE_URL}/api/v1/auth/me`, {
+      headers: { authorization: `Bearer ${baseAdminToken}` },
+    });
+    expect(meRes.status).toBe(200);
+    adminUserId = ((await meRes.json()) as { id: string }).id;
+
+    const rolesRes = await fetch(`${BASE_URL}/api/v1/directory/roles`, {
+      headers: { authorization: `Bearer ${baseAdminToken}` },
+    });
+    expect(rolesRes.status).toBe(200);
+    const roles = (await rolesRes.json()) as { id: string; code: string }[];
+    const officeRole = roles.find((role) => role.code === 'office');
+    expect(officeRole, 'системная роль «Канцелярия» (office) в каталоге').toBeTruthy();
+    officeRoleId = officeRole!.id;
+
+    const assignRes = await fetch(
+      `${BASE_URL}/api/v1/directory/roles/${officeRoleId}/members/users/${adminUserId}`,
+      {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${baseAdminToken}`,
+          'Idempotency-Key': `e2e-letter-assign-office-${RUN}`,
+        },
+      },
+    );
+    expect(assignRes.status, await assignRes.clone().text()).toBe(200);
+    assignedOffice = true;
+
+    adminToken = await apiLogin(ADMIN.email, ADMIN.password, '-office');
     const typesRes = await fetch(`${BASE_URL}/api/v1/workflows/types?category=letter`, {
       headers: { authorization: `Bearer ${adminToken}` },
     });
@@ -95,6 +137,18 @@ test.describe('живая корреспонденция (#56)', () => {
     });
     expect(created.status, await created.clone().text()).toBe(201);
     letterId = ((await created.json()) as LetterDto).id;
+  });
+
+  test.afterAll(async () => {
+    if (!assignedOffice || !officeRoleId || !adminUserId) return;
+    const token = await apiLogin(ADMIN.email, ADMIN.password, '-cleanup');
+    await fetch(`${BASE_URL}/api/v1/directory/roles/${officeRoleId}/members/users/${adminUserId}`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'Idempotency-Key': `e2e-letter-remove-office-${RUN}`,
+      },
+    });
   });
 
   test('канцелярия регистрирует письмо по месту в карточке — без окна', async ({ page }) => {
