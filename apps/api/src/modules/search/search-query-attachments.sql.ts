@@ -101,6 +101,17 @@ export function attachmentFtsMatchesCteSql(
           AND fo.version = mp.version
         LIMIT ${ATTACHMENT_FTS_FILE_LIMIT}
       ) live
+    ),
+    att_matched_docs AS MATERIALIZED (
+      SELECT doc.source_type, doc.source_id
+      FROM att_matched_files mf
+      JOIN search_documents doc
+        ON mf.file_ids IS NOT NULL
+       AND doc.attachment_file_ids && mf.file_ids
+      WHERE ${baseFilterSql}
+        AND doc.confidential = false
+        AND doc.ai_excluded = false
+        AND cardinality(doc.attachment_file_ids) > 0
     )
     SELECT matched.source_type, matched.source_id,
            false AS doc_fts,
@@ -108,15 +119,8 @@ export function attachmentFtsMatchesCteSql(
     FROM unnest(${attTypes}::text[]) AS t(source_type)
     CROSS JOIN LATERAL (
       SELECT doc.source_type, doc.source_id
-      FROM att_matched_files mf
-      JOIN search_documents doc
-        ON mf.file_ids IS NOT NULL
-       AND doc.attachment_file_ids && mf.file_ids
+      FROM att_matched_docs doc
       WHERE doc.source_type = t.source_type
-        AND ${baseFilterSql}
-        AND doc.confidential = false
-        AND doc.ai_excluded = false
-        AND cardinality(doc.attachment_file_ids) > 0
       LIMIT ${ATTACHMENT_MATCHES_COUNT_CAP}
     ) matched
   `;

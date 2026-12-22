@@ -97,6 +97,7 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
 
     const attMatches = attachmentFtsMatchesCteSql(Prisma.sql`TRUE`);
     expect(attMatches.sql).toContain('att_matched_pages AS MATERIALIZED');
+    expect(attMatches.sql).toContain('att_matched_docs AS MATERIALIZED');
     expect(attMatches.sql).toContain('CROSS JOIN LATERAL');
     expect(attMatches.sql).toContain('doc.source_type = t.source_type');
     expect(attMatches.sql).toContain('doc.attachment_file_ids && mf.file_ids');
