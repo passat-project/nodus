@@ -148,8 +148,35 @@ describe('инфраструктура корпоративного хоста (
       'NODUS_OFFICE_MEM_LIMIT',
       'NODUS_GOTENBERG_MEM_LIMIT',
       'NODUS_CADDY_MEM_LIMIT',
+      'NODUS_EMBED_MEM_LIMIT',
     ]) {
       assert.ok(prod.includes(key), `в compose.prod.yaml отсутствует ${key}`);
     }
+    assert.ok(
+      prod.includes('memory: ${NODUS_POSTGRES_MEM_LIMIT:-9g}') &&
+        prod.includes('memswap_limit: ${NODUS_POSTGRES_MEM_LIMIT:-9g}'),
+      'в compose.prod.yaml дефолт NODUS_POSTGRES_MEM_LIMIT и memswap_limit должны совпадать на 9g (#1773, #1775)',
+    );
+    assert.ok(
+      prod.includes('memory: ${NODUS_EMBED_MEM_LIMIT:-2g}') &&
+        prod.includes('memswap_limit: ${NODUS_EMBED_MEM_LIMIT:-2g}'),
+      'в compose.prod.yaml дефолт NODUS_EMBED_MEM_LIMIT и memswap_limit должны совпадать на 2g (#1773, #1775)',
+    );
+  });
+
+  it('docker-compose.yml задаёт опциональный OCR_CPUSET и расширенную ротацию логов api (#1775)', () => {
+    const compose = read('docker-compose.yml');
+    assert.ok(
+      compose.includes("cpuset: '${OCR_CPUSET:-${NODUS_OCR_CPUSET:-}}'"),
+      'сервис ocr обязан поддерживать конфигурируемый OCR_CPUSET (пусто по умолчанию)',
+    );
+    assert.ok(
+      compose.includes("max-size: '${NODUS_API_LOG_MAX_SIZE:-100m}'"),
+      'сервис api обязан иметь расширенную ротацию логов max-size >= 100m',
+    );
+    assert.ok(
+      compose.includes("max-file: '${NODUS_API_LOG_MAX_FILE:-5}'"),
+      'сервис api обязан иметь ротацию max-file >= 5',
+    );
   });
 });

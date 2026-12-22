@@ -8,11 +8,11 @@
 # ничего не собирается: тег версии собрал CI один раз, хост забирает готовое.
 # `!reset null` убирает build-секцию базового compose (Compose ≥ 2.24).
 # Лимиты памяти по умолчанию рассчитаны на корпоративный хост 32 ГБ ОЗУ со всеми
-# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — 31.5 ГБ суммарный
-# потолок всех 13 контейнеров при реальном потреблении ~14–18 ГБ; перезапускаемые
+# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — 32.5 ГБ суммарный
+# потолок всех 13 контейнеров при реальном потреблении ~13–18 ГБ; перезапускаемые
 # AI-воркеры stt/ocr/embed/rerank помечены `oom_score_adj: 500`, чтобы при нехватке ОЗУ
 # хостовый OOM-killer завершал их раньше ядра postgres/api/redis) и настраиваются
-# переменными NODUS_*_MEM_LIMIT в .env (#1264, #1269, #1275).
+# переменными NODUS_*_MEM_LIMIT в .env (#1264, #1269, #1275, #1775).
 # `memswap_limit` равен `limits.memory` на всех сервисах (#1773): в cgroup v2 это
 # задаёт `memory.swap.max = 0` и полностью исключает многотерабайтный своп-трешинг
 # на NVMe SSD (по умолчанию Docker разрешает контейнеру ещё +100% swap на диск).
@@ -72,8 +72,8 @@ services:
     pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
-    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269, #1281, #1431, #1773):
-    # shared_buffers=1536MB (~25%), effective_cache_size=4GB (~66%),
+    # Дефолты выровнены под 32 ГБ хост и лимит контейнера postgres=9g (#1264, #1269, #1281, #1431, #1773, #1775):
+    # shared_buffers=1536MB (в .env прода 4GB), effective_cache_size=4GB (в .env прода 12GB),
     # maintenance_work_mem=512MB + 2 воркера под быструю сборку HNSW pgvector 0.8,
     # work_mem=16MB (сортировки и LATERAL в RAM),
     # max_wal_size=4GB / min_wal_size=512MB / checkpoint_timeout=15min / wal_compression=lz4
@@ -123,11 +123,11 @@ services:
         '-c',
         'random_page_cost=${NODUS_POSTGRES_RANDOM_PAGE_COST:-1.1}',
       ]
-    memswap_limit: ${NODUS_POSTGRES_MEM_LIMIT:-6g}
+    memswap_limit: ${NODUS_POSTGRES_MEM_LIMIT:-9g}
     deploy:
       resources:
         limits:
-          memory: ${NODUS_POSTGRES_MEM_LIMIT:-6g}
+          memory: ${NODUS_POSTGRES_MEM_LIMIT:-9g}
 
   redis:
     memswap_limit: ${NODUS_REDIS_MEM_LIMIT:-1g}
@@ -204,12 +204,15 @@ services:
 
   embed:
     oom_score_adj: 500
-    memswap_limit: ${NODUS_EMBED_MEM_LIMIT:-4g}
+    memswap_limit: ${NODUS_EMBED_MEM_LIMIT:-2g}
     deploy:
       resources:
         limits:
-          # На Linux cgroup v2 mmap-кэш 2.5 ГБ GGUF входит в memory.max — лимит 4g исключает OOM-kill (Exit 137, #1269).
-          memory: ${NODUS_EMBED_MEM_LIMIT:-4g}
+          # На GPU (GTX 1660 Ti) фактический RSS ~0.35–0.5 GiB (#1775): 2g даёт запас ×4–6 и
+          # освобождает 2 GiB потолка под postgres (с memswap_limit == memory, #1773). При холодном
+          # старте mmap-кэш 2.5 ГБ GGUF может давать пик file cache (~2.9 GiB) — при OOM (Exit 137)
+          # поднимите NODUS_EMBED_MEM_LIMIT до 3g–4g в .env.
+          memory: ${NODUS_EMBED_MEM_LIMIT:-2g}
 
   rerank:
     oom_score_adj: 500

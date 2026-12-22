@@ -73,8 +73,12 @@ export function digitsOf(query: string): string | null {
  * атрибутам (`205` → `205:*` находит `2053-АР` через существующий GIN-индекс `search_tsv`, #1395).
  * При наличии операторов websearch (`"`, `OR`, ведущий `-`) возвращает `null`, сохраняя
  * точную семантику `websearch_to_tsquery`.
+ *
+ * `minPrefixLength` позволяет для постраничного OCR-индекса `file_text_pages` отключить
+ * префиксное расширение коротких 2-буквенных токенов (`"Ша"` → `null`), сохраняя их как
+ * точные термины в `AND`-цепочке смешанных запросов (`"АС договор"` → `"АС & договор:*"`, #1774).
  */
-export function buildPrefixTsQuery(query: string): string | null {
+export function buildPrefixTsQuery(query: string, minPrefixLength = 2): string | null {
   const trimmed = query.trim();
   if (trimmed.length < 2) return null;
   if (trimmed.includes('"') || /\bOR\b/u.test(trimmed) || /(?:^|\s)-/u.test(trimmed)) {
@@ -82,7 +86,10 @@ export function buildPrefixTsQuery(query: string): string | null {
   }
   const tokens = trimmed.match(/[\p{L}\p{N}]+/gu)?.filter((t) => t.length >= 2) ?? [];
   if (tokens.length === 0 || tokens.length > 4) return null;
-  return tokens.map((token) => `${token}:*`).join(' & ');
+  if (!tokens.some((token) => token.length >= minPrefixLength)) return null;
+  return tokens
+    .map((token) => (token.length >= minPrefixLength ? `${token}:*` : token))
+    .join(' & ');
 }
 
 /**

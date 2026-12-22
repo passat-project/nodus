@@ -32,11 +32,26 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const typeArg = args.find((arg) => arg.startsWith('--type='))?.slice('--type='.length);
   const rebuild = args.includes('--rebuild');
-  const parsedType = typeArg ? searchSourceTypeSchema.safeParse(typeArg) : null;
-  if (typeArg && !parsedType?.success) {
-    throw new Error(
-      `Неизвестный тип «${typeArg}»: task|letter|message|project|project_node|employee|kb_page`,
-    );
+  const requestedTypes: SearchSourceType[] = [];
+  if (typeArg !== undefined) {
+    const parts = typeArg
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '');
+    if (parts.length === 0) {
+      throw new Error(
+        'Пустой параметр --type=: укажите один или несколько типов через запятую (task|letter|message|project|project_node|employee|kb_page)',
+      );
+    }
+    for (const part of parts) {
+      const parsed = searchSourceTypeSchema.safeParse(part);
+      if (!parsed.success) {
+        throw new Error(
+          `Неизвестный тип «${part}»: task|letter|message|project|project_node|employee|kb_page`,
+        );
+      }
+      if (!requestedTypes.includes(parsed.data)) requestedTypes.push(parsed.data);
+    }
   }
 
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
@@ -46,9 +61,10 @@ async function main(): Promise<void> {
     const registry = app.get(SearchSourceRegistry);
     const prisma = app.get(PrismaService);
 
-    const types: SearchSourceType[] = parsedType?.success
-      ? [parsedType.data]
-      : registry.all().map((provider) => provider.searchSourceType);
+    const types: SearchSourceType[] =
+      requestedTypes.length > 0
+        ? requestedTypes
+        : registry.all().map((provider) => provider.searchSourceType);
     if (types.length === 0) {
       throw new Error('Ни один провайдер источников не зарегистрирован');
     }

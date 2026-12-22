@@ -4,6 +4,9 @@ import type { AuthUser, SearchHint, SearchMode, SearchRequest } from '@nodus/con
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 
+/** Значение колонки `search_queries.hint`: штатные подсказки ответа + технический маркер `timeout` (#1774). */
+export type SearchAnalyticsHint = SearchHint | 'timeout';
+
 /** Разбирает границу периода (`YYYY-MM-DD` или полный ISO-момент из UI-фильтра) в валидную `Date` или `null`. */
 function parseAnalyticsDate(raw?: string): Date | null {
   if (!raw) return null;
@@ -27,11 +30,11 @@ export class SearchAnalyticsRepository {
     this.logger.setContext(SearchAnalyticsRepository.name);
   }
 
-  /** Не ждём: ответ пользователю уже сформирован; пишет режим (`mode`) и `tookMs` без утечки в логи. */
+  /** Не ждём: ответ пользователю уже сформирован; пишет режим (`mode`), `tookMs` и `hint` (вкл. `timeout`) без утечки в логи. */
   record(
     actor: AuthUser,
     request: SearchRequest,
-    result: { total: number; tookMs: number; hint: SearchHint | null; mode: SearchMode },
+    result: { total: number; tookMs: number; hint: SearchAnalyticsHint | null; mode: SearchMode },
   ): void {
     this.prisma.searchQuery
       .create({

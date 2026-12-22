@@ -32,4 +32,28 @@ describe('SearchAnalyticsRepository', () => {
     expect(payload.periodTo.toISOString()).toBe('2026-12-06T00:00:00.000Z');
     expect(logger.warn).not.toHaveBeenCalled();
   });
+
+  it('фиксирует hint="timeout" с resultCount=0 при падении по SEARCH_TIMEOUT (#1774)', () => {
+    const create = vi.fn(async () => undefined);
+    const prisma = { searchQuery: { create } };
+    const logger = { setContext: vi.fn(), warn: vi.fn() };
+    const repo = new SearchAnalyticsRepository(prisma as never, logger as never);
+
+    repo.record(
+      { id: 'u-1' } as never,
+      { q: 'подарок', mode: 'instant', sort: 'relevance', limit: 20 } as never,
+      { total: 0, tookMs: 3012, hint: 'timeout', mode: 'instant' },
+    );
+
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: 'u-1',
+        query: 'подарок',
+        resultCount: 0,
+        tookMs: 3012,
+        mode: 'instant',
+        hint: 'timeout',
+      }),
+    });
+  });
 });
