@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 
 import { DEFAULT_CONVERSATION_PERMISSIONS } from '../permissions.js';
 import { ConversationMembersService } from './conversation-members.service.js';
@@ -83,8 +83,52 @@ function makeProfileReader() {
   };
 }
 
+/** Тип мока репозиториев беседы для переиспользования в тестах. */
+export interface TestConversationRepo {
+  findMembership: Mock;
+  findTypeAndPermissions: Mock<
+    () => Promise<{
+      id: string;
+      type: string;
+      projectId: string | null;
+      systemKey?: string | null;
+      permissions: typeof DEFAULT_CONVERSATION_PERMISSIONS;
+    }>
+  >;
+  findListItem: Mock;
+  listMembers: Mock;
+  listMembersPage: Mock<() => Promise<Array<{ userId: string; role: string; joinedAt: Date }>>>;
+  countMembers: Mock;
+  lockConversation: Mock;
+  addMembers: Mock;
+  updateMemberRole: Mock;
+  removeMember: Mock;
+  updateTitle: Mock;
+  updateAvatar: Mock;
+}
+
+/** Тип мока порта справочника пользователей для переиспользования в тестах. */
+export interface TestProfileReader {
+  findRefs: Mock;
+  searchByDisplayName: Mock<
+    () => Promise<Array<{ id: string; displayName: string; avatarUrl: string | null }>>
+  >;
+  findMentionMatches: Mock;
+  filterActiveUserIds: Mock;
+}
+
+/** Тип результата фабрики `makeServices`. */
+export interface TestMemberServices {
+  repo: TestConversationRepo;
+  eventBus: { emit: Mock };
+  avatars: { process: Mock };
+  conversations: ConversationsService;
+  members: ConversationMembersService;
+  userProfiles: TestProfileReader;
+}
+
 /** Собирает тестируемые сервисы `ConversationsService` и `ConversationMembersService` с моками. */
-export function makeServices() {
+export function makeServices(): TestMemberServices {
   const repo = makeRepo();
   repo.findListItem.mockResolvedValue({ id: CONV });
   const items = {

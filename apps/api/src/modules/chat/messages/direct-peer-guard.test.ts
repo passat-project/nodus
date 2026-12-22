@@ -12,6 +12,7 @@ describe('assertDirectPeerActive (#1686)', () => {
   const ME = 'me-1';
   const PEER = 'fired-peer';
   const CONV = 'conv-direct';
+  const TX = 'tx' as never;
 
   it('для не-direct бесед проверку не выполняет', async () => {
     const listMembers = vi.fn();
@@ -21,7 +22,7 @@ describe('assertDirectPeerActive (#1686)', () => {
       CONV,
       'group',
       ME,
-      undefined,
+      TX,
     );
     expect(listMembers).not.toHaveBeenCalled();
     expect(filterActiveUserIds).not.toHaveBeenCalled();
@@ -39,9 +40,9 @@ describe('assertDirectPeerActive (#1686)', () => {
       CONV,
       'direct',
       ME,
-      undefined,
+      TX,
     );
-    expect(findDeactivatedUserIds).toHaveBeenCalledWith([PEER], undefined);
+    expect(findDeactivatedUserIds).toHaveBeenCalledWith([PEER], TX);
     expect(filterActiveUserIds).not.toHaveBeenCalled();
   });
 
@@ -57,7 +58,7 @@ describe('assertDirectPeerActive (#1686)', () => {
         CONV,
         'direct',
         ME,
-        undefined,
+        TX,
       ),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_PEER_DEACTIVATED });
   });
@@ -74,7 +75,7 @@ describe('assertDirectPeerActive (#1686)', () => {
         CONV,
         'direct',
         ME,
-        undefined,
+        TX,
       ),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_PEER_DEACTIVATED });
   });
