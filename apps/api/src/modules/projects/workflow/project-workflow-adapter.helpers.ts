@@ -1,6 +1,7 @@
 import {
   ErrorCode,
   PROJECT_EVENTS,
+  SYSTEM_FIELD_IDS,
   projectSchemeOf,
   type CustomFieldValue,
   type CustomFieldValues,
@@ -130,6 +131,9 @@ export async function applyProjectWorkflowForm(
     if (cfIds.length > 0) {
       await deps.formulaRecalc.recalcProjectAfterValuesChange(tx, actor.id, projectId, cfIds);
     }
+    const clientChange = customFieldChanges.find(
+      (change) => change.fieldId === SYSTEM_FIELD_IDS.projectClient,
+    );
     await deps.events.emit(
       tx,
       PROJECT_EVENTS.UPDATED,
@@ -137,6 +141,18 @@ export async function applyProjectWorkflowForm(
         projectId,
         fields: changedFields,
         ...(customFieldChanges.length > 0 ? { customFieldChanges } : {}),
+        ...(clientChange
+          ? {
+              clientId:
+                typeof clientChange.to === 'string' && clientChange.to.length > 0
+                  ? clientChange.to
+                  : null,
+              previousClientId:
+                typeof clientChange.from === 'string' && clientChange.from.length > 0
+                  ? clientChange.from
+                  : null,
+            }
+          : {}),
         audience: await projectAudience(deps.participants, next, tx),
       },
       { actorId: actor.id, aggregateType: 'project', aggregateId: projectId },

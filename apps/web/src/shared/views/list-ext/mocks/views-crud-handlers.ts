@@ -122,6 +122,29 @@ export const viewsCrudHandlers = [
     if (view.level === 'personal' && view.ownerId !== actor.id) {
       return badRequest(ErrorCode.NOT_FOUND, 404);
     }
+    if (patch.level !== undefined && patch.level !== view.level) {
+      if (
+        view.scope.kind !== 'journal' ||
+        (patch.level !== 'personal' && patch.level !== 'company')
+      ) {
+        return badRequest(ErrorCode.VALIDATION_FAILED, 422);
+      }
+      if (!isMockAdmin()) return badRequest(ErrorCode.FORBIDDEN, 403);
+      if (view.level === 'company' && patch.level === 'personal') {
+        for (const c of companyDefaults.values()) {
+          if (c.defaultViewId === view.id) c.defaultViewId = null;
+        }
+        for (const [prefKey, p] of userPrefs.entries()) {
+          if (!prefKey.startsWith(`${actor.id}:`) && p.pinnedViewId === view.id) {
+            p.pinnedViewId = null;
+          }
+        }
+        view.ownerId = actor.id;
+      } else {
+        view.ownerId = null;
+      }
+      view.level = patch.level;
+    }
     Object.assign(view, {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.filter !== undefined ? { filter: patch.filter } : {}),

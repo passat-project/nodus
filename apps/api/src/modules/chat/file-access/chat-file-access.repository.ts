@@ -7,8 +7,25 @@ interface MembershipRow {
   role: string;
 }
 
+/** Сведения о живой беседе с файлом и роли участника (null, если пользователь не состоит, #1711). */
+export interface ChatFileConversationRow {
+  conversationId: string;
+  type: string;
+  permissions: unknown;
+  projectId: string | null;
+  entityClosed: boolean;
+  role: string | null;
+}
+
+/** Сведения о живом проектном канале с файлом для расчёта `canEdit`/`immutable` (#1711). */
+export interface ChatFileProjectChannelRow {
+  projectId: string;
+  entityClosed: boolean;
+  isMember: boolean;
+}
+
 /**
- * Доступ чата к своим таблицам для проверки прав на файл (#138): таблицы
+ * Доступ чата к своим таблицам для проверки прав на файл (#138, #1711): таблицы
  * message_attachments/conversation_members — только здесь и в репозиториях
  * chat (I3/I6). Отдельный репозиторий, а не расширение сообщенческого:
  * @Global-модуль доступа не должен тянуть провайдеров ChatModule.
@@ -29,8 +46,65 @@ export class ChatFileAccessRepository {
       WHERE a.file_id = ${fileId}::uuid
         AND a.message_id IS NOT NULL
         AND m.deleted_at IS NULL
+        AND NOT m.obliterated
     `);
     return rows.map((row) => row.conversationId);
+  }
+
+  /**
+   * Все живые беседы с указанным файлом вместе с ролью пользователя (`null`, если
+   * пользователь в беседе не состоит). Используется для расчёта `canView`, `canEdit`
+   * и вето `immutable: true` при наличии read-only/закрытых бесед (#1711).
+   */
+  async liveConversationsByFileId(
+    fileId: string,
+    userId: string,
+  ): Promise<ChatFileConversationRow[]> {
+    return this.prisma.$queryRaw<ChatFileConversationRow[]>(Prisma.sql`
+      SELECT DISTINCT
+        c.id AS "conversationId",
+        c.type,
+        c.permissions,
+        c.project_id AS "projectId",
+        c.entity_closed AS "entityClosed",
+        cm.role AS "role"
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      LEFT JOIN conversation_members cm
+        ON cm.conversation_id = c.id AND cm.user_id = ${userId}::uuid
+      WHERE a.file_id = ${fileId}::uuid
+        AND a.message_id IS NOT NULL
+        AND m.deleted_at IS NULL
+        AND NOT m.obliterated
+    `);
+  }
+
+  /**
+   * Все живые проектные каналы (`project_channel` с `project_id IS NOT NULL`), где
+   * файл приложен к живому сообщению, включая закрытые и каналы без членства актёра (#1711).
+   */
+  async projectChannelsByFileId(
+    fileId: string,
+    userId: string,
+  ): Promise<ChatFileProjectChannelRow[]> {
+    return this.prisma.$queryRaw<ChatFileProjectChannelRow[]>(Prisma.sql`
+      SELECT DISTINCT
+        c.project_id AS "projectId",
+        c.entity_closed AS "entityClosed",
+        (cm.user_id IS NOT NULL) AS "isMember"
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      LEFT JOIN conversation_members cm
+        ON cm.conversation_id = c.id AND cm.user_id = ${userId}::uuid
+      WHERE a.file_id = ${fileId}::uuid
+        AND a.message_id IS NOT NULL
+        AND m.deleted_at IS NULL
+        AND NOT m.obliterated
+        AND c.type = 'project_channel'
+        AND c.project_id IS NOT NULL
+    `);
   }
 
   /**

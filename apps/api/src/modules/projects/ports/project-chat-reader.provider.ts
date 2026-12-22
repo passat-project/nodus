@@ -50,7 +50,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
   roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null> {
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null> {
     return this.base.roster(projectId, tx);
   }
 
@@ -58,8 +58,8 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
     return this.base.canView(projectId, actor);
   }
 
-  canPost(projectId: string, actor: ProjectActor): Promise<boolean> {
-    return this.base.canPost(projectId, actor);
+  canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean> {
+    return this.base.canPost(projectId, actor, tx);
   }
 
   refs(ids: readonly string[]): Promise<ProjectRef[]> {

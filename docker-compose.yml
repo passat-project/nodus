@@ -146,6 +146,8 @@ services:
       # Контекстное окно модели ИИ-ассистента (#943, #1221): без явной проводки
       # в environment значение из .env не доезжало в контейнер.
       ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}
+      # Список разрешённых локальных хостов LLM-провайдеров (Ollama/vLLM) для self-hosted.
+      ASSISTANT_LOCAL_LLM_ALLOWLIST: ${ASSISTANT_LOCAL_LLM_ALLOWLIST:-}
       # Собственные домены портала для предпросмотра ссылок в чате (OPS-03).
       LINK_PREVIEW_SELF_HOSTS: ${LINK_PREVIEW_SELF_HOSTS:-nodus.by}
       # Локальная транскрибация голосовых (STT, #1241, профиль `ai-stt`):

@@ -24,15 +24,16 @@ const baseRoles: RoleBase[] = [
     name: 'Администратор',
     description: 'Полный доступ к порталу',
     isSystem: true,
-    // Секретные проекты и публикация в канал проекта — НЕ в дефолте админа
-    // (#52, ADR-0030): надзор — роль «Системный надзор», объявления —
-    // руководство проекта/точечная выдача. Зеркало `all-permissions.ts`.
+    // Секретные проекты, публикация в канал проекта и операционные очереди
+    // кадров/канцелярии — НЕ в дефолте админа (#52, #1485, #1757).
+    // Зеркало `all-permissions.ts`.
     permissions: sorted(
       ...Object.values(Permission).filter(
         (permission) =>
           permission !== Permission.PROJECT_VIEW_SECRET &&
           permission !== Permission.PROJECT_CHANNEL_POST &&
-          permission !== Permission.ABSENCE_APPROVE,
+          permission !== Permission.ABSENCE_APPROVE &&
+          permission !== Permission.CORRESPONDENCE_REGISTER,
       ),
     ),
   },

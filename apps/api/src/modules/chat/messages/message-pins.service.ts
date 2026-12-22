@@ -1,5 +1,10 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { CHAT_EVENTS, type MessagePin, type UserRef } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  CHAT_EVENTS,
+  type ConversationMemberRole,
+  type MessagePin,
+  type UserRef,
+} from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -9,9 +14,22 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
+import {
   ConversationsRepository,
   type MemberRow,
 } from '../conversations/conversations.repository.js';
+import { can, parsePermissions } from '../permissions.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { MessagePinsRepository, type PinRecord } from './message-pins.repository.js';
 import type { MessageRow } from './message-row.js';
@@ -31,7 +49,45 @@ export class MessagePinsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {}
+
+  /** Проверяет право управлять закрепами: в каналах и ограниченных беседах требует право `post` (#1711). */
+  private async assertCanManagePins(
+    actor: { id: string; permissions: readonly string[] },
+    role: string,
+    conversationId: string,
+    tx: import('../../../core/database/transaction-runner.js').TransactionClient,
+  ): Promise<void> {
+    if (typeof this.conversations.findTypeAndPermissions !== 'function') return;
+    const conv = await this.conversations.findTypeAndPermissions(conversationId, tx);
+    if (!conv) throw DomainException.notFound('Conversation not found');
+    if (conv.type === 'project_channel' && conv.projectId) {
+      const allowed = this.projectChat
+        ? await this.projectChat.canPost(conv.projectId, actor, tx)
+        : false;
+      if (!allowed) {
+        throw DomainException.forbidden('No permission to manage pins in this channel');
+      }
+      return;
+    }
+    const validRole: ConversationMemberRole | null =
+      role === 'owner' || role === 'admin' || role === 'member' ? role : null;
+    if (!validRole || !can(validRole, parsePermissions(conv.permissions), 'post')) {
+      throw DomainException.forbidden('No permission to manage pins in this conversation');
+    }
+  }
+
+  private privacyPorts() {
+    return {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    };
+  }
 
   // ===== Закрепы =====
 
@@ -40,6 +96,7 @@ export class MessagePinsService {
     if (!(await this.conversations.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
+    await assertConversationVisibleForAi(this.conversations, conversationId, this.privacyPorts());
     const records = await this.pins.listWithMessages(conversationId);
     const members = await this.conversations.listMembers([conversationId]);
     const dtos = await this.mapper.toDtos(
@@ -60,9 +117,9 @@ export class MessagePinsService {
     });
   }
 
-  /** Закрепить (любое живое сообщение, даже чужое/ответ треда — мок); идемпотентно. */
+  /** Закрепить живое сообщение (в каналах и ограниченных чатах — по праву `post`, #1711); идемпотентно. */
   async pin(
-    userId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
     messageId: string,
   ): Promise<{
@@ -71,12 +128,31 @@ export class MessagePinsService {
     members: MemberRow[];
     pinnedByRef: UserRef;
   }> {
+    const actor =
+      typeof actorOrUserId === 'string'
+        ? { id: actorOrUserId, permissions: [] as readonly string[] }
+        : actorOrUserId;
+    const userId = actor.id;
     return this.txRunner.run(async (tx) => {
-      if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
+      const membership = await this.conversations.findMembership(conversationId, userId, tx);
+      if (!membership) {
         throw DomainException.notFound('Conversation not found');
       }
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      await this.assertCanManagePins(actor, membership.role, conversationId, tx);
+      await assertConversationVisibleForAi(
+        this.conversations,
+        conversationId,
+        this.privacyPorts(),
+        tx,
+      );
+      // Блокируем строку сообщения `FOR UPDATE`, исключая гонку закрепления с удалением (#1711).
+      const message =
+        typeof this.messages.findByIdInConversationForUpdate === 'function'
+          ? await this.messages.findByIdInConversationForUpdate(conversationId, messageId, tx)
+          : await this.messages.findByIdInConversation(conversationId, messageId, tx);
+      if (!message || message.deletedAt || message.obliterated) {
+        throw DomainException.notFound('Message not found');
+      }
       if (message.kind === 'system') {
         throw DomainException.forbidden('System messages cannot be pinned');
       }
@@ -112,12 +188,29 @@ export class MessagePinsService {
     });
   }
 
-  /** Открепить; откреп незакреплённого — 404 (мок). */
-  async unpin(userId: string, conversationId: string, messageId: string): Promise<void> {
+  /** Открепить (в каналах и ограниченных чатах — по праву `post`, #1711); откреп незакреплённого — 404. */
+  async unpin(
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
+    conversationId: string,
+    messageId: string,
+  ): Promise<void> {
+    const actor =
+      typeof actorOrUserId === 'string'
+        ? { id: actorOrUserId, permissions: [] as readonly string[] }
+        : actorOrUserId;
+    const userId = actor.id;
     await this.txRunner.run(async (tx) => {
-      if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
+      const membership = await this.conversations.findMembership(conversationId, userId, tx);
+      if (!membership) {
         throw DomainException.notFound('Conversation not found');
       }
+      await this.assertCanManagePins(actor, membership.role, conversationId, tx);
+      await assertConversationVisibleForAi(
+        this.conversations,
+        conversationId,
+        this.privacyPorts(),
+        tx,
+      );
       if (!(await this.pins.unpin(conversationId, messageId, tx))) {
         throw DomainException.notFound('Message not found');
       }

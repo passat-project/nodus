@@ -28,7 +28,10 @@ export interface FitColumn {
   /** Измеренная ширина содержимого ячеек, px (воздух добавляет раскладка). */
   content: number;
   min: number;
+  /** Максимум для авто-раскладки (не даёт одной колонке съесть всю таблицу при открытии). */
   max: number;
+  /** Верхний предел ручной ширины (drag / двойной клик); по умолчанию равен `max`. */
+  manualMax?: number;
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -53,7 +56,8 @@ export function fitColumnWidths(
   const widths = new Map<string, number>();
   for (const column of columns) {
     const target = column.locked ? column.base : column.content + breathing;
-    widths.set(column.id, Math.round(clamp(target, column.min, column.max)));
+    const upper = column.locked ? (column.manualMax ?? column.max) : column.max;
+    widths.set(column.id, Math.round(clamp(target, column.min, upper)));
   }
 
   // Неизмеренная зона (первый кадр, jsdom) — дефолтные ширины, не сжимаем.

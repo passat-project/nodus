@@ -127,7 +127,10 @@ export function ChatCreateDialog({
           description: description.trim() || undefined,
           visibility,
           memberIds,
-          permissions,
+          permissions: {
+            ...permissions,
+            manageSettings: 'owner',
+          },
         });
       } catch {
         toast.error(ui.common.saveError);

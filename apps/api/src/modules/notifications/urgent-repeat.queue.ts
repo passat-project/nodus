@@ -46,6 +46,11 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
       connection: this.connection,
       prefix: URGENT_QUEUE_PREFIX,
     });
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (error) => {
+        this.logger.warn({ err: error }, 'Ошибка Redis-соединения очереди повторов срочных');
+      });
+    }
   }
 
   /** jobId без двоеточий (урок #150): повторная постановка — no-op. */

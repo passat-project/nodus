@@ -57,9 +57,11 @@ export class ContactsRepository {
   /** Подписанты пачкой для DTO писем и истории (#55), включая архивных. */
   findRefs(
     ids: readonly string[],
+    tx?: TransactionClient,
   ): Promise<{ id: string; fullName: string; position: string | null }[]> {
     if (ids.length === 0) return Promise.resolve([]);
-    return this.prisma.contactPerson.findMany({
+    const client = tx ?? this.prisma;
+    return client.contactPerson.findMany({
       where: { id: { in: [...ids] } },
       select: { id: true, fullName: true, position: true },
     });

@@ -157,6 +157,8 @@ export const letterUpdatedPayloadSchema = z.object({
     .max(LETTER_LIMITS.changes),
   counterpartyId: z.uuid().optional(),
   signerId: z.uuid().nullable().optional(),
+  /** Признак, что письмо уже зарегистрировано (для корректного обновления проекций при правке исходящего). */
+  registered: z.boolean().optional(),
   /** Новое значение флага «Конфиденциально» (при включении подписчики снимают
    *  производные данные at rest, при явном снятии `true → false` — возвращают в OCR). */
   confidential: z.boolean().optional(),

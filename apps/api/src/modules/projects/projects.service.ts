@@ -24,6 +24,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
@@ -452,6 +453,9 @@ export class ProjectsService {
   async assertVisible(user: AuthUser, id: string): Promise<ProjectRow> {
     const row = await this.repo.findById(id);
     if (!row) throw DomainException.notFound('Project not found');
+    if (AiPrivacyContext.shouldExcludeConfidential() && row.visibility !== 'open') {
+      throw DomainException.notFound('Project not found');
+    }
     if (row.visibility === 'secret') {
       const mine = await this.participantsRepo.hasRow(id, user.id);
       if (!mine && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {

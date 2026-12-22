@@ -4,6 +4,7 @@ import type { AssistantActionsService } from '../assistant-actions.service.js';
 import type { AssistantMemoryService } from '../assistant-memory.service.js';
 import type { AssistantRepository } from '../assistant.repository.js';
 import type { LlmMessage, LlmToolCall } from '../providers/llm-provider.port.js';
+import { extractHttpUrls, normalizeFetchUrl } from '../tools/definitions/mcp-schema.helper.js';
 import type { ToolExecutorService } from '../tools/tool-executor.service.js';
 import type {
   AssistantToolDefinition,
@@ -19,6 +20,12 @@ import { executeToolCallsBatch, type ExecuteToolCallsBatchResult } from './tool-
 /** Контекст инструментов и батч-исполнение шага, вынесенные из runner (#1489/I5). */
 export const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
 
+/** Расширенный контекст прогона с внутренними мутаторами статуса изоляции данных. */
+export interface RunToolContext extends ToolContext {
+  markTainted: () => void;
+  markSensitiveRead: () => void;
+}
+
 export function buildRunToolContext(input: {
   runId: string;
   userId: string;
@@ -32,14 +39,47 @@ export function buildRunToolContext(input: {
   executor: ToolExecutorService;
   memory: AssistantMemoryService;
   logger: PinoLogger;
-}): ToolContext {
+  /** Исключать конфиденциальные данные и секретные проекты (облачный провайдер). */
+  excludeConfidential?: boolean;
+  /** Тексты сообщений пользователя в истории — из них формируется начальный белый список URL. */
+  initialUserTexts?: readonly string[];
+  /** Начальное состояние `tainted` из прошлых ходов сессии (cross-turn изоляция). */
+  initialTainted?: boolean;
+  /** Начальное состояние `sensitiveRead` из прошлых ходов сессии (cross-turn блокировка `ext.*`). */
+  initialSensitiveRead?: boolean;
+}): RunToolContext {
   let semanticCallsUsed = 0;
+  let sensitiveRead = input.initialSensitiveRead === true;
+  let tainted = sensitiveRead || input.initialTainted === true;
+  const allowedFetchUrls = new Set<string>();
+  for (const text of input.initialUserTexts ?? []) {
+    for (const url of extractHttpUrls(text)) {
+      allowedFetchUrls.add(url);
+    }
+  }
   return {
     authorization: input.authorization,
     screen: input.screen,
     signal: input.signal,
     available: input.toolsAll,
     nativeToolIds: input.nativeToolIds,
+    excludeConfidential: input.excludeConfidential ?? false,
+    isTainted: () => tainted,
+    hasSensitiveRead: () => sensitiveRead,
+    markTainted: () => {
+      tainted = true;
+    },
+    markSensitiveRead: () => {
+      tainted = true;
+      sensitiveRead = true;
+    },
+    allowedFetchUrls,
+    registerAllowedUrls: (urls) => {
+      for (const raw of urls) {
+        const normalized = normalizeFetchUrl(raw);
+        if (normalized) allowedFetchUrls.add(normalized);
+      }
+    },
     markDiscovered: (ids) => {
       for (const id of ids) input.discoveredToolIds.add(id);
     },
@@ -62,8 +102,10 @@ export function buildRunToolContext(input: {
       );
       return outcome.tools;
     },
-    read: (path) => input.executor.readJson(input.authorization, path, input.signal),
-    callApi: (request) => input.executor.callGet(input.authorization, request, input.signal),
+    read: (path) =>
+      input.executor.readJson(input.authorization, path, input.signal, input.excludeConfidential),
+    callApi: (request) =>
+      input.executor.callGet(input.authorization, request, input.signal, input.excludeConfidential),
     semanticSearchBudget: {
       tryConsume: () => {
         if (semanticCallsUsed >= MAX_SEMANTIC_SEARCH_PER_RUN) return false;
@@ -84,7 +126,7 @@ export function executeToolCallsForRun(input: {
   catalog: readonly AssistantToolDefinition[];
   fixedToolIds: ReadonlySet<string>;
   discoveredToolIds: ReadonlySet<string>;
-  context: ToolContext;
+  context: RunToolContext;
   messages: LlmMessage[];
   loopGuard: RunLoopGuard;
   repo: AssistantRepository;

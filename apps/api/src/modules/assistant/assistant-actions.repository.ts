@@ -71,17 +71,36 @@ export abstract class AssistantActionsRepository {
   }
 
   /**
-   * Атомарный захват карточки под исполнение: `updateMany` с фильтром
-   * состояния — второй параллельный клик получает 0 и не создаёт дубль.
+   * Атомарный захват карточки под исполнение или отмену (CAS по `state` и опционально `updatedAt`):
+   * возвращает новую метку `updatedAt` (токен владения) или `null`, если гонка проиграна.
    */
-  async claimAction(id: string, from: readonly string[], to: string): Promise<boolean> {
+  async claimAction(
+    id: string,
+    from: readonly string[],
+    to: string,
+    options?: { expectedUpdatedAt?: Date; staleBefore?: Date },
+  ): Promise<Date | null> {
+    const baseMs = options?.expectedUpdatedAt ? options.expectedUpdatedAt.getTime() + 1 : 0;
+    const claimStamp = new Date(Math.max(Date.now(), baseMs));
+    const where: Prisma.AssistantActionWhereInput = {
+      id,
+      state: { in: [...from] },
+      ...(options?.expectedUpdatedAt ? { updatedAt: options.expectedUpdatedAt } : {}),
+      ...(options?.staleBefore && !options?.expectedUpdatedAt
+        ? { updatedAt: { lt: options.staleBefore } }
+        : {}),
+    };
     const result = await this.prisma.assistantAction.updateMany({
-      where: { id, state: { in: [...from] } },
-      data: { state: to },
+      where,
+      data: { state: to, updatedAt: claimStamp },
     });
-    return result.count === 1;
+    return result.count === 1 ? claimStamp : null;
   }
 
+  /**
+   * Финализация карточки: при передаче `cas` обновляет строку только если она
+   * всё ещё удерживается этим захватом (`state` + `updatedAt`), исключая затирание чужого результата.
+   */
   async finishAction(
     id: string,
     patch: {
@@ -94,17 +113,43 @@ export abstract class AssistantActionsRepository {
       executedAt?: Date | null;
       undoneAt?: Date | null;
     },
+    cas?: { expectedState: string; expectedUpdatedAt: Date },
   ): Promise<ActionRow | null> {
     const { resultData, ...rest } = patch;
-    await this.prisma.assistantAction.update({
-      where: { id },
-      data: {
-        ...rest,
-        ...(resultData !== undefined ? { resultData: resultData as Prisma.InputJsonValue } : {}),
-      },
-    });
+    const data = {
+      ...rest,
+      ...(resultData !== undefined ? { resultData: resultData as Prisma.InputJsonValue } : {}),
+    };
+    if (cas) {
+      const updated = await this.prisma.assistantAction.updateMany({
+        where: { id, state: cas.expectedState, updatedAt: cas.expectedUpdatedAt },
+        data,
+      });
+      if (updated.count === 0) return null;
+    } else {
+      await this.prisma.assistantAction.update({ where: { id }, data });
+    }
     const row = await this.prisma.assistantAction.findUnique({ where: { id } });
     return row ? mapAction(row) : null;
+  }
+
+  /** Отменяет все незавершённые (`proposed`, `failed`) карточки пользователя (при отзыве доступа). */
+  async cancelProposedActionsByUser(userId: string): Promise<number> {
+    const result = await this.prisma.assistantAction.updateMany({
+      where: { userId, state: { in: ['proposed', 'failed'] } },
+      data: { state: 'cancelled' },
+    });
+    return result.count;
+  }
+
+  /** Батчевая отмена всех `proposed`/`failed` карточек для группы пользователей (при смене прав роли). */
+  async cancelProposedActionsByUsers(userIds: readonly string[]): Promise<number> {
+    if (userIds.length === 0) return 0;
+    const result = await this.prisma.assistantAction.updateMany({
+      where: { userId: { in: [...userIds] }, state: { in: ['proposed', 'failed'] } },
+      data: { state: 'cancelled' },
+    });
+    return result.count;
   }
 
   /** Карточки сообщения (пачка #916): для «Выполнить все» / «Отменить все». */
@@ -201,7 +246,9 @@ export abstract class AssistantActionsRepository {
     for (const row of rows) {
       const count = row._count._all;
       total += count;
-      if (row.state === 'proposed' || row.state === 'executing') pending += count;
+      if (row.state === 'proposed' || row.state === 'executing' || row.state === 'undoing') {
+        pending += count;
+      }
     }
     return { total, pending };
   }

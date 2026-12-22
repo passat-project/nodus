@@ -143,6 +143,7 @@ export function AiProviderModels({
                 </span>
               ) : null}
               <Button
+                type="button"
                 variant="ghost"
                 size="icon-xs"
                 className="text-muted-foreground hover:text-destructive"
@@ -168,21 +169,31 @@ function ManualModelAdd({ onAdd }: { onAdd: (model: AssistantModel) => void }) {
     <div className="flex items-center gap-2">
       <Input
         autoFocus
+        data-esc-local=""
         className="font-mono text-label-sm"
         placeholder={strings.modelId}
         aria-label={strings.modelId}
         value={id}
         onChange={(event) => setId(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && id.trim()) {
-            onAdd({ id: id.trim(), tools: true, vision: false, enabled: true });
-            setId('');
+          if (event.key === 'Enter') {
+            // Предотвращаем отправку внешней формы окна при вводе id модели.
+            event.preventDefault();
+            if (id.trim()) {
+              onAdd({ id: id.trim(), tools: true, vision: false, enabled: true });
+              setId('');
+              setOpen(false);
+            }
+          }
+          if (event.key === 'Escape') {
+            // Не даём Escape закрыть родительский Dialog пока открыто поле ввода.
+            event.stopPropagation();
             setOpen(false);
           }
-          if (event.key === 'Escape') setOpen(false);
         }}
       />
       <Button
+        type="button"
         variant="secondary"
         size="sm"
         disabled={!id.trim()}

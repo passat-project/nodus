@@ -57,11 +57,13 @@ describe('roles-handlers (#379)', () => {
     const roles = await listRoles();
     expect(roles).toHaveLength(demoRoles.length);
     expect(roles[0]?.code).toBe('admin');
-    // Админ — весь каталог минус надзор, объявления канала проекта (#52) и согласование отсутствий (#1485).
-    expect(roles[0]?.permissions).toHaveLength(Object.values(Permission).length - 3);
+    // Админ — весь каталог минус надзор, объявления канала проекта (#52),
+    // согласование отсутствий (#1485) и регистрация входящей почты (#1757).
+    expect(roles[0]?.permissions).toHaveLength(Object.values(Permission).length - 4);
     expect(roles[0]?.permissions).not.toContain(Permission.PROJECT_VIEW_SECRET);
     expect(roles[0]?.permissions).not.toContain(Permission.PROJECT_CHANNEL_POST);
     expect(roles[0]?.permissions).not.toContain(Permission.ABSENCE_APPROVE);
+    expect(roles[0]?.permissions).not.toContain(Permission.CORRESPONDENCE_REGISTER);
   });
 
   it('PUT в столбец администратора → 409 ROLE_LOCKED', async () => {
@@ -216,6 +218,28 @@ describe('roles-handlers (#379)', () => {
     expect(((await denied.json()) as { code: string }).code).toBe(
       ErrorCode.ROLE_PERMISSION_NOT_HELD,
     );
+
+    // Владелец core.admin вправе делегировать correspondence.register и назначать роль office,
+    // не имея этого права сам (#1757).
+    actor([
+      Permission.CORE_ADMIN,
+      Permission.ROLE_MANAGE,
+      Permission.CRM_CREATE,
+      Permission.CRM_MANAGE,
+      Permission.DIRECTORY_READ,
+      Permission.PROJECT_CREATE,
+    ]);
+    expect(
+      (
+        await fetch(permissionUrl(headRole.id, Permission.CORRESPONDENCE_REGISTER), {
+          method: 'PUT',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${BASE}/${office.id}/members/users/${userIds.matorin}`, { method: 'PUT' }))
+        .status,
+    ).toBe(200);
 
     actor(Object.values(Permission));
     for (const id of [userIds.shaiderova, userIds.klimovich]) {

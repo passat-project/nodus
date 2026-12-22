@@ -43,8 +43,11 @@ export async function summarizeForkWithProvider(input: {
   forkMessages: readonly LlmMessage[];
   tools: readonly LlmToolDefinition[];
   signal: AbortSignal;
+  /** Сигнал отмены основного прогона: при его срабатывании fallback не запускается. */
+  userSignal?: AbortSignal;
   logger: PinoLogger;
 }): Promise<CompactionSummary> {
+  const stopSignal = input.userSignal ?? input.signal;
   try {
     const { text, usage } = await collectSummary(
       input.resolved,
@@ -69,7 +72,7 @@ export async function summarizeForkWithProvider(input: {
     }
     throw new Error('Empty compaction summary');
   } catch (error) {
-    if (input.signal.aborted) throw error;
+    if (stopSignal.aborted) throw error;
     input.logger.warn({ err: error }, 'Cache-safe fork compaction failed, falling back');
   }
   return summarizeTranscriptWithProvider(input);
@@ -81,7 +84,9 @@ export async function summarizeTranscriptWithProvider(input: {
   sessionId: string;
   history: readonly LlmMessage[];
   signal: AbortSignal;
+  userSignal?: AbortSignal;
 }): Promise<CompactionSummary> {
+  const stopSignal = input.userSignal ?? input.signal;
   const lines: string[] = [];
   let used = 0;
   for (const message of [...input.history].reverse()) {
@@ -93,31 +98,36 @@ export async function summarizeTranscriptWithProvider(input: {
     lines.unshift(line);
     used += line.length;
   }
-  try {
-    const { text, usage } = await collectSummary(
-      input.resolved,
-      {
-        model: input.resolved.modelId,
-        messages: [
-          { role: 'system', content: COMPACTION_PROMPT },
-          { role: 'user', content: lines.join('\n\n') || 'История пуста.' },
-        ],
-        sessionId: input.sessionId,
-        temperature: 0,
-        extra: { ...input.resolved.model.extra, max_tokens: 4_000 },
-        signal: input.signal,
-      },
-      input.signal,
-    );
-    if (text.trim()) {
-      return {
-        digest: clipDigest(text, ASSISTANT_LIMITS.contextDigestMaxChars),
-        modelId: input.resolved.modelId,
-        usage,
-      };
+  if (!input.signal.aborted) {
+    try {
+      const { text, usage } = await collectSummary(
+        input.resolved,
+        {
+          model: input.resolved.modelId,
+          messages: [
+            { role: 'system', content: COMPACTION_PROMPT },
+            { role: 'user', content: lines.join('\n\n') || 'История пуста.' },
+          ],
+          sessionId: input.sessionId,
+          temperature: 0,
+          extra: { ...input.resolved.model.extra, max_tokens: 4_000 },
+          signal: input.signal,
+        },
+        input.signal,
+      );
+      if (text.trim()) {
+        return {
+          digest: clipDigest(text, ASSISTANT_LIMITS.contextDigestMaxChars),
+          modelId: input.resolved.modelId,
+          usage,
+        };
+      }
+    } catch (error) {
+      if (stopSignal.aborted) throw error;
     }
-  } catch (error) {
-    if (input.signal.aborted) throw error;
+  }
+  if (stopSignal.aborted) {
+    throw new Error('Compaction aborted');
   }
   return {
     digest: buildDeterministicDigest(input.history, ASSISTANT_LIMITS.contextDigestMaxChars),

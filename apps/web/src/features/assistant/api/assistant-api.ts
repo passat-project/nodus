@@ -9,6 +9,7 @@ import type {
 import { api } from '../../../shared/api-client.js';
 import { assistantKeys, useAssistantMessages, useAssistantSessions } from './assistant-queries.js';
 import { queryClient } from '../../../shared/lib/query-client.js';
+import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 import { registerSessionReset } from '../../../shared/session-reset.js';
 import { useAssistantStore } from '../model/assistant-store.js';
 import { mergeLiveMessage } from '../model/assistant-merge.js';
@@ -21,22 +22,12 @@ import {
 } from './assistant-run-stream.js';
 
 /**
- * Сброс сессии (AUD-005): выход или вход другим сотрудником в той же вкладке
- * обязан стереть диалог предыдущего из памяти вкладки. В буфере прогона —
- * его вопрос и ответ ассистента, в `activeId` — чужая сессия: без сброса
- * следующий вошедший увидел бы чужой диалог, а живой поток продолжал бы
- * дописывать дельты от имени предыдущего (находка security-ревью 17.11.2026).
+ * Остановка SSE-потока и отложенной подписки при выходе или смене пользователя:
+ * сам стор `useAssistantStore` сбрасывается в своём модуле до загрузки чанка API.
  */
 registerSessionReset(() => {
   stopRunStream();
   clearPendingAttach();
-  useAssistantStore.setState({
-    open: false,
-    activeId: null,
-    pending: null,
-    live: null,
-    bypass: false,
-  });
 });
 
 export function useCreateAssistantSession() {
@@ -124,17 +115,23 @@ export function useSendAssistantMessage() {
       queryClient.setQueryData(context.key, context.previous);
     },
     onSuccess: (response, input) => {
+      // Вопрос и строка прогона уже в БД (POST их создал) — история
+      // подтягивается сразу, а не после ответа модели: живой пузырь вопроса и
+      // серверная строка совпадают по id и не перемонтируются.
+      void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(input.sessionId) });
+      // Если пользователь уже ушёл в другой диалог или в «Новый диалог» (activeId === null),
+      // не перехватываем live-буфер и не открываем фоновый SSE-поток.
+      const activeId = useAssistantStore.getState().activeId;
+      if (activeId !== input.sessionId) return;
       useAssistantStore.getState().startLive({
         runId: response.runId,
         sessionId: input.sessionId,
         userText: input.text,
         userMessageId: response.messageId,
       });
-      // Вопрос и строка прогона уже в БД (POST их создал) — история
-      // подтягивается сразу, а не после ответа модели: живой пузырь вопроса и
-      // серверная строка совпадают по id и не перемонтируются.
-      void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(input.sessionId) });
-      startRunStream(response.runId, input.sessionId, () => {
+      const epoch = currentSessionEpoch();
+      startRunStream(response.runId, input.sessionId, (info) => {
+        if (info.aborted || currentSessionEpoch() !== epoch) return;
         void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(input.sessionId) });
         void queryClient.invalidateQueries({ queryKey: assistantKeys.sessions() });
       });
@@ -171,7 +168,9 @@ export function clearPendingAttach(): void {
 function attachNow(runId: string, sessionId: string): void {
   const store = useAssistantStore.getState();
   store.startLive({ runId, sessionId, userText: '', userMessageId: null });
-  startRunStream(runId, sessionId, () => {
+  const epoch = currentSessionEpoch();
+  startRunStream(runId, sessionId, (info) => {
+    if (info.aborted || currentSessionEpoch() !== epoch) return;
     void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(sessionId) });
     void queryClient.invalidateQueries({ queryKey: assistantKeys.sessions() });
   });
@@ -201,6 +200,8 @@ function flushPendingAttach(sessionId: string): void {
  * в потоке и сохраняется в БД.
  */
 export function attachAssistantRun(runId: string, sessionId: string): void {
+  // Диалог уже переключён или закрыт — не подписываемся на фон чужой сессии.
+  if (useAssistantStore.getState().activeId !== sessionId) return;
   const { live } = useAssistantStore.getState();
   // Исходный прогон ещё печатает: подписка сейчас оборвала бы его поток и
   // затёрла буфер (блокер валидации 18.11.2026). Запоминаем и подключаемся
@@ -227,8 +228,10 @@ export function recoverAssistantRun(
 ): void {
   const store = useAssistantStore.getState();
   store.startLive({ runId, sessionId, userText: '', userMessageId: null });
-  store.patchLive({ messageId });
-  startRunStream(runId, sessionId, () => {
+  store.patchLive({ messageId }, runId);
+  const epoch = currentSessionEpoch();
+  startRunStream(runId, sessionId, (info) => {
+    if (info.aborted || currentSessionEpoch() !== epoch) return;
     void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(sessionId) });
     void queryClient.invalidateQueries({ queryKey: assistantKeys.sessions() });
   });

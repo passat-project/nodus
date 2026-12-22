@@ -86,9 +86,19 @@ export class WebPushPrivacyService {
    * принадлежность к ограниченному типу и секретность проекта. При отсутствии портов — fail-closed.
    */
   private async isRestrictedTask(taskId: string): Promise<boolean> {
-    if (!this.taskChatReader?.confidentialTaskIds || !this.taskProjectReader) return true;
+    if (
+      !this.taskChatReader?.confidentialTaskIds ||
+      !this.taskChatReader?.isPublicToProject ||
+      !this.taskProjectReader
+    ) {
+      return true;
+    }
     const confidential = await this.taskChatReader.confidentialTaskIds([taskId]);
     if (confidential.has(taskId)) return true;
+
+    // Проверяем ограниченный тип задачи и конфиденциальность независимо от наличия проекта (fail-closed).
+    const isPublic = await this.taskChatReader.isPublicToProject(taskId);
+    if (!isPublic) return true;
 
     const projectId = await this.taskProjectReader.projectIdOf(taskId);
     if (!projectId) return false;

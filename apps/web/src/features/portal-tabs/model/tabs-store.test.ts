@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { usePortalTabsStore, portalTabsEnvelopeSchema, canBack, canForward } from './tabs-store.js';
+import { setCurrentUserId } from '../../../shared/lib/current-user-id.js';
+import { resetSessionState } from '../../../shared/session-reset.js';
+import {
+  PORTAL_TABS_STORE_NAME,
+  canBack,
+  canForward,
+  portalTabsEnvelopeSchema,
+  portalTabsStorageKey,
+  rehydrateForUser,
+  usePortalTabsStore,
+} from './tabs-store.js';
 
 /** Состав вкладок «id:url», pinned — с суффиксом *. */
 function strip(): string {
@@ -34,11 +44,13 @@ function seedThree(): { a: string; b: string; c: string } {
 }
 
 beforeEach(() => {
+  setCurrentUserId(null);
   window.localStorage.clear();
   resetStore();
 });
 
 afterEach(() => {
+  setCurrentUserId(null);
   window.localStorage.clear();
   resetStore();
 });
@@ -210,10 +222,11 @@ describe('tabs-store: сессионный заголовок (#1038)', () => {
   });
 
   it('заголовок не персистится (только id/url/pinned + activeId)', () => {
+    setCurrentUserId('u-1');
     seedThree();
     const store = usePortalTabsStore.getState();
     store.setTabTitle('Чат·Иван');
-    const raw = window.localStorage.getItem('nodus-portal-tabs-v1');
+    const raw = window.localStorage.getItem(portalTabsStorageKey('u-1'));
     expect(raw).toBeTruthy();
     const saved = JSON.parse(raw ?? '{}') as { state?: Record<string, unknown> };
     expect(Object.keys(saved.state ?? {}).sort()).toEqual(['activeId', 'tabs']);
@@ -249,5 +262,57 @@ describe('tabs-store: восстановление после рестарта (
       }).success,
     ).toBe(true);
     expect(portalTabsEnvelopeSchema.safeParse({ tabs: [], activeId: null }).success).toBe(true);
+  });
+});
+
+describe('tabs-store: per-user изоляция и сброс сессии (W14-19)', () => {
+  it('без userId запись в localStorage является no-op и не создаёт anonymous/legacy ключ', () => {
+    setCurrentUserId(null);
+    usePortalTabsStore.getState().seedFromLocation('/tasks');
+    expect(window.localStorage.getItem(PORTAL_TABS_STORE_NAME)).toBeNull();
+    expect(window.localStorage.getItem(`${PORTAL_TABS_STORE_NAME}:anonymous`)).toBeNull();
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('изолирует вкладки разных пользователей и перечитывает их через rehydrateForUser', () => {
+    setCurrentUserId('user-a');
+    usePortalTabsStore.getState().seedFromLocation('/letters');
+    const savedA = window.localStorage.getItem(portalTabsStorageKey('user-a'));
+    expect(savedA).toBeTruthy();
+
+    setCurrentUserId('user-b');
+    rehydrateForUser('user-b');
+    expect(usePortalTabsStore.getState().tabs).toEqual([]);
+    usePortalTabsStore.getState().seedFromLocation('/crm');
+    expect(window.localStorage.getItem(portalTabsStorageKey('user-a'))).toBe(savedA);
+    expect(window.localStorage.getItem(portalTabsStorageKey('user-b'))).toContain('/crm');
+
+    setCurrentUserId('user-a');
+    rehydrateForUser('user-a');
+    expect(usePortalTabsStore.getState().tabs.map((t) => t.url)).toEqual(['/letters']);
+  });
+
+  it('resetSessionState очищает память, удаляет legacy-ключ и сохраняет данные userId в localStorage', () => {
+    window.localStorage.setItem(
+      PORTAL_TABS_STORE_NAME,
+      JSON.stringify({
+        state: { tabs: [{ id: 'old', url: '/legacy', pinned: false }], activeId: 'old' },
+      }),
+    );
+    setCurrentUserId('user-a');
+    usePortalTabsStore.getState().seedFromLocation('/projects');
+    const savedA = window.localStorage.getItem(portalTabsStorageKey('user-a'));
+    expect(savedA).toBeTruthy();
+
+    resetSessionState('user-a');
+
+    expect(usePortalTabsStore.getState()).toMatchObject({
+      tabs: [],
+      activeId: null,
+      histories: {},
+      navSeq: 0,
+    });
+    expect(window.localStorage.getItem(PORTAL_TABS_STORE_NAME)).toBeNull();
+    expect(window.localStorage.getItem(portalTabsStorageKey('user-a'))).toBe(savedA);
   });
 });

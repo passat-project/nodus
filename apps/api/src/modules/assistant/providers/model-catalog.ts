@@ -10,9 +10,12 @@ import type { AssistantModelCatalogItem } from '@nodus/contracts';
  * помогает админу выбрать модель; ручной ввод всегда доступен).
  */
 
+/** Потолок количества моделей в нормализованном каталоге провайдера. */
+const MAX_CATALOG_MODELS = 500;
+
 const openAiModelSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().optional(),
+  id: z.string().min(1).max(200),
+  name: z.string().max(200).optional(),
   context_length: z.number().optional(),
   context_window: z.number().optional(),
   max_completion_tokens: z.number().optional(),
@@ -72,6 +75,7 @@ export function normalizeModelCatalog(raw: unknown): AssistantModelCatalogItem[]
       inputPricePerM: perMillion(value.pricing?.prompt),
       outputPricePerM: perMillion(value.pricing?.completion),
     });
+    if (models.size >= MAX_CATALOG_MODELS) break;
   }
   return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
 }

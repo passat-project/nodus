@@ -1,9 +1,8 @@
-import type { AssistantToolCall } from '@nodus/contracts';
-
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 import { useAssistantStore } from '../model/assistant-store.js';
-import { parseRunEventData, SseFrameParser } from '../model/assistant-stream.js';
-import { assistantToolLabel } from '../components/assistant-tool-label.js';
+import { SseFrameParser } from '../model/assistant-stream.js';
+import { applyRunStreamEvent } from './assistant-run-events.js';
 
 /**
  * Поток прогона ассистента (#893, #896): SSE через `fetch`, восстановление по
@@ -58,17 +57,38 @@ export function startRunStream(
   stopRunStream();
   const controller = new AbortController();
   activeStream = controller;
+  // Эпоха сессии на момент старта: при выходе/смене пользователя поток не трогает новый стор.
+  const epoch = currentSessionEpoch();
+  const isStale = () => controller.signal.aborted || currentSessionEpoch() !== epoch;
   const store = useAssistantStore.getState();
   let lastEventId = 0;
   let finished = false;
   let networkFailures = 0;
+  let emptyReconnects = 0;
   let refreshedOn401 = false;
   const MAX_NETWORK_FAILURES = 5;
+  const MAX_EMPTY_RECONNECTS = 5;
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Задержка с мгновенной отменой при закрытии потока. */
+  const sleep = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
 
   const run = async (): Promise<void> => {
-    while (!controller.signal.aborted && !finished) {
+    while (!isStale() && !finished) {
       try {
         const token = useAuthStore.getState().accessToken;
         const response = await fetch(`/api/v1/assistant/runs/${runId}/stream`, {
@@ -80,196 +100,121 @@ export function startRunStream(
           credentials: 'same-origin',
           signal: controller.signal,
         });
+        if (isStale()) break;
         // OPS-06: если access-токен истёк во время долгого прогона — один прозрачный refresh.
         if (response.status === 401 && !refreshedOn401) {
           refreshedOn401 = true;
           const ok = await useAuthStore.getState().tryRefresh();
-          if (ok && !controller.signal.aborted) continue;
+          if (isStale()) break;
+          if (ok) continue;
         }
         if (!response.ok || !response.body) {
           finished = true;
-          store.finishLive('error', {
-            code: `HTTP_${response.status}`,
-            message: 'Не удалось открыть поток ответа',
-          });
+          store.finishLive(
+            'error',
+            {
+              code: `HTTP_${response.status}`,
+              message: 'Не удалось открыть поток ответа',
+            },
+            runId,
+          );
           break;
         }
         networkFailures = 0;
         refreshedOn401 = false;
+        const prevLastEventId = lastEventId;
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         const parser = new SseFrameParser();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
-            lastEventId = applyEvent(frame.id, frame.event, frame.data, lastEventId, () => {
-              finished = true;
-            });
-            if (finished) break;
+        // Отслеживаем завершение потока: при досрочном выходе отменяем чтение до releaseLock.
+        let streamDone = false;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) {
+              streamDone = true;
+              break;
+            }
+            if (isStale()) break;
+            for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
+              if (isStale()) break;
+              lastEventId = applyRunStreamEvent(
+                runId,
+                sessionId,
+                frame.id,
+                frame.event,
+                frame.data,
+                lastEventId,
+                () => {
+                  finished = true;
+                },
+              );
+              if (finished) break;
+            }
+            if (finished || isStale()) break;
           }
-          if (finished) break;
+        } finally {
+          if (!streamDone) {
+            void reader.cancel().catch(() => undefined);
+          }
+          reader.releaseLock();
         }
-        reader.releaseLock();
-        if (finished) break;
+        if (finished || isStale()) break;
+        if (lastEventId > prevLastEventId) {
+          emptyReconnects = 0;
+        } else {
+          emptyReconnects += 1;
+          // Защита от бесконечного цикла пустых переподключений без прогресса.
+          if (emptyReconnects >= MAX_EMPTY_RECONNECTS) {
+            finished = true;
+            if (!isStale()) {
+              store.finishLive(
+                'error',
+                { code: 'internal', message: 'Поток ответа прерван' },
+                runId,
+              );
+            }
+            break;
+          }
+        }
         // Поток закрылся без терминального события — восстановление.
-        await sleep(400);
+        await sleep(400, controller.signal);
+        if (isStale()) break;
       } catch {
-        if (controller.signal.aborted) break;
+        if (isStale()) break;
         networkFailures += 1;
         // OPS-06: ограниченный exponential backoff при обрыве сети или оффлайне.
         if (networkFailures >= MAX_NETWORK_FAILURES) {
           finished = true;
-          store.finishLive('error', {
-            code: 'network_error',
-            message: 'Соединение с потоком ответа прервано',
-          });
+          if (!isStale()) {
+            store.finishLive(
+              'error',
+              {
+                code: 'network_error',
+                message: 'Соединение с потоком ответа прервано',
+              },
+              runId,
+            );
+          }
           break;
         }
-        const delay = Math.min(800 * 2 ** (networkFailures - 1), 10_000);
-        await sleep(delay);
+        // Добавляем ±20% джиттер к задержке реконнекта, чтобы избежать одновременных всплесков.
+        const baseDelay = Math.min(800 * 2 ** (networkFailures - 1), 10_000);
+        const delay = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
+        await sleep(delay, controller.signal);
+        if (isStale()) break;
       }
     }
     if (controller.signal === activeStream?.signal) activeStream = null;
     // `aborted` — поток прерван сменой диалога/сбросом, а не завершился сам:
     // подписываться на отложенное продолжение в этом случае нельзя.
-    const info = { aborted: controller.signal.aborted };
+    const info = { aborted: isStale() };
     onDone(info);
     streamEndHook?.(sessionId, info);
   };
 
   void run().catch(() => {
-    store.finishLive('error', { code: 'internal', message: 'Поток ответа прерван' });
+    if (isStale()) return;
+    store.finishLive('error', { code: 'internal', message: 'Поток ответа прерван' }, runId);
   });
-}
-
-/** Событие журнала → живой буфер стора; возвращает последний seq. */
-function applyEvent(
-  id: string | undefined,
-  event: string | undefined,
-  data: string,
-  currentLast: number,
-  onTerminal: () => void,
-): number {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(data);
-  } catch {
-    return currentLast;
-  }
-  const seq = Number((payload as { seq?: number }).seq ?? id ?? 0);
-  const type = (payload as { type?: string }).type ?? event ?? '';
-  const parsed = parseRunEventData(payload);
-  if (!parsed.success) return currentLast;
-  const live = useAssistantStore.getState();
-  switch (parsed.data.type) {
-    case 'run.started':
-      live.patchLive({ messageId: parsed.data.messageId, model: parsed.data.model });
-      break;
-    case 'message.delta':
-      live.appendDelta('text', parsed.data.text);
-      break;
-    case 'reasoning.delta':
-      live.appendDelta('reasoning', parsed.data.text);
-      break;
-    case 'message.note':
-      live.commitNote({ step: parsed.data.step, text: parsed.data.text });
-      break;
-    case 'tool.started':
-      live.upsertTool(toolFromEvent(parsed.data, 'running'));
-      break;
-    case 'tool.finished':
-      live.upsertTool(toolFromEvent(parsed.data, parsed.data.status));
-      break;
-    case 'action.proposed':
-    case 'action.executed':
-    case 'action.cancelled':
-    case 'action.failed':
-    case 'action.undone':
-      live.upsertAction(parsed.data.action);
-      break;
-    case 'message.completed':
-      // Ответ виден, но поток может продолжить cache-safe сжатием (#1489).
-      live.patchLive({
-        text: parsed.data.text,
-        reasoning: parsed.data.reasoning ?? '',
-        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
-        workMs: parsed.data.workMs ?? null,
-      });
-      break;
-    case 'compaction.started':
-      live.patchLive({
-        compacting: true,
-        compactionAfterMessageId: parsed.data.afterMessageId,
-        compactionError: null,
-      });
-      break;
-    case 'compaction.completed':
-      live.patchLive({
-        compacting: false,
-        compaction: parsed.data.compaction,
-      });
-      break;
-    case 'compaction.failed':
-      live.patchLive({
-        compacting: false,
-        compactionError: parsed.data.message,
-      });
-      break;
-    case 'run.completed':
-      live.patchLive({
-        status: 'done',
-        compacting: false,
-        inputTokens: parsed.data.inputTokens,
-        outputTokens: parsed.data.outputTokens,
-      });
-      onTerminal();
-      break;
-    case 'run.error':
-      // Длительность до сбоя: без неё свёрнутая строка хода вживую была бы
-      // короче, чем после перечитывания истории (#1422).
-      if (parsed.data.workMs != null) live.patchLive({ workMs: parsed.data.workMs });
-      live.finishLive('error', { code: parsed.data.code, message: parsed.data.message });
-      onTerminal();
-      break;
-    case 'run.cancelled':
-      if (parsed.data.workMs != null) live.patchLive({ workMs: parsed.data.workMs });
-      live.finishLive('cancelled');
-      onTerminal();
-      break;
-  }
-  void type;
-  // Терминальные события закрывают поток на сервере — локально тоже.
-  return Number.isFinite(seq) && seq > currentLast ? seq : currentLast;
-}
-
-function toolFromEvent(
-  data: { toolCallId: string; toolId: string; status?: string; args?: unknown },
-  status: 'running' | 'done' | 'error',
-): AssistantToolCall {
-  const payload = data as unknown as {
-    toolCallId: string;
-    toolId: string;
-    title?: string;
-    step?: number;
-    args?: Record<string, unknown> | null;
-    resultPreview?: string | null;
-    durationMs?: number | null;
-    errorCode?: string | null;
-    href?: string | null;
-    hrefLabel?: string | null;
-  };
-  return {
-    id: payload.toolCallId,
-    toolId: payload.toolId,
-    title: assistantToolLabel(payload.toolId, payload.title),
-    step: payload.step ?? 0,
-    status,
-    args: payload.args ?? null,
-    resultPreview: payload.resultPreview ?? null,
-    durationMs: payload.durationMs ?? null,
-    errorCode: payload.errorCode ?? null,
-    href: payload.href ?? null,
-    hrefLabel: payload.hrefLabel ?? null,
-  };
 }

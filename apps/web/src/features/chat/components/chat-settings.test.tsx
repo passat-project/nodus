@@ -50,6 +50,9 @@ describe('ChatSettings: выбор фона мессенджера и вырав
   });
 
   it('загружает собственную картинку, показывает кнопки замены/удаления и удаляет её', async () => {
+    useAuthStore.setState({
+      user: { id: 'u-1', email: 'test@nodus.by', displayName: 'Анна Петрова', permissions: [] },
+    });
     mockCompress.mockResolvedValue('data:image/webp;base64,TEST');
     const { container } = render(<ChatSettings />);
 
@@ -71,6 +74,9 @@ describe('ChatSettings: выбор фона мессенджера и вырав
   });
 
   it('показывает сообщение об ошибке при сбое чтения пользовательского файла', async () => {
+    useAuthStore.setState({
+      user: { id: 'u-1', email: 'test@nodus.by', displayName: 'Анна Петрова', permissions: [] },
+    });
     mockCompress.mockRejectedValue(new Error('bad image'));
     const { container } = render(<ChatSettings />);
 
@@ -84,6 +90,9 @@ describe('ChatSettings: выбор фона мессенджера и вырав
   });
 
   it('игнорирует устаревший результат загрузки, если пользователь переключил фон во время сжатия', async () => {
+    useAuthStore.setState({
+      user: { id: 'u-1', email: 'test@nodus.by', displayName: 'Анна Петрова', permissions: [] },
+    });
     let resolveUpload: ((value: string) => void) | undefined;
     mockCompress.mockImplementation(
       () =>

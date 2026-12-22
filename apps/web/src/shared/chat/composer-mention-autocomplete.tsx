@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { Paginated, UserListItem, UserRef } from '@nodus/contracts';
+import type { Paginated, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Users } from 'lucide-react';
 import { cn } from '@nodus/ui/lib/utils';
@@ -25,16 +25,18 @@ import {
   mergeMentionCandidates,
   type MentionCandidate,
 } from './composer-mentions.js';
-import { useConversationMembers } from './manage-api.js';
+import {
+  useAllConversationMemberRefs,
+  useCachedThreadMentionAuthors,
+} from './use-mention-sources.js';
 import { scrollActiveMentionIntoView, useMentionPanelFit } from './use-mention-panel-fit.js';
 
 /**
- * Автокомплит @упоминаний композера (#176): «@» на границе слова открывает
- * панель над строкой ввода; участники беседы — первыми, живой поиск по
- * справочнику (серверный, паттерн окна участников #186) — остальными с
- * пометкой «не в беседе». Клавиатура ↑↓ (с заворотом) / Enter / Tab — выбор,
- * Esc — закрыть без потери текста; каретка не покидает textarea (панель —
- * не оверлей-слой, «вечный курсор» живёт в поле).
+ * Автокомплит @упоминаний композера (#176, #1753): «@»/«+» на границе слова
+ * открывает панель над строкой ввода; в треде первыми идут автор поста и свежие
+ * авторы ответов (без раскрытия скрытых «Следить»), далее — все участники беседы
+ * (все страницы состава), живой поиск по справочнику — остальными с пометкой
+ * «не в беседе». Клавиатура ↑↓ (с заворотом) / Enter / Tab — выбор, Esc — закрыть.
  */
 
 /** Состояние автокомплита: запрос у каретки + кандидаты + активный ряд. */
@@ -42,29 +44,30 @@ export function useMentionAutocomplete(
   conversationId: string | undefined,
   text: string,
   caret: number,
+  threadRootId?: string | null,
+  enabled = true,
 ) {
   const meId = useAuthStore((s) => s.user?.id);
-  const query = useMemo(() => detectMentionQuery(text, caret), [text, caret]);
+  const query = useMemo(
+    () => (enabled ? detectMentionQuery(text, caret) : null),
+    [enabled, text, caret],
+  );
   const [debounced, setDebounced] = useState('');
   const [active, setActive] = useState(0);
   const queryText = query?.query ?? '';
   useEffect(() => {
+    if (!enabled) return;
     setActive(0);
     const timer = window.setTimeout(() => setDebounced(queryText), 250);
     return () => window.clearTimeout(timer);
-  }, [queryText]);
+  }, [enabled, queryText]);
 
-  // Состав беседы — ПРЕФЕТЧ при открытии композера/окна, не в момент «@»:
-  // иначе первые кадры панели показывают одинокое «Все», а сотрудники
-  // «догружаются» — владелец справедливо назвал это непрофессиональным
-  // (приёмка 13.11). К моменту «@» участники уже в кэше запроса; при
-  // повторном монтировании окна данные берутся мгновенно.
-  const members = useConversationMembers(conversationId ?? '', '', {
-    enabled: Boolean(conversationId),
-  });
-  const memberRefs = useMemo<UserRef[]>(
-    () => (members.data?.pages[0]?.items ?? []).map((m) => m.user),
-    [members.data],
+  // Полный состав беседы (все страницы по 100) префетчится при открытии композера,
+  // чтобы в каналах >100 участников никто не получал ложный бейдж «не в беседе» (#1753).
+  const { memberRefs, membersSettled } = useAllConversationMemberRefs(conversationId, enabled);
+  const threadAuthors = useCachedThreadMentionAuthors(
+    enabled ? conversationId : undefined,
+    threadRootId,
   );
   const directory = useQuery({
     queryKey: usersKeys.search('mention-autocomplete', debounced),
@@ -74,12 +77,16 @@ export function useMentionAutocomplete(
       return api<Paginated<UserListItem>>(`/directory/users?${params}`);
     },
     // Пустой запрос — панель показывает участников, справочник не нужен.
-    enabled: query !== null && debounced.length > 0,
+    enabled: enabled && query !== null && debounced.length > 0,
   });
 
   const candidates = useMemo<MentionCandidate[]>(
-    () => mergeMentionCandidates(memberRefs, directory.data?.items ?? [], queryText, meId),
-    [memberRefs, directory.data, queryText, meId],
+    () =>
+      mergeMentionCandidates(memberRefs, directory.data?.items ?? [], queryText, meId, {
+        threadAuthors,
+        membersSettled,
+      }),
+    [memberRefs, directory.data, queryText, meId, threadAuthors, membersSettled],
   );
 
   return { query, candidates, active, setActive };
@@ -91,6 +98,9 @@ export function useMentionAutocomplete(
  *  insertMention пишет текст+реестр ХОСТА и возвращает новую каретку. */
 export function useComposerMentions(opts: {
   conversationId: string | undefined;
+  threadRootId?: string | null;
+  /** Выключает запросы и автокомплит, когда рендерится `RichChatField` (#1753). */
+  enabled?: boolean;
   text: string;
   /** Вставка чипа хостом: (start, end, id, label) → новая каретка | null. */
   insertMention: (atStart: number, atEnd: number, id: string, label: string) => number | null;
@@ -101,7 +111,13 @@ export function useComposerMentions(opts: {
   // пользователь не начнёт ДРУГОЙ «@» (иной start). state, не ref: Esc
   // обязан закрыть панель немедленно (рендер), а не ждать чужого обновления.
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
-  const autocomplete = useMentionAutocomplete(opts.conversationId, opts.text, caret);
+  const autocomplete = useMentionAutocomplete(
+    opts.conversationId,
+    opts.text,
+    caret,
+    opts.threadRootId,
+    opts.enabled ?? true,
+  );
   // setActive — стабилен (useState-сеттер): reset не пересоздаётся зря.
   const setActiveCandidate = autocomplete.setActive;
   const open = autocomplete.query !== null && autocomplete.query.start !== dismissedStart;
@@ -270,7 +286,7 @@ export function MentionAutocompletePanel({
               {/* Упоминаемого сейчас нет на месте — значок причины у имени (#1097). */}
               {candidate.isAll ? null : <AbsenceBadge userId={candidate.id} />}
             </span>
-            {candidate.inConversation ? null : (
+            {candidate.inConversation || candidate.membershipPending ? null : (
               <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                 {ui.chat.mentionNotInConversation}
               </span>

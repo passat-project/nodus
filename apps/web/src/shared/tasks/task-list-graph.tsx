@@ -1,8 +1,9 @@
+import { memo, useMemo } from 'react';
 import { orthPath, snapPx } from '@nodus/ui/components/node-edge';
 
-import { LEADING_COL_W } from '../../../shared/views/row-menu.js';
-import { uiPx } from '../../../shared/ui/ui-scale.js';
-import type { TaskRow } from '../lib/task-tree.js';
+import { LEADING_COL_W } from '../views/row-menu.js';
+import { uiPx } from '../ui/ui-scale.js';
+import type { TaskRow } from './task-tree.js';
 
 /** Геометрия колонки графа: порт уровня d на x = 14 + d·16, локти r=6. */
 export const graphX = (depth: number) => uiPx(14 + depth * 16);
@@ -31,6 +32,28 @@ interface Edge {
   delayIndex: number;
 }
 
+/** Предел строк для стартового каскадного draw-on: на крупных списках
+ *  анимируем только первую видимую порцию, чтобы не нагружать композитор. */
+const MAX_INITIAL_REVEAL_ROWS = 80;
+
+/** Собирает индексы прямых детей для каждой строки за один проход O(N) по
+ *  DFS-порядку (стек предков по глубине). */
+function collectDirectChildren(rows: TaskRow[]): number[][] {
+  const childrenByRow: number[][] = Array.from({ length: rows.length }, () => []);
+  const stack: number[] = [];
+  rows.forEach((row, index) => {
+    while (stack.length > 0 && (rows[stack[stack.length - 1] ?? 0]?.depth ?? 0) >= row.depth) {
+      stack.pop();
+    }
+    const parentIndex = stack[stack.length - 1];
+    if (parentIndex !== undefined && rows[parentIndex]?.depth === row.depth - 1) {
+      childrenByRow[parentIndex]?.push(index);
+    }
+    stack.push(index);
+  });
+  return childrenByRow;
+}
+
 /**
  * Граф вложенности списка — единый SVG-оверлей поверх строк (одна система
  * координат, hairline-snap). Каждое ребро рисуется РОВНО ОДИН раз: ствол ветки
@@ -43,7 +66,7 @@ interface Edge {
  * раскрытой строки до конца её видимого поддерева; ветки ниже не переигрываются
  * (#1018).
  */
-export function TaskListTree({
+export const TaskListTree = memo(function TaskListTree({
   rows,
   width,
   reveal,
@@ -51,80 +74,79 @@ export function TaskListTree({
   rows: TaskRow[];
   width: number;
   /** Раскрытая задача: `taskId` — её id; null — стартовая загрузка (каскад
-   *  по всему списку); null целиком — анимации нет (сворачивание). */
+   *  по первой видимой порции списка); null целиком — анимации нет (сворачивание). */
   reveal: { taskId: string | null; key: number } | null;
 }) {
-  const edges: Edge[] = [];
-
-  const revealFrom =
-    reveal === null
-      ? -1
-      : reveal.taskId === null
-        ? 0
-        : rows.findIndex((row) => row.task.id === reveal.taskId);
-  let revealTo = -1;
-  if (revealFrom >= 0) {
-    if (reveal?.taskId === null) {
-      revealTo = rows.length - 1;
-    } else {
-      // Конец поддерева — последняя строка ниже по глубине: идём до первого
-      // узла не глубже родителя (верно и при вложенных свёрнутых ветках,
-      // в отличие от childCount).
-      const depth = rows[revealFrom]?.depth ?? 0;
-      revealTo = revealFrom;
-      for (let j = revealFrom + 1; j < rows.length; j += 1) {
-        const below = rows[j];
-        if (!below || below.depth <= depth) break;
-        revealTo = j;
+  const { edges, revealFrom, revealTo } = useMemo(() => {
+    const nextEdges: Edge[] = [];
+    const from =
+      reveal === null
+        ? -1
+        : reveal.taskId === null
+          ? 0
+          : rows.findIndex((row) => row.task.id === reveal.taskId);
+    let to = -1;
+    if (from >= 0) {
+      if (reveal?.taskId === null) {
+        to = Math.min(rows.length - 1, MAX_INITIAL_REVEAL_ROWS - 1);
+      } else {
+        // Конец поддерева — последняя строка ниже по глубине: идём до первого
+        // узла не глубже родителя (верно и при вложенных свёрнутых ветках,
+        // в отличие от childCount).
+        const depth = rows[from]?.depth ?? 0;
+        to = from;
+        for (let j = from + 1; j < rows.length; j += 1) {
+          const below = rows[j];
+          if (!below || below.depth <= depth) break;
+          to = j;
+        }
       }
     }
-  }
 
-  rows.forEach((row, index) => {
-    if (!row.hasChildren) return;
-    const children: number[] = [];
-    for (let j = index + 1; j < rows.length; j += 1) {
-      const below = rows[j];
-      if (!below || below.depth <= row.depth) break;
-      if (below.depth === row.depth + 1) children.push(j);
-    }
-    if (children.length === 0) return;
+    const childrenByRow = collectDirectChildren(rows);
+    rows.forEach((row, index) => {
+      if (!row.hasChildren) return;
+      const children = childrenByRow[index] ?? [];
+      if (children.length === 0) return;
 
-    const px = snapPx(graphX(row.depth));
-    const top = snapPx(midY(index) + PORT_GAP);
-    const lastIndex = children[children.length - 1] ?? index;
-    const lastRow = rows[lastIndex];
-    if (!lastRow) return;
-    const lastCy = snapPx(midY(lastIndex));
-    const lastStop = lastRow.hasChildren ? PORT_GAP : LEAF_GAP;
-    const lastCx = snapPx(graphX(lastRow.depth) - lastStop);
+      const px = snapPx(graphX(row.depth));
+      const top = snapPx(midY(index) + PORT_GAP);
+      const lastIndex = children[children.length - 1] ?? index;
+      const lastRow = rows[lastIndex];
+      if (!lastRow) return;
+      const lastCy = snapPx(midY(lastIndex));
+      const lastStop = lastRow.hasChildren ? PORT_GAP : LEAF_GAP;
+      const lastCx = snapPx(graphX(lastRow.depth) - lastStop);
 
-    edges.push({
-      id: `stem:${row.task.id}`,
-      d: orthPath(
-        [
-          { x: px, y: top },
-          { x: px, y: lastCy },
-          { x: lastCx, y: lastCy },
-        ],
-        ELBOW,
-      ),
-      delayIndex: index,
+      nextEdges.push({
+        id: `stem:${row.task.id}`,
+        d: orthPath(
+          [
+            { x: px, y: top },
+            { x: px, y: lastCy },
+            { x: lastCx, y: lastCy },
+          ],
+          ELBOW,
+        ),
+        delayIndex: index,
+      });
+
+      for (const childIndex of children.slice(0, -1)) {
+        const child = rows[childIndex];
+        if (!child) continue;
+        const cy = snapPx(midY(childIndex));
+        const stop = child.hasChildren ? PORT_GAP : LEAF_GAP;
+        const cx = snapPx(graphX(child.depth) - stop);
+        nextEdges.push({
+          id: `branch:${row.task.id}:${child.task.id}`,
+          d: `M${px},${cy} L${cx},${cy}`,
+          delayIndex: childIndex,
+        });
+      }
     });
 
-    for (const childIndex of children.slice(0, -1)) {
-      const child = rows[childIndex];
-      if (!child) continue;
-      const cy = snapPx(midY(childIndex));
-      const stop = child.hasChildren ? PORT_GAP : LEAF_GAP;
-      const cx = snapPx(graphX(child.depth) - stop);
-      edges.push({
-        id: `branch:${row.task.id}:${child.task.id}`,
-        d: `M${px},${cy} L${cx},${cy}`,
-        delayIndex: childIndex,
-      });
-    }
-  });
+    return { edges: nextEdges, revealFrom: from, revealTo: to };
+  }, [rows, reveal]);
 
   const height = rows.length * ROW_H;
 
@@ -176,4 +198,4 @@ export function TaskListTree({
       )}
     </svg>
   );
-}
+});

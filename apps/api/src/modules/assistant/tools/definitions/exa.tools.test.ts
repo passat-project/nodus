@@ -132,7 +132,11 @@ describe('exaTools: чтение страницы (#901)', () => {
   it('передаёт один адрес и потолок символов', async () => {
     const callTool = vi.fn(async () => ({ text: '# Цены\nБетон — 120 BYN', isError: false }));
     const tool = byId(exaTools(makeClient(callTool)), EXA_FETCH_TOOL_ID);
-    const result = await tool.handler!({ url: 'https://example.org/prices' }, context());
+    // После поиска URL из выдачи попадает в белый список; #fragment вырезается до вызова Exa.
+    const result = await tool.handler!(
+      { url: 'https://example.org/prices#secret-tail' },
+      { ...context(), allowedFetchUrls: new Set(['https://example.org/prices']) },
+    );
     expect(callTool).toHaveBeenCalledWith(
       EXA_FETCH_MCP_TOOL,
       {
@@ -158,9 +162,12 @@ describe('exaTools: чтение страницы (#901)', () => {
   it('сбой сервера оборачивается в ошибку инструмента', async () => {
     const callTool = vi.fn(async () => ({ text: 'не удалось скачать', isError: true }));
     const tool = byId(exaTools(makeClient(callTool)), EXA_FETCH_TOOL_ID);
-    await expect(tool.handler!({ url: 'https://example.org' }, context())).rejects.toThrow(
-      'Страница не прочитана: не удалось скачать',
-    );
+    await expect(
+      tool.handler!(
+        { url: 'https://example.org' },
+        { ...context(), allowedFetchUrls: new Set(['https://example.org/']) },
+      ),
+    ).rejects.toThrow('Страница не прочитана: не удалось скачать');
   });
 });
 

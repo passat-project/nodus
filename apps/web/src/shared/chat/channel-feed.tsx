@@ -182,6 +182,7 @@ export function ChannelFeed({
     openThreadId,
     onOpenThread,
     onCloseThread,
+    canPin: canPostNow,
     hasMore,
   });
   // Плавный подъём ленты канала при публикации нового поста у низа (#1525) — ДО `useFeedWindow`.
@@ -293,7 +294,7 @@ export function ChannelFeed({
       >
         {/* Пин-бар НА МЕСТЕ и в селекте: батч-команды — узкий островок
             композера (вердикт 24.09 — верх ленты не двигается). */}
-        <PinBar conversationId={conversationId} onOpenThread={onOpenThread} />
+        <PinBar conversationId={conversationId} onOpenThread={onOpenThread} canUnpin={canPostNow} />
         <FeedDropzone
           className="relative flex min-h-0 flex-1 flex-col"
           onFiles={(files) => addFiles(scope, files)}

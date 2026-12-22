@@ -276,8 +276,9 @@ export async function isConfidentialConversation(
   tx?: TransactionClient,
   projectReader?: Pick<ProjectReader, 'knowledgeStates'>,
 ): Promise<boolean> {
+  let letterId: string | null = null;
   if (typeof conversations.findLetterId === 'function') {
-    const letterId = tx
+    letterId = tx
       ? await conversations.findLetterId(conversationId, tx)
       : await conversations.findLetterId(conversationId);
     if (letterId) {
@@ -288,8 +289,9 @@ export async function isConfidentialConversation(
       if (denied.has(letterId)) return true;
     }
   }
+  let taskId: string | null = null;
   if (typeof conversations.findTaskId === 'function') {
-    const taskId = tx
+    taskId = tx
       ? await conversations.findTaskId(conversationId, tx)
       : await conversations.findTaskId(conversationId);
     if (taskId) {
@@ -304,10 +306,18 @@ export async function isConfidentialConversation(
     const meta = tx
       ? await conversations.findTypeAndPermissions(conversationId, tx)
       : await conversations.findTypeAndPermissions(conversationId);
-    if (meta?.projectId) {
-      if (!projectReader) return true;
-      const states = await projectReader.knowledgeStates([meta.projectId], tx);
-      if (states.get(meta.projectId)?.visibility !== 'open') return true;
+    if (meta) {
+      // Fail-closed для бесед с нарушенной ссылочной целостностью сущности.
+      if (meta.type === 'letter' && !letterId) return true;
+      if (meta.type === 'task' && !taskId) return true;
+      if ((meta.type === 'project_chat' || meta.type === 'project_node') && !meta.projectId) {
+        return true;
+      }
+      if (meta.projectId) {
+        if (!projectReader) return true;
+        const states = await projectReader.knowledgeStates([meta.projectId], tx);
+        if (states.get(meta.projectId)?.visibility !== 'open') return true;
+      }
     }
   }
   return false;

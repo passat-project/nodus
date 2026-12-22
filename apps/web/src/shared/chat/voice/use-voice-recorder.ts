@@ -91,6 +91,8 @@ export function useVoiceRecorder(
       discard();
     }
     return () => {
+      operationRef.current += 1;
+      startSeqRef.current += 1;
       engineRef.current?.discard();
     };
   }, [discard, resetKey]);
@@ -104,6 +106,7 @@ export function useVoiceRecorder(
     try {
       await engine.start({
         onTick: (elapsed, level) => {
+          if (seq !== startSeqRef.current) return;
           setDurationMs(elapsed);
           setLiveLevels((prev) => {
             const next = [...prev, level];
@@ -111,12 +114,14 @@ export function useVoiceRecorder(
           });
         },
         onMaxDurationReached: (pausedDraft) => {
+          if (seq !== startSeqRef.current) return;
           setDraft(pausedDraft);
           setDurationMs(pausedDraft.durationMs);
           setMode('paused');
           toast.info(maxDurationNotice ?? ui.chat.voiceMaxDuration);
         },
         onError: (code) => {
+          if (seq !== startSeqRef.current) return;
           showMicErrorToast(code);
           discard();
         },
@@ -148,7 +153,10 @@ export function useVoiceRecorder(
   const pause = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine) return;
+    const operation = operationRef.current;
     const pausedDraft = await engine.pause();
+    // Запись отменена или сменилась беседа во время декодирования/склейки (#1711).
+    if (operation !== operationRef.current) return;
     if (!pausedDraft) {
       discard();
       return;

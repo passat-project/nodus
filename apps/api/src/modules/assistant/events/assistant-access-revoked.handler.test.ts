@@ -27,18 +27,29 @@ describe('AssistantAccessRevokedHandler (SEC-16)', () => {
     expect(continuation.cancelByUser).toHaveBeenCalledWith('u-fired');
   });
 
-  it('прерывает прогоны при ROLE_ACCESS_CHANGED только у тех, кто лишился assistant.use', async () => {
-    const runner = { cancelByUser: vi.fn() };
-    const continuation = { cancelByUser: vi.fn(async () => undefined) };
+  it('прерывает прогоны при ROLE_ACCESS_CHANGED в порядке continuation → runner и отменяет proposed-карточки у потерявших assistant.use', async () => {
+    const order: string[] = [];
+    const runner = {
+      cancelByUser: vi.fn((uid: string) => {
+        order.push(`runner:${uid}`);
+      }),
+    };
+    const continuation = {
+      cancelByUser: vi.fn(async (uid: string) => {
+        order.push(`continuation:${uid}`);
+      }),
+    };
     const roles = {
       effectivePermissions: vi.fn(async (uid: string) =>
         uid === 'u-keep' ? [Permission.ASSISTANT_USE] : [],
       ),
     };
+    const repo = { cancelProposedActionsByUser: vi.fn(async () => 1) };
     const handler = new AssistantAccessRevokedHandler(
       runner as never,
       continuation as never,
       roles as never,
+      repo as never,
     );
 
     await handler.handle({
@@ -49,8 +60,17 @@ describe('AssistantAccessRevokedHandler (SEC-16)', () => {
       payload: { roleId: 'r1', reason: 'permissions', userIds: ['u-keep', 'u-revoked'] },
     });
 
-    expect(runner.cancelByUser).toHaveBeenCalledTimes(1);
-    expect(runner.cancelByUser).toHaveBeenCalledWith('u-revoked');
-    expect(continuation.cancelByUser).toHaveBeenCalledWith('u-revoked');
+    expect(order).toEqual([
+      'continuation:u-keep',
+      'runner:u-keep',
+      'continuation:u-revoked',
+      'runner:u-revoked',
+    ]);
+    expect(roles.effectivePermissions).toHaveBeenCalledWith('u-keep', undefined, { fresh: true });
+    expect(roles.effectivePermissions).toHaveBeenCalledWith('u-revoked', undefined, {
+      fresh: true,
+    });
+    expect(repo.cancelProposedActionsByUser).toHaveBeenCalledTimes(1);
+    expect(repo.cancelProposedActionsByUser).toHaveBeenCalledWith('u-revoked');
   });
 });

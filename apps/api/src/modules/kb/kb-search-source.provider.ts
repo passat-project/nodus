@@ -224,7 +224,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     const secret = new Set<string>();
     for (const id of projectIds) {
       const state = states.get(id);
-      if (!state || state.visibility === 'secret') secret.add(id);
+      if (!state || state.visibility === 'secret' || state.status === 'archived') secret.add(id);
     }
     return secret;
   }

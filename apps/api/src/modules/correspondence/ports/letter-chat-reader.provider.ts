@@ -10,6 +10,10 @@ import {
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
 import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import {
   COUNTERPARTY_READER,
   type CounterpartyReader,
 } from '../../crm/ports/counterparty-reader.port.js';
@@ -21,9 +25,12 @@ import {
 import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import {
+  buildLetterRosterMembers,
+  filterLetterRosterActive,
   joinLetterAsObserverTx,
   loadLetterFeedMeta,
   loadLetterPrivacyStates,
+  resolveNonPublicLetterIds,
   resolveTextDeniedLetterIds,
 } from './letter-chat-feed.helper.js';
 import type {
@@ -53,6 +60,7 @@ export class LetterChatReaderProvider implements LetterChatReader {
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
     @Optional() @Inject(COUNTERPARTY_READER) private readonly counterparties?: CounterpartyReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
   ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
@@ -62,18 +70,24 @@ export class LetterChatReaderProvider implements LetterChatReader {
     if (row.direction === 'outgoing') {
       // Исходящее (#464): владелец беседы — автор; члены — участники обсуждения,
       // согласующие, подписанты (`round`), наблюдатели и подписавший; канцелярия не входит.
-      return {
-        ownerId: row.createdBy,
-        members: this.buildMembers([row.createdBy, row.signedById], participants),
-      };
+      return filterLetterRosterActive(
+        {
+          ownerId: row.createdBy,
+          members: buildLetterRosterMembers([row.signedById], participants),
+        },
+        this.userProfiles,
+      );
     }
     if (row.registeredAt !== null) {
       // Зарегистрированное входящее: владелец — адресат (без адресата беседы нет).
       if (!row.addresseeId) return null;
-      return {
-        ownerId: row.addresseeId,
-        members: this.buildMembers([row.executorId, row.resolverId], participants),
-      };
+      return filterLetterRosterActive(
+        {
+          ownerId: row.addresseeId,
+          members: buildLetterRosterMembers([row.executorId, row.resolverId], participants),
+        },
+        this.userProfiles,
+      );
     }
     // Незарегистрированное входящее: обсуждение существует, только если
     // канцелярия его начала (есть участники); создатель — первый по времени участник.
@@ -89,43 +103,26 @@ export class LetterChatReaderProvider implements LetterChatReader {
       if (eligible.length === 0) return null;
     }
     const eligibleIds = new Set(eligible.map((item) => item.userId));
-    return {
-      ownerId: eligible[0]!.userId,
-      members: this.buildMembers(
-        [
-          row.executorId && eligibleIds.has(row.executorId) ? row.executorId : null,
-          row.resolverId && eligibleIds.has(row.resolverId) ? row.resolverId : null,
-        ],
-        eligible,
-      ),
-    };
-  }
-
-  /** Члены беседы письма (#463, #440): без дублей (у человека может быть
-   *  несколько ролей). Чистые наблюдатели (`observer` без других активных
-   *  ролей) входят без звука (`muted: true`), как в задачах. */
-  private buildMembers(
-    activeIds: readonly (string | null | undefined)[],
-    participants: readonly { userId: string; role: string }[],
-  ): { userId: string; muted: boolean }[] {
-    const members = new Map<string, boolean>();
-    for (const userId of activeIds) {
-      if (userId) members.set(userId, false);
-    }
-    for (const item of participants) {
-      const prev = members.get(item.userId);
-      const isObserver = item.role === 'observer';
-      if (prev === undefined) members.set(item.userId, isObserver);
-      else if (!isObserver) members.set(item.userId, false);
-    }
-    return [...members].map(([userId, muted]) => ({ userId, muted }));
+    return filterLetterRosterActive(
+      {
+        ownerId: eligible[0]!.userId,
+        members: buildLetterRosterMembers(
+          [
+            row.executorId && eligibleIds.has(row.executorId) ? row.executorId : null,
+            row.resolverId && eligibleIds.has(row.resolverId) ? row.resolverId : null,
+          ],
+          eligible,
+        ),
+      },
+      this.userProfiles,
+    );
   }
 
   async refs(ids: readonly string[]): Promise<LetterRef[]> {
     if (ids.length === 0) return [];
     const rows = this.prisma
       ? await this.prisma.letter.findMany({
-          where: { id: { in: [...ids] } },
+          where: { id: { in: [...ids] }, deletedAt: null },
           select: {
             id: true,
             regNumber: true,
@@ -236,16 +233,8 @@ export class LetterChatReaderProvider implements LetterChatReader {
   async deletedLetterIds(ids: readonly string[]): Promise<Set<string>> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return new Set();
-    const rows = await this.letters.visibilityRows(unique);
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const deleted = new Set<string>();
-    for (const id of unique) {
-      const row = byId.get(id);
-      if (!row || row.deletedAt !== null) {
-        deleted.add(id);
-      }
-    }
-    return deleted;
+    const byId = new Map((await this.letters.visibilityRows(unique)).map((row) => [row.id, row]));
+    return new Set(unique.filter((id) => !byId.get(id) || byId.get(id)!.deletedAt !== null));
   }
 
   async projectIdAndClosed(
@@ -314,28 +303,40 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return Boolean(row && row.deletedAt === null && !row.confidential && row.registeredAt !== null);
   }
 
+  /** Батчево определяет письма, недоступные не-участникам в «Ленте» и «Витрине» проекта (#1711). */
+  async nonPublicLetterIds(ids: readonly string[]): Promise<Set<string>> {
+    return resolveNonPublicLetterIds(this.letters, ids, this.projects);
+  }
+
   async joinAsObserver(
     letterId: string,
     viewer: LetterViewer,
+    expectedProjectId?: string,
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('correspondence'))) return 'forbidden';
     const row = await this.letters.findDetailById(letterId);
-    if (
+    const unavailable =
       !row ||
       row.deletedAt !== null ||
       row.confidential ||
       row.registeredAt === null ||
-      row.systemState === 'closed'
-    ) {
-      return 'forbidden';
-    }
-    const existing = await this.letters.participants(letterId);
-    const participantIds = new Set(existing.map((p) => p.userId));
+      row.systemState === 'closed' ||
+      (expectedProjectId !== undefined && row.projectId !== expectedProjectId);
+    if (unavailable) return 'forbidden';
+    const participantIds = new Set(
+      (await this.letters.participants(letterId)).map((p) => p.userId),
+    );
     if (!canViewLetter(viewer, row, participantIds)) return 'forbidden';
-    // Под строчным замком `FOR UPDATE` перепроверяем статусы письма и добавляем `role: 'observer'`.
     return this.prisma.$transaction((tx) =>
-      joinLetterAsObserverTx(tx, letterId, viewer.id, this.eventBus),
+      joinLetterAsObserverTx(
+        tx,
+        letterId,
+        viewer.id,
+        this.eventBus,
+        expectedProjectId,
+        this.projects,
+      ),
     );
   }
 }

@@ -118,7 +118,7 @@ export function WorkspaceFilterPanel<T>({
             </Button>
           </div>
           <div className="flex items-center gap-2">
-            {workspace.canManageCompanyDefaults ? (
+            {(workspace.canCreateCompanyFilter ?? workspace.canManageCompanyDefaults) ? (
               <button
                 type="button"
                 onClick={onOpenApplyForAll}

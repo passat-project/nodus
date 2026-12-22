@@ -21,7 +21,10 @@ import {
   type RoleMembershipReader,
 } from '../../core/ports/role-membership.port.js';
 import { FilterDefaultsRepository } from './filter-defaults.repository.js';
-import { SavedViewsRepository } from './saved-views.repository.js';
+import {
+  isCompanyViewCompatibleWithViewKey,
+  SavedViewsRepository,
+} from './saved-views.repository.js';
 import { SavedViewsService } from './saved-views.service.js';
 
 /**
@@ -204,11 +207,17 @@ export class FilterDefaultsService {
             typeof this.viewsRepo.lockById === 'function'
               ? await this.viewsRepo.lockById(body.defaultViewId, tx, 'share')
               : await this.viewsRepo.findById(body.defaultViewId, tx);
-          if (!view || view.level !== 'company' || view.entity !== body.entity) {
+          if (
+            !view ||
+            view.level !== 'company' ||
+            view.scopeKind !== 'journal' ||
+            view.entity !== body.entity ||
+            !isCompanyViewCompatibleWithViewKey(body.entity, view.viewKey, body.viewKey)
+          ) {
             throw new DomainException(
               ErrorCode.LIST_FIELD_INVALID,
-              'Default view for all must be a company-level filter of the same entity',
-              { viewId: body.defaultViewId, entity: body.entity },
+              'Default view for all must be a company-level filter compatible with the surface',
+              { viewId: body.defaultViewId, entity: body.entity, viewKey: body.viewKey },
               422,
             );
           }

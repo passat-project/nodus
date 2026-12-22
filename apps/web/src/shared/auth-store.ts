@@ -257,6 +257,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           if (isSessionDead(error)) {
             set(ANONYMOUS);
             resetSessionState(null);
+            void unsubscribeLocalWebPush();
           } else {
             set({ status: 'unknown', accessToken: null, user: null });
           }

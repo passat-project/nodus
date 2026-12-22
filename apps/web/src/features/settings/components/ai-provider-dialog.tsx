@@ -133,6 +133,14 @@ export function AiProviderDialog({
         isDefault,
         pickedModel,
       });
+      const nextKey = keyDraft.trim();
+      // «Заменить» и «Удалить ключ» взаимоисключающие: введённый ключ сильнее
+      // нажатого ранее «Удалить», иначе при сохранении новый ключ терялся.
+      const keyPatch = nextKey
+        ? { apiKey: nextKey, clearKey: false }
+        : clearKey
+          ? { clearKey: true, apiKey: undefined, hasKey: false, keyHint: null }
+          : {};
       onApply(
         editing.id,
         {
@@ -142,8 +150,7 @@ export function AiProviderDialog({
           headers: form.headers,
           enabled: form.enabled,
           models: form.models,
-          ...(keyDraft.trim() ? { apiKey: keyDraft.trim(), clearKey: false } : {}),
-          ...(clearKey ? { clearKey: true, apiKey: undefined, hasKey: false, keyHint: null } : {}),
+          ...keyPatch,
         },
         defaults,
         rules,
@@ -168,6 +175,12 @@ export function AiProviderDialog({
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          // Инлайн-редакторы внутри диалога (например, ручной ввод модели) сами обрабатывают Escape.
+          if ((event.target as Element | null)?.closest?.('[data-esc-local]')) {
+            event.preventDefault();
+          }
+        }}
         onOpenAutoFocus={(event) => {
           if (editing) {
             event.preventDefault();
@@ -259,7 +272,15 @@ export function AiProviderDialog({
                   placeholder={strings.apiKeyPlaceholder}
                   aria-label={strings.apiKey}
                   value={keyDraft}
-                  onChange={(event) => setKeyDraft(event.target.value)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setKeyDraft(value);
+                    // Ввод непустого ключа отменяет отложенное удаление старого и фиксирует режим редактирования.
+                    if (value.trim().length > 0) {
+                      setClearKey(false);
+                      setKeyEditing(true);
+                    }
+                  }}
                 />
               )}
             </PanelField>

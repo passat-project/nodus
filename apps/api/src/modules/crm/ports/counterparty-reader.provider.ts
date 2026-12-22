@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { ContactRef, CounterpartyRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { CounterpartiesRepository } from '../counterparties/counterparties.repository.js';
 import { ContactsRepository } from '../contacts/contacts.repository.js';
 import type { CounterpartyReader } from './counterparty-reader.port.js';
@@ -17,9 +18,9 @@ export class CounterpartyReaderProvider implements CounterpartyReader {
     private readonly contacts: ContactsRepository,
   ) {}
 
-  async refs(ids: readonly string[]): Promise<CounterpartyRef[]> {
+  async refs(ids: readonly string[], tx?: TransactionClient): Promise<CounterpartyRef[]> {
     if (ids.length === 0) return [];
-    const rows = await this.counterparties.findRefs(ids);
+    const rows = await this.counterparties.findRefs(ids, tx);
     return rows.map((row) => ({ id: row.id, name: row.shortName }));
   }
 
@@ -34,9 +35,9 @@ export class CounterpartyReaderProvider implements CounterpartyReader {
     return rows.map((row) => ({ id: row.id, name: row.shortName }));
   }
 
-  async contactRefs(ids: readonly string[]): Promise<ContactRef[]> {
+  async contactRefs(ids: readonly string[], tx?: TransactionClient): Promise<ContactRef[]> {
     if (ids.length === 0) return [];
-    const rows = await this.contacts.findRefs(ids);
+    const rows = await this.contacts.findRefs(ids, tx);
     return rows.map((row) => ({ id: row.id, fullName: row.fullName, position: row.position }));
   }
 

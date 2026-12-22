@@ -20,6 +20,7 @@ import {
   type KbVisibilityReader,
 } from '../../core/ports/kb-visibility.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import {
   CHAT_MEMBERSHIP_READER,
   type ChatMembershipReader,
@@ -145,7 +146,9 @@ export class SearchService {
       !restrictToKbSpaces &&
       !request.conversationId &&
       (enabledTypes.includes('letter') || enabledTypes.includes('project'));
-    const needSecretGuard = request.excludeConfidential === true || requestedMode === 'semantic';
+    const effectiveExcludeConfidential =
+      request.excludeConfidential === true || AiPrivacyContext.shouldExcludeConfidential();
+    const needSecretGuard = effectiveExcludeConfidential || requestedMode === 'semantic';
     const [counterpartyIds, instantHasTerms, secretProjectIds] = await Promise.all([
       needCounterparties ? this.counterparties.searchIds(request.q, 20) : Promise.resolve([]),
       requestedMode === 'instant' ? this.repo.hasSearchTerms(request.q) : Promise.resolve(null),
@@ -165,7 +168,7 @@ export class SearchService {
       boostProjectId: effectiveBoostProjectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
-      excludeConfidential: request.excludeConfidential === true,
+      excludeConfidential: effectiveExcludeConfidential,
       ...(secretProjectIds.length > 0 ? { secretProjectIds } : {}),
       from: request.from ? parseSearchFrom(request.from) : undefined,
       toExclusive: request.to ? parseSearchToExclusive(request.to) : undefined,

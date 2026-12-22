@@ -26,7 +26,10 @@ function deps(members: string[], active: string[]) {
       ),
     },
     conversations: {
-      // Без searchUserIds (ветка «Все») — весь состав; с фильтром — по id.
+      listMembers: vi.fn(async () =>
+        members.concat(AUTHOR).map((userId) => ({ userId, role: 'member', joinedAt: new Date() })),
+      ),
+      // Поиск по searchUserIds — фильтр конкретных участников.
       listMembersPage: vi.fn(async (_cid: string, opts: { searchUserIds?: string[] }) => {
         const pool = opts.searchUserIds ?? members.concat(AUTHOR);
         return pool
@@ -128,6 +131,21 @@ describe('addMentionWatchers', () => {
     expect(upsert).toHaveBeenCalledWith('root', UUID_B, 'mentioned', 'tx', undefined);
   });
 
+  it('при наличии upsertMany добавляет упомянутых одним батч-запросом без дублей и автора (#1753)', async () => {
+    const upsert = vi.fn(async () => undefined);
+    const upsertMany = vi.fn(async () => undefined);
+    await addMentionWatchers(
+      { upsert, upsertMany } as never,
+      'tx' as never,
+      'root',
+      [UUID_A, AUTHOR, UUID_B, UUID_A],
+      AUTHOR,
+      10n,
+    );
+    expect(upsert).not.toHaveBeenCalled();
+    expect(upsertMany).toHaveBeenCalledWith('root', [UUID_A, UUID_B], 'mentioned', 'tx', 9n);
+  });
+
   it('при передаче messageSeq ставит стартовый watermark seq - 1 (#1677)', async () => {
     const upsert = vi.fn(async () => undefined);
     await addMentionWatchers({ upsert } as never, 'tx' as never, 'root', [UUID_A], AUTHOR, 10n);
@@ -174,6 +192,32 @@ describe('addMentionWatchers', () => {
       AUTHOR,
     );
     expect(empty).toEqual([]);
+  });
+
+  it('«Все» в беседе > 200 участников читает полный состав через listMembers (#1753)', async () => {
+    const members = Array.from(
+      { length: 250 },
+      (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    );
+    const active = [...members, AUTHOR];
+    const listMembers = vi.fn(async () =>
+      active.map((userId) => ({ userId, role: 'member', joinedAt: new Date() })),
+    );
+    const listMembersPage = vi.fn(async () => []);
+    const filterActiveUserIds = vi.fn(async (ids: string[]) => ids);
+
+    const ids = await resolveMentionTargets(
+      { filterActiveUserIds },
+      { listMembersPage, listMembers },
+      'cid',
+      '@[Все](user:all) — важное объявление',
+      AUTHOR,
+    );
+
+    expect(listMembers).toHaveBeenCalledWith(['cid'], undefined);
+    expect(listMembersPage).not.toHaveBeenCalled();
+    expect(ids).toHaveLength(250);
+    expect(ids).not.toContain(AUTHOR);
   });
 });
 

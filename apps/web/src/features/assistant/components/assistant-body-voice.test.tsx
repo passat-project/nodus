@@ -49,6 +49,7 @@ vi.mock('../api/assistant-api.js', () => ({
   mergeLiveMessage: h.merge,
   recoverAssistantRun: h.recover,
   stopRunStream: h.stopStream,
+  clearPendingAttach: vi.fn(),
 }));
 
 vi.mock('../model/use-assistant-context.js', () => ({

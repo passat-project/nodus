@@ -22,4 +22,13 @@ export interface LetterVisibilityReader {
     viewer: LetterVisibilityViewer,
     opts?: { includeDeleted?: boolean },
   ): Promise<ReadonlySet<string>>;
+
+  /** Из переданных зрителей — те, кому доступно одно письмо (один запрос к БД вместо N). */
+  visibleViewerIdsForLetter?(
+    letterId: string,
+    viewers: readonly LetterVisibilityViewer[],
+  ): Promise<ReadonlySet<string>>;
+
+  /** Проверяет наличие ссылок на контрагента в живых письмах (вкл. черновики/«Новые») и приложенных письмах. */
+  hasCounterpartyReferences?(counterpartyId: string): Promise<boolean>;
 }

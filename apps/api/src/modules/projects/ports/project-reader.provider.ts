@@ -7,10 +7,11 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
-  FORMULA_CELLS,
-  type FormulaCells,
-  type FormulaHostState,
-} from '../../custom-fields/ports/formula-cells.port.js';
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
+import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
   ProjectParticipantsRepository,
   type ParticipantSource,
@@ -21,9 +22,13 @@ import { ProjectRoleResolverService } from '../roles/project-role-resolver.servi
 import { ProjectSchemeUsageService } from '../scheme/project-scheme-usage.service.js';
 import { codeOf } from '../project-legacy-fields.js';
 import { ProjectsRepository, type ProjectRefRow } from '../projects.repository.js';
+import {
+  effectiveProjectValues,
+  toNodeContext,
+  toProjectContext,
+  uniqueNodes,
+} from './project-reader.mappers.js';
 import type {
-  NumberNodeContext,
-  NumberProjectContext,
   NumberProjectContexts,
   ProjectActor,
   ProjectChatReader,
@@ -69,6 +74,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     @Inject(ModuleRef) private readonly moduleRef: ModuleRef,
     @Optional() private readonly roleResolver?: ProjectRoleResolverService,
     @Optional() private readonly schemeUsage?: ProjectSchemeUsageService,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
   ) {}
 
   /** Формульное состояние проектов — лениво (ModuleRef): прямой импорт
@@ -122,7 +128,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
       id: row.id,
       // Own-формула материализована писателем в customFields, типовая — только
       // в состоянии чтения; наложение даёт ровно журнальное значение.
-      code: codeOf(effectiveValues(row, states.get(row.id))),
+      code: codeOf(effectiveProjectValues(row, states.get(row.id))),
       name: row.name,
       color: row.color,
     }));
@@ -279,6 +285,12 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
         projectId,
       });
     }
+    // В облачном контуре ИИ операции с секретным проектом отклоняются без раскрытия факта его существования.
+    if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
+        projectId,
+      });
+    }
   }
 
   async assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void> {
@@ -292,6 +304,11 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (project.status === 'archived') {
       // Архив — заморозка: новых привязок нет (Р1).
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
+        projectId,
+      });
+    }
+    if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
         projectId,
       });
     }
@@ -494,7 +511,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   async roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null> {
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null> {
     // Флаг `projects` — кэшированный FeatureFlagService (TTL 5 с): при тёплом
     // кэше соединения не занимает; roster под замком читается соединением tx
     // (AUD-022). Остаток: при промахе кэша isEnabled делает быстрый PK-запрос
@@ -503,8 +520,18 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (!(await this.enabled())) return null;
     const project = await this.projects.findById(projectId, tx);
     if (!project) return null;
-    const memberIds = await this.participants.rosterUserIds(projectId, tx);
-    return { managerId: project.managerId, memberIds };
+    const rawMemberIds = await this.participants.rosterUserIds(projectId, tx);
+    if (!this.userProfiles) {
+      return { managerId: project.managerId, managerActive: true, memberIds: rawMemberIds };
+    }
+    // Деактивированные/удалённые сотрудники не включаются в состав бесед проекта (#1711).
+    const allIds = [...new Set([project.managerId, ...rawMemberIds])];
+    const activeSet = new Set(await this.userProfiles.filterActiveUserIds(allIds, tx));
+    return {
+      managerId: project.managerId,
+      managerActive: activeSet.has(project.managerId),
+      memberIds: rawMemberIds.filter((id) => activeSet.has(id)),
+    };
   }
 
   async canView(projectId: string, actor: ProjectActor): Promise<boolean> {
@@ -518,10 +545,10 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     );
   }
 
-  async canPost(projectId: string, actor: ProjectActor): Promise<boolean> {
+  async canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean> {
     if (!(await this.enabled())) return false;
     if (actor.permissions.includes(Permission.PROJECT_CHANNEL_POST)) return true;
-    return this.participants.isManagement(projectId, actor.id);
+    return this.participants.isManagement(projectId, actor.id, tx);
   }
 
   async refs(ids: readonly string[]): Promise<ProjectRef[]> {
@@ -553,62 +580,4 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   async allSecretProjectIds(tx?: TransactionClient): Promise<string[]> {
     return this.projects.secretProjectIds(tx);
   }
-}
-
-/** Значения строки ссылки с наложением формульного состояния (#657). */
-function effectiveValues(
-  row: ProjectRefRow,
-  state: FormulaHostState | undefined,
-): Record<string, unknown> {
-  const raw =
-    row.values !== null && typeof row.values === 'object'
-      ? (row.values as Record<string, unknown>)
-      : {};
-  return { ...raw, ...((state?.values ?? {}) as Record<string, unknown>) };
-}
-
-function toProjectContext(row: {
-  id: string;
-  name: string;
-  typeId: string;
-  portfolioId: string | null;
-  customFields: unknown;
-  createdAt: Date;
-}): NumberProjectContext {
-  return {
-    id: row.id,
-    name: row.name,
-    typeId: row.typeId,
-    portfolioId: row.portfolioId,
-    values: asValues(row.customFields),
-    createdAt: row.createdAt,
-  };
-}
-
-function toNodeContext(row: {
-  id: string;
-  projectId: string;
-  parentId: string | null;
-  kindId: string;
-  name: string;
-  customFields: unknown;
-  createdAt: Date;
-}): NumberNodeContext {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    parentId: row.parentId,
-    kindId: row.kindId,
-    name: row.name,
-    values: asValues(row.customFields),
-    createdAt: row.createdAt,
-  };
-}
-
-function uniqueNodes<T extends { id: string }>(nodes: readonly T[]): T[] {
-  return [...new Map(nodes.map((node) => [node.id, node])).values()];
-}
-
-function asValues(raw: unknown): Record<string, unknown> {
-  return raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
 }

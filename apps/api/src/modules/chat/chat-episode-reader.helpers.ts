@@ -271,6 +271,18 @@ export async function resolveChatConversationMeta(
     }
   }
 
+  // Defense-in-depth (#1711): для любой беседы с привязанным `projectId` (в т.ч. task/letter)
+  // проверяем видимость проекта fail-closed, чтобы секретные проекты не попадали в эпизоды ИИ.
+  if (conv.projectId && type !== 'project_channel') {
+    if (!deps.projects) {
+      return { type, label: '', confidential: true, deleted: false };
+    }
+    const states = await deps.projects.knowledgeStates([conv.projectId]);
+    if (states.get(conv.projectId)?.visibility !== 'open') {
+      return { type, label: '', confidential: true, deleted: false };
+    }
+  }
+
   const label =
     type === 'direct'
       ? ''

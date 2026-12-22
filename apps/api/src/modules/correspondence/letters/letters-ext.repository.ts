@@ -44,6 +44,7 @@ export class LettersExtRepository {
     userId: string,
     canViewConfidential: boolean,
     canRegister = false,
+    excludeConfidential = false,
   ): Prisma.Sql[] {
     const and: Prisma.Sql[] = [Prisma.sql`l.deleted_at IS NULL`];
     switch (q.box) {
@@ -81,7 +82,9 @@ export class LettersExtRepository {
       default:
         and.push(Prisma.sql`l.registered_at IS NOT NULL`);
     }
-    if (q.box !== 'new' && !canViewConfidential) {
+    if (excludeConfidential) {
+      and.push(Prisma.sql`l.confidential = false`);
+    } else if (q.box !== 'new' && !canViewConfidential) {
       const regAwaitingBranch = canRegister
         ? Prisma.sql`OR (l.direction = 'outgoing' AND l.registered_at IS NULL AND l.system_state <> 'backlog' AND l.signed_by_id IS NOT NULL)`
         : Prisma.empty;

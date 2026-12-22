@@ -33,6 +33,12 @@ export class ProjectChatConfidentialFileAccess implements FileAccessContributor 
   }
 
   async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
+    if (
+      typeof this.repository.hasOrphanEntityConversation === 'function' &&
+      (await this.repository.hasOrphanEntityConversation(fileId, tx))
+    ) {
+      return true;
+    }
     const projectIds = await this.repository.projectIdsByFileId(fileId, tx);
     if (projectIds.length === 0) return false;
     const states = await this.projects.knowledgeStates(projectIds, tx);
@@ -45,11 +51,14 @@ export class ProjectChatConfidentialFileAccess implements FileAccessContributor 
     tx?: TransactionClient,
   ): Promise<Set<string>> {
     if (fileIds.length === 0) return new Set();
+    const denied =
+      typeof this.repository.orphanEntityConversationFileIds === 'function'
+        ? await this.repository.orphanEntityConversationFileIds(fileIds, tx)
+        : new Set<string>();
     const byFile = await this.repository.projectIdsByFileIds(fileIds, tx);
-    if (byFile.size === 0) return new Set();
+    if (byFile.size === 0) return denied;
     const allProjectIds = [...new Set([...byFile.values()].flat())];
     const states = await this.projects.knowledgeStates(allProjectIds, tx);
-    const denied = new Set<string>();
     for (const [fileId, projectIds] of byFile) {
       if (projectIds.some((id) => states.get(id)?.visibility !== 'open')) {
         denied.add(fileId);

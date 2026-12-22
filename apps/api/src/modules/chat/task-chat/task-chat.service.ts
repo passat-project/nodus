@@ -7,11 +7,13 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
 /**
@@ -218,7 +220,7 @@ export class TaskChatService {
     for (const pid of affected) {
       const roster = await this.projects.roster(pid, tx);
       if (!roster) continue;
-      const projectMembers = new Set([roster.managerId, ...roster.memberIds]);
+      const projectMembers = new Set(activeProjectRosterIds(roster));
       const audience = members.filter((uid) => projectMembers.has(uid));
       if (audience.length === 0) continue;
       await this.eventBus.emit(
@@ -285,6 +287,12 @@ export class TaskChatService {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<string> {
+    if (AiPrivacyContext.shouldExcludeConfidential()) {
+      const denied = this.tasks.confidentialTaskIds
+        ? await this.tasks.confidentialTaskIds([taskId])
+        : new Set([taskId]);
+      if (denied.has(taskId)) throw DomainException.notFound('Task not found');
+    }
     const roster = (await this.tasks.canView(taskId, user))
       ? await this.tasks.roster(taskId)
       : null;

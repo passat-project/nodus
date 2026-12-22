@@ -5,7 +5,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { AssistantRepository } from '../assistant.repository.js';
 import { LlmProviderError } from '../providers/llm-provider.port.js';
 import type { RunBusService } from '../run-bus.service.js';
-import { isAbortError } from './agent-runner.utils.js';
+import { redactProviderSecret } from '../providers/provider-http.helpers.js';
 
 /**
  * Терминальный сбой прогона (#893/#916): выбор кода для интерфейса,
@@ -63,7 +63,9 @@ export async function failRun(input: {
 }): Promise<void> {
   const { repo, bus, logger, runId, active, error } = input;
   const aborted = active.controller.signal.aborted;
-  const cancelled = (aborted && active.reason === 'user') || isAbortError(error);
+  // Отмена пользователем определяется только состоянием контроллера прогона:
+  // сетевой AbortError/TimeoutError от внешнего запроса не считается отменой сотрудника.
+  const cancelled = aborted && active.reason === 'user';
   const timedOut = aborted && active.reason === 'timeout';
 
   let code: string;
@@ -78,16 +80,16 @@ export async function failRun(input: {
     message = 'Прогон превысил допустимое время и остановлен';
   } else if (error instanceof AssistantRunError) {
     code = error.code;
-    message = error.message;
+    message = redactProviderSecret(error.message);
     retryable = error.retryable;
   } else if (error instanceof LlmProviderError) {
     code = error.code;
-    message = error.message;
+    message = redactProviderSecret(error.message);
     // Диагностика: код уходит в UI, причина — в лог (наружу тело не отдаём).
     logger.warn({ err: error, runId, code }, 'Provider call failed');
   } else if (error instanceof DomainException) {
     code = error.code === ErrorCode.ASSISTANT_PROVIDER_NOT_CONFIGURED ? 'no_provider' : 'internal';
-    message = error.message;
+    message = redactProviderSecret(error.message);
   } else {
     code = 'internal';
     message = 'Внутренняя ошибка ассистента';
@@ -101,40 +103,76 @@ export async function failRun(input: {
     ? Math.max(0, finishedAt.getTime() - input.startedAt.getTime())
     : null;
 
+  const applyTerminalRun = (patch: {
+    status: string;
+    finishedAt: Date;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    errorCode?: string | null;
+    errorMessage?: string | null;
+  }): Promise<boolean> =>
+    typeof repo.finishRunIfActive === 'function'
+      ? repo.finishRunIfActive(runId, patch)
+      : repo.updateRun(runId, patch).then(() => true);
+
   if (cancelled && !timedOut) {
     if (input.messageId) {
-      await repo.finishMessage(input.messageId, {
-        text: input.text,
-        reasoning: input.reasoning || null,
-        errorCode: null,
-      });
+      await repo
+        .finishMessage(input.messageId, {
+          text: input.text,
+          reasoning: input.reasoning || null,
+          errorCode: null,
+        })
+        .catch((err: unknown) => {
+          logger.error({ err, runId }, 'Не удалось сохранить сообщение отменённого прогона');
+        });
     }
-    await repo.updateRun(runId, {
+    const updated = await applyTerminalRun({
       status: 'cancelled',
       finishedAt,
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
+    }).catch((err: unknown) => {
+      logger.error({ err, runId }, 'Не удалось обновить статус отменённого прогона');
+      return true;
     });
-    await bus.publish(runId, 'run.cancelled', { workMs });
+    if (updated) {
+      await bus.publish(runId, 'run.cancelled', { workMs }).catch((err: unknown) => {
+        logger.error({ err, runId }, 'Не удалось опубликовать run.cancelled');
+      });
+    }
     return;
   }
 
   if (input.messageId) {
-    await repo.finishMessage(input.messageId, {
-      text: input.text,
-      reasoning: input.reasoning || null,
-      errorCode: code,
-    });
+    await repo
+      .finishMessage(input.messageId, {
+        text: input.text,
+        reasoning: input.reasoning || null,
+        errorCode: code,
+      })
+      .catch((err: unknown) => {
+        logger.error({ err, runId }, 'Не удалось сохранить сообщение упавшего прогона');
+      });
   }
-  await repo.updateRun(runId, {
+  const updated = await applyTerminalRun({
     status: 'failed',
     finishedAt,
     inputTokens: input.inputTokens,
     outputTokens: input.outputTokens,
     errorCode: code,
     errorMessage: message,
+  }).catch((err: unknown) => {
+    logger.error({ err, runId }, 'Не удалось обновить статус упавшего прогона');
+    return true;
   });
-  await bus.publish(runId, 'run.error', { code, message, retryable, workMs });
+  if (updated) {
+    await bus
+      .publish(runId, 'run.error', { code, message, retryable, workMs })
+      .catch((err: unknown) => {
+        logger.error({ err, runId }, 'Не удалось опубликовать run.error');
+      });
+  }
 }
 
 /** Создаёт дескриптор активного прогона с новым `AbortController`. */

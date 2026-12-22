@@ -47,6 +47,7 @@ export function HeadersEditor({
             }
           />
           <Button
+            type="button"
             variant="ghost"
             size="icon-xs"
             className="text-muted-foreground hover:text-destructive"

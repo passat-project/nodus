@@ -173,4 +173,143 @@ describe('saved-views-api (#435)', () => {
     expect(errSpy).toHaveBeenCalledWith(listsStrings.panel.saveViewError);
     errSpy.mockRestore();
   });
+
+  it('useCreateSavedView и useUpdateSavedView синхронно обновляют совместимый кэш workspace', async () => {
+    const created = makeView({
+      id: '00000000-0000-4000-8000-0000000000v3',
+      level: 'company',
+      scope: { kind: 'journal', viewKey: 'tasks.list' },
+    });
+    const promoted = { ...created, name: 'Обновлённый' };
+    server.use(
+      http.post('/api/v1/views', () => HttpResponse.json(created, { status: 201 })),
+      http.patch('/api/v1/views/:id', () => HttpResponse.json(promoted)),
+    );
+    server.listen({ onUnhandledRequest: 'error' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = savedViewsKeys.workspace('tasks.list', 'task');
+    client.setQueryData<FilterWorkspaceResponse>(key, {
+      viewKey: 'tasks.list',
+      entity: 'task',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: null,
+      companyDefaultsMeta: {
+        defaultsEpoch: 1,
+        fieldsEpoch: 1,
+        defaultPin: null,
+        visibleFields: null,
+        updatedAt: null,
+      },
+      canManageCompanyDefaults: true,
+    });
+
+    const createHook = hook(client, () => useCreateSavedView());
+    await createHook.result.current.mutateAsync({
+      name: created.name,
+      entity: 'task',
+      scope: { kind: 'journal', viewKey: 'tasks.list' },
+      level: 'company',
+      filter: [],
+      sort: [],
+      totals: [],
+      columns: [],
+    });
+    expect(client.getQueryData<FilterWorkspaceResponse>(key)?.views).toEqual([created]);
+
+    const updateHook = hook(client, () => useUpdateSavedView());
+    await updateHook.result.current.mutateAsync({ id: created.id, body: { name: promoted.name } });
+    expect(client.getQueryData<FilterWorkspaceResponse>(key)?.views).toEqual([promoted]);
+
+    // Проектная и реестровая рамки обновляют только свой кэш workspace.
+    const projKey = savedViewsKeys.workspace('projects.tasks', 'task', P1);
+    const regKey = savedViewsKeys.workspace('registries.rows', 'registry_row', undefined, 'reg-1');
+    const emptyMeta = {
+      defaultsEpoch: 1,
+      fieldsEpoch: 1,
+      defaultPin: null,
+      visibleFields: null,
+      updatedAt: null,
+    };
+    client.setQueryData<FilterWorkspaceResponse>(projKey, {
+      viewKey: 'projects.tasks',
+      entity: 'task',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: null,
+      companyDefaultsMeta: emptyMeta,
+      canManageCompanyDefaults: true,
+    });
+    client.setQueryData<FilterWorkspaceResponse>(regKey, {
+      viewKey: 'registries.rows',
+      entity: 'registry_row',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: null,
+      companyDefaultsMeta: emptyMeta,
+      canManageCompanyDefaults: true,
+    });
+    const projView = makeView({
+      id: '00000000-0000-4000-8000-0000000000v4',
+      level: 'project',
+      scope: { kind: 'project', projectId: P1 },
+    });
+    const regView = makeView({
+      id: '00000000-0000-4000-8000-0000000000v5',
+      entity: 'registry_row',
+      level: 'personal',
+      scope: { kind: 'registry', registryId: 'reg-1' },
+    });
+    server.use(
+      http.patch('/api/v1/views/00000000-0000-4000-8000-0000000000v4', () =>
+        HttpResponse.json(projView),
+      ),
+      http.patch('/api/v1/views/00000000-0000-4000-8000-0000000000v5', () =>
+        HttpResponse.json(regView),
+      ),
+    );
+    await updateHook.result.current.mutateAsync({ id: projView.id, body: { name: projView.name } });
+    await updateHook.result.current.mutateAsync({ id: regView.id, body: { name: regView.name } });
+    expect(client.getQueryData<FilterWorkspaceResponse>(projKey)?.views).toEqual([projView]);
+    expect(client.getQueryData<FilterWorkspaceResponse>(regKey)?.views).toEqual([regView]);
+  });
+
+  it('useApplyCompanyFilterDefaults отменяет летящий GET /views/workspace перед записью ответа', async () => {
+    const { useApplyCompanyFilterDefaults } = await import('./saved-views-api.js');
+    const ws: FilterWorkspaceResponse = {
+      viewKey: 'tasks.list',
+      entity: 'task',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: null,
+      companyDefaultsMeta: {
+        defaultsEpoch: 2,
+        fieldsEpoch: 1,
+        defaultPin: null,
+        visibleFields: null,
+        updatedAt: null,
+      },
+      canManageCompanyDefaults: true,
+    };
+    server.use(http.post('/api/v1/views/company-defaults/apply', () => HttpResponse.json(ws)));
+    server.listen({ onUnhandledRequest: 'error' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const cancelSpy = vi.spyOn(client, 'cancelQueries');
+    const { result } = hook(client, () => useApplyCompanyFilterDefaults());
+    await result.current.mutateAsync({
+      viewKey: 'tasks.list',
+      entity: 'task',
+      applyDefaultFilter: true,
+      defaultViewId: null,
+      defaultBuiltinId: null,
+      applyVisibleFields: false,
+    });
+    expect(cancelSpy).toHaveBeenCalledWith({
+      queryKey: savedViewsKeys.workspace('tasks.list', 'task'),
+    });
+    expect(
+      client.getQueryData<FilterWorkspaceResponse>(savedViewsKeys.workspace('tasks.list', 'task'))
+        ?.companyDefaultsMeta.defaultsEpoch,
+    ).toBe(2);
+  });
 });

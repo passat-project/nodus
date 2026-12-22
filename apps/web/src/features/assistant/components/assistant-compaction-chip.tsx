@@ -42,6 +42,21 @@ export function AssistantCompactionChip({
     return <div className="text-label text-muted-foreground">{error}</div>;
   }
   if (!compaction) return null;
+  // SSE передаёт метаданные сжатия без текста дайджеста; пока полный текст
+  // не загружен из истории, показываем статичный чип без пустого спойлера.
+  if (compaction.digest.trim().length === 0) {
+    return (
+      <div
+        data-assistant-compaction={compaction.id}
+        className="flex w-fit max-w-full items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-left text-label text-muted-foreground"
+      >
+        <span>{strings.compactedTitle}</span>
+        <span className="tabular-nums opacity-70">
+          · {formatTokens(compaction.tokensBefore)} → {formatTokens(compaction.tokensAfter)}
+        </span>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-1.5">
       <button

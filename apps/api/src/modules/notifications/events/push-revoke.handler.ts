@@ -1,16 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { DIRECTORY_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
+import {
+  DIRECTORY_EVENTS,
+  type DomainEvent,
+  type DomainEventHandler,
+  type UserSessionRevokedPayload,
+} from '@nodus/contracts';
 
 import { WebPushService } from '../web-push.service.js';
 
 interface UserIdPayload {
   userId: string;
+  allowReauth?: boolean;
+  revokedSessionIds?: string[];
 }
 
 /**
- * Подписчики отзыва Web Push-подписок сотрудника при критических событиях безопасности (#1283, ADR-0064):
- * деактивация учётной записи, «выйти на всех устройствах», сброс и смена пароля.
- * Гарантирует, что украденный или уволенный телефон перестаёт получать push-уведомления.
+ * Подписчики отзыва Web Push-подписок сотрудника при событиях безопасности (#1283, ADR-0064):
+ * деактивация учётной записи, «выйти на всех устройствах», отзыв конкретной сессии,
+ * сброс и смена пароля.
  */
 @Injectable()
 export class PushRevokeOnDeactivatedHandler implements DomainEventHandler<UserIdPayload> {
@@ -31,8 +38,29 @@ export class PushRevokeOnSessionsRevokedHandler implements DomainEventHandler<Us
   constructor(private readonly webPush: WebPushService) {}
 
   async handle(event: DomainEvent<UserIdPayload>): Promise<void> {
-    if (!event.payload.userId) return;
-    await this.webPush.revokeAllForUser(event.payload.userId);
+    const { userId, allowReauth, revokedSessionIds } = event.payload;
+    if (!userId) return;
+    // Если текущая сессия сохранена (например, при смене пароля) и известен список отозванных —
+    // отзываем только отозванные сессии и непривязанные legacy-подписки; иначе чистим всё.
+    if (allowReauth === true && Array.isArray(revokedSessionIds)) {
+      await this.webPush.revokeForSessions(userId, revokedSessionIds, true);
+      return;
+    }
+    await this.webPush.revokeAllForUser(userId);
+  }
+}
+
+/** Подписчик отзыва отдельной сессии (`logout`, `DELETE /auth/sessions/:id`, reuse-детекция). */
+@Injectable()
+export class PushRevokeOnSessionRevokedHandler implements DomainEventHandler<UserSessionRevokedPayload> {
+  static readonly eventType = DIRECTORY_EVENTS.USER_SESSION_REVOKED;
+
+  constructor(private readonly webPush: WebPushService) {}
+
+  async handle(event: DomainEvent<UserSessionRevokedPayload>): Promise<void> {
+    const { userId, sessionId } = event.payload;
+    if (!userId || !sessionId) return;
+    await this.webPush.revokeForSession(userId, sessionId);
   }
 }
 

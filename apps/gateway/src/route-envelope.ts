@@ -25,6 +25,7 @@ import { routeConversationDeleted, routeMemberRemoved } from './route-conversati
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeKbEvent } from './route-kb-event.ts';
+import { routeCrmAndSettingsBroadcast } from './route-envelope-broadcast.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
 import {
   emitToUserRooms as emitToUsers,
@@ -171,6 +172,9 @@ export async function routeEnvelope(
     }
     return;
   }
+
+  // Глобальные настройки файловых серверов и CRM: обезличенная рассылка в presence без `actorId`.
+  if (routeCrmAndSettingsBroadcast(io, envelope, payload)) return;
 
   // Отчёты (#1466): сужаем payload до безопасных идентификаторов; общедоступные
   // шаблоны/отчёты уходят в presence при `realtimeBroadcast: true`, личные и

@@ -78,6 +78,8 @@ export function CounterpartyLettersTab({
           rows={rows}
           rowKey={letterKey}
           isLoading={enabled && query.isLoading}
+          isError={enabled && query.isError && rows.length === 0}
+          onRetry={() => void query.refetch()}
           hasNextPage={query.hasNextPage}
           isFetchingNextPage={query.isFetchingNextPage}
           onLoadMore={() => void query.fetchNextPage()}
@@ -111,7 +113,10 @@ export function CounterpartyProjectsTab({
   const openCard = useOpenCard();
   const toolbar = useListToolbar(PROJECTS_VIEW);
   const search = useDebouncedValue(toolbar.query.trim(), 250);
-  const { data, isLoading } = useClientProjects(counterpartyId, { enabled, search });
+  const { data, isLoading, isError, refetch } = useClientProjects(counterpartyId, {
+    enabled,
+    search,
+  });
   // Поиск уже применил сервер (#956): клиентской подстроки здесь нет.
   const rows = data?.items ?? [];
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
@@ -133,6 +138,8 @@ export function CounterpartyProjectsTab({
           rows={rows}
           rowKey={(project) => project.id}
           isLoading={isLoading}
+          isError={enabled && isError && rows.length === 0}
+          onRetry={() => void refetch()}
           emptyTitle={ui.counterparties.noProjects}
           rowMenu={(project) => makeCardRowMenuItems({ kind: 'project', id: project.id }, openCard)}
           onOpenRow={(project, rowEl) =>

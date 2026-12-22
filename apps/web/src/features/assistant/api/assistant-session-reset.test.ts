@@ -16,6 +16,8 @@ describe('ассистент и сброс сессии', () => {
   it('resetSessionState гасит окно, диалог, вопрос до сессии и живой прогон', () => {
     useAssistantStore.setState({
       open: true,
+      dragging: true,
+      bypass: true,
       activeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       pending: { text: 'чужой вопрос', at: Date.now() },
       live: {
@@ -48,6 +50,8 @@ describe('ассистент и сброс сессии', () => {
 
     const state = useAssistantStore.getState();
     expect(state.open).toBe(false);
+    expect(state.dragging).toBe(false);
+    expect(state.bypass).toBe(false);
     expect(state.activeId).toBeNull();
     expect(state.pending).toBeNull();
     expect(state.live).toBeNull();

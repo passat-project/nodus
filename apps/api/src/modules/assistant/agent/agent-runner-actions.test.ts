@@ -143,7 +143,7 @@ describe('AgentRunnerService: действия (Ф2)', () => {
 });
 
 describe('AgentRunnerService: память сотрудника (#900)', () => {
-  it('активные записи блокнота уходят в системный промпт', async () => {
+  it('активные записи блокнота уходят отдельным user-сообщением, а не в system prompt', async () => {
     const { runner, bus, memory, requests } = build([
       [
         { type: 'text.delta', text: 'Учту.' },
@@ -156,9 +156,12 @@ describe('AgentRunnerService: память сотрудника (#900)', () => {
     await streamDone;
 
     const system = requests[0]?.messages[0];
+    const memoryMsg = requests[0]?.messages[1];
     expect(system?.role).toBe('system');
-    expect(String(system?.content)).toContain('Память сотрудника');
-    expect(String(system?.content)).toContain('Отчёты — по пятницам');
+    expect(String(system?.content)).not.toContain('Отчёты — по пятницам');
+    expect(memoryMsg?.role).toBe('user');
+    expect(String(memoryMsg?.content)).toContain('<data tool="assistant_memory">');
+    expect(String(memoryMsg?.content)).toContain('Отчёты — по пятницам');
     expect(memory.port).toHaveBeenCalledWith(taskParams.userId, taskParams.runId);
   });
 });

@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import {
   CHAT_EVENTS,
   NO_PROJECT_SPACE_ID,
+  PORTAL_SETTINGS_EVENTS,
   chatBacklinksChangedPayloadSchema,
   type RealtimeEnvelope,
 } from '@nodus/contracts';
@@ -16,8 +17,10 @@ import {
 import { affectedProjectSpaceIds, cachedConversation } from '../chat/conversation-rows.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
+import { fileServersQueryKey } from '../desktop/file-servers-store.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCalendarKeys } from './calendar-invalidation.js';
+import { pushCrmKeys } from './crm-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { pushDirectoryKeys } from './directory-invalidation.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
@@ -131,6 +134,10 @@ export function dispatchDomainInvalidation(
     }
     return;
   }
+  if (envelope.type === PORTAL_SETTINGS_EVENTS.FILE_SERVERS_UPDATED) {
+    batcher.push(fileServersQueryKey, 'list');
+    return;
+  }
   if (pushCalendarKeys(batcher, envelope.type, payload, queryClient, envelope.actorId)) return;
   if (envelope.type.startsWith('task.')) {
     pushTaskKeys(batcher, queryClient, envelope.type, payload);
@@ -141,6 +148,8 @@ export function dispatchDomainInvalidation(
   } else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) {
     return;
   } else if (pushProjectKeys(batcher, envelope.type, payload)) {
+    return;
+  } else if (pushCrmKeys(batcher, queryClient, envelope.type, payload)) {
     return;
   } else if (pushRegistryKeys(batcher, envelope.type, payload)) {
     return;
