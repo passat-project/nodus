@@ -148,10 +148,14 @@ export function MobileFilterSheet<T>({
   );
   const draftTree = resolveMobileDraftTree({ draftDirty, workspace, rawDraftTree });
 
-  /** Скрывает поле из шторки без сброса применённого состояния до «Готово». */
+  /** Скрывает поле из шторки без сброса применённого состояния до «Готово».
+   *  Пустое поле не трогает черновик: иначе `toolbar.setFilter` помечает его
+   *  изменённым и сбрасывает draftViewId/draftBuiltinId — и «Готово» гасит
+   *  активный сложный фильтр (#1746). */
   const handleHideField = (id: string) => {
-    setDraftDirty(true);
-    toolbar.setFilter(id, undefined);
+    if (isActiveFilter(filters[id])) {
+      toolbar.setFilter(id, undefined);
+    }
     workspace?.setVisibleFields(workspace.visibleFieldIds.filter((f) => f !== id));
   };
 

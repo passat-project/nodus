@@ -189,6 +189,8 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
       const toolbar = useListToolbar('test.mobile.workspace', PRESETS);
       const workspace = makeMobileWorkspace(toolbar, {
         activeBuiltinId: 'p-work',
+        // «Сумма» — поле с прямым вводом (numberRange): им проверяем «правку поля».
+        visibleFieldIds: ['stage', 'amount'],
         addVisibleField,
         hideVisibleField,
         setVisibleFields,
@@ -219,12 +221,19 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.pin}: В работе` }));
     expect(togglePinRef).toHaveBeenCalledWith({ kind: 'builtin', builtinId: 'p-work' });
 
-    // Скрытие поля чистит черновик и обновляет setVisibleFields, НЕ вызывая hideVisibleField.
+    // Скрытие ПУСТОГО поля не помечает черновик изменённым (#1746): только
+    // обновляет setVisibleFields, НЕ вызывая hideVisibleField; выбранный builtin цел.
     fireEvent.click(
       screen.getByRole('button', { name: `${filtersStrings.panel.hideField}: Стадия` }),
     );
-    expect(setVisibleFields).toHaveBeenCalledWith(['assignee']);
+    expect(setVisibleFields).toHaveBeenCalledWith(['amount']);
     expect(hideVisibleField).not.toHaveBeenCalled();
+
+    // Изменение активного поля («Сумма» — прямой ввод) помечает черновик
+    // изменённым и сбрасывает draftBuiltinId.
+    fireEvent.change(screen.getByLabelText(`Сумма: ${ui.filters.numberFrom}`), {
+      target: { value: '10' },
+    });
 
     // Открытие «+ Добавить поле» и включение «Примечание».
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.addField }));
@@ -233,7 +242,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     const doneButtons = screen.getAllByRole('button', { name: ui.mobile.sheet.filtersDone });
     fireEvent.click(doneButtons[doneButtons.length - 1]!);
 
-    // Изменение любого поля сбрасывает draftBuiltinId и по «Готово» не вызывает applyBuiltin.
+    // Черновик изменён → draftBuiltinId сброшен, «Готово» не вызывает applyBuiltin.
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(applyBuiltin).not.toHaveBeenCalled();
 
