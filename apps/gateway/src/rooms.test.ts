@@ -135,4 +135,25 @@ describe('registerRoomHandlers (conv:join/leave)', () => {
     const settled = await Promise.all(pending.slice(0, 5));
     expect(settled.every((r) => (r as { ok: boolean }).ok)).toBe(true);
   });
+
+  it('при conv:leave во время асинхронного socket.join возвращает unavailable (а не forbidden, #1711)', async () => {
+    const { socket, handlers } = fakeSocket();
+    let releaseJoin!: () => void;
+    const joinSpy = socket.join as unknown as ReturnType<typeof vi.fn<() => Promise<void>>>;
+    joinSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseJoin = resolve;
+        }),
+    );
+    registerRoomHandlers(socket, memberStore(true));
+
+    const pending = join(handlers, { conversationId: CONV });
+    await new Promise((r) => setImmediate(r));
+    handlers.get('conv:leave')!({ conversationId: CONV });
+    releaseJoin();
+
+    await expect(pending).resolves.toEqual({ ok: false, error: 'unavailable' });
+    expect(socketConvRooms(socket).size).toBe(0);
+  });
 });

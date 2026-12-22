@@ -29,7 +29,11 @@ export class VoiceTranscribeOnSentHandler implements DomainEventHandler<MessageS
   async handle(event: DomainEvent<MessageSentVoicePayload>): Promise<void> {
     if (!this.service.isAvailable()) return;
     const messageId = event.payload?.messageId;
+    const conversationId = event.payload?.conversationId;
     if (!messageId) return;
+    if (conversationId && (await this.service.isConversationConfidential(conversationId))) {
+      return;
+    }
 
     const attachments = await this.messages.attachmentsFor([messageId]);
     for (const att of attachments) {

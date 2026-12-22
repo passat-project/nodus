@@ -224,4 +224,51 @@ export class LetterChatFileAccessRepository {
     `);
     return new Set(rows.map((row) => row.fileId));
   }
+
+  /** Сбрасывает расшифровки голосовых сообщений в беседе указанного письма (ADR-0050, #1711). */
+  async clearVoiceTranscriptsByLetterId(letterId: string, tx?: TransactionClient): Promise<number> {
+    return (tx ?? this.prisma).$executeRaw(Prisma.sql`
+      UPDATE message_attachments a
+      SET transcript_status = 'none', transcript_text = NULL
+      FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE a.message_id = m.id
+        AND a.kind = 'voice'
+        AND c.type = 'letter'
+        AND c.letter_id = ${letterId}::uuid
+        AND (a.transcript_text IS NOT NULL OR COALESCE(a.transcript_status, 'none') <> 'none')
+    `);
+  }
+
+  /** Сбрасывает расшифровки голосовых сообщений в беседе указанной задачи (ADR-0050, #1711). */
+  async clearVoiceTranscriptsByTaskId(taskId: string, tx?: TransactionClient): Promise<number> {
+    return (tx ?? this.prisma).$executeRaw(Prisma.sql`
+      UPDATE message_attachments a
+      SET transcript_status = 'none', transcript_text = NULL
+      FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE a.message_id = m.id
+        AND a.kind = 'voice'
+        AND c.type = 'task'
+        AND c.task_id = ${taskId}::uuid
+        AND (a.transcript_text IS NOT NULL OR COALESCE(a.transcript_status, 'none') <> 'none')
+    `);
+  }
+
+  /** Сбрасывает расшифровки голосовых сообщений во всех беседах указанного проекта (ADR-0050, #1711). */
+  async clearVoiceTranscriptsByProjectId(
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<number> {
+    return (tx ?? this.prisma).$executeRaw(Prisma.sql`
+      UPDATE message_attachments a
+      SET transcript_status = 'none', transcript_text = NULL
+      FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE a.message_id = m.id
+        AND a.kind = 'voice'
+        AND c.project_id = ${projectId}::uuid
+        AND (a.transcript_text IS NOT NULL OR COALESCE(a.transcript_status, 'none') <> 'none')
+    `);
+  }
 }

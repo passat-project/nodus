@@ -32,6 +32,49 @@ export class MessagesReactionsRepository {
     `);
   }
 
+  /**
+   * Счётчики реакций на сообщении для контроля лимитов под `FOR UPDATE` (#1711):
+   * - `userCount` — сколько разных эмодзи уже поставил этот пользователь;
+   * - `userHasEmoji` — стоит ли уже именно этот `emoji` у пользователя;
+   * - `uniqueEmojiCount` — общее число уникальных эмодзи на сообщении;
+   * - `emojiExists` — присутствует ли уже данный `emoji` на сообщении.
+   */
+  async countStatsForMessage(
+    messageId: string,
+    userId: string,
+    emoji: string,
+    tx: TransactionClient,
+  ): Promise<{
+    userCount: number;
+    userHasEmoji: boolean;
+    uniqueEmojiCount: number;
+    emojiExists: boolean;
+  }> {
+    const rows = await tx.$queryRaw<
+      Array<{
+        userCount: number;
+        userHasEmoji: boolean;
+        uniqueEmojiCount: number;
+        emojiExists: boolean;
+      }>
+    >(Prisma.sql`
+      SELECT
+        COUNT(*) FILTER (WHERE user_id = ${userId}::uuid)::int AS "userCount",
+        BOOL_OR(user_id = ${userId}::uuid AND emoji = ${emoji}) AS "userHasEmoji",
+        COUNT(DISTINCT emoji)::int AS "uniqueEmojiCount",
+        BOOL_OR(emoji = ${emoji}) AS "emojiExists"
+      FROM message_reactions
+      WHERE message_id = ${messageId}::uuid
+    `);
+    const row = rows[0];
+    return {
+      userCount: row?.userCount ?? 0,
+      userHasEmoji: row?.userHasEmoji === true,
+      uniqueEmojiCount: row?.uniqueEmojiCount ?? 0,
+      emojiExists: row?.emojiExists === true,
+    };
+  }
+
   /** Поставить свою реакцию (идемпотентно; false — уже стояла). */
   async addReaction(
     messageId: string,

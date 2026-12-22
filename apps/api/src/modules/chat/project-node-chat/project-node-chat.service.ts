@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   ErrorCode,
@@ -8,6 +8,7 @@ import {
   type SendProjectNodeMessageResult,
 } from '@nodus/contracts';
 
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -17,10 +18,16 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import {
   PROJECT_CHAT_READER,
+  PROJECT_READER,
   type ProjectChatReader,
+  type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import {
+  activeProjectRosterIds,
+  isActiveProjectRosterMember,
+} from '../conversations/roster-active.helper.js';
 import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
 import { everMentionedFromMatches, resolveMentionTargetsFromRoster } from '../messages/mentions.js';
 import { MessagesService } from '../messages/messages.service.js';
@@ -50,6 +57,7 @@ export class ProjectNodeChatService {
     private readonly eventBus: EventBus,
     @Inject(PROJECT_CHAT_READER) private readonly projects: ProjectChatReader,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   /** Открытие чата папки (`GET`): при отсутствии сообщений возвращает `conversation: null`. */
@@ -72,16 +80,13 @@ export class ProjectNodeChatService {
       const locked = await this.projects.lockNodeStructureForChat?.(projectId, tx);
       if (!locked) throw DomainException.notFound('Project not found');
       const freshRoster = await this.projects.roster(projectId, tx);
-      if (
-        !freshRoster ||
-        (freshRoster.managerId !== actor.id && !freshRoster.memberIds.includes(actor.id))
-      ) {
+      if (!isActiveProjectRosterMember(freshRoster, actor.id)) {
         throw DomainException.notFound('Project not found');
       }
       await this.repo.addMembers(
         tx,
         conversationId,
-        [{ userId: actor.id, role: actor.id === freshRoster.managerId ? 'owner' : 'member' }],
+        [{ userId: actor.id, role: actor.id === freshRoster!.managerId ? 'owner' : 'member' }],
         false,
       );
     });
@@ -103,7 +108,7 @@ export class ProjectNodeChatService {
   ): Promise<SendProjectNodeMessageResult> {
     const preRoster = await this.requireProjectMember(projectId, actor);
     const clientMessageId = idempotencyKey ?? randomUUID();
-    const rosterIds = [...new Set([preRoster.managerId, ...preRoster.memberIds])];
+    const rosterIds = activeProjectRosterIds(preRoster);
     const mentionMatches = body.poll
       ? []
       : await resolveMentionTargetsFromRoster(this.userProfiles, rosterIds, body.text, actor.id);
@@ -124,7 +129,7 @@ export class ProjectNodeChatService {
       if (!node) throw DomainException.notFound('Project node not found');
 
       const roster = await this.projects.roster(projectId, tx);
-      if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+      if (!roster || !isActiveProjectRosterMember(roster, actor.id)) {
         throw DomainException.notFound('Project not found');
       }
       const status = await this.projects.projectStatus?.(projectId, tx);
@@ -135,7 +140,7 @@ export class ProjectNodeChatService {
         entityClosed: status?.closed ?? false,
       });
 
-      const desired = [...new Set([roster.managerId, ...roster.memberIds])];
+      const desired = activeProjectRosterIds(roster);
       const added = await this.repo.addMembers(
         tx,
         id,
@@ -161,6 +166,16 @@ export class ProjectNodeChatService {
         );
       }
 
+      // Fail-closed проверка секретности проекта (ADR-0050, #1711): вложения и голосовые
+      // в папках секретных проектов не уходят на OCR/STT и не шлют открытый `project_activity`.
+      const states = this.projectReader
+        ? await this.projectReader.knowledgeStates([projectId], tx)
+        : null;
+      const isSecret = !states || states.get(projectId)?.visibility !== 'open';
+      if (isSecret && AiPrivacyContext.shouldExcludeConfidential()) {
+        throw DomainException.notFound('Project not found');
+      }
+
       const sendResult = await this.messages.sendInTx(tx, {
         actor,
         conversationId: id,
@@ -168,8 +183,8 @@ export class ProjectNodeChatService {
         clientMessageId,
         mentionMatches,
         everMentioned,
-        confidential: false,
-        skipOcr: false,
+        confidential: isSecret,
+        skipOcr: isSecret,
       });
       return { conversationId: id, txResult: sendResult };
     });
@@ -185,6 +200,7 @@ export class ProjectNodeChatService {
       this.messageMapper.toDto(finalResult.message, {
         viewerId: actor.id,
         members: finalResult.members,
+        skipPreviewWarmup: true,
       }),
     ]);
     return { conversation, message, replayed: finalResult.replayed };
@@ -193,12 +209,12 @@ export class ProjectNodeChatService {
   private async requireProjectMember(
     projectId: string,
     actor: ProjectNodeChatActor,
-  ): Promise<{ managerId: string; memberIds: string[] }> {
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] }> {
     if (!(await this.projects.canView(projectId, actor))) {
       throw DomainException.notFound('Project not found');
     }
     const roster = await this.projects.roster(projectId);
-    if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    if (!roster || !isActiveProjectRosterMember(roster, actor.id)) {
       throw DomainException.notFound('Project not found');
     }
     return roster;

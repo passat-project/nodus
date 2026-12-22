@@ -21,6 +21,6 @@ import { ChatFileAccessRepository } from './chat-file-access.repository.js';
 @Global()
 @Module({
   providers: [ChatFileAccessRepository, ChatFileAccess],
-  exports: [ChatFileAccess],
+  exports: [ChatFileAccess, ChatFileAccessRepository],
 })
 export class ChatFileAccessModule {}

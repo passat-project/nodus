@@ -86,16 +86,25 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
         await this.purgeLetterAttachments(payload.letterId, 'letter_confidential');
         return;
       }
-      // Перенос письма в секретный проект: очищаем текст вложений его беседы (ADR-0050, #1709).
+      // Перенос письма в секретный проект: очищаем текст вложений его беседы (ADR-0050, #1709, #1711).
       const changes = Array.isArray(payload.changes)
         ? (payload.changes as Array<{ field?: unknown; to?: unknown }>)
         : [];
       const projectChange = changes.find((c) => c.field === 'projectId');
-      if (projectChange && typeof projectChange.to === 'string' && projectChange.to.length > 0) {
+      const targetProjectId =
+        projectChange && typeof projectChange.to === 'string' && projectChange.to.length > 0
+          ? projectChange.to
+          : Array.isArray(payload.fields) &&
+              payload.fields.includes('projectId') &&
+              typeof payload.projectId === 'string' &&
+              payload.projectId.length > 0
+            ? payload.projectId
+            : null;
+      if (targetProjectId) {
         const states = this.projects
-          ? await this.projects.knowledgeStates([projectChange.to])
+          ? await this.projects.knowledgeStates([targetProjectId])
           : null;
-        if (!states || states.get(projectChange.to)?.visibility !== 'open') {
+        if (!states || states.get(targetProjectId)?.visibility !== 'open') {
           await this.purgeLetterAttachments(payload.letterId, 'project_secret');
         }
       }
@@ -144,16 +153,22 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
     await this.purgeTaskAttachments(taskId, 'task_confidential');
   }
 
-  /** При переводе проекта в `secret` сносит кэш текста вложений проектных чатов (ADR-0050, #1709). */
+  /** При переводе проекта в `secret` сносит кэш текста и голосовые расшифровки проектных чатов (ADR-0050, #1709, #1711). */
   private async handleProjectUpdated(payload: Record<string, unknown>): Promise<void> {
     const projectId = payload.projectId;
     if (typeof projectId !== 'string') return;
     const fields = payload.fields;
-    if (!Array.isArray(fields) || !fields.includes('visibility')) return;
+    const visibilityTouched =
+      (Array.isArray(fields) && fields.includes('visibility')) ||
+      typeof payload.visibility === 'string';
+    if (!visibilityTouched) return;
 
     if (this.projects) {
       const states = await this.projects.knowledgeStates([projectId]);
       if (states.get(projectId)?.visibility === 'open') return;
+    }
+    if (typeof this.repository.clearVoiceTranscriptsByProjectId === 'function') {
+      await this.repository.clearVoiceTranscriptsByProjectId(projectId);
     }
     if (typeof this.repository.fileIdsByProjectId === 'function') {
       const fileIds = await this.repository.fileIdsByProjectId(projectId);
@@ -161,14 +176,20 @@ export class ChatConfidentialFilesHandler implements DomainEventHandler<Record<s
     }
   }
 
-  /** Сносит текст всех вложений беседы указанного письма через `FILE_TEXT_PURGER`. */
+  /** Сносит текст всех вложений и голосовые расшифровки беседы указанного письма (ADR-0050, #1711). */
   private async purgeLetterAttachments(letterId: string, reason: PurgeReason): Promise<void> {
+    if (typeof this.repository.clearVoiceTranscriptsByLetterId === 'function') {
+      await this.repository.clearVoiceTranscriptsByLetterId(letterId);
+    }
     const fileIds = await this.repository.fileIdsByLetterId(letterId);
     await this.purgeFiles(fileIds, reason, letterId);
   }
 
-  /** Сносит текст всех вложений беседы указанной задачи через `FILE_TEXT_PURGER`. */
+  /** Сносит текст всех вложений и голосовые расшифровки беседы указанной задачи (ADR-0050, #1711). */
   private async purgeTaskAttachments(taskId: string, reason: PurgeReason): Promise<void> {
+    if (typeof this.repository.clearVoiceTranscriptsByTaskId === 'function') {
+      await this.repository.clearVoiceTranscriptsByTaskId(taskId);
+    }
     const fileIds = await this.repository.fileIdsByTaskId(taskId);
     await this.purgeFiles(fileIds, reason, taskId);
   }

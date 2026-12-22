@@ -42,6 +42,7 @@ export function useConversationBlocks({
   conversationId,
   scope,
   hasMore = false,
+  canPin,
 }: {
   runs?: readonly MessageRun[];
   /** Сегменты с учётом свёрнутых пачек системных логов; если не переданы —
@@ -55,6 +56,8 @@ export function useConversationBlocks({
   scope: string;
   /** Выше есть недогруженные сообщения: граница пакета ≠ начало дня. */
   hasMore?: boolean;
+  /** Право закреплять/откреплять сообщения в текущей беседе (передаётся сверху без лишних подписок). */
+  canPin?: boolean;
 }): FeedBlock[] {
   const align = useChatAlignment();
   const selectionRef = useRef(selection);
@@ -133,6 +136,7 @@ export function useConversationBlocks({
                 mine={run.mine}
                 conversationId={conversationId}
                 scope={scope}
+                canPin={canPin}
                 messagesOfSelection={selectionRef.current.getSelectedMessages}
               >
                 <ChatMessageItem
@@ -261,6 +265,7 @@ export function useConversationBlocks({
                         mine={run.mine}
                         conversationId={conversationId}
                         scope={scope}
+                        canPin={canPin}
                         messagesOfSelection={selectionRef.current.getSelectedMessages}
                       >
                         <ChatMessageItem
@@ -284,6 +289,7 @@ export function useConversationBlocks({
     });
   }, [
     align,
+    canPin,
     conversationId,
     firstUnreadId,
     hasMore,

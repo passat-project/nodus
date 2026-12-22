@@ -37,6 +37,7 @@ export function useChannelBlocks({
   openThreadId,
   onOpenThread,
   onCloseThread,
+  canPin,
   hasMore = false,
 }: {
   runs: readonly MessageRun[];
@@ -50,6 +51,8 @@ export function useChannelBlocks({
   openThreadId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
+  /** Право закреплять/откреплять посты в ленте канала (#1711). */
+  canPin?: boolean;
   /** Выше есть недогруженные посты: граница пакета ≠ начало дня. */
   hasMore?: boolean;
 }): FeedBlock[] {
@@ -154,6 +157,7 @@ export function useChannelBlocks({
                     onCloseThread={() => live.current.onCloseThread()}
                     openThreadId={openThreadId}
                     getSelectedMessages={() => live.current.selection.getSelectedMessages()}
+                    canPin={canPin}
                     style={attrs.style}
                   />
                 )}
@@ -165,6 +169,7 @@ export function useChannelBlocks({
       }),
     [
       align,
+      canPin,
       conversationId,
       hasMore,
       openThreadId,

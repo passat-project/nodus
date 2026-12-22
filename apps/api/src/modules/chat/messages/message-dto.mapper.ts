@@ -66,6 +66,9 @@ export interface MessageDtoContext {
   /** Пропустить расчёт `readBy` (например, `lastMessage` в списке бесед, где
    *  UI использует только `readAt`, #1569). */
   skipReadBy?: boolean;
+  /** Пропустить постановку фонового допрогрева превью ссылок (обязательно на write-путях
+   *  POST/PATCH/forward, где URL обрабатывает outbox-хендлер с per-user лимитом, #1711). */
+  skipPreviewWarmup?: boolean;
 }
 
 /** Курсоры прочтения строки: своя беседа в смешанной странице, иначе members. */
@@ -183,7 +186,7 @@ export class MessageDtoMapper {
     );
     const previews = await this.linkPreviews.previewsForUrls(
       warmupTargets.map((t) => t.rawUrl),
-      warmupTargets,
+      ctx.skipPreviewWarmup ? undefined : warmupTargets,
     );
 
     const rawBlocks = rows.map((row) => (row.deletedAt !== null ? null : this.blockOf(row)));

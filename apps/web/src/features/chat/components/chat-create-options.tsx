@@ -54,8 +54,12 @@ function RoleSelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" align="end" sideOffset={4}>
-          <SelectItem value="member">{ui.chat.roleMember}</SelectItem>
-          <SelectItem value="admin">{ui.chat.roleAdmin}</SelectItem>
+          {permKey !== 'manageSettings' ? (
+            <>
+              <SelectItem value="member">{ui.chat.roleMember}</SelectItem>
+              <SelectItem value="admin">{ui.chat.roleAdmin}</SelectItem>
+            </>
+          ) : null}
           <SelectItem value="owner">{ui.chat.roleOwner}</SelectItem>
         </SelectContent>
       </Select>

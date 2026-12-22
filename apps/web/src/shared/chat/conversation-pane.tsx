@@ -16,6 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
+import { canPostFeed } from './conversations.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
@@ -119,9 +120,6 @@ export function ConversationPane({
         showWallpaper && 'chat-wallpaper bg-chat-zone',
       )}
     >
-      {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
-          островке композера (вердикт 24.09 — верх ленты не двигается). */}
-      <PinBar conversationId={conversationId} />
       <ChatGalleryScopeContext.Provider value={galleryScope}>
         <ConversationBody
           key={conversationId}
@@ -177,26 +175,37 @@ function ConversationBody({
     return () => window.clearTimeout(t);
   }, [gatePending]);
 
-  if (gatePending) return <FeedSkeleton />;
-
   return (
-    <EmployeeCardNavProvider conversationType={conversation?.type}>
-      <ConversationOpen
+    <>
+      {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
+          островке композера (вердикт 24.09 — верх ленты не двигается), и
+          реактивно получает `canUnpin` из загруженной беседы (#1711). */}
+      <PinBar
         conversationId={conversationId}
-        conversation={conversation}
-        feed={(open) => (
-          <ConversationFeed
-            open={open}
+        canUnpin={conversation ? canPostFeed(conversation) : false}
+      />
+      {gatePending ? (
+        <FeedSkeleton />
+      ) : (
+        <EmployeeCardNavProvider conversationType={conversation?.type}>
+          <ConversationOpen
             conversationId={conversationId}
             conversation={conversation}
-            showAuthor={showAuthor}
-            composerPlaceholder={composerPlaceholder}
-            emptyLabel={emptyLabel}
-            composerClassName={composerClassName}
+            feed={(open) => (
+              <ConversationFeed
+                open={open}
+                conversationId={conversationId}
+                conversation={conversation}
+                showAuthor={showAuthor}
+                composerPlaceholder={composerPlaceholder}
+                emptyLabel={emptyLabel}
+                composerClassName={composerClassName}
+              />
+            )}
           />
-        )}
-      />
-    </EmployeeCardNavProvider>
+        </EmployeeCardNavProvider>
+      )}
+    </>
   );
 }
 
@@ -349,6 +358,7 @@ function ConversationFeed({
     firstUnreadId,
   });
 
+  const canPin = conversation ? canPostFeed(conversation) : true;
   // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
   const blocks = useConversationBlocks({
     segments,
@@ -359,6 +369,7 @@ function ConversationFeed({
     conversationId,
     scope,
     hasMore,
+    canPin,
   });
   // Плавный подъём ленты при добавлении своего/входящего сообщения у низа (#1525):
   // СТРОГО ДО `useFeedWindow`, чтобы успеть подавить `pinBottom` до прохода геометрии.
