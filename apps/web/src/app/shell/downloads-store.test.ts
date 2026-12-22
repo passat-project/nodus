@@ -99,13 +99,16 @@ describe('useDownloadsStore — защита от гонок при смене �
   });
 
   it('не восстанавливает записи старой сессии при отказе desktopDownloadsClear(), если во время ожидания вызван resetSessionState()', async () => {
-    let rejectClear: ((reason?: unknown) => void) | undefined;
-    const downloadsClear = vi.fn(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          rejectClear = reject;
-        }),
-    );
+    let rejectFirst: ((reason?: unknown) => void) | undefined;
+    const downloadsClear = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValue(undefined);
     installDownloadsBridge({ downloadsClear });
 
     useDownloadsStore.setState({ entries: [OLD_ENTRY], ready: true });
@@ -120,7 +123,7 @@ describe('useDownloadsStore — защита от гонок при смене �
     useDownloadsStore.setState({ entries: [NEW_ENTRY], ready: true });
 
     // Отказ моста (desktopDownloadsClear -> false) не должен откатывать записи старой сессии.
-    rejectClear?.(new Error('ipc failed'));
+    rejectFirst?.(new Error('ipc failed'));
     await clearPromise;
 
     expect(useDownloadsStore.getState().entries).toEqual([NEW_ENTRY]);

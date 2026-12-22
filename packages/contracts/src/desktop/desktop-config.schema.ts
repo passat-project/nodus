@@ -6,6 +6,8 @@ import { z } from 'zod';
  * оболочка спрашивает его ДО входа пользователя, на экране подключения.
  */
 export const desktopConfigSchema = z.object({
+  /** Маркер подлинности сервера Nodus для проверки при подключении оболочки. */
+  app: z.literal('nodus').optional(),
   /** Идентификация сервера на экране подключения/смены сервера (модель Битрикса). */
   serverName: z.string().min(1).max(120),
   /**
@@ -14,6 +16,8 @@ export const desktopConfigSchema = z.object({
    * страховка от тихих поломок контрактов моста. `0.0.0` — ограничения нет.
    */
   minShellVersion: z.string().regex(/^\d+\.\d+\.\d+$/, 'semver major.minor.patch'),
+  /** Публичный ключ Ed25519 (base64, 32 байта) для проверки подписанного списка файловых серверов. */
+  policyPublicKey: z.string().min(32).max(128).optional(),
 });
 
 export type DesktopConfig = z.infer<typeof desktopConfigSchema>;

@@ -57,6 +57,7 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
 import { LetterChatController } from './letter-chat/letter-chat.controller.js';
 import { LETTER_CHAT_HANDLERS } from './letter-chat/letter-chat.handlers.js';
 import { LetterChatRepository } from './letter-chat/letter-chat.repository.js';
@@ -165,6 +166,7 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     CorrespondencePortsModule,
     WorkflowsPortsModule,
     ProjectsPortsModule,
+    CalendarPortsModule,
   ],
   // Вложения (#57): порт FILE_STORAGE — @Global FilesModule (как CryptoModule),
   // без межмодульного импорта (I3/I6); здесь chat знает только интерфейс.

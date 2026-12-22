@@ -22,7 +22,10 @@ vi.mock('../api-client.js', () => ({
 vi.mock('../auth-store.js', () => ({
   useAuthStore: { getState: () => ({ user: { id: ME } }) },
 }));
-vi.mock('../attention/attention-store.js', () => ({ isUserActive: vi.fn(() => false) }));
+vi.mock('../attention/attention-store.js', () => ({
+  isUserActive: vi.fn(() => false),
+  getAttention: () => ({ systemLocked: false }),
+}));
 vi.mock('../attention/modal-layers.js', () => ({ isModalLayerOpen: () => false }));
 vi.mock('../chat/open-conversation.js', () => ({
   getOpenConversation: vi.fn(() => null),
@@ -215,5 +218,39 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
       coldQc,
     );
     expect(desktopShowPopup).not.toHaveBeenCalled();
+  });
+
+  it('при masked: true обезличивает уведомления задач и повторы срочных (W15-12)', () => {
+    vi.mocked(desktopShowPopup).mockClear();
+    notifyDesktopJournal(
+      {
+        ...snap('task.deadline_changed'),
+        sourceType: 'task',
+        sourceId: '55555555-5555-4555-8555-555555555555',
+        subjectTitle: 'Секретный договор',
+        masked: true,
+      },
+      0,
+      qc,
+    );
+    expect(desktopShowPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Nodus',
+        preview: ui.mobile.push.redactedGeneric,
+        avatarUrl: undefined,
+        canReply: false,
+      }),
+    );
+
+    vi.mocked(desktopShowPopup).mockClear();
+    notifyDesktopJournal({ ...snap('urgent.message'), masked: true }, 2, qc);
+    expect(desktopShowPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: `${ui.notifications.priorityUrgent}: Nodus`,
+        preview: ui.mobile.push.redactedGeneric,
+        urgent: true,
+        canReply: false,
+      }),
+    );
   });
 });

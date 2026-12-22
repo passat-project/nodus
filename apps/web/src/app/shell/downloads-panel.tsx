@@ -151,8 +151,8 @@ function ToastBody({
   active: ActiveDownload[];
   entries: DownloadEntry[];
   onOpenList: () => void;
-  onReveal: (path: string) => Promise<boolean>;
-  onOpenFile: (path: string) => Promise<DesktopDownloadOpenResult>;
+  onReveal: (id: string) => Promise<boolean>;
+  onOpenFile: (id: string) => Promise<DesktopDownloadOpenResult>;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -201,8 +201,8 @@ function ListBody({
   hasEntries: boolean;
   ready: boolean;
   onClear: () => void;
-  onReveal: (path: string) => Promise<boolean>;
-  onOpenFile: (path: string) => Promise<DesktopDownloadOpenResult>;
+  onReveal: (id: string) => Promise<boolean>;
+  onOpenFile: (id: string) => Promise<DesktopDownloadOpenResult>;
 }) {
   return (
     <div className="flex flex-col">

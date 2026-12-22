@@ -38,10 +38,7 @@ import {
 } from '../conversations/conversations.repository.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
-import {
-  canBroadcastProjectActivity,
-  checkProjectFeedAccess,
-} from '../conversations/project-feed-access.helper.js';
+import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -65,7 +62,12 @@ import { MessagesWriteRepository } from './messages-write.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { MessagesReadStateRepository } from './messages-read-state.repository.js';
 import { applyMessageEditMutation } from './messages-send-guards.js';
+import {
+  CALENDAR_PRIVACY_READER,
+  type CalendarPrivacyReader,
+} from '../../calendar/ports/calendar-privacy-reader.port.js';
 import { isConfidentialConversation } from './messages-send-prepare.js';
+import { resolveSendPrivacyState } from './conversation-popup-mask.helper.js';
 import {
   executeSendInTx,
   type SendInTxParams,
@@ -146,6 +148,10 @@ export class MessagesService {
     @Optional() private readonly usageRegistry?: StorageUsageRegistry,
     // #1709 (ADR-0050): проверка секретности проекта беседы при отправке/правке вложений.
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    // W15-12 (ADR-0064): проверка приватных встреч календаря для маскирования десктоп-попапов.
+    @Optional()
+    @Inject(CALENDAR_PRIVACY_READER)
+    private readonly calendarPrivacy?: CalendarPrivacyReader,
   ) {}
 
   // ===== Чтение =====
@@ -402,25 +408,18 @@ export class MessagesService {
     const everMentioned = body.poll
       ? []
       : everMentionedFromMatches(body.text, userId, mentionMatches);
-    // Безусловная проверка конфиденциальности (ADR-0050 OCR + #456 PROJECT_ACTIVITY).
-    const confidential = await isConfidentialConversation(
-      this.conversations,
-      this.letterChat,
-      this.taskChat,
+    // Безусловная проверка конфиденциальности (ADR-0050 OCR, #456 PROJECT_ACTIVITY, W15-12 попапы).
+    const { confidential, broadcastProjectActivity, masked } = await resolveSendPrivacyState({
+      conversations: this.conversations,
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+      calendarPrivacy: this.calendarPrivacy,
       conversationId,
-      undefined,
-      this.projectReader,
-    );
+    });
     if (AiPrivacyContext.shouldExcludeConfidential() && confidential) {
       throw DomainException.notFound('Conversation not found');
     }
-    const broadcastProjectActivity = await canBroadcastProjectActivity(
-      this.conversations,
-      this.letterChat,
-      this.taskChat,
-      conversationId,
-      confidential,
-    );
     const skipOcr = body.poll || (body.attachmentIds?.length ?? 0) === 0 ? false : confidential;
     const txResult = await this.txRunner.run((tx) =>
       this.sendInTx(tx, {
@@ -431,6 +430,7 @@ export class MessagesService {
         mentionMatches,
         everMentioned,
         confidential,
+        masked,
         skipOcr,
         broadcastProjectActivity,
       }),

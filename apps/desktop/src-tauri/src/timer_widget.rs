@@ -298,6 +298,8 @@ struct WidgetState {
     /// от собственных перестановок не должен запускать повторный snap —
     /// иначе пилюля «пружинит» у правого ребра при раскрытии.
     last_geom_change: Option<std::time::Instant>,
+    /// Поколение экземпляра окна плашки: привязывает `READY_FALLBACK_MS` к текущему окну (W15-16).
+    generation: u64,
 }
 
 const fn fresh_state() -> WidgetState {
@@ -320,6 +322,7 @@ const fn fresh_state() -> WidgetState {
         hit: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
         last_geom_change: None,
+        generation: 0,
     }
 }
 
@@ -334,6 +337,17 @@ fn state() -> std::sync::MutexGuard<'static, WidgetState> {
 /// Метка — окно плашки таймера (маршрутизация команд в popups.rs/lib.rs).
 pub(crate) fn is_widget(label: &str) -> bool {
     label == LABEL
+}
+
+/// Активна ли сейчас плашка таймера (для тикера `reanchor.rs`, W15-17).
+pub(crate) fn is_live() -> bool {
+    let st = state();
+    st.window_live || st.payload.is_some()
+}
+
+/// Закрыть плашку при выходе из учётной записи или смене сервера (W15-10).
+pub(crate) fn close_for_session_reset(app: &AppHandle) {
+    close_window(app, "session_reset");
 }
 
 /// HWND плашки — гвард фокуса (#709): webview-ребёнок плашки тоже может
@@ -492,6 +506,38 @@ pub(crate) fn data_for_ui(app: &AppHandle) -> Option<serde_json::Value> {
 // курсор → главное окно → первичный (как anchor.rs #588).
 // ---------------------------------------------------------------------------
 
+fn monitor_to_work_area(monitor: &tauri::Monitor) -> (WorkArea, f64) {
+    let wa = monitor.work_area();
+    let scale = monitor.scale_factor();
+    (
+        WorkArea {
+            x: wa.position.x,
+            y: wa.position.y,
+            w: wa.size.width as i32,
+            h: wa.size.height as i32,
+            scale,
+        },
+        scale,
+    )
+}
+
+/// Физические координаты курсора Win32 `GetCursorPos` + рабочая область монитора
+/// под курсором (W15-17): не зависит от DIP-пространства Chromium при смешанном DPI
+/// и позволяет свободно переносить плашку между мониторами.
+fn work_area_at_cursor(app: &AppHandle) -> Option<(WorkArea, f64, i32, i32)> {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+        return None;
+    }
+    let monitor = app
+        .monitor_from_point(f64::from(pt.x), f64::from(pt.y))
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let (area, scale) = monitor_to_work_area(&monitor);
+    Some((area, scale, pt.x, pt.y))
+}
+
 fn work_area_for(app: &AppHandle) -> Option<(WorkArea, f64)> {
     let monitor = app
         .get_webview_window(LABEL)
@@ -506,18 +552,7 @@ fn work_area_for(app: &AppHandle) -> Option<(WorkArea, f64)> {
                 .and_then(|main| main.current_monitor().ok().flatten())
         })
         .or_else(|| app.primary_monitor().ok().flatten())?;
-    let wa = monitor.work_area();
-    let scale = monitor.scale_factor();
-    Some((
-        WorkArea {
-            x: wa.position.x,
-            y: wa.position.y,
-            w: wa.size.width as i32,
-            h: wa.size.height as i32,
-            scale,
-        },
-        scale,
-    ))
+    Some(monitor_to_work_area(&monitor))
 }
 
 /// Атомарная перестановка окна (семантика раскладчика стека): позиция+размер
@@ -562,27 +597,33 @@ fn anchor_of(st: &WidgetState, area: WorkArea, scale: f64) -> bool {
     anchor_right_for(st.dock, area, chip_w, h)
 }
 
-/// Переставить окно по доку и обновить зону попаданий пилюли. Позиция
-/// меняется только при хвате/смене ребра; раскрытие/сужение — лишь зону.
+/// Переставить окно по доку и обновить зону попаданий пилюли. При смене
+/// дисплеев/DPI пересчитывает `anchor_right` и при необходимости пушит мини-UI (W15-17).
 pub(crate) fn reposition(app: &AppHandle) {
     let Some((area, scale)) = work_area_for(app) else {
         return;
     };
-    let place = {
+    let (place, anchor_changed) = {
         let mut st = state();
         if !st.window_live {
             return;
         }
+        let next_anchor = anchor_of(&st, area, scale);
+        let anchor_changed = st.anchor_right != next_anchor;
+        st.anchor_right = next_anchor;
         let (place, hit) = window_geometry(&st, area, scale);
         st.hit = Some(hit);
-        if st.placed == Some(place) {
+        if st.placed == Some(place) && !anchor_changed {
             return;
         }
         st.placed = Some(place);
-        place
+        (place, anchor_changed)
     };
     if let Some(win) = app.get_webview_window(LABEL) {
         set_window_pos(&win, place.0, place.1, place.2, place.3);
+    }
+    if anchor_changed {
+        push_state_to_window(app);
     }
 }
 
@@ -742,15 +783,30 @@ fn create_window(app: &AppHandle) {
     }
     match builder.build() {
         Ok(win) => {
-            {
+            // Получаем HWND ДО захвата мьютекса WIDGET: `win.hwnd()` с фонового потока
+            // синхронно обращается к главному event loop, избегаем AB-BA deadlock (W15-16).
+            let raw_hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+            let (hwnd_raw, gen) = {
                 let mut st = state();
                 st.creating = false;
+                // Защита от гонки (W15-16): если за время асинхронного build() таймер уже
+                // остановили (`payload == None`), закрываем окно немедленно без запуска поллера.
+                if st.payload.is_none() {
+                    st.window_live = false;
+                    st.hwnd = 0;
+                    drop(st);
+                    log::info!("timer-widget: таймер остановлен за время сборки окна — закрываем");
+                    let _ = win.close();
+                    return;
+                }
                 st.window_live = true;
                 st.ready = false;
-                if let Ok(handle) = win.hwnd() {
-                    st.hwnd = handle.0 as isize;
+                st.generation = st.generation.wrapping_add(1);
+                if raw_hwnd != 0 {
+                    st.hwnd = raw_hwnd;
                 }
-            }
+                (st.hwnd, st.generation)
+            };
             // Прозрачная часть окна пропускает клики; пилюлю «оживляет» опрос.
             let _ = win.set_ignore_cursor_events(true);
             // Windows 11 сама скругляет углы окна — внешние углы пилюли у
@@ -767,7 +823,10 @@ fn create_window(app: &AppHandle) {
                     )
                 };
             }
-            start_hit_poller(state().hwnd);
+            if hwnd_raw != 0 {
+                start_hit_poller(hwnd_raw);
+            }
+            crate::reanchor::ensure_ticker(app);
             crate::bridge::apply_ui_theme(&win);
             log::info!("timer-widget: окно создано (показ после popup_ready)");
             crate::focus::reclaim_with_pre_theft_for_epoch(
@@ -778,12 +837,16 @@ fn create_window(app: &AppHandle) {
             );
             crate::focus::arm_guard(app, "сторож после создания плашки", pre_theft, guard_epoch);
             reposition(app);
-            // Страховка ready-gate (#305): вебвью не поднялся — считать
-            // готовым принудительно, таймер важнее одного некрасивого кадра.
+            // Страховка ready-gate (#305, W15-16, W15-18): привязана к поколению `gen`
+            // и использует `tokio::time::sleep` без спавна лишнего OS-потока.
             let app = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(READY_FALLBACK_MS));
-                if state().window_live {
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(READY_FALLBACK_MS)).await;
+                let still_same = {
+                    let st = state();
+                    st.window_live && st.generation == gen
+                };
+                if still_same {
                     ready(&app);
                 }
             });
@@ -866,22 +929,32 @@ fn close_window(app: &AppHandle, reason: &'static str) {
     let _ = win.close();
 }
 
-/// Окно уничтожено (close после null-state или сбой): состояние зачищаем,
-/// но payload портала СОХРАНЯЕМ — если таймер ещё идёт, следующий push
-/// состояния создаст окно заново (пережитое падение webview не гасит таймер).
+/// Окно уничтожено (close после null-state или сбой): атомарная очистка под ОДНИМ
+/// локом `WIDGET` (W15-16). Если `payload` уже успел прийти снова (быстрый «стоп → старт»),
+/// пересоздаём окно асинхронно, чтобы плашка не пропала из-за `WebviewLabelAlreadyExists`.
 pub(crate) fn on_destroyed(app: &AppHandle) {
-    let payload = state().payload.clone();
-    *state() = fresh_state();
-    // Восстановим сохранённый док: fresh_state откатывает на дефолт, а
-    // позиция пользователя переживает пересоздание окна.
-    {
+    let saved_dock = load_dock(app);
+    let should_recreate = {
         let mut st = state();
-        st.dock = load_dock(app);
+        let payload = st.payload.clone();
+        let creating = st.creating;
+        let next_gen = st.generation.wrapping_add(1);
+        *st = fresh_state();
+        st.dock = saved_dock;
         st.payload = payload;
-    }
+        st.creating = creating;
+        st.generation = next_gen;
+        st.payload.is_some() && !creating
+    };
     // Уничтожение окна с webview-ребёнком оставляет очередь ввода без фокуса
     // (winit #4345, #709) — возвращаем клавиатуру в портал.
     crate::focus::reclaim(app, "закрытие плашки таймера");
+    if should_recreate {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            create_window(&app);
+        });
+    }
 }
 
 /// Ширина пилюли от мини-UI (измерение контента, как popup_set_height #406).
@@ -1043,8 +1116,19 @@ pub fn timer_widget_drag_to(
     if !x.is_finite() || !y.is_finite() {
         return Err("invalid_payload".into());
     }
-    let Some((area, scale)) = work_area_for(&app) else {
-        return Ok(());
+    let (area, scale, cx, cy) = match work_area_at_cursor(&app) {
+        Some(cursor) => cursor,
+        None => {
+            let Some((area, scale)) = work_area_for(&app) else {
+                return Ok(());
+            };
+            (
+                area,
+                scale,
+                (x * scale).round() as i32,
+                (y * scale).round() as i32,
+            )
+        }
     };
     let (width, height, prev) = {
         let st = state();
@@ -1052,24 +1136,24 @@ pub fn timer_widget_drag_to(
     };
     let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
     let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
-    let cx = (x * scale).round() as i32;
-    let cy = (y * scale).round() as i32;
     let dock = snap_to_edge(cx, cy, area, w, h);
     let (x, y) = dock_to_xy(dock, area, w, h);
     let touch = frame_touches(x, y, w, h, area);
     let anchor_right = anchor_right_for(dock, area, w, h);
     let sig = (dock.edge, anchor_right, touch);
-    let changed = {
+    let (place, changed) = {
         let mut st = state();
         st.dock = dock;
         st.anchor_right = anchor_right;
-        st.placed = None;
+        let (place, hit) = window_geometry(&st, area, scale);
+        st.placed = Some(place);
+        st.hit = Some(hit);
         let changed = sig != prev;
         st.dock_sig = sig;
         st.last_geom_change = Some(std::time::Instant::now());
-        changed
+        (place, changed)
     };
-    reposition(&app);
+    set_window_pos(&window, place.0, place.1, place.2, place.3);
     // Зеркало/скругления зависят от ребра и касаний — пушим мини-UI только
     // на смену сигнатуры (кадры вдоль ребра eval не спамят).
     if changed {

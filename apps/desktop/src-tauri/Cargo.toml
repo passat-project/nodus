@@ -54,6 +54,12 @@ log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 # Держать на той же линии rustls, что у reqwest/updater (CI проверяет одну версию).
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Ed25519-верификация подписанного списка файловых серверов (W15-01); уже в Cargo.lock через rustls.
+ring = "0.17"
+# Декодирование base64/base64url для публичного ключа и снимка политики (W15-01); уже в Cargo.lock.
+base64 = "0.23"
+# Семафор сборки окон попапов и таймауты автообновления (W15-05, W15-18); уже в Cargo.lock через tauri.
+tokio = { version = "1", features = ["sync", "time"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Детектор активности пользователя (#254, модель Telegram): WH_KEYBOARD_LL +
 # WH_MOUSE_LL — клики и клавиши БЕЗ движения мыши (GetLastInputInfo движение

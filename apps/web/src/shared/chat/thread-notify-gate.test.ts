@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
 
+import { useAuthStore } from '../auth-store.js';
+import { resetSessionState } from '../session-reset.js';
 import { threadNotifyAllowed } from './thread-notify-gate.js';
 
 /**
@@ -32,6 +34,14 @@ function queryClient(
 }
 
 describe('threadNotifyAllowed', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user: { id: ME } as never });
+  });
+
+  afterEach(() => {
+    useAuthStore.setState({ user: null } as never);
+  });
+
   it('наблюдатель (в кэше состояний трэдов) — уведомляем', async () => {
     expect(
       await threadNotifyAllowed(queryClient(states([THREAD_ROOT])), ME, CONV, THREAD_ROOT, []),
@@ -59,5 +69,17 @@ describe('threadNotifyAllowed', () => {
   it('сбой догоняющего запроса — не глушим (журнал фильтрует сервер)', async () => {
     const qc = queryClient(undefined, new Error('network'));
     expect(await threadNotifyAllowed(qc, ME, CONV, THREAD_ROOT, [])).toBe(true);
+  });
+
+  it('при выходе во время догоняющего запроса fail-closed возвращает false (W15-13)', async () => {
+    const qc = {
+      getQueryData: () => undefined,
+      fetchQuery: vi.fn(async () => {
+        resetSessionState(ME);
+        useAuthStore.setState({ user: null } as never);
+        throw new Error('401');
+      }),
+    } as unknown as QueryClient;
+    expect(await threadNotifyAllowed(qc, ME, CONV, THREAD_ROOT, [])).toBe(false);
   });
 });

@@ -110,6 +110,16 @@ export function useTimerWidgetBridge(): void {
     return () => observer.disconnect();
   }, [timer, dataUpdatedAt, prefExpanded, prefShowSeconds]);
 
+  // При размонтировании (выход/смена аккаунта, W15-10) гарантированно скрываем плашку.
+  useEffect(() => {
+    if (!isDesktopShell()) return;
+    return () => {
+      void getDesktopBridge()
+        ?.setTimerWidgetState?.(null)
+        ?.catch(() => undefined);
+    };
+  }, []);
+
   // Действия из плашки (оболочка → веб): pause/resume/stop — те же мутации,
   // что у in-app таймера; open-task — карточка задачи; update-settings —
   // личная настройка ui prefs (серверная гидратация догонит обычным путём).

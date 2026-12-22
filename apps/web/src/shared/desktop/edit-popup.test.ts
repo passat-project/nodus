@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient } from '@tanstack/react-query';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NotificationSnapshot } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -17,11 +17,14 @@ vi.mock('./desktop-bridge.js', () => ({
   isDesktopShell: () => true,
 }));
 
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { resetSessionState } from '../session-reset.js';
 import { resetOwnReadWatermarkForTests, syncOwnRead } from '../socket/read-sync.js';
 import { showEditPopup } from './edit-popup.js';
 import { resetPopupTargets, takePopupTarget } from './popup-targets.js';
 
+const ME = '22222222-2222-4222-8222-222222222222';
 const CONV = '33333333-3333-4333-8333-333333333333';
 const MSG = '44444444-4444-4444-8444-444444444444';
 const ROOT = '55555555-5555-4555-8555-555555555555';
@@ -49,10 +52,15 @@ function payload(): Record<string, unknown> {
   return h.show.mock.calls[0]![0] as unknown as Record<string, unknown>;
 }
 
+beforeEach(() => {
+  useAuthStore.setState({ user: { id: ME } as never });
+});
+
 afterEach(() => {
   h.api.mockReset();
   h.show.mockClear();
   resetPopupTargets();
+  useAuthStore.setState({ user: null } as never);
 });
 
 describe('попап о правке (#1079, #1624)', () => {
@@ -148,6 +156,7 @@ describe('попап о правке (#1079, #1624)', () => {
     await showEditPopup(qc, snap({ threadRootId: ROOT }), CONV);
 
     expect(takePopupTarget(`edit:${MSG}`)).toEqual({
+      userId: ME,
       conversationId: CONV,
       conversationType: null,
       threadRootId: ROOT,
@@ -169,5 +178,64 @@ describe('попап о правке (#1079, #1624)', () => {
     expect(h.show).not.toHaveBeenCalled();
     expect(takePopupTarget(`edit:${MSG}`)).toBeUndefined();
     resetOwnReadWatermarkForTests();
+  });
+
+  it('при masked: true обезличивает попап правки без lookup и canReply (W15-12)', async () => {
+    await showEditPopup(qc, snap({ masked: true, actorName: null }), CONV);
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(payload()).toMatchObject({
+      id: `edit:${MSG}`,
+      title: 'Nodus',
+      preview: ui.mobile.push.redactedGeneric,
+      canReply: false,
+    });
+    expect(payload().avatarUrl).toBeUndefined();
+    expect(takePopupTarget(`edit:${MSG}`)).toBeUndefined();
+  });
+
+  it('при смене сессии во время fallback lookup попап не всплывает (W15-13)', async () => {
+    let resolveLookup: ((value: unknown) => void) | undefined;
+    h.api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    const pending = showEditPopup(qc, snap({ actorName: null }), CONV);
+    resetSessionState(ME);
+    useAuthStore.setState({ user: null } as never);
+    resolveLookup?.({
+      items: [{ id: MSG, author: { id: 'a', displayName: 'Автор', avatarUrl: null } }],
+    });
+    await pending;
+
+    expect(h.show).not.toHaveBeenCalled();
+  });
+
+  it('если экран заблокирован во время fallback lookup, отправляет обезличенный попап (W15-11)', async () => {
+    const { resetAttentionForTests } = await import('../attention/attention-store.js');
+    let resolveLookup: ((value: unknown) => void) | undefined;
+    h.api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    const pending = showEditPopup(qc, snap({ actorName: null }), CONV);
+    resetAttentionForTests({ systemLocked: true });
+    resolveLookup?.({
+      items: [{ id: MSG, author: { id: 'a', displayName: 'Секретный Автор', avatarUrl: null } }],
+    });
+    await pending;
+    resetAttentionForTests();
+
+    expect(payload()).toMatchObject({
+      title: 'Nodus',
+      preview: ui.mobile.push.redactedGeneric,
+      canReply: false,
+    });
   });
 });

@@ -91,16 +91,28 @@ export const fileServersBodySchema = z
 
 export type FileServersBody = z.infer<typeof fileServersBodySchema>;
 
-/** Ответ GET/PUT: нормализованный список и метка последней записи. */
+/** Подписанный сервером снимок разрешённых файловых серверов для десктоп-оболочки. */
+export const fileServersPolicySnapshotSchema = z.object({
+  /** Сериализованный JSON-снапшот в base64url (`{ v, servers, iat, exp }`). */
+  payload: z.string().min(1).max(32768),
+  /** Ed25519-подпись поля `payload` в base64url. */
+  signature: z.string().min(1).max(256),
+});
+export type FileServersPolicySnapshot = z.infer<typeof fileServersPolicySnapshotSchema>;
+
+/** Ответ GET/PUT: нормализованный список, метка последней записи и подписанный снимок политики. */
 export const fileServersResponseSchema = z.object({
   servers: z.array(fileServerSchema),
   updatedAt: z.iso.datetime(),
+  /** Подписанный сервером снимок для доверенной синхронизации allowlist в десктоп-оболочке. */
+  policySnapshot: fileServersPolicySnapshotSchema.optional(),
 });
 
 export type FileServersResponse = z.infer<typeof fileServersResponseSchema>;
 
 export {
   REVEAL_ONLY_EXTENSIONS,
+  SAFE_OPEN_EXTENSIONS,
   isRevealOnlyUncPath,
   parseUncPath,
   type UncPathParts,

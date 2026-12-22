@@ -6,19 +6,65 @@
  */
 const MAX_PATH_LENGTH = 2000;
 
-/** Запрещённые в имени сегмента пути символы Windows. */
-const INVALID_SEGMENT = /[<>:"|?*\\]/;
-/** Управляющие символы и NUL — в путях недопустимы. */
-const CONTROL = /\p{Cc}/u;
+/** Запрещённые в имени сегмента пути символы Windows (включая прямой слэш). */
+const INVALID_SEGMENT = /[<>:"|?*\\/]/;
+/** Управляющие символы (Cc) и Unicode BiDi-управляющие (форматирование направления текста). */
+const CONTROL_OR_BIDI = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 /** Имена устройств DOS: `CON`, `NUL`, `COM1`… даже с расширением (`CON.txt`). */
 const DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 /** Имя сервера: DNS-метка/IP-фрагмент, без пробелов и обратных слэшей. */
 const SERVER_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$/i;
 /** Имя общей папки: пробелы допустимы, служебные символы — нет. */
-const SHARE_NAME = /^[^\\/:*?"<>|\p{Cc}]+$/u;
+const SHARE_NAME = /^[^\\/:*?"<>|\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+$/u;
+/** Локальные / loopback адреса, запрещённые для сетевых UNC-путей. */
+const FORBIDDEN_LOOPBACK_IPV4 =
+  /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+/** Встроенные административные шары Windows (`C$`..`Z$`, `ADMIN$`, `IPC$`, `PRINT$`, `FAX$`). */
+const ADMIN_SHARE_NAME = /^(?:[a-z]\$|admin\$|ipc\$|print\$|fax\$)$/i;
+
+/** Проверяет, не указывает ли имя сервера на локальный узел (loopback / unspecified),
+ *  включая `*.ipv6-literal.net` и нестандартные числовые/сокращённые формы IPv4. */
+function isForbiddenLocalServer(value: string): boolean {
+  const lower = value.toLowerCase();
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower === 'ipv6-literal.net' ||
+    lower.endsWith('.ipv6-literal.net') ||
+    lower === '0.0.0.0' ||
+    lower === '::1' ||
+    lower === '::'
+  ) {
+    return true;
+  }
+  if (FORBIDDEN_LOOPBACK_IPV4.test(lower)) return true;
+  // Нормализация WHATWG URL раскрывает сокращённые/целочисленные/восьмеричные/hex IPv4
+  // (`127.1`, `2130706433`, `0x7f000001`, `0177.0.0.1`, `0`) в канонический dotted-quad.
+  try {
+    const parsedHost = new URL(`http://${lower}`).hostname;
+    if (
+      parsedHost === 'localhost' ||
+      parsedHost.endsWith('.localhost') ||
+      parsedHost === '0.0.0.0' ||
+      parsedHost === '[::1]' ||
+      parsedHost === '[::]' ||
+      FORBIDDEN_LOOPBACK_IPV4.test(parsedHost)
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
 
 function validServer(value: string): boolean {
-  return value.length > 0 && value.length <= 253 && SERVER_NAME.test(value);
+  return (
+    value.length > 0 &&
+    value.length <= 253 &&
+    SERVER_NAME.test(value) &&
+    !isForbiddenLocalServer(value)
+  );
 }
 
 function validShare(value: string): boolean {
@@ -29,6 +75,7 @@ function validShare(value: string): boolean {
     value !== '..' &&
     !value.endsWith('.') &&
     !value.endsWith(' ') &&
+    !ADMIN_SHARE_NAME.test(value) &&
     SHARE_NAME.test(value)
   );
 }
@@ -63,7 +110,7 @@ export function parseUncPath(raw: unknown): UncPathParts | null {
   if (!raw.startsWith('\\\\') || raw.startsWith('\\\\?\\') || raw.startsWith('\\\\.\\')) {
     return null;
   }
-  if (CONTROL.test(raw)) return null;
+  if (CONTROL_OR_BIDI.test(raw)) return null;
   // Хвостовой разделитель — законная запись папки; открываем без него.
   const path = raw.replace(/\\+$/, '');
   if (!path.startsWith('\\\\') || path.length <= 2) return null;
@@ -73,7 +120,7 @@ export function parseUncPath(raw: unknown): UncPathParts | null {
     if (segment.length === 0 || segment === '.' || segment === '..') return null;
     if (INVALID_SEGMENT.test(segment)) return null;
     if (segment.endsWith('.') || segment.endsWith(' ')) return null;
-    const base = segment.split('.')[0] ?? '';
+    const base = (segment.split('.')[0] ?? '').trimEnd();
     if (DEVICE_NAME.test(base)) return null;
   }
   const [server, share] = segments as [string, string];
@@ -192,14 +239,101 @@ export const REVEAL_ONLY_EXTENSIONS = [
   'vsmacros',
 ] as const;
 
-/** Файл такого типа разрешено только показать в папке (не запускать). */
+/**
+ * Строгий белый список расширений, разрешённых к прямому системному открытию
+ * из UNC-ссылок и менеджера загрузок (W15-07): документы без макросов,
+ * растровые изображения (без SVG), медиа и инженерные/CAD-форматы проектной
+ * компании. Все остальные форматы (включая файлы без расширения) открываются
+ * только через «Показать в папке». Rust-сторона зеркалирует этот же список.
+ */
+export const SAFE_OPEN_EXTENSIONS = [
+  // Документы без макросов и табличные/текстовые файлы
+  'pdf',
+  'docx',
+  'xlsx',
+  'pptx',
+  'odt',
+  'ods',
+  'odp',
+  'txt',
+  'csv',
+  'md',
+  // Растровые изображения (без активного SVG)
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'bmp',
+  'tif',
+  'tiff',
+  'heic',
+  'heif',
+  'avif',
+  'ico',
+  // Аудио и видео
+  'mp3',
+  'wav',
+  'ogg',
+  'm4a',
+  'flac',
+  'aac',
+  'mp4',
+  'mov',
+  'webm',
+  'avi',
+  'mkv',
+  // Инженерные, чертёжные и BIM/CAD форматы проектной организации
+  'dwg',
+  'dxf',
+  'rvt',
+  'rfa',
+  'rte',
+  'ifc',
+  'nwd',
+  'nwc',
+  'nwf',
+  'pln',
+  'pla',
+  'cdw',
+  'spw',
+  'frw',
+  'a3d',
+  'm3d',
+  'stp',
+  'step',
+  'igs',
+  'iges',
+  '3ds',
+  'obj',
+  'skp',
+  'stl',
+  'fbx',
+  'las',
+  'laz',
+  'e57',
+] as const;
+
+const SAFE_OPEN_EXTENSION_SET: ReadonlySet<string> = new Set(SAFE_OPEN_EXTENSIONS);
+
+/**
+ * Файл такого типа разрешено только показать в папке (не запускать).
+ * Политика allowlist-first (W15-02, W15-07): прямое открытие разрешено только
+ * расширениям из `SAFE_OPEN_EXTENSIONS`; папки (`\\server\share` из 2 сегментов)
+ * и файлы без расширения / с хвостовой точкой или пробелом трактуются безопасно.
+ */
 export function isRevealOnlyUncPath(raw: unknown): boolean {
   const path = parseUncPath(raw);
   if (!path) return true;
-  const segments = path.path.split('\\');
+  const segments = path.path.slice(2).split('\\');
+  // Корень шары `\\server\share` — это всегда папка, её открытие безопасно в Проводнике.
+  if (segments.length <= 2) return false;
   const name = segments[segments.length - 1] ?? '';
+  if (!name || name.endsWith('.') || name.endsWith(' ') || CONTROL_OR_BIDI.test(name)) {
+    return true;
+  }
   const dot = name.lastIndexOf('.');
-  if (dot < 0 || dot === name.length - 1) return false;
+  if (dot <= 0 || dot === name.length - 1) return true;
   const extension = name.slice(dot + 1).toLowerCase();
-  return (REVEAL_ONLY_EXTENSIONS as readonly string[]).includes(extension);
+  return !SAFE_OPEN_EXTENSION_SET.has(extension);
 }

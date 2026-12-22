@@ -134,4 +134,25 @@ describe('notifyDesktopLetterNotice (#463)', () => {
     notifyDesktopLetterNotice(snapshot({ kind: 'step_notice', userId: OTHER }));
     expect(bridge.showPopup).not.toHaveBeenCalled();
   });
+
+  it('при masked: true скрывает тему, текст и аватар письма (W15-12)', async () => {
+    const bridge = installBridge();
+    notifyDesktopLetter(snapshot({ masked: true, subjectTitle: 'Секретно' }));
+    notifyDesktopLetterNotice(
+      snapshot({
+        kind: 'step_notice',
+        masked: true,
+        subjectTitle: 'Секретно',
+        actorAvatarUrl: '/api/v1/files/a/content',
+      }),
+    );
+    await Promise.resolve();
+    expect(bridge.showPopup).toHaveBeenCalledTimes(2);
+    for (const [call] of bridge.showPopup.mock.calls as unknown as [Record<string, unknown>][]) {
+      expect(call.title).toBe('Nodus');
+      expect(call.preview).toBe('Новое конфиденциальное письмо в Nodus');
+      expect(call.avatarUrl).toBeUndefined();
+      expect(call.canReply).toBe(false);
+    }
+  });
 });

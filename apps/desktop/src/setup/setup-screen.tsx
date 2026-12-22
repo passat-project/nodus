@@ -217,8 +217,14 @@ export function SetupScreen() {
     try {
       setState(await shellApi.connect(address));
     } catch (e) {
-      // Rust возвращает коды ('invalid_address') — строку показывает UI (I15).
-      setError(e === 'invalid_address' ? t.invalidAddress : String(e));
+      // Rust возвращает стабильные коды ('invalid_address', 'insecure_http') — строку показывает UI (I15).
+      setError(
+        e === 'invalid_address'
+          ? t.invalidAddress
+          : e === 'insecure_http'
+            ? t.insecureBlocked
+            : t.connectFailed,
+      );
       setState({ status: 'idle' });
     }
   }

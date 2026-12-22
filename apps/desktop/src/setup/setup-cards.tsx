@@ -32,6 +32,8 @@ export function NeedsUpdateCard({
       <p className="text-muted-foreground mt-2 text-sm leading-relaxed">{t.updateRequiredHint}</p>
       {update?.status === 'unavailable' ? (
         <p className="text-warning mt-3 text-sm">{t.updateUnavailable}</p>
+      ) : update?.status === 'up-to-date' ? (
+        <p className="text-muted-foreground mt-3 text-sm">{t.updateUpToDate}</p>
       ) : null}
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <button type="button" onClick={onUpdate} disabled={busy} className={PRIMARY_BTN}>

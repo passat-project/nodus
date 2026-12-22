@@ -265,4 +265,16 @@ describe('окно «Приложение Nodus»', () => {
     expect(screen.getByText('Обновлений нет')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Скачать и установить' })).toBeNull();
   });
+
+  it('на экране входа (status !== authenticated) скрывает вкладки, назад/вперёд, копирование адреса и загрузки (W15-09)', () => {
+    installShellBridge();
+    useAuthStore.setState({ status: 'anonymous' });
+    vi.stubGlobal('fetch', stubManifest(null, 404));
+    renderPanel();
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Вперёд' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Копировать адрес' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Загрузки' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Обновить страницу' })).toBeTruthy();
+  });
 });

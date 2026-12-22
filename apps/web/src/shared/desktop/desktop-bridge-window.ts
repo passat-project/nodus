@@ -1,5 +1,6 @@
 import { COPY_TEXT_MAX_CHARS } from '@nodus/contracts';
 
+import { registerSessionReset } from '../session-reset.js';
 import { getDesktopBridge } from './desktop-bridge-global.js';
 
 /**
@@ -84,3 +85,23 @@ export async function desktopCopyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Очистить пользовательский UI оболочки при выходе или смене аккаунта (W15-10):
+ * закрывает все попапы и очередь, плашку таймера, сбрасывает бейдж,
+ * политику файловых серверов и реестр загрузок. На старой оболочке — no-op.
+ */
+export async function desktopClearSessionUi(): Promise<boolean> {
+  const bridge = getDesktopBridge();
+  if (!bridge || typeof bridge.clearSessionUi !== 'function') return false;
+  try {
+    await bridge.clearSessionUi();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+registerSessionReset(() => {
+  void desktopClearSessionUi();
+});

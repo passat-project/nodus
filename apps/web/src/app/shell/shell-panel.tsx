@@ -87,17 +87,17 @@ export function ShellPanel() {
     >
       <div className="flex h-full items-center">
         <div className="flex items-center pl-1">
-          <BackForwardButtons />
+          {isAuthenticated ? <BackForwardButtons /> : null}
           <ReloadButton />
-          <CopyAddressButton />
+          {isAuthenticated ? <CopyAddressButton /> : null}
         </div>
 
         {/* Зона вкладок + пустая drag-зона справа: `data-shell-drag-zone` живёт
             ТОЛЬКО на пустом остатке после `TabsStrip` (#1516), чтобы клики по
             вкладкам считались осмысленным вводом (`attention-store`), а перетаскивание
-            пустой шапки не пробуждало чтение чата. */}
+            пустой шапки не пробуждало чтение чата. До входа вкладки скрыты (W15-09). */}
         <div className="flex h-full min-w-0 flex-1">
-          <TabsStrip />
+          {isAuthenticated ? <TabsStrip /> : null}
           <div
             className="h-full min-w-0 flex-1"
             data-shell-drag-zone

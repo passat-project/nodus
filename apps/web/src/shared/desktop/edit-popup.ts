@@ -9,13 +9,20 @@ import type {
 import { ui } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { isEntityId } from '../lib/entity-id.js';
+import { currentSessionEpoch } from '../lib/session-epoch.js';
 import { getOwnReadWatermark } from '../socket/read-sync.js';
 import { desktopFlashTaskbar, desktopShowPopup } from './desktop-bridge.js';
 import { resolveAvatarUrl } from './desktop-notify.js';
 import { popupHeading } from './popup-heading.js';
+import {
+  redactedPopupPreview,
+  redactedPopupTitle,
+  shouldMaskDesktopPopup,
+} from './popup-privacy.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
 /** Потолок случайного джиттера перед редким fallback-запросом lookup (защита от всплеска). */
@@ -80,23 +87,57 @@ export async function showEditPopup(
   conversationId: string,
   options?: { inActiveChat?: boolean },
 ): Promise<void> {
+  const meId = useAuthStore.getState().user?.id ?? null;
+  if (meId === null) return;
+  const sessionEpoch = currentSessionEpoch();
   if (isEditAlreadyRead(conversationId, snapshot)) return;
+
+  // Неймспейс edit: — иначе id=messageId совпал бы с живым попапом того же
+  // сообщения и дедуп стека проглотил бы правку (#880); также поддерживается
+  // в fallback-разборе `popup-reply.ts`.
+  const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
+  const isMention = snapshot.kind === 'chat.mention';
+
+  const emitMasked = () => {
+    void desktopShowPopup({
+      id,
+      conversationId,
+      threadRootId: snapshot.threadRootId ?? undefined,
+      messageSeq: snapshot.messageSeq,
+      title: redactedPopupTitle(false),
+      preview: redactedPopupPreview('generic'),
+      urgent: false,
+      priority: isMention ? 'high' : 'medium',
+      canReply: false,
+      ...(options?.inActiveChat ? { inActiveChat: true } : {}),
+    });
+    void desktopFlashTaskbar(false);
+  };
+
+  if (shouldMaskDesktopPopup(snapshot.masked)) {
+    emitMasked();
+    return;
+  }
 
   let author = findCachedEditAuthor(queryClient, conversationId, snapshot);
   // Сетевой lookup нужен только при полном отсутствии имени в снимке и кэше —
   // иначе при правке в общем чате на 170 человек все клиенты ударят в БД разом (#1624).
   if (!author && !snapshot.actorName) {
     author = await editAuthor(conversationId, snapshot.messageId);
-    // Повторная проверка после await (#1624): за время HTTP-запроса могли прочитать.
+    if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
+      return;
+    }
+    // Повторная проверка после await (#1624, W15-11): за время HTTP-запроса могли прочитать или заблокировать экран.
     if (isEditAlreadyRead(conversationId, snapshot)) return;
+    if (shouldMaskDesktopPopup(snapshot.masked)) {
+      emitMasked();
+      return;
+    }
   }
 
-  // Неймспейс edit: — иначе id=messageId совпал бы с живым попапом того же
-  // сообщения и дедуп стека проглотил бы правку (#880); также поддерживается
-  // в fallback-разборе `popup-reply.ts`.
-  const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
-  // Регистрируем цель быстрого ответа после всех отсевов (#1077, #1624, #1677).
+  // Регистрируем цель быстрого ответа после всех отсевов (#1077, #1624, #1677, W15-10).
   rememberPopupTarget(id, {
+    userId: meId,
     conversationId,
     conversationType: cachedConversation(queryClient, conversationId)?.type ?? null,
     threadRootId: snapshot.threadRootId,
@@ -111,7 +152,6 @@ export async function showEditPopup(
     authorName: author?.displayName ?? snapshot.actorName,
   });
   const text = (snapshot.preview ?? '').slice(0, 200);
-  const isMention = snapshot.kind === 'chat.mention';
   const preview = isMention
     ? heading.byline
       ? ui.desktop.popupByline(heading.byline, text)

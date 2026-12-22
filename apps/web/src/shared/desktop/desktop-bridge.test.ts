@@ -47,6 +47,8 @@ function installBridge() {
     openExternal: vi.fn(async () => undefined),
     openUncPath: vi.fn(async () => undefined),
     revealUncPath: vi.fn(async () => undefined),
+    syncFileServersPolicy: vi.fn(async () => undefined),
+    clearSessionUi: vi.fn(async () => undefined),
     dismissPopups: vi.fn(async () => undefined),
     setUiTheme: vi.fn(async () => undefined),
     getUiTheme: vi.fn(async (): Promise<unknown> => null),
@@ -206,41 +208,33 @@ describe('команды на границе', () => {
   });
 });
 
-describe('путь на файловом сервере (#558)', () => {
+describe('путь на файловом сервере (#558, W15-01)', () => {
   const PATH = '\\\\FS01\\Projects\\план.pdf';
-  const SERVERS = ['\\\\FS01\\Projects'];
 
   it('в браузере и старой оболочке команд нет — веб оставляет копирование', async () => {
     expect(desktopPathCommandsAvailable()).toBe(false);
-    expect(await desktopOpenUncPath(PATH, SERVERS)).toEqual({ status: 'unavailable' });
-    expect(await desktopRevealUncPath(PATH, SERVERS)).toEqual({ status: 'unavailable' });
+    expect(await desktopOpenUncPath(PATH)).toEqual({ status: 'unavailable' });
+    expect(await desktopRevealUncPath(PATH)).toEqual({ status: 'unavailable' });
 
     installBridge();
     const bridge = window.nodusDesktop as unknown as Record<string, unknown>;
-    delete bridge.openUncPath;
-    delete bridge.revealUncPath;
+    delete bridge.syncFileServersPolicy;
     expect(desktopPathCommandsAvailable()).toBe(false);
-    expect(await desktopOpenUncPath(PATH, SERVERS)).toEqual({ status: 'unavailable' });
+    expect(await desktopOpenUncPath(PATH)).toEqual({ status: 'unavailable' });
   });
 
-  it('передаёт путь и список разрешённых папок в оболочку', async () => {
+  it('передаёт только путь без списка серверов и пробрасывает код отказа Rust', async () => {
     const { bridge } = installBridge();
     expect(desktopPathCommandsAvailable()).toBe(true);
-    expect(await desktopOpenUncPath(PATH, SERVERS)).toEqual({ status: 'done' });
-    expect(bridge.openUncPath).toHaveBeenCalledWith(PATH, SERVERS);
-    expect(await desktopRevealUncPath(PATH, SERVERS)).toEqual({ status: 'done' });
-    expect(bridge.revealUncPath).toHaveBeenCalledWith(PATH, SERVERS);
-  });
+    expect(await desktopOpenUncPath(PATH)).toEqual({ status: 'done' });
+    expect(bridge.openUncPath).toHaveBeenCalledWith(PATH);
+    expect(await desktopRevealUncPath(PATH)).toEqual({ status: 'done' });
+    expect(bridge.revealUncPath).toHaveBeenCalledWith(PATH);
 
-  it('код отказа Rust доходит до вызывающего (файл не найден, чужой сервер)', async () => {
-    const { bridge } = installBridge();
     bridge.openUncPath.mockRejectedValue('not_found');
-    expect(await desktopOpenUncPath(PATH, SERVERS)).toEqual({
-      status: 'error',
-      code: 'not_found',
-    });
+    expect(await desktopOpenUncPath(PATH)).toEqual({ status: 'error', code: 'not_found' });
     bridge.revealUncPath.mockRejectedValue(new Error('server_not_allowed'));
-    expect(await desktopRevealUncPath(PATH, SERVERS)).toEqual({
+    expect(await desktopRevealUncPath(PATH)).toEqual({
       status: 'error',
       code: 'server_not_allowed',
     });

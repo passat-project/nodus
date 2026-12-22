@@ -30,10 +30,14 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { loadValidatedThreadRoot } from './messages-send-guards.js';
 import {
-  assertForwardSourcesAllowed,
-  buildForwardDrafts,
-  isConfidentialConversation,
-} from './messages-send-prepare.js';
+  CALENDAR_PRIVACY_READER,
+  type CalendarPrivacyReader,
+} from '../../calendar/ports/calendar-privacy-reader.port.js';
+import { assertForwardSourcesAllowed, buildForwardDrafts } from './messages-send-prepare.js';
+import {
+  assertForwardConversationsAllowed,
+  resolveChatPopupMasked,
+} from './conversation-popup-mask.helper.js';
 import { can, parsePermissions } from '../permissions.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
@@ -72,6 +76,10 @@ export class MessageActionsService {
     @Optional() private readonly backlinks?: BacklinksWriteRepository,
     // #1709 (ADR-0050): проверка секретности проекта беседы при пересылке.
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    // W15-12 (ADR-0064): проверка приватных встреч календаря для маскирования десктоп-попапов.
+    @Optional()
+    @Inject(CALENDAR_PRIVACY_READER)
+    private readonly calendarPrivacy?: CalendarPrivacyReader,
   ) {}
 
   // ===== Пересылка =====
@@ -104,6 +112,16 @@ export class MessageActionsService {
             userId,
           )
         : [];
+    // Вычисляем `masked` ДО открытия транзакции `tx`, чтобы порты задач и календаря не занимали
+    // второе соединение пула поверх активного `$transaction` (docs/gotchas/database.md).
+    const masked = await resolveChatPopupMasked({
+      conversations: this.conversations,
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+      calendarPrivacy: this.calendarPrivacy,
+      conversationId: targetConversationId,
+    });
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(targetConversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
@@ -125,36 +143,16 @@ export class MessageActionsService {
         throw DomainException.notFound('Conversation not found');
       }
       // ADR-0050 (#1264, #1269): симметричный запрет пересылки из/в конфиденциальные беседы
-      // проверяем ВНУТРИ транзакции `tx` (после проверки членства — без оракула), закрывая
-      // TOCTOU-окно со сменой `confidential = true` и оставаясь на одном соединении пула.
-      if (targetConversationId !== body.sourceConversationId) {
-        const sourceConfidential = await isConfidentialConversation(
-          this.conversations,
-          this.letterChat,
-          this.taskChat,
-          body.sourceConversationId,
-          tx,
-          this.projectReader,
-        );
-        if (sourceConfidential) {
-          throw DomainException.forbidden(
-            'Forwarding from confidential conversations is forbidden',
-          );
-        }
-        const targetConfidential = await isConfidentialConversation(
-          this.conversations,
-          this.letterChat,
-          this.taskChat,
-          targetConversationId,
-          tx,
-          this.projectReader,
-        );
-        if (targetConfidential) {
-          throw DomainException.forbidden(
-            'Forwarding into confidential conversations is forbidden',
-          );
-        }
-      }
+      // проверяем внутри транзакции `tx` после проверки членства.
+      await assertForwardConversationsAllowed({
+        conversations: this.conversations,
+        letterChat: this.letterChat,
+        taskChat: this.taskChat,
+        projectReader: this.projectReader,
+        sourceConversationId: body.sourceConversationId,
+        targetConversationId,
+        tx,
+      });
       const conversation = await this.conversations.findTypeAndPermissions(
         targetConversationId,
         tx,
@@ -331,6 +329,7 @@ export class MessageActionsService {
             forwarded: row.clientMessageId !== `${baseKey}:c`,
             mentionedUserIds: row.clientMessageId === `${baseKey}:c` ? commentMentions : [],
             message: payloadMessage,
+            ...(masked ? { masked: true } : {}),
           },
           { actorId: userId, aggregateType: 'conversation', aggregateId: targetConversationId },
         );

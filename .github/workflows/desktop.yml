@@ -46,17 +46,15 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # Тегами остаются только эти два: rust-toolchain@stable — движущийся
-      # указатель стабильного toolchain (смысл действия), rust-cache@v2 —
-      # обновляется автором в рамках v2; SHA-пин лишает их назначения.
-      - uses: dtolnay/rust-toolchain@stable
+      # Все внешние actions запинены на полные commit SHA (W15-21; Dependabot обновляет SHA).
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable @ 2026-10-16
         with:
           toolchain: stable
           # Шаг «Rust fmt и clippy» (#606) требует этих компонентов: action
           # ставит --profile minimal и не должен зависеть от состава образа.
           components: clippy, rustfmt
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop/src-tauri
 

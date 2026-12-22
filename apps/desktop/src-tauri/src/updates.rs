@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_updater::Update;
 use tauri_plugin_updater::UpdaterExt;
@@ -9,14 +10,31 @@ use crate::bridge;
 use crate::portal;
 use crate::tray_menu;
 
-/// Результат запуска обновления для мини-UI (экран «обновите приложение»).
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "kebab-case")]
+/// Таймаут HTTP-запросов плагина автообновления (W15-05).
+const UPDATER_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Внешний таймаут проверки манифеста (страховка поверх клиентского таймаута).
+const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(35);
+/// Внешний таймаут скачивания/установки пакета обновления.
+const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Результат запуска обновления для мини-UI (экран «обновите приложение», W15-19).
+/// Сериализуется как tagged-объект `{ "status": "up-to-date" | "installing" | "unavailable" }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
 pub enum UpdateOutcome {
     UpToDate,
     Installing,
     /// Манифест недоступен/не подписан/сеть — обновиться сейчас нельзя.
     Unavailable,
+}
+
+/// RAII-гард для сброса `STARTUP_IN_PROGRESS` при любом выходе или панике (W15-05).
+struct StartupInProgressGuard;
+
+impl Drop for StartupInProgressGuard {
+    fn drop(&mut self) {
+        STARTUP_IN_PROGRESS.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Состояние пассивного потока для портала (#263, зеркало contracts
@@ -124,6 +142,7 @@ fn build_updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, Strin
     let endpoint =
         tauri::Url::parse(&format!("{root}/desktop/latest.json")).map_err(|e| e.to_string())?;
     app.updater_builder()
+        .timeout(UPDATER_HTTP_TIMEOUT)
         .endpoints(vec![endpoint])
         .map_err(|e| e.to_string())?
         .build()
@@ -141,9 +160,9 @@ pub async fn check_and_prepare(app: &AppHandle) -> Result<bool, String> {
             return Ok(false);
         }
     };
-    let update = match updater.check().await {
-        Ok(Some(update)) => update,
-        Ok(None) => {
+    let update = match tokio::time::timeout(UPDATE_CHECK_TIMEOUT, updater.check()).await {
+        Ok(Ok(Some(update))) => update,
+        Ok(Ok(None)) => {
             let mut state = PREPARED.lock().unwrap();
             if matches!(&*state, Prepared::Ready { .. }) {
                 // Готовое обновление не сбрасываем: оно ждёт решения.
@@ -154,8 +173,12 @@ pub async fn check_and_prepare(app: &AppHandle) -> Result<bool, String> {
             push_state(app);
             return Ok(false);
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             log::info!("обновлений нет или эндпоинт недоступен: {e}");
+            return Ok(false);
+        }
+        Err(_) => {
+            log::warn!("проверка обновлений превысила таймаут");
             return Ok(false);
         }
     };
@@ -170,8 +193,8 @@ pub async fn check_and_prepare(app: &AppHandle) -> Result<bool, String> {
         *state = Prepared::Downloading { version };
     }
     push_state(app);
-    match update.download(|_, _| {}, || {}).await {
-        Ok(bytes) => {
+    match tokio::time::timeout(UPDATE_DOWNLOAD_TIMEOUT, update.download(|_, _| {}, || {})).await {
+        Ok(Ok(bytes)) => {
             *PREPARED.lock().unwrap() = Prepared::Ready {
                 update: Box::new(update),
                 bytes,
@@ -180,11 +203,17 @@ pub async fn check_and_prepare(app: &AppHandle) -> Result<bool, String> {
             tray_menu::mark_update_ready(app);
             Ok(true)
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             log::warn!("скачивание обновления не удалось: {e}");
             *PREPARED.lock().unwrap() = Prepared::None;
             push_state(app);
             Err(e.to_string())
+        }
+        Err(_) => {
+            log::warn!("скачивание обновления превысило таймаут");
+            *PREPARED.lock().unwrap() = Prepared::None;
+            push_state(app);
+            Err("download-timeout".into())
         }
     }
 }
@@ -206,6 +235,7 @@ pub fn apply_prepared(app: &AppHandle) -> Result<(), String> {
     let result = update.install(bytes).map_err(|e| e.to_string());
     if result.is_err() {
         crate::diagnostics::restore_active_session(app);
+        push_state(app);
     }
     result
 }
@@ -224,11 +254,15 @@ pub fn apply_update(app: AppHandle) -> Result<(), String> {
 /// «обновите приложение» при оболочке ниже NODUS_MIN_SHELL_VERSION.
 pub async fn check_and_install(app: &AppHandle) -> Result<UpdateOutcome, String> {
     let updater = build_updater(app)?;
-    let update = match updater.check().await {
-        Ok(Some(update)) => update,
-        Ok(None) => return Ok(UpdateOutcome::UpToDate),
-        Err(e) => {
+    let update = match tokio::time::timeout(UPDATE_CHECK_TIMEOUT, updater.check()).await {
+        Ok(Ok(Some(update))) => update,
+        Ok(Ok(None)) => return Ok(UpdateOutcome::UpToDate),
+        Ok(Err(e)) => {
             log::info!("обновлений нет или эндпоинт недоступен: {e}");
+            return Ok(UpdateOutcome::Unavailable);
+        }
+        Err(_) => {
+            log::warn!("проверка обновлений превысила таймаут");
             return Ok(UpdateOutcome::Unavailable);
         }
     };
@@ -238,15 +272,18 @@ pub async fn check_and_install(app: &AppHandle) -> Result<UpdateOutcome, String>
         update.version
     );
     let clean_app = app.clone();
-    let install_result = update
-        .download_and_install(
+    let install_result = tokio::time::timeout(
+        UPDATE_DOWNLOAD_TIMEOUT,
+        update.download_and_install(
             |_, _| {},
             move || {
                 crate::diagnostics::mark_clean_exit(&clean_app, "update_install");
             },
-        )
-        .await
-        .map_err(|e| e.to_string());
+        ),
+    )
+    .await
+    .map_err(|_| "download-timeout".to_string())
+    .and_then(|res| res.map_err(|e| e.to_string()));
     if let Err(err) = install_result {
         crate::diagnostics::restore_active_session(app);
         return Err(err);
@@ -273,6 +310,7 @@ pub fn spawn_startup_check(app: AppHandle) {
     if is_first_startup {
         STARTUP_IN_PROGRESS.store(true, Ordering::SeqCst);
         tauri::async_runtime::spawn(async move {
+            let _guard = StartupInProgressGuard;
             match check_and_install(&app).await {
                 Ok(UpdateOutcome::Installing) => {
                     log::info!("стартовое обновление: запуск установщика");
@@ -280,7 +318,6 @@ pub fn spawn_startup_check(app: AppHandle) {
                 Ok(UpdateOutcome::UpToDate | UpdateOutcome::Unavailable) => {}
                 Err(e) => log::warn!("стартовая автоустановка обновления: {e}"),
             }
-            STARTUP_IN_PROGRESS.store(false, Ordering::SeqCst);
         });
         return;
     }
@@ -309,8 +346,31 @@ pub fn start_periodic_check(app: AppHandle) {
     if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(4 * 60 * 60));
-        let _ = tauri::async_runtime::block_on(check_and_prepare(&app));
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(4 * 60 * 60)).await;
+            let _ = check_and_prepare(&app).await;
+        }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_outcome_сериализуется_с_полем_status() {
+        assert_eq!(
+            serde_json::to_value(UpdateOutcome::UpToDate).unwrap(),
+            serde_json::json!({ "status": "up-to-date" })
+        );
+        assert_eq!(
+            serde_json::to_value(UpdateOutcome::Installing).unwrap(),
+            serde_json::json!({ "status": "installing" })
+        );
+        assert_eq!(
+            serde_json::to_value(UpdateOutcome::Unavailable).unwrap(),
+            serde_json::json!({ "status": "unavailable" })
+        );
+    }
 }

@@ -10,6 +10,7 @@ import {
   type FileServersResponse,
 } from '@nodus/contracts';
 
+import { signFileServersPolicy } from '../../core/crypto/desktop-policy-signer.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
@@ -40,10 +41,18 @@ export class PortalSettingsService {
 
   async getFileServers(): Promise<FileServersResponse> {
     const row = await this.repo.get(FILE_SERVERS_KEY);
-    if (!row) return { servers: [], updatedAt: NEVER_UPDATED };
+    if (!row) {
+      return {
+        servers: [],
+        updatedAt: NEVER_UPDATED,
+        policySnapshot: signFileServersPolicy([]),
+      };
+    }
+    const servers = readServers(row.value);
     return {
-      servers: readServers(row.value),
+      servers,
       updatedAt: row.updatedAt.toISOString(),
+      policySnapshot: signFileServersPolicy(servers),
     };
   }
 
@@ -79,9 +88,11 @@ export class PortalSettingsService {
             return saved;
           })
         : await this.repo.put(FILE_SERVERS_KEY, { servers: normalized });
+    const savedServers = readServers(row.value);
     return {
-      servers: readServers(row.value),
+      servers: savedServers,
       updatedAt: row.updatedAt.toISOString(),
+      policySnapshot: signFileServersPolicy(savedServers),
     };
   }
 }

@@ -150,9 +150,15 @@ fn is_session_locked() -> Option<bool> {
     Some(session_flags_locked(state, flags))
 }
 
+/// Интерпретирует результат Win32-пробы блокировки: при ошибке WTS (`None`)
+/// возвращает `true` (fail-closed, W15-11), чтобы не снимать защиту приватности.
+fn resolve_locked_from_probe(probe: Option<bool>) -> bool {
+    probe.unwrap_or(true)
+}
+
 /// Снимает актуальное состояние активности ПК (сессия + таймер простоя).
 fn sample_presence() -> PresenceSample {
-    let locked = is_session_locked().unwrap_or(false);
+    let locked = resolve_locked_from_probe(is_session_locked());
     let idle = if locked { None } else { system_idle_ms() };
     let active = evaluate_active(locked, idle, IDLE_AWAY_MS);
     PresenceSample { active, locked }
@@ -165,6 +171,37 @@ fn push_state(app: &AppHandle, sample: PresenceSample) {
         "system-activity",
         &serde_json::json!({ "active": sample.active, "locked": sample.locked }),
     );
+}
+
+/// Возвращает `true`, если пользовательская сессия Windows сейчас заблокирована (`Win+L` / RDP).
+/// Опрашивает Win32 напрямую без кэша и работает fail-closed при ошибке WTS (W15-11).
+pub(crate) fn is_locked() -> bool {
+    resolve_locked_from_probe(is_session_locked())
+}
+
+/// Проверяет через Win32 `SHQueryUserNotificationState`, принимает ли оболочка ОС
+/// всплывающие уведомления (отсекает полноэкранные презентации, D3D fullscreen,
+/// режим «Не беспокоить» / презентации и отсутствие пользователя, W15-11).
+#[cfg(windows)]
+fn os_accepts_notifications() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP,
+    };
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(state) => state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP,
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn os_accepts_notifications() -> bool {
+    true
+}
+
+/// Можно ли прямо сейчас показывать `always-on-top` попап поверх экрана (W15-11):
+/// запрещено при блокировке ОС (`Win+L`/RDP) и во время полноэкранных презентаций.
+pub(crate) fn can_show_popups() -> bool {
+    !is_locked() && os_accepts_notifications()
 }
 
 /// Один шаг фонового опроса: пушит событие в портал только при фактической смене
@@ -186,6 +223,9 @@ fn poll_once(app: &AppHandle) {
         if portal::is_ready(app) {
             push_state(app, sample);
         }
+    }
+    if !sample.locked && os_accepts_notifications() {
+        crate::popups::flush_pending_if_allowed(app);
     }
 }
 
@@ -272,6 +312,14 @@ mod tests {
             WTSDisconnected,
             WTS_SESSIONSTATE_UNLOCK as i32
         ));
+    }
+
+    /// Ошибка опроса WTS (`None`) трактуется fail-closed как заблокированная сессия (W15-11).
+    #[test]
+    fn probe_error_defaults_to_locked_fail_closed() {
+        assert!(resolve_locked_from_probe(None));
+        assert!(resolve_locked_from_probe(Some(true)));
+        assert!(!resolve_locked_from_probe(Some(false)));
     }
 
     /// Живой вызов Win32 API на Windows-хосте: не падает и возвращает валидный простой.

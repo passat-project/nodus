@@ -212,6 +212,8 @@ export const chatMessageSentPayloadSchema = z.object({
    *  сообщение; дыра в seq/правка/удаление — рефеч). Поле заполнено всегда;
    *  optional — толерантность к старым записям events-лога. */
   message: messageSchema.optional(),
+  /** Скрыть содержимое в системных всплывающих уведомлениях (конфиденциальная беседа / секретный проект, ADR-0064). */
+  masked: z.boolean().optional(),
 });
 export type ChatMessageSentPayload = z.infer<typeof chatMessageSentPayloadSchema>;
 
