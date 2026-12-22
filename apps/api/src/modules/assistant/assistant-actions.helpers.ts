@@ -1,4 +1,8 @@
-import { ASSISTANT_LIMITS } from '@nodus/contracts';
+import {
+  ASSISTANT_LIMITS,
+  MESSAGE_TEXT_MAX_LENGTH,
+  type AssistantActionField,
+} from '@nodus/contracts';
 import type { PinoLogger } from 'nestjs-pino';
 
 import type { AuditRepository } from '../../core/audit/audit.repository.js';
@@ -21,12 +25,15 @@ export { executeActionUndo } from './assistant-actions-undo.helper.js';
 /** Потолок краткого результата карточки (как у строки вызова в ленте). */
 const RESULT_PREVIEW_CHARS = 600;
 
+/** Потолок предпросмотра поля карточки; длиннее — полный текст в `fullValue` (#1701). */
+const ACTION_FIELD_PREVIEW_CHARS = 600;
+
 /** Сборка карточки подтверждения: сбой дочитывания имени не мешает подтверждению. */
 export async function buildActionCard(
   tool: AssistantToolDefinition,
   input: Record<string, unknown>,
   ctx: ToolContext,
-): Promise<{ summary: string; fields: ToolActionField[] }> {
+): Promise<{ summary: string; fields: AssistantActionField[] }> {
   const card = tool.card!;
   let summary: string;
   try {
@@ -45,10 +52,19 @@ export async function buildActionCard(
     fields: fields
       .filter((field) => field.label.trim() && field.value.trim())
       .slice(0, 24)
-      .map((field) => ({
-        label: clipText(field.label, 60),
-        value: clipText(field.value, 600),
-      })),
+      .map((field) => {
+        const value = clipText(field.value, ACTION_FIELD_PREVIEW_CHARS);
+        return {
+          label: clipText(field.label, 60),
+          value,
+          ...(value !== field.value
+            ? {
+                fullValue: field.value.slice(0, MESSAGE_TEXT_MAX_LENGTH),
+                fullLength: field.value.length,
+              }
+            : {}),
+        };
+      }),
   };
 }
 

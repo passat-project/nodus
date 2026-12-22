@@ -82,6 +82,60 @@ describe('AssistantActionCard: подтверждение (Ф2)', () => {
     expect(h.undoMutate).toHaveBeenCalledWith('a-1', expect.anything());
   });
 
+  it('усечённый текст поля: пометка, раскрытие полного текста и сворачивание (#1701)', () => {
+    const full = `${'Очень длинное сообщение. '.repeat(30)}@[Все](user:all)`;
+    const preview = `${full.slice(0, 599).trimEnd()}…`;
+    render(
+      <AssistantActionCard
+        action={action({
+          toolId: 'chat.send',
+          title: 'Отправить сообщение',
+          fields: [{ label: 'Текст', value: preview, fullValue: full }],
+        })}
+        sessionId="s-1"
+      />,
+    );
+
+    const shown = preview.endsWith('…') ? preview.length - 1 : preview.length;
+    expect(screen.getByText(ui.assistant.actionFieldTruncated(shown, full.length))).toBeTruthy();
+    expect(screen.queryByText(full)).toBeNull();
+
+    const expand = screen.getByRole('button', { name: ui.assistant.actionFieldExpand });
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(expand);
+    expect(screen.getByText(full)).toBeTruthy();
+    const collapse = screen.getByRole('button', { name: ui.assistant.actionFieldCollapse });
+    expect(collapse.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(collapse);
+    expect(screen.queryByText(full)).toBeNull();
+    expect(screen.getByText(ui.assistant.actionFieldTruncated(shown, full.length))).toBeTruthy();
+  });
+
+  it('составное поле длиннее потолка: после раскрытия честно показан предел (#1701)', () => {
+    const full = 'а'.repeat(16_000);
+    render(
+      <AssistantActionCard
+        action={action({
+          toolId: 'letters.press_action',
+          fields: [
+            {
+              label: 'Окно',
+              value: `${'а'.repeat(599)}…`,
+              fullValue: full,
+              fullLength: 20_000,
+            },
+          ],
+        })}
+        sessionId="s-1"
+      />,
+    );
+
+    expect(screen.getByText(ui.assistant.actionFieldTruncated(599, 20_000))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.assistant.actionFieldExpand }));
+    expect(screen.getByText(ui.assistant.actionFieldStillTruncated(16_000, 20_000))).toBeTruthy();
+  });
+
   it('длинная подпись «Открыть» обрезается внутри карточки (#936)', () => {
     render(
       <AssistantActionCard

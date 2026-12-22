@@ -30,6 +30,7 @@ export function AssistantActionCard({
   const cancel = useCancelAssistantAction(sessionId);
   const undo = useUndoAssistantAction(sessionId);
   const [error, setError] = useState<string | null>(null);
+  const [expandedField, setExpandedField] = useState<number | null>(null);
   const pending = execute.isPending || cancel.isPending || undo.isPending;
   const proposed = action.state === 'proposed';
   const failed = action.state === 'failed';
@@ -84,12 +85,50 @@ export function AssistantActionCard({
 
       {action.fields.length > 0 ? (
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-muted/40 px-2 py-1.5">
-          {action.fields.map((field) => (
-            <div key={`${field.label}:${field.value}`} className="contents">
-              <dt className="text-badge text-muted-foreground">{field.label}</dt>
-              <dd className="min-w-0 break-words text-badge text-foreground">{field.value}</dd>
-            </div>
-          ))}
+          {action.fields.map((field, index) => {
+            const full =
+              field.fullValue && field.fullValue.length > field.value.length
+                ? field.fullValue
+                : null;
+            const total = full ? (field.fullLength ?? full.length) : 0;
+            const shownChars = field.value.endsWith('…')
+              ? field.value.length - 1
+              : field.value.length;
+            const expanded = full !== null && expandedField === index;
+            return (
+              <div key={`${field.label}:${index}`} className="contents">
+                <dt className="text-badge text-muted-foreground">{field.label}</dt>
+                <dd className="min-w-0 break-words text-badge text-foreground">
+                  <span
+                    className={cn(
+                      'block whitespace-pre-wrap break-words',
+                      expanded && 'max-h-60 overflow-auto pr-1',
+                    )}
+                  >
+                    {expanded ? full : field.value}
+                  </span>
+                  {full ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-badge text-muted-foreground">
+                      {!expanded ? (
+                        <span>{strings.actionFieldTruncated(shownChars, total)}</span>
+                      ) : null}
+                      {expanded && full.length < total ? (
+                        <span>{strings.actionFieldStillTruncated(full.length, total)}</span>
+                      ) : null}
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => setExpandedField(expanded ? null : index)}
+                        className="font-medium text-primary hover:underline"
+                      >
+                        {expanded ? strings.actionFieldCollapse : strings.actionFieldExpand}
+                      </button>
+                    </div>
+                  ) : null}
+                </dd>
+              </div>
+            );
+          })}
         </dl>
       ) : null}
 

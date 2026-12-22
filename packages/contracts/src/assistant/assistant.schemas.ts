@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { MESSAGE_TEXT_MAX_LENGTH } from '../chat/chat.schemas.js';
 import { ASSISTANT_LIMITS } from './assistant-limits.js';
 
 /**
@@ -106,6 +107,10 @@ export type AssistantActionState = z.infer<typeof assistantActionStateSchema>;
 export const assistantActionFieldSchema = z.object({
   label: z.string().min(1).max(60),
   value: z.string().min(1).max(600),
+  /** Полный текст, если `value` — усечённый предпросмотр (#1701): раскрывается в карточке. */
+  fullValue: z.string().min(1).max(MESSAGE_TEXT_MAX_LENGTH).optional(),
+  /** Исходная длина текста, если он длиннее потолка `fullValue` (составные поля, #1701). */
+  fullLength: z.number().int().positive().optional(),
 });
 export type AssistantActionField = z.infer<typeof assistantActionFieldSchema>;
 

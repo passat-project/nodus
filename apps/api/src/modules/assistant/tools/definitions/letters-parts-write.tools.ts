@@ -10,7 +10,7 @@ import {
 
 import { defineTool } from '../tool-definition.js';
 import type { ToolContext } from '../tool-definition.js';
-import { asArray, asRecord, clip, str } from '../projections.js';
+import { asArray, asRecord, str } from '../projections.js';
 import {
   counterpartyName,
   field,
@@ -119,7 +119,7 @@ async function patchField(
   if (key === 'confidential') return field(label, value ? 'да' : 'нет');
   if (key === 'attachedRefs' && Array.isArray(value)) return field(label, `строк: ${value.length}`);
   if (key === 'customFields') return field(label, 'изменены');
-  return field(label, typeof value === 'string' ? clip(value, 300) : String(value));
+  return field(label, typeof value === 'string' ? value : String(value));
 }
 
 export const lettersSetMainDocumentTool = defineTool({

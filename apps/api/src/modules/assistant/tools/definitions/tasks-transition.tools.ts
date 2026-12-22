@@ -7,7 +7,6 @@ import {
   asArray,
   asRecord,
   asTyped,
-  clip,
   date,
   entityLink,
   finalize,
@@ -175,7 +174,7 @@ export const tasksTransitionTool = defineTool({
         field('Переход', transition?.name),
         field('Новая стадия', transition?.toStageName),
         field('Требует заполнить', transition?.requirements),
-        field('Описание', values?.description ? clip(values.description, 400) : null),
+        field('Описание', values?.description),
         field('Срок', values?.deadline ? date(values.deadline) : null),
         field('Исполнитель', values?.assigneeId ? (assignee ?? `id ${values.assigneeId}`) : null),
         field(
@@ -183,15 +182,15 @@ export const tasksTransitionTool = defineTool({
           values?.plannedMinutes !== undefined ? String(values.plannedMinutes) : null,
         ),
         field('Атрибуты', customFieldsLine(values?.customFields, attributeNames)),
-        field('Итог', form?.result?.text ? clip(form.result.text, 400) : null),
+        field('Итог', form?.result?.text),
         field(
           'Трудозатраты',
           time
             ? `${time.minutes} мин, ${time.date}${time.comment ? `, ${time.comment}` : ''}`
             : null,
         ),
-        field('Комментарий', comment ? clip(comment, 400) : null),
-        field('Обход гейта', input.reason ? clip(input.reason, 300) : null),
+        field('Комментарий', comment),
+        field('Обход гейта', input.reason),
         field('Ограничения', transition?.blocked),
       ]);
     },
@@ -286,7 +285,7 @@ function customFieldsLine(value: unknown, names: ReadonlyMap<string, string>): s
   const rows = Object.entries(record).map(
     ([key, raw]) => `${names.get(key) ?? key}: ${valueText(raw)}`,
   );
-  return rows.length > 0 ? clip(rows.join('; '), 600) : null;
+  return rows.length > 0 ? rows.join('; ') : null;
 }
 
 function valueText(raw: unknown): string {

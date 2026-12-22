@@ -4,7 +4,7 @@ import type { ExecuteLetterTransitionResult } from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
 import type { ToolContext } from '../tool-definition.js';
-import { asArray, asRecord, asTyped, clip, str } from '../projections.js';
+import { asArray, asRecord, asTyped, str } from '../projections.js';
 import { field, fieldsOf, humanDate, shortId, userName } from './write-cards.js';
 import { lettersMeta } from './meta/letters.meta.js';
 
@@ -108,7 +108,7 @@ export const lettersTransitionTool = defineTool({
         ),
         field('Действие', transition?.name ?? `id ${shortId(input.transitionId)}`),
         field('Новая стадия', transition?.toStageName),
-        field('Поручение', input.description ? clip(input.description, 500) : null),
+        field('Поручение', input.description),
         field('Исполнитель', assignee ?? input.assigneeId),
         field('Срок', humanDate(input.deadline)),
         field('Причина', input.reason),

@@ -1,13 +1,14 @@
-import type {
-  AssistantAction,
-  AssistantActionField,
-  AssistantActionState,
-  AssistantMemory,
-  AssistantCompaction,
-  AssistantMessage,
-  AssistantRun,
-  AssistantSession,
-  AssistantToolCall,
+import {
+  MESSAGE_TEXT_MAX_LENGTH,
+  type AssistantAction,
+  type AssistantActionField,
+  type AssistantActionState,
+  type AssistantMemory,
+  type AssistantCompaction,
+  type AssistantMessage,
+  type AssistantRun,
+  type AssistantSession,
+  type AssistantToolCall,
 } from '@nodus/contracts';
 
 import type {
@@ -156,7 +157,27 @@ function actionFields(value: unknown): AssistantActionField[] {
     const label = entry.label;
     const fieldValue = entry.value;
     if (typeof label !== 'string' || typeof fieldValue !== 'string') return [];
-    return [{ label: label.slice(0, 60), value: fieldValue.slice(0, 600) }];
+    const value = fieldValue.slice(0, 600);
+    const fullValue =
+      typeof entry.fullValue === 'string' && entry.fullValue.length > value.length
+        ? entry.fullValue.slice(0, MESSAGE_TEXT_MAX_LENGTH)
+        : undefined;
+    const rawLength = entry.fullLength;
+    const fullLength =
+      fullValue &&
+      typeof rawLength === 'number' &&
+      Number.isInteger(rawLength) &&
+      rawLength > fullValue.length
+        ? rawLength
+        : undefined;
+    return [
+      {
+        label: label.slice(0, 60),
+        value,
+        ...(fullValue ? { fullValue } : {}),
+        ...(fullLength ? { fullLength } : {}),
+      },
+    ];
   });
 }
 

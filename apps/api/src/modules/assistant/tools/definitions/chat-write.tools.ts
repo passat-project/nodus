@@ -7,7 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
-import { asArray, asRecord, asTyped, clip, str } from '../projections.js';
+import { asArray, asRecord, asTyped, str } from '../projections.js';
 import { conversationTitle, field, fieldsOf, shortId, userName } from './write-cards.js';
 import { chatMeta } from './meta/chat.meta.js';
 
@@ -98,7 +98,7 @@ export const chatSendTool = defineTool({
       const title = await conversationTitle(ctx, input.conversationId);
       return fieldsOf([
         field('Беседа', title ?? `id ${shortId(input.conversationId)}`),
-        field('Текст', clip(input.text, 600)),
+        field('Текст', input.text),
       ]);
     },
     consequences:
@@ -187,7 +187,7 @@ export const chatDirectMessageTool = defineTool({
       const name = await userName(ctx, input.userId);
       return fieldsOf([
         field('Кому', name ?? input.userId),
-        field('Текст', clip(input.text, 600)),
+        field('Текст', input.text),
         field('Чат', 'существующий личный чат или будет создан'),
       ]);
     },

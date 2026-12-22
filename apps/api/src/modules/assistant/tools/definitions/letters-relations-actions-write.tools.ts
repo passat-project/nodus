@@ -9,7 +9,7 @@ import {
 
 import { defineTool } from '../tool-definition.js';
 import type { ToolContext } from '../tool-definition.js';
-import { asArray, asRecord, clip, str } from '../projections.js';
+import { asArray, asRecord, str } from '../projections.js';
 import { field, fieldsOf, formValues, letterLabel, shortId } from './write-cards.js';
 import { letterEntity, successText } from './letters-write-cards.js';
 import { lettersPartsMeta } from './meta/letters-parts.meta.js';
@@ -114,7 +114,7 @@ export const lettersPressActionTool = defineTool({
         field('Действие', await actionName(ctx, input.letterId, input.actionId)),
         field('Окно', formValues(input.form)),
         field('Обход блокировки', input.override ? 'да' : null),
-        field('Причина', input.reason ? clip(input.reason, 300) : null),
+        field('Причина', input.reason),
       ]),
     consequences:
       'Действие зафиксируется в истории письма; статус письма не изменится. Автоматической отмены нет.',
