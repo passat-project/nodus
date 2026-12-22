@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
 
 import {
   containsMarkdownTable,
@@ -134,5 +135,21 @@ describe('tryHandleTablePaste', () => {
         '',
       ),
     ).toBe(false);
+  });
+
+  it('обрезает fallback сверхкрупной HTML-таблицы без разрыва суррогатной пары (#1702)', () => {
+    const insertContent = vi.fn().mockReturnValue({ run: () => true });
+    const preventDefault = vi.fn();
+    const editor = {
+      chain: () => ({ focus: () => ({ insertContent }) }),
+    };
+    const htmlHuge = `<table>${'<tr><td>x</td></tr>'.repeat(201)}</table>`;
+    // Эмодзи занимает 2 UTF-16 code units и приходится ровно на границу 16000.
+    const plain = `${'a'.repeat(MESSAGE_TEXT_MAX_LENGTH - 1)}😀хвост`;
+    expect(tryHandleTablePaste(editor, { preventDefault }, plain, htmlHuge)).toBe(true);
+    const text = (insertContent.mock.calls[0]![0] as { text: string }).text;
+    expect(text).toBe('a'.repeat(MESSAGE_TEXT_MAX_LENGTH - 1));
+    expect(text.length).toBeLessThanOrEqual(MESSAGE_TEXT_MAX_LENGTH);
+    expect(text.charCodeAt(text.length - 1)).toBe('a'.charCodeAt(0));
   });
 });

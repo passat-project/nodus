@@ -4,7 +4,7 @@ import type { ProjectDetail, ProjectNode } from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
 import type { ToolContext } from '../tool-definition.js';
-import { asArray, asRecord, asTyped, clip, str } from '../projections.js';
+import { asArray, asRecord, asTyped, str } from '../projections.js';
 import { field, fieldsOf, projectName, shortId, userName } from './write-cards.js';
 import { projectsMeta } from './meta/projects.meta.js';
 
@@ -66,14 +66,7 @@ export const projectsUpdateTool = defineTool({
       return fieldsOf([
         field('Проект', name ?? input.id),
         field('Новое название', input.name),
-        field(
-          'Описание',
-          input.description === null
-            ? 'очистить описание'
-            : input.description
-              ? clip(input.description, 400)
-              : null,
-        ),
+        field('Описание', input.description === null ? 'очистить описание' : input.description),
       ]);
     },
     consequences:

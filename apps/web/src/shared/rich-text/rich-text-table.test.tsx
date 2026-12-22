@@ -78,7 +78,7 @@ describe('spreadsheetSafeCell', () => {
       const htmlText = await htmlBlob!.text();
       const plainText = await textBlob!.text();
       expect(htmlText).toContain('mso-number-format');
-      expect(htmlText).toContain("'&#61;CMD|&lt;x&gt;".replace('&#61;', '='));
+      expect(htmlText).toContain("'=CMD|&lt;x&gt;");
       expect(plainText).toBe("Имя\n'=CMD|<x>");
     } finally {
       Object.defineProperty(globalThis, 'ClipboardItem', {

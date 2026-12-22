@@ -219,6 +219,28 @@ describe('карточка действия и байпас (Ф2, #899, ADR-0048
     ).toBe(false);
   });
 
+  it('поле карточки: полный текст fullValue не длиннее лимита сообщения (#1701)', () => {
+    expect(
+      assistantActionSchema.parse({
+        ...action,
+        fields: [
+          {
+            label: 'Текст',
+            value: 'а'.repeat(600),
+            fullValue: 'а'.repeat(700),
+            fullLength: 20_000,
+          },
+        ],
+      }).fields[0],
+    ).toMatchObject({ fullLength: 20_000 });
+    expect(
+      assistantActionSchema.safeParse({
+        ...action,
+        fields: [{ label: 'Текст', value: 'коротко', fullValue: 'а'.repeat(16_001) }],
+      }).success,
+    ).toBe(false);
+  });
+
   it('сообщение несёт карточки действий', () => {
     const withAction = { ...message, actions: [action] };
     expect(assistantMessageSchema.parse(withAction).actions).toHaveLength(1);

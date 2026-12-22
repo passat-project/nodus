@@ -10,6 +10,8 @@ import { AlertTriangle, Check, Copy, Info, Lightbulb } from 'lucide-react';
 import { ui, type KbCalloutKind } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { normalizeKbHref, parseKbPageHref } from '../../../shared/lib/kb-page-link.js';
+
 const t = ui.kb;
 
 /** Результат разбора ссылки в статье БЗ: нормализованный href и тип внутреннего перехода (#1543). */
@@ -26,13 +28,8 @@ export interface KbMarkdownLinkInfo {
  * и определяет, должна ли ссылка открываться внутри портала или в новой вкладке.
  */
 export function resolveKbMarkdownLink(href: string): KbMarkdownLinkInfo {
-  const normalizedHref =
-    /^\/kb\/(?:pages|spaces)\/[0-9a-f-]{36}(?:#[a-z0-9]+(?:-[a-z0-9]+)*)?$/i.test(href)
-      ? `/company${href.toLowerCase()}`
-      : href;
-  const pageMatch = /^\/company\/kb\/pages\/([0-9a-f-]{36})(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/i.exec(
-    normalizedHref,
-  );
+  const normalizedHref = normalizeKbHref(href);
+  const kbPage = parseKbPageHref(href);
   const spaceMatch = /^\/company\/kb\/spaces\/([0-9a-f-]{36})$/i.exec(normalizedHref);
   const cardMatch = /^\?cards=(task|letter|project|employee|messenger):([0-9a-f-]{36})$/i.exec(
     href,
@@ -40,10 +37,10 @@ export function resolveKbMarkdownLink(href: string): KbMarkdownLinkInfo {
   const isAnchor = href.startsWith('#');
   return {
     normalizedHref,
-    kbPage: pageMatch ? { pageId: pageMatch[1]!, headingSlug: pageMatch[2]?.toLowerCase() } : null,
+    kbPage,
     kbSpaceId: spaceMatch ? spaceMatch[1]! : null,
     cardRef: cardMatch ? { kind: cardMatch[1]!, id: cardMatch[2]! } : null,
-    isInternal: Boolean(pageMatch) || Boolean(spaceMatch) || Boolean(cardMatch) || isAnchor,
+    isInternal: Boolean(kbPage) || Boolean(spaceMatch) || Boolean(cardMatch) || isAnchor,
   };
 }
 

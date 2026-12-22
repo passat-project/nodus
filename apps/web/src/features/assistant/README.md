@@ -159,7 +159,9 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 - `api/assistant-actions-api.ts` — решения по карточкам (выполнить/отмена/
   отменить), решения по пачке (`execute-all`/`cancel-all`/`continue`) и
   блокнот агента (#900).
-- `components/assistant-action-card.tsx` — карточка подтверждения записи.
+- `components/assistant-action-card.tsx` — карточка подтверждения записи;
+  усечённые поля показывают «Показаны первые N из M символов» (без учёта
+  многоточия) и раскрываются целиком до подтверждения (#1701).
 - `components/assistant-action-batch.tsx` — полоса пачки над карточками
   («Решено N из M», «Выполнить все», «Отменить все»).
 - `components/assistant-batch-strip.tsx` — липкая строка над композером
@@ -180,7 +182,8 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 - `components/assistant-markdown.tsx` — Markdown ответа (ADR-0045): GFM,
   санитайзер, без изображений, кнопка «Копировать».
 - `components/assistant-card-link.ts` — разбор внутреннего `?cards=kind:<uuid>`
-  для ссылок ответа и строк инструментов (внешний URL и не-UUID отсекаются).
+  и статьи БЗ (канон `/company/kb/pages/<uuid>` или легаси `/kb/pages/<uuid>` —
+  общий разбор `shared/lib/kb-page-link.ts`, #1561); внешний URL и не-UUID отсекаются.
 - `components/assistant-work-log.tsx` — ход работы: раскрыт вживую, одна
   строка-свёртка у готового ответа.
 - `components/assistant-compaction-chip.tsx` — живой чип «Сжатие контекста…» и

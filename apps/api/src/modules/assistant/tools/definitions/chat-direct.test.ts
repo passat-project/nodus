@@ -78,6 +78,12 @@ describe('chat.direct_message: личный чат и сообщение (#921)'
     );
   });
 
+  it('длинный текст уходит в карточку целиком — усечение делает карточка (#1701)', async () => {
+    const long = 'д'.repeat(700);
+    const fields = await chatDirectMessageTool.card!.fields({ userId: USER_ID, text: long }, ctx);
+    expect(fields.find((field) => field.label === 'Текст')?.value).toBe(long);
+  });
+
   it('undo: удаляет отправленное сообщение из чата, созданного первым шагом', () => {
     expect(
       chatDirectMessageTool.card!.undo!(

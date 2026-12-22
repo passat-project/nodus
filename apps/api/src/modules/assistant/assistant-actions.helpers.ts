@@ -1,4 +1,8 @@
-import { ASSISTANT_LIMITS } from '@nodus/contracts';
+import {
+  ASSISTANT_LIMITS,
+  MESSAGE_TEXT_MAX_LENGTH,
+  type AssistantActionField,
+} from '@nodus/contracts';
 import type { PinoLogger } from 'nestjs-pino';
 
 import type { AuditRepository } from '../../core/audit/audit.repository.js';
@@ -21,12 +25,15 @@ export { executeActionUndo } from './assistant-actions-undo.helper.js';
 /** Потолок краткого результата карточки (как у строки вызова в ленте). */
 const RESULT_PREVIEW_CHARS = 600;
 
+/** Потолок предпросмотра поля карточки; длиннее — полный текст в `fullValue` (#1701). */
+const ACTION_FIELD_PREVIEW_CHARS = 600;
+
 /** Сборка карточки подтверждения: сбой дочитывания имени не мешает подтверждению. */
 export async function buildActionCard(
   tool: AssistantToolDefinition,
   input: Record<string, unknown>,
   ctx: ToolContext,
-): Promise<{ summary: string; fields: ToolActionField[] }> {
+): Promise<{ summary: string; fields: AssistantActionField[] }> {
   const card = tool.card!;
   let summary: string;
   try {
@@ -45,10 +52,22 @@ export async function buildActionCard(
     fields: fields
       .filter((field) => field.label.trim() && field.value.trim())
       .slice(0, 24)
-      .map((field) => ({
-        label: clipText(field.label, 60),
-        value: clipText(field.value, 600),
-      })),
+      .map((field) => {
+        const value = clipText(field.value, ACTION_FIELD_PREVIEW_CHARS);
+        return {
+          label: clipText(field.label, 60),
+          value,
+          ...(value !== field.value
+            ? {
+                fullValue: safeSliceUtf16(field.value, MESSAGE_TEXT_MAX_LENGTH),
+                // Полную длину храним только когда значение не помещается в потолок fullValue.
+                ...(field.value.length > MESSAGE_TEXT_MAX_LENGTH
+                  ? { fullLength: field.value.length }
+                  : {}),
+              }
+            : {}),
+        };
+      }),
   };
 }
 
@@ -270,6 +289,18 @@ export async function finalizeActionOutcome(input: {
   return failed;
 }
 
+/** Обрезает строку по UTF-16 без разрыва суррогатной пары на конце. */
+function safeSliceUtf16(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+/** Сокращает строку до заданного лимита с многоточием без разрыва эмодзи. */
 function clipText(text: string, limit: number): string {
-  return text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`;
+  return text.length <= limit ? text : `${safeSliceUtf16(text, limit - 1).trimEnd()}…`;
 }

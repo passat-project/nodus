@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { FastForward, Loader2, Mic, Pause, Play, Rewind, X } from 'lucide-react';
+import { FastForward, Loader2, Mic, Play, Rewind, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { PauseGlyph } from '../../ui/pause-glyph.js';
 import { useChatHostNavigation } from '../chat-host.js';
 import { useJumpStore } from '../jump-store.js';
 import { formatVoiceDuration, formatVoiceSpeed } from './voice-format.js';
@@ -121,7 +122,7 @@ export function VoiceMiniPlayer({
           {loading ? (
             <Loader2 className="size-3.5 animate-spin" strokeWidth={2} />
           ) : playing ? (
-            <Pause className="size-3.5 fill-current" strokeWidth={1.75} />
+            <PauseGlyph className="size-3.5" />
           ) : (
             <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.75} />
           )}
