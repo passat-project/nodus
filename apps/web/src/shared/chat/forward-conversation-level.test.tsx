@@ -41,6 +41,7 @@ vi.mock('./conversation-avatar.js', () => ({ ConversationAvatar: () => null }));
 vi.mock('./conversations.js', () => ({
   conversationTitle: (conversation: ConversationListItem) => conversation.title ?? 'Чат',
   conversationSubtitle: () => 'подзаголовок',
+  isDeactivatedDirect: () => false,
   isNotesConversation: (conversation: ConversationListItem) => conversation.id === 'notes',
   sortByActivity: (items: ConversationListItem[]) => items,
 }));
