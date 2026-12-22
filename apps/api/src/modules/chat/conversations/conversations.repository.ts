@@ -365,24 +365,33 @@ export class ConversationsRepository {
       searchUserIds?: string[];
     },
     tx?: TransactionClient,
-  ): Promise<Array<{ userId: string; role: string; joinedAt: Date }>> {
+  ): Promise<Array<{ userId: string; role: string; joinedAt: Date; joinedAtCursor?: string }>> {
     const client = this.client(tx);
     const conditions: Prisma.Sql[] = [Prisma.sql`conversation_id = ${conversationId}::uuid`];
     if (opts.searchUserIds !== undefined) {
       conditions.push(Prisma.sql`user_id = ANY(${opts.searchUserIds}::uuid[])`);
     }
     if (opts.cursor) {
+      // Курсор обязан совпадать с направлением ORDER BY ... ASC (`>`), иначе
+      // вторая страница возвращает предыдущие строки. Поле `joinedAtCursor` приходит
+      // из PostgreSQL с микросекундами (`to_char(..., 'US')`), поэтому не теряет
+      // точность в `Date.toISOString()` и не зависит от состояния граничной строки (#1753).
       conditions.push(Prisma.sql`(
         CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
         joined_at, user_id
-      ) < (
+      ) > (
         ${opts.cursor.rank},
         ${opts.cursor.joinedAt}::timestamptz,
         ${opts.cursor.userId}::uuid
       )`);
     }
-    return client.$queryRaw<Array<{ userId: string; role: string; joinedAt: Date }>>(Prisma.sql`
-      SELECT user_id AS "userId", role, joined_at AS "joinedAt"
+    return client.$queryRaw<
+      Array<{ userId: string; role: string; joinedAt: Date; joinedAtCursor: string }>
+    >(Prisma.sql`
+      SELECT user_id AS "userId",
+             role,
+             joined_at AS "joinedAt",
+             to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "joinedAtCursor"
       FROM conversation_members
       WHERE ${Prisma.join(conditions, ' AND ')}
       ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at, user_id

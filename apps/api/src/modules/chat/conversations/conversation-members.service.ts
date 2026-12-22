@@ -41,7 +41,7 @@ import { ConversationMembersRepository } from './conversation-members.repository
  *  ролей зеркалят ORDER BY listMembersPage. */
 const memberCursorSchema = z.object({
   rank: z.number().int().min(0).max(2),
-  joinedAt: z.string(),
+  joinedAt: z.iso.datetime(),
   userId: z.string().uuid(),
 });
 
@@ -109,7 +109,7 @@ export class ConversationMembersService {
         hasMore && last
           ? encodeCursor({
               rank: SORT_RANK[last.role] ?? 2,
-              joinedAt: last.joinedAt.toISOString(),
+              joinedAt: last.joinedAtCursor ?? last.joinedAt.toISOString(),
               userId: last.userId,
             })
           : null,
