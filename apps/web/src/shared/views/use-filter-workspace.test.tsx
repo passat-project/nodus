@@ -164,14 +164,26 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
   });
 
   it('обрабатывает applyAdvancedTree, видимые поля, saveFilter, deleteFilter и applyDefaultsForAll', async () => {
-    const wsData = makeWorkspaceResponse({
+    const CREATED_ID = '00000000-0000-0000-0000-000000000199';
+    let wsData = makeWorkspaceResponse({
       effectivePin: { kind: 'view', viewId: PERSONAL_VIEW.id },
     });
     mocks.api.mockImplementation(
       async (path: string, init?: { method?: string; body?: unknown }) => {
         if (path.startsWith('/views/workspace')) return wsData;
-        if (path === '/views' && init?.method === 'POST')
-          return { ...PERSONAL_VIEW, id: '00000000-0000-0000-0000-000000000199' };
+        if (path === '/views' && init?.method === 'POST') {
+          const created = { ...PERSONAL_VIEW, id: CREATED_ID };
+          wsData = { ...wsData, views: [...wsData.views, created] };
+          return created;
+        }
+        if (path.startsWith('/views/') && init?.method === 'PATCH') {
+          const promoted = { ...PERSONAL_VIEW, id: CREATED_ID, level: 'company' as const };
+          wsData = {
+            ...wsData,
+            views: wsData.views.map((v) => (v.id === CREATED_ID ? promoted : v)),
+          };
+          return promoted;
+        }
         if (path.startsWith('/views/prefs/')) return wsData;
         if (path === '/views/company-defaults/apply') return wsData;
         return undefined;
@@ -219,6 +231,8 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
       await result.current.applyDefaultsForAll({
         applyDefaultFilter: true,
         applyVisibleFields: true,
+        targetViewId: '00000000-0000-0000-0000-000000000199',
+        promoteActivePersonalView: true,
       });
       await result.current.deleteFilter('00000000-0000-0000-0000-000000000199');
     });

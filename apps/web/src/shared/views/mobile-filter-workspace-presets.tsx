@@ -17,6 +17,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { sameFilterState, type FilterState } from './list-filters.js';
+import { PartialApplyDefaultError } from './use-filter-workspace-mutations.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset } from './use-list-toolbar.js';
 
@@ -48,6 +49,7 @@ export function MobileFilterWorkspacePresets({
   const [name, setName] = useState('');
   const [includeColumns, setIncludeColumns] = useState(false);
   const [forAll, setForAll] = useState(false);
+  const [setAsDefault, setSetAsDefault] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const p = filtersStrings.panel;
@@ -78,20 +80,38 @@ export function MobileFilterWorkspacePresets({
     if (!trimmed || busy) return;
     setBusy(true);
     try {
+      const isCompanySave = canCreateCompany && forAll;
       const created = await workspace.saveFilter({
         name: trimmed,
         includeColumns,
-        forAll: canCreateCompany && forAll,
+        forAll: isCompanySave,
+        ...(isCompanySave && setAsDefault ? { setAsDefault: true } : {}),
         ...(draftTree !== undefined ? { treeOverride: draftTree } : {}),
       });
       onSelectView(created);
       setName('');
       setIncludeColumns(false);
       setForAll(false);
+      setSetAsDefault(false);
       setSaving(false);
-      toast.success(listsStrings.panel.viewSaved);
-    } catch {
-      toast.error(listsStrings.panel.saveViewError);
+      toast.success(
+        isCompanySave && setAsDefault
+          ? filtersStrings.applyForAll.successToast
+          : listsStrings.panel.viewSaved,
+      );
+    } catch (err) {
+      if (err instanceof PartialApplyDefaultError) {
+        // Фильтр уже создан — выбираем его и закрываем форму, чтобы повторный клик не создал дубль (#1744).
+        onSelectView(err.view);
+        setName('');
+        setIncludeColumns(false);
+        setForAll(false);
+        setSetAsDefault(false);
+        setSaving(false);
+        toast.error(filtersStrings.applyForAll.errorToast);
+      } else {
+        toast.error(listsStrings.panel.saveViewError);
+      }
     } finally {
       setBusy(false);
     }
@@ -178,10 +198,28 @@ export function MobileFilterWorkspacePresets({
             <span>{p.includeColumnsLabel}</span>
           </label>
           {canCreateCompany ? (
-            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
-              <Checkbox checked={forAll} onCheckedChange={(v) => setForAll(v === true)} />
-              <span>{p.forAllEmployeesLabel}</span>
-            </label>
+            <>
+              <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
+                <Checkbox
+                  checked={forAll}
+                  onCheckedChange={(v) => {
+                    const next = v === true;
+                    setForAll(next);
+                    if (!next) setSetAsDefault(false);
+                  }}
+                />
+                <span>{p.forAllEmployeesLabel}</span>
+              </label>
+              {forAll ? (
+                <label className="ml-6 flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
+                  <Checkbox
+                    checked={setAsDefault}
+                    onCheckedChange={(v) => setSetAsDefault(v === true)}
+                  />
+                  <span>{p.setAsDefaultForAllLabel}</span>
+                </label>
+              ) : null}
+            </>
           ) : null}
           <div className="flex items-center justify-end gap-2">
             <Button

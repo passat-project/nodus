@@ -188,6 +188,19 @@ export class SavedViewsRepository {
   }
 }
 
+/**
+ * Проверяет, совместим ли `viewKey` общего корпоративного фильтра с поверхностью `targetViewKey`
+ * (единое правило видимости для `journalForWorkspace` и `FilterDefaultsService.applyForAll`, #1319).
+ */
+export function isCompanyViewCompatibleWithViewKey(
+  entity: string,
+  viewViewKey: string | null,
+  targetViewKey: string,
+): boolean {
+  if (viewViewKey === null || viewViewKey === targetViewKey) return true;
+  return entity === 'task' && viewViewKey === 'tasks';
+}
+
 /** Определяет уровень фильтра из рамки и явного `level` (#435, #1319). */
 export function resolveLevel(body: CreateSavedViewBody): ListViewLevel {
   switch (body.scope.kind) {

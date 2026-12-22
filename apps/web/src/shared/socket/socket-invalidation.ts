@@ -34,6 +34,7 @@ import {
   dispatchDomainInvalidation,
   handleAboutMeMembership,
 } from './socket-domain-invalidation.js';
+import { flushViewsWorkspaceEntityKey } from './views-invalidation.js';
 import {
   dispatchChatMetaInvalidation,
   pushProjectMessageSent,
@@ -88,6 +89,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
         invalidateConversationLists(queryClient);
         return;
       }
+      if (flushViewsWorkspaceEntityKey(queryClient, key)) return;
       void queryClient.invalidateQueries({ queryKey: key });
     },
     // Джиттер поверх окна (#1431): размазывает синхронный залп 170 клиентов на broadcast/list.

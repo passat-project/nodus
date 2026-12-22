@@ -9,19 +9,13 @@ import {
   type FilterRule,
   type SavedView,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { toast } from 'sonner';
 
+import { AdvancedFilterFooter } from './advanced-filter-footer.js';
 import {
   buildUpdateViewPatch,
   operatorsForFieldType,
@@ -29,6 +23,7 @@ import {
 } from './advanced-filter-rule-row.js';
 import { AdvancedFilterRulesBuilder } from './advanced-filter-rules-builder.js';
 import { AdvancedFilterSidebar } from './advanced-filter-sidebar.js';
+import type { ApplyForAllDraft } from './apply-defaults-target.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
@@ -63,7 +58,7 @@ export function AdvancedFilterDialog<T>({
   /** Секции «Группировка» и «Итоги» (перенесены целиком из поповера). */
   extSections?: ReactNode;
   onExportCsv?: () => void;
-  onOpenApplyForAll?: () => void;
+  onOpenApplyForAll?: (draft?: ApplyForAllDraft) => void;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
 }) {
@@ -267,58 +262,29 @@ export function AdvancedFilterDialog<T>({
           </div>
         </div>
 
-        <DialogFooter className="flex shrink-0 flex-row items-center justify-between border-t border-border px-5 py-3">
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setTree({ kind: 'group', logic: 'and', items: [] });
-                workspace.resetAll();
-              }}
-            >
-              {p.resetAll}
-            </Button>
-            {onExportCsv ? (
-              <Button type="button" variant="ghost" onClick={onExportCsv}>
-                {listsStrings.panel.exportCsv}
-              </Button>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2">
-            {workspace.canManageCompanyDefaults && onOpenApplyForAll ? (
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-muted-foreground hover:text-foreground"
-                onClick={onOpenApplyForAll}
-              >
-                {p.applyForAllBtn}
-              </Button>
-            ) : null}
-            {canUpdateExisting ? (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={!name.trim() || busy}
-                onClick={() => void handleSave(false)}
-              >
-                {s.save}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={!name.trim() || busy}
-              onClick={() => void handleSave(true)}
-            >
-              {canUpdateExisting ? s.saveAsNew : s.save}
-            </Button>
-            <Button type="button" onClick={handleApply}>
-              {s.apply}
-            </Button>
-          </div>
-        </DialogFooter>
+        <AdvancedFilterFooter
+          onReset={() => {
+            setTree({ kind: 'group', logic: 'and', items: [] });
+            workspace.resetAll();
+          }}
+          onExportCsv={onExportCsv}
+          onOpenApplyForAll={
+            canCreateCompany && onOpenApplyForAll
+              ? () =>
+                  onOpenApplyForAll({
+                    editingViewId,
+                    editingBuiltin,
+                    name,
+                    includeColumns,
+                    tree,
+                  })
+              : undefined
+          }
+          canUpdateExisting={canUpdateExisting}
+          canSave={Boolean(name.trim()) && !busy}
+          onSave={(asNew) => void handleSave(asNew)}
+          onApply={handleApply}
+        />
       </DialogContent>
     </Dialog>
   );

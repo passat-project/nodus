@@ -108,6 +108,12 @@ describe('WorkspaceFilterPanel (#1319)', () => {
     expect(onOpenApply).toHaveBeenCalledTimes(1);
   });
 
+  it('скрывает «Применить для всех» при canCreateCompanyFilter: false (проект/реестр)', () => {
+    const ws = makeWorkspace({ canManageCompanyDefaults: true, canCreateCompanyFilter: false });
+    renderPanel(ws);
+    expect(screen.queryByText(filtersStrings.panel.applyForAllBtn)).toBeNull();
+  });
+
   it('кнопка скрытия поля вызывает hideVisibleField', () => {
     const hideVisibleField = vi.fn();
     const ws = makeWorkspace({ hideVisibleField });

@@ -5,6 +5,7 @@ import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import type { ApplyForAllDraft } from './apply-defaults-target.js';
 import type { FilterPanelExt } from './filter-panel.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
@@ -41,7 +42,7 @@ export interface MobileListToolbarProps<T> {
   advancedExtSections?: ReactNode;
   onExportCsv?: () => void;
   hasActiveExt?: boolean;
-  onOpenApplyForAll?: () => void;
+  onOpenApplyForAll?: (draft?: ApplyForAllDraft) => void;
   /** Один компактный контрол в той же строке слева от поиска (напр. «Портфели ▾», #1283). */
   mobileInlineStart?: ReactNode;
   /** Непереносимая полоса пикеров под строкой поиска (напр. «Все типы ▾» + «Все мои ▾» в Задачах). */
