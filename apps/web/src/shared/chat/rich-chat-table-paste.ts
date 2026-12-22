@@ -157,6 +157,17 @@ export function hasSelectionAncestor(
   return false;
 }
 
+/** Безопасно обрезает строку по длине UTF-16 без разрыва суррогатной пары на конце (#1702). */
+function safeSliceUtf16(value: string, maxLen: number): string {
+  if (value.length <= maxLen) return value;
+  let end = maxLen;
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 /** Минимальный контракт редактора для безопасной вставки таблиц из буфера обмена. */
 interface TablePasteEditorLike {
   markdown?: { parse: (md: string) => { content?: Content[] } };
@@ -181,7 +192,7 @@ export function tryHandleTablePaste(
   if (!editor) return false;
   if (isOversizedHtmlTable(html)) {
     event.preventDefault();
-    const safePlain = plain.slice(0, MESSAGE_TEXT_MAX_LENGTH);
+    const safePlain = safeSliceUtf16(plain, MESSAGE_TEXT_MAX_LENGTH);
     if (safePlain) editor.chain().focus().insertContent({ type: 'text', text: safePlain }).run();
     return true;
   }
