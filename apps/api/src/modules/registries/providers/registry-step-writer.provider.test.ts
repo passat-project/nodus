@@ -268,37 +268,29 @@ describe('RegistryStepWriterProvider (#636)', () => {
     };
 
     // Видимая задача A в том же проекте → строка находится и обновляется (в т.ч. через ref_field).
+    const tx = {} as TransactionClient;
     const ok = makeProvider({ rows: [rowFromTaskA], visibleForeign: true });
-    expect(
-      (await ok.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup)).map(
-        (r) => r.id,
-      ),
-    ).toEqual([rowFromTaskA.id]);
+    const res1 = await ok.provider.updateMatchingRowsFromStep(tx, lookup);
+    expect(res1.map((r) => r.id)).toEqual([rowFromTaskA.id]);
     expect(ok.access?.isRowContextVisible).toHaveBeenCalledWith(
       rowFromTaskA,
       { id: CTX.actorId, permissions: [] },
       { fresh: true },
     );
-    expect(
-      (
-        await ok.provider.updateMatchingRowsFromStep({} as TransactionClient, {
-          ...lookup,
-          scope: 'ref_field',
-          refRowId: rowFromTaskA.id,
-          where: [],
-        })
-      ).map((r) => r.id),
-    ).toEqual([rowFromTaskA.id]);
+    const refLookup = {
+      ...lookup,
+      scope: 'ref_field' as const,
+      refRowId: rowFromTaskA.id,
+      where: [],
+    };
+    const res2 = await ok.provider.updateMatchingRowsFromStep(tx, refLookup);
+    expect(res2.map((r) => r.id)).toEqual([rowFromTaskA.id]);
 
     // Скрытая/конфиденциальная задача A → 0 строк; без RegistryAccessService → fail-closed 0 строк.
     const hidden = makeProvider({ rows: [rowFromTaskA], visibleForeign: false });
-    expect(
-      await hidden.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup),
-    ).toEqual([]);
+    expect(await hidden.provider.updateMatchingRowsFromStep(tx, lookup)).toEqual([]);
     const noAccess = makeProvider({ rows: [rowFromTaskA], withAccess: false });
-    expect(
-      await noAccess.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup),
-    ).toEqual([]);
+    expect(await noAccess.provider.updateMatchingRowsFromStep(tx, lookup)).toEqual([]);
   });
 
   it('scope=all и scope=ref_field из проекта не затрагивают общепортальные строки', async () => {
