@@ -106,7 +106,7 @@ jobs:
           # приезжает в скрипт искажённым и валит проверку формата.
           MSYS_NO_PATHCONV: '1'
         run: |
-          node scripts/desktop-manifest.mjs --notes "$NOTES" --url-prefix "/desktop/releases/$VERSION/" --out "$OUT/latest.json"
+          node scripts/desktop-manifest.mjs --notes="$NOTES" --url-prefix="/desktop/releases/$VERSION/" --out="$OUT/latest.json"
           B=apps/desktop/src-tauri/target/release/bundle
           cp "$B/nsis/Nodus_${VERSION}_x64-setup.exe" "$B/nsis/Nodus_${VERSION}_x64-setup.exe.sig" "$OUT/"
           if compgen -G "$B/msi/Nodus_${VERSION}_x64*.msi" > /dev/null; then

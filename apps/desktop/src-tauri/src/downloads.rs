@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -28,21 +29,89 @@ const MAX_DATA_URL_LEN: usize = 10 * 1024 * 1024;
 pub(crate) const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Время жизни незавершённой записи в `ACTIVE_TRANSFERS` (защита от утечки).
 const TRANSFER_TTL: Duration = Duration::from_secs(30 * 60);
+/// Время жизни отметки отклонённого в `on_download` URL (W15-08).
+const REJECTED_TTL: Duration = Duration::from_secs(60);
 
 struct TransferSlot {
     id: String,
     started: Instant,
+    epoch: u64,
 }
 
-/// Активные загрузки в процессе: сопоставление `url -> [(transfer_id, started)]`,
+/// Монотонная эпоха сессии загрузок (инкрементируется в `clear_session_ui` и смене сервера):
+/// не даёт незавершённой загрузке прежнего пользователя попасть в `downloads.json` после выхода.
+static DOWNLOAD_SESSION_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// Активные загрузки в процессе: сопоставление `url -> [(transfer_id, started, epoch)]`,
 /// чтобы `download-started`, `download-progress` и `download-finished` шли под
 /// одним идентификатором (FIFO).
 static ACTIVE_TRANSFERS: Mutex<Option<HashMap<String, Vec<TransferSlot>>>> = Mutex::new(None);
+
+/// URL, отклонённые в `on_download` или отменённые по лимиту размера: когда wry
+/// следом присылает `DownloadEvent::Finished { success: false }`, мы не воруем слот
+/// живой загрузки того же URL и не пишем мусорную ошибку в реестр (W15-08).
+static REJECTED_TRANSFERS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
 
 fn transfers() -> MutexGuard<'static, Option<HashMap<String, Vec<TransferSlot>>>> {
     ACTIVE_TRANSFERS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn rejected() -> MutexGuard<'static, Option<HashMap<String, Vec<Instant>>>> {
+    REJECTED_TRANSFERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Текущая эпоха сессии загрузок (W15-09).
+pub(crate) fn session_epoch() -> u64 {
+    DOWNLOAD_SESSION_EPOCH.load(Ordering::Acquire)
+}
+
+/// Сброс активных загрузок при выходе или смене сервера (W15-09):
+/// инкрементирует эпоху и очищает очереди, отсекая in-flight `notify_finished`.
+pub(crate) fn reset_session() {
+    DOWNLOAD_SESSION_EPOCH.fetch_add(1, Ordering::AcqRel);
+    if let Some(map) = transfers().as_mut() {
+        map.clear();
+    }
+    if let Some(map) = rejected().as_mut() {
+        map.clear();
+    }
+}
+
+/// Пометить URL как отклонённый в `on_download` / `download_progress`, чтобы последующий
+/// `DownloadEvent::Finished { success: false }` не трогал живые слоты и `downloads.json`.
+pub(crate) fn mark_rejected(url: &str) {
+    let mut guard = rejected();
+    let map = guard.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    map.retain(|_, list| {
+        list.retain(|ts| now.saturating_duration_since(*ts) < REJECTED_TTL);
+        !list.is_empty()
+    });
+    map.entry(url.to_string()).or_default().push(now);
+}
+
+fn consume_rejected(url: &str) -> bool {
+    let mut guard = rejected();
+    let Some(map) = guard.as_mut() else {
+        return false;
+    };
+    let now = Instant::now();
+    if let Some(list) = map.get_mut(url) {
+        list.retain(|ts| now.saturating_duration_since(*ts) < REJECTED_TTL);
+        if !list.is_empty() {
+            list.remove(0);
+            if list.is_empty() {
+                map.remove(url);
+            }
+            return true;
+        }
+        map.remove(url);
+    }
+    false
 }
 
 fn prune_stale(map: &mut HashMap<String, Vec<TransferSlot>>) {
@@ -102,12 +171,14 @@ pub(crate) fn is_download_url_allowed(app: &AppHandle, url: &Url) -> bool {
 /// Зарегистрировать старт загрузки и вернуть её свежий UUID.
 fn register_transfer(url: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
+    let epoch = session_epoch();
     let mut guard = transfers();
     let map = guard.get_or_insert_with(HashMap::new);
     prune_stale(map);
     map.entry(url.to_string()).or_default().push(TransferSlot {
         id: id.clone(),
         started: Instant::now(),
+        epoch,
     });
     id
 }
@@ -118,22 +189,43 @@ pub(crate) fn active_transfer_id(url: &str) -> Option<String> {
     guard.as_ref()?.get(url)?.last().map(|s| s.id.clone())
 }
 
-/// Забрать UUID при завершении загрузки (FIFO); если старт не фиксировался —
-/// создаём новый UUID, чтобы запись реестра всё равно была валидной.
-fn take_transfer_id(url: &str) -> String {
+/// Забрать `(id, epoch)` зарегистрированной загрузки (FIFO); `None` — загрузка не
+/// регистрировалась или была сброшена при `reset_session()`.
+fn take_transfer(url: &str) -> Option<(String, u64)> {
     let mut guard = transfers();
-    if let Some(map) = guard.as_mut() {
-        if let Some(queue) = map.get_mut(url) {
-            if !queue.is_empty() {
-                let slot = queue.remove(0);
-                if queue.is_empty() {
-                    map.remove(url);
-                }
-                return slot.id;
-            }
-        }
+    let map = guard.as_mut()?;
+    let queue = map.get_mut(url)?;
+    if queue.is_empty() {
+        map.remove(url);
+        return None;
     }
-    uuid::Uuid::new_v4().to_string()
+    let slot = queue.remove(0);
+    if queue.is_empty() {
+        map.remove(url);
+    }
+    Some((slot.id, slot.epoch))
+}
+
+/// Освободить слот и завершить неуспехом загрузку, отменённую по превышению `MAX_DOWNLOAD_BYTES`
+/// (идемпотентно относительно возможного последующего `DownloadEvent::Finished`, W15-08).
+pub(crate) fn cancel_transfer(app: &AppHandle, url: &str) {
+    let Some((id, epoch)) = take_transfer(url) else {
+        return;
+    };
+    mark_rejected(url);
+    if epoch != session_epoch() {
+        return;
+    }
+    let file_name = Url::parse(url)
+        .ok()
+        .and_then(|u| url_file_name(&u))
+        .unwrap_or_else(|| "Файл".into());
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        download_registry::record_finished_for_epoch(
+            &app, epoch, id, &file_name, None, false, None,
+        );
+    });
 }
 
 /// Обрезать имя файла по числу символов (не байтов — не рвём кириллицу).
@@ -163,10 +255,19 @@ pub(crate) fn notify_started(app: &AppHandle, url: &Url, path: &Path) {
     );
 }
 
-/// Сообщить о завершённой загрузке (#1038, #1358): читаем размер готового файла
-/// на диске, пишем запись в реестр `downloads.json` и пушим `download-finished`
-/// порталу с тем же `id`, что уходил в `download-started`.
+/// Сообщить о завершённой загрузке (#1038, #1358, W15-08, W15-09): игнорирует отклонённые
+/// в `on_download` / `download_progress` загрузки и загрузки из прошлых сессий (`epoch`).
 pub(crate) fn notify_finished(app: &AppHandle, url: &Url, path: Option<PathBuf>, success: bool) {
+    if !success && consume_rejected(url.as_str()) {
+        return;
+    }
+    let Some((id, epoch)) = take_transfer(url.as_str()) else {
+        // Слот уже очищен при выходе/смене сервера или старт был отклонён — не пишем в реестр.
+        return;
+    };
+    if epoch != session_epoch() {
+        return;
+    }
     let file_name = path
         .as_ref()
         .and_then(|p| p.file_name())
@@ -182,8 +283,9 @@ pub(crate) fn notify_finished(app: &AppHandle, url: &Url, path: Option<PathBuf>,
         None
     };
     let path_str = path.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let id = take_transfer_id(url.as_str());
-    download_registry::record_finished(app, id, &file_name, path_str, success, size_bytes);
+    download_registry::record_finished_for_epoch(
+        app, epoch, id, &file_name, path_str, success, size_bytes,
+    );
 }
 
 /// Имя файла из URL — запасной вариант, если WebView2 не отдал путь
@@ -382,8 +484,24 @@ mod tests {
         let second = register_transfer(url);
         assert_ne!(first, second);
         assert_eq!(active_transfer_id(url).as_deref(), Some(second.as_str()));
-        assert_eq!(take_transfer_id(url), first);
-        assert_eq!(take_transfer_id(url), second);
+        assert_eq!(
+            take_transfer(url).map(|(id, _)| id).as_deref(),
+            Some(first.as_str())
+        );
+        assert_eq!(
+            take_transfer(url).map(|(id, _)| id).as_deref(),
+            Some(second.as_str())
+        );
         assert!(active_transfer_id(url).is_none());
+
+        // Отклонённый URL поглощается consume_rejected и не трогает чужие слоты.
+        let live = register_transfer(url);
+        mark_rejected(url);
+        assert!(consume_rejected(url));
+        assert!(!consume_rejected(url));
+        assert_eq!(
+            take_transfer(url).map(|(id, _)| id).as_deref(),
+            Some(live.as_str())
+        );
     }
 }

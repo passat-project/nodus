@@ -70,6 +70,8 @@ export interface SendInTxParams {
   mentionMatches: string[];
   everMentioned: string[];
   confidential: boolean;
+  /** Маскировать ли содержимое десктоп-попапа по политике ADR-0064 (W15-12). */
+  masked?: boolean;
   skipOcr: boolean;
   /** Можно ли рассылать `chat.project_activity` на весь состав проекта (false для restricted задач / черновиков писем). */
   broadcastProjectActivity?: boolean;
@@ -264,7 +266,7 @@ export async function executeSendInTx(
     urgent,
     mentionMatches,
     payloadMessage,
-    masked: confidential,
+    masked: params.masked ?? confidential,
   });
   if (conversation.projectId && !confidential) {
     let audience: string[] | null = null;

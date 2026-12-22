@@ -57,14 +57,6 @@ unsafe fn attach(
             return Ok(());
         }
         let operation = args.DownloadOperation()?;
-        let mut total = 0i64;
-        if operation.TotalBytesToReceive(&mut total).is_ok()
-            && total > 0
-            && (total as u64) > downloads::MAX_DOWNLOAD_BYTES
-        {
-            let _ = args.SetCancel(true);
-            return Ok(());
-        }
         let mut raw = PWSTR::null();
         if operation.Uri(&mut raw).is_err() {
             return Ok(());
@@ -74,6 +66,15 @@ unsafe fn attach(
         let url = Url::parse(&raw_url)
             .map(|parsed| parsed.to_string())
             .unwrap_or(raw_url);
+        let mut total = 0i64;
+        if operation.TotalBytesToReceive(&mut total).is_ok()
+            && total > 0
+            && (total as u64) > downloads::MAX_DOWNLOAD_BYTES
+        {
+            let _ = args.SetCancel(true);
+            downloads::cancel_transfer(&app, &url);
+            return Ok(());
+        }
         subscribe_progress(app.clone(), operation, url);
         Ok(())
     }));
@@ -97,6 +98,16 @@ fn subscribe_progress(app: AppHandle, operation: ICoreWebView2DownloadOperation,
             unsafe {
                 let _ = operation.TotalBytesToReceive(&mut total);
                 let _ = operation.BytesReceived(&mut received);
+            }
+            // Контролируем потолок размера и для chunked-потоков без Content-Length (W15-08).
+            if (received > 0 && (received as u64) > downloads::MAX_DOWNLOAD_BYTES)
+                || (total > 0 && (total as u64) > downloads::MAX_DOWNLOAD_BYTES)
+            {
+                unsafe {
+                    let _ = operation.Cancel();
+                }
+                downloads::cancel_transfer(&app, &url);
+                return Ok(());
             }
             if total > 0 && received >= 0 {
                 let percent = ((received as u64 * 100) / total as u64).min(100) as u8;

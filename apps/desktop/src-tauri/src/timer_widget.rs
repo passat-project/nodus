@@ -783,6 +783,9 @@ fn create_window(app: &AppHandle) {
     }
     match builder.build() {
         Ok(win) => {
+            // Получаем HWND ДО захвата мьютекса WIDGET: `win.hwnd()` с фонового потока
+            // синхронно обращается к главному event loop, избегаем AB-BA deadlock (W15-16).
+            let raw_hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
             let (hwnd_raw, gen) = {
                 let mut st = state();
                 st.creating = false;
@@ -799,8 +802,8 @@ fn create_window(app: &AppHandle) {
                 st.window_live = true;
                 st.ready = false;
                 st.generation = st.generation.wrapping_add(1);
-                if let Ok(handle) = win.hwnd() {
-                    st.hwnd = handle.0 as isize;
+                if raw_hwnd != 0 {
+                    st.hwnd = raw_hwnd;
                 }
                 (st.hwnd, st.generation)
             };
@@ -934,12 +937,14 @@ pub(crate) fn on_destroyed(app: &AppHandle) {
     let should_recreate = {
         let mut st = state();
         let payload = st.payload.clone();
+        let creating = st.creating;
         let next_gen = st.generation.wrapping_add(1);
         *st = fresh_state();
         st.dock = saved_dock;
         st.payload = payload;
+        st.creating = creating;
         st.generation = next_gen;
-        st.payload.is_some() && !st.creating
+        st.payload.is_some() && !creating
     };
     // Уничтожение окна с webview-ребёнком оставляет очередь ввода без фокуса
     // (winit #4345, #709) — возвращаем клавиатуру в портал.

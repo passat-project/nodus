@@ -90,20 +90,24 @@ export async function dispatchCreatedNotifications(opts: {
     }
   }
 
-  const maskCache = new Map<string, boolean>();
-  const resolveMasked = async (row: CreatedNotificationRow): Promise<boolean> => {
-    if (typeof service.shouldMask !== 'function') return false;
+  // Кэш in-flight промисов на пачку: при `Promise.all` по 170 получателям одного события
+  // `shouldMask` вызывается ровно 1 раз на уникальный ключ источника (исключает N+1 и нагрузку на пул).
+  const maskCache = new Map<string, Promise<boolean>>();
+  const resolveMasked = (row: CreatedNotificationRow): Promise<boolean> => {
+    if (typeof service.shouldMask !== 'function') return Promise.resolve(false);
     const effectiveSourceType = sourceType ?? (row.conversation_id ? 'conversation' : 'system');
     const key = `${effectiveSourceType}:${row.source_id}:${row.conversation_id ?? ''}`;
     const hit = maskCache.get(key);
     if (hit !== undefined) return hit;
-    const masked = await service.shouldMask({
-      source_type: effectiveSourceType,
-      source_id: row.source_id,
-      conversation_id: row.conversation_id,
-    });
-    maskCache.set(key, masked);
-    return masked;
+    const pending = service
+      .shouldMask({
+        source_type: effectiveSourceType,
+        source_id: row.source_id,
+        conversation_id: row.conversation_id,
+      })
+      .catch(() => true);
+    maskCache.set(key, pending);
+    return pending;
   };
 
   if (created.length === 1) {

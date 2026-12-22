@@ -24,13 +24,14 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs as nodeParseArgs } from 'node:util';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const args = parseCliArgs(process.argv.slice(2));
-
-writeManifest(args);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = parseCliArgs(process.argv.slice(2));
+  writeManifest(args);
+}
 
 /** Строгий разбор CLI-аргументов через `node:util` (W15-20): строковые значения,
- *  начинающиеся с `--`, не превращаются в boolean и не ломают `latest.json`. */
-function parseCliArgs(argv) {
+ *  начинающиеся с `-`/`--` (при передаче через `=`), не превращаются в boolean и не ломают `latest.json`. */
+export function parseCliArgs(argv) {
   let parsed;
   try {
     parsed = nodeParseArgs({

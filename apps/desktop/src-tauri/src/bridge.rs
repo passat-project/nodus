@@ -580,12 +580,15 @@ pub fn clear_session_ui(app: AppHandle) {
     popups::popup_close_all(app.clone());
     crate::timer_widget::close_for_session_reset(&app);
     badge::apply(&app, None);
+    crate::downloads::reset_session();
     {
         let state = app.state::<crate::state::ShellState>();
         let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.popup_avoid_rect = None;
+        inner.policy_epoch = inner.policy_epoch.wrapping_add(1);
         inner.file_servers_policy.clear();
-        inner.file_servers_policy_iat = 0;
+        // `file_servers_policy_iat` намеренно НЕ обнуляем: монотонный маркер привязан к
+        // серверу портала и защищает от отката снимка политики внутри одного сервера (W15-01).
         inner.file_servers_policy_exp = 0;
     }
     crate::download_registry::clear_all_sync(&app);

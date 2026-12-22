@@ -73,11 +73,14 @@ pub(crate) fn is_bidi_char(c: char) -> bool {
     )
 }
 
-/// Проверяет, относится ли имя сервера к запрещённым локальным адресам (loopback / unspecified).
+/// Проверяет, относится ли имя сервера к запрещённым локальным адресам (loopback / unspecified),
+/// включая `*.ipv6-literal.net` и нестандартные числовые/сокращённые формы IPv4 (W15-01).
 fn is_forbidden_local_server(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     if lower == "localhost"
         || lower.ends_with(".localhost")
+        || lower == "ipv6-literal.net"
+        || lower.ends_with(".ipv6-literal.net")
         || lower == "0.0.0.0"
         || lower == "::1"
         || lower == "::"
@@ -85,6 +88,27 @@ fn is_forbidden_local_server(value: &str) -> bool {
         return true;
     }
     if let Ok(ip) = lower.parse::<Ipv4Addr>() {
+        if ip.is_loopback() || ip.is_unspecified() {
+            return true;
+        }
+    }
+    // Нормализация WHATWG URL раскрывает нестандартные формы IPv4 (`127.1`, `2130706433`,
+    // `0x7f000001`, `0177.0.0.1`, `0`) в канонический IP; нераспознанный хост отвергаем fail-closed.
+    let Ok(parsed) = tauri::Url::parse(&format!("http://{lower}")) else {
+        return true;
+    };
+    let Some(host) = parsed.host_str() else {
+        return true;
+    };
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower == "localhost" || host_lower.ends_with(".localhost") {
+        return true;
+    }
+    let clean = host_lower
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&host_lower);
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
         if ip.is_loopback() || ip.is_unspecified() {
             return true;
         }
@@ -498,19 +522,26 @@ pub fn sync_file_servers_policy(
     app: AppHandle,
     snapshot: FileServersPolicySnapshot,
 ) -> Result<(), String> {
-    let (public_key, min_iat) = {
+    let (public_key, min_iat, epoch) = {
         let state = app.state::<ShellState>();
         let inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(pk) = inner.policy_public_key else {
             return Err("policy_key_missing".into());
         };
-        (pk, inner.file_servers_policy_iat)
+        (pk, inner.file_servers_policy_iat, inner.policy_epoch)
     };
     let (servers, iat, exp) =
         verify_policy_snapshot(&public_key, &snapshot, now_unix_sec(), min_iat)
             .map_err(|code| code.to_string())?;
     let state = app.state::<ShellState>();
     let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+    // Повторная проверка под тем же локом закрывает TOCTOU между параллельными sync / clear_session_ui.
+    if inner.policy_public_key != Some(public_key)
+        || inner.policy_epoch != epoch
+        || iat < inner.file_servers_policy_iat
+    {
+        return Err("policy_stale".into());
+    }
     inner.file_servers_policy = servers;
     inner.file_servers_policy_iat = iat;
     inner.file_servers_policy_exp = exp;
@@ -603,7 +634,14 @@ mod tests {
             "\\\\localhost\\Projects",
             "\\\\sub.localhost\\Projects",
             "\\\\127.0.0.1\\Projects",
+            "\\\\127.1\\Projects",
+            "\\\\2130706433\\Projects",
+            "\\\\0x7f000001\\Projects",
+            "\\\\0177.0.0.1\\Projects",
+            "\\\\0\\Projects",
             "\\\\0.0.0.0\\Projects",
+            "\\\\0--1.ipv6-literal.net\\Projects",
+            "\\\\0-0-0-0-0-0-0-1.ipv6-literal.net\\Projects",
             "\\\\FS01\\C$",
             "\\\\FS01\\ADMIN$",
             "\\\\FS01\\IPC$",

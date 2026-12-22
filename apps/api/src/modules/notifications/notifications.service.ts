@@ -376,8 +376,9 @@ export class NotificationsService {
     return ref ?? null;
   }
 
-  /** Проверяет, нужно ли скрывать содержимое уведомления во всплывающих попапах (ADR-0064). */
+  /** Проверяет, нужно ли скрывать содержимое уведомления во всплывающих попапах (ADR-0064).
+   *  Fail-closed: при невнедрённом `WebPushPrivacyService` возвращает `true` (как `WebPushService`). */
   shouldMask(row: Parameters<WebPushPrivacyService['shouldMask']>[0]): Promise<boolean> {
-    return this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(false);
+    return this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(true);
   }
 }

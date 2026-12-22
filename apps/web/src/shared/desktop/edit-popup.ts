@@ -98,7 +98,7 @@ export async function showEditPopup(
   const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
   const isMention = snapshot.kind === 'chat.mention';
 
-  if (shouldMaskDesktopPopup(snapshot.masked)) {
+  const emitMasked = () => {
     void desktopShowPopup({
       id,
       conversationId,
@@ -112,6 +112,10 @@ export async function showEditPopup(
       ...(options?.inActiveChat ? { inActiveChat: true } : {}),
     });
     void desktopFlashTaskbar(false);
+  };
+
+  if (shouldMaskDesktopPopup(snapshot.masked)) {
+    emitMasked();
     return;
   }
 
@@ -123,8 +127,12 @@ export async function showEditPopup(
     if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
       return;
     }
-    // Повторная проверка после await (#1624): за время HTTP-запроса могли прочитать.
+    // Повторная проверка после await (#1624, W15-11): за время HTTP-запроса могли прочитать или заблокировать экран.
     if (isEditAlreadyRead(conversationId, snapshot)) return;
+    if (shouldMaskDesktopPopup(snapshot.masked)) {
+      emitMasked();
+      return;
+    }
   }
 
   // Регистрируем цель быстрого ответа после всех отсевов (#1077, #1624, #1677, W15-10).

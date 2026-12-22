@@ -373,6 +373,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
                             || !downloads::can_start_download()
                         {
                             log::warn!("загрузка отклонена политикой origin/лимита");
+                            downloads::mark_rejected(url.as_str());
                             return false;
                         }
                         downloads::notify_started(&download_app, &url, destination);

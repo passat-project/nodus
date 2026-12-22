@@ -6,9 +6,9 @@ use tauri::{AppHandle, Manager, State, Url};
 
 use crate::bridge;
 use crate::portal_config::{
-    allow_http_loopback, baked_portal_url, config_for_restart_change, config_for_submit,
-    normalize_address_with_policy, read_saved_config, resolve_startup, write_saved_config,
-    SavedPortalConfig,
+    allow_http_loopback, baked_portal_url_with_policy, config_for_restart_change,
+    config_for_submit_with_policy, normalize_address_with_policy, read_saved_config,
+    resolve_startup_with_policy, write_saved_config, SavedPortalConfig,
 };
 use crate::state::{Phase, ShellState};
 
@@ -281,15 +281,16 @@ fn current_connection_state(app: &AppHandle) -> ConnectionState {
 
 /// Строит состояние `Idle` и при необходимости одноразово снимает маркер `pendingChange`.
 fn build_idle_state(app: &AppHandle) -> ConnectionState {
+    let allow_http = allow_http_loopback(app);
     let saved = read_saved_config(app);
-    let baked = baked_portal_url();
+    let baked = baked_portal_url_with_policy(allow_http);
     let skip = app
         .state::<ShellState>()
         .inner
         .lock()
         .unwrap()
         .skip_auto_connect;
-    let res = resolve_startup(saved.as_ref(), baked.as_deref(), skip);
+    let res = resolve_startup_with_policy(saved.as_ref(), baked.as_deref(), skip, allow_http);
     if res.consume_pending_change {
         app.state::<ShellState>()
             .inner
@@ -321,7 +322,8 @@ pub async fn submit_portal_address(
     state: State<'_, ShellState>,
     address: String,
 ) -> Result<ConnectionState, String> {
-    let root = normalize_address_with_policy(&address, allow_http_loopback(&app))?;
+    let allow_http = allow_http_loopback(&app);
+    let root = normalize_address_with_policy(&address, allow_http)?;
     let epoch = {
         let mut inner = state.inner.lock().unwrap();
         inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
@@ -330,8 +332,11 @@ pub async fn submit_portal_address(
         inner.skip_auto_connect = false;
         inner.connect_epoch
     };
-    let baked = baked_portal_url();
-    write_saved_config(&app, &config_for_submit(&root, baked.as_deref()));
+    let baked = baked_portal_url_with_policy(allow_http);
+    write_saved_config(
+        &app,
+        &config_for_submit_with_policy(&root, baked.as_deref(), allow_http),
+    );
     Ok(connect(app, root, epoch).await)
 }
 
@@ -344,9 +349,10 @@ pub async fn retry_connection(
     let root = match existing {
         Some(addr) => addr,
         None => {
+            let allow_http = allow_http_loopback(&app);
             let saved = read_saved_config(&app);
-            let baked = baked_portal_url();
-            resolve_startup(saved.as_ref(), baked.as_deref(), false)
+            let baked = baked_portal_url_with_policy(allow_http);
+            resolve_startup_with_policy(saved.as_ref(), baked.as_deref(), false, allow_http)
                 .auto_connect
                 .ok_or("no_saved_address")?
         }
@@ -376,6 +382,7 @@ enum ChangeServerPlan {
 /// и либо требует рестарт, либо атомарно инвалидирует in-flight `connect()` и
 /// переводит состояние в ручной `Idle` (исключая TOCTOU-окно).
 fn plan_change_server(inner: &mut crate::state::ShellInner) -> ChangeServerPlan {
+    inner.policy_epoch = inner.policy_epoch.wrapping_add(1);
     inner.policy_public_key = None;
     inner.file_servers_policy.clear();
     inner.file_servers_policy_iat = 0;
@@ -414,6 +421,7 @@ pub fn change_server(app: AppHandle) -> ConnectionState {
         let mut inner = state.inner.lock().unwrap();
         plan_change_server(&mut inner)
     };
+    crate::downloads::reset_session();
     match plan {
         ChangeServerPlan::Restart(current) => {
             crate::download_registry::clear_all_sync(&app);
@@ -439,6 +447,7 @@ pub fn change_server_from_tray(app: AppHandle) {
         let mut inner = state.inner.lock().unwrap();
         plan_change_server(&mut inner)
     };
+    crate::downloads::reset_session();
     match plan {
         ChangeServerPlan::Restart(current) => {
             crate::download_registry::clear_all_sync(&app);

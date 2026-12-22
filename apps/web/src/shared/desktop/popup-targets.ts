@@ -44,7 +44,7 @@ export function takePopupTarget(popupId: string): PopupTarget | undefined {
   targets.delete(popupId);
   if (!target) return undefined;
   const currentUserId = useAuthStore.getState().user?.id ?? null;
-  if (target.userId && currentUserId !== null && target.userId !== currentUserId) {
+  if (target.userId && target.userId !== currentUserId) {
     return undefined;
   }
   return target;

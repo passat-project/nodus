@@ -134,18 +134,13 @@ pub fn normalize_address_with_policy(
     Ok(url.origin().ascii_serialization())
 }
 
-/// Валидация и нормализация адреса портала с дефолтной политикой сборки.
-pub fn normalize_address(input: &str) -> Result<String, &'static str> {
-    normalize_address_with_policy(input, cfg!(debug_assertions))
-}
-
-/// Нормализованный зашитый адрес сборки (`None`, если переменная пуста или не задана).
-pub(crate) fn baked_portal_url() -> Option<String> {
+/// Нормализованный зашитый адрес сборки с явной политикой `http://` на loopback.
+pub(crate) fn baked_portal_url_with_policy(allow_http_on_loopback: bool) -> Option<String> {
     let raw = BAKED_PORTAL_URL?.trim();
     if raw.is_empty() {
         return None;
     }
-    match normalize_address(raw) {
+    match normalize_address_with_policy(raw, allow_http_on_loopback) {
         Ok(root) => Some(root),
         Err(_) => {
             log::warn!("зашитый NODUS_PORTAL_URL невалиден, игнорируем: {raw}");
@@ -172,20 +167,20 @@ pub(crate) fn write_saved_config(app: &AppHandle, config: &SavedPortalConfig) {
     }
 }
 
-/// Чистая функция выбора стартового адреса по сохранённому конфигу, зашитому
-/// адресу и флагу пропуска автоподключения в памяти.
-pub(crate) fn resolve_startup(
+/// Чистая функция выбора стартового адреса с явной политикой `http://` на loopback.
+pub(crate) fn resolve_startup_with_policy(
     saved: Option<&SavedPortalConfig>,
     baked: Option<&str>,
     skip_auto_connect: bool,
+    allow_http_on_loopback: bool,
 ) -> StartupResolution {
     let default_address = baked
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .and_then(|s| normalize_address(s).ok());
+        .and_then(|s| normalize_address_with_policy(s, allow_http_on_loopback).ok());
     let saved_address = saved
         .and_then(|c| c.address.as_deref())
-        .and_then(|s| normalize_address(s).ok());
+        .and_then(|s| normalize_address_with_policy(s, allow_http_on_loopback).ok());
     let pending_change = saved.is_some_and(|c| c.pending_change);
     let manual = saved.is_some_and(|c| c.manual);
 
@@ -216,20 +211,36 @@ pub(crate) fn resolve_startup(
     }
 }
 
-/// Собирает конфиг для сохранения после ручного ввода адреса в форме.
-/// Если выбран именно зашитый адрес по умолчанию — `manual = false`, чтобы
-/// последующие корпоративные обновления адреса снова применялись автоматически.
-pub(crate) fn config_for_submit(root: &str, baked: Option<&str>) -> SavedPortalConfig {
+/// Собирает конфиг для сохранения после ручного ввода адреса в форме с явной политикой `http://`.
+pub(crate) fn config_for_submit_with_policy(
+    root: &str,
+    baked: Option<&str>,
+    allow_http_on_loopback: bool,
+) -> SavedPortalConfig {
     let baked_norm = baked
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .and_then(|s| normalize_address(s).ok());
+        .and_then(|s| normalize_address_with_policy(s, allow_http_on_loopback).ok());
     let is_default = baked_norm.as_deref() == Some(root);
     SavedPortalConfig {
         address: Some(root.to_string()),
         manual: !is_default,
         pending_change: false,
     }
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_startup(
+    saved: Option<&SavedPortalConfig>,
+    baked: Option<&str>,
+    skip_auto_connect: bool,
+) -> StartupResolution {
+    resolve_startup_with_policy(saved, baked, skip_auto_connect, cfg!(debug_assertions))
+}
+
+#[cfg(test)]
+pub(crate) fn config_for_submit(root: &str, baked: Option<&str>) -> SavedPortalConfig {
+    config_for_submit_with_policy(root, baked, cfg!(debug_assertions))
 }
 
 /// Собирает конфиг для рестарта при команде «Сменить сервер…» из открытого портала.

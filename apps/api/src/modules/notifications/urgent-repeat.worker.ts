@@ -88,7 +88,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
     // чтобы следующий jobId никогда не совпал с текущей/предыдущей задачей.
     const attempt = Math.max(currentAttempt, Math.floor(elapsedSec / urgentRepeatSec()), 1);
     const nextAttempt = attempt + 1;
-    const masked = this.privacy ? await this.privacy.shouldMask(row) : false;
+    const masked = this.privacy ? await this.privacy.shouldMask(row) : true;
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,

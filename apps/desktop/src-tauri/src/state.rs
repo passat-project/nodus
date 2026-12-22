@@ -71,4 +71,7 @@ pub struct ShellInner {
     pub file_servers_policy_iat: u64,
     /// Срок истечения последнего принятого снимка (unix sec).
     pub file_servers_policy_exp: u64,
+    /// Монотонная эпоха политики серверов (инкрементируется при сбросе сессии и смене сервера):
+    /// отсекает in-flight `sync_file_servers_policy`, стартовавший до `clear_session_ui`/`change_server`.
+    pub policy_epoch: u64,
 }

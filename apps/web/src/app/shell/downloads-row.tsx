@@ -4,7 +4,10 @@ import { fileExtension, ui, type DownloadEntry } from '@nodus/contracts';
 import { toast } from 'sonner';
 import { cn } from '@nodus/ui/lib/utils';
 
-import type { DesktopDownloadOpenResult } from '../../shared/desktop/desktop-bridge.js';
+import {
+  usesDownloadIdProtocol,
+  type DesktopDownloadOpenResult,
+} from '../../shared/desktop/desktop-bridge.js';
 import {
   downloadExtensionColorClass,
   formatDownloadSize,
@@ -156,8 +159,11 @@ export function CompletedDownloadRow({
   onOpen: (id: string) => Promise<DesktopDownloadOpenResult>;
 }) {
   const [busy, setBusy] = useState(false);
-  // Новая оболочка (W15-09) не передаёт абсолютный путь ОС — действия привязаны к `entry.id`.
-  const canAct = entry.success;
+  // Новая оболочка (W15-09) не передаёт абсолютный путь ОС и принимает `entry.id`;
+  // старая оболочка без `clearSessionUi` ожидает `entry.path` (мягкая совместимость до обновления).
+  const byId = usesDownloadIdProtocol();
+  const target = byId ? entry.id : (entry.path ?? '');
+  const canAct = entry.success && Boolean(target);
   const sizeLabel = formatDownloadSize(entry.sizeBytes);
   const timeLabel = justNow ? ui.desktop.downloadsJustNow : formatDownloadTime(entry.finishedAtMs);
 
@@ -165,7 +171,7 @@ export function CompletedDownloadRow({
     if (!canAct || busy) return;
     setBusy(true);
     try {
-      const opened = await onReveal(entry.id);
+      const opened = await onReveal(target);
       if (!opened) toast.error(ui.desktop.downloadsRevealFailed);
     } finally {
       setBusy(false);
@@ -176,14 +182,14 @@ export function CompletedDownloadRow({
     if (!canAct || busy) return;
     setBusy(true);
     try {
-      const result = await onOpen(entry.id);
+      const result = await onOpen(target);
       if (result.status === 'reveal_only') {
         toast.error(ui.desktop.downloadsOpenBlocked);
       } else if (result.status === 'error') {
         toast.error(ui.desktop.downloadsOpenFailed);
       } else if (result.status === 'unavailable') {
         // Старая оболочка без `download_open` — мягкий фолбэк в «Показать в папке».
-        const revealed = await onReveal(entry.id);
+        const revealed = await onReveal(target);
         if (!revealed) toast.error(ui.desktop.downloadsRevealFailed);
       }
     } finally {

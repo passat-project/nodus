@@ -116,14 +116,24 @@ export async function desktopDownloadsList(): Promise<DownloadEntry[] | null> {
 }
 
 /**
- * «Показать в папке» для записи реестра (#1038, W15-09): веб передаёт только
- * идентификатор записи; оболочка сама резолвит путь в каталоге «Загрузки».
+ * Признак нового протокола реестра загрузок (W15-09): команды `downloadOpen` /
+ * `downloadReveal` принимают UUID `id`, а не абсолютный путь ОС. Установленные
+ * старые оболочки без `clearSessionUi` ожидают `entry.path` — веб мягко сохраняет
+ * совместимость до принудительного обновления оболочки.
  */
-export async function desktopDownloadReveal(id: string): Promise<boolean> {
+export function usesDownloadIdProtocol(): boolean {
+  return typeof getDesktopBridge()?.clearSessionUi === 'function';
+}
+
+/**
+ * «Показать в папке» для записи реестра (#1038, W15-09): новая оболочка получает
+ * идентификатор записи `id`, старая — путь (внутри Rust гвард каталога «Загрузки»).
+ */
+export async function desktopDownloadReveal(target: string): Promise<boolean> {
   const bridge = getDesktopBridge();
   if (!bridge || typeof bridge.downloadReveal !== 'function') return false;
   try {
-    await bridge.downloadReveal(id);
+    await bridge.downloadReveal(target);
     return true;
   } catch {
     return false;
@@ -131,15 +141,15 @@ export async function desktopDownloadReveal(id: string): Promise<boolean> {
 }
 
 /**
- * Открыть скачанный файл системным приложением (#1358, W15-07, W15-09): Rust
- * резолвит путь по идентификатору записи, проверяет каталог «Загрузки» и
- * пропускает только разрешённые безопасные форматы (остальное — `reveal_only`).
+ * Открыть скачанный файл системным приложением (#1358, W15-07, W15-09): новая
+ * оболочка резолвит путь по `id`, проверяет каталог «Загрузки» и строгий allowlist
+ * безопасных форматов (остальное — `reveal_only`).
  */
-export async function desktopDownloadOpen(id: string): Promise<DesktopDownloadOpenResult> {
+export async function desktopDownloadOpen(target: string): Promise<DesktopDownloadOpenResult> {
   const bridge = getDesktopBridge();
   if (!bridge || typeof bridge.downloadOpen !== 'function') return { status: 'unavailable' };
   try {
-    await bridge.downloadOpen(id);
+    await bridge.downloadOpen(target);
     return { status: 'done' };
   } catch (error) {
     if (errorCodeFrom(error) === 'reveal_only') return { status: 'reveal_only' };

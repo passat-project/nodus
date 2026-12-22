@@ -213,4 +213,29 @@ describe('попап о правке (#1079, #1624)', () => {
 
     expect(h.show).not.toHaveBeenCalled();
   });
+
+  it('если экран заблокирован во время fallback lookup, отправляет обезличенный попап (W15-11)', async () => {
+    const { resetAttentionForTests } = await import('../attention/attention-store.js');
+    let resolveLookup: ((value: unknown) => void) | undefined;
+    h.api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    const pending = showEditPopup(qc, snap({ actorName: null }), CONV);
+    resetAttentionForTests({ systemLocked: true });
+    resolveLookup?.({
+      items: [{ id: MSG, author: { id: 'a', displayName: 'Секретный Автор', avatarUrl: null } }],
+    });
+    await pending;
+    resetAttentionForTests();
+
+    expect(payload()).toMatchObject({
+      title: 'Nodus',
+      preview: ui.mobile.push.redactedGeneric,
+      canReply: false,
+    });
+  });
 });

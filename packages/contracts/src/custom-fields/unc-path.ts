@@ -22,12 +22,39 @@ const FORBIDDEN_LOOPBACK_IPV4 =
 /** Встроенные административные шары Windows (`C$`..`Z$`, `ADMIN$`, `IPC$`, `PRINT$`, `FAX$`). */
 const ADMIN_SHARE_NAME = /^(?:[a-z]\$|admin\$|ipc\$|print\$|fax\$)$/i;
 
-/** Проверяет, не указывает ли имя сервера на локальный узел (loopback / unspecified). */
+/** Проверяет, не указывает ли имя сервера на локальный узел (loopback / unspecified),
+ *  включая `*.ipv6-literal.net` и нестандартные числовые/сокращённые формы IPv4. */
 function isForbiddenLocalServer(value: string): boolean {
   const lower = value.toLowerCase();
-  if (lower === 'localhost' || lower.endsWith('.localhost')) return true;
-  if (lower === '0.0.0.0' || lower === '::1' || lower === '::') return true;
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower === 'ipv6-literal.net' ||
+    lower.endsWith('.ipv6-literal.net') ||
+    lower === '0.0.0.0' ||
+    lower === '::1' ||
+    lower === '::'
+  ) {
+    return true;
+  }
   if (FORBIDDEN_LOOPBACK_IPV4.test(lower)) return true;
+  // Нормализация WHATWG URL раскрывает сокращённые/целочисленные/восьмеричные/hex IPv4
+  // (`127.1`, `2130706433`, `0x7f000001`, `0177.0.0.1`, `0`) в канонический dotted-quad.
+  try {
+    const parsedHost = new URL(`http://${lower}`).hostname;
+    if (
+      parsedHost === 'localhost' ||
+      parsedHost.endsWith('.localhost') ||
+      parsedHost === '0.0.0.0' ||
+      parsedHost === '[::1]' ||
+      parsedHost === '[::]' ||
+      FORBIDDEN_LOOPBACK_IPV4.test(parsedHost)
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
   return false;
 }
 

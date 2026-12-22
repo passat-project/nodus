@@ -168,11 +168,16 @@ fn push_state(app: &AppHandle, sample: PresenceSample) {
 }
 
 /// Возвращает `true`, если пользовательская сессия Windows сейчас заблокирована (`Win+L` / RDP).
+/// Опрашивает Win32 напрямую без 2-секундного кэша (fail-closed при ошибке WTS, W15-11).
 pub(crate) fn is_locked() -> bool {
-    if let Some(sample) = *LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner()) {
-        return sample.locked;
+    match is_session_locked() {
+        Some(locked) => locked,
+        None => LAST_SAMPLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|s| s.locked)
+            .unwrap_or(true),
     }
-    is_session_locked().unwrap_or(false)
 }
 
 /// Проверяет через Win32 `SHQueryUserNotificationState`, принимает ли оболочка ОС
@@ -185,7 +190,7 @@ fn os_accepts_notifications() -> bool {
     };
     match unsafe { SHQueryUserNotificationState() } {
         Ok(state) => state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP,
-        Err(_) => true,
+        Err(_) => false,
     }
 }
 

@@ -145,10 +145,12 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Зафиксировать завершение: append + persist + событие порталу. Fail-safe —
-/// ошибка записи не роняет событие завершения загрузки.
-pub(crate) fn record_finished(
+/// Зафиксировать завершение с проверкой эпохи сессии (W15-09): если за время
+/// выполнения `spawn_blocking` сработал `clear_session_ui` / `change_server`,
+/// запись прежней сессии в `REGISTRY`, `downloads.json` и портал не попадает.
+pub(crate) fn record_finished_for_epoch(
     app: &AppHandle,
+    expected_epoch: u64,
     id: String,
     file_name: &str,
     path: Option<String>,
@@ -158,6 +160,9 @@ pub(crate) fn record_finished(
     let entry = new_entry(id, file_name, path, success, unix_ms(), size_bytes);
     {
         let _io = PERSIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if crate::downloads::session_epoch() != expected_epoch {
+            return;
+        }
         let snapshot = {
             let mut entries = registry();
             entries.push(entry.clone());
@@ -167,6 +172,9 @@ pub(crate) fn record_finished(
         if let Some(file) = registry_file(app) {
             persist(&file, &snapshot);
         }
+    }
+    if crate::downloads::session_epoch() != expected_epoch {
+        return;
     }
     bridge::push_to_portal(app, "download-finished", &entry.to_public());
 }
@@ -184,6 +192,7 @@ fn persist(file: &Path, entries: &[DownloadEntry]) {
     };
     if let Err(e) = fs::write(&tmp, json) {
         log::warn!("downloads: временный файл реестра не записан ({e})");
+        let _ = fs::remove_file(&tmp);
         return;
     }
     if let Err(e) = fs::rename(&tmp, file) {

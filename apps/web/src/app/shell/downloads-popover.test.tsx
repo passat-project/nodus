@@ -59,6 +59,7 @@ function installBridge(list: unknown) {
     downloadReveal: vi.fn(async () => undefined),
     downloadOpen: vi.fn(async () => undefined),
     downloadsClear: vi.fn(async () => undefined),
+    clearSessionUi: vi.fn(async () => undefined),
     shellReady: vi.fn(async () => undefined),
     onEvent: vi.fn((type: string, fn: (payload: unknown) => void) => {
       const arr = listeners.get(type) ?? [];
@@ -140,6 +141,20 @@ describe('единая панель «Загрузки» — список (#1358
     fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
     await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.id));
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('старая оболочка без clearSessionUi передаёт entry.path в downloadOpen/downloadReveal', async () => {
+    const legacy = { ...OK, path: 'C:\\Users\\k\\Downloads\\смета.pdf' };
+    const { bridge } = installBridge([legacy]);
+    delete (window.nodusDesktop as unknown as Record<string, unknown>).clearSessionUi;
+    renderStandalone();
+    await openList();
+
+    fireEvent.click(screen.getByTitle('смета.pdf'));
+    await waitFor(() => expect(bridge.downloadOpen).toHaveBeenCalledWith(legacy.path));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
+    await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(legacy.path));
   });
 
   it('заблокированный формат (.exe) и пропавший файл показывают понятные тосты', async () => {
