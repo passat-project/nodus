@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { DRAWER_DURATION_MS } from '../../../../shared/ui/panel/drawer-motion.js';
 
 /** Запас удержания карточки после окончания анимации панели `ОБСУЖДЕНИЕ` (мс). */
-const FEED_HOLD_MS = DRAWER_DURATION_MS + 160;
+export const FEED_HOLD_MS = DRAWER_DURATION_MS + 160;
 
 /** Допуск в пикселях, в пределах которого считаем пользователя находящимся у дна ленты (#1511). */
 const BOTTOM_PIN_THRESHOLD_PX = 36;
@@ -11,10 +11,11 @@ const BOTTOM_PIN_THRESHOLD_PX = 36;
 /** Клавиши ручной прокрутки, снимающие временное удержание карточки. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-/** Захваченное положение нижней кромки карточки на момент клика «Обсудить». */
+/** Захваченное положение нижней кромки карточки и кэш её DOM-узла на момент клика «Обсудить». */
 interface CardHold {
   cardId: string;
   bottom: number;
+  el: HTMLElement | null;
 }
 
 /** Проверяет, находится ли фокус клавиатуры в поле ввода или редактируемом блоке. */
@@ -37,8 +38,9 @@ function feedCardEl(viewport: HTMLElement, cardId: string): HTMLElement | null {
  * - честная автоподклейка к низу при старте, росте карточек и WS-обновлениях;
  * - компенсация догрузки старых страниц истории без скачка;
  * - при открытии/закрытии правой панели `ОБСУЖДЕНИЕ` (смена `activeCardId`)
- *   удерживает нижнюю кромку кликнутой карточки на месте на время анимации
- *   ширины (`STRIP_HOLD_MS`), не давая `onScroll` отцепить ленту от дна.
+ *   удерживает нижнюю кромку кликнутой карточки на месте через `ResizeObserver`
+ *   на время `FEED_HOLD_MS` (по образцу `useFeedStripHold`, без дублирующего rAF),
+ *   не давая `onScroll` отцепить ленту от дна.
  */
 export function useProjectFeedScroll({
   projectId,
@@ -57,6 +59,7 @@ export function useProjectFeedScroll({
   viewportRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
 }) {
+  const hasViewport = !isLoading && cardsLength > 0;
   const pinnedToBottomRef = useRef(true);
   const loadingOlderRef = useRef(false);
   const prevScrollHeightRef = useRef(0);
@@ -64,17 +67,13 @@ export function useProjectFeedScroll({
   const holdRef = useRef<CardHold | null>(null);
   const prevActiveCardIdRef = useRef<string | null>(activeCardId);
   const holdTimerRef = useRef(0);
-  const holdRafRef = useRef(0);
 
-  /** Останавливает цикл удержания и пересчитывает приклейку к дну по фактической позиции. */
+  /** Останавливает удержание и при переданном живом `vp` пересчитывает приклейку к дну. */
   const stopHold = (vp: HTMLElement | null) => {
     holdRef.current = null;
     window.clearTimeout(holdTimerRef.current);
-    if (holdRafRef.current) {
-      window.cancelAnimationFrame(holdRafRef.current);
-      holdRafRef.current = 0;
-    }
-    if (vp) {
+    holdTimerRef.current = 0;
+    if (vp && vp.isConnected) {
       const distFromBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
       pinnedToBottomRef.current = distFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
     }
@@ -85,55 +84,31 @@ export function useProjectFeedScroll({
     pinnedToBottomRef.current = true;
     loadingOlderRef.current = false;
     prevPagesCountRef.current = 0;
-    holdRef.current = null;
-    window.clearTimeout(holdTimerRef.current);
-    if (holdRafRef.current) {
-      window.cancelAnimationFrame(holdRafRef.current);
-      holdRafRef.current = 0;
-    }
+    stopHold(null);
   }, [projectId]);
 
   // Захватываем нижнюю кромку карточки при открытии или закрытии панели «ОБСУЖДЕНИЕ».
   useLayoutEffect(() => {
     const prev = prevActiveCardIdRef.current;
     prevActiveCardIdRef.current = activeCardId;
-    if (prev === activeCardId) return;
+    if (prev === activeCardId || loadingOlderRef.current) return;
     const affected = activeCardId ?? prev;
     const vp = viewportRef.current;
-    if (!affected || !vp) return;
+    if (!affected || !vp || !vp.isConnected) return;
     const el = feedCardEl(vp, affected);
     if (!el) return;
     const vpRect = vp.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
     if (elRect.bottom <= vpRect.top || elRect.top >= vpRect.bottom) return;
 
-    holdRef.current = { cardId: affected, bottom: elRect.bottom - vpRect.top };
+    holdRef.current = { cardId: affected, bottom: elRect.bottom - vpRect.top, el };
     window.clearTimeout(holdTimerRef.current);
-    if (holdRafRef.current) window.cancelAnimationFrame(holdRafRef.current);
-    // Дополняем ResizeObserver покадровым rAF на время анимации ширины панели,
-    // чтобы не отставать даже на тяжёлых кадрах перестройки текста и картинок.
-    const pump = () => {
-      holdRafRef.current = 0;
-      const hold = holdRef.current;
-      if (!hold) return;
-      const target = feedCardEl(vp, hold.cardId);
-      if (!target) {
-        stopHold(vp);
-        return;
-      }
-      const shift =
-        target.getBoundingClientRect().bottom - vp.getBoundingClientRect().top - hold.bottom;
-      if (Math.abs(shift) > 0.01) vp.scrollTop += shift;
-      holdRafRef.current = window.requestAnimationFrame(pump);
-    };
-    holdRafRef.current = window.requestAnimationFrame(pump);
     holdTimerRef.current = window.setTimeout(() => stopHold(vp), FEED_HOLD_MS);
   }, [activeCardId, viewportRef]);
 
   useEffect(
     () => () => {
       window.clearTimeout(holdTimerRef.current);
-      if (holdRafRef.current) window.cancelAnimationFrame(holdRafRef.current);
     },
     [],
   );
@@ -141,7 +116,7 @@ export function useProjectFeedScroll({
   // Поддерживаем приклейку к самому низу или компенсируем догрузку старых страниц истории.
   useLayoutEffect(() => {
     const vp = viewportRef.current;
-    if (!vp || isLoading || cardsLength === 0) return;
+    if (!vp || !hasViewport) return;
     if (loadingOlderRef.current) {
       if (pagesCount > prevPagesCountRef.current) {
         const delta = vp.scrollHeight - prevScrollHeightRef.current;
@@ -155,26 +130,36 @@ export function useProjectFeedScroll({
     if (!holdRef.current && pinnedToBottomRef.current) {
       vp.scrollTop = vp.scrollHeight;
     }
-  }, [cardsLength, isLoading, pagesCount, projectId, viewportRef]);
+  }, [cardsLength, hasViewport, pagesCount, projectId, viewportRef]);
 
   // ResizeObserver на списке карточек и вьюпорте: синхронно перед отрисовкой
   // держит либо нижнюю кромку удерживаемой карточки, либо дно ленты.
   useEffect(() => {
     const vp = viewportRef.current;
     const content = contentRef.current;
-    if (!vp || !content || typeof ResizeObserver === 'undefined') return;
+    if (!hasViewport || !vp || !content || typeof ResizeObserver === 'undefined') return;
     const syncPosition = () => {
+      if (!vp.isConnected) {
+        stopHold(null);
+        return;
+      }
       if (loadingOlderRef.current) return;
       const hold = holdRef.current;
       if (hold) {
-        const el = feedCardEl(vp, hold.cardId);
+        let el = hold.el;
+        if (!el || !el.isConnected) {
+          el = feedCardEl(vp, hold.cardId);
+          hold.el = el;
+        }
         if (el) {
           const shift =
             el.getBoundingClientRect().bottom - vp.getBoundingClientRect().top - hold.bottom;
           if (Math.abs(shift) > 0.01) vp.scrollTop += shift;
           return;
         }
-        holdRef.current = null;
+        // Карточка пропала из DOM (удаление/фильтр) — снимаем удержание и не прыгаем к дну.
+        stopHold(vp);
+        return;
       }
       if (pinnedToBottomRef.current) {
         vp.scrollTop = vp.scrollHeight;
@@ -184,12 +169,12 @@ export function useProjectFeedScroll({
     ro.observe(content);
     ro.observe(vp);
     return () => ro.disconnect();
-  }, [cardsLength, contentRef, projectId, viewportRef]);
+  }, [contentRef, hasViewport, projectId, viewportRef]);
 
   // Отслеживаем ручной скролл и снимаем удержание при вводе читателя.
   useEffect(() => {
     const vp = viewportRef.current;
-    if (!vp) return;
+    if (!hasViewport || !vp) return;
     const cancelHold = () => {
       if (!holdRef.current) return;
       stopHold(vp);
@@ -219,11 +204,11 @@ export function useProjectFeedScroll({
       vp.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [cardsLength, projectId, viewportRef]);
+  }, [hasViewport, projectId, viewportRef]);
 
-  /** Готовит флаги перед догрузкой более ранней страницы истории. */
+  /** Готовит флаги перед догрузкой более ранней страницы истории (с полной отменой удержания). */
   function beginLoadOlder() {
-    holdRef.current = null;
+    stopHold(null);
     pinnedToBottomRef.current = false;
     loadingOlderRef.current = true;
     prevPagesCountRef.current = pagesCount;
@@ -239,8 +224,7 @@ export function useProjectFeedScroll({
 
   /** Снимает приклейку к дну и удержание перед программным прыжком к непрочитанному. */
   function detachForJump() {
-    holdRef.current = null;
-    window.clearTimeout(holdTimerRef.current);
+    stopHold(null);
     pinnedToBottomRef.current = false;
   }
 

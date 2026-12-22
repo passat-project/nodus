@@ -11,6 +11,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
   feedPages: [] as Array<{ items: ProjectFeedCard[]; nextCursor: string | null }>,
+  hasNextPage: false,
+  fetchNextPage: vi.fn().mockResolvedValue({ isError: false, data: { pages: [{}] } }),
   followMutate: vi.fn(),
   joinMutate: vi.fn(),
   patchMutate: vi.fn(),
@@ -46,9 +48,9 @@ vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
   useProjectFeed: () => ({
     data: { pages: mocks.feedPages },
     isLoading: false,
-    hasNextPage: false,
+    hasNextPage: mocks.hasNextPage,
     isFetchingNextPage: false,
-    fetchNextPage: vi.fn(),
+    fetchNextPage: mocks.fetchNextPage,
   }),
   usePatchMessengerProject: () => ({ mutate: mocks.patchMutate, isPending: false }),
   useFollowConversation: () => ({ mutate: mocks.followMutate, isPending: false }),
@@ -229,17 +231,30 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
       rootSeq: 5,
       unread: { ...EMPTY_UNREAD_BUCKETS, important: 2 },
     });
+    // Блокер #1761: channel_post без ответов с обычным непрочитанным не теряет индикатор.
+    const unreadPostNoReplies = makeCard({
+      id: 'c-post-root-unread',
+      kind: 'channel_post',
+      rootMessageId: 'root-2',
+      rootSeq: 6,
+      totalRepliesCount: 0,
+      unread: { ...EMPTY_UNREAD_BUCKETS, normal: 1 },
+    });
     const letterCard = makeCard({
       id: 'c-letter',
       kind: 'letter',
       entityNumber: null,
-      projectLabel: '05-26-Реконструкция здания химводоочистки',
+      projectLabel: 'П-1 · Тестовый открытый проект',
       unread: { ...EMPTY_UNREAD_BUCKETS, quiet: 5 },
     });
     const genCard = makeCard({ id: 'c-gen', kind: 'project_chat', entityNumber: null });
     mocks.feedPages = [
-      { items: [urgentNodeCard, postCard, letterCard, genCard], nextCursor: null },
+      {
+        items: [urgentNodeCard, postCard, unreadPostNoReplies, letterCard, genCard],
+        nextCursor: null,
+      },
     ];
+    mocks.hasNextPage = true;
     const onOpen = vi.fn();
     wrap(
       <ProjectFeed
@@ -254,13 +269,18 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
 
     // Строка «Ещё N сообщений в обсуждении» убрана (#1761), полное название проекта и счётчик новых видны.
     expect(screen.queryByText(/Ещё .* в обсуждении/)).toBeNull();
-    expect(screen.getByText('05-26-Реконструкция здания химводоочистки')).toBeTruthy();
+    expect(screen.getByText('П-1 · Тестовый открытый проект')).toBeTruthy();
     expect(screen.getByText('+5 новых')).toBeTruthy();
     expect(screen.getByText('+2 новых')).toBeTruthy();
-    expect(screen.getByText('+1 новое')).toBeTruthy();
+    expect(screen.getAllByText('+1 новое').length).toBe(2);
     const jumpBtn = screen.getByRole('button', { name: 'Есть срочное сообщение' });
     fireEvent.click(jumpBtn);
     expect(onOpen).toHaveBeenCalled();
+
+    // Покрытие handleLoadOlder при клике «Загрузить более ранние».
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить более ранние' }));
+    expect(mocks.fetchNextPage).toHaveBeenCalledTimes(1);
+    mocks.hasNextPage = false;
   });
 
   it('ProjectDiscussionSplit: открывает ThreadPane/ConversationPane, Следить с откатом и Закрыть по Escape', () => {

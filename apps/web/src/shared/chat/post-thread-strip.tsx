@@ -56,8 +56,9 @@ export function ThreadStrip({
         </span>
       ) : null}
       {/* Счётчик — ТОЛЬКО при ответах (баг-вердикт 30.09: «0 ответов» в пустой
-          полосе — мусор; раньше было пусто, остаётся пусто). */}
-      {repliesCount > 0 ? (
+          полосе — мусор; при непрочитанном корневом посте Ленты без ответов
+          показываем пилюлю `+N новых` без подписи «0 ответов», #1761). */}
+      {repliesCount > 0 || showCount ? (
         <span
           className={cn(
             'flex min-w-0 items-center gap-1.5 font-mono text-label-sm tabular-nums',
@@ -65,16 +66,18 @@ export function ThreadStrip({
             surface.stripText,
           )}
         >
-          {!showCount && threadUnread ? (
+          {repliesCount > 0 && !showCount && threadUnread ? (
             <span
               aria-label={ui.chat.threadUnreadHint}
               className={cn('size-1.5 shrink-0 rounded-full', surface.accentBg)}
             />
           ) : null}
-          <span className="truncate">
-            {repliesLabel(repliesCount)}
-            {lastReplyAt ? ` · ${formatTime(lastReplyAt)}` : ''}
-          </span>
+          {repliesCount > 0 ? (
+            <span className="truncate">
+              {repliesLabel(repliesCount)}
+              {lastReplyAt ? ` · ${formatTime(lastReplyAt)}` : ''}
+            </span>
+          ) : null}
           {showCount ? (
             <span
               data-slot="thread-unread-count"
