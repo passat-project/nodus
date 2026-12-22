@@ -1604,6 +1604,61 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
 
         self.assertEqual(calls, ["cleanup", "uvicorn"])
 
+    def test_stale_temp_max_age_sec_respects_floor_and_double_timeout(self) -> None:
+        """Возраст осиротевших файлов в воркере = max(2 × request_timeout_sec, 600 с) (#1773)."""
+        short_cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 240.0})
+        with patch.object(ocr_app, "config", short_cfg):
+            self.assertEqual(ocr_app._stale_temp_max_age_sec(), 600.0)
+
+        long_cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 450.0})
+        with patch.object(ocr_app, "config", long_cfg):
+            self.assertEqual(ocr_app._stale_temp_max_age_sec(), 900.0)
+
+    def test_lifespan_runs_safe_stale_cleanup_cancels_sweep_and_cleans_active(self) -> None:
+        """`lifespan` чистит только старые temp-файлы (>= 2×timeout), отменяет sweep-задачу и чистит активные (#1773)."""
+        stale_args: list[float] = []
+        active_cleanup_calls = 0
+        sweep_started = False
+        sweep_cancelled = False
+
+        async def fake_sweep() -> None:
+            nonlocal sweep_started, sweep_cancelled
+            sweep_started = True
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                sweep_cancelled = True
+                raise
+
+        def fake_stale_cleanup(*, max_age_sec: float = 0.0) -> int:
+            stale_args.append(max_age_sec)
+            return 0
+
+        def fake_active_cleanup() -> int:
+            nonlocal active_cleanup_calls
+            active_cleanup_calls += 1
+            return 0
+
+        cfg = SimpleNamespace(**{**ocr_app.config.__dict__, "request_timeout_sec": 400.0})
+
+        async def _run() -> None:
+            with (
+                patch.object(ocr_app, "config", cfg),
+                patch.object(ocr_app.engine, "initialize"),
+                patch.object(ocr_app, "_cleanup_stale_temp_files", side_effect=fake_stale_cleanup),
+                patch.object(ocr_app, "_cleanup_active_temp_files", side_effect=fake_active_cleanup),
+                patch.object(ocr_app, "_periodic_stale_temp_cleanup", side_effect=fake_sweep),
+            ):
+                async with ocr_app.lifespan(ocr_app.app):
+                    await asyncio.sleep(0)
+                    self.assertTrue(sweep_started)
+                    self.assertFalse(sweep_cancelled)
+
+        asyncio.run(_run())
+        self.assertEqual(stale_args, [800.0])
+        self.assertTrue(sweep_cancelled)
+        self.assertEqual(active_cleanup_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
