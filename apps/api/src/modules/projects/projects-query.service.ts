@@ -100,6 +100,12 @@ export class ProjectsQueryService {
         ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
         : requestedStages;
 
+    const seeAll = user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
+    const mine = new Set(myProjectIds);
+    const loadHiddenProjectIds =
+      !seeAll && typeof this.repo.secretProjectIds === 'function'
+        ? async () => (await this.repo.secretProjectIds()).filter((id) => !mine.has(id))
+        : undefined;
     const treeResult =
       query.viewId || query.filterTree
         ? await buildProjectTreeWhereSql(user, query, {
@@ -107,6 +113,7 @@ export class ProjectsQueryService {
             customFields: this.customFields,
             actorResolver: this.actorResolver,
             workflowBridge: this.workflowBridge,
+            ...(loadHiddenProjectIds ? { loadHiddenProjectIds } : {}),
           })
         : undefined;
     // Если в `filterTree`/`viewId` есть явное правило по `archived`, не обрезаем архив базовым `archived=exclude` (I2).
@@ -118,7 +125,7 @@ export class ProjectsQueryService {
     const filter = {
       ...buildProjectListFilter({
         userId: user.id,
-        seeAll: user.permissions.includes(Permission.PROJECT_VIEW_SECRET),
+        seeAll,
         myProjectIds,
         query: effectiveQuery,
         sortBy,

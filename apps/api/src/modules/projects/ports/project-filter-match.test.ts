@@ -14,11 +14,11 @@ import {
 } from './project-filter-match.js';
 import {
   asValues,
-  effectiveValues,
+  effectiveProjectValues,
   toNodeContext,
   toProjectContext,
   uniqueNodes,
-} from './project-reader.helpers.js';
+} from './project-reader.mappers.js';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
 const P2 = '22222222-2222-4222-8222-222222222222';
@@ -132,13 +132,13 @@ describe('project-filter-match (#1749)', () => {
   });
 });
 
-describe('project-reader.helpers', () => {
+describe('project-reader.mappers', () => {
   it('маппит контексты проекта, узла, дедуплицирует узлы и накладывает формулы', () => {
     const now = new Date('2026-01-01T00:00:00.000Z');
     expect(asValues(null)).toEqual({});
     expect(asValues({ a: 1 })).toEqual({ a: 1 });
     expect(
-      effectiveValues(
+      effectiveProjectValues(
         { id: P1, name: 'П', color: 'blue', status: 'active', values: { a: 1 } } as never,
         { values: { b: 2 }, errors: {}, stale: new Set() } as never,
       ),

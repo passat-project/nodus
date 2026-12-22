@@ -145,7 +145,7 @@ export class RegistryListExportSourceProvider implements ListExportSource {
       filterParts.push(
         filterTreeSql(
           query.filterTrees,
-          registryRowFilterSqlSpec(defsById),
+          registryRowFilterSqlSpec(defsById, visibility.hiddenProjectIds),
           query.resolvedActors,
           new Date(),
           { tolerateUnknownCustomFields: true },

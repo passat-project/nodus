@@ -145,6 +145,7 @@ function customFieldRuleSql(
   }
 
   if (rule.op === 'between') {
+    if (UUID_REF_FIELD_TYPES.has(def.type)) invalidFilterField(rule.field, 'op_not_supported');
     return betweenJsonSql(
       v,
       raw,
@@ -253,5 +254,6 @@ function customFieldRuleSql(
     return rule.op === 'eq' ? eq : Prisma.sql`(NOT (${filled} AND ${eq}))`;
   }
 
+  if (UUID_REF_FIELD_TYPES.has(def.type)) invalidFilterField(rule.field, 'op_not_supported');
   return compareJsonSql(v, raw, isMoneyField, isNumeric, rule.op, rule.value, rule.field);
 }

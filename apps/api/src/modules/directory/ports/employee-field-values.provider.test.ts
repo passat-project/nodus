@@ -43,8 +43,11 @@ describe('EmployeeFieldValuesProvider: multiple и filterTree (#1748/#1749)', ()
       logic: 'and',
       items: [{ kind: 'rule', field: 'fullName', op: 'contains', value: 'Иван' }],
     };
-    // Без права DIRECTORY_READ предпросмотр закрыт (0, без обращения к БД).
+    // Без права DIRECTORY_READ предпросмотр и валидация закрыты (0 / пустой Set, без обращения к БД).
     expect(await provider.countMatchingFilter(makeCtx(tree, []))).toBe(0);
+    expect(
+      await provider.filterMatchingIds([REC_1], { ...makeCtx(tree, []), filterTree: tree }),
+    ).toEqual(new Set());
     expect(queryRaw).not.toHaveBeenCalled();
 
     expect(await provider.countMatchingFilter(makeCtx(tree))).toBe(10);

@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   extractActorTokens,
+  Permission,
   SYSTEM_FIELD_IDS,
   type AuthUser,
   type CustomFieldRef,
@@ -21,6 +22,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../core/lists/list-ext-cursor.js';
 import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
+import { filterTreeHasCustomField } from '../../core/ports/filter-tree-eval.port.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   FILTER_ACTOR_RESOLVER,
@@ -43,6 +45,7 @@ import { renderFolderDisplayTitle } from './indicators/folder-display-title.js';
 import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
 import { folderFilterSqlSpec } from './project-filter-sql.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
+import { ProjectsRepository } from './projects.repository.js';
 import { ProjectsService } from './projects.service.js';
 import {
   folderListSqlContext,
@@ -67,6 +70,7 @@ export class ProjectFoldersService {
     @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
+    @Optional() private readonly projectsRepo?: ProjectsRepository,
   ) {}
 
   async list(
@@ -103,7 +107,25 @@ export class ProjectFoldersService {
         tokens.length > 0 && this.actorResolver
           ? await this.actorResolver.resolveTokens(user, tokens)
           : EMPTY_RESOLVED_ACTORS;
-      const folderSpec = folderFilterSqlSpec(cfMap, indicatorDefs, ancestorKindIds);
+      const needsHidden =
+        Boolean(this.projectsRepo) &&
+        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET) &&
+        (filterTreeHasCustomField(viewTree) || filterTreeHasCustomField(q.filterTree));
+      let hiddenProjectIds: string[] = [];
+      if (needsHidden && this.projectsRepo) {
+        const [mine, secrets] = await Promise.all([
+          this.projectsRepo.participantProjectIds(user.id),
+          this.projectsRepo.secretProjectIds(),
+        ]);
+        const mySet = new Set(mine);
+        hiddenProjectIds = secrets.filter((id) => !mySet.has(id));
+      }
+      const folderSpec = folderFilterSqlSpec(
+        cfMap,
+        indicatorDefs,
+        ancestorKindIds,
+        hiddenProjectIds,
+      );
       if (viewTree) {
         filterParts.push(
           filterTreeSql(viewTree, folderSpec, resolvedActors, now, {

@@ -1,3 +1,4 @@
+import type { ModuleRef } from '@nestjs/core';
 import type { FilterGroup } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -7,7 +8,11 @@ import {
   filterTreeHasField,
   type FilterTreeEvalContext,
 } from '../../../core/ports/filter-tree-eval.port.js';
-import type { ProjectWorkflowBridge } from '../../workflows/ports/project-workflow-bridge.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../../workflows/ports/project-workflow-bridge.port.js';
+import type { ProjectActor, ProjectViewScope } from './project-reader.port.js';
 import {
   collectStageBatchesFromTrees,
   folderFilterSqlSpec,
@@ -39,6 +44,28 @@ export async function expandProjectFilterStages(
     ),
   );
   return new Map(entries);
+}
+
+/** Лениво резолвит мост маршрутов и параллельно собирает scope видимости + копии стадий (#1749). */
+export async function resolveProjectMatchArgs(
+  moduleRef: ModuleRef | undefined,
+  buildScope: (actor: ProjectActor, tx?: TransactionClient) => Promise<ProjectViewScope>,
+  ctx: FilterTreeEvalContext,
+): Promise<{ visibleProjectIds: readonly string[]; opts: ProjectMatchOptions }> {
+  let bridge: ProjectWorkflowBridge | undefined;
+  try {
+    bridge = moduleRef?.get(PROJECT_WORKFLOW_BRIDGE, { strict: false });
+  } catch {
+    bridge = undefined;
+  }
+  const [scope, expandedStages] = await Promise.all([
+    buildScope(ctx.actor, ctx.tx),
+    expandProjectFilterStages(ctx.filterTree, bridge),
+  ]);
+  return {
+    visibleProjectIds: scope.visibleProjectIds,
+    opts: { hiddenProjectIds: scope.hiddenProjectIds, expandedStages },
+  };
 }
 
 /** Строит SQL-предикаты для `projects p` поверх видимых актёру проектов. */

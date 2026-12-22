@@ -148,7 +148,11 @@ export function CreationFieldSettings({
           hostKind={hostKind}
           {...(definition
             ? { definition }
-            : { targetType: SLOT_TYPES[key] ?? 'text', label: standardLabel })}
+            : {
+                targetType: SLOT_TYPES[key] ?? 'text',
+                targetMultiple: key === 'coexecutors' || key === 'observers',
+                label: standardLabel,
+              })}
           ownDefinitions={ownDefinitions}
           value={field.extra.formula ?? null}
           readOnly={readOnly}

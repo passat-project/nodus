@@ -79,7 +79,13 @@ export class EmployeeFieldValuesProvider implements EmployeeFieldValuesReader {
     userIds: readonly string[],
     ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
   ): Promise<ReadonlySet<string>> {
-    if (userIds.length === 0 || !this.prisma) return new Set();
+    if (
+      userIds.length === 0 ||
+      !this.prisma ||
+      !ctx.actor.permissions.includes(Permission.DIRECTORY_READ)
+    ) {
+      return new Set();
+    }
     const hiddenProjectIds = await this.hiddenProjectsFor(ctx);
     const parts: Prisma.Sql[] = [
       Prisma.sql`u.id = ANY(${[...new Set(userIds)]}::uuid[])`,
