@@ -102,12 +102,20 @@ describe('access-model (#379)', () => {
       });
       expect(revoke).toEqual({ granted: true, disabled: false });
 
-      // core.admin может выдавать операционное absence.approve (роль «Кадровик», #1485),
+      // core.admin может выдавать операционные absence.approve и correspondence.register (#1485, #1757),
       // но не секретный project.view_secret.
       expect(
         roleCell({
           ...base,
           permission: Permission.ABSENCE_APPROVE,
+          role: role(),
+          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+        }),
+      ).toEqual({ granted: false, disabled: false });
+      expect(
+        roleCell({
+          ...base,
+          permission: Permission.CORRESPONDENCE_REGISTER,
           role: role(),
           actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
         }),
