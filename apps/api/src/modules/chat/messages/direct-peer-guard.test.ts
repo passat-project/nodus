@@ -21,6 +21,7 @@ describe('assertDirectPeerActive (#1686)', () => {
       CONV,
       'group',
       ME,
+      undefined,
     );
     expect(listMembers).not.toHaveBeenCalled();
     expect(filterActiveUserIds).not.toHaveBeenCalled();
@@ -38,6 +39,7 @@ describe('assertDirectPeerActive (#1686)', () => {
       CONV,
       'direct',
       ME,
+      undefined,
     );
     expect(findDeactivatedUserIds).toHaveBeenCalledWith([PEER], undefined);
     expect(filterActiveUserIds).not.toHaveBeenCalled();
@@ -55,6 +57,7 @@ describe('assertDirectPeerActive (#1686)', () => {
         CONV,
         'direct',
         ME,
+        undefined,
       ),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_PEER_DEACTIVATED });
   });
@@ -71,6 +74,7 @@ describe('assertDirectPeerActive (#1686)', () => {
         CONV,
         'direct',
         ME,
+        undefined,
       ),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_PEER_DEACTIVATED });
   });

@@ -165,8 +165,8 @@ export const ThreadPane = memo(function ThreadPane({
     conversationsData?.items.find((c) => c.id === conversationId) ??
     cachedConversation(queryClient, conversationId) ??
     null;
-  const deactivatedDirect = conversation ? isDeactivatedDirect(conversation, meId) : false;
-  const effectiveCanPin = canPin ?? (conversation ? canPostFeed(conversation, meId) : true);
+  const deactivatedDirect = conversation ? isDeactivatedDirect(conversation, me?.id) : false;
+  const effectiveCanPin = canPin ?? (conversation ? canPostFeed(conversation, me?.id) : true);
 
   const blocks = useMemo(
     () =>

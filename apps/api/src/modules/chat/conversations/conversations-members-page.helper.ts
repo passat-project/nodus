@@ -20,7 +20,7 @@ export interface MemberPageRow {
   userId: string;
   role: string;
   joinedAt: Date;
-  joinedAtCursor: string;
+  joinedAtCursor?: string;
 }
 
 /**

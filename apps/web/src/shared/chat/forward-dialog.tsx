@@ -234,7 +234,7 @@ export function ConversationLevel({
   const filtered = source.filter(
     (c) =>
       c.id !== notes?.id &&
-      !isDeactivatedDirect(c, meId) &&
+      !isDeactivatedDirect(c, meId ?? undefined) &&
       (filterTypes === null || filterTypes.includes(c.type)),
   );
   return (
