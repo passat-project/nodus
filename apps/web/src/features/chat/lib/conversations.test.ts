@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_UNREAD_BUCKETS, type ConversationListItem } from '@nodus/contracts';
 
 import { sortByActivity } from './conversations.js';
-import { canPostFeed } from '../../../shared/chat/conversations.js';
+import {
+  canPostFeed,
+  conversationSubtitle,
+  isDeactivatedDirect,
+} from '../../../shared/chat/conversations.js';
 
 function conv(
   id: string,
@@ -149,5 +153,30 @@ describe('canPostFeed (матрица прав канала)', () => {
   it('post=owner — только владелец', () => {
     expect(canPostFeed(mk('admin', 'owner'))).toBe(false);
     expect(canPostFeed(mk('owner', 'owner'))).toBe(true);
+  });
+});
+
+describe('уволенные сотрудники в чатах (#1686)', () => {
+  it('conversationSubtitle для группы использует membersCount, а не membersPreview.length', () => {
+    const group: ConversationListItem = {
+      ...conv('g1', null),
+      type: 'group',
+      membersCount: 5,
+      membersPreview: [{ id: 'u-1', displayName: 'А', avatarUrl: null }],
+    };
+    expect(conversationSubtitle(group)).toContain('5 участник');
+  });
+
+  it('isDeactivatedDirect и canPostFeed блокируют отправку в direct с уволенным', () => {
+    const directFired: ConversationListItem = {
+      ...conv('d1', null),
+      type: 'direct',
+      membersCount: 2,
+      membersPreview: [
+        { id: 'u-fired', displayName: 'Бывший', avatarUrl: null, status: 'deactivated' },
+      ],
+    };
+    expect(isDeactivatedDirect(directFired, 'me')).toBe(true);
+    expect(canPostFeed(directFired, 'me')).toBe(false);
   });
 });

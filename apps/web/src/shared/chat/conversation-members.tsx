@@ -1,11 +1,12 @@
 // Панель участников и окно добавления — две поверхности ОДНОГО процесса
 // «участники беседы» (#186): общий стор-хук, пикер людей и права матрицы.
 // Строка участника — отдельный файл (`conversation-member-row.tsx`, #728).
-import { Search, UserPlus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Input } from '@nodus/ui/components/input';
 
 import { useAuthStore } from '../auth-store.js';
@@ -48,6 +49,18 @@ export function ConversationMembersPanel({
   const members = useMemo(
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data],
+  );
+  // Свёрнутая секция «Уволенные (N)» (#1686): число с сервера приходит только
+  // владельцу чата, модератору (`admin`) и системному админу (`core.admin`).
+  const deactivatedCount = conversation.deactivatedMembersCount ?? 0;
+  const [showDeactivated, setShowDeactivated] = useState(false);
+  const deactivatedQuery = useConversationMembers(conversation.id, debounced, {
+    enabled: showDeactivated && deactivatedCount > 0,
+    deactivatedOnly: true,
+  });
+  const deactivatedMembers = useMemo(
+    () => deactivatedQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [deactivatedQuery.data],
   );
 
   return (
@@ -108,6 +121,56 @@ export function ConversationMembersPanel({
             >
               {ui.common.showAll}
             </Button>
+          </div>
+        ) : null}
+        {deactivatedCount > 0 ? (
+          <div className="mt-2 pt-2">
+            <button
+              type="button"
+              data-slot="deactivated-members-toggle"
+              aria-expanded={showDeactivated}
+              onClick={() => setShowDeactivated((prev) => !prev)}
+              className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+            >
+              {showDeactivated ? (
+                <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+              )}
+              <span className="optical-center">{ui.chat.deactivatedMembersSection}</span>
+              <CountBadge count={deactivatedCount} tone="muted" className="ml-auto" />
+            </button>
+            {showDeactivated ? (
+              <div className="pt-1">
+                {deactivatedMembers.length > 0 ? (
+                  deactivatedMembers.map((member) => (
+                    <MemberRow
+                      key={member.user.id}
+                      conversation={conversation}
+                      member={member}
+                      meId={meId}
+                    />
+                  ))
+                ) : deactivatedQuery.isLoading ? null : (
+                  <p className="px-4 py-3 text-center text-xs text-muted-foreground">
+                    {ui.chat.deactivatedMembersEmpty}
+                  </p>
+                )}
+                {deactivatedQuery.hasNextPage ? (
+                  <div className="px-4 pt-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="w-full text-muted-foreground"
+                      onClick={() => void deactivatedQuery.fetchNextPage()}
+                      disabled={deactivatedQuery.isFetchingNextPage}
+                    >
+                      {ui.common.showAll}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

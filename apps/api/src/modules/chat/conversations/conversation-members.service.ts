@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   CHAT_EVENTS,
   ErrorCode,
+  Permission,
   type ConversationListItem,
   type ConversationMember,
   type ListConversationMembersQuery,
@@ -75,29 +76,50 @@ export class ConversationMembersService {
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
-  /** Список участников с ролями: только член беседы; поиск — по отображаемому
-   *  имени через read-порт справочника (I3), сортировка — владелец, модераторы,
-   *  участники (внутри яруса — по времени входа), keyset-пагинация. */
+  /** Список участников с ролями: только член беседы; по умолчанию уволенные
+   *  скрыты (#1686). При `deactivatedOnly=true` доступны только владельцу,
+   *  модератору или системному админу (`core.admin`, иначе 403). */
   async list(
-    userId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
-    query: ListConversationMembersQuery,
+    query: Omit<ListConversationMembersQuery, 'deactivatedOnly'> & { deactivatedOnly?: boolean },
   ): Promise<Paginated<ConversationMember>> {
-    if (!(await this.repo.findMembership(conversationId, userId))) {
+    const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
+    const viewerPermissions = typeof actorOrUserId === 'string' ? [] : actorOrUserId.permissions;
+    const membership = await this.repo.findMembership(conversationId, userId);
+    if (!membership) {
       throw DomainException.notFound('Conversation not found');
     }
     await this.assertAiVisible(conversationId);
+    const deactivatedOnly = Boolean(query.deactivatedOnly);
+    const canSeeDeactivated =
+      membership.role === 'owner' ||
+      membership.role === 'admin' ||
+      viewerPermissions.includes(Permission.CORE_ADMIN);
+    if (deactivatedOnly && !canSeeDeactivated) {
+      throw DomainException.forbidden(
+        'Only chat owners, moderators, or admins can view deactivated members',
+      );
+    }
+    const allDeactivatedIds = this.userProfiles.listDeactivatedIds
+      ? await this.userProfiles.listDeactivatedIds()
+      : [];
     let searchUserIds: string[] | undefined;
     if (query.search) {
-      searchUserIds = (await this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS)).map(
-        (ref) => ref.id,
-      );
+      const found = deactivatedOnly
+        ? await (this.userProfiles.searchAllByDisplayName?.(query.search, MAX_MEMBERS) ??
+            this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS))
+        : await this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS);
+      searchUserIds = found.map((ref) => ref.id);
     }
     const cursor = query.cursor ? decodeCursor(query.cursor, memberCursorSchema) : undefined;
     const rows = await this.repo.listMembersPage(conversationId, {
       limit: query.limit,
       cursor,
       searchUserIds,
+      ...(deactivatedOnly
+        ? { includeUserIds: allDeactivatedIds }
+        : { excludeUserIds: allDeactivatedIds }),
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
@@ -126,10 +148,13 @@ export class ConversationMembersService {
    * Событие member_added (существует) — gateway доставляет и добавленным.
    */
   async add(
-    userId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
     body: { userIds: string[] },
   ): Promise<ConversationListItem> {
+    const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
+    const viewerPermissions =
+      typeof actorOrUserId === 'string' ? undefined : actorOrUserId.permissions;
     await requireConversationAction(this.repo, conversationId, userId, 'addMembers', [
       'group',
       'project_channel',
@@ -141,10 +166,17 @@ export class ConversationMembersService {
     const toAdd = [...new Set(body.userIds)].filter((id) => known.has(id) && !existing.has(id));
     if (toAdd.length > 0) {
       await this.txRunner.run(async (tx) => {
-        // Лимит точный: блокировка строки беседы сериализует одновременные
-        // add — перечёт под локом не может проскочить 200 (TOCTOU, #195).
+        // Лимит точный по АКТИВНЫМ участникам (#1686): скрытые уволенные не съедают квоту 200.
+        // Блокировка строки беседы сериализует одновременные add (TOCTOU, #195).
         await this.writes.lockConversation(conversationId, tx);
-        if ((await this.repo.countMembers(conversationId, tx)) + toAdd.length > MAX_MEMBERS) {
+        const currentMembers = await this.repo.listMembers([conversationId], tx);
+        const activeCount = (
+          await this.userProfiles.filterActiveUserIds(
+            currentMembers.map((m) => m.userId),
+            tx,
+          )
+        ).length;
+        if (activeCount + toAdd.length > MAX_MEMBERS) {
           throw new DomainException(
             ErrorCode.CHAT_MEMBERS_LIMIT_REACHED,
             'Conversation member limit reached',
@@ -164,7 +196,7 @@ export class ConversationMembersService {
         }
       });
     }
-    return this.getItemOrThrow(conversationId, userId);
+    return this.getItemOrThrow(conversationId, userId, viewerPermissions);
   }
 
   /**
@@ -351,11 +383,12 @@ export class ConversationMembersService {
   private async getItemOrThrow(
     conversationId: string,
     userId: string,
+    viewerPermissions?: readonly string[],
   ): Promise<ConversationListItem> {
     const row = await this.repo.findListItem(conversationId, userId);
     if (!row) throw DomainException.notFound('Conversation not found');
     const members = await this.repo.listMembers([conversationId]);
-    return this.items.toItem(row, { viewerId: userId, members });
+    return this.items.toItem(row, { viewerId: userId, viewerPermissions, members });
   }
 
   /** Строки участия → DTO участников (профили — read-порт справочника). */

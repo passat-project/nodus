@@ -83,6 +83,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // Файл стикера не прошёл magic bytes/лимит (#143): формат — 400 (выбор
   // файла), превышение размера — отдельно переводится в 413 в сервисе.
   [ErrorCode.CHAT_STICKER_INVALID]: HttpStatus.BAD_REQUEST,
+  // Отправка в личный чат с уволенным сотрудником запрещена (#1686).
+  [ErrorCode.CHAT_PEER_DEACTIVATED]: HttpStatus.CONFLICT,
   // Аватар не прошёл проверку (#186): формат — 400; превышение 10 МБ —
   // отдельно переводится в 413 в сервисе.
   [ErrorCode.FILE_AVATAR_INVALID]: HttpStatus.BAD_REQUEST,

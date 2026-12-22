@@ -61,7 +61,7 @@ export function AddMembersDialog({
   const members = useConversationMembers(conversation.id);
 
   const existing = useMemo(
-    () => new Set((members.data?.pages[0]?.items ?? []).map((m) => m.user.id)),
+    () => new Set((members.data?.pages.flatMap((page) => page.items) ?? []).map((m) => m.user.id)),
     [members.data],
   );
   const candidates = useMemo(

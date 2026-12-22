@@ -6,6 +6,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import {
   ACTIVITY_EXPR,
   buildConversationSearchSql,
+  buildExcludeDirectDeactivatedSql,
   LIST_SELECT,
   LIST_SELECT_AS_READER,
   LIST_VISIBILITY_CONDITION,
@@ -40,6 +41,10 @@ interface ListOpts {
   cursor?: ConversationListCursor;
   searchTitle?: string;
   searchUserIds?: string[];
+  /** Все сотрудники (вкл. уволенных) для поиска существующих `direct`-чатов (#1686). */
+  searchDirectUserIds?: string[];
+  /** Уволенные сотрудники — исключение старых `direct` из обычного списка (#1686). */
+  deactivatedUserIds?: string[];
   /** Id задач/писем, найденных владельцем по названию (#956): у чатов
    *  задач/писем `title` в БД null, поэтому поиск идёт по `task_id`/`letter_id`. */
   searchTaskIds?: string[];
@@ -86,11 +91,19 @@ export class ConversationsRepository {
     const conditions: Prisma.Sql[] = [Prisma.sql`cm.user_id = ${userId}::uuid`];
     let searchExtraSelect: Prisma.Sql = Prisma.empty;
     let searchRankExpr: Prisma.Sql | null = null;
-    if (opts.searchTitle === undefined) conditions.push(LIST_VISIBILITY_CONDITION);
+    if (opts.searchTitle === undefined) {
+      conditions.push(LIST_VISIBILITY_CONDITION);
+      const excludeDeactivatedDirect = buildExcludeDirectDeactivatedSql(
+        userId,
+        opts.deactivatedUserIds ?? [],
+      );
+      if (excludeDeactivatedDirect) conditions.push(excludeDeactivatedDirect);
+    }
     if (opts.searchTitle !== undefined) {
       const searchSql = buildConversationSearchSql(userId, {
         searchTitle: opts.searchTitle,
         searchUserIds: opts.searchUserIds,
+        searchDirectUserIds: opts.searchDirectUserIds,
         searchTaskIds: opts.searchTaskIds,
         searchLetterIds: opts.searchLetterIds,
       });
@@ -179,9 +192,12 @@ export class ConversationsRepository {
     return rows;
   }
 
-  /** Сводка непрочитанных по 4 вкладкам и дедуплицированный `total` рейки (#456, В1/Р4). */
-  unreadSummaryForUser(userId: string): Promise<UnreadSummaryRow> {
-    return queryUnreadSummaryForUser(this.prisma, userId);
+  /** Сводка непрочитанных по 4 вкладкам и дедуплицированный `total` рейки (#456, В1/Р4, #1686). */
+  unreadSummaryForUser(
+    userId: string,
+    deactivatedUserIds?: readonly string[],
+  ): Promise<UnreadSummaryRow> {
+    return queryUnreadSummaryForUser(this.prisma, userId, deactivatedUserIds);
   }
 
   /** Одна беседа в форме строки списка (ответ PATCH/создания; null — не член). */
@@ -363,6 +379,10 @@ export class ConversationsRepository {
       limit: number;
       cursor?: { rank: number; joinedAt: string; userId: string };
       searchUserIds?: string[];
+      /** Явный белый список участников (напр., секция «Уволенные», #1686). */
+      includeUserIds?: string[];
+      /** Исключённые участники (скрытые уволенные в основном списке, #1686). */
+      excludeUserIds?: string[];
     },
     tx?: TransactionClient,
   ): Promise<Array<{ userId: string; role: string; joinedAt: Date; joinedAtCursor?: string }>> {
@@ -370,6 +390,12 @@ export class ConversationsRepository {
     const conditions: Prisma.Sql[] = [Prisma.sql`conversation_id = ${conversationId}::uuid`];
     if (opts.searchUserIds !== undefined) {
       conditions.push(Prisma.sql`user_id = ANY(${opts.searchUserIds}::uuid[])`);
+    }
+    if (opts.includeUserIds !== undefined) {
+      conditions.push(Prisma.sql`user_id = ANY(${opts.includeUserIds}::uuid[])`);
+    }
+    if (opts.excludeUserIds !== undefined && opts.excludeUserIds.length > 0) {
+      conditions.push(Prisma.sql`user_id <> ALL(${opts.excludeUserIds}::uuid[])`);
     }
     if (opts.cursor) {
       // Курсор обязан совпадать с направлением ORDER BY ... ASC (`>`), иначе

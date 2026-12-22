@@ -7,6 +7,7 @@ import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { CounterpartyCombobox } from '../../../../shared/counterparties/counterparty-combobox.js';
 import { identityTone } from '../../../../shared/ui/identity-tone.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 import { ProjectPicker } from '../../../../shared/ui/project-picker.js';
 import { AddresseeField } from '../registration/addressee-field.js';
 import { SignerField } from '../registration/signer-field.js';
@@ -165,6 +166,7 @@ export function AddresseeValue({
         className="size-6 shrink-0"
       />
       <span className="truncate">{addressee.displayName}</span>
+      <UserDeactivatedBadge user={addressee} />
     </span>
   ) : (
     empty
@@ -278,6 +280,7 @@ export function PeopleValue({ people }: { people: readonly UserRef[] }) {
             className="size-6 shrink-0"
           />
           <span className="truncate">{person.displayName}</span>
+          <UserDeactivatedBadge user={person} />
         </span>
       ))}
     </span>

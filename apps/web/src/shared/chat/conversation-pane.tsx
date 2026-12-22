@@ -16,7 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
-import { canPostFeed } from './conversations.js';
+import { canPostFeed, isDeactivatedDirect } from './conversations.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
@@ -358,7 +358,7 @@ function ConversationFeed({
     firstUnreadId,
   });
 
-  const canPin = conversation ? canPostFeed(conversation) : true;
+  const canPin = conversation ? canPostFeed(conversation, me?.id) : true;
   // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
   const blocks = useConversationBlocks({
     segments,
@@ -581,7 +581,13 @@ function ConversationFeed({
         attachmentsEnabled
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}
-        disabledPlaceholder={conversation?.readOnly && !canAutoJoin ? ui.chat.readOnlyChat : null}
+        disabledPlaceholder={
+          conversation && isDeactivatedDirect(conversation, me?.id)
+            ? ui.chat.directUnavailable
+            : conversation?.readOnly && !canAutoJoin
+              ? ui.chat.readOnlyChat
+              : null
+        }
         onSubmit={handleSubmit}
         className={composerClassName}
       />

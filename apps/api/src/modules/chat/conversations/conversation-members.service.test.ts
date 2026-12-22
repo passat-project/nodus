@@ -45,7 +45,7 @@ function makeRepo() {
       }),
     ),
     findListItem: vi.fn(),
-    listMembers: vi.fn(async () => [
+    listMembers: vi.fn<(_ids?: string[], _tx?: unknown) => Promise<MemberRow[]>>(async () => [
       membershipOf(OWNER, 'owner'),
       membershipOf(ADMIN, 'admin'),
       membershipOf(MEMBER, 'member'),
@@ -487,6 +487,26 @@ describe('участники: список (keyset-пагинация, поис�
       code: ErrorCode.NOT_FOUND,
     });
   });
+
+  it('deactivatedOnly: обычному участнику — 403 FORBIDDEN (#1686)', async () => {
+    s.repo.findMembership.mockResolvedValue(membershipOf(MEMBER, 'member'));
+    await expect(
+      s.members.list({ id: MEMBER, permissions: [] }, CONV, { limit: 50, deactivatedOnly: true }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
+
+  it('deactivatedOnly: владельцу, модератору и core.admin — разрешён (#1686)', async () => {
+    s.repo.findMembership.mockResolvedValue(membershipOf(OWNER, 'owner'));
+    s.repo.listMembersPage.mockResolvedValue([]);
+    await s.members.list({ id: OWNER, permissions: [] }, CONV, {
+      limit: 50,
+      deactivatedOnly: true,
+    });
+    expect(s.repo.listMembersPage).toHaveBeenCalledWith(
+      CONV,
+      expect.objectContaining({ includeUserIds: [] }),
+    );
+  });
 });
 
 describe('участники: лимит 200 точный (перечёт в tx под блокировкой строки, #195)', () => {
@@ -500,7 +520,13 @@ describe('участники: лимит 200 точный (перечёт в tx 
   });
 
   it('199 + 2 → CHAT_MEMBERS_LIMIT_REACHED: строка блокируется, вставки и события нет', async () => {
-    s.repo.countMembers.mockResolvedValue(MAX_MEMBERS - 1);
+    const active199 = Array.from({ length: MAX_MEMBERS - 1 }, (_, i) => `u-${i}`);
+    s.repo.listMembers.mockImplementation((_ids?: string[], tx?: unknown) =>
+      Promise.resolve(tx ? active199.map((userId) => membershipOf(userId, 'member')) : []),
+    );
+    s.userProfiles.filterActiveUserIds.mockImplementation((ids: string[]) =>
+      Promise.resolve(ids.filter((id) => id === PEER || id === PEER2 || active199.includes(id))),
+    );
     await expect(s.members.add(MEMBER, CONV, { userIds: [PEER, PEER2] })).rejects.toMatchObject({
       code: ErrorCode.CHAT_MEMBERS_LIMIT_REACHED,
     });
@@ -509,8 +535,17 @@ describe('участники: лимит 200 точный (перечёт в tx 
     expect(s.eventBus.emit).not.toHaveBeenCalled();
   });
 
-  it('199 + 1 = 200 — граница проходит: вставка и событие в той же tx', async () => {
-    s.repo.countMembers.mockResolvedValue(MAX_MEMBERS - 1);
+  it('199 активных + уволенные + 1 = 200 — граница проходит: уволенные не съедают квоту (#1686)', async () => {
+    const active199 = Array.from({ length: MAX_MEMBERS - 1 }, (_, i) => `u-${i}`);
+    const fired5 = Array.from({ length: 5 }, (_, i) => `fired-${i}`);
+    s.repo.listMembers.mockImplementation((_ids?: string[], tx?: unknown) =>
+      Promise.resolve(
+        tx ? [...active199, ...fired5].map((userId) => membershipOf(userId, 'member')) : [],
+      ),
+    );
+    s.userProfiles.filterActiveUserIds.mockImplementation((ids: string[]) =>
+      Promise.resolve(ids.filter((id) => id === PEER || active199.includes(id))),
+    );
     await s.members.add(MEMBER, CONV, { userIds: [PEER] });
     expect(s.repo.addMembers).toHaveBeenCalledWith(CONV, [PEER], TX);
     expect(s.eventBus.emit).toHaveBeenCalledWith(

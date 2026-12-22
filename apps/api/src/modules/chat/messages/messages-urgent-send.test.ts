@@ -98,6 +98,7 @@ describe('MessagesService: send urgent (#100)', () => {
     findRefs: vi.fn(),
     searchByDisplayName: vi.fn(),
     findMentionMatches: vi.fn(),
+    filterActiveUserIds: vi.fn(async (ids: string[]) => [...ids]),
   };
   const threadParticipants = {
     upsert: vi.fn(),
@@ -123,7 +124,10 @@ describe('MessagesService: send urgent (#100)', () => {
       type: 'group',
       permissions: { ...DEFAULT_CONVERSATION_PERMISSIONS },
     });
-    conversations.listMembers.mockResolvedValue([]);
+    conversations.listMembers.mockResolvedValue(
+      Array.from({ length: 5 }, (_, i) => makeMember({ userId: `u-${i}` })),
+    );
+    userProfiles.filterActiveUserIds.mockImplementation(async (ids: string[]) => [...ids]);
     conversations.countMembers.mockResolvedValue(5);
     repo.findExisting.mockResolvedValue(null);
     repo.allocateSeqs.mockResolvedValue(7n);
@@ -176,10 +180,40 @@ describe('MessagesService: send urgent (#100)', () => {
   });
 
   it('C10: группа больше лимита участников — отклонено на бэкенде (I8)', async () => {
-    conversations.countMembers.mockResolvedValue(21);
+    conversations.listMembers.mockResolvedValue(
+      Array.from({ length: 21 }, (_, i) => makeMember({ userId: `u-${i}` })),
+    );
     await expect(service.send(ACTOR, CONV, body(true), 'key-g21')).rejects.toMatchObject({
       code: ErrorCode.CHAT_URGENT_GROUP_TOO_LARGE,
     });
+  });
+
+  it('C10 (#1686): 20 активных + 5 уволенных — срочное сообщение проходит', async () => {
+    const active = Array.from({ length: 20 }, (_, i) => makeMember({ userId: `a-${i}` }));
+    const fired = Array.from({ length: 5 }, (_, i) => makeMember({ userId: `f-${i}` }));
+    conversations.listMembers.mockResolvedValue([...active, ...fired]);
+    userProfiles.filterActiveUserIds.mockImplementation(async (ids: string[]) =>
+      ids.filter((id) => id.startsWith('a-')),
+    );
+    await service.send(ACTOR, CONV, body(true), 'key-g20-plus-fired');
+    expect(repo.insertMessage).toHaveBeenCalledWith(expect.objectContaining({ urgent: true }), TX);
+  });
+
+  it('direct с уволенным сотрудником — CHAT_PEER_DEACTIVATED (#1686)', async () => {
+    conversations.findTypeAndPermissions.mockResolvedValue({
+      id: CONV,
+      type: 'direct',
+      permissions: { ...DEFAULT_CONVERSATION_PERMISSIONS },
+    });
+    conversations.listMembers.mockResolvedValue([
+      makeMember({ userId: ME }),
+      makeMember({ userId: 'fired-peer' }),
+    ]);
+    userProfiles.filterActiveUserIds.mockResolvedValue([]);
+    await expect(service.send(ACTOR, CONV, body(false), 'key-fired-dm')).rejects.toMatchObject({
+      code: ErrorCode.CHAT_PEER_DEACTIVATED,
+    });
+    expect(repo.insertMessage).not.toHaveBeenCalled();
   });
 
   it('direct — без проверки размера группы', async () => {

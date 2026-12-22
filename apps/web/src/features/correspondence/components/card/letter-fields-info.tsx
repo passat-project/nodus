@@ -15,6 +15,7 @@ import { ui } from '@nodus/contracts';
 import { formatDateTimeShort } from '../../../../shared/lib/format.js';
 import type { EntityFieldDef } from '../../../../shared/ui/entity-fields.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
 import { mono, notSet } from './letter-value-bits.js';
 
@@ -24,6 +25,7 @@ function Person({ user }: { user: UserRef | null | undefined }) {
     <>
       <PersonAvatar name={user.displayName} avatarUrl={user.avatarUrl} className="size-6" />
       <span className="truncate">{user.displayName}</span>
+      <UserDeactivatedBadge user={user} />
     </>
   );
 }

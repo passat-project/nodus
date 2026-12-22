@@ -11,10 +11,11 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
-import { useActiveUsersList } from '../../../../../shared/api/users-list.js';
+import { useUsersList } from '../../../../../shared/api/users-list.js';
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { PeoplePicker } from '../../../../../shared/ui/people-picker.js';
 import { PersonAvatar } from '../../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../../shared/ui/user-deactivated-badge.js';
 import { PanelAction, PanelField } from '../../../../../shared/ui/panel/panel-kit.js';
 import { CheckRow } from './transition-roles-section.js';
 
@@ -45,7 +46,7 @@ export function PressSourcesEditor({
   readOnly: boolean;
   category: ProcessCategory;
 }) {
-  const users = useActiveUsersList().data?.items ?? [];
+  const users = useUsersList().data?.items ?? [];
   const definitions = useCustomFieldDefinitions('task').data ?? [];
   const userFields = definitions.filter((d) => d.type === 'user' || d.type === 'users');
   const kinds = TASK_KINDS;
@@ -123,6 +124,7 @@ export function PressSourcesEditor({
                   >
                     <PersonAvatar name={user?.displayName ?? id} className="size-4" />
                     {user?.displayName ?? id}
+                    <UserDeactivatedBadge status={user?.status} />
                     {!readOnly ? (
                       <button
                         type="button"

@@ -22,12 +22,16 @@ interface UserLifecyclePayload {
 
 /**
  * Обработчик деактивации/удаления сотрудника (`directory.user.deactivated` /
- * `directory.user.deleted`, #1711): исключает уволенного пользователя из всех
- * не-личных бесед (групп, ручных каналов, проектных/задачных/писемных чатов),
- * передаёт роль `owner` следующему активному участнику в ручных группах/каналах
- * и чистит черновики/подписки тредов. Личные (`direct`) не удаляются, чтобы не
- * ломать отображение истории у собеседников; системные `company_*` ведёт
- * `CompanyUserDeactivatedChatHandler`.
+ * `directory.user.deleted`, #1686, #1711):
+ * - При увольнении (`USER_DEACTIVATED`): НЕ удаляет строку из `conversation_members`,
+ *   чтобы при повторном приёме сотрудник автоматически вернулся в прежние чаты
+ *   (как в Битрикс24), и НЕ пишет ложное системное сообщение «исключил/покинул».
+ *   Отображение уволенного скрывается в списках/счётчиках и доступно только
+ *   владельцу/модератору/системному админу. В ручных группах и непроектных
+ *   каналах роль `owner` передаётся первому активному участнику, а уволенный
+ *   понижается до `member`, чтобы в беседе не осталось двух владельцев.
+ * - При физическом удалении (`USER_DELETED` — отмена неактивированного приглашения):
+ *   удаляет строку из не-личных бесед с передачей `owner`.
  */
 @Injectable()
 export class UserDeactivatedChatHandler implements DomainEventHandler<UserLifecyclePayload> {
@@ -49,6 +53,7 @@ export class UserDeactivatedChatHandler implements DomainEventHandler<UserLifecy
     const userId = event.payload?.userId;
     if (typeof userId !== 'string' || userId.length === 0) return;
 
+    const isDeletion = event.type === DIRECTORY_EVENTS.USER_DELETED;
     const conversationIds = await this.memberships.listNonDirectConversationIdsForUser(userId);
     const actorId = event.actorId ?? userId;
     for (const conversationId of conversationIds) {
@@ -68,6 +73,7 @@ export class UserDeactivatedChatHandler implements DomainEventHandler<UserLifecy
             conversationId,
             userId,
             tx,
+            1000,
           );
           if (candidates.length > 0) {
             const activeSet = new Set(await this.userProfiles.filterActiveUserIds(candidates, tx));
@@ -86,10 +92,17 @@ export class UserDeactivatedChatHandler implements DomainEventHandler<UserLifecy
                   { conversationId, userId: nextOwnerId, role: 'owner', actorId },
                   { actorId, aggregateType: 'conversation', aggregateId: conversationId },
                 );
+                if (!isDeletion) {
+                  // Понижаем уволенного владельца до `member`, чтобы в беседе оставался один `owner`.
+                  await this.memberships.updateMemberRole(conversationId, userId, 'member', tx);
+                }
               }
             }
           }
         }
+
+        // При увольнении сохраняем членство для автовозврата и не пишем системное сообщение (#1686).
+        if (!isDeletion) return;
 
         const removed = await this.memberships.removeMember(conversationId, userId, tx);
         if (!removed) return;

@@ -99,14 +99,22 @@ export function useRemoveConversationAvatar(conversationId: string) {
 export function useConversationMembers(
   conversationId: string,
   search = '',
-  { enabled = true }: { enabled?: boolean } = {},
+  {
+    enabled = true,
+    deactivatedOnly = false,
+  }: { enabled?: boolean; deactivatedOnly?: boolean } = {},
 ) {
   return useInfiniteQuery({
-    queryKey: [...chatKeys.members(conversationId), search],
+    queryKey: [
+      ...chatKeys.members(conversationId),
+      deactivatedOnly ? 'deactivated' : 'active',
+      search,
+    ],
     initialPageParam: '',
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ limit: '100' });
       if (search) params.set('search', search);
+      if (deactivatedOnly) params.set('deactivatedOnly', 'true');
       if (pageParam) params.set('cursor', pageParam);
       return api<Paginated<ConversationMember>>(
         `/chat/conversations/${conversationId}/members?${params}`,

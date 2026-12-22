@@ -8,6 +8,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
 import { formatDateTimeShort, formatStorageBytes, plural } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { isDeactivatedUser } from '../../../shared/ui/user-deactivated-badge.js';
 import { useStorageFileUsagesQuery } from '../api/storage.js';
 
 const strings = ui.portalSettings.storage;
@@ -124,9 +125,12 @@ export function StorageFileDetailsDialog({
                       Boolean(usage.contextLabel) &&
                       usage.contextLabel !== sourceLabel &&
                       !(usage.source === 'direct_chat' && usage.contextLabel === 'Личный чат');
-                    const ownerTitle = usage.owner.departmentName
-                      ? `${usage.owner.displayName} · ${usage.owner.departmentName}`
+                    const ownerName = isDeactivatedUser(usage.owner)
+                      ? `${usage.owner.displayName} (${ui.employees.statusDeactivated})`
                       : usage.owner.displayName;
+                    const ownerTitle = usage.owner.departmentName
+                      ? `${ownerName} · ${usage.owner.departmentName}`
+                      : ownerName;
                     return (
                       <div
                         key={usage.id}

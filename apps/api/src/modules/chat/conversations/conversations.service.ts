@@ -109,9 +109,12 @@ export class ConversationsService {
     );
   }
 
-  /** Сводка непрочитанных по вкладкам мессенджера: точная сумма по всем беседам. */
-  unreadSummary(userId: string): Promise<ChatUnreadSummary> {
-    return this.repo.unreadSummaryForUser(userId);
+  /** Сводка непрочитанных по вкладкам мессенджера: точная сумма по всем видимым беседам (#1686). */
+  async unreadSummary(userId: string): Promise<ChatUnreadSummary> {
+    const deactivatedUserIds = this.userProfiles.listDeactivatedIds
+      ? await this.userProfiles.listDeactivatedIds()
+      : [];
+    return this.repo.unreadSummaryForUser(userId, deactivatedUserIds);
   }
 
   /** Создание группы/канала: создатель owner, участники member (мок: без них). */

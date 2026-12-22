@@ -72,7 +72,7 @@ export function useMentionAutocomplete(
   const directory = useQuery({
     queryKey: usersKeys.search('mention-autocomplete', debounced),
     queryFn: () => {
-      const params = new URLSearchParams({ limit: '20' });
+      const params = new URLSearchParams({ limit: '20', status: 'active' });
       if (debounced) params.set('search', debounced);
       return api<Paginated<UserListItem>>(`/directory/users?${params}`);
     },

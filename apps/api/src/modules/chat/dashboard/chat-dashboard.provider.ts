@@ -38,10 +38,13 @@ export class ChatDashboardProvider implements DashboardSourceProvider {
     return this.flags.isEnabled('chat');
   }
 
-  /** Открытые общекорпоративные каналы мессенджера для выбора в виджете новостей. */
+  /** Открытые общекорпоративные каналы мессенджера для выбора в виджете новостей (#1686). */
   async listOpenChannels(actor: AuthUser): Promise<DashboardOpenChannel[]> {
     void actor;
     if (!(await this.isAvailable())) return [];
+    const deactivatedIds = this.profiles.listDeactivatedIds
+      ? await this.profiles.listDeactivatedIds()
+      : [];
     const channels = await this.prisma.conversation.findMany({
       where: {
         type: 'project_channel',
@@ -51,7 +54,12 @@ export class ChatDashboardProvider implements DashboardSourceProvider {
       select: {
         id: true,
         title: true,
-        _count: { select: { members: true } },
+        _count: {
+          select: {
+            members:
+              deactivatedIds.length > 0 ? { where: { userId: { notIn: deactivatedIds } } } : true,
+          },
+        },
       },
       orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { title: 'asc' }],
       take: 50,

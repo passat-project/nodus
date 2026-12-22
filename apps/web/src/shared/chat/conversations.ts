@@ -128,7 +128,7 @@ export function conversationSubtitle(conversation: ConversationListItem): string
   if (conversation.type === 'letter') {
     return ui.chat.letterChat;
   }
-  const members = conversation.membersPreview.length;
+  const members = conversation.membersCount;
   if (conversation.type === 'group') {
     return `${ui.chat.groupChat} · ${members} ${plural(members, [
       ui.chat.membersCountOne,
@@ -142,10 +142,20 @@ export function conversationSubtitle(conversation: ConversationListItem): string
 /** Иерархия ролей беседы (owner > admin > member). */
 const ROLE_RANK: Record<ConversationListItem['myRole'], number> = { member: 0, admin: 1, owner: 2 };
 
+/** Личный чат 1-на-1 с уволенным сотрудником (#1686): история читается, отправка закрыта. */
+export function isDeactivatedDirect(
+  conversation: ConversationListItem,
+  meId: string | undefined,
+): boolean {
+  if (conversation.type !== 'direct' || isNotesConversation(conversation, meId)) return false;
+  return directPeer(conversation, meId)?.status === 'deactivated';
+}
+
 /** Право публиковать КОРНЕВЫЕ посты в ленту канала/беседы (матрица прав,
  *  #91/#58: ответы в тредах открыты всем участникам независимо от post). */
-export function canPostFeed(conversation: ConversationListItem): boolean {
+export function canPostFeed(conversation: ConversationListItem, meId?: string): boolean {
   if (conversation.readOnly) return false;
+  if (isDeactivatedDirect(conversation, meId)) return false;
   return ROLE_RANK[conversation.myRole] >= ROLE_RANK[conversation.permissions.post];
 }
 

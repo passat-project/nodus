@@ -1,6 +1,7 @@
 import { DIRECTORY_BROADCAST_EVENTS, DIRECTORY_EVENTS } from '@nodus/contracts';
 
 import { absencesKeys } from '../absences/absences-keys.js';
+import { chatKeys } from '../chat/chat-keys.js';
 import { positionsKeys } from '../api/positions.js';
 import { rolesKeys } from '../api/roles.js';
 import { usersListKey } from '../api/users-list.js';
@@ -50,6 +51,11 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
     // Изменение оргструктуры или статуса сотрудника меняет область ведения и текущие значки отсутствий (W9-21).
     batcher.push(absencesKeys.scope(), 'list');
     batcher.push(absencesKeys.current(), 'list');
+  }
+  if (isUserEvent) {
+    // Обновляем списки бесед и составы участников при увольнении/восстановлении/правке ФИО (#1686).
+    batcher.push(chatKeys.conversations(), 'list');
+    batcher.push(['chat', 'members'], 'list');
   }
   if (type.startsWith('directory.position.')) {
     batcher.push(positionsKeys.all, 'list');

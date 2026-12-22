@@ -1,12 +1,13 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type {
-  ConversationListItem,
-  ConversationPermissions,
-  LetterRef,
-  ProjectNodeChatRef,
-  ProjectRef,
-  TaskRef,
-  UserRef,
+import {
+  Permission,
+  type ConversationListItem,
+  type ConversationPermissions,
+  type LetterRef,
+  type ProjectNodeChatRef,
+  type ProjectRef,
+  type TaskRef,
+  type UserRef,
 } from '@nodus/contracts';
 
 import {
@@ -147,10 +148,35 @@ export class ConversationItemMapper {
         : []
       ).map((ref) => [ref.id, ref]),
     );
+    // Добираем профили всех участников батчем до цикла (#1686): иначе при вызове
+    // `toItem` без `ctx.refs` статусы уволенных не попали бы в фильтр `membersCount`.
+    const allRefs = new Map(ctx.refs ?? []);
+    const missingMemberIds = [
+      ...new Set(ctx.members.map((m) => m.userId).filter((id) => !allRefs.has(id))),
+    ];
+    if (missingMemberIds.length > 0) {
+      for (const ref of await this.userProfiles.findRefs(missingMemberIds)) {
+        allRefs.set(ref.id, ref);
+      }
+    }
+    const isCoreAdmin = Boolean(ctx.viewerPermissions?.includes(Permission.CORE_ADMIN));
     const items: ConversationListItem[] = [];
     for (const row of rows) {
       const members = membersByConversation.get(row.id) ?? [];
-      const preview = await this.membersPreview(row, members, ctx.viewerId, ctx.refs);
+      const isDirect = row.type === 'direct';
+      // В группах/каналах/сущностях считаем и показываем только действующих участников (#1686).
+      const activeMembers = isDirect
+        ? members
+        : members.filter((m) => {
+            const status = allRefs.get(m.userId)?.status;
+            return status === undefined || status === 'active';
+          });
+      const deactivatedCount = isDirect
+        ? 0
+        : members.filter((m) => allRefs.get(m.userId)?.status === 'deactivated').length;
+      const canSeeDeactivated =
+        !isDirect && (row.role === 'owner' || row.role === 'admin' || isCoreAdmin);
+      const preview = await this.membersPreview(row, activeMembers, ctx.viewerId, allRefs);
       const lastMessage = row.lm_id ? (dtoById.get(row.lm_id) ?? null) : null;
       items.push({
         id: row.id,
@@ -187,8 +213,9 @@ export class ConversationItemMapper {
         task: row.task_id ? (taskRefs.get(row.task_id) ?? null) : null,
         letter: row.letter_id ? (letterRefs.get(row.letter_id) ?? null) : null,
         membersPreview: preview,
-        // Всего участников, считая зрителя (#186): кнопка «N участников».
-        membersCount: members.length,
+        // Всего активных участников, считая зрителя (#186, #1686); в direct остаётся пара.
+        membersCount: activeMembers.length,
+        ...(canSeeDeactivated ? { deactivatedMembersCount: deactivatedCount } : {}),
         lastMessage,
         // Активность сортировки (#215): звезда в «Избранном» — как новое
         // сообщение; null — активности не было.

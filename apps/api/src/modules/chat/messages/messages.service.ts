@@ -456,6 +456,7 @@ export class MessagesService {
         projectChat: this.projectChat,
         polls: this.polls,
         voiceTranscribe: this.voiceTranscribe,
+        userProfiles: this.userProfiles,
       },
       tx,
       params,

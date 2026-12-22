@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { userStatusSchema } from '../directory/user.schemas.js';
+
 /**
  * Базовые перечисления и общие примитивы раздела «Настройки портала → Хранилище» (#1238):
  * вынесены в отдельный модуль, чтобы избежать циклических ESM-импортов между
@@ -69,5 +71,7 @@ export const storageOwnerRefSchema = z.object({
   displayName: z.string().min(1),
   departmentName: z.string().nullable(),
   avatarUrl: z.string().nullable(),
+  /** HR-статус сотрудника для пометки «Уволен» в сведениях о файле (#1686). */
+  status: userStatusSchema.optional(),
 });
 export type StorageOwnerRef = z.infer<typeof storageOwnerRefSchema>;
