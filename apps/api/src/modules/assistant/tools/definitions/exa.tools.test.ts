@@ -148,6 +148,13 @@ describe('exaTools: чтение страницы (#901)', () => {
     expect(result.text).toContain('120 BYN');
   });
 
+  it('карточка чтения страницы показывает полный адрес, не обрезая его до 500 знаков (#1701)', () => {
+    const tool = byId(exaTools(makeClient(vi.fn())), EXA_FETCH_TOOL_ID);
+    const url = `https://example.org/${'a'.repeat(600)}`;
+    const fields = tool.card!.fields({ url }, context());
+    expect(fields).toEqual([{ label: 'Адрес', value: url }]);
+  });
+
   it('пускает только http(s) — file: и прочие схемы отклоняются схемой', () => {
     const tool = byId(exaTools(makeClient(vi.fn())), EXA_FETCH_TOOL_ID);
     expect(tool.input.safeParse({ url: 'https://example.org' }).success).toBe(true);

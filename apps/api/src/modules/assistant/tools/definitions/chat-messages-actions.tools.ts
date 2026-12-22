@@ -71,7 +71,7 @@ export const chatEditMessageTool = defineTool({
       fieldsOf([
         field('Беседа', await conversationTitle(ctx, input.conversationId)),
         field('Было', await messagePreview(ctx, input.conversationId, input.messageId)),
-        field('Станет', clip(input.text, 500)),
+        field('Станет', input.text),
         field('Вложения', input.attachmentIds ? `состав: ${input.attachmentIds.length}` : null),
       ]),
     consequences:
@@ -235,17 +235,29 @@ export const chatForwardMessageTool = defineTool({
       ]);
       return `${input.messageIds.length} сообщ. из «${source ?? shortId(input.sourceConversationId)}» → «${target ?? shortId(input.conversationId)}»`;
     },
-    fields: async (input, ctx) =>
-      fieldsOf([
-        field('Откуда', await conversationTitle(ctx, input.sourceConversationId)),
-        field('Куда', await conversationTitle(ctx, input.conversationId)),
+    fields: async (input, ctx) => {
+      const [source, target, previews] = await Promise.all([
+        conversationTitle(ctx, input.sourceConversationId),
+        conversationTitle(ctx, input.conversationId),
+        forwardPreviews(ctx, input.sourceConversationId, input.messageIds),
+      ]);
+      const base = fieldsOf([
+        field('Откуда', source),
+        field('Куда', target),
         field('Сообщений', String(input.messageIds.length)),
-        field(
-          'Что пересылаем',
-          await forwardPreview(ctx, input.sourceConversationId, input.messageIds),
-        ),
-        field('Комментарий', input.comment ? clip(input.comment, 400) : null),
-      ]),
+        field('Комментарий', input.comment ?? null),
+      ]);
+      // Полный текст каждой пересылки — отдельным полем (#1701): карточка сама
+      // режет до 600 знаков и даёт раскрыть `fullValue`; запас — под лимит 24 полей.
+      const budget = Math.max(0, 23 - base.length);
+      const shown = previews.slice(0, budget);
+      const rest = previews.length - shown.length;
+      return fieldsOf([
+        ...base,
+        ...shown.map((text, index) => field(`Сообщение ${index + 1}`, text)),
+        rest > 0 ? field('Ещё сообщений', `не показано в карточке: ${rest}`) : null,
+      ]);
+    },
     consequences:
       'В целевой беседе появятся копии сообщений с пометкой «переслано». Автоматической отмены нет.',
   },
@@ -264,7 +276,7 @@ async function messagePreview(
       .map((item) => asRecord(item))
       .find((item) => str(item?.id) === messageId);
     const text = str(message?.text);
-    return text ? clip(text, 240) : null;
+    return text ?? null;
   } catch {
     return null;
   }
@@ -278,13 +290,13 @@ export const chatMessagesActionsTools = [
   chatForwardMessageTool,
 ];
 
-/** Первые сообщения пересылки — сотрудник видит содержимое до подтверждения. */
-async function forwardPreview(
+/** Полные тексты пересылаемых сообщений — по одному полю на сообщение (#1701). */
+async function forwardPreviews(
   ctx: ToolContext,
   conversationId: string,
   messageIds: readonly string[],
-): Promise<string | null> {
-  if (!ctx.read || messageIds.length === 0) return null;
+): Promise<string[]> {
+  if (!ctx.read || messageIds.length === 0) return [];
   try {
     const page = asRecord(
       await ctx.read(`/chat/conversations/${conversationId}/messages?limit=100`),
@@ -295,13 +307,8 @@ async function forwardPreview(
       const id = str(message?.id);
       if (id) texts.set(id, str(message?.text));
     }
-    const lines = messageIds.slice(0, 3).map((id, index) => {
-      const text = texts.get(id);
-      return `${index + 1}. ${text ? clip(text, 120) : '(без текста)'}`;
-    });
-    if (messageIds.length > 3) lines.push(`… и ещё ${messageIds.length - 3}`);
-    return lines.join('\n');
+    return messageIds.map((id) => texts.get(id) ?? '(без текста)');
   } catch {
-    return null;
+    return [];
   }
 }

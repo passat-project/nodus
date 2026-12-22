@@ -3,7 +3,7 @@ import { Permission, taskPrioritySchema, type TaskListItem } from '@nodus/contra
 
 import { defineTool } from '../tool-definition.js';
 import type { ToolContext } from '../tool-definition.js';
-import { asArray, asRecord, asTyped, clip, nameOf, num, str } from '../projections.js';
+import { asArray, asRecord, asTyped, nameOf, num, str } from '../projections.js';
 import { field, fieldsOf, humanDate, projectName, shortId, userName } from './write-cards.js';
 import { tasksMeta } from './meta/tasks.meta.js';
 
@@ -96,7 +96,7 @@ export const tasksCreateTool = defineTool({
         field('Исполнитель', assignee ?? input.assigneeId),
         field('Срок', humanDate(input.deadline)),
         field('Приоритет', input.priority ? PRIORITY_LABEL[input.priority] : null),
-        field('Описание', input.description ? clip(input.description, 400) : null),
+        field('Описание', input.description),
       ]);
     },
     consequences:
@@ -192,7 +192,7 @@ export const tasksUpdateTool = defineTool({
         field('Исполнитель', assignee ?? input.assigneeId),
         field('Стадия', stage ?? input.stageId),
         field('Приоритет', input.priority ? PRIORITY_LABEL[input.priority] : null),
-        field('Описание', input.description ? clip(input.description, 400) : null),
+        field('Описание', input.description),
       ]);
     },
     consequences:

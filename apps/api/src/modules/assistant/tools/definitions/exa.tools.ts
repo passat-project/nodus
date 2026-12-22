@@ -178,7 +178,7 @@ export function exaTools(client: McpClient): AssistantToolDefinition[] {
       },
       fields: (input) => {
         const clean = normalizeFetchUrl(String(input.url ?? '')) ?? String(input.url ?? '');
-        return [{ label: 'Адрес', value: clean.slice(0, 500) }];
+        return [{ label: 'Адрес', value: clean }];
       },
       consequences: 'Адрес страницы будет передан во внешний сервис Exa.',
     },

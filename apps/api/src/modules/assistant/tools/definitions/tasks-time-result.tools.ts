@@ -67,7 +67,7 @@ export const tasksAddResultTool = defineTool({
     fields: async (input, ctx) =>
       fieldsOf([
         field('Задача', await taskLabel(ctx, input.taskId)),
-        field('Итог', clip(input.text, 400)),
+        field('Итог', input.text),
         field(
           'Сообщения',
           input.messageIds && input.messageIds.length > 0
@@ -188,7 +188,7 @@ export const tasksLogTimeTool = defineTool({
         field('Задача', await taskLabel(ctx, input.taskId)),
         field('Время', duration(input.minutes)),
         field('Дата работы', date(input.date) ?? input.date),
-        field('Комментарий', input.comment ? clip(input.comment, 300) : null),
+        field('Комментарий', input.comment),
       ]),
     consequences: 'Запись появится в трудозатратах задачи; её можно удалить кнопкой «Отменить».',
     undo: (_input, output) => {

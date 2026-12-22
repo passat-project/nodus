@@ -1,13 +1,14 @@
-import type {
-  AssistantAction,
-  AssistantActionField,
-  AssistantActionState,
-  AssistantMemory,
-  AssistantCompaction,
-  AssistantMessage,
-  AssistantRun,
-  AssistantSession,
-  AssistantToolCall,
+import {
+  MESSAGE_TEXT_MAX_LENGTH,
+  type AssistantAction,
+  type AssistantActionField,
+  type AssistantActionState,
+  type AssistantMemory,
+  type AssistantCompaction,
+  type AssistantMessage,
+  type AssistantRun,
+  type AssistantSession,
+  type AssistantToolCall,
 } from '@nodus/contracts';
 
 import type {
@@ -148,15 +149,46 @@ export function toMemoryDto(row: MemoryRow): AssistantMemory {
   };
 }
 
+/** Обрезает строку по UTF-16 без разрыва суррогатной пары на конце. */
+function safeSliceUtf16(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 /** Поля карточки переживают схему БД: мусор отбрасывается, не 500. */
 function actionFields(value: unknown): AssistantActionField[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
+  return value.slice(0, 24).flatMap((entry) => {
     if (!isRecord(entry)) return [];
     const label = entry.label;
     const fieldValue = entry.value;
     if (typeof label !== 'string' || typeof fieldValue !== 'string') return [];
-    return [{ label: label.slice(0, 60), value: fieldValue.slice(0, 600) }];
+    const value = safeSliceUtf16(fieldValue, 600);
+    const fullValue =
+      typeof entry.fullValue === 'string' && entry.fullValue.length > value.length
+        ? safeSliceUtf16(entry.fullValue, MESSAGE_TEXT_MAX_LENGTH)
+        : undefined;
+    const rawLength = entry.fullLength;
+    const fullLength =
+      fullValue &&
+      typeof rawLength === 'number' &&
+      Number.isInteger(rawLength) &&
+      rawLength > fullValue.length
+        ? rawLength
+        : undefined;
+    return [
+      {
+        label: safeSliceUtf16(label, 60),
+        value,
+        ...(fullValue ? { fullValue } : {}),
+        ...(fullLength ? { fullLength } : {}),
+      },
+    ];
   });
 }
 

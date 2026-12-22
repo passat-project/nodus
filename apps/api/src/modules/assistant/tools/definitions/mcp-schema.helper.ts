@@ -156,14 +156,14 @@ export function formatMcpActionFields(
     { label: 'Сервер MCP', value: serverName.slice(0, 120) },
     { label: 'Инструмент', value: toolName.slice(0, 120) },
   ];
-  for (const [key, raw] of Object.entries(input).slice(0, 10)) {
-    if (raw === undefined) continue;
+  const entries = Object.entries(input).filter(([, raw]) => raw !== undefined);
+  for (const [key, raw] of entries.slice(0, 10)) {
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
     if (!text) continue;
-    fields.push({
-      label: key.slice(0, 60),
-      value: text.length > 300 ? `${text.slice(0, 299)}…` : text,
-    });
+    fields.push({ label: key.slice(0, 60), value: text });
+  }
+  if (entries.length > 10) {
+    fields.push({ label: 'Ещё параметров', value: String(entries.length - 10) });
   }
   return fields;
 }

@@ -76,17 +76,22 @@ describe('mcp-schema.helper', () => {
     ).toBeNull();
   });
 
-  it('formatMcpActionFields формирует поля карточки и обрезает длинные значения', () => {
+  it('formatMcpActionFields отдаёт полные значения и сообщает о лишних параметрах (#1701)', () => {
+    const extra = Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [`param${index + 1}`, `v${index + 1}`]),
+    );
     const fields = formatMcpActionFields('Git MCP', 'create_issue', {
       title: 'Задача',
       body: 'x'.repeat(400),
       skip: undefined,
       obj: { a: 1 },
+      ...extra,
     });
     expect(fields[0]).toEqual({ label: 'Сервер MCP', value: 'Git MCP' });
     expect(fields[1]).toEqual({ label: 'Инструмент', value: 'create_issue' });
-    expect(fields.find((f) => f.label === 'body')?.value.length).toBe(300);
+    expect(fields.find((f) => f.label === 'body')?.value).toBe('x'.repeat(400));
     expect(fields.find((f) => f.label === 'obj')?.value).toBe('{"a":1}');
+    expect(fields.find((f) => f.label === 'Ещё параметров')?.value).toBe('5');
   });
 
   it('extractHttpUrls и normalizeFetchUrl извлекают и нормализуют только http(s) URL', () => {

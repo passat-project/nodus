@@ -159,7 +159,9 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 - `api/assistant-actions-api.ts` — решения по карточкам (выполнить/отмена/
   отменить), решения по пачке (`execute-all`/`cancel-all`/`continue`) и
   блокнот агента (#900).
-- `components/assistant-action-card.tsx` — карточка подтверждения записи.
+- `components/assistant-action-card.tsx` — карточка подтверждения записи;
+  усечённые поля показывают «Показаны первые N из M символов» (без учёта
+  многоточия) и раскрываются целиком до подтверждения (#1701).
 - `components/assistant-action-batch.tsx` — полоса пачки над карточками
   («Решено N из M», «Выполнить все», «Отменить все»).
 - `components/assistant-batch-strip.tsx` — липкая строка над композером
