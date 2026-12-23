@@ -4,7 +4,19 @@ import {
   type FormulaNode,
   type FormulaOperator,
   type FormulaSource,
+  type RecordUserRole,
 } from './formula.js';
+
+/** Человекочитаемые префиксы ролей сотрудника записи в текстовом представлении формулы (#1808). */
+const RECORD_USER_ROLE_PREFIX: Readonly<Record<RecordUserRole, string>> = {
+  creator: 'Автор',
+  assignee: 'Ответственный',
+  executor: 'Исполнитель письма',
+  resolver: 'Расписавший',
+  addressee: 'Адресат письма',
+  manager: 'Руководитель проекта',
+  createdBy: 'Автор строки',
+};
 import type { FormulaShapeIssue } from './formula-validation.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -41,6 +53,10 @@ export function formulaToText(
         return 'По ссылке · ';
       case 'related':
         return 'Связанные · ';
+      case 'current_user':
+        return 'Текущий пользователь · ';
+      case 'record_user':
+        return `${RECORD_USER_ROLE_PREFIX[source.role]} · `;
     }
   };
   const render = (node: FormulaNode): string => {

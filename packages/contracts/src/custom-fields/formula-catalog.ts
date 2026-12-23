@@ -7,6 +7,7 @@ import type {
   FormulaSelector,
   FormulaSource,
   FormulaValueType,
+  RecordUserRole,
 } from './formula.js';
 
 /**
@@ -57,6 +58,14 @@ export const FORMULA_FUNCTIONS: readonly FormulaFunctionSpec[] = [
     group: 'logic',
   },
   { id: 'not', args: ['boolean'], result: 'boolean', minArgs: 1, maxArgs: 1, group: 'logic' },
+  {
+    id: 'contains',
+    args: ['list', 'string'],
+    result: 'boolean',
+    minArgs: 2,
+    maxArgs: 2,
+    group: 'logic',
+  },
   {
     id: 'round',
     args: ['number', 'number'],
@@ -133,7 +142,20 @@ export const FORMULA_SINGLE_VALUE_SOURCES: readonly FormulaSource['kind'][] = [
   'project',
   'company',
   'ref_field',
+  'current_user',
+  'record_user',
 ];
+
+/** Допустимые роли `record_user` для каждого носителя формулы (#1808 Р2). */
+export const FORMULA_RECORD_USER_ROLES: Readonly<
+  Record<FormulaHostKind, readonly RecordUserRole[]>
+> = {
+  task: ['creator', 'assignee'],
+  letter: ['executor', 'resolver', 'addressee'],
+  project: ['manager'],
+  registry_row: ['createdBy'],
+  node: [],
+};
 
 /** Агрегаты: нужен ли атрибут выборки, нужен ли фильтр и какой тип даёт
  *  результат. «Все/хотя бы одна» — про условие выборки (filter), а не про
@@ -213,11 +235,30 @@ export const FORMULA_SOURCE_MATRIX: Readonly<
     'company',
     'ref_field',
     'related',
+    'current_user',
+    'record_user',
   ],
-  node: ['self', 'folder_nearest', 'folder_chain', 'project', 'company', 'ref_field', 'related'],
-  project: ['self', 'company', 'ref_field'],
-  letter: ['self', 'company', 'ref_field'],
-  registry_row: ['self', 'project', 'folder_nearest', 'company', 'ref_field'],
+  node: [
+    'self',
+    'folder_nearest',
+    'folder_chain',
+    'project',
+    'company',
+    'ref_field',
+    'related',
+    'current_user',
+  ],
+  project: ['self', 'company', 'ref_field', 'current_user', 'record_user'],
+  letter: ['self', 'company', 'ref_field', 'current_user', 'record_user'],
+  registry_row: [
+    'self',
+    'project',
+    'folder_nearest',
+    'company',
+    'ref_field',
+    'current_user',
+    'record_user',
+  ],
 };
 
 /** Матрица «носитель → допустимые селекторы связанных записей». */
@@ -296,6 +337,27 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'node', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdBy', type: 'ref' },
+  // Системные поля профиля сотрудника (#1808 Р1, 20 полей).
+  { entity: 'employee', key: 'displayName', type: 'string' },
+  { entity: 'employee', key: 'firstName', type: 'string' },
+  { entity: 'employee', key: 'lastName', type: 'string' },
+  { entity: 'employee', key: 'middleName', type: 'string' },
+  { entity: 'employee', key: 'email', type: 'string' },
+  { entity: 'employee', key: 'mobilePhone', type: 'string' },
+  { entity: 'employee', key: 'city', type: 'string' },
+  { entity: 'employee', key: 'officeLocation', type: 'string' },
+  { entity: 'employee', key: 'workdayStart', type: 'string' },
+  { entity: 'employee', key: 'gender', type: 'string' },
+  { entity: 'employee', key: 'status', type: 'string' },
+  { entity: 'employee', key: 'departmentName', type: 'string' },
+  { entity: 'employee', key: 'position', type: 'string' },
+  { entity: 'employee', key: 'isRemote', type: 'boolean' },
+  { entity: 'employee', key: 'workRate', type: 'number' },
+  { entity: 'employee', key: 'hiredAt', type: 'date' },
+  { entity: 'employee', key: 'birthDate', type: 'date' },
+  { entity: 'employee', key: 'department', type: 'ref' },
+  { entity: 'employee', key: 'manager', type: 'ref' },
+  { entity: 'employee', key: 'roles', type: 'list' },
 ];
 
 export const FORMULA_SYSTEM_FIELD_BY_KEY: ReadonlyMap<string, FormulaSystemFieldSpec> = new Map(

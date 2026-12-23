@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { creationFormSchema } from './creation-form.js';
 import { processTypeConfigSchema, processTypeViewerSchema } from './process-type-config.js';
+import { workflowStartBranchSchema } from './start-branch.schemas.js';
 import { stageColorSchema } from './workflow-primitives.schemas.js';
 
 /**
@@ -79,6 +80,8 @@ export const processTypeSchema = z.object({
   /** Эффективная форма создания опубликованного маршрута (#432): окно
    *  узла «Создание»; у типа без формы — форма по умолчанию категории. */
   creationForm: creationFormSchema,
+  /** Опубликованные условные ветки старта маршрута задачи (#1808 Р5). */
+  startBranches: z.array(workflowStartBranchSchema).optional(),
   /** Что может текущий пользователь (сервер — истина, I8): веб прячет
    *  невидимые типы и недоступное создание. */
   viewer: processTypeViewerSchema,

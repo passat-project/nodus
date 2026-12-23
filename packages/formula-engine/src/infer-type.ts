@@ -131,12 +131,13 @@ const REF_FIELD_ENTITY_MAP: Readonly<Partial<Record<CustomFieldType, string>>> =
   project: 'project',
   counterparty: 'counterparty',
   registry_row: 'registry_row',
+  user: 'employee',
 };
 
 /**
- * Проверяет корректность атрибута-ссылки для источника `ref_field` (#1808 Р3):
+ * Проверяет корректность атрибута-ссылки для источника `ref_field` (#1808 Р2/Р3):
  * атрибут должен существовать, быть одиночным (`!multiple`) и иметь допустимый ссылочный тип;
- * если передана ожидаемая сущность (для узла `system`), она обязана совпадать с типом ссылки.
+ * возвращает целевую сущность (или `null` при ошибке).
  */
 function validateRefFieldSource(
   refNumber: number,
@@ -144,11 +145,11 @@ function validateRefFieldSource(
   path: string,
   issues: FormulaTypeIssue[],
   expectedEntity?: string,
-): boolean {
+): string | null {
   const refField = meta.byNumber.get(refNumber);
   if (!refField) {
     issue(issues, 'attribute_deleted', path, `ref attribute ${refNumber} is deleted`, refNumber);
-    return false;
+    return null;
   }
   const targetEntity = REF_FIELD_ENTITY_MAP[refField.type];
   if (refField.multiple === true || !targetEntity) {
@@ -159,7 +160,7 @@ function validateRefFieldSource(
       `attribute ${refNumber} is not a single record reference`,
       refNumber,
     );
-    return false;
+    return null;
   }
   if (expectedEntity !== undefined && targetEntity !== expectedEntity) {
     issue(
@@ -169,9 +170,9 @@ function validateRefFieldSource(
       `ref attribute ${refNumber} (${targetEntity}) does not match entity ${expectedEntity}`,
       refNumber,
     );
-    return false;
+    return null;
   }
-  return true;
+  return targetEntity;
 }
 
 function inferNode(
@@ -186,11 +187,10 @@ function inferNode(
       if (typeof node.value === 'boolean') return 'boolean';
       return 'string';
     case 'field': {
-      if (
-        node.source.kind === 'ref_field' &&
-        !validateRefFieldSource(node.source.field, meta, path, issues)
-      ) {
-        return null;
+      let refEntity: string | null = null;
+      if (node.source.kind === 'ref_field') {
+        refEntity = validateRefFieldSource(node.source.field, meta, path, issues);
+        if (!refEntity) return null;
       }
       const field = meta.byNumber.get(node.number);
       if (!field) {
@@ -202,12 +202,35 @@ function inferNode(
           node.number,
         );
       }
+      // Контроль принадлежности `employeeCard` / `employeeOnly` (#1808 Р2).
+      const isEmployeeSource =
+        node.source.kind === 'current_user' ||
+        node.source.kind === 'record_user' ||
+        refEntity === 'employee';
+      if (isEmployeeSource && field.employeeCard !== true) {
+        return issue(
+          issues,
+          'source_forbidden',
+          path,
+          `attribute ${node.number} is not bound to employee card`,
+          node.number,
+        );
+      }
+      if (!isEmployeeSource && field.employeeOnly === true) {
+        return issue(
+          issues,
+          'source_forbidden',
+          path,
+          `employee-only attribute ${node.number} cannot be read on ${node.source.kind}`,
+          node.number,
+        );
+      }
       return formulaTypeOfField(field.type, field.multiple);
     }
     case 'system': {
       if (
         node.source.kind === 'ref_field' &&
-        !validateRefFieldSource(node.source.field, meta, path, issues, node.entity)
+        validateRefFieldSource(node.source.field, meta, path, issues, node.entity) === null
       ) {
         return null;
       }
@@ -272,6 +295,32 @@ function inferNode(
           return issue(issues, 'type_mismatch', path, 'branches of ЕСЛИ must have the same type');
         }
         return whenTrue ?? whenFalse;
+      }
+      if (node.fn === 'contains') {
+        const [container = null, needle = null] = types;
+        // `СОДЕРЖИТ` (#1808 Р1): `(list, string|ref) → boolean` или `(string, string) → boolean`.
+        if (container !== null && container !== 'list' && container !== 'string') {
+          issue(
+            issues,
+            'type_mismatch',
+            `${path}.args.0`,
+            `contains expects list or string, got ${container}`,
+          );
+        }
+        if (
+          needle !== null &&
+          needle !== 'string' &&
+          !(container === 'list' && needle === 'ref') &&
+          !(container === null && needle === 'ref')
+        ) {
+          issue(
+            issues,
+            'type_mismatch',
+            `${path}.args.1`,
+            `contains expects string or ref needle, got ${needle}`,
+          );
+        }
+        return 'boolean';
       }
       if (node.fn === 'text') {
         const [first = null, fmt = null] = types;

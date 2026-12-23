@@ -2,13 +2,19 @@ import {
   FORMULA_AGGREGATE_BY_ID,
   FORMULA_FUNCTION_BY_ID,
   FORMULA_LIMITS,
+  FORMULA_RECORD_USER_ROLES,
   FORMULA_RELATED_MATRIX,
   FORMULA_SINGLE_VALUE_SOURCES,
   FORMULA_SOURCE_MATRIX,
   FORMULA_SYSTEM_FIELD_BY_KEY,
   FORMULA_TYPE_FORBIDDEN_SOURCES,
 } from './formula-catalog.js';
-import { formulaNodeSchema, type FormulaHostKind, type FormulaNode } from './formula.js';
+import {
+  formulaNodeSchema,
+  type FormulaHostKind,
+  type FormulaNode,
+  type FormulaSource,
+} from './formula.js';
 
 /**
  * Структурная проверка формулы (одна для сервера и редактора): лимиты,
@@ -35,11 +41,36 @@ export interface FormulaShapeIssue {
   message: string;
 }
 
+/** Проверяет доступность источников сотрудника (`current_user` и `record_user`, #1808 Р2). */
+function checkEmployeeSourceAccess(
+  source: FormulaSource,
+  hostKind: FormulaHostKind,
+  allowCurrentUser: boolean,
+  path: string,
+  issues: FormulaShapeIssue[],
+): void {
+  if (source.kind === 'current_user' && !allowCurrentUser) {
+    issues.push({
+      code: 'source_forbidden',
+      path,
+      message: 'current_user is not allowed in this formula context',
+    });
+  }
+  if (source.kind === 'record_user' && !FORMULA_RECORD_USER_ROLES[hostKind].includes(source.role)) {
+    issues.push({
+      code: 'source_forbidden',
+      path,
+      message: `record_user role ${source.role} is not available for ${hostKind}`,
+    });
+  }
+}
+
 function walk(
   node: FormulaNode,
   path: string,
   depth: number,
   hostKind: FormulaHostKind,
+  allowCurrentUser: boolean,
   issues: FormulaShapeIssue[],
   counters: { nodes: number; sources: number },
 ): void {
@@ -80,6 +111,7 @@ function walk(
           message: `source ${node.source.kind} is not available for ${hostKind}`,
         });
       }
+      checkEmployeeSourceAccess(node.source, hostKind, allowCurrentUser, path, issues);
       if (node.source.kind === 'related') {
         const selectors = FORMULA_RELATED_MATRIX[hostKind];
         if (!selectors.includes(node.source.selector.kind)) {
@@ -109,6 +141,7 @@ function walk(
           message: `source ${node.source.kind} is not available for ${hostKind}`,
         });
       }
+      checkEmployeeSourceAccess(node.source, hostKind, allowCurrentUser, path, issues);
       if (!FORMULA_SYSTEM_FIELD_BY_KEY.has(`${node.entity}:${node.key}`)) {
         issues.push({
           code: 'ast_invalid',
@@ -121,6 +154,8 @@ function walk(
         parent_task: 'task',
         folder_nearest: 'node',
         project: 'project',
+        current_user: 'employee',
+        record_user: 'employee',
       };
       const expected = expectedEntity[node.source.kind];
       if (expected !== undefined && expected !== node.entity) {
@@ -148,7 +183,7 @@ function walk(
         });
       }
       node.args.forEach((arg, index) =>
-        walk(arg, `${path}.args.${index}`, depth + 1, hostKind, issues, counters),
+        walk(arg, `${path}.args.${index}`, depth + 1, hostKind, allowCurrentUser, issues, counters),
       );
       return;
     }
@@ -166,7 +201,7 @@ function walk(
         });
       }
       node.args.forEach((arg, index) =>
-        walk(arg, `${path}.args.${index}`, depth + 1, hostKind, issues, counters),
+        walk(arg, `${path}.args.${index}`, depth + 1, hostKind, allowCurrentUser, issues, counters),
       );
       return;
     }
@@ -204,13 +239,21 @@ function walk(
         // Фильтр агрегата проверяется относительно сущности ВЫБОРКИ
         // (`node` для цепочки папок, `task` для связанных задач), а не хоста.
         const filterHostKind: FormulaHostKind = node.from.kind === 'folder_chain' ? 'node' : 'task';
-        walk(node.filter, `${path}.filter`, depth + 1, filterHostKind, issues, counters);
+        walk(
+          node.filter,
+          `${path}.filter`,
+          depth + 1,
+          filterHostKind,
+          allowCurrentUser,
+          issues,
+          counters,
+        );
       }
       return;
     }
     case 'registry_lookup': {
       counters.sources += 1;
-      walk(node.lookup, `${path}.lookup`, depth + 1, hostKind, issues, counters);
+      walk(node.lookup, `${path}.lookup`, depth + 1, hostKind, allowCurrentUser, issues, counters);
       return;
     }
   }
@@ -224,7 +267,7 @@ function walk(
 export function checkFormulaShape(
   ast: unknown,
   hostKind: FormulaHostKind,
-  opts: { typeDefault?: boolean } = {},
+  opts: { typeDefault?: boolean; allowCurrentUser?: boolean } = {},
 ): FormulaShapeIssue[] {
   const parsed = formulaNodeSchema.safeParse(ast);
   if (!parsed.success) {
@@ -232,7 +275,7 @@ export function checkFormulaShape(
   }
   const issues: FormulaShapeIssue[] = [];
   const counters = { nodes: 0, sources: 0 };
-  walk(parsed.data, '', 1, hostKind, issues, counters);
+  walk(parsed.data, '', 1, hostKind, opts.allowCurrentUser === true, issues, counters);
   if (counters.nodes > FORMULA_LIMITS.nodes) {
     issues.push({
       code: 'nodes',

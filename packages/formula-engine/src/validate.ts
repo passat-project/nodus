@@ -33,9 +33,14 @@ export function validateFormula(
     /** Множественный режим атрибута-ячейки (`settings.multiple`, #1748). */
     targetFieldMultiple?: boolean;
     typeDefault?: boolean;
+    /** Разрешён ли источник `current_user` (интерактивные окна/ветки/кнопки, #1808 Р2). */
+    allowCurrentUser?: boolean;
   },
 ): FormulaValidationResult {
-  const shape = checkFormulaShape(ast, opts.hostKind, { typeDefault: opts.typeDefault });
+  const shape = checkFormulaShape(ast, opts.hostKind, {
+    typeDefault: opts.typeDefault,
+    allowCurrentUser: opts.allowCurrentUser,
+  });
   if (shape.some((entry) => entry.code === 'ast_invalid')) {
     return { ok: false, issues: shape.map(fromShape), type: null };
   }
@@ -47,7 +52,7 @@ export function validateFormula(
       path: entry.path,
       message: entry.message,
       ...(entry.number === undefined ? {} : { number: entry.number }),
-      blocking: entry.code === 'type_mismatch',
+      blocking: entry.code === 'type_mismatch' || entry.code === 'source_forbidden',
     })),
   ];
   if (opts.targetFieldType && inferred.type !== null) {

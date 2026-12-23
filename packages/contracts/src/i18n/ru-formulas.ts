@@ -101,6 +101,28 @@ export const formulasStrings = {
       createdAt: 'Строка создана',
       createdBy: 'Автор строки',
     },
+    employee: {
+      displayName: 'ФИО',
+      firstName: 'Имя',
+      lastName: 'Фамилия',
+      middleName: 'Отчество',
+      email: 'Эл. почта',
+      mobilePhone: 'Телефон',
+      city: 'Город',
+      officeLocation: 'Офис / кабинет',
+      workdayStart: 'Начало рабочего дня',
+      gender: 'Пол',
+      status: 'Статус сотрудника',
+      departmentName: 'Подразделение (название)',
+      position: 'Должность',
+      isRemote: 'Удалённая работа',
+      workRate: 'Ставка',
+      hiredAt: 'Дата найма',
+      birthDate: 'Дата рождения',
+      department: 'Подразделение',
+      manager: 'Руководитель',
+      roles: 'Роли',
+    },
   },
   /** Формула типа/вида: блок в настройках места и его диалог. */
   typeFormula: {
@@ -118,6 +140,7 @@ export const formulasStrings = {
   /** Группы источников в палитре (порядок — как в панели). */
   sourceGroups: {
     self: 'Свои поля',
+    employee: 'Сотрудник',
     parent: 'Родительская задача',
     folders: 'Папки',
     project: 'Проект',
@@ -128,6 +151,16 @@ export const formulasStrings = {
   /** Подписи конкретных источников/селекторов. */
   sources: {
     self: 'Эта запись',
+    currentUser: 'Текущий пользователь',
+    recordUserRoles: {
+      creator: 'Автор',
+      assignee: 'Ответственный',
+      executor: 'Исполнитель письма',
+      resolver: 'Расписавший',
+      addressee: 'Адресат письма',
+      manager: 'Руководитель проекта',
+      createdBy: 'Автор строки',
+    },
     parent: 'Родительская задача',
     folderNearest: 'Ближайшая папка',
     folderChain: 'Цепочка папок',
@@ -158,6 +191,7 @@ export const formulasStrings = {
     project: 'Проект',
     company: 'Компания',
     ref: 'По ссылке',
+    currentUser: 'Текущий пользователь',
   },
   /** Функции: подписи русской локализации Excel. */
   functions: {
@@ -165,6 +199,7 @@ export const formulasStrings = {
     and: 'И',
     or: 'ИЛИ',
     not: 'НЕ',
+    contains: 'СОДЕРЖИТ',
     round: 'ОКРУГЛ',
     roundup: 'ОКРУГЛВВЕРХ',
     rounddown: 'ОКРУГЛВНИЗ',
