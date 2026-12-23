@@ -21,7 +21,6 @@ import type { FieldDefinitionRow } from '../definitions/definition.mapper.js';
 import type { NumberHostRecord, NumberHostRegistry } from '../ports/number-host.port.js';
 import type { NumberSeriesStore } from '../../workflows/ports/number-series.port.js';
 import { readerOf } from './numbering-api.helpers.js';
-import { NumberingApiService } from './numbering-api.service.js';
 
 export const NUMBER_BACKFILL_QUEUE = 'custom-fields-number-backfill';
 const PREFIX = 'nodus';
@@ -234,6 +233,8 @@ export class NumberBackfillJob implements OnModuleInit, OnModuleDestroy {
 
   /** Выполняет фоновую задачу массовой выдачи чанками и уведомляет клиентов об обновлении счетов. */
   async run(data: NumberBackfillJobData): Promise<void> {
+    // Динамический импорт разрывает циклический граф ESM (NumberingApiService → NumberBackfillJob).
+    const { NumberingApiService } = await import('./numbering-api.service.js');
     const api = this.moduleRef.get(NumberingApiService, { strict: false });
     const issued = await api.runBackfillJob(this.txRunner, data);
     if (issued > 0) {

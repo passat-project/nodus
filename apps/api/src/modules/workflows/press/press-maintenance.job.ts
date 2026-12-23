@@ -8,8 +8,6 @@ import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
 import { isTransientRedisError } from '../rules/workflow-rules.queue.js';
-import { UserDeactivatedPressHandler } from './user-deactivated-press.handler.js';
-import { WorkflowPublishedPressHandler } from './workflow-published-press.handler.js';
 
 export const PRESS_MAINTENANCE_QUEUE = 'workflows-press-sync';
 const PREFIX = 'nodus';
@@ -142,11 +140,14 @@ export class PressMaintenanceJob implements OnModuleInit, OnModuleDestroy {
 
   /** Выполняет одну задачу очереди (делегирует обработчикам-владельцам логики). */
   async run(data: PressMaintenanceJobData): Promise<void> {
+    // Динамический импорт разрывает циклический граф ESM (handlers → PressMaintenanceJob).
     if (data.kind === 'user_deactivated') {
+      const { UserDeactivatedPressHandler } = await import('./user-deactivated-press.handler.js');
       const handler = this.moduleRef.get(UserDeactivatedPressHandler, { strict: false });
       await handler.processUserDeactivated(data.userId);
       return;
     }
+    const { WorkflowPublishedPressHandler } = await import('./workflow-published-press.handler.js');
     const handler = this.moduleRef.get(WorkflowPublishedPressHandler, { strict: false });
     await handler.processWorkflowPublished(data.workflowId, data.category);
   }
