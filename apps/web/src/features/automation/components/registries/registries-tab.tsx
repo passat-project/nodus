@@ -1,6 +1,6 @@
 import { Plus, Search, Settings, Table2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
@@ -48,11 +48,11 @@ export function RegistriesTab() {
   });
   const { data: registryDefinitions = [] } = useCustomFieldDefinitions('registry');
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return registries;
-    return registries.filter((r) => r.name.toLowerCase().includes(q));
-  }, [registries, search]);
+  // Фильтрация реестров по названию с fallback по раскладке клавиатуры.
+  const filtered = useMemo(
+    () => filterWithLayoutFallback(registries, search, (r, q) => r.name.toLowerCase().includes(q)),
+    [registries, search],
+  );
 
   const activeRegistry = useMemo(
     () => registries.find((r) => r.id === selectedId) ?? filtered[0] ?? null,

@@ -148,6 +148,23 @@ describe('mergeMentionCandidates', () => {
     expect(list[0]?.inConversation).toBe(false);
   });
 
+  it('автосмена раскладки находит @все, участников и сотрудников справочника (#1807)', () => {
+    // 'dct' в QWERTY = 'все' в ЙЦУКЕН.
+    expect(mergeMentionCandidates([], [], 'dct', undefined).map((c) => c.id)).toEqual(['all']);
+    // 'fyy' в QWERTY = 'анн' в ЙЦУКЕН.
+    expect(mergeMentionCandidates(members, [], 'fyy', undefined).map((c) => c.id)).toEqual([
+      UUID_A,
+    ]);
+    // 'dnjh' в QWERTY = 'втор' в ЙЦУКЕН.
+    expect(mergeMentionCandidates([], directory, 'dnjh', undefined).map((c) => c.id)).toEqual([
+      UUID_B,
+    ]);
+    // 'фттф' в ЙЦУКЕН = 'anna' в QWERTY (поиск по email справочника).
+    expect(mergeMentionCandidates([], directory, 'фттф', undefined).map((c) => c.id)).toEqual([
+      UUID_A,
+    ]);
+  });
+
   it('в треде поднимает автора корня и свежих отвечающих выше остальных участников (#1753)', () => {
     const UUID_C = '33333333-3333-4333-8333-333333333333';
     const UUID_D = '44444444-4444-4444-8444-444444444444';

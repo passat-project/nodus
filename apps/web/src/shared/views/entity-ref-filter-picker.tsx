@@ -1,7 +1,11 @@
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { filtersStrings, type ProjectStructureResponse } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  filtersStrings,
+  type ProjectStructureResponse,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -74,8 +78,10 @@ async function searchEntityRefs(
       }
       const res = await api<ProjectStructureResponse>(`/projects/${nodeProjectId}/structure`);
       const all = projectNodePathOptions(res.nodes);
-      const q = search.trim().toLowerCase();
-      return q ? all.filter((n) => n.label.toLowerCase().includes(q)) : all;
+      const q = search.trim();
+      return q
+        ? filterWithLayoutFallback(all, q, (n, needle) => n.label.toLowerCase().includes(needle))
+        : all;
     }
   }
 }

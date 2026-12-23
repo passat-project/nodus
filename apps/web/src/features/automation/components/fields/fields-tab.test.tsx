@@ -165,6 +165,11 @@ describe('вкладка «Атрибуты»: реестр (#631)', () => {
 
     fireEvent.change(search, { target: { value: 'накладной поставщика' } }); // подсказка
     expect(screen.getByText('№ накладной')).toBeTruthy();
+
+    // Автосмена раскладки: «yfrkfly» → «накладн»
+    fireEvent.change(search, { target: { value: 'yfrkfly' } });
+    expect(screen.getByText('№ накладной')).toBeTruthy();
+    expect(screen.queryByText('Флаг компании')).toBeNull();
   });
 
   it('фильтр модуля из маршрута: задачи, глобальные, пустые глобальные', () => {

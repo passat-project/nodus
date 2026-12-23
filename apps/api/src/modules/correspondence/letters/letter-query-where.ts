@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   canRegisterLetters,
   canViewConfidential,
@@ -102,6 +103,23 @@ export function boxWhere(q: ListLettersQuery) {
     default:
       return { ...alive, ...registered };
   }
+}
+
+/** Загружает страницу писем с автосменой раскладки клавиатуры при пустом результате (#1807). */
+export async function fetchLetterRowsWithLayout<T, C>(
+  search: string | undefined,
+  cursor: C | undefined,
+  limit: number,
+  load: (effectiveSearch: string | undefined, after: C | undefined, take: number) => Promise<T[]>,
+): Promise<T[]> {
+  const { result } = await runPaginatedWithLayoutFallback(
+    search,
+    Boolean(cursor),
+    (s) => load(s || undefined, cursor, limit),
+    (rows) => rows.length === 0,
+    async (s) => (await load(s, undefined, 1)).length > 0,
+  );
+  return result;
 }
 
 /** Условие поиска по теме, рег. номеру, их номеру, приложенным письмам и контрагентам. */

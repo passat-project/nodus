@@ -1,4 +1,4 @@
-import type { ChatMessage, FavoriteCard } from '@nodus/contracts';
+import { filterWithLayoutFallback, type ChatMessage, type FavoriteCard } from '@nodus/contracts';
 
 /**
  * Витрина «Избранного» (#171): плоский единый поток — свои записи (сообщения
@@ -44,27 +44,29 @@ export function mergeNotesFlow(messages: ChatMessage[], cards: FavoriteCard[]): 
 }
 
 /** Фильтрация потока: все / Записи / Избранное; поиск — подстрока в тексте
- *  записи или карточки; label — эмодзи-метка карточки (мультивыбор чипов). */
+ *  записи или карточки (с автосменой раскладки при пустой выдаче, #1807);
+ *  label — эмодзи-метка карточки (мультивыбор чипов). */
 export function filterNotesFlow(
   entries: NotesEntry[],
   filter: NotesFilter,
   q: string | null,
   labels: readonly string[],
 ): NotesEntry[] {
-  const needle = q?.trim().toLowerCase() ?? null;
   const labelSet = new Set(labels);
-  return entries.filter((entry) => {
+  const byMeta = entries.filter((entry) => {
     if (filter === 'notes' && entry.kind !== 'note') return false;
     if (filter === 'favorites' && entry.kind !== 'favorite') return false;
     if (labelSet.size > 0) {
       if (entry.kind !== 'favorite') return false;
       if (!entry.card.labels.some((label) => labelSet.has(label))) return false;
     }
-    if (needle) {
-      const haystack = entry.kind === 'note' ? entry.message.text : entry.card.text;
-      if (!haystack.toLowerCase().includes(needle)) return false;
-    }
     return true;
+  });
+  const trimmed = q?.trim() ?? '';
+  if (!trimmed) return byMeta;
+  return filterWithLayoutFallback(byMeta, trimmed, (entry, needle) => {
+    const haystack = entry.kind === 'note' ? entry.message.text : entry.card.text;
+    return haystack.toLowerCase().includes(needle);
   });
 }
 

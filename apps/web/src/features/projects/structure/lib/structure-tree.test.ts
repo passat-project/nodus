@@ -239,6 +239,26 @@ describe('filterStructureRows (поиск по структуре)', () => {
     expect(filtered.some((r) => r.kind === 'task' && r.task.id === 't3')).toBe(true);
     expect(filterStructureRows(rows, 'нет такого')).toEqual([]);
   });
+
+  it('при пустом прямом поиске переключает раскладку клавиатуры и сохраняет путь предков (#1807)', () => {
+    const customRows = buildStructureRows(
+      [node('root', null, { name: 'Корпус А' }), node('sec', 'root', { name: 'Секция Б' })],
+      [task('t-custom', 'sec')],
+    );
+    // «rjhgec» -> «корпус»
+    expect(
+      filterStructureRows(customRows, 'rjhgec').map((r) =>
+        r.kind === 'node' ? r.node.id : r.kind,
+      ),
+    ).toEqual(['root']);
+
+    // «pflfxf» -> «задача» находит задачи и подтягивает цепочку предков
+    expect(
+      filterStructureRows(customRows, 'pflfxf').map((r) =>
+        r.kind === 'node' ? r.node.id : r.kind === 'task' ? r.task.id : 'noNode',
+      ),
+    ).toEqual(['root', 'sec', 't-custom']);
+  });
 });
 
 describe('subtreeNodeIds / applyNodeMove', () => {

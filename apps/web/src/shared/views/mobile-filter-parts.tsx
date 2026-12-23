@@ -1,5 +1,5 @@
 import { Check, Search, X } from 'lucide-react';
-import { listsStrings, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, listsStrings, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -113,13 +113,15 @@ export function MobileFilterDrillDown<T>({
 }) {
   const options = def.options ?? [];
   const showSearch = def.type === 'person' || options.length > SEARCH_THRESHOLD;
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   const filtered = q
-    ? options.filter(
-        (o) =>
-          o.label.toLowerCase().includes(q) ||
-          (o.group?.toLowerCase().includes(q) ?? false) ||
-          (o.shortLabel?.toLowerCase().includes(q) ?? false),
+    ? filterWithLayoutFallback(
+        options,
+        q,
+        (o, needle) =>
+          o.label.toLowerCase().includes(needle) ||
+          (o.group?.toLowerCase().includes(needle) ?? false) ||
+          (o.shortLabel?.toLowerCase().includes(needle) ?? false),
       )
     : options;
   const cond = isFilterConditionValue(value) ? value : null;

@@ -10,6 +10,7 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
+import { runWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   FilesRepository,
   type FileObjectRow,
@@ -41,7 +42,7 @@ export class FileTextQueryService {
     private readonly fileAccess: FileAccessRegistry,
   ) {}
 
-  /** Полнотекстовый поиск фрагментов по страницам конкретного файла. */
+  /** Полнотекстовый поиск фрагментов по страницам конкретного файла с автосменой раскладки (#1807). */
   async searchInFile(
     fileId: string,
     userId: string,
@@ -51,7 +52,11 @@ export class FileTextQueryService {
   ): Promise<FileTextSearchResponse> {
     const file = await this.assertReadable(fileId, userId);
     const extract = await this.ensurePagesReady(file, userId, signal);
-    const hits = await this.pagesRepo.searchInFile(file.id, file.version, query, limit);
+    const { result: hits } = await runWithLayoutFallback(
+      query,
+      (q) => this.pagesRepo.searchInFile(file.id, file.version, q, limit),
+      (rows) => rows.length === 0,
+    );
     return {
       fileId: file.id,
       name: file.name,

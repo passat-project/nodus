@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
-import { FORMULA_FUNCTIONS, ui } from '@nodus/contracts';
+import { FORMULA_FUNCTIONS, filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 
@@ -45,10 +45,9 @@ export function FormulaFunctionsPanel({
   onOpenLookup?: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const filtered = FORMULA_FUNCTIONS.filter(
-    (spec) =>
-      query.trim().length === 0 ||
-      ui.formulas.functions[spec.id].toLowerCase().includes(query.trim().toLowerCase()),
+  // Поиск функций формул с поддержкой смены раскладки клавиатуры.
+  const filtered = filterWithLayoutFallback(FORMULA_FUNCTIONS, query, (spec, q) =>
+    ui.formulas.functions[spec.id].toLowerCase().includes(q),
   );
 
   return (

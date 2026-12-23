@@ -195,4 +195,44 @@ describe('resource-filters (#1495)', () => {
     expect(byHiddenSecret.resources).toEqual([]);
     expect(byHiddenSecret.bookings).toEqual([]);
   });
+
+  it('поддерживает автосмену раскладки при пустом прямом результате и не раскрывает detailsHidden (#1807)', () => {
+    // «ctdthysq» -> «северный» (открытая тема брони)
+    const byBookingFlipped = filterResourcesAndBookings({
+      types: [TYPE_ROOMS, TYPE_CARS],
+      resources: [RES_ROOM, RES_CAR],
+      bookings: [BOOKING_PUBLIC, BOOKING_SECRET],
+      query: 'ctdthysq',
+      typeId: null,
+      status: null,
+      ownerUserId: null,
+    });
+    expect(byBookingFlipped.resources.map((r) => r.id)).toEqual(['res-car']);
+    expect(byBookingFlipped.bookings.map((b) => b.id)).toEqual(['b-1']);
+
+    // «gthtujdjhyfz» -> «переговорная» (название ресурса)
+    const byResourceFlipped = filterResourcesAndBookings({
+      types: [TYPE_ROOMS, TYPE_CARS],
+      resources: [RES_ROOM, RES_CAR],
+      bookings: [BOOKING_PUBLIC, BOOKING_SECRET],
+      query: 'gthtujdjhyfz',
+      typeId: null,
+      status: null,
+      ownerUserId: null,
+    });
+    expect(byResourceFlipped.resources.map((r) => r.id)).toEqual(['res-room']);
+
+    // «ntylth» -> «тендер» (скрытое поле при detailsHidden: true не должно находиться)
+    const byHiddenFlipped = filterResourcesAndBookings({
+      types: [TYPE_ROOMS, TYPE_CARS],
+      resources: [RES_ROOM, RES_CAR],
+      bookings: [BOOKING_PUBLIC, BOOKING_SECRET],
+      query: 'ntylth',
+      typeId: null,
+      status: null,
+      ownerUserId: null,
+    });
+    expect(byHiddenFlipped.resources).toEqual([]);
+    expect(byHiddenFlipped.bookings).toEqual([]);
+  });
 });

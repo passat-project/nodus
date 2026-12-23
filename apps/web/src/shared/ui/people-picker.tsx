@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { FilterGroup, ProjectVisibility, UserListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -100,15 +100,14 @@ export function PeoplePicker({
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
   const mobileSource = hasFilter ? filteredMobileUsers : activeUsers;
-  // Локальная фильтрация на телефоне работает мгновенно без задержки debounce (#1431).
-  const q = text.trim().toLocaleLowerCase();
+  // Локальная фильтрация на телефоне работает мгновенно с автосменой раскладки (#1431, #1807).
   const people = isMobile
-    ? (mobileSource.data?.items ?? []).filter(
-        (u) =>
-          !excluded.has(u.id) &&
-          (!q ||
-            u.displayName.toLocaleLowerCase().includes(q) ||
-            (u.positionName?.toLocaleLowerCase().includes(q) ?? false)),
+    ? filterWithLayoutFallback(
+        (mobileSource.data?.items ?? []).filter((u) => !excluded.has(u.id)),
+        text,
+        (u, needle) =>
+          u.displayName.toLocaleLowerCase().includes(needle) ||
+          (u.positionName?.toLocaleLowerCase().includes(needle) ?? false),
       )
     : (desktopSearch.data?.items ?? []).filter((u) => !excluded.has(u.id));
 

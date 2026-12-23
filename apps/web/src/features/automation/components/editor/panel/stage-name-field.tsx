@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TaskSystemState, WorkflowStageName } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -38,9 +38,11 @@ export function StageNameField({
 
   useEffect(() => setText(value), [value]);
 
-  const query = text.trim().toLowerCase();
-  const options = suggestions.filter(
-    (s) => s.systemState === systemState && s.name.toLowerCase().includes(query),
+  const query = text.trim();
+  const stateSuggestions = suggestions.filter((s) => s.systemState === systemState);
+  // Подбор подсказок названий стадий с fallback по раскладке клавиатуры.
+  const options = filterWithLayoutFallback(stateSuggestions, query, (s, needle) =>
+    s.name.toLowerCase().includes(needle),
   );
   const nav = useActiveOption(options.length, `${open}:${query}`);
 

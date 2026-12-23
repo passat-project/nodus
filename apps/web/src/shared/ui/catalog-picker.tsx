@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
@@ -62,15 +62,21 @@ export function CatalogPicker({
     }
   }
 
-  const q = query.trim().toLowerCase();
-  const filtered = useMemo(
-    () =>
-      groups.map((group) => ({
-        ...group,
-        items: q ? group.items.filter((item) => item.name.toLowerCase().includes(q)) : group.items,
-      })),
-    [groups, q],
-  );
+  const q = query.trim();
+  const filtered = useMemo(() => {
+    if (!q) return groups;
+    const direct = groups.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => item.name.toLowerCase().includes(q.toLowerCase())),
+    }));
+    if (direct.some((g) => g.items.length > 0)) return direct;
+    return groups.map((group) => ({
+      ...group,
+      items: filterWithLayoutFallback(group.items, q, (item, needle) =>
+        item.name.toLowerCase().includes(needle),
+      ),
+    }));
+  }, [groups, q]);
   const leftTotal = filtered.reduce((sum, group) => sum + group.items.length, 0);
   const titled = groups.length > 1;
   const toggle = (id: string) =>

@@ -1,6 +1,6 @@
 import { Building2, Check, Plus, Search, Shield } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ui, type Role, type UserListItem } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui, type Role, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -38,25 +38,34 @@ export function ResourceAccessAddPopover({
   const t = ui.calendar.admin.access;
   const normalized = query.trim().toLowerCase();
 
+  // Поиск ролей, подразделений и пользователей с fallback по раскладке клавиатуры.
   const filteredRoles = useMemo(
-    () => roles.filter((role) => role.name.toLowerCase().includes(normalized)),
-    [roles, normalized],
+    () =>
+      filterWithLayoutFallback(roles, query, (role, needle) =>
+        role.name.toLowerCase().includes(needle),
+      ),
+    [roles, query],
   );
   const filteredDepartments = useMemo(
-    () => departments.filter((dep) => dep.isActive && dep.name.toLowerCase().includes(normalized)),
-    [departments, normalized],
+    () =>
+      filterWithLayoutFallback(
+        departments.filter((dep) => dep.isActive),
+        query,
+        (dep, needle) => dep.name.toLowerCase().includes(needle),
+      ),
+    [departments, query],
   );
   const filteredUsers = useMemo(
     () =>
-      users.filter((user) => {
-        if (!normalized) return true;
-        return (
-          user.displayName.toLowerCase().includes(normalized) ||
-          (user.positionName ?? '').toLowerCase().includes(normalized) ||
-          user.email.toLowerCase().includes(normalized)
-        );
-      }),
-    [users, normalized],
+      filterWithLayoutFallback(
+        users,
+        query,
+        (user, needle) =>
+          user.displayName.toLowerCase().includes(needle) ||
+          (user.positionName ?? '').toLowerCase().includes(needle) ||
+          user.email.toLowerCase().includes(needle),
+      ),
+    [users, query],
   );
 
   const handleSelect = (kind: ResourceSubjectKind, id: string) => {

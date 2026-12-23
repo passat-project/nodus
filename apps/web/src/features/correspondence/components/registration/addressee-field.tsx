@@ -1,7 +1,7 @@
 import { Check, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { UserRef } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -58,14 +58,16 @@ export function AddresseeField({
   const { data: resolvers = [] } = useLetterResolvers();
   const { data: people } = useUsersSearch(search, { enabled: open });
 
-  const q = search.toLowerCase();
-  const top = resolvers.filter((user) => q === '' || user.displayName.toLowerCase().includes(q));
+  // Фильтрация принимающих решения с fallback по раскладке клавиатуры.
+  const top = filterWithLayoutFallback(resolvers, search, (user, q) =>
+    user.displayName.toLowerCase().includes(q),
+  );
   const topIds = new Set(resolvers.map((user) => user.id));
   const rest: UserRef[] = (people?.items ?? [])
     .filter((user) => !topIds.has(user.id))
     .map((user) => ({ id: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl }));
   const entries = [...top, ...rest];
-  const nav = useActiveOption(entries.length, `${open}:${q}:${top.length}:${rest.length}`);
+  const nav = useActiveOption(entries.length, `${open}:${search}:${top.length}:${rest.length}`);
 
   useEffect(() => {
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });

@@ -17,6 +17,7 @@ import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import { runWithLayoutFallback } from '../../core/search/layout-fallback.helper.js';
 import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
 import { KbAudienceService } from './kb-audience.service.js';
@@ -289,7 +290,7 @@ export class KbPagesTreeService {
     return this.mapper.toPageDetail(restored, spaceAccess, breadcrumbs);
   }
 
-  /** Ищет статьи внутри одной базы с проверкой видимости всей цепочки предков (без утечки черновиков). */
+  /** Ищет статьи внутри одной базы с проверкой видимости всей цепочки предков и автосменой раскладки (#1807). */
   async searchInSpace(
     actor: KbActor,
     spaceId: string,
@@ -300,26 +301,37 @@ export class KbPagesTreeService {
     const spaceAccess = await this.access.resolveSpaceAccess(space, actor);
     this.access.assertSpaceReadable(spaceAccess);
 
-    const [hits, treeRows] = await Promise.all([
-      this.repository.searchInSpace(spaceId, query.q, spaceAccess.canEdit, actor.id, query.limit),
-      this.repository.listTree(spaceId, spaceAccess.canEdit),
-    ]);
+    const treeRows = await this.repository.listTree(spaceId, spaceAccess.canEdit);
     const visibleTree = filterVisibleKbTree(treeRows, (row) =>
       this.access.canReadPage(row, spaceAccess, actor.id),
     );
     const visibleById = new Map(visibleTree.map((row) => [row.id, row]));
 
+    const { result: visibleHits, effectiveQuery } = await runWithLayoutFallback(
+      query.q,
+      async (q) => {
+        const hits = await this.repository.searchInSpace(
+          spaceId,
+          q,
+          spaceAccess.canEdit,
+          actor.id,
+          query.limit,
+        );
+        return hits.filter((hit) => visibleById.has(hit.id));
+      },
+      (items) => items.length === 0,
+    );
+    const snippetQuery = effectiveQuery ?? query.q;
+
     return {
-      items: hits
-        .filter((hit) => visibleById.has(hit.id))
-        .map((hit) => ({
-          id: hit.id,
-          title: hit.title,
-          status: hit.status as KbPageStatus,
-          pathLabel: formatPathLabel(buildBreadcrumbsForNode(hit.id, visibleById)),
-          snippet: buildKbSearchSnippet(hit.contentMarkdown, query.q),
-          updatedAt: hit.updatedAt.toISOString(),
-        })),
+      items: visibleHits.map((hit) => ({
+        id: hit.id,
+        title: hit.title,
+        status: hit.status as KbPageStatus,
+        pathLabel: formatPathLabel(buildBreadcrumbsForNode(hit.id, visibleById)),
+        snippet: buildKbSearchSnippet(hit.contentMarkdown, snippetQuery),
+        updatedAt: hit.updatedAt.toISOString(),
+      })),
     };
   }
 }

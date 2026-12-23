@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ui, type ResourceType } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { toast } from 'sonner';
 
@@ -76,17 +76,17 @@ export function ResourceTypesTab() {
 
   const statusFilter =
     typeof toolbar.filters.status === 'string' ? toolbar.filters.status : 'active';
-  const q = toolbar.query.trim().toLowerCase();
-  const rows = useMemo(
-    () =>
-      allTypes.filter((type) => {
-        if (statusFilter === 'archived' && type.archivedAt === null) return false;
-        if (statusFilter === 'active' && type.archivedAt !== null) return false;
-        if (q && !type.name.toLowerCase().includes(q)) return false;
-        return true;
-      }),
-    [allTypes, statusFilter, q],
-  );
+  // Фильтрация типов ресурсов по статусу и поисковому запросу с поддержкой автосмены раскладки.
+  const rows = useMemo(() => {
+    const byStatus = allTypes.filter((type) => {
+      if (statusFilter === 'archived' && type.archivedAt === null) return false;
+      if (statusFilter === 'active' && type.archivedAt !== null) return false;
+      return true;
+    });
+    return filterWithLayoutFallback(byStatus, toolbar.query, (type, needle) =>
+      type.name.toLowerCase().includes(needle),
+    );
+  }, [allTypes, statusFilter, toolbar.query]);
 
   const editingType = useMemo(
     () => allTypes.find((type) => type.id === editingTypeId) ?? null,

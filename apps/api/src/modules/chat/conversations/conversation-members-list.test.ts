@@ -175,6 +175,53 @@ describe('участники: список (keyset-пагинация, поис�
       code: ErrorCode.NOT_FOUND,
     });
   });
+
+  it('поиск с автосменой раскладки (#1807): успешный запрос — 1 вызов; 0 результатов → fallback', async () => {
+    // Обычный успешный поиск — без повтора.
+    s.userProfiles.searchByDisplayName.mockResolvedValueOnce([
+      { id: PEER, displayName: 'Иванов', avatarUrl: null },
+    ]);
+    s.repo.listMembersPage.mockResolvedValueOnce([
+      { userId: PEER, role: 'member', joinedAt: JOINED },
+    ]);
+    const direct = await s.members.list(MEMBER, CONV, { limit: 50, search: 'Иванов' });
+    expect(direct.items.map((m) => m.user.id)).toEqual([PEER]);
+    expect(s.userProfiles.searchByDisplayName).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    s.repo.findMembership.mockResolvedValue(membershipOf(MEMBER, 'member'));
+    // Исходный запрос пуст → fallback по переключённой раскладке находит участника.
+    s.userProfiles.searchByDisplayName
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: PEER2, displayName: 'Иванов', avatarUrl: null }]);
+    s.repo.listMembersPage
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ userId: PEER2, role: 'member', joinedAt: JOINED }]);
+
+    const fallback = await s.members.list(MEMBER, CONV, { limit: 50, search: 'Bdfyjd' });
+    expect(fallback.items.map((m) => m.user.id)).toEqual([PEER2]);
+    expect(s.userProfiles.searchByDisplayName).toHaveBeenNthCalledWith(1, 'Bdfyjd', MAX_MEMBERS);
+    expect(s.userProfiles.searchByDisplayName).toHaveBeenNthCalledWith(2, 'Иванов', MAX_MEMBERS);
+  });
+
+  it('поиск участников с курсором (#1807): probe не пускает fallback при наличии записей по исходному запросу', async () => {
+    const cursor = encodeCursor({ rank: 1, joinedAt: JOINED.toISOString(), userId: ADMIN });
+    s.userProfiles.searchByDisplayName.mockResolvedValue([
+      { id: PEER, displayName: 'Иванов', avatarUrl: null },
+    ]);
+    s.repo.listMembersPage
+      .mockResolvedValueOnce([]) // конец 2-й страницы по исходному запросу
+      .mockResolvedValueOnce([{ userId: PEER, role: 'member', joinedAt: JOINED }]); // probe limit=1
+
+    const res = await s.members.list(MEMBER, CONV, { limit: 50, cursor, search: 'Bdfyjd' });
+    expect(res.items).toEqual([]);
+    expect(s.repo.listMembersPage).toHaveBeenCalledTimes(2);
+    expect(s.repo.listMembersPage).toHaveBeenNthCalledWith(
+      2,
+      CONV,
+      expect.objectContaining({ limit: 1, cursor: undefined }),
+    );
+  });
 });
 
 describe('участники: лимит 200 точный (перечёт в tx под блокировкой строки, #195)', () => {

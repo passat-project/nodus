@@ -265,3 +265,14 @@ describe('notesSelectionIds — батч-команды витрины не ло
     expect(res.pending).toBe(true);
   });
 });
+
+describe('filterNotesFlow — автосмена раскладки (#1807)', () => {
+  it('находит записи и карточки при ошибочной раскладке клавиатуры', () => {
+    const entries = mergeNotesFlow(
+      [message('n1', '2026-10-01T09:00:00Z', 'Ссылка на nodus.by')],
+      [card('c1', '2026-10-01T10:00:00Z', { text: 'Проверить смету по объекту' })],
+    );
+    expect(filterNotesFlow(entries, 'all', 'тщвгыюин', [])).toHaveLength(1);
+    expect(filterNotesFlow(entries, 'all', 'cvtn', [])).toHaveLength(1);
+  });
+});

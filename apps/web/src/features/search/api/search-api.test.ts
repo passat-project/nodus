@@ -135,6 +135,7 @@ describe('запрос поиска: стор → wire (#952, #1264)', () => {
       mode: 'semantic',
       semanticAvailable: true,
       degradedToInstant: true,
+      correctedQuery: null,
       total: 42,
       totalCapped: false,
       tookMs: 310,
@@ -143,10 +144,30 @@ describe('запрос поиска: стор → wire (#952, #1264)', () => {
       mode: 'instant',
       semanticAvailable: undefined,
       degradedToInstant: false,
+      correctedQuery: null,
       total: 0,
       totalCapped: false,
       tookMs: null,
     });
+
+    // Автосмена раскладки (#1807) пробрасывается из первой страницы в correctedQuery.
+    const switched = {
+      pages: [
+        {
+          items: [],
+          nextCursor: null,
+          total: 3,
+          totalCapped: false,
+          facets: { types: {} },
+          tookMs: 12,
+          hint: 'layout_switched',
+          mode: 'instant',
+          correctedQuery: 'a.puz',
+        },
+      ],
+      pageParams: [null],
+    } as unknown as InfiniteData<SearchResponse>;
+    expect(searchMeta(switched).correctedQuery).toBe('a.puz');
 
     // Деградация на второй странице также поднимает degradedToInstant (#1264).
     const multiPage = {

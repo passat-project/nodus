@@ -13,6 +13,7 @@ import {
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
+import { runPaginatedWithLayoutFallback } from '../../core/search/layout-fallback.helper.js';
 import {
   FILTER_ACTOR_RESOLVER,
   type FilterActorResolver,
@@ -131,12 +132,13 @@ export class ProjectsQueryService {
         ? { ...query, archived: 'all' as const }
         : query;
 
-    const filter = {
+    // Конструктор фильтра и загрузчик страницы для fallback по раскладке (#1807).
+    const makeFilter = (search: string | undefined) => ({
       ...buildProjectListFilter({
         userId: user.id,
         seeAll,
         myProjectIds,
-        query: effectiveQuery,
+        query: search ? { ...effectiveQuery, search } : { ...effectiveQuery, search: undefined },
         sortBy,
         sortDir,
         orderedStageIds,
@@ -144,20 +146,33 @@ export class ProjectsQueryService {
       }),
       ...(this.pinsRepo ? { pinUserId: user.id } : {}),
       ...(treeResult?.sql ? { treeWhereSql: treeResult.sql } : {}),
-    };
+    });
+    const fetchPage = (
+      filter: ReturnType<typeof makeFilter>,
+      pageCursor: ProjectListCursor | null,
+      limit: number,
+    ) =>
+      this.pinsRepo && typeof this.repo.findPageWithPins === 'function'
+        ? this.repo.findPageWithPins(filter, pageCursor, limit)
+        : this.repo
+            .findPage(filter, pageCursor, limit)
+            .then((pageRows) => ({ rows: pageRows, pinnedAtMap: new Map<string, string>() }));
 
     const cursor: ProjectListCursor | null = query.cursor
       ? useKeyset
         ? { kind: 'activity', ...decodeCursor(query.cursor, activityCursorSchema) }
         : { kind: 'offset', ...decodeCursor(query.cursor, offsetCursorSchema) }
       : null;
-    const { rows, pinnedAtMap } =
-      this.pinsRepo && typeof this.repo.findPageWithPins === 'function'
-        ? await this.repo.findPageWithPins(filter, cursor, query.limit)
-        : {
-            rows: await this.repo.findPage(filter, cursor, query.limit),
-            pinnedAtMap: new Map<string, string>(),
-          };
+    const {
+      result: { rows, pinnedAtMap },
+    } = await runPaginatedWithLayoutFallback(
+      query.search,
+      Boolean(query.cursor),
+      (effectiveSearch) => fetchPage(makeFilter(effectiveSearch || undefined), cursor, query.limit),
+      (res) => res.rows.length === 0,
+      async (originalQuery) =>
+        (await fetchPage(makeFilter(originalQuery), null, 1)).rows.length > 0,
+    );
     const page = rows.slice(0, query.limit);
     const pageIds = page.map((row) => row.id);
     const [participants, heldMap] = await Promise.all([

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { matchesWithLayout } from '@nodus/contracts';
 import {
   Command,
   CommandEmpty,
@@ -51,7 +52,13 @@ export function CounterSearchPick({
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
-        <Command>
+        <Command
+          // Поддержка смены раскладки клавиатуры при фильтрации элементов cmdk.
+          filter={(itemValue, itemSearch, keywords) => {
+            const haystack = [itemValue, ...(keywords ?? [])].join(' ');
+            return matchesWithLayout(haystack, itemSearch) ? 1 : 0;
+          }}
+        >
           <CommandInput placeholder={search} />
           <CommandList>
             <CommandEmpty>{empty}</CommandEmpty>

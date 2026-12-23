@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, FileSignature, Lock, Search } from 'lucide-react';
 import type { LetterDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -84,10 +84,11 @@ export function ConfirmActorSection({
 
   const defaults = letter.defaultSigners ?? [];
   const defaultIds = new Set(defaults.map((u) => u.id));
-  const q = search.trim().toLowerCase();
-  const matchingDefaults = q
-    ? defaults.filter((u) => u.displayName.toLowerCase().includes(q))
-    : defaults;
+  const q = search.trim();
+  // Фильтрация подписантов по умолчанию с fallback по раскладке клавиатуры.
+  const matchingDefaults = filterWithLayoutFallback(defaults, q, (u, needle) =>
+    u.displayName.toLowerCase().includes(needle),
+  );
   const extraUsers = (foundUsers?.items ?? []).filter((u) => !defaultIds.has(u.id));
   const candidates = q
     ? [...matchingDefaults, ...extraUsers]

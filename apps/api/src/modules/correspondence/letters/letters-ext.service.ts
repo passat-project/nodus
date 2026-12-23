@@ -18,6 +18,7 @@ import {
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { runExtPageWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   FILTER_ACTOR_RESOLVER,
@@ -156,11 +157,8 @@ export class LettersExtService {
         }),
       );
     }
-    if (q.search) {
-      const counterpartyIds = await this.counterparties.searchIds(q.search, SEARCH_COUNTERPARTIES);
-      parts.push(this.ext.searchSql(q.search, counterpartyIds));
-    }
-    if (ext.filter.length > 0) parts.push(filterSql(ext.filter, ctx, stages));
+    const afterSearchParts: Prisma.Sql[] = [];
+    if (ext.filter.length > 0) afterSearchParts.push(filterSql(ext.filter, ctx, stages));
     if (q.viewId || q.filterTree) {
       const now = new Date();
       const viewTree: FilterGroup | null =
@@ -176,21 +174,32 @@ export class LettersExtService {
           : EMPTY_RESOLVED_ACTORS;
       const filterSpec = letterFilterSqlSpec(ctx.defs, hiddenProjectIds);
       if (viewTree) {
-        parts.push(
+        afterSearchParts.push(
           filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
             tolerateUnknownCustomFields: true,
           }),
         );
       }
       if (q.filterTree) {
-        parts.push(
+        afterSearchParts.push(
           filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
             tolerateUnknownCustomFields: false,
           }),
         );
       }
     }
-    const where = Prisma.join(parts, ' AND ');
+    /** Сборка `WHERE` с поиском по контрагентам для поддержки fallback раскладки (#1807). */
+    const buildWhere = async (search: string | undefined): Promise<Prisma.Sql> => {
+      const searchParts = search
+        ? [
+            this.ext.searchSql(
+              search,
+              await this.counterparties.searchIds(search, SEARCH_COUNTERPARTIES),
+            ),
+          ]
+        : [];
+      return Prisma.join([...parts, ...searchParts, ...afterSearchParts], ' AND ');
+    };
 
     const useDefaultOrder = ext.sort.length === 0 && !ext.group;
     const sorts: ListSort[] = ext.group
@@ -210,18 +219,28 @@ export class LettersExtService {
         ? requiresMyActionSql(user.id, canRegister, journalStages.registrarStageIds)
         : null;
 
-    // Группы и итоги считаем только на первой странице (без курсора).
-    const [page, groupsRow, totalsRow] = await Promise.all([
-      useDefaultOrder
-        ? this.ext.defaultJournalPage(where, prioritySql, cursor, q.limit)
-        : this.ext.page(where, sorts, cursor, q.limit, ctx),
-      !cursor && ext.group
-        ? this.ext.groups(where, ext.group.field, ext.totals, ctx)
-        : Promise.resolve(null),
-      !cursor && ext.totals.length > 0
-        ? this.ext.totals(where, ext.totals, ctx)
-        : Promise.resolve(null),
-    ]);
+    // Группы и итоги считаем только на первой странице; при пустой выдаче fallback обновляет всё вместе (#1807).
+    const { page, groupsRow, totalsRow } = await runExtPageWithLayoutFallback({
+      search: q.search,
+      hasCursor: Boolean(cursor),
+      buildWhere,
+      loadPage: (where) =>
+        useDefaultOrder
+          ? this.ext.defaultJournalPage(where, prioritySql, cursor, q.limit)
+          : this.ext.page(where, sorts, cursor, q.limit, ctx),
+      loadGroups: (where) =>
+        !cursor && ext.group
+          ? this.ext.groups(where, ext.group.field, ext.totals, ctx)
+          : Promise.resolve(null),
+      loadTotals: (where) =>
+        !cursor && ext.totals.length > 0
+          ? this.ext.totals(where, ext.totals, ctx)
+          : Promise.resolve(null),
+      probePage: (where) =>
+        useDefaultOrder
+          ? this.ext.defaultJournalPage(where, prioritySql, undefined, 1)
+          : this.ext.page(where, sorts, undefined, 1, ctx),
+    });
 
     const hasMore = page.ids.length > q.limit;
     const ids = page.ids.slice(0, q.limit);

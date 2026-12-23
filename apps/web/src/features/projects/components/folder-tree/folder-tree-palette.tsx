@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FolderTree, HelpCircle, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import type { NodeKind } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -89,10 +89,13 @@ export function FolderTreePalette({
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const q = query.trim().toLowerCase();
+  // Поиск по видам папок с автоматическим переключением раскладки при пустой выдаче.
   const filtered = useMemo(
-    () => (q ? activeKinds.filter((k) => k.name.toLowerCase().includes(q)) : activeKinds),
-    [activeKinds, q],
+    () =>
+      filterWithLayoutFallback(activeKinds, query, (k, needle) =>
+        k.name.toLowerCase().includes(needle),
+      ),
+    [activeKinds, query],
   );
   const closeSearch = () => {
     setQuery('');

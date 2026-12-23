@@ -215,9 +215,13 @@ describe('searchResponseSchema', () => {
       mode: 'instant',
       semanticAvailable: true,
       degradedToInstant: true,
+      correctedQuery: 'a.puz',
       tookMs: 310,
     });
     expect(degraded.success).toBe(true);
+    if (degraded.success) {
+      expect(degraded.data.correctedQuery).toBe('a.puz');
+    }
   });
 
   it('фасеты не принимают неизвестный тип', () => {

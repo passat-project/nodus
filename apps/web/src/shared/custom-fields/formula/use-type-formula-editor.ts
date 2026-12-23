@@ -6,7 +6,7 @@ import type {
   FormulaNode,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
 import { validateFormula, type FormulaFieldMeta } from '@nodus/formula-engine';
 import { toast } from 'sonner';
 
@@ -232,9 +232,10 @@ export function useTypeFormulaEditor({
       setAutocomplete({ open: false, word: '', items: [] });
       return;
     }
-    const items = ownDefinitions
-      .filter((entry) => entry.name.toLowerCase().includes(word.toLowerCase()))
-      .slice(0, 8);
+    // Подбираем поля типа для автодополнения с fallback по раскладке клавиатуры.
+    const items = filterWithLayoutFallback(ownDefinitions, word, (entry, q) =>
+      entry.name.toLowerCase().includes(q),
+    ).slice(0, 8);
     setAutocomplete({ open: items.length > 0, word, items });
   };
 

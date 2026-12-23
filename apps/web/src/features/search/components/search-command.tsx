@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { SearchHit, SearchMode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
@@ -17,11 +17,15 @@ import { useSearchStore } from '../model/search-store.js';
 import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-search.js';
 import { useRecentSearches } from '../model/use-recent-searches.js';
 import { SearchFilterBar } from './search-filter-bar.js';
-import { MobileSmartSearchChip } from './mobile-search-controls.js';
 import { SearchHeader } from './search-header.js';
 import { isConfidentTopHit } from './search-hit-badges.js';
 import { SearchResultsList } from './search-results-list.js';
-import { SearchDegradedBanner, SearchFooter } from './search-states.js';
+import {
+  SEARCH_DIALOG_BASE_CLASS,
+  SEARCH_DIALOG_MOBILE_CLASS,
+  SearchCommandFooter,
+  SearchStatusBanners,
+} from './search-states.js';
 
 /** Задержка дебаунса обычного быстрого поиска при вводе (#1253). */
 const INSTANT_DEBOUNCE_MS = 200;
@@ -38,19 +42,14 @@ export function SearchCommand({
   mobileLayer,
 }: { mobileLayer?: { visible: boolean; close: () => void } } = {}) {
   const isMobile = useIsMobile();
+  const store = useSearchStore();
+  const { open: storeOpen, close: closeStore, query, types, projectId, period, sort } = store;
   const {
-    open: storeOpen,
-    close: closeStore,
-    query,
-    types,
-    projectId,
-    period,
-    sort,
     semanticAvailable: cachedSemanticAvailable,
     setSemanticAvailable,
     setQuery,
     resetFilters,
-  } = useSearchStore();
+  } = store;
 
   const open = mobileLayer?.visible ?? storeOpen;
   const closeSearch = mobileLayer?.close ?? closeStore;
@@ -226,6 +225,10 @@ export function SearchCommand({
   }
 
   const isFreshResult = !isPlaceholderData && effectiveQuery === trimmedQuery;
+  const correctedQuery =
+    canSearch && isFreshResult && !isError && !showSmartSpinner && hits.length > 0
+      ? meta.correctedQuery
+      : null;
   const mobileLinksQuery =
     isMobile &&
     canSearch &&
@@ -234,12 +237,37 @@ export function SearchCommand({
     effectiveQuery === trimmedQuery
       ? effectiveQuery
       : undefined;
+  const setOptionRef = (key: string, el: HTMLDivElement | null) => {
+    if (el) optionRefs.current.set(key, el);
+    else optionRefs.current.delete(key);
+  };
 
   function pick(hit: SearchHit) {
-    if (!isFreshResult) return;
-    recent.push(query);
-    openHit(hit);
+    if (isFreshResult) {
+      recent.push(correctedQuery ?? query);
+      openHit(hit);
+    }
   }
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) =>
+    handleSearchInputKey(e, {
+      smart: runSmartSearch,
+      hasHits: hasVisibleHits,
+      move: (step) => {
+        keyboardNavRef.current = true;
+        setActiveIndex((prev) => (prev + hits.length + step) % hits.length);
+      },
+      pick: () => {
+        if (activeHit && isFreshResult) pick(activeHit);
+      },
+    });
+
+  const onMobileAutoFocus = isMobile
+    ? (e: Event) => {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
@@ -249,22 +277,11 @@ export function SearchCommand({
         aria-describedby={undefined}
         data-smart-active={showScore ? 'true' : undefined}
         data-mobile-route-layer={mobileLayer ? '' : undefined}
-        onOpenAutoFocus={
-          isMobile
-            ? (event) => {
-                event.preventDefault();
-                inputRef.current?.focus();
-              }
-            : undefined
-        }
+        onOpenAutoFocus={onMobileAutoFocus}
         className={cn(
-          // Точечный [transition-duration:300ms] не перебивает --tw-duration:100ms у animate-in/animate-out (#1264).
-          // Ширина учитывает фиксированную в px типографику + rem-отступы под --ui-scale (1.0–1.25),
-          // чтобы полоса чипов и «Сортировка» не обрезались и выравнивались по кнопке «Умный поиск» (#1269).
-          'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(660px_+_18.5rem),94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(660px_+_18.5rem),94vw)]',
+          SEARCH_DIALOG_BASE_CLASS,
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
-          isMobile &&
-            'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 shadow-none pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none',
+          isMobile && SEARCH_DIALOG_MOBILE_CLASS,
         )}
       >
         <DialogTitle className="sr-only">{ui.search.title}</DialogTitle>
@@ -282,19 +299,7 @@ export function SearchCommand({
             expanded={hasVisibleHits}
             activeOptionId={activeOptionId}
             onQueryChange={handleQueryChange}
-            onKeyDown={(e) =>
-              handleSearchInputKey(e, {
-                smart: runSmartSearch,
-                hasHits: hasVisibleHits,
-                move: (step) => {
-                  keyboardNavRef.current = true;
-                  setActiveIndex((prev) => (prev + hits.length + step) % hits.length);
-                },
-                pick: () => {
-                  if (activeHit && isFreshResult) pick(activeHit);
-                },
-              })
-            }
+            onKeyDown={handleKeyDown}
             onRunSmartSearch={runSmartSearch}
             onClearQuery={handleClearQuery}
             onClose={closeSearch}
@@ -302,7 +307,7 @@ export function SearchCommand({
 
           {!isMobile && <SearchFilterBar facets={facets} />}
 
-          {showDegraded ? <SearchDegradedBanner /> : null}
+          <SearchStatusBanners showDegraded={showDegraded} correctedQuery={correctedQuery} />
 
           <SearchResultsList
             preserveLayer={!!mobileLayer}
@@ -323,10 +328,7 @@ export function SearchCommand({
             safeIndex={safeIndex}
             hasNextPage={Boolean(result.hasNextPage) && isFreshResult}
             isFetchingNextPage={result.isFetchingNextPage}
-            setOptionRef={(key, el) => {
-              if (el) optionRefs.current.set(key, el);
-              else optionRefs.current.delete(key);
-            }}
+            setOptionRef={setOptionRef}
             onPickRecent={handlePickRecent}
             onResetFilters={resetFilters}
             onRetry={() => void result.refetch()}
@@ -335,22 +337,18 @@ export function SearchCommand({
             onFetchNextPage={() => void result.fetchNextPage()}
           />
 
-          {isMobile ? (
-            <MobileSmartSearchChip
-              available={canRunSmart}
-              active={smartButtonActive}
-              loading={showSmartSpinner}
-              onRun={runSmartSearch}
-            />
-          ) : (
-            <SearchFooter
-              semanticAvailable={semanticAvailable}
-              total={meta.total}
-              totalCapped={meta.totalCapped}
-              tookMs={meta.tookMs}
-              hasQuery={canSearch && !isError}
-            />
-          )}
+          <SearchCommandFooter
+            isMobile={isMobile}
+            canRunSmart={canRunSmart}
+            smartActive={smartButtonActive}
+            smartLoading={showSmartSpinner}
+            onRunSmart={runSmartSearch}
+            semanticAvailable={semanticAvailable}
+            total={meta.total}
+            totalCapped={meta.totalCapped}
+            tookMs={meta.tookMs}
+            hasQuery={canSearch && !isError}
+          />
         </div>
       </DialogContent>
     </Dialog>

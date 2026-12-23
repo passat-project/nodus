@@ -160,4 +160,68 @@ describe('TasksExtRepository — DECIDED_JOIN и валидация курсор
         err.httpStatus === 400,
     );
   });
+
+  it('list переключает раскладку при 0 строк и пересчитывает page/groups/totals на одном where (#1807)', async () => {
+    const repo = {
+      feedFiltersSql: vi.fn((q: ListTasksQuery) =>
+        q.search ? [Prisma.sql`t.title ILIKE ${q.search}`] : [],
+      ),
+      page: vi.fn(),
+      groups: vi.fn().mockResolvedValue([{ key: STAGE_1, count: 1, totals: [1] }]),
+      totals: vi.fn().mockResolvedValue({ t0: 1 }),
+      rowsByIds: vi.fn().mockResolvedValue([]),
+    };
+    const viewers = {
+      resolve: vi.fn().mockResolvedValue({
+        id: USER.id,
+        permissions: [],
+        subordinateIds: [],
+        visibleProjectIds: [],
+        hiddenProjectIds: [],
+        deciderTaskIds: [],
+      }),
+    };
+    const service = new TasksExtService(
+      repo as never,
+      viewers as never,
+      {
+        toListItems: vi.fn().mockResolvedValue([]),
+        refs: vi.fn().mockResolvedValue(new Map()),
+      } as never,
+      { definitions: vi.fn().mockResolvedValue([]) } as never,
+      { liveStageFlags: vi.fn().mockResolvedValue([]) } as never,
+      { readStates: vi.fn().mockResolvedValue(new Map()) } as never,
+    );
+
+    // 1. 0 → fallback на альтернативную раскладку: page, groups, totals пересчитаны с новым where.
+    repo.page
+      .mockResolvedValueOnce({ ids: [], sortValues: [], decided: new Map() })
+      .mockResolvedValueOnce({ ids: [TASK_1], sortValues: [[1]], decided: new Map() });
+    const res = await service.list(USER, {
+      scope: 'mine',
+      limit: 20,
+      search: 'ghbdtn',
+      group: { field: 'stage' },
+      totals: [{ fn: 'count' }],
+    } as ListTasksQuery);
+    expect(repo.page).toHaveBeenCalledTimes(2);
+    expect(repo.groups).toHaveBeenCalledTimes(2);
+    expect(repo.totals).toHaveBeenCalledTimes(2);
+    expect(res.groups).toEqual([{ key: STAGE_1, count: 1, totals: [{ fn: 'count', value: 1 }] }]);
+    expect(res.totals).toEqual([{ fn: 'count', value: 1 }]);
+    const secondPageWhere = repo.page.mock.calls[1]?.[0] as Prisma.Sql;
+    const secondGroupsWhere = repo.groups.mock.calls[1]?.[0] as Prisma.Sql;
+    const secondTotalsWhere = repo.totals.mock.calls[1]?.[0] as Prisma.Sql;
+    expect(secondPageWhere).toBe(secondGroupsWhere);
+    expect(secondPageWhere).toBe(secondTotalsWhere);
+    expect(secondPageWhere.values).toContain('привет');
+
+    // 2. Успешный запрос → ровно 1 вызов без повтора.
+    repo.page.mockClear();
+    repo.groups.mockClear();
+    repo.totals.mockClear();
+    repo.page.mockResolvedValueOnce({ ids: [TASK_1], sortValues: [[1]], decided: new Map() });
+    await service.list(USER, { scope: 'mine', limit: 20, search: 'привет' } as ListTasksQuery);
+    expect(repo.page).toHaveBeenCalledTimes(1);
+  });
 });

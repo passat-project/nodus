@@ -108,4 +108,19 @@ describe('ReferenceCombobox (#981)', () => {
     // stopPropagation: Esc не дошёл до окна-родителя (иначе диалог закрылся бы).
     expect(onKeyDown).not.toHaveBeenCalled();
   });
+
+  it('фильтрует пункты с поддержкой автосмены раскладки (QWERTY ↔ ЙЦУКЕН)', () => {
+    render(<Harness />);
+    const field = screen.getByRole('combobox', { name: 'Подразделение' });
+
+    fireEvent.click(field);
+    // «flvby» → «админ»
+    fireEvent.change(field, { target: { value: 'flvby' } });
+    expect(screen.getByRole('option', { name: /Административное/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /BIM-отдел/ })).toBeNull();
+
+    // «ишь» → «bim»
+    fireEvent.change(field, { target: { value: 'ишь' } });
+    expect(screen.getByRole('option', { name: /BIM-отдел/ })).toBeTruthy();
+  });
 });

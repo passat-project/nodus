@@ -1,4 +1,5 @@
 import {
+  getLayoutFallbackQuery,
   ui,
   type FilterGroup,
   type FilterRule,
@@ -202,10 +203,39 @@ function resourceMatchesQuery(
   return false;
 }
 
+/** Фильтрует уже суженные списки ресурсов и броней по поисковой строке в нижнем регистре. */
+function applyTextSearch(
+  resources: Resource[],
+  bookings: ResourceBooking[],
+  typeNames: ReadonlyMap<string, string>,
+  qLower: string,
+): { resources: Resource[]; bookings: ResourceBooking[] } {
+  const matchedResourceIds = new Set(
+    resources
+      .filter((res) => resourceMatchesQuery(res, typeNames.get(res.typeId), qLower))
+      .map((r) => r.id),
+  );
+  const matchedBookings: ResourceBooking[] = [];
+  const resourceIdsWithMatchedBookings = new Set<string>();
+  for (const b of bookings) {
+    if (matchedResourceIds.has(b.resourceId) || bookingMatchesQuery(b, qLower)) {
+      matchedBookings.push(b);
+      resourceIdsWithMatchedBookings.add(b.resourceId);
+    }
+  }
+  return {
+    resources: resources.filter(
+      (r) => matchedResourceIds.has(r.id) || resourceIdsWithMatchedBookings.has(r.id),
+    ),
+    bookings: matchedBookings,
+  };
+}
+
 /**
- * Применяет локальные фильтры и текстовый поиск к каталогу ресурсов и броням (#1495):
+ * Применяет локальные фильтры и текстовый поиск к каталогу ресурсов и броням (#1495, #1807):
  * - учитывает ответственного (`ownerUserId`) и статус брони (`confirmed`/`pending`/`open_ended`);
- * - ищет без регистра и по ресурсам, и по открытым полям броней (строго уважая `detailsHidden`);
+ * - ищет без регистра и по ресурсам, и по открытым полям броней (строго уважая `detailsHidden`),
+ *   с автосменой раскладки клавиатуры при пустом прямом результате;
  * - при активном фильтре статуса скрывает пустые ресурсы без подходящих броней.
  */
 export function filterResourcesAndBookings(input: {
@@ -221,7 +251,7 @@ export function filterResourcesAndBookings(input: {
   resources: Resource[];
   bookings: ResourceBooking[];
 } {
-  const q = input.query.trim().toLowerCase();
+  const trimmed = input.query.trim();
   const typeNames = new Map(input.types.map((t) => [t.id, t.name]));
 
   // 1. Сужаем ресурсы по типу и ответственному.
@@ -233,7 +263,7 @@ export function filterResourcesAndBookings(input: {
   const allowedResourceIds = new Set(resources.map((r) => r.id));
 
   // 2. Сужаем брони до допустимых ресурсов и выбранного статуса.
-  let bookings = input.bookings.filter(
+  const bookings = input.bookings.filter(
     (b) => allowedResourceIds.has(b.resourceId) && bookingMatchesStatus(b, input.status),
   );
 
@@ -244,25 +274,13 @@ export function filterResourcesAndBookings(input: {
   }
 
   // 4. При текстовом поиске оставляем совпавшие ресурсы (со всеми их бронями)
-  //    и ресурсы с совпавшими бронями (только с совпавшими бронями).
-  if (q) {
-    const matchedResourceIds = new Set(
-      resources
-        .filter((res) => resourceMatchesQuery(res, typeNames.get(res.typeId), q))
-        .map((r) => r.id),
-    );
-    const matchedBookings: ResourceBooking[] = [];
-    const resourceIdsWithMatchedBookings = new Set<string>();
-    for (const b of bookings) {
-      if (matchedResourceIds.has(b.resourceId) || bookingMatchesQuery(b, q)) {
-        matchedBookings.push(b);
-        resourceIdsWithMatchedBookings.add(b.resourceId);
-      }
-    }
-    resources = resources.filter(
-      (r) => matchedResourceIds.has(r.id) || resourceIdsWithMatchedBookings.has(r.id),
-    );
-    bookings = matchedBookings;
+  //    и ресурсы с совпавшими бронями (только с совпавшими бронями); при 0 совпадениях — fallback по раскладке.
+  if (trimmed) {
+    const direct = applyTextSearch(resources, bookings, typeNames, trimmed.toLowerCase());
+    if (direct.resources.length > 0 || direct.bookings.length > 0) return direct;
+    const fallback = getLayoutFallbackQuery(trimmed);
+    if (fallback) return applyTextSearch(resources, bookings, typeNames, fallback.toLowerCase());
+    return direct;
   }
 
   return { resources, bookings };

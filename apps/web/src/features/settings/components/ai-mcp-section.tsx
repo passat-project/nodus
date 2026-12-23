@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PlugZap, Plus, Trash2 } from 'lucide-react';
-import { ui, type AssistantMcpBody, type AssistantMcpResponse } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  ui,
+  type AssistantMcpBody,
+  type AssistantMcpResponse,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { toast } from 'sonner';
@@ -52,16 +57,17 @@ export function AiMcpSection({
   }, [query.data, draft]);
 
   const servers = useMemo(() => (draft?.servers ?? []) as McpServerDraft[], [draft?.servers]);
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Фильтрация MCP-серверов по названию и URL с fallback по раскладке.
   const rows = useMemo(
     () =>
-      q
-        ? servers.filter(
-            (server) =>
-              server.name.toLowerCase().includes(q) || server.url.toLowerCase().includes(q),
-          )
-        : servers,
-    [servers, q],
+      filterWithLayoutFallback(
+        servers,
+        toolbar.query,
+        (server, needle) =>
+          server.name.toLowerCase().includes(needle) || server.url.toLowerCase().includes(needle),
+      ),
+    [servers, toolbar.query],
   );
   const selection = useRowSelection(useMemo(() => rows.map((server) => server.id), [rows]));
 

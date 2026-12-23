@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { CustomFieldDefinition } from '@nodus/contracts';
+import { filterWithLayoutFallback, type CustomFieldDefinition } from '@nodus/contracts';
 
 import { removeWordBeforeCaret, wordBeforeCaret } from './formula-dom.js';
 
@@ -31,9 +31,10 @@ export function useFormulaAutocomplete({
       closeAutocomplete();
       return;
     }
-    const items = ownDefinitions
-      .filter((entry) => entry.name.toLowerCase().includes(word.toLowerCase()))
-      .slice(0, 8);
+    // Подбираем поля автодополнения с fallback по раскладке клавиатуры.
+    const items = filterWithLayoutFallback(ownDefinitions, word, (entry, q) =>
+      entry.name.toLowerCase().includes(q),
+    ).slice(0, 8);
     setAutocomplete({ open: items.length > 0, word, items });
   };
 

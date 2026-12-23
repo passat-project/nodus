@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react';
-import { NODE_KIND_LIMITS, ui, type FolderIndicatorDef, type NodeKind } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  NODE_KIND_LIMITS,
+  ui,
+  type FolderIndicatorDef,
+  type NodeKind,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { ArrowDown, ArrowUp, Gauge, Plus, Trash2 } from 'lucide-react';
 
@@ -29,16 +35,18 @@ export function NodeKindIndicatorsTab({ kind, canSetup }: { kind: NodeKind; canS
   const limitReached = indicators.length >= NODE_KIND_LIMITS.indicators;
   const s = ui.nodeKinds.indicators;
 
-  const query = toolbar.query.trim().toLowerCase();
+  const query = toolbar.query.trim();
+  // Поиск показателей вида папки с автоматическим переключением раскладки.
   const visible = useMemo(
     () =>
-      indicators.filter(
-        (ind) =>
-          !query ||
-          ind.name.toLowerCase().includes(query) ||
-          indicatorRuleSummary(ind).toLowerCase().includes(query),
+      filterWithLayoutFallback(
+        indicators,
+        toolbar.query,
+        (ind, needle) =>
+          ind.name.toLowerCase().includes(needle) ||
+          indicatorRuleSummary(ind).toLowerCase().includes(needle),
       ),
-    [indicators, query],
+    [indicators, toolbar.query],
   );
 
   function saveList(next: FolderIndicatorDef[]) {

@@ -7,7 +7,7 @@ import type {
   CreateCounterpartyBody,
   Paginated,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { matchesWithLayout, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
@@ -18,15 +18,16 @@ type ListPage = Paginated<CounterpartyListItem>;
 type ListPages = InfiniteData<ListPage, string | null>;
 
 /** Совпадает ли запись фильтру поиска (для оптимистичной вставки — только
- *  в те кэши списков, чьим параметрам запись удовлетворяет, I4/patterns). */
+ *  в те кэши списков, чьим параметрам запись удовлетворяет, I4/patterns;
+ *  поддерживает автосмену раскладки #1807). */
 export function matchesCounterpartySearch(
   item: Pick<CounterpartyListItem, 'shortName' | 'fullName' | 'unp'>,
   search: string | undefined,
 ): boolean {
-  const q = search?.trim().toLowerCase();
+  const q = search?.trim();
   if (!q) return true;
   return [item.shortName, item.fullName, item.unp ?? ''].some((value) =>
-    value.toLowerCase().includes(q),
+    matchesWithLayout(value, q),
   );
 }
 

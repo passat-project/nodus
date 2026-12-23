@@ -14,6 +14,7 @@ import type { EventBus } from '../../../core/events/event-bus.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
+import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
@@ -54,45 +55,25 @@ export async function executeListConversations(
   const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
   const viewerPermissions =
     typeof actorOrUserId === 'string' ? undefined : actorOrUserId.permissions;
-  let searchTitle: string | undefined;
-  let searchUserIds: string[] | undefined;
-  let searchDirectUserIds: string[] | undefined;
-  let searchTaskIds: string[] | undefined;
-  let searchLetterIds: string[] | undefined;
-  let deactivatedUserIds: string[] | undefined;
-  if (query.search) {
-    searchTitle = escapeLikePattern(query.search);
-    const [activeUsers, allUsers, taskIds, letterIds] = await Promise.all([
-      deps.userProfiles.searchByDisplayName(query.search, 100),
-      deps.userProfiles.searchAllByDisplayName
-        ? deps.userProfiles.searchAllByDisplayName(query.search, 100)
-        : Promise.resolve(null),
-      deps.taskChat.searchIds(query.search, SEARCH_ENTITY_LIMIT),
-      deps.letterChat.searchIds(query.search, SEARCH_ENTITY_LIMIT),
-    ]);
-    searchUserIds = activeUsers.map((ref) => ref.id);
-    // Поиск существующих `direct`-чатов включает уволенных; группы ищутся только по активным (#1686).
-    searchDirectUserIds = allUsers ? allUsers.map((ref) => ref.id) : searchUserIds;
-    searchTaskIds = taskIds;
-    searchLetterIds = letterIds;
-  } else if (deps.userProfiles.listDeactivatedIds) {
-    deactivatedUserIds = await deps.userProfiles.listDeactivatedIds();
-  }
   const cursor = query.cursor ? decodeCursor(query.cursor, conversationCursorSchema) : undefined;
-  const rows = await fetchVisibleConversations(deps, userId, {
-    limit: query.limit,
-    cursor: cursor as ConversationListCursor | undefined,
-    searchTitle,
-    searchUserIds,
-    searchDirectUserIds,
-    deactivatedUserIds,
-    searchTaskIds,
-    searchLetterIds,
-    scope: query.scope,
-    includeClosed: query.includeClosed,
-    unreadOnly: query.unreadOnly,
-    hasSearch: Boolean(query.search),
-  });
+  // Загружает строки бесед для заданной поисковой фразы и параметров окна (#1807).
+  const fetchRows = (
+    effectiveSearch: string,
+    pageOpts: { limit: number; cursor?: ConversationListCursor },
+  ) => fetchConversationRows(deps, userId, query, effectiveSearch, pageOpts);
+
+  const { result: rows } = await runPaginatedWithLayoutFallback(
+    query.search,
+    Boolean(query.cursor),
+    (effectiveSearch) =>
+      fetchRows(effectiveSearch, {
+        limit: query.limit,
+        cursor: cursor as ConversationListCursor | undefined,
+      }),
+    (r) => r.length === 0,
+    (originalSearch) =>
+      fetchRows(originalSearch, { limit: 1, cursor: undefined }).then((r) => r.length > 0),
+  );
   const hasMore = rows.length > query.limit;
   const page = hasMore ? rows.slice(0, query.limit) : rows;
   const members = await deps.repo.listMembers(page.map((row) => row.id));
@@ -119,6 +100,54 @@ export async function executeListConversations(
           })
         : null,
   };
+}
+
+/** Выполняет port-поиски и выборку видимых строк бесед для конкретной поисковой строки. */
+async function fetchConversationRows(
+  deps: ListConversationsDeps,
+  userId: string,
+  query: Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'>>,
+  effectiveSearch: string,
+  pageOpts: { limit: number; cursor?: ConversationListCursor },
+): Promise<ConversationListRow[]> {
+  let searchTitle: string | undefined;
+  let searchUserIds: string[] | undefined;
+  let searchDirectUserIds: string[] | undefined;
+  let searchTaskIds: string[] | undefined;
+  let searchLetterIds: string[] | undefined;
+  let deactivatedUserIds: string[] | undefined;
+  if (effectiveSearch) {
+    searchTitle = escapeLikePattern(effectiveSearch);
+    const [activeUsers, allUsers, taskIds, letterIds] = await Promise.all([
+      deps.userProfiles.searchByDisplayName(effectiveSearch, 100),
+      deps.userProfiles.searchAllByDisplayName
+        ? deps.userProfiles.searchAllByDisplayName(effectiveSearch, 100)
+        : Promise.resolve(null),
+      deps.taskChat.searchIds(effectiveSearch, SEARCH_ENTITY_LIMIT),
+      deps.letterChat.searchIds(effectiveSearch, SEARCH_ENTITY_LIMIT),
+    ]);
+    searchUserIds = activeUsers.map((ref) => ref.id);
+    // Поиск существующих `direct`-чатов включает уволенных; группы ищутся только по активным (#1686).
+    searchDirectUserIds = allUsers ? allUsers.map((ref) => ref.id) : searchUserIds;
+    searchTaskIds = taskIds;
+    searchLetterIds = letterIds;
+  } else if (deps.userProfiles.listDeactivatedIds) {
+    deactivatedUserIds = await deps.userProfiles.listDeactivatedIds();
+  }
+  return fetchVisibleConversations(deps, userId, {
+    limit: pageOpts.limit,
+    cursor: pageOpts.cursor,
+    searchTitle,
+    searchUserIds,
+    searchDirectUserIds,
+    deactivatedUserIds,
+    searchTaskIds,
+    searchLetterIds,
+    scope: query.scope,
+    includeClosed: query.includeClosed,
+    unreadOnly: query.unreadOnly,
+    hasSearch: Boolean(effectiveSearch),
+  });
 }
 
 /**

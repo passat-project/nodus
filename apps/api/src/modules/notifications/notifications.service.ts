@@ -13,6 +13,7 @@ import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { ErrorCode } from '@nodus/contracts';
 import { EventBus } from '../../core/events/event-bus.js';
+import { listNotificationsWithLayout } from './notifications-list.helper.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -76,14 +77,14 @@ export class NotificationsService {
     @Optional() private readonly privacy?: WebPushPrivacyService,
   ) {}
 
+  /** Страница журнала уведомлений с поиском и автосменой раскладки (кроме дельты `afterSeq`, #1807). */
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
     if (query.cursor !== undefined && !CURSOR_PATTERN.test(query.cursor)) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
     }
-    const { rows, hasMore } = await this.repo.list(userId, query);
-    const items = await this.repo.toDtos(rows);
+    const { rows, hasMore } = await listNotificationsWithLayout(this.repo, userId, query);
     return {
-      items,
+      items: await this.repo.toDtos(rows),
       nextCursor: hasMore && rows.length > 0 ? String(rows[rows.length - 1]!.seq) : null,
       lastSeq: rows.length > 0 ? Number(rows[0]!.seq) : 0,
     };

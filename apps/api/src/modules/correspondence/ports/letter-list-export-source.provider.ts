@@ -11,11 +11,11 @@ import {
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { runWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   buildStageFlagIndex,
   filterSql,
-  type ListExtCursor,
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { companyDate } from '../../../core/time/company-time.js';
@@ -86,8 +86,15 @@ export class LetterListExportSource implements ListExportSource {
   }
 
   async count(actor: AuthUser, query: ListExportQuery): Promise<number> {
-    const { where } = await this.exportWhere(actor, query);
-    return this.repo.count(where);
+    const { result } = await runWithLayoutFallback(
+      query.letterJournal?.search,
+      async (effectiveSearch) => {
+        const { where } = await this.exportWhere(actor, this.withSearch(query, effectiveSearch));
+        return this.repo.count(where);
+      },
+      (n) => n === 0,
+    );
+    return result;
   }
 
   async *rows(
@@ -97,14 +104,37 @@ export class LetterListExportSource implements ListExportSource {
   ): AsyncGenerator<ListExportRow, void, void> {
     const sorts: ListSort[] =
       query.sort.length > 0 ? query.sort : [{ field: 'regNumber', dir: 'desc' }];
-    const { where, ctx, defOf } = await this.exportWhere(actor, query);
-    let cursor: ListExtCursor | undefined;
-    do {
-      const page = await this.repo.exportPage(where, sorts, cursor, chunk, ctx);
-      if (page.rows.length === 0) break;
-      yield* await this.hydrateChunk(actor, page.rows, defOf);
-      cursor = page.next ?? undefined;
-    } while (cursor);
+    // При 0 строк по исходному поиску переключаемся на fallback-раскладку до отдачи чанков (#1807).
+    const { result: first } = await runWithLayoutFallback(
+      query.letterJournal?.search,
+      async (effectiveSearch) => {
+        const ctxData = await this.exportWhere(actor, this.withSearch(query, effectiveSearch));
+        const page = await this.repo.exportPage(
+          ctxData.where,
+          sorts,
+          undefined,
+          chunk,
+          ctxData.ctx,
+        );
+        return { ...ctxData, page };
+      },
+      (res) => res.page.rows.length === 0,
+    );
+    let page = first.page;
+    while (page.rows.length > 0) {
+      yield* await this.hydrateChunk(actor, page.rows, first.defOf);
+      if (!page.next) break;
+      page = await this.repo.exportPage(first.where, sorts, page.next, chunk, first.ctx);
+    }
+  }
+
+  /** Подменяет поисковую строку журнала писем для fallback по раскладке (#1807). */
+  private withSearch(query: ListExportQuery, effectiveSearch: string): ListExportQuery {
+    if (!query.letterJournal) return query;
+    return {
+      ...query,
+      letterJournal: { ...query.letterJournal, search: effectiveSearch || undefined },
+    };
   }
 
   /** WHERE выгрузки: та же видимость (`frameSql`), пресет, фильтры журнала,

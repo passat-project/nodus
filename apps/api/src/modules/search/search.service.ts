@@ -27,7 +27,10 @@ import {
   type CounterpartyReader,
 } from '../crm/ports/counterparty-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
-import { SearchAnalyticsRepository } from './search-analytics.repository.js';
+import {
+  SearchAnalyticsRepository,
+  type SearchAnalyticsHint,
+} from './search-analytics.repository.js';
 import { decodeSearchCursor, encodeSearchCursor } from './search-cursor.js';
 import {
   groupMentionSuggestionHits,
@@ -36,6 +39,7 @@ import {
   parseSearchFrom,
   parseSearchToExclusive,
 } from './search-hits-hydrator.helper.js';
+import { sumFacetCounts, trySearchLayoutFallback } from './search-layout-fallback.helper.js';
 import {
   SearchRepository,
   type SearchResultPage,
@@ -182,6 +186,26 @@ export class SearchService {
           return { ...emptyBase, mode: requestedMode, tookMs: Math.max(0, Date.now() - startedAt) };
         }
         if (!semanticOutcome.degraded) {
+          if (semanticOutcome.total === 0) {
+            const fallback = await trySearchLayoutFallback(
+              { repo: this.repo, counterparties: this.counterparties },
+              { ...baseSqlParams, cursor: null },
+              needCounterparties,
+              signal,
+            );
+            if (fallback) {
+              return this.finishInstantPage(actor, request, startedAt, {
+                page: fallback.page,
+                counts: fallback.counts,
+                enabledTypes,
+                types,
+                effectiveQuery: fallback.correctedQuery,
+                correctedQuery: fallback.correctedQuery,
+                semanticAvailable,
+                degradedToInstant: false,
+              });
+            }
+          }
           const rows = semanticOutcome.rows.slice(0, request.limit);
           const items = await this.toHits(actor, rows, request.q, enabledTypes);
           return this.finish(actor, request, startedAt, {
@@ -202,9 +226,31 @@ export class SearchService {
       degradedToInstant = true;
     }
 
-    // В `mode=instant` (и при fallback на него) стоп-словный запрос даёт подсказку вместо пустоты.
+    // При деградации semantic → instant сбрасываем семантический курсор (шкалы скоринга несовместимы, #1264).
+    const instantParams = degradedToInstant ? { ...baseSqlParams, cursor: null } : baseSqlParams;
+
+    // В `mode=instant` (и при fallback на него) стоп-словный запрос сначала проверяет альтернативную
+    // раскладку (например, `по`/`на` → `gj`/`yf`), и только при пустой выдаче отдаёт `hint: 'stopwords'`.
     const hasTerms = instantHasTerms ?? (await this.repo.hasSearchTerms(request.q));
     if (!hasTerms) {
+      const fallback = await trySearchLayoutFallback(
+        { repo: this.repo, counterparties: this.counterparties },
+        instantParams,
+        needCounterparties,
+        signal,
+      );
+      if (fallback) {
+        return this.finishInstantPage(actor, request, startedAt, {
+          page: fallback.page,
+          counts: fallback.counts,
+          enabledTypes,
+          types,
+          effectiveQuery: fallback.correctedQuery,
+          correctedQuery: fallback.correctedQuery,
+          semanticAvailable,
+          degradedToInstant,
+        });
+      }
       return this.finish(actor, request, startedAt, {
         ...emptyBase,
         hint: 'stopwords',
@@ -213,8 +259,6 @@ export class SearchService {
       });
     }
 
-    // При деградации semantic → instant сбрасываем семантический курсор (шкалы скоринга несовместимы, #1264).
-    const instantParams = degradedToInstant ? { ...baseSqlParams, cursor: null } : baseSqlParams;
     let page: SearchResultPage;
     try {
       page = await this.repo.search(instantParams);
@@ -230,26 +274,36 @@ export class SearchService {
       }
       throw error;
     }
-    const counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
-    const matched = types.reduce((sum, type) => sum + (counts.get(type) ?? 0), 0);
-    const rows = page.rows.slice(0, request.limit);
-    const items = await this.toHits(actor, rows, request.q, enabledTypes);
+    let counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
+    let effectiveQuery = request.q;
+    let correctedQuery: string | undefined;
 
-    return this.finish(actor, request, startedAt, {
-      items,
-      nextCursor:
-        page.rows.length > request.limit && rows.length > 0
-          ? encodeSearchCursor(rows[rows.length - 1]!, request.sort)
-          : null,
-      total: Math.min(matched, SEARCH_LIMITS.totalCap),
-      totalCapped: matched > SEARCH_LIMITS.totalCap,
-      facets: {
-        types: Object.fromEntries(enabledTypes.map((type) => [type, counts.get(type) ?? 0])),
-      },
-      hint: null,
-      mode: 'instant',
+    // Fallback раскладки запускается только когда по ВСЕМ доступным типам 0 совпадений,
+    // чтобы клик по пустой вкладке типа не ломал ненулевые фасеты остальных вкладок (#1807).
+    if (sumFacetCounts(counts, enabledTypes) === 0) {
+      const fallback = await trySearchLayoutFallback(
+        { repo: this.repo, counterparties: this.counterparties },
+        instantParams,
+        needCounterparties,
+        signal,
+      );
+      if (fallback) {
+        page = fallback.page;
+        counts = fallback.counts;
+        effectiveQuery = fallback.correctedQuery;
+        correctedQuery = fallback.correctedQuery;
+      }
+    }
+
+    return this.finishInstantPage(actor, request, startedAt, {
+      page,
+      counts,
+      enabledTypes,
+      types,
+      effectiveQuery,
+      correctedQuery,
       semanticAvailable,
-      ...(degradedToInstant ? { degradedToInstant: true } : {}),
+      degradedToInstant,
     });
   }
 
@@ -289,15 +343,66 @@ export class SearchService {
     };
   }
 
+  /** Собирает ответ `instant`-выдачи (основной или после автосмены раскладки) и пишет аналитику. */
+  private async finishInstantPage(
+    actor: AuthUser,
+    request: SearchRequest,
+    startedAt: number,
+    args: {
+      page: SearchResultPage;
+      counts: ReadonlyMap<SearchSourceType, number>;
+      enabledTypes: readonly SearchSourceType[];
+      types: readonly SearchSourceType[];
+      effectiveQuery: string;
+      correctedQuery?: string;
+      semanticAvailable: boolean;
+      degradedToInstant: boolean;
+    },
+  ): Promise<SearchResponse> {
+    const matched = sumFacetCounts(args.counts, args.types);
+    const rows = args.page.rows.slice(0, request.limit);
+    const items = await this.toHits(actor, rows, args.effectiveQuery, args.enabledTypes);
+
+    return this.finish(
+      actor,
+      request,
+      startedAt,
+      {
+        items,
+        nextCursor:
+          args.page.rows.length > request.limit && rows.length > 0
+            ? encodeSearchCursor(rows[rows.length - 1]!, request.sort)
+            : null,
+        total: Math.min(matched, SEARCH_LIMITS.totalCap),
+        totalCapped: matched > SEARCH_LIMITS.totalCap,
+        facets: {
+          types: Object.fromEntries(
+            args.enabledTypes.map((type) => [type, args.counts.get(type) ?? 0]),
+          ),
+        },
+        hint: null,
+        mode: 'instant',
+        semanticAvailable: args.semanticAvailable,
+        ...(args.degradedToInstant ? { degradedToInstant: true } : {}),
+        ...(args.correctedQuery ? { correctedQuery: args.correctedQuery } : {}),
+      },
+      args.correctedQuery ? 'layout_switched' : undefined,
+    );
+  }
+
   /** Ответ + best-effort аналитика (сбой записи не ломает выдачу, Р13). */
   private finish(
     actor: AuthUser,
     request: SearchRequest,
     startedAt: number,
     response: Omit<SearchResponse, 'tookMs'>,
+    analyticsHint?: SearchAnalyticsHint | null,
   ): SearchResponse {
     const result: SearchResponse = { ...response, tookMs: Date.now() - startedAt };
-    this.analytics.record(actor, request, result);
+    this.analytics.record(actor, request, {
+      ...result,
+      hint: analyticsHint !== undefined ? analyticsHint : result.hint,
+    });
     return result;
   }
 

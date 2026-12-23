@@ -1,7 +1,7 @@
 import { Check, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { UserListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -43,14 +43,13 @@ export function EmployeeCombobox({
   const fromPointer = useRef(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const selected = users.find((u) => u.id === value) ?? null;
-  const q = text.trim().toLowerCase();
-  const filtered = q
-    ? users.filter(
-        (u) =>
-          u.displayName.toLowerCase().includes(q) ||
-          (u.positionName ?? '').toLowerCase().includes(q),
-      )
-    : users;
+  // Фильтрация сотрудников по имени и должности с fallback по раскладке клавиатуры.
+  const filtered = filterWithLayoutFallback(
+    users,
+    text,
+    (u, q) =>
+      u.displayName.toLowerCase().includes(q) || (u.positionName ?? '').toLowerCase().includes(q),
+  );
 
   function choose(id: string | null) {
     onChange(id);

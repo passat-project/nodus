@@ -167,4 +167,48 @@ describe('LetterListExportSource (#435, #465)', () => {
     const sqlArg = countSpy.mock.calls[0]?.[0];
     expect(sqlArg?.strings.join('?')).toContain('l.subject ILIKE');
   });
+
+  it('count и rows переключают раскладку при 0 совпадений и делают 1 вызов при успехе (#1807)', async () => {
+    const { source, repo } = setup();
+    const actor = { id: U_REG, permissions: [Permission.CORRESPONDENCE_REGISTER] } as AuthUser;
+    const countSpy = vi.spyOn(repo, 'count').mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    const exportSpy = vi.spyOn(repo, 'exportPage');
+    const firstPage = await exportSpy.getMockImplementation()?.(
+      {} as never,
+      [],
+      undefined,
+      500,
+      {} as never,
+    );
+    exportSpy.mockResolvedValueOnce({ rows: [], next: null }).mockResolvedValueOnce(firstPage!);
+
+    const query = {
+      entity: 'letter' as const,
+      scope: { kind: 'journal' as const },
+      filter: [],
+      sort: [],
+      letterJournal: { box: 'incoming' as const, search: 'pfghjc' },
+    };
+
+    expect(await source.count(actor, query)).toBe(1);
+    expect(countSpy).toHaveBeenCalledTimes(2);
+    expect(countSpy.mock.calls[1]?.[0]?.values).toContain('%запрос%');
+
+    const out = [];
+    for await (const row of source.rows(actor, query)) out.push(row);
+    expect(out).toHaveLength(1);
+    expect(exportSpy).toHaveBeenCalledTimes(2);
+    expect(exportSpy.mock.calls[1]?.[0]?.values).toContain('%запрос%');
+
+    // Успешный запрос без повтора.
+    countSpy.mockClear().mockResolvedValueOnce(1);
+    exportSpy.mockClear().mockResolvedValueOnce(firstPage!);
+    const okQuery = { ...query, letterJournal: { box: 'incoming' as const, search: 'запрос' } };
+    expect(await source.count(actor, okQuery)).toBe(1);
+    expect(countSpy).toHaveBeenCalledTimes(1);
+    const okOut = [];
+    for await (const row of source.rows(actor, okQuery)) okOut.push(row);
+    expect(okOut).toHaveLength(1);
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+  });
 });

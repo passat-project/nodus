@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Star, Trash2 } from 'lucide-react';
-import { ui, type AiSettingsBody, type AiSettingsResponse } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  ui,
+  type AiSettingsBody,
+  type AiSettingsResponse,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { toast } from 'sonner';
@@ -48,18 +53,19 @@ export function AiProvidersSection({
   }, [query.data, draft]);
 
   const providers = useMemo(() => (draft?.providers ?? []) as ProviderDraft[], [draft?.providers]);
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Фильтрация ИИ-провайдеров по имени, URL и моделям с fallback по раскладке.
   const rows = useMemo(
     () =>
-      q
-        ? providers.filter(
-            (provider) =>
-              provider.name.toLowerCase().includes(q) ||
-              provider.baseUrl.toLowerCase().includes(q) ||
-              provider.models.some((model) => model.id.toLowerCase().includes(q)),
-          )
-        : providers,
-    [providers, q],
+      filterWithLayoutFallback(
+        providers,
+        toolbar.query,
+        (provider, needle) =>
+          provider.name.toLowerCase().includes(needle) ||
+          provider.baseUrl.toLowerCase().includes(needle) ||
+          provider.models.some((model) => model.id.toLowerCase().includes(needle)),
+      ),
+    [providers, toolbar.query],
   );
   const rowKeys = useMemo(() => rows.map((provider) => provider.id), [rows]);
   const selection = useRowSelection(rowKeys);

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ProcessType } from '@nodus/contracts';
-import { typeConfigOf, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, typeConfigOf, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 import { Plus } from 'lucide-react';
@@ -63,14 +63,16 @@ export function WithoutProjectPage({ canManage }: { canManage: boolean }) {
     update.mutate({ typeId: type.id, creation: { ...scope, withoutProject: allowed } });
   }
 
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Поиск подключённых типов задач с fallback по раскладке клавиатуры.
   const filtered = useMemo(
     () =>
-      connected.filter(
-        (type) =>
-          !q ||
-          type.name.toLowerCase().includes(q) ||
-          (type.description ?? '').toLowerCase().includes(q),
+      filterWithLayoutFallback(
+        connected,
+        q,
+        (type, needle) =>
+          type.name.toLowerCase().includes(needle) ||
+          (type.description ?? '').toLowerCase().includes(needle),
       ),
     [connected, q],
   );

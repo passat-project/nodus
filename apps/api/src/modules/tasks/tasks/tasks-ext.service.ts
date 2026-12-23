@@ -14,6 +14,7 @@ import {
 } from '@nodus/contracts';
 
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { runExtPageWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   FILTER_ACTOR_RESOLVER,
@@ -115,8 +116,9 @@ export class TasksExtService {
         )`,
       );
     }
+    const now = new Date();
     if (isMyOverdue) {
-      whereParts.push(buildMyOverdueTasksSql(user.id, new Date()));
+      whereParts.push(buildMyOverdueTasksSql(user.id, now));
     }
     if (q.role === 'decider') {
       const deciderIds = viewer.deciderTaskIds ?? [];
@@ -138,10 +140,9 @@ export class TasksExtService {
       );
       if (!visibleParents.has(q.parentId)) whereParts.push(Prisma.sql`FALSE`);
     }
-    whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date(), viewer.hiddenProjectIds));
-    if (ext.filter.length > 0) whereParts.push(filterSql(ext.filter, ctx, stages));
+    const afterFeedParts: Prisma.Sql[] = [];
+    if (ext.filter.length > 0) afterFeedParts.push(filterSql(ext.filter, ctx, stages));
     if (q.viewId || q.filterTree) {
-      const now = new Date();
       const viewTree: FilterGroup | null =
         q.viewId && this.savedViews
           ? await this.savedViews.resolveFilterTree(q.viewId, 'task', user, {
@@ -155,21 +156,35 @@ export class TasksExtService {
           : EMPTY_RESOLVED_ACTORS;
       const filterSpec = taskFilterSqlSpec(ctx.defs, stages, viewer.hiddenProjectIds);
       if (viewTree) {
-        whereParts.push(
+        afterFeedParts.push(
           filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
             tolerateUnknownCustomFields: true,
           }),
         );
       }
       if (q.filterTree) {
-        whereParts.push(
+        afterFeedParts.push(
           filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
             tolerateUnknownCustomFields: false,
           }),
         );
       }
     }
-    const where = Prisma.join(whereParts, ' AND ');
+    /** Сборка единого `WHERE` с подстановкой поисковой строки (для fallback раскладки, #1807). */
+    const buildWhere = (search: string | undefined): Prisma.Sql =>
+      Prisma.join(
+        [
+          ...whereParts,
+          ...this.repo.feedFiltersSql(
+            search ? { ...q, search } : { ...q, search: undefined },
+            user.id,
+            now,
+            viewer.hiddenProjectIds,
+          ),
+          ...afterFeedParts,
+        ],
+        ' AND ',
+      );
 
     // Группировка задаёт неявную первую сортировку; при пустом `ext.sort` сохраняем
     // дефолтный порядок канбана/списка (C5 #1319: activity / stage / number DESC).
@@ -202,17 +217,18 @@ export class TasksExtService {
       validateExtCursor(cursor, defaultOrder ? [] : sorts, ctx, defaultCasts);
     }
 
-    // Группы и итоги считаем только на первой странице (без курсора): клиент
-    // читает pages[0], повторные GROUP BY на догрузке — лишний full scan.
-    const [page, groupsRow, totalsRow] = await Promise.all([
-      this.repo.page(where, sorts, cursor, q.limit, ctx, defaultOrder),
-      !cursor && ext.group
-        ? this.repo.groups(where, ext.group.field, ext.totals, ctx)
-        : Promise.resolve(null),
-      !cursor && ext.totals.length > 0
-        ? this.repo.totals(where, ext.totals, ctx)
-        : Promise.resolve(null),
-    ]);
+    // Группы и итоги считаем только на первой странице; при пустой выдаче fallback обновляет всё вместе (#1807).
+    const { page, groupsRow, totalsRow } = await runExtPageWithLayoutFallback({
+      search: q.search,
+      hasCursor: Boolean(cursor),
+      buildWhere,
+      loadPage: (where) => this.repo.page(where, sorts, cursor, q.limit, ctx, defaultOrder),
+      loadGroups: async (where) =>
+        !cursor && ext.group ? this.repo.groups(where, ext.group.field, ext.totals, ctx) : null,
+      loadTotals: async (where) =>
+        !cursor && ext.totals.length > 0 ? this.repo.totals(where, ext.totals, ctx) : null,
+      probePage: (where) => this.repo.page(where, sorts, undefined, 1, ctx, defaultOrder),
+    });
 
     const hasMore = page.ids.length > q.limit;
     const ids = page.ids.slice(0, q.limit);
