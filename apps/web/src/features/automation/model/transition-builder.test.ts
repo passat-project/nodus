@@ -50,6 +50,19 @@ describe('окно кнопки в редакторе', () => {
     expect(transitionFormSchema.safeParse(next).success).toBe(true);
   });
 
+  it('сериализатор обрезает края подписи и подсказки, набранные с пробелом (#1544)', () => {
+    const value = transitionToBuilder(legacy);
+    value.items = [
+      { ...transitionField('description'), label: '  Что сделано ', hint: '  Коротко ' },
+      ...value.items,
+    ];
+    const next = transitionFromBuilder(legacy, value);
+    expect(next.sections[0]).toMatchObject({
+      kind: 'fields',
+      fields: [{ key: 'description', label: 'Что сделано', hint: 'Коротко' }, 'deadline', CF],
+    });
+  });
+
   it('без полей раздел «Поля» снимается, блок «Причина» остаётся', () => {
     const value = {
       items: transitionToBuilder(legacy).items.filter((item) => item.kind === 'block'),

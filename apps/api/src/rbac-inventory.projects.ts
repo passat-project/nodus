@@ -21,6 +21,8 @@ export const PROJECTS_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /projects/counters': PROJECT_VISIBILITY,
   'GET /projects/:id': PROJECT_VISIBILITY,
   'POST /projects/:id/view': PROJECT_VISIBILITY,
+  'POST /projects/:id/pin': PROJECT_VISIBILITY,
+  'DELETE /projects/:id/pin': PROJECT_VISIBILITY,
   'GET /projects/:id/history': PROJECT_VISIBILITY,
   'GET /projects/types': PROJECTS_CATALOG,
   'GET /projects/types/:typeId/roles': PROJECTS_CATALOG,

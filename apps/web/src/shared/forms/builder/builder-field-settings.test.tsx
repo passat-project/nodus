@@ -9,7 +9,7 @@ import { patchField, type BuilderItem } from './builder-model.js';
 
 const b = ui.forms.builder;
 
-/** Контролируемая обёртка, повторяющая раундтрип через `patchField` с `.trim()`. */
+/** Контролируемая обёртка, повторяющая раундтрип состояния через `patchField`. */
 function Harness({
   initialLabel = null,
   initialHint = null,
@@ -60,15 +60,16 @@ describe('LayoutInputs: ввод пробелов в псевдониме и п�
     const labelInput = screen.getByLabelText(b.label) as HTMLInputElement;
     const hintInput = screen.getByLabelText(b.hint) as HTMLInputElement;
 
-    // Вводим слово с хвостовым пробелом — пробел не должен стираться после trim в patchField.
+    // Вводим слово с хвостовым пробелом — модель сохраняет ввод как набран,
+    // финальный trim делает сериализатор формы (#1379, #1544).
     fireEvent.change(labelInput, { target: { value: 'Дата ' } });
     expect(labelInput.value).toBe('Дата ');
-    expect(screen.getByTestId('stored-label').textContent).toBe('Дата');
+    expect(screen.getByTestId('stored-label').textContent).toBe('Дата ');
 
     // Продолжаем ввод второго слова после пробела.
     fireEvent.change(labelInput, { target: { value: 'Дата сдачи ' } });
     expect(labelInput.value).toBe('Дата сдачи ');
-    expect(screen.getByTestId('stored-label').textContent).toBe('Дата сдачи');
+    expect(screen.getByTestId('stored-label').textContent).toBe('Дата сдачи ');
 
     // Потеря фокуса аккуратно убирает краевой пробел из поля ввода.
     fireEvent.blur(labelInput);
@@ -77,6 +78,7 @@ describe('LayoutInputs: ввод пробелов в псевдониме и п�
     // То же для подсказки поля.
     fireEvent.change(hintInput, { target: { value: 'Укажите ' } });
     expect(hintInput.value).toBe('Укажите ');
+    expect(screen.getByTestId('stored-hint').textContent).toBe('Укажите ');
     fireEvent.change(hintInput, { target: { value: 'Укажите срок ' } });
     expect(hintInput.value).toBe('Укажите срок ');
     fireEvent.blur(hintInput);

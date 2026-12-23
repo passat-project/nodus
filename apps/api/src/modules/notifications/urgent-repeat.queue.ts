@@ -127,6 +127,32 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Снимает отложенные задания повторов для перечисленных уведомлений (#1786):
+   * при увольнении сотрудника проактивно чистим очередь; ошибки Redis не
+   * пробрасываем — страховочный guard воркера всё равно остановит повтор.
+   */
+  async cancelMany(notificationIds: readonly string[]): Promise<void> {
+    if (notificationIds.length === 0) return;
+    const maxAttempts = Math.max(1, Math.ceil(urgentMaxSec() / Math.max(1, urgentRepeatSec()))) + 1;
+    try {
+      await Promise.all(
+        notificationIds.flatMap((notificationId) => {
+          const jobIds = [`urgt-${notificationId}`];
+          for (let attempt = 2; attempt <= maxAttempts; attempt += 1) {
+            jobIds.push(`urgt-${notificationId}-${attempt}`);
+          }
+          return jobIds.map((jobId) => this.queue.remove(jobId));
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(
+        { count: notificationIds.length, err: error },
+        'Снятие отложенных повторов срочных не удалось (не критично)',
+      );
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.queue.close();
     this.connection.disconnect();

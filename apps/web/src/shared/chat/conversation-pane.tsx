@@ -560,6 +560,7 @@ function ConversationFeed({
               firstUnreadId={firstUnreadId}
               viewportRef={viewportRef}
               unreadCount={conversation?.unreadCount ?? 0}
+              unread={conversation?.unread ?? null}
               feedWindow={windowApi}
             />
           </MessageScroller>

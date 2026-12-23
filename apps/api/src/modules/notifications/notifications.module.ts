@@ -73,6 +73,7 @@ import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler
 import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsController } from './notifications.controller.js';
+import { NotificationsDeactivationRepository } from './notifications-deactivation.repository.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
 import { BackgroundRetentionJob } from './retention.job.js';
@@ -85,6 +86,7 @@ import {
   PushRevokeOnSessionRevokedHandler,
   PushRevokeOnSessionsRevokedHandler,
 } from './events/push-revoke.handler.js';
+import { UserDeactivatedUrgentRepeatHandler } from './events/user-deactivated-urgent-repeat.handler.js';
 import { WebPushController } from './web-push.controller.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 import { WebPushQueue } from './web-push.queue.js';
@@ -121,6 +123,7 @@ import { WebPushWorker } from './web-push.worker.js';
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     NotificationsRepository,
+    NotificationsDeactivationRepository,
     NotificationsAccessRepository,
     NotificationsService,
     WebPushRepository,
@@ -202,6 +205,7 @@ import { WebPushWorker } from './web-push.worker.js';
     TaskUpdatedAccessLostHandler,
     UrgentRepeatQueue,
     UrgentRepeatWorker,
+    UserDeactivatedUrgentRepeatHandler,
     BackgroundRetentionJob,
   ],
 })

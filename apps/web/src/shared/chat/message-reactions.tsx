@@ -1,8 +1,9 @@
-import type { ChatMessage } from '@nodus/contracts';
+import { ui, type ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 
 import { shortPersonName } from '../lib/format.js';
+import { openEmployeeCardFromChat, useChatEmployeeCardStartTab } from './employee-card-nav.js';
 import { useReactionToggle } from './reaction-mutations.js';
 import { ReactionGlyph } from './reaction-glyph.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
@@ -11,10 +12,12 @@ import { UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 /** Реакции сообщения: плоские моно-чипы на токенах. Чип — кнопка
  *  (#124, канон Telegram): клик toggle'ит свою реакцию оптимистично. Ховер по
  *  чипу — тултип «кто поставил»: аватар+ФИО списком (вердикт 27.09 п.4; один
- *  поставивший — одна строка). users — опционально на рендере: api без поля
- *  (например, собран из main при деве с новым фронт-деревом) не роняет ленту,
- *  тултип просто не показывается. Key включает count/mine: смена реакции
- *  перемонтирует чип и проигрывает pop-анимацию (reaction-pop, globals).
+ *  поставивший — одна строка); клик по строке списка — карточка сотрудника
+ *  (тот же механизм и стартовая вкладка, что у аватара автора/упоминания).
+ *  users — опционально на рендере: api без поля (например, собран из main при
+ *  деве с новым фронт-деревом) не роняет ленту, тултип просто не показывается.
+ *  Key включает count/mine: смена реакции перемонтирует чип и проигрывает
+ *  pop-анимацию (reaction-pop, globals).
  *  Тон — по поверхности (#127): на залитом своём пузыре чипы в акценте пузыря
  *  (зелёный/светло-синий), на чужом пузыре и постах канала — info/нейтраль.
  *  Файл отдельный от chat-message.tsx: потребитель стикер-сообщения
@@ -28,6 +31,7 @@ export function MessageReactions({
   onFilled?: boolean;
 }) {
   const toggle = useReactionToggle(message.conversationId);
+  const startTab = useChatEmployeeCardStartTab();
   if (message.reactions.length === 0) return null;
   return (
     <span className="flex flex-wrap gap-1">
@@ -74,7 +78,22 @@ export function MessageReactions({
             <TooltipContent side="top" className="p-1">
               <span className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
                 {users.map((user) => (
-                  <span key={user.id} className="flex items-center gap-1.5 px-1.5 py-0.5">
+                  <button
+                    key={user.id}
+                    type="button"
+                    data-slot="reaction-user"
+                    aria-label={`${user.displayName}, ${ui.chat.openEmployeeCard}`}
+                    title={user.displayName}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openEmployeeCardFromChat(
+                        user.id,
+                        event.currentTarget.getBoundingClientRect(),
+                        startTab,
+                      );
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left outline-none transition-colors hover:bg-background/10 focus-visible:ring-1 focus-visible:ring-background/60"
+                  >
                     <PersonAvatar
                       name={user.displayName}
                       avatarUrl={user.avatarUrl}
@@ -83,7 +102,7 @@ export function MessageReactions({
                     />
                     <span className="text-xs">{shortPersonName(user.displayName)}</span>
                     <UserDeactivatedBadge user={user} />
-                  </span>
+                  </button>
                 ))}
               </span>
             </TooltipContent>

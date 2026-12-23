@@ -8,6 +8,7 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
+import { PUBLIC_SESSION_QUERY_META } from '../../../shared/lib/query-client.js';
 
 /**
  * Публичные запросы приглашения и сброса пароля (#101): без Bearer и без
@@ -24,6 +25,7 @@ export function useInvitationInfo(token: string) {
     queryKey: invitationKeys.info(token),
     queryFn: () =>
       api<InvitationInfo>(`/invitations/${encodeURIComponent(token)}`, { auth: false }),
+    meta: PUBLIC_SESSION_QUERY_META,
     retry: false,
   });
 }
@@ -44,6 +46,7 @@ export function usePasswordResetInfo(token: string) {
     queryKey: invitationKeys.reset(token),
     queryFn: () =>
       api<PasswordResetInfo>(`/password-resets/${encodeURIComponent(token)}`, { auth: false }),
+    meta: PUBLIC_SESSION_QUERY_META,
     retry: false,
   });
 }

@@ -119,6 +119,8 @@ model Project {
   nodes         ProjectNode[]
   /// Личные просмотры проекта (#1416): для серой точки автосмены стадии.
   views         ProjectView[]
+  /// Личные закрепления проекта вверху журнала.
+  pins          ProjectPin[]
   /// Держатели ручной кнопки маршрута проекта (#1416): проекция для счётчиков и фильтра.
   actionHolders ProjectActionHolder[]
 
@@ -177,6 +179,20 @@ model ProjectView {
   @@id([projectId, userId])
   @@index([userId])
   @@map("project_views")
+}
+
+/// Личное закрепление проекта вверху журнала («скрепка», как в Битрикс24):
+/// хранит только закреплённые проекты, не пересекается с `project_views`.
+model ProjectPin {
+  projectId String   @map("project_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  pinnedAt  DateTime @default(now()) @map("pinned_at") @db.Timestamptz()
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId, pinnedAt(sort: Desc)])
+  @@map("project_pins")
 }
 
 /// Держатель ручной кнопки маршрута проекта (#1416): руководитель или помощник,

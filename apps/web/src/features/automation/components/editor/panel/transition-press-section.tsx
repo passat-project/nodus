@@ -9,6 +9,7 @@ import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
+import { CommitInput } from '../../../../../shared/ui/panel/commit-field.js';
 import { PanelField, Segmented, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
 import { PressSourcesEditor } from './press-source-editor.js';
 
@@ -132,35 +133,35 @@ export function TransitionPressSection({
       </PanelField>
 
       <PanelField label={ui.automation.press.waitingLabel}>
-        <Input
+        <CommitInput
           value={press.labels?.waiting ?? ''}
           disabled={readOnly}
           maxLength={24}
           placeholder={ui.tasks.press.waiting}
           aria-label={ui.automation.press.waitingLabel}
-          onChange={(event) => setLabel('waiting', event.target.value)}
+          onCommit={(value) => setLabel('waiting', value)}
         />
       </PanelField>
 
       <PanelField label={ui.automation.press.pressedLabel}>
-        <Input
+        <CommitInput
           value={press.labels?.pressed ?? ''}
           disabled={readOnly}
           maxLength={24}
           placeholder={ui.tasks.press.submitted}
           aria-label={ui.automation.press.pressedLabel}
-          onChange={(event) => setLabel('pressed', event.target.value)}
+          onCommit={(value) => setLabel('pressed', value)}
         />
       </PanelField>
 
       <PanelField label={ui.automation.press.withdrawLabel}>
-        <Input
+        <CommitInput
           value={press.labels?.withdraw ?? ''}
           disabled={readOnly}
           maxLength={24}
           placeholder={ui.tasks.press.withdraw}
           aria-label={ui.automation.press.withdrawLabel}
-          onChange={(event) => setLabel('withdraw', event.target.value)}
+          onCommit={(value) => setLabel('withdraw', value)}
         />
       </PanelField>
       <p className="text-xs text-muted-foreground">{ui.automation.press.statusLabelsHint}</p>
