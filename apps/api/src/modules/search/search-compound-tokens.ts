@@ -280,10 +280,12 @@ export function buildPrefixTsQueryParts(
 export function extractDotTokenKeywords(text: string, existingKeywords = ''): string {
   if (!text.includes('.') && !text.includes('@')) return '';
 
+  // Включаем `@` в разрешённые символы токена, чтобы `user@example.by` в existingKeywords
+  // не маскировал отсутствие отдельной лексемы `example.by` в `to_tsvector` (#1801).
   const existing = new Set(
     existingKeywords
       .toLowerCase()
-      .split(/[^\p{L}\p{N}._-]+/u)
+      .split(/[^\p{L}\p{N}.@_-]+/u)
       .filter(Boolean),
   );
   const collected: string[] = [];
