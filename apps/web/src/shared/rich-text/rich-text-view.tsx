@@ -6,6 +6,7 @@ import { isRichTextColor, RICH_TEXT_COLORS, type RichTextColor } from '@nodus/co
 import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../lib/card-bridge.js';
+import { escapeRichTextMarkers } from './rich-text-markdown-escape.js';
 import { remarkNodusRichText } from './remark-nodus-rich-text.js';
 import './rich-text.css';
 
@@ -79,6 +80,11 @@ export const RichTextView = memo(function RichTextView({
 }: RichTextViewProps) {
   const effectiveBreaks = breaks ?? density !== 'article';
   const isChat = density === 'chat';
+  const markerProfile = isChat ? 'chat' : density === 'card' ? 'document' : null;
+  const renderedMarkdown = useMemo(
+    () => (markerProfile ? escapeRichTextMarkers(markdown, markerProfile) : markdown),
+    [markdown, markerProfile],
+  );
 
   const remarkPlugins = useMemo(
     () => [
@@ -317,7 +323,7 @@ export const RichTextView = memo(function RichTextView({
         urlTransform={safeUrlTransform}
         components={components}
       >
-        {markdown}
+        {renderedMarkdown}
       </Markdown>
     </div>
   );
