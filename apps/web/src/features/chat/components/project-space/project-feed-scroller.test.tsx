@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_UNREAD_BUCKETS, ui, type ProjectFeedCard } from '@nodus/contracts';
 
@@ -81,7 +81,7 @@ describe('ProjectFeed: кнопка перехода к непрочитанно
     feedState.cards = [makeCard({ ...EMPTY_UNREAD_BUCKETS, quiet: 2 })];
     renderFeed();
     const btn = screen.getByRole('button', { name: ui.chat.projectSpace.feedScrollToUnread });
-    expect(btn.className).toContain('size-[40px]');
+    expect(btn.className).toContain('size-[44px]');
     expect(btn.className).toContain('bg-surface-raised');
     expect(btn.querySelector('[data-slot="feed-unread-badge"]')?.textContent).toBe('1');
     expect(btn.querySelector('[data-slot="count-badge"]')?.className).toContain('bg-badge-muted');
@@ -94,5 +94,32 @@ describe('ProjectFeed: кнопка перехода к непрочитанно
     expect(btn.getAttribute('data-mode')).toBe('urgent-feed');
     expect(btn.querySelector('[data-slot="feed-unread-badge"]')?.textContent).toBe('1');
     expect(btn.querySelector('[data-slot="count-badge"]')?.className).toContain('bg-primary');
+  });
+
+  it('без непрочитанных при открутке вверх показывает кнопку «К последним» без счётчика', async () => {
+    feedState.cards = [makeCard({ ...EMPTY_UNREAD_BUCKETS })];
+    const { container } = renderFeed();
+    const viewport = container.querySelector<HTMLDivElement>('.overflow-y-auto')!;
+    expect(
+      screen.queryByRole('button', { name: ui.chat.projectSpace.feedScrollToBottom }),
+    ).toBeNull();
+
+    Object.defineProperty(viewport, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(viewport, 'clientHeight', { value: 400, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', {
+      value: 200,
+      writable: true,
+      configurable: true,
+    });
+    viewport.scrollTo = vi.fn();
+
+    fireEvent.scroll(viewport);
+    const btn = await waitFor(() =>
+      screen.getByRole('button', { name: ui.chat.projectSpace.feedScrollToBottom }),
+    );
+    expect(btn.getAttribute('data-mode')).toBe('scroll-bottom');
+    expect(btn.querySelector('[data-slot="feed-unread-badge"]')).toBeNull();
+    fireEvent.click(btn);
+    expect(viewport.scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: 'smooth' });
   });
 });

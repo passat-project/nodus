@@ -61,7 +61,7 @@ function UnreadCountBadge({ count, tone = 'bubble' }: { count: number; tone?: Co
       data-slot="feed-unread-badge"
       className="absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-1/2"
     >
-      <CountBadge count={count} size="sm" tone={tone} />
+      <CountBadge count={count} size="md" tone={tone} />
     </span>
   );
 }

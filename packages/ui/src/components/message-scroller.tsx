@@ -81,12 +81,13 @@ function MessageScrollerItem({
 
 /**
  * Единый стиль круглой контрастной плавающей кнопки навигации по ленте (чаты,
- * каналы, обсуждения, треды, «Лента» проекта): поднятая поверхность
- * `bg-surface-raised` с чёткой рамкой в обеих темах и размером 40×40px (не пляшет
- * от `--ui-scale`). Экспортируется для кастомных режимов (`unread-thread`, `unread-feed`).
+ * каналы, обсуждения, треды, «Лента» проекта): размер как в Telegram Desktop
+ * (`44×44px`, иконка `22×22px` — не пляшет от `--ui-scale`), поднятая поверхность
+ * `bg-surface-raised` с чёткой рамкой в обеих темах. Экспортируется для кастомных
+ * режимов (`unread-thread`, `unread-feed`).
  */
 export const MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS =
-  "absolute inset-e-4 size-[40px] rounded-full border border-[var(--card-border)] bg-surface-raised text-foreground shadow-md transition-[translate,scale,opacity,background-color,border-color] duration-200 hover:border-[var(--card-border-hover)] hover:bg-accent hover:text-foreground dark:border-foreground/25 dark:shadow-none dark:hover:border-foreground/40 [&_svg:not([class*='size-'])]:size-[20px]";
+  "absolute inset-e-4 size-[44px] rounded-full border border-[var(--card-border)] bg-surface-raised text-foreground shadow-md transition-[translate,scale,opacity,background-color,border-color] duration-200 hover:border-[var(--card-border-hover)] hover:bg-accent hover:text-foreground dark:border-foreground/25 dark:shadow-none dark:hover:border-foreground/40 [&_svg:not([class*='size-'])]:size-[22px]";
 
 function MessageScrollerButton({
   direction = 'end',

@@ -15,6 +15,9 @@ import { ProjectFeedEmpty } from './project-feed-empty.js';
 import { pickNearestUnreadCard, type UnreadFeedDirection } from './project-feed-nav.helper.js';
 import { useProjectFeedScroll } from './use-project-feed-scroll.js';
 
+/** Порог открутки от дна «Ленты» проекта, после которого появляется стрелка «К последним» (px). */
+const SCROLL_BOTTOM_THRESHOLD_PX = 200;
+
 /**
  * Общая «Лента» проекта и пространства «Другие задачи и письма» (#456, #1510, #1511, #1761):
  * - честная хронология активности снизу вверх (`ASC`), **без поля ввода**;
@@ -57,15 +60,16 @@ export function ProjectFeed({
     });
   }, [feedQuery.data]);
 
-  const { beginLoadOlder, finishLoadOlderIfUnchanged, detachForJump } = useProjectFeedScroll({
-    projectId,
-    activeCardId,
-    cardsLength: cards.length,
-    isLoading: feedQuery.isLoading,
-    pagesCount,
-    viewportRef,
-    contentRef,
-  });
+  const { beginLoadOlder, finishLoadOlderIfUnchanged, detachForJump, scrollToBottom } =
+    useProjectFeedScroll({
+      projectId,
+      activeCardId,
+      cardsLength: cards.length,
+      isLoading: feedQuery.isLoading,
+      pagesCount,
+      viewportRef,
+      contentRef,
+    });
 
   // Автопрочтение полностью видимых постов Канала в «Ленте» (ADR-0038).
   const channelPostRows = useMemo(
@@ -92,15 +96,26 @@ export function ProjectFeed({
     [unreadCards],
   );
   const [direction, setDirection] = useState<UnreadFeedDirection>('up');
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const syncDirection = useCallback(() => {
     const next = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
     if (next) setDirection(next.direction);
   }, [activeCardId, unreadCards]);
 
+  const syncScrollBottom = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) {
+      setShowScrollBottom(false);
+      return;
+    }
+    const distFromBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+    setShowScrollBottom(distFromBottom > SCROLL_BOTTOM_THRESHOLD_PX);
+  }, []);
+
   useEffect(() => {
-    if (unreadCards.length === 0) return;
-    syncDirection();
+    if (unreadCards.length > 0) syncDirection();
+    syncScrollBottom();
     const viewport = viewportRef.current;
     if (!viewport) return;
     let raf = 0;
@@ -108,7 +123,8 @@ export function ProjectFeed({
       if (raf !== 0) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
-        syncDirection();
+        if (unreadCards.length > 0) syncDirection();
+        syncScrollBottom();
       });
     };
     viewport.addEventListener('scroll', onScroll, { passive: true });
@@ -116,7 +132,7 @@ export function ProjectFeed({
       viewport.removeEventListener('scroll', onScroll);
       if (raf !== 0) window.cancelAnimationFrame(raf);
     };
-  }, [cards.length, syncDirection, unreadCards.length]);
+  }, [cards.length, projectId, syncDirection, syncScrollBottom, unreadCards.length]);
 
   function handleLoadOlder() {
     beginLoadOlder();
@@ -231,7 +247,7 @@ export function ProjectFeed({
         >
           {urgentUnreadCount > 0 ? (
             <Zap
-              className="size-[20px] text-primary"
+              className="size-[22px] text-primary"
               fill="currentColor"
               strokeWidth={0}
               aria-hidden
@@ -245,13 +261,29 @@ export function ProjectFeed({
             data-slot="feed-unread-badge"
             className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
           >
-            <CountBadge count={badgeCount} size="sm" tone={badgeTone} />
+            <CountBadge count={badgeCount} size="md" tone={badgeTone} />
           </span>
           <span className="sr-only">
             {urgentUnreadCount > 0
               ? ui.chat.projectSpace.urgentUnreadHint
               : ui.chat.projectSpace.feedScrollToUnread}
           </span>
+        </Button>
+      ) : showScrollBottom ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="icon-lg"
+          data-slot="message-scroller-button"
+          data-mode="scroll-bottom"
+          data-direction="down"
+          aria-label={ui.chat.projectSpace.feedScrollToBottom}
+          title={ui.chat.projectSpace.feedScrollToBottom}
+          onClick={scrollToBottom}
+          className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
+        >
+          <ArrowDownIcon />
+          <span className="sr-only">{ui.chat.projectSpace.feedScrollToBottom}</span>
         </Button>
       ) : null}
     </div>
