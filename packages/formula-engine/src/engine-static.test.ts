@@ -4,6 +4,7 @@ import type { CustomFieldType, FormulaNode, FormulaSource } from '@nodus/contrac
 import { extractDeps } from './deps.js';
 import { formulaTypeOfField, inferType } from './infer-type.js';
 import { lit, meta, op, self } from './test-kit.js';
+import { validateFormula } from './validate.js';
 
 /** Статический слой движка (#632): зависимости формулы (extractDeps) и
  *  вывод типа (inferType/formulaTypeOfField) — ветви источников, каталогов
@@ -278,5 +279,46 @@ describe('inferType: проверка ref_field на узлах system (#1808 Р
     expect(
       inferType(system({ kind: 'ref_field', field: 3 }, 'title'), registry).issues[0]?.code,
     ).toBe('type_mismatch');
+  });
+});
+
+describe('validateFormula: запрет прямой самоссылки (cycle)', () => {
+  const registry = meta([5, 'number'], [6, 'number']);
+
+  it('прямая ссылка self на targetFieldNumber даёт блокирующую ошибку cycle', () => {
+    const res = validateFormula(op('add', self(5), lit(1)), {
+      hostKind: 'task',
+      meta: registry,
+      targetFieldType: 'number',
+      targetFieldNumber: 5,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.issues).toContainEqual({
+      code: 'cycle',
+      path: '',
+      number: 5,
+      message: 'Formula cannot reference itself',
+      blocking: true,
+    });
+  });
+
+  it('ссылка на другое поле или на родительскую задачу с тем же номером допустима', () => {
+    const other = validateFormula(op('add', self(6), lit(1)), {
+      hostKind: 'task',
+      meta: registry,
+      targetFieldType: 'number',
+      targetFieldNumber: 5,
+    });
+    expect(other.ok).toBe(true);
+    expect(other.issues).toEqual([]);
+
+    const parentRef = validateFormula(field({ kind: 'parent_task' }, 5), {
+      hostKind: 'task',
+      meta: registry,
+      targetFieldType: 'number',
+      targetFieldNumber: 5,
+    });
+    expect(parentRef.ok).toBe(true);
+    expect(parentRef.issues).toEqual([]);
   });
 });

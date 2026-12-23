@@ -36,6 +36,22 @@ export function orderColumns(roles: readonly Role[]): Role[] {
   return [...roles.filter(isLockedRole), ...roles.filter((role) => !isLockedRole(role))];
 }
 
+/** Может ли текущий актор выдать право `permission` роли: право `core.admin`
+ *  назначать другим ролям запрещено всегда; остальные права — если актор владеет
+ *  ими сам, либо `core.admin` делегирует операционные права кадров и канцелярии (#1485, #1757). */
+export function canActorGrantPermission(
+  actorPermissions: readonly string[],
+  permission: Permission,
+): boolean {
+  if (permission === Permission.CORE_ADMIN) return false;
+  return (
+    actorPermissions.includes(permission) ||
+    (actorPermissions.includes(Permission.CORE_ADMIN) &&
+      (permission === Permission.ABSENCE_APPROVE ||
+        permission === Permission.CORRESPONDENCE_REGISTER))
+  );
+}
+
 /**
  * Ячейка матрицы. Приоритет причин недоступности (§6.2 плана):
  * заблокирован (администратор) → только просмотр → чужое право (лишь для
@@ -55,12 +71,7 @@ export function roleCell(input: {
   if (!input.canManage) {
     return { granted, disabled: true, hint: ui.access.readOnlyHint };
   }
-  // Операционные права очередей кадров и канцелярии, делегируемые `core.admin` (#1485, #1757).
-  const canDelegate =
-    (input.permission === Permission.ABSENCE_APPROVE ||
-      input.permission === Permission.CORRESPONDENCE_REGISTER) &&
-    input.actorPermissions.includes(Permission.CORE_ADMIN);
-  if (!granted && !input.actorPermissions.includes(input.permission) && !canDelegate) {
+  if (!granted && !canActorGrantPermission(input.actorPermissions, input.permission)) {
     return { granted, disabled: true, hint: ui.access.notHeldHint };
   }
   if (input.pending) {

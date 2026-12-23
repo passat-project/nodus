@@ -12,7 +12,7 @@ import {
 } from '@nodus/contracts';
 
 import { onCreateOf } from './counter-draft.js';
-import { draftType, type FieldDraft } from './field-draft.js';
+import { draftType, pruneBindingFormulas, type FieldDraft } from './field-draft.js';
 
 /** Тела API окна атрибута (#431, ревизия #631/#630, расширение #1748/#1749):
  *  создание и правка из черновика — только изменённые ключи. */
@@ -84,7 +84,9 @@ export function createBody(
       ? {}
       : {
           bindings: draft.bindings,
-          ...(type === 'counter' ? {} : { bindingFormulas: draft.bindingFormulas }),
+          ...(type === 'counter'
+            ? {}
+            : { bindingFormulas: pruneBindingFormulas(draft.bindingFormulas, draft.bindings) }),
         }),
     ...(type === 'counter'
       ? { numbering: draft.numbering, numberingOnCreate: onCreateOf(draft) }
@@ -146,12 +148,13 @@ export function patchBody(
   if (draft.reportIndexed !== definition.reportIndexed) body.reportIndexed = draft.reportIndexed;
   if (draft.requiredOnInvite !== (definition.requiredOnInvite === true))
     body.requiredOnInvite = draft.requiredOnInvite;
+  const nextBindingFormulas = pruneBindingFormulas(draft.bindingFormulas, draft.bindings);
   if (
     type !== 'counter' &&
     !definition.isCompany &&
-    JSON.stringify(draft.bindingFormulas) !== JSON.stringify(definition.bindingFormulas ?? {})
+    JSON.stringify(nextBindingFormulas) !== JSON.stringify(definition.bindingFormulas ?? {})
   )
-    body.bindingFormulas = draft.bindingFormulas;
+    body.bindingFormulas = nextBindingFormulas;
   if (
     type === 'counter' &&
     JSON.stringify(draft.numbering) !== JSON.stringify(definition.numbering?.rule ?? null)

@@ -12,33 +12,27 @@ import {
 } from './start-branch.schemas.js';
 import { transitionFormDraftSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
+  docIdSchema,
   stageColorSchema,
   stageOutcomeSchema,
   taskSystemStateSchema,
   transitionDisplaySchema,
   workflowTransitionIntentSchema,
 } from './workflow-primitives.schemas.js';
-import { workflowTransitionRulesSchema } from './workflow.schemas.js';
+import {
+  workflowTransitionRulesDraftSchema,
+  workflowTransitionRulesSchema,
+} from './workflow.schemas.js';
 import { workflowDocActionSchema, workflowDraftActionSchema } from './workflow-action.schemas.js';
 import { MAX_ACTIONS } from './workflow-document-actions-check.js';
 
-export { workflowDraftActionSchema } from './workflow-action.schemas.js';
-export { workflowActionSchema } from './workflow-action.schemas.js';
-export type { WorkflowAction, WorkflowDraftAction } from './workflow-action.schemas.js';
-
-/**
- * Документ маршрута — рабочая копия редактора (#378, ADR-0021): стадии и
- * переходы целиком, живёт на клиенте до публикации. Две формы: СТРОГАЯ
- * (граница публикации: имена обязательны, лимиты) и ЧЕРНОВИК (внутри
- * редактора: имена могут быть пустыми, лимиты не режутся — их нарушения
- * показывает живая проверка `checkWorkflowDocument`, а не zod).
- */
-
-// docIdSchema (uuid | new:*) — примитив workflow-primitives: им пользуются
-// и документ, и правила route_if (цель может быть новой стадией черновика).
-export { docIdSchema } from './workflow-primitives.schemas.js';
-export type { DocId } from './workflow-primitives.schemas.js';
-import { docIdSchema } from './workflow-primitives.schemas.js';
+export {
+  workflowActionSchema,
+  workflowDraftActionSchema,
+  type WorkflowAction,
+  type WorkflowDraftAction,
+} from './workflow-action.schemas.js';
+export { docIdSchema, type DocId } from './workflow-primitives.schemas.js';
 
 /** Стадия черновика (пустое имя допустимо — проверка покажет empty_name). */
 export const workflowDraftStageSchema = z.object({
@@ -72,7 +66,8 @@ export const workflowDraftTransitionSchema = z.object({
    *  служебная. `default('action')` — старые черновики и моки без поля. */
   intent: workflowTransitionIntentSchema.default('action'),
   sortOrder: z.number().int().min(0).max(2_147_483_647),
-  rules: workflowTransitionRulesSchema,
+  /** Черновиковые правила кнопки (допускают пустую подпись проверки до публикации). */
+  rules: workflowTransitionRulesDraftSchema,
   /** Окно при нажатии (#380): публикуется вместе с кнопкой (ADR-0021). */
   form: transitionFormDraftSchema.default({ enabled: false, sections: [] }),
   /** «Кнопку жмут несколько» (#434): кнопка обычного маршрута, которую
@@ -84,20 +79,12 @@ export type WorkflowDraftTransition = z.infer<typeof workflowDraftTransitionSche
 
 /** Точка подключения стрелки на статусе: сторона (t/r/b/l) + слот 1..3 —
  *  12 точек, как в редакторе Яндекс Трекера (#378, ред. 2). */
-export const flowHandleIdSchema = z.enum([
+const HANDLE_SIDES = ['t', 'r', 'b', 'l'] as const;
+const FLOW_HANDLES = HANDLE_SIDES.flatMap((s) => [`${s}1`, `${s}2`, `${s}3`] as const) as [
   't1',
-  't2',
-  't3',
-  'r1',
-  'r2',
-  'r3',
-  'b1',
-  'b2',
-  'b3',
-  'l1',
-  'l2',
-  'l3',
-]);
+  ...`${(typeof HANDLE_SIDES)[number]}${1 | 2 | 3}`[],
+];
+export const flowHandleIdSchema = z.enum(FLOW_HANDLES);
 export type FlowHandleId = z.infer<typeof flowHandleIdSchema>;
 
 const flowCoordSchema = z.number().finite().min(-100_000).max(100_000);
@@ -180,6 +167,8 @@ export const workflowDocStageSchema = workflowDraftStageSchema.extend({
 });
 export const workflowDocTransitionSchema = workflowDraftTransitionSchema.extend({
   name: z.string().trim().min(1).max(32),
+  /** Строгие правила границы публикации: пустые подписи проверок отвергаются. */
+  rules: workflowTransitionRulesSchema,
   /** Строгая форма границы публикации: пустые подписи отвергаются. */
   form: transitionFormSchema.default({ enabled: false, sections: [] }),
   /** На границе публикации источник сбора обязателен. */

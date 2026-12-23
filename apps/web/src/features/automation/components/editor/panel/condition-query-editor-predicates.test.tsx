@@ -9,11 +9,41 @@ const TYPE_1 = '00000000-0000-4000-8000-0000000000a1';
 const TYPE_2 = '00000000-0000-4000-8000-0000000000a2';
 const FIELD = '00000000-0000-4000-8000-0000000000f1';
 
-const state = vi.hoisted(() => ({ definitions: [] as unknown[] }));
+const DEFAULT_TYPES = [
+  {
+    id: '00000000-0000-4000-8000-0000000000a1',
+    name: 'Стандартный',
+    workflowId: 'wf-1',
+    category: 'task',
+    archivedAt: null,
+  },
+  {
+    id: '00000000-0000-4000-8000-0000000000a2',
+    name: 'Срочный',
+    workflowId: 'wf-2',
+    category: 'task',
+    archivedAt: null,
+  },
+  {
+    id: '00000000-0000-4000-8000-0000000000a3',
+    name: 'Письмо',
+    workflowId: 'wf-3',
+    category: 'letter',
+    archivedAt: null,
+  },
+];
+
+const state = vi.hoisted(() => ({
+  definitions: [] as unknown[],
+  stageQueryResult: [{ data: { document: { stages: [{ id: 'stage-1', name: 'В работе' }] } } }] as {
+    data?: { document: { stages: { id: string; name: string }[] } };
+  }[],
+  processTypes: [] as unknown[],
+}));
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
   // Маршрут типа из «Тип записи»: стадии для условия «Статус».
-  useQueries: () => [{ data: { document: { stages: [{ id: 'stage-1', name: 'В работе' }] } } }],
+  useQueries: () => state.stageQueryResult,
 }));
 vi.mock('../../../../../shared/api/node-kinds.js', () => ({
   useNodeKinds: () => ({ data: [] }),
@@ -25,31 +55,7 @@ vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: state.definitions }),
 }));
 vi.mock('../../../api/automation-api.js', () => ({
-  useProcessTypes: () => ({
-    data: [
-      {
-        id: '00000000-0000-4000-8000-0000000000a1',
-        name: 'Стандартный',
-        workflowId: 'wf-1',
-        category: 'task',
-        archivedAt: null,
-      },
-      {
-        id: '00000000-0000-4000-8000-0000000000a2',
-        name: 'Срочный',
-        workflowId: 'wf-2',
-        category: 'task',
-        archivedAt: null,
-      },
-      {
-        id: '00000000-0000-4000-8000-0000000000a3',
-        name: 'Письмо',
-        workflowId: 'wf-3',
-        category: 'letter',
-        archivedAt: null,
-      },
-    ],
-  }),
+  useProcessTypes: () => ({ data: state.processTypes }),
 }));
 
 import { ConditionQueryRows } from './condition-query-editor.js';
@@ -101,6 +107,10 @@ const choose = (label: string, option: string) => {
 
 beforeEach(() => {
   state.definitions = DEFINITIONS;
+  state.processTypes = DEFAULT_TYPES;
+  state.stageQueryResult = [
+    { data: { document: { stages: [{ id: 'stage-1', name: 'В работе' }] } } },
+  ];
 });
 afterEach(cleanup);
 
@@ -202,6 +212,33 @@ describe('условия выборки (#635)', () => {
       .getAllByRole('menuitem')
       .find((menuItem) => menuItem.textContent === t.predicates.field);
     expect(item?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  });
+
+  it('пока стадии типа не загружены, пункт «Статус» недоступен; при пустых типах недоступны type_is и type_in', () => {
+    state.stageQueryResult = [{ data: undefined }];
+    renderQuery(query({ where: [{ kind: 'type_is', typeId: TYPE_1 }] }));
+
+    openAdd();
+    const stageItem = screen
+      .getAllByRole('menuitem')
+      .find((menuItem) => menuItem.textContent === t.predicates.stage_is);
+    expect(stageItem?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    cleanup();
+    state.processTypes = [];
+    renderQuery(query());
+
+    openAdd();
+    const typeIsItem = screen
+      .getAllByRole('menuitem')
+      .find((menuItem) => menuItem.textContent === t.predicates.type_is);
+    const typeInItem = screen
+      .getAllByRole('menuitem')
+      .find((menuItem) => menuItem.textContent === t.predicates.type_in);
+    expect(typeIsItem?.getAttribute('aria-disabled')).toBe('true');
+    expect(typeInItem?.getAttribute('aria-disabled')).toBe('true');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
   });
 });

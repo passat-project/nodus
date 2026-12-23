@@ -63,15 +63,16 @@ describe('счётчик: чистые компоненты окна прави�
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ startValue: 10 }));
   });
 
-  it('CounterSection: заблокированное правило и смена вида', () => {
+  it('CounterSection: заблокированное правило сохраняет period и показывает ошибку без даты в шаблоне', () => {
+    const onChange = vi.fn();
     render(
       <CounterSection
-        rule={{ ...rule, containers: [] }}
+        rule={{ ...rule, containers: [], period: 'year', template: [{ kind: 'counter' }] }}
         next={5}
         summary="сквозная"
         creating
         issuedCount={3}
-        savedTemplate={[{ kind: 'counter' }]}
+        savedTemplate={[{ kind: 'counter' }, { kind: 'year', digits: 2 }]}
         definitions={[]}
         nodeKinds={[]}
         names={names}
@@ -80,11 +81,19 @@ describe('счётчик: чистые компоненты окна прави�
         fieldGroups={[]}
         recipients={null}
         disabled={false}
-        onChange={vi.fn()}
+        onChange={onChange}
         onNextChange={vi.fn()}
       />,
     );
     expect(screen.getByText(/уже выдан/i)).toBeTruthy();
+    expect(screen.getByText(ui.customFields.dialog.counter.periodLockedNeedsDate)).toBeTruthy();
+
+    // При правке шаблона на заблокированном счётчике period остаётся 'year'.
+    const addYear = screen.getByRole('button', {
+      name: `+ ${ui.customFields.dialog.counter.segYear2}`,
+    });
+    fireEvent.click(addYear);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ period: 'year' }));
   });
 
   it('CounterContainerPick: добавление и снятие условия', () => {

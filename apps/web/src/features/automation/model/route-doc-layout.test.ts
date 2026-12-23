@@ -180,10 +180,40 @@ describe('route-doc-layout: подписи и автосохранение (#378
   it('отпечаток раскладки не зависит от порядка ключей (jsonb их переставляет)', () => {
     const a: WorkflowLayout = {
       stages: { [A]: { x: 1, y: 2 } },
-      transitions: { t: { labelT: 0.5, sourceHandle: 'r1' } },
+      transitions: {
+        t: {
+          labelT: 0.5,
+          sourceHandle: 'r1',
+          waypoints: [
+            { x: 10, y: 20 },
+            { x: 30, y: 40 },
+          ],
+        },
+      },
+      startBranches: {
+        b1: {
+          targetHandle: 'l1',
+          waypoints: [{ x: 50, y: 60 }],
+        },
+      },
     };
     const b: WorkflowLayout = {
-      transitions: { t: { sourceHandle: 'r1', labelT: 0.5 } },
+      startBranches: {
+        b1: {
+          waypoints: [{ y: 60, x: 50 }],
+          targetHandle: 'l1',
+        },
+      },
+      transitions: {
+        t: {
+          waypoints: [
+            { y: 20, x: 10 },
+            { y: 40, x: 30 },
+          ],
+          sourceHandle: 'r1',
+          labelT: 0.5,
+        },
+      },
       stages: { [A]: { y: 2, x: 1 } },
     };
     expect(layoutFingerprint(a)).toBe(layoutFingerprint(b));

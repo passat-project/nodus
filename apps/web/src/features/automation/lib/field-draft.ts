@@ -27,7 +27,12 @@ import {
   type FieldFamily,
 } from './field-type-families.js';
 import { DEFAULT_COUNTER_RULE } from './counter-rule.js';
-import { triggerProblems, unreachableBindings, type BindingHostKindOf } from './counter-draft.js';
+import {
+  counterBoundIds,
+  triggerProblems,
+  unreachableBindings,
+  type BindingHostKindOf,
+} from './counter-draft.js';
 
 export type { BindingHostKindOf } from './counter-draft.js';
 export { onCreateOf, triggerProblems, unreachableBindings } from './counter-draft.js';
@@ -193,8 +198,21 @@ export function draftOf(
   };
 }
 
-/** Смена семейства в окне создания: настройки и умолчание прежнего типа
- *  не переносятся (у «Числа» нет валюты, у «Текста» — вариантов). */
+/** Оставляет формулы типа/вида только для актуальных привязок черновика. */
+export function pruneBindingFormulas(
+  formulas: Record<string, FormulaNode>,
+  bindings: CustomFieldBindings,
+): Record<string, FormulaNode> {
+  const bound = new Set(counterBoundIds(bindings));
+  const pruned: Record<string, FormulaNode> = {};
+  for (const [targetId, ast] of Object.entries(formulas)) {
+    if (bound.has(targetId)) pruned[targetId] = ast;
+  }
+  return pruned;
+}
+
+/** Смена семейства в окне создания: настройки, умолчание, формулы мест и
+ *  значение глобальной прежнего типа не переносятся. */
 export function withFamily(draft: FieldDraft, family: FieldFamily): FieldDraft {
   if (draft.family === family) return draft;
   return {
@@ -207,9 +225,12 @@ export function withFamily(draft: FieldDraft, family: FieldFamily): FieldDraft {
     defaultRefs: [],
     defaultOptionIds: [],
     options: family === 'list' ? draft.options : [],
-    bindingFormulas: family === 'counter' ? {} : draft.bindingFormulas,
+    companyValue: null,
+    companyRefs: [],
+    bindingFormulas: {},
     numbering: family === 'counter' ? draft.numbering : DEFAULT_COUNTER_RULE,
     numberingOnCreate: family === 'counter' ? draft.numberingOnCreate : [],
+    numberingNext: null,
   };
 }
 

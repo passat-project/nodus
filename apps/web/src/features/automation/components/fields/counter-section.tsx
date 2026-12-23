@@ -158,14 +158,14 @@ export function CounterSection({
           definitions={definitions}
           names={names}
           disabled={disabled}
-          onChange={(template) => onChange(withTemplate(rule, template))}
+          onChange={(template) => onChange(withTemplate(rule, template, locked))}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CounterInsertPalette
             template={rule.template}
             fieldGroups={fieldGroups}
             disabled={disabled}
-            onChange={(template) => onChange(withTemplate(rule, template))}
+            onChange={(template) => onChange(withTemplate(rule, template, locked))}
           />
           {counterSegment?.kind === 'counter' ? (
             <label className="flex items-center gap-2" title={counter.segCounterLengthHint}>
@@ -242,6 +242,12 @@ export function CounterSection({
         ) : (
           <span className="text-xs text-muted-foreground">{counter.periodNeedsDate}</span>
         )}
+        {locked && !allowed.includes(rule.period) ? (
+          <p className="flex items-center gap-1.5 text-xs text-danger">
+            <CircleAlert className="size-3.5 shrink-0" strokeWidth={1.75} />
+            {counter.periodLockedNeedsDate}
+          </p>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-start gap-6">

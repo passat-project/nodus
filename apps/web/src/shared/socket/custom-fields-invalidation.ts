@@ -13,6 +13,7 @@ import { dictionariesKeys } from '../dictionaries/keys.js';
 import { nodeKindsKeys } from '../api/node-kinds.js';
 import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { registryKeys } from '../registries/api/registries-api.js';
 import { workflowKeys } from '../workflow/workflow-api.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
@@ -57,8 +58,15 @@ export function pushCustomFieldKeys(
   batcher.push(calendarKeys.bookingDetailRoot(), 'list');
   // Новое поле/вариант меняет карточку и строки списков (значения и подписи),
   // а правка глобальной переменной или атрибута карточки сотрудника — подбор веток старта (#1808).
+  batcher.push(registryKeys.all, 'list');
+  batcher.push(lettersKeys.detailsAll(), 'list');
+  batcher.push(lettersKeys.lists(), 'list');
+  batcher.push(projectsKeys.detailsAll(), 'list');
+  batcher.push(projectsKeys.journals(), 'list');
+  batcher.push(projectsKeys.structures(), 'list');
   batcher.push(tasksKeys.detailsAll(), 'list');
   batcher.push(tasksKeys.listPages(), 'list');
+  batcher.push(tasksKeys.kanbanAll(), 'list');
   batcher.push(workflowKeys.resolveCreationAll(), 'list');
   return true;
 }
@@ -137,6 +145,9 @@ function pushFormulaChangedKeys(
       return;
     case 'node':
       forced.push(projectsKeys.structures(), 'list');
+      return;
+    case 'registry_row':
+      forced.push(registryKeys.all, 'list');
       return;
     default:
       // Неизвестный вид хоста — событие наше, но перечитывать нечего.

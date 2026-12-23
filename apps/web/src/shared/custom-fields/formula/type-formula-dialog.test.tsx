@@ -85,4 +85,49 @@ describe('TypeFormulaDialog: отображение исходной форму�
     expect(screen.getByText('Результат условия: «Истина» или «Ложь»')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Убрать формулу' })).toBeNull();
   });
+
+  it('исключает целевой definition.id из палитры собственных полей и блокирует прямую самоссылку', async () => {
+    const SELF_DEF = {
+      id: '22222222-2222-4222-8222-222222222222',
+      number: 22,
+      name: 'Итоговая сумма',
+      type: 'number',
+      settings: {},
+      bindings: {
+        processTypeIds: [],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        resourceTypeIds: [],
+        employeeCard: false,
+      },
+    } as unknown as CustomFieldDefinition;
+    const OTHER_DEF = {
+      ...SELF_DEF,
+      id: '33333333-3333-4333-8333-333333333333',
+      number: 23,
+      name: 'Базовая сумма',
+    } as unknown as CustomFieldDefinition;
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TypeFormulaDialog
+          open
+          hostKind="task"
+          definition={SELF_DEF}
+          ownDefinitions={[SELF_DEF, OTHER_DEF]}
+          initial={{ kind: 'field', source: { kind: 'self' }, number: 22 }}
+          onSave={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // В палитре «Свои поля» доступно соседнее поле, но не целевой атрибут.
+    expect(await screen.findByRole('button', { name: 'Базовая сумма' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Итоговая сумма' })).toBeNull();
+    // Самоссылка в формуле подсвечивается русской ошибкой cycle.
+    expect(await screen.findByText('Формула не может ссылаться на само это поле')).toBeTruthy();
+  });
 });

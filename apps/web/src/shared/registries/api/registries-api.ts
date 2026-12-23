@@ -219,7 +219,10 @@ export function useRegistryRows(registryId: string | null, args: RegistryRowsQue
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: Boolean(registryId) && (args.enabled ?? true),
-    placeholderData: keepPreviousData,
+    // Предыдущие строки сохраняем только при смене фильтров того же реестра,
+    // чтобы при переключении на другой реестр не мелькали чужие записи.
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey?.[2] === (registryId ?? '') ? previousData : undefined,
   });
 }
 

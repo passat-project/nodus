@@ -114,4 +114,26 @@ describe('TransitionPressSection (#434)', () => {
     render(<TransitionPressSection transition={transition(press)} readOnly category="task" />);
     expect(screen.getAllByRole('switch').every((item) => item.hasAttribute('disabled'))).toBe(true);
   });
+
+  it('промежуточные пустые и нулевые значения кворума не пишутся в стор и восстанавливаются на blur', () => {
+    render(
+      <TransitionPressSection transition={transition(press)} readOnly={false} category="task" />,
+    );
+    const countInput = screen.getByLabelText(
+      ui.automation.press.quorumCountLabel,
+    ) as HTMLInputElement;
+    expect(countInput.value).toBe('3');
+
+    fireEvent.change(countInput, { target: { value: '' } });
+    expect(countInput.value).toBe('');
+    expect(patch).not.toHaveBeenCalled();
+
+    fireEvent.change(countInput, { target: { value: '0' } });
+    expect(countInput.value).toBe('0');
+    expect(patch).not.toHaveBeenCalled();
+
+    fireEvent.blur(countInput);
+    expect(countInput.value).toBe('3');
+    expect(patch).not.toHaveBeenCalled();
+  });
 });

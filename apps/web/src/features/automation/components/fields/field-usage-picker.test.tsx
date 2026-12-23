@@ -14,6 +14,7 @@ import { FieldUsagePicker } from './field-usage-picker.js';
 const TASK_A = '20000000-0000-4000-8000-000000000901';
 const LETTER_A = '20000000-0000-4000-8000-000000000910';
 const NODE_A = '40000000-0000-4000-8000-000000000001';
+const NODE_ARCHIVED = '40000000-0000-4000-8000-000000000002';
 
 const fixtures = vi.hoisted(() => ({
   processTypes: [
@@ -42,7 +43,14 @@ const fixtures = vi.hoisted(() => ({
       archivedAt: null,
     },
   ],
-  nodeKinds: [{ id: '40000000-0000-4000-8000-000000000001', name: 'Секция' }],
+  nodeKinds: [
+    { id: '40000000-0000-4000-8000-000000000001', name: 'Секция', archivedAt: null },
+    {
+      id: '40000000-0000-4000-8000-000000000002',
+      name: 'Архивная папка',
+      archivedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ],
 }));
 
 vi.mock('../../../../shared/api/node-kinds.js', () => ({
@@ -229,5 +237,59 @@ describe('пикер «Где используется» (#631)', () => {
     const group = expandGroup(ui.customFields.bind.groupTaskTypes);
     const row = within(group).getByRole('checkbox', { name: 'Стандартный' });
     expect((row as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('архивные виды папок скрыты, если не выбраны, и видны при существующей привязке', () => {
+    renderPicker(EMPTY);
+    const group = expandGroup(ui.customFields.bind.groupNodeKinds);
+    expect(within(group).queryByText(/Архивная папка/)).toBeNull();
+
+    cleanup();
+    renderPicker({ ...EMPTY, nodeKindIds: [NODE_ARCHIVED] });
+    const groupWithArchived = expandGroup(ui.customFields.bind.groupNodeKinds);
+    expect(within(groupWithArchived).getByText(/Архивная папка/)).toBeTruthy();
+  });
+
+  it('«выбрать все» пропускает заблокированные цели и считает состояние от доступных', () => {
+    const onChange = vi.fn();
+    render(
+      <FieldUsagePicker
+        definition={null}
+        bindings={EMPTY}
+        bindingFormulas={{}}
+        onBindingFormulasChange={() => undefined}
+        disabled={false}
+        describeTarget={(_group, targetId) =>
+          targetId === TASK_A ? null : { text: 'Недоступно', tone: 'danger', blocked: true }
+        }
+        onChange={onChange}
+      />,
+    );
+
+    const allTasks = screen.getByRole('checkbox', { name: ui.customFields.bind.groupTaskTypes });
+    fireEvent.click(allTasks);
+    // Выбрана только доступная цель TASK_A, заблокированная пропущена.
+    expect(onChange).toHaveBeenCalledWith({ ...EMPTY, processTypeIds: [TASK_A] });
+
+    // Когда все доступные цели выбраны, чекбокс группы — 'true', а не 'mixed'.
+    cleanup();
+    render(
+      <FieldUsagePicker
+        definition={null}
+        bindings={{ ...EMPTY, processTypeIds: [TASK_A] }}
+        bindingFormulas={{}}
+        onBindingFormulasChange={() => undefined}
+        disabled={false}
+        describeTarget={(_group, targetId) =>
+          targetId === TASK_A ? null : { text: 'Недоступно', tone: 'danger', blocked: true }
+        }
+        onChange={vi.fn()}
+      />,
+    );
+    expect(
+      screen
+        .getByRole('checkbox', { name: ui.customFields.bind.groupTaskTypes })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
   });
 });

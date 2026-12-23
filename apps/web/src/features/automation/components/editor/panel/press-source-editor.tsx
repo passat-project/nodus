@@ -54,6 +54,7 @@ export function PressSourcesEditor({
 
   const update = (index: number, next: PressSource) =>
     onChange(sources.map((source, i) => (i === index ? next : source)));
+  const remove = (index: number) => onChange(sources.filter((_, i) => i !== index));
 
   const add = (kind: SourceKind) => {
     switch (kind) {
@@ -89,7 +90,7 @@ export function PressSourcesEditor({
                 type="button"
                 aria-label={ui.common.remove}
                 className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                onClick={() => onChange(sources.filter((_, i) => i !== index))}
+                onClick={() => remove(index)}
               >
                 <X className="size-3.5" />
               </button>
@@ -107,7 +108,9 @@ export function PressSourcesEditor({
                     const next = source.roles.includes(role)
                       ? source.roles.filter((r) => r !== role)
                       : [...source.roles, role];
-                    update(index, { kind: 'role', roles: next });
+                    // Не записываем невалидный источник `roles: []` — снимая последнюю роль, удаляем сам источник.
+                    if (next.length === 0) remove(index);
+                    else update(index, { kind: 'role', roles: next });
                   }}
                 />
               ))}
@@ -130,12 +133,12 @@ export function PressSourcesEditor({
                         type="button"
                         aria-label={ui.common.remove}
                         className="rounded p-0.5 hover:bg-accent"
-                        onClick={() =>
-                          update(index, {
-                            kind: 'employees',
-                            userIds: source.userIds.filter((userId) => userId !== id),
-                          })
-                        }
+                        onClick={() => {
+                          const next = source.userIds.filter((userId) => userId !== id);
+                          // Не записываем `userIds: []` — удаление последнего сотрудника убирает источник целиком.
+                          if (next.length === 0) remove(index);
+                          else update(index, { kind: 'employees', userIds: next });
+                        }}
                       >
                         <X className="size-3" />
                       </button>
@@ -149,14 +152,13 @@ export function PressSourcesEditor({
                   selectedIds={source.userIds}
                   ariaLabel={ui.automation.press.sources.employees}
                   width="inline"
-                  onToggle={(userId) =>
-                    update(index, {
-                      kind: 'employees',
-                      userIds: source.userIds.includes(userId)
-                        ? source.userIds.filter((id) => id !== userId)
-                        : [...source.userIds, userId],
-                    })
-                  }
+                  onToggle={(userId) => {
+                    const next = source.userIds.includes(userId)
+                      ? source.userIds.filter((id) => id !== userId)
+                      : [...source.userIds, userId];
+                    if (next.length === 0) remove(index);
+                    else update(index, { kind: 'employees', userIds: next });
+                  }}
                 >
                   <PanelAction icon={UserPlus}>{ui.automation.press.addEmployee}</PanelAction>
                 </PeoplePicker>

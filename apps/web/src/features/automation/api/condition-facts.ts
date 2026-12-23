@@ -35,13 +35,17 @@ export function useConditionFacts(
   conditionTypeFacts?: ReadonlySet<string>;
   conditionStageFacts?: ReadonlyMap<string, ReadonlySet<string>>;
   conditionNodeKindFacts?: ReadonlySet<string>;
+  conditionIndicatorFacts?: ReadonlySet<string>;
   activeProjectIds?: ReadonlySet<string>;
 } {
   const needed = hasConditionRules(document);
+  // Пресет проекта проверяется и в базовой форме создания, и в кастомных формах веток старта.
   const projectPresetNeeded =
-    Boolean(document.creation) &&
-    hasCreationPreset(document.creation!, 'project') &&
-    projectsAvailable();
+    projectsAvailable() &&
+    ((Boolean(document.creation) && hasCreationPreset(document.creation!, 'project')) ||
+      (document.startBranches ?? []).some(
+        (b) => b.formMode === 'custom' && Boolean(b.form) && hasCreationPreset(b.form!, 'project'),
+      ));
   // Живые типы задач/писем, проектов и папок (архив фильтрует сервер).
   const typesQuery = useProcessTypes();
   const projectTypesQuery = useProjectTypes();
@@ -97,9 +101,17 @@ export function useConditionFacts(
           )
         : undefined;
     if (!needed) return activeProjectIds ? { activeProjectIds } : {};
+    const typesLoaded = Boolean(typesQuery.data && projectTypesQuery.data);
     const conditionStageFacts = new Map<string, ReadonlySet<string>>();
     let stagesReady = typeIsIds.length > 0;
     typeIsIds.forEach((typeId, index) => {
+      const wfId = workflowByType.get(typeId);
+      if (!wfId) {
+        // Когда каталоги загружены, отсутствующий тип не имеет стадий и не должен блокировать проверку остальных типов.
+        if (typesLoaded) conditionStageFacts.set(typeId, new Set());
+        else stagesReady = false;
+        return;
+      }
       const detail = stageQueries[index]?.data;
       if (detail) {
         conditionStageFacts.set(typeId, new Set(detail.document.stages.map((stage) => stage.id)));
@@ -108,13 +120,14 @@ export function useConditionFacts(
       }
     });
     const nodeKinds = nodeKindsQuery.data;
+    const liveKinds = nodeKinds ? nodeKinds.filter((kind) => kind.archivedAt === null) : undefined;
     return {
-      conditionTypeFacts:
-        typesQuery.data && projectTypesQuery.data
-          ? new Set([...types.map((type) => type.id), ...projectTypes.map((type) => type.id)])
-          : undefined,
-      conditionNodeKindFacts: nodeKinds
-        ? new Set(nodeKinds.filter((kind) => kind.archivedAt === null).map((kind) => kind.id))
+      conditionTypeFacts: typesLoaded
+        ? new Set([...types.map((type) => type.id), ...projectTypes.map((type) => type.id)])
+        : undefined,
+      conditionNodeKindFacts: liveKinds ? new Set(liveKinds.map((kind) => kind.id)) : undefined,
+      conditionIndicatorFacts: liveKinds
+        ? new Set(liveKinds.flatMap((k) => (k.indicators ?? []).map((ind) => ind.id)))
         : undefined,
       // Стадии — только полным набором: неполный факт молча пропустил бы
       // мёртвую ссылку stage_is.
@@ -127,6 +140,7 @@ export function useConditionFacts(
     ownerTypeId,
     projectsQuery.data,
     typeIsIds,
+    workflowByType,
     stageQueries,
     types,
     projectTypes,
@@ -165,11 +179,14 @@ function collectConditions(
   }
 }
 
-/** Условие шага и вложенных шагов «для каждой записи» (#448, #634). У
+/** Условие шага, выборка цели шага и вложенные шаги «для каждой записи» (#448, #634). У
  *  служебных шагов перехода условия нет — их пропускаем. */
 function collectStep(step: WorkflowStep, ids: Set<string>): void {
   if ('condition' in step && step.condition?.kind === 'records') {
     collectTypeIs(step.condition.query.where, ids);
+  }
+  if ('target' in step && step.target?.where) {
+    collectTypeIs(step.target.where, ids);
   }
   if (step.kind === 'for_each') {
     for (const nested of step.steps) collectStep(nested, ids);

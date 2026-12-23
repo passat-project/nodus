@@ -65,6 +65,9 @@ interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps, RouteDocStar
   /** Опубликовано, свежий документ сервера ещё не пришёл: правки закрыты —
    *  иначе вторая публикация повторила бы `new:*` статусы и кнопки. */
   pendingReload: boolean;
+  /** Пришла новая версия маршрута с сервера, пока у пользователя есть локальные
+   *  правки или открыта сессия создания действия: не затираем черновик молча. */
+  remoteVersionConflict: WorkflowDetail | null;
   /** Сессия создания нового действия в центральном окне: правки не попадают
    *  в историю и localStorage до «Создать», а «Отмена» откатывает снимок. */
   creatingAction: {
@@ -84,6 +87,8 @@ interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps, RouteDocStar
   cancelCreateAction: () => void;
 
   load: (detail: WorkflowDetail) => void;
+  /** Принять свежую версию с сервера после конфликта (`remoteVersionConflict`). */
+  acceptRemoteVersion: () => void;
   /** Свежий документ сервера: перечитать, если сменились маршрут или версия
    *  (после публикации и после чужой публикации). */
   sync: (detail: WorkflowDetail) => void;
@@ -163,6 +168,7 @@ function emptyRouteDocState(workflowId: string) {
     draftSavedAt: null,
     staleDraftAt: null,
     pendingReload: false,
+    remoteVersionConflict: null,
     creatingAction: null,
   };
 }
@@ -218,17 +224,38 @@ export function createRouteDocStore(workflowId: string) {
     return {
       ...emptyRouteDocState(workflowId),
 
-      load: (detail) => set({ ...loadedState(detail), creatingAction: null }),
+      load: (detail) =>
+        set({ ...loadedState(detail), creatingAction: null, remoteVersionConflict: null }),
+
+      acceptRemoteVersion: () => {
+        const conflict = get().remoteVersionConflict;
+        if (!conflict) return;
+        clearDraft(conflict.id);
+        get().load(conflict);
+      },
 
       sync: (detail) => {
         const s = get();
-        if (s.workflowId !== detail.id || s.baseVersion !== detail.version) {
+        if (s.workflowId !== detail.id) {
           s.load(detail);
           return;
         }
+        if (s.baseVersion !== detail.version) {
+          // Не затираем несохранённые правки и незавершённое создание действия:
+          // сохраняем серверную версию в конфликт, чтобы пользователь решил сам.
+          if (!s.pendingReload && (s.dirty || s.creatingAction !== null)) {
+            set({ remoteVersionConflict: detail });
+            return;
+          }
+          s.load(detail);
+          return;
+        }
+        const clearConflict =
+          s.remoteVersionConflict !== null ? { remoteVersionConflict: null } : {};
         const adopted = adoptedLayoutState(s, detail);
         if (adopted) {
           set({
+            ...clearConflict,
             ...adopted,
             ...(s.creatingAction
               ? {
@@ -245,6 +272,8 @@ export function createRouteDocStore(workflowId: string) {
                 }
               : {}),
           });
+        } else if (s.remoteVersionConflict !== null) {
+          set({ remoteVersionConflict: null });
         }
       },
 
@@ -512,6 +541,7 @@ export function createRouteDocStore(workflowId: string) {
           staleDraftAt: null,
           selection: null,
           creatingAction: null,
+          remoteVersionConflict: null,
         }));
         clearDraft(get().workflowId);
       },
@@ -528,6 +558,7 @@ export function createRouteDocStore(workflowId: string) {
           staleDraftAt: null,
           selection: null,
           creatingAction: null,
+          remoteVersionConflict: null,
           pendingReload: true,
         }));
         clearDraft(get().workflowId);

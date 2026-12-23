@@ -34,6 +34,7 @@ export function validateTypeFormulaAst({
   hostKind,
   targetType,
   targetMultiple,
+  targetFieldNumber,
   allowRelated,
   allowCurrentUser,
 }: {
@@ -42,6 +43,7 @@ export function validateTypeFormulaAst({
   hostKind: FormulaHostKind;
   targetType: CustomFieldType;
   targetMultiple: boolean;
+  targetFieldNumber?: number;
   allowRelated: boolean;
   allowCurrentUser: boolean;
 }): FormulaValidationIssue[] {
@@ -65,6 +67,7 @@ export function validateTypeFormulaAst({
     hostKind,
     meta,
     targetFieldType: targetType,
+    ...(targetFieldNumber !== undefined ? { targetFieldNumber } : {}),
     ...(targetMultiple ? { targetFieldMultiple: true } : {}),
     typeDefault: !allowRelated,
     allowCurrentUser,

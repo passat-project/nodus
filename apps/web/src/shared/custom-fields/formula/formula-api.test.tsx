@@ -8,6 +8,7 @@ import { api } from '../../api-client.js';
 import { lettersKeys } from '../../api/letters-keys.js';
 import { projectsKeys } from '../../api/projects-list.js';
 import { tasksKeys } from '../../api/tasks-keys.js';
+import { registryKeys } from '../../registries/api/registries-api.js';
 import { useRemoveFormula, useSaveFormula, type FormulaHost } from './formula-api.js';
 
 vi.mock('../../api-client.js', () => ({ api: vi.fn() }));
@@ -88,5 +89,39 @@ describe('useSaveFormula: какие ключи перечитываются (#6
     const keys = invalidatedKeys(spy);
     expect(keys).toContainEqual(projectsKeys.structures());
     expect(keys).toContainEqual(projectsKeys.detail(PROJECT_ID));
+  });
+
+  it('строка реестра с projectId — инвалидирует rowsRoot и lookup реестра', async () => {
+    vi.mocked(api).mockResolvedValue({ ast: AST, origin: 'own' });
+    const REG_ID = '71000000-0000-4000-8000-000000000001';
+    const ROW_ID = '72000000-0000-4000-8000-000000000001';
+    const host: FormulaHost = { kind: 'registry_row', id: ROW_ID, projectId: REG_ID };
+    const { spy, wrapper } = setup(host);
+    const { result } = renderHook(() => useSaveFormula(host), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ fieldId: FIELD_ID, ast: AST });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    const keys = invalidatedKeys(spy);
+    expect(keys).toContainEqual(registryKeys.rowsRoot(REG_ID));
+    expect(keys).toContainEqual([...registryKeys.all, 'lookup', REG_ID]);
+  });
+
+  it('строка реестра без projectId — инвалидирует весь префикс registryKeys.all', async () => {
+    vi.mocked(api).mockResolvedValue({ ast: null });
+    const ROW_ID = '72000000-0000-4000-8000-000000000002';
+    const host: FormulaHost = { kind: 'registry_row', id: ROW_ID };
+    const { spy, wrapper } = setup(host);
+    const { result } = renderHook(() => useRemoveFormula(host), { wrapper });
+
+    await act(async () => {
+      result.current.mutate(FIELD_ID);
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    const keys = invalidatedKeys(spy);
+    expect(keys).toContainEqual(registryKeys.all);
   });
 });

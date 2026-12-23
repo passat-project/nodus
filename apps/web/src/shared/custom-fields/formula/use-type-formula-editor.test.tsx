@@ -55,6 +55,8 @@ function mountTypeEditor(
     targetType?: CustomFieldType;
     hostKind?: FormulaHostKind;
     allowRelated?: boolean;
+    selfFieldId?: string;
+    targetFieldNumber?: number;
   } = {},
 ) {
   onSave = vi.fn((ast: FormulaNode | null) => {
@@ -90,17 +92,23 @@ function TypeHarness({
   targetType,
   hostKind = 'task',
   allowRelated = false,
+  selfFieldId,
+  targetFieldNumber,
 }: {
   open: boolean;
   initial: FormulaNode | null;
   targetType: CustomFieldType;
   hostKind?: FormulaHostKind;
   allowRelated?: boolean;
+  selfFieldId?: string;
+  targetFieldNumber?: number;
 }) {
   editor = useTypeFormulaEditor({
     open,
     hostKind,
     targetType,
+    selfFieldId,
+    targetFieldNumber,
     ownDefinitions: demoCustomFieldDefinitions.filter((definition) =>
       [28, 29, 27].includes(definition.number),
     ),
@@ -314,5 +322,21 @@ describe('useTypeFormulaEditor: сохранение формулы места (
     expect(onSave).toHaveBeenCalledWith(null);
     expect(toast.success).toHaveBeenCalledWith(ui.formulas.typeFormula.saved);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('прямая самоссылка на targetFieldNumber даёт блокирующую ошибку cycle и не сохраняется', async () => {
+    const selfDef = demoCustomFieldDefinitions.find((d) => d.number === 28)!;
+    mountTypeEditor(
+      { kind: 'field', source: { kind: 'self' }, number: 28 },
+      { targetType: selfDef.type, selfFieldId: selfDef.id, targetFieldNumber: 28 },
+    );
+
+    await waitFor(() => expect(editor.issues.some((issue) => issue.code === 'cycle')).toBe(true));
+
+    await act(async () => {
+      editor.handleSave();
+    });
+    expect(toast.error).toHaveBeenCalledWith(ui.formulas.editor.saveError);
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

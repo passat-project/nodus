@@ -177,16 +177,19 @@ export function persistedLayout(
   };
 }
 
-/** Ключ значения без учёта порядка ключей объектов (jsonb их переставляет). */
+/** Ключ значения без учёта порядка ключей объектов, включая элементы массивов (jsonb их переставляет). */
 function stableKey(value: unknown): string {
-  const sorted = (v: unknown): unknown =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((key) => [key, sorted((v as Record<string, unknown>)[key])]),
-        )
-      : v;
+  const sorted = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sorted);
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(
+        Object.keys(v)
+          .sort()
+          .map((key) => [key, sorted((v as Record<string, unknown>)[key])]),
+      );
+    }
+    return v;
+  };
   return JSON.stringify(sorted(value) ?? null);
 }
 

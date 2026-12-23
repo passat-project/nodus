@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -34,6 +35,7 @@ const REGISTRY_FIXTURE: Registry = {
 const mocks = vi.hoisted(() => ({
   canManage: true,
   registries: [] as Registry[],
+  tableMounts: [] as string[],
 }));
 
 vi.mock('../../../../shared/registries/api/registries-api.js', () => ({
@@ -68,9 +70,12 @@ vi.mock('../../../../shared/registries/api/registries-api.js', () => ({
 }));
 
 vi.mock('../../../../shared/registries/components/registry-table-view.js', () => ({
-  RegistryTableView: ({ registry }: { registry: Registry }) => (
-    <div data-testid="registry-table">{registry.name}</div>
-  ),
+  RegistryTableView: ({ registry }: { registry: Registry }) => {
+    useEffect(() => {
+      mocks.tableMounts.push(registry.id);
+    }, [registry.id]);
+    return <div data-testid="registry-table">{registry.name}</div>;
+  },
 }));
 
 import { RegistriesTab } from './registries-tab.js';
@@ -88,6 +93,7 @@ afterEach(() => {
   cleanup();
   mocks.canManage = true;
   mocks.registries = [];
+  mocks.tableMounts = [];
 });
 
 describe('вкладка «Реестры» (#636)', () => {
@@ -124,5 +130,20 @@ describe('вкладка «Реестры» (#636)', () => {
     fireEvent.change(search, { target: { value: ';ehyf' } });
     expect(screen.getAllByText('Журнал выдачи').length).toBeGreaterThan(0);
     expect(screen.queryByText('Сводка проектов')).toBeNull();
+  });
+
+  it('переключение реестра перемонтирует RegistryTableView по key={activeRegistry.id}', () => {
+    const second: Registry = {
+      ...REGISTRY_FIXTURE,
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'Сводка проектов',
+    };
+    mocks.registries = [REGISTRY_FIXTURE, second];
+    renderTab();
+
+    expect(mocks.tableMounts).toEqual([REGISTRY_FIXTURE.id]);
+    fireEvent.click(screen.getByRole('button', { name: 'Сводка проектов' }));
+    expect(screen.getByTestId('registry-table').textContent).toBe('Сводка проектов');
+    expect(mocks.tableMounts).toEqual([REGISTRY_FIXTURE.id, second.id]);
   });
 });

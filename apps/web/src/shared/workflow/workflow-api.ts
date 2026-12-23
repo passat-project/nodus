@@ -39,6 +39,8 @@ export const workflowDetailOptions = (workflowId: string) =>
   queryOptions({
     queryKey: workflowKeys.detail(workflowId),
     queryFn: () => fetchWorkflowDetail(workflowId),
+    // Пустой workflowId (например, для удалённого типа в useQueries) не должен уходить в сеть.
+    enabled: Boolean(workflowId),
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });

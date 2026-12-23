@@ -124,10 +124,10 @@ export function ConditionQueryRows({
   const types = useMemo(
     () =>
       module === 'project'
-        ? (projectTypesQuery.data ?? []).map((type) => ({
-            id: type.id,
-            name: type.name,
-            workflowId: type.workflowId,
+        ? (projectTypesQuery.data ?? []).map((pt) => ({
+            id: pt.id,
+            name: pt.name,
+            workflowId: pt.workflowId,
           }))
         : (typesQuery.data ?? []).filter((type) => type.category === module),
     [typesQuery.data, projectTypesQuery.data, module],
@@ -148,21 +148,35 @@ export function ConditionQueryRows({
   });
   const stagesByType = new Map<string, { id: string; name: string }[]>();
   typeIsIds.forEach((id, index) => {
-    const detail = stageWorkflows[index]?.data;
-    if (detail)
+    const stages = stageWorkflows[index]?.data?.document.stages;
+    if (stages)
       stagesByType.set(
         id,
-        detail.document.stages.map(({ id: sid, name }) => ({ id: sid, name })),
+        stages.map(({ id: sid, name }) => ({ id: sid, name })),
       );
   });
 
+  const firstStageId = typeIsIds.flatMap((id) => stagesByType.get(id) ?? [])[0]?.id;
+  const firstField = definitions[0]
+    ? customFieldKey(definitions[0].id)
+    : folderIndicators[0]
+      ? indicatorFieldKey(folderIndicators[0].id)
+      : null;
+
   const changeSubject = (kind: ConditionSubjectKind) => {
     if (kind === query.subject.kind) return;
+    // Не создаём невалидные заготовки с пустыми `folderTypeId` / `field` до загрузки каталогов.
+    if (
+      (kind === 'folder_type_tasks' && nodeKinds.length === 0) ||
+      (kind === 'ref_field' && refFields.length === 0)
+    ) {
+      return;
+    }
     const subject: ConditionSubject =
       kind === 'relations'
         ? { kind, relation: 'relates', direction: 'both' }
         : kind === 'folder_type_tasks'
-          ? { kind, folderTypeId: nodeKinds[0]?.id ?? '' }
+          ? { kind, folderTypeId: nodeKinds[0]!.id }
           : kind === 'ref_field'
             ? { kind, field: customFieldKey(refFields[0]!.id) }
             : kind === 'registry_rows'
@@ -189,37 +203,26 @@ export function ConditionQueryRows({
         : nextRefDef?.type === 'registry_row'
           ? (nextRefDef.settings.registryId ?? '')
           : null;
-    onChange(
-      withSubject(
-        query,
-        subject,
-        recordsModuleOf(subject, category, nextRefDef?.type) !== module ||
-          nextRegistryId !== targetRegistryId,
-      ),
-    );
+    const changed =
+      recordsModuleOf(subject, category, nextRefDef?.type) !== module ||
+      nextRegistryId !== targetRegistryId;
+    onChange(withSubject(query, subject, changed));
   };
 
-  /** Заготовка условия вида: первый тип, первый атрибут, первый статус. */
-  const make = (kind: ConditionPredicate['kind']): ConditionPredicate => {
-    if (kind === 'type_is') return { kind, typeId: types[0]?.id ?? '' };
-    if (kind === 'type_in') return { kind, typeIds: types[0]?.id ? [types[0].id] : [] };
-    if (kind === 'field') {
-      const field = definitions[0]
-        ? customFieldKey(definitions[0].id)
-        : folderIndicators[0]
-          ? indicatorFieldKey(folderIndicators[0].id)
-          : customFieldKey('');
-      return { kind, field, op: 'filled' };
-    }
-    if (kind === 'stage_is') {
-      return { kind, stageId: stagesByType.get(typeIsIds[0] ?? '')?.[0]?.id ?? '' };
-    }
+  /** Заготовка условия вида: первый тип, первый атрибут, первый статус (null, если справочник ещё пуст). */
+  const make = (kind: ConditionPredicate['kind']): ConditionPredicate | null => {
+    if (kind === 'type_is') return types[0]?.id ? { kind, typeId: types[0].id } : null;
+    if (kind === 'type_in') return types[0]?.id ? { kind, typeIds: [types[0].id] } : null;
+    if (kind === 'field') return firstField ? { kind, field: firstField, op: 'filled' } : null;
+    if (kind === 'stage_is') return firstStageId ? { kind, stageId: firstStageId } : null;
     if (kind === 'system_state') return { kind, state: 'active' };
     if (kind === 'outcome') return { kind, outcome: 'success' };
     return { kind: 'result_issued' };
   };
 
   const atLimit = query.where.length >= CONDITION_LIMITS.predicates;
+  const noRefFields = refFields.length === 0;
+  const noNodeKinds = nodeKinds.length === 0;
 
   return (
     <>
@@ -240,12 +243,11 @@ export function ConditionQueryRows({
                   <SelectItem
                     key={kind}
                     value={kind}
-                    disabled={kind === 'ref_field' && refFields.length === 0}
-                    title={
-                      kind === 'ref_field' && refFields.length === 0
-                        ? t.subjectNoRefFields
-                        : undefined
+                    disabled={
+                      (kind === 'ref_field' && noRefFields) ||
+                      (kind === 'folder_type_tasks' && noNodeKinds)
                     }
+                    title={kind === 'ref_field' && noRefFields ? t.subjectNoRefFields : undefined}
                   >
                     {t.subjects[kind]}
                   </SelectItem>
@@ -292,10 +294,14 @@ export function ConditionQueryRows({
                 id: kind,
                 label: t.predicates[kind],
                 disabled:
-                  (kind === 'stage_is' && typeIsIds.length === 0) ||
-                  (kind === 'field' && definitions.length === 0 && folderIndicators.length === 0),
+                  (kind === 'stage_is' && !firstStageId) ||
+                  ((kind === 'type_is' || kind === 'type_in') && types.length === 0) ||
+                  (kind === 'field' && !firstField),
                 title: kind === 'stage_is' && typeIsIds.length === 0 ? t.stageNeedsType : undefined,
-                onSelect: () => onChange(addPredicate(query, make(kind))),
+                onSelect: () => {
+                  const next = make(kind);
+                  if (next) onChange(addPredicate(query, next));
+                },
               }))}
             />
           )}
@@ -307,17 +313,15 @@ export function ConditionQueryRows({
           <Select
             value={query.quantifier}
             disabled={readOnly}
-            onValueChange={(quantifier) =>
-              onChange(setQuantifier(query, quantifier as ConditionQuery['quantifier']))
-            }
+            onValueChange={(q) => onChange(setQuantifier(query, q as ConditionQuery['quantifier']))}
           >
             <SelectTrigger className="w-64 min-w-0" aria-label={t.quantifier}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper" className="nokey">
-              {(['all', 'any', 'none'] as const).map((quantifier) => (
-                <SelectItem key={quantifier} value={quantifier}>
-                  {t.quantifiers[quantifier]}
+              {(['all', 'any', 'none'] as const).map((q) => (
+                <SelectItem key={q} value={q}>
+                  {t.quantifiers[q]}
                 </SelectItem>
               ))}
             </SelectContent>

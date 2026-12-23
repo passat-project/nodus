@@ -107,6 +107,36 @@ export function StaleDraftBanner({
   );
 }
 
+/** Предупреждение о новой версии маршрута на сервере поверх несохранённого черновика. */
+export function RemoteVersionConflictBanner({
+  placement = 'top',
+  onAcceptRemote,
+}: {
+  placement?: BannerPlacement;
+  onAcceptRemote: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        'absolute left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-warning/45 bg-warning-soft/95 px-3 py-1 text-xs text-warning shadow-sm backdrop-blur-sm',
+        placement === 'bottom' ? 'bottom-3' : 'top-3',
+      )}
+    >
+      <span className="min-w-0 truncate">{ui.automation.conflictTitle}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={onAcceptRemote}
+        className="h-6 shrink-0 px-2 text-xs font-medium text-warning hover:bg-warning/15 hover:text-warning"
+      >
+        {ui.automation.conflictLoad}
+      </Button>
+    </div>
+  );
+}
+
 /** Кнопки управления холстом маршрута (отмена, повтор, авторасстановка). */
 export function RouteCanvasControls({
   canUndo,
@@ -150,34 +180,40 @@ export function RouteCanvasControls({
   );
 }
 
-/** Единый стек баннеров поверх холста/формы редактора маршрута (замок каталога, черновик, правки схемы, устаревший черновик). */
+/** Единый стек баннеров поверх холста/формы редактора маршрута (замок каталога, конфликт версий, черновик, правки схемы, устаревший черновик). */
 export function RouteEditorBanners({
   locked,
   showDraft,
   draftSavedAt,
   showSchemeUnsaved,
   staleDraftAt,
+  remoteVersionConflict = false,
   dirty,
   placement,
   onResetDraft,
   onResetStale,
+  onAcceptRemote,
 }: {
   locked: boolean;
   showDraft: boolean;
   draftSavedAt: string | null;
   showSchemeUnsaved?: boolean;
   staleDraftAt: string | null;
+  remoteVersionConflict?: boolean;
   dirty: boolean;
   placement: BannerPlacement;
   onResetDraft: () => void;
   onResetStale: () => void;
+  onAcceptRemote?: () => void;
 }) {
   return (
     <>
       {locked ? (
         <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={placement} />
       ) : null}
-      {showDraft && draftSavedAt ? (
+      {remoteVersionConflict && onAcceptRemote ? (
+        <RemoteVersionConflictBanner placement={placement} onAcceptRemote={onAcceptRemote} />
+      ) : showDraft && draftSavedAt ? (
         <DraftBanner savedAt={draftSavedAt} placement={placement} onReset={onResetDraft} />
       ) : showSchemeUnsaved ? (
         <Banner
@@ -187,7 +223,7 @@ export function RouteEditorBanners({
           onReset={onResetDraft}
         />
       ) : null}
-      {staleDraftAt && !dirty ? (
+      {!remoteVersionConflict && staleDraftAt && !dirty ? (
         <StaleDraftBanner placement={placement} onReset={onResetStale} />
       ) : null}
     </>

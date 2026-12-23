@@ -23,6 +23,7 @@ import {
 } from '@nodus/ui/components/dialog';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
+import { counterBoundIds } from '../../lib/counter-draft.js';
 import type { ContainerNames } from '../../lib/counter-rule.js';
 import { CounterBackfillButton } from './counter-backfill-dialog.js';
 import { CounterCheck } from './counter-check.js';
@@ -55,12 +56,6 @@ export interface CounterRuleKit {
   issuers: readonly NumberIssuer[];
   typeName: (typeId: string) => string | undefined;
 }
-
-const idsOf = (bindings: CustomFieldBindings) => [
-  ...bindings.processTypeIds,
-  ...bindings.projectTypeIds,
-  ...bindings.nodeKindIds,
-];
 
 /**
  * Окно «Правило номера» (#630, модель v3 — вердикты владельца 08.11):
@@ -107,12 +102,12 @@ export function CounterRuleDialog({
   const [onCreate, setOnCreate] = useState<string[]>([...initialOnCreate]);
   const hostKinds = kit.hostKindsOf(bindings);
   const locked = (definition?.numbering?.issuedCount ?? 0) > 0;
-  const targets: { id: string; name: string; host: NumberHostKind }[] = idsOf(bindings).flatMap(
-    (id) => {
-      const host = kit.hostKindOf(id);
-      return host ? [{ id, name: kit.typeName(id) ?? '—', host }] : [];
-    },
-  );
+  const targets: { id: string; name: string; host: NumberHostKind }[] = counterBoundIds(
+    bindings,
+  ).flatMap((id) => {
+    const host = kit.hostKindOf(id);
+    return host ? [{ id, name: kit.typeName(id) ?? '—', host }] : [];
+  });
   const chosen = targets.filter((target) => onCreate.includes(target.id)).map((t) => t.id);
   // Сохранить нельзя: папке/проекту номер выдать нечем без «при создании»;
   // письму «при создании» со счётом по месту или полями письма.
@@ -127,7 +122,7 @@ export function CounterRuleDialog({
     hostKinds.every((host) =>
       rule.containers.every((container) => numberContainerReachable(container, host)),
     );
-  const participantTypeIds = idsOf(bindings);
+  const participantTypeIds = counterBoundIds(bindings);
 
   function changeBindings(nextBindings: CustomFieldBindings) {
     setBindings(nextBindings);
@@ -142,8 +137,8 @@ export function CounterRuleDialog({
     }
     // У папок и проектов нет кнопок процесса: новый такой тип сразу
     // получает номер «при создании».
-    const before = new Set(idsOf(bindings));
-    const added = idsOf(nextBindings).filter((id) => {
+    const before = new Set(counterBoundIds(bindings));
+    const added = counterBoundIds(nextBindings).filter((id) => {
       const host = kit.hostKindOf(id);
       return !before.has(id) && host !== null && !numberHostHasButtons(host);
     });
@@ -207,6 +202,7 @@ export function CounterRuleDialog({
                   onBindingFormulasChange={() => undefined}
                   disabled={disabled}
                   allowFormulas={false}
+                  onlyGroups={['task', 'letter', 'project', 'node', 'registry_row']}
                   employeeCardBlocked
                   describeTarget={kit.describeTargetFor(rule)}
                   targetAction={(_group, targetId) => {

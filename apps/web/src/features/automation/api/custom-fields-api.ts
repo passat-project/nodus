@@ -13,8 +13,12 @@ import { bindingsOf, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
-import { customFieldsKeys } from '../../../shared/custom-fields/queries.js';
+import { lettersKeys } from '../../../shared/api/letters-keys.js';
+import { nodeKindsKeys } from '../../../shared/api/node-kinds.js';
+import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
+import { customFieldsKeys } from '../../../shared/custom-fields/queries.js';
+import { registryKeys } from '../../../shared/registries/api/registries-api.js';
 
 type DefinitionLists = Array<[readonly unknown[], CustomFieldDefinition[]]>;
 
@@ -132,6 +136,15 @@ export function useDeleteCustomFields() {
     onSettled: () => {
       invalidate(queryClient);
       void queryClient.invalidateQueries({ queryKey: tasksKeys.all });
+      void queryClient.invalidateQueries({ queryKey: registryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.detailsAll() });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.detailsAll() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.journals() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.structures() });
+      void queryClient.invalidateQueries({ queryKey: nodeKindsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['numbering'] });
     },
   });
 }

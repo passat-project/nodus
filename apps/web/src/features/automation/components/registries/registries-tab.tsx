@@ -171,6 +171,7 @@ export function RegistriesTab() {
         {activeRegistry ? (
           <>
             <RegistryTableView
+              key={activeRegistry.id}
               registry={activeRegistry}
               definitions={activeDefinitions}
               showTitle
@@ -193,6 +194,7 @@ export function RegistriesTab() {
 
             {activeRegistry.viewer.canManage ? (
               <RegistrySettingsDialog
+                key={activeRegistry.id}
                 open={settingsOpen}
                 registry={activeRegistry}
                 boundDefinitions={activeDefinitions}

@@ -18,7 +18,12 @@ import {
   unreachableReason,
   withTemplate,
 } from './counter-rule.js';
-import { onCreateOf, triggerProblems, unreachableBindings } from './counter-draft.js';
+import {
+  counterBoundIds,
+  onCreateOf,
+  triggerProblems,
+  unreachableBindings,
+} from './counter-draft.js';
 
 const names = {
   nodeKind: (id: string) => (id === 'kind-1' ? 'Комплект' : undefined),
@@ -68,7 +73,7 @@ describe('counter-rule (#630): чистые функции окна', () => {
     expect(quarter).toHaveLength(4);
   });
 
-  it('withTemplate: год возвращает «заново каждый год», убрали — снимает', () => {
+  it('withTemplate: год возвращает «заново каждый год», убрали — снимает; при locked период не меняется', () => {
     const yearly = rule({
       period: 'year',
       template: [{ kind: 'counter' }, { kind: 'year', digits: 2 }],
@@ -77,6 +82,11 @@ describe('counter-rule (#630): чистые функции окна', () => {
     expect(withTemplate(rule(), [{ kind: 'counter' }, { kind: 'year', digits: 2 }]).period).toBe(
       'year',
     );
+    // При выданных номерах (locked = true) период сброса не меняется ни при удалении, ни при добавлении года.
+    expect(withTemplate(yearly, [{ kind: 'counter' }], true).period).toBe('year');
+    expect(
+      withTemplate(rule(), [{ kind: 'counter' }, { kind: 'year', digits: 2 }], true).period,
+    ).toBe('none');
   });
 
   it('условия: ключи, подписи, путь и одна фраза', () => {
@@ -187,6 +197,37 @@ describe('counter-draft (#630): совместимость привязок', ()
       ),
     ).toEqual(['letter']);
     expect(triggerProblems(draft(), hostOf)).toEqual([]);
+  });
+
+  it('counterBoundIds и проверки включают привязки к реестрам (registryIds)', () => {
+    const regHost = (id: string) => (id === 'reg-1' ? ('registry_row' as const) : hostOf(id));
+    const bindings = {
+      processTypeIds: ['type'],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      registryIds: ['reg-1'],
+      resourceTypeIds: [],
+      employeeCard: false,
+    };
+    expect(counterBoundIds(bindings)).toEqual(['type', 'reg-1']);
+    expect(onCreateOf(draft({ bindings, numberingOnCreate: ['type', 'reg-1', 'other'] }))).toEqual([
+      'type',
+      'reg-1',
+    ]);
+    // Для строки реестра нет кнопок процесса — без onCreate фиксируется проблема триггера.
+    expect(triggerProblems(draft({ bindings, numberingOnCreate: ['type'] }), regHost)).toEqual([
+      'reg-1',
+    ]);
+    // Для строки реестра контейнеры достижимы; после добавления onCreate проблем нет.
+    expect(
+      unreachableBindings(
+        draft({ bindings, numbering: rule({ containers: [{ kind: 'project' }] }) }),
+        regHost,
+      ),
+    ).toEqual([]);
+    expect(
+      triggerProblems(draft({ bindings, numberingOnCreate: ['type', 'reg-1'] }), regHost),
+    ).toEqual([]);
   });
 });
 

@@ -271,4 +271,57 @@ describe('useToggleRolePermission: оптимистичность (#379)', () =>
     await waitFor(() => expect(result.current.pending.size).toBe(0));
     server.close();
   });
+
+  it('параллельные PUT и DELETE одной ячейки уходят строго последовательно', async () => {
+    const role = makeRole();
+    const putDeferred = deferred<Role>();
+    const order: string[] = [];
+    server.use(
+      http.get(listUrl, () => HttpResponse.json([role])),
+      http.put(permissionUrl, () => {
+        order.push('PUT:start');
+        return putDeferred.promise.then((data) => {
+          order.push('PUT:end');
+          return HttpResponse.json(data);
+        });
+      }),
+      http.delete(permissionUrl, () => {
+        order.push('DELETE:start');
+        return HttpResponse.json({ ...role, permissions: [] });
+      }),
+    );
+    server.listen({ onUnhandledRequest: 'error' });
+
+    const client = makeClient();
+    client.setQueryData<Role[]>(rolesKeys.list(), [role]);
+    const { result } = renderHook(() => useToggleRolePermission(), {
+      wrapper: wrapperFor(client),
+    });
+
+    act(() => {
+      result.current.mutate({
+        roleId: role.id,
+        permission: Permission.WORKFLOW_MANAGE,
+        granted: true,
+      });
+    });
+    act(() => {
+      result.current.mutate({
+        roleId: role.id,
+        permission: Permission.WORKFLOW_MANAGE,
+        granted: false,
+      });
+    });
+
+    await waitFor(() => expect(order).toEqual(['PUT:start']));
+    // Пока PUT не завершился, DELETE в сеть не отправляется.
+    expect(order).not.toContain('DELETE:start');
+
+    putDeferred.resolve({ ...role, permissions: [Permission.WORKFLOW_MANAGE] });
+    await waitFor(() => expect(order).toEqual(['PUT:start', 'PUT:end', 'DELETE:start']));
+    await waitFor(() =>
+      expect(client.getQueryData<Role[]>(rolesKeys.list())?.[0]?.permissions).toEqual([]),
+    );
+    server.close();
+  });
 });

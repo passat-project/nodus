@@ -526,4 +526,72 @@ describe('route-doc-store: рабочая копия маршрута (#378)', (
     store.getState().undo();
     expect(store.getState().document.layout?.transitions[id]?.curve).toBe('bezier');
   });
+
+  it('конфликт удалённой версии: dirty-черновик не затирается, acceptRemoteVersion принимает новую версию', () => {
+    const store = freshStore();
+    store.getState().patchStage(S2, { name: 'Локальная правка' });
+    expect(store.getState().dirty).toBe(true);
+
+    const remote = {
+      ...detail(),
+      version: 4,
+      document: {
+        ...detail().document,
+        stages: detail().document.stages.map((s) =>
+          s.id === S2 ? { ...s, name: 'Серверная версия 4' } : s,
+        ),
+      },
+    };
+    store.getState().sync(remote);
+
+    expect(store.getState().remoteVersionConflict).toEqual(remote);
+    expect(store.getState().baseVersion).toBe(3);
+    expect(store.getState().document.stages.find((s) => s.id === S2)?.name).toBe(
+      'Локальная правка',
+    );
+
+    // Если снова пришла текущая базовая версия, флаг конфликта сбрасывается.
+    store.getState().sync(detail());
+    expect(store.getState().remoteVersionConflict).toBeNull();
+
+    // Повторный конфликт + явное принятие удалённой версии.
+    store.getState().sync(remote);
+    expect(store.getState().remoteVersionConflict).toEqual(remote);
+    store.getState().acceptRemoteVersion();
+
+    expect(store.getState().remoteVersionConflict).toBeNull();
+    expect(store.getState().baseVersion).toBe(4);
+    expect(store.getState().dirty).toBe(false);
+    expect(store.getState().document.stages.find((s) => s.id === S2)?.name).toBe(
+      'Серверная версия 4',
+    );
+  });
+
+  it('конфликт удалённой версии при активном создании действия не обрывает сессию creatingAction', () => {
+    const store = freshStore();
+    const actionId = store.getState().beginCreateAction(S1);
+    expect(store.getState().creatingAction?.id).toBe(actionId);
+    expect(store.getState().dirty).toBe(false);
+
+    const remote = { ...detail(), version: 4 };
+    store.getState().sync(remote);
+
+    expect(store.getState().remoteVersionConflict).toEqual(remote);
+    expect(store.getState().creatingAction?.id).toBe(actionId);
+    expect(store.getState().baseVersion).toBe(3);
+  });
+
+  it('после своей публикации (pendingReload) новая версия загружается сразу без конфликта', () => {
+    const store = freshStore();
+    store.getState().patchStage(S2, { name: 'Перед публикацией' });
+    store.getState().markPublished();
+    expect(store.getState().pendingReload).toBe(true);
+
+    const fresh = { ...detail(), version: 4 };
+    store.getState().sync(fresh);
+
+    expect(store.getState().remoteVersionConflict).toBeNull();
+    expect(store.getState().pendingReload).toBe(false);
+    expect(store.getState().baseVersion).toBe(4);
+  });
 });

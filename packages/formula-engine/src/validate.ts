@@ -7,6 +7,7 @@ import {
   type FormulaShapeIssue,
 } from '@nodus/contracts';
 
+import { extractDeps } from './deps.js';
 import { inferType } from './infer-type.js';
 import type {
   FormulaRegistryMeta,
@@ -16,8 +17,9 @@ import type {
 
 /**
  * Полная проверка формулы перед сохранением: форма (лимиты, матрица
- * источников, арность) + типы + совместимость с типом атрибута-ячейки.
- * `typeDefault` — формула типа/вида (запрещены related/цепочка папок, Р6).
+ * источников, арность) + типы + совместимость с типом атрибута-ячейки
+ * и запрет прямой самоссылки. `typeDefault` — формула типа/вида
+ * (запрещены related/цепочка папок, Р6).
  */
 function fromShape(issue: FormulaShapeIssue): FormulaValidationIssue {
   return { code: issue.code, path: issue.path, message: issue.message, blocking: true };
@@ -30,6 +32,8 @@ export function validateFormula(
     meta: FormulaRegistryMeta;
     /** Тип атрибута-ячейки: результат обязан к нему подходить. */
     targetFieldType?: CustomFieldType;
+    /** Внутренний номер атрибута-цели для проверки прямой самоссылки. */
+    targetFieldNumber?: number;
     /** Множественный режим атрибута-ячейки (`settings.multiple`, #1748). */
     targetFieldMultiple?: boolean;
     typeDefault?: boolean;
@@ -55,6 +59,19 @@ export function validateFormula(
       blocking: entry.code === 'type_mismatch' || entry.code === 'source_forbidden',
     })),
   ];
+  if (
+    opts.targetFieldNumber !== undefined &&
+    opts.targetFieldNumber > 0 &&
+    extractDeps(ast).some((dep) => dep.kind === 'value' && dep.number === opts.targetFieldNumber)
+  ) {
+    issues.push({
+      code: 'cycle',
+      path: '',
+      number: opts.targetFieldNumber,
+      message: 'Formula cannot reference itself',
+      blocking: true,
+    });
+  }
   if (opts.targetFieldType && inferred.type !== null) {
     const allowed = formulaFieldCompat(opts.targetFieldType, opts.targetFieldMultiple);
     if (!allowed.includes(inferred.type)) {

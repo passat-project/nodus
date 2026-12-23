@@ -18,7 +18,12 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import { registerTabBridge } from '../../../../shared/lib/tab-bridge.js';
-import { isCardsOnlyChange, NavigationGuard, UnsavedDialog } from './editor-parts.js';
+import {
+  isCardsOnlyChange,
+  NavigationGuard,
+  RouteEditorBanners,
+  UnsavedDialog,
+} from './editor-parts.js';
 
 type Location = { pathname: string; search: Record<string, unknown> };
 
@@ -200,5 +205,28 @@ describe('UnsavedDialog — один вопрос у блока ухода и у
     render(<UnsavedDialog open onCancel={onCancel} onDiscard={vi.fn()} />);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('RouteEditorBanners — предупреждение конфликта удалённой версии', () => {
+  it('при remoteVersionConflict показывает баннер предупреждения и вызывает onAcceptRemote', () => {
+    const onAcceptRemote = vi.fn();
+    render(
+      <RouteEditorBanners
+        locked={false}
+        showDraft
+        draftSavedAt="2026-12-23T12:00:00.000Z"
+        staleDraftAt={null}
+        remoteVersionConflict
+        dirty
+        placement="top"
+        onResetDraft={vi.fn()}
+        onResetStale={vi.fn()}
+        onAcceptRemote={onAcceptRemote}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain(ui.automation.conflictTitle);
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.conflictLoad }));
+    expect(onAcceptRemote).toHaveBeenCalledTimes(1);
   });
 });

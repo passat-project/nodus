@@ -4,7 +4,12 @@ import type { Dictionary, DictionaryItem } from '@nodus/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 
-import { commitOptionDrafts, useCreateDictionary } from './dictionaries-api.js';
+import {
+  commitOptionDrafts,
+  createListDictionary,
+  syncCommittedOptions,
+  useCreateDictionary,
+} from './dictionaries-api.js';
 import { dictionariesKeys } from '../../../shared/dictionaries/keys.js';
 
 /** Черновик вариантов атрибута-списка (#431, Р6 #631): применение к
@@ -128,6 +133,88 @@ describe('commitOptionDrafts', () => {
     expect(map.get('draft:2')).toBe('reborn');
     // Удалённый выпал из прежнего порядка — состав изменился, порядок пишется.
     expect(lastBodies('PUT', `${BASE}/order`)).toEqual([{ ids: ['reborn'] }]);
+  });
+
+  it('своп имён A↔B выполняется в два прохода через временное имя без коллизии', async () => {
+    // Эмулируем серверную проверку уникальности имён на каждом PATCH.
+    const serverNames = new Map<string, string>([
+      ['a', 'Альфа'],
+      ['b', 'Бета'],
+    ]);
+    calls.mockImplementation(async (url: string, options?: { method?: string; body?: unknown }) => {
+      if (options?.method === 'PATCH') {
+        const id = url.split('/').pop()!;
+        const name = (options.body as { name?: string })?.name;
+        if (name !== undefined) {
+          for (const [otherId, otherName] of serverNames) {
+            if (otherId !== id && otherName.trim().toLowerCase() === name.trim().toLowerCase()) {
+              throw new Error(`409 duplicate: ${name}`);
+            }
+          }
+          serverNames.set(id, name);
+        }
+      }
+      return undefined as never;
+    });
+
+    await commitOptionDrafts(
+      CODE,
+      [item('a', 'Альфа'), item('b', 'Бета')],
+      [
+        { id: 'a', name: 'Бета', color: null },
+        { id: 'b', name: 'Альфа', color: null },
+      ],
+    );
+
+    expect(serverNames.get('a')).toBe('Бета');
+    expect(serverNames.get('b')).toBe('Альфа');
+  });
+
+  it('syncCommittedOptions заменяет временные ID серверными и отфильтровывает удалённые умолчания', () => {
+    const synced = syncCommittedOptions(
+      'dict-1',
+      [
+        { id: 'a', name: 'А', color: null },
+        { id: 'draft:1', name: 'В', color: 'info' },
+      ],
+      ['draft:1', 'deleted-id'],
+      new Map([['draft:1', 'srv-1']]),
+    );
+    expect(synced.options).toEqual([
+      { id: 'a', name: 'А', color: null },
+      { id: 'srv-1', name: 'В', color: 'info' },
+    ]);
+    expect(synced.defaultOptionIds).toEqual(['srv-1']);
+    expect(synced.items.map((entry) => entry.id)).toEqual(['a', 'srv-1']);
+  });
+
+  it('createListDictionary создаёт справочник, подгружает серверные ID и применяет цвета', async () => {
+    calls.mockImplementation(async (url: string, options?: { method?: string }) => {
+      if (url.startsWith('/dictionaries/new-list/items') && !options?.method) {
+        return {
+          items: [item('srv-1', 'Красный'), item('srv-2', 'Обычный')],
+          nextCursor: null,
+        } as never;
+      }
+      return undefined as never;
+    });
+    const createdDict: Dictionary = {
+      id: 'dict-new',
+      code: 'new-list',
+      name: 'Цвета',
+      hierarchical: false,
+      isSystem: false,
+    };
+    const res = await createListDictionary(async () => createdDict, ' Цвета ', [
+      { id: 'draft:1', name: 'Красный', color: 'danger' },
+      { id: 'draft:2', name: 'Обычный', color: null },
+    ]);
+    expect(res.dictionaryId).toBe('dict-new');
+    expect(res.ids.get('draft:1')).toBe('srv-1');
+    expect(calls).toHaveBeenCalledWith('/dictionaries/new-list/items/srv-1', {
+      method: 'PATCH',
+      body: { color: 'danger' },
+    });
   });
 });
 

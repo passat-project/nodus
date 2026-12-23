@@ -53,6 +53,22 @@ export function withPermission(role: Role, permission: Permission, granted: bool
   return { ...role, permissions };
 }
 
+/** Очередь запросов по ключу ячейки `roleId:permission`: параллельные
+ *  PUT/DELETE одной ячейки уходят строго последовательно, разные ячейки — параллельно. */
+const cellQueues = new Map<string, Promise<unknown>>();
+
+function enqueueCell<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const prev = cellQueues.get(key) ?? Promise.resolve();
+  const next = prev.then(task);
+  const settled = next
+    .catch(() => undefined)
+    .finally(() => {
+      if (cellQueues.get(key) === settled) cellQueues.delete(key);
+    });
+  cellQueues.set(key, settled);
+  return next;
+}
+
 /**
  * Переключение права роли — оптимистично (I4) и только по своей ячейке
  * (канон TanStack/TkDodo «Concurrent Optimistic Updates»):
@@ -62,7 +78,7 @@ export function withPermission(role: Role, permission: Permission, granted: bool
  * - `onSuccess` — подтверждает ячейку по DTO сервера (роль целиком не
  *   заменяет: у соседних ячеек могут быть свои запросы в полёте);
  * - `onSettled` — инвалидация, только когда это последняя мутация группы.
- * Ячейка с запросом в полёте недоступна — гонок на одной ячейке нет.
+ * Параллельные запросы одной ячейки сериализуются очередью `cellQueues`.
  */
 export function useToggleRolePermission() {
   const queryClient = useQueryClient();
@@ -70,9 +86,11 @@ export function useToggleRolePermission() {
   return useMutation({
     mutationKey: TOGGLE_ROLE_PERMISSION_KEY,
     mutationFn: ({ roleId, permission, granted }: ToggleRolePermissionVars) =>
-      api<Role>(`/directory/roles/${roleId}/permissions/${encodeURIComponent(permission)}`, {
-        method: granted ? 'PUT' : 'DELETE',
-      }),
+      enqueueCell(rolePermissionKey(roleId, permission), () =>
+        api<Role>(`/directory/roles/${roleId}/permissions/${encodeURIComponent(permission)}`, {
+          method: granted ? 'PUT' : 'DELETE',
+        }),
+      ),
 
     onMutate: async ({ roleId, permission, granted }) => {
       await queryClient.cancelQueries({ queryKey: rolesKeys.list() });

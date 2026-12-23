@@ -119,7 +119,8 @@ export interface FormulaValidationIssue {
     | 'type_default_forbidden'
     | 'type_mismatch'
     | 'attribute_deleted'
-    | 'attribute_unavailable';
+    | 'attribute_unavailable'
+    | 'cycle';
   path: string;
   message: string;
   number?: number;

@@ -12,6 +12,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
   rows: [] as RegistryRow[],
+  isError: false,
+  refetchSpy: vi.fn(),
   useRegistryRowsSpy: vi.fn(),
   openCardSpy: vi.fn(),
 }));
@@ -20,8 +22,10 @@ vi.mock('../api/registries-api.js', () => ({
   useRegistryRows: (registryId: string, args: unknown) => {
     mocks.useRegistryRowsSpy(registryId, args);
     return {
-      data: { pages: [{ items: mocks.rows, nextCursor: null }] },
+      data: mocks.isError ? undefined : { pages: [{ items: mocks.rows, nextCursor: null }] },
       isLoading: false,
+      isError: mocks.isError,
+      refetch: mocks.refetchSpy,
       hasNextPage: false,
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
@@ -184,6 +188,7 @@ beforeEach(() => {
     },
   );
   mocks.rows = [ROW_FIXTURE];
+  mocks.isError = false;
 });
 
 afterEach(() => {
@@ -191,6 +196,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   mocks.useRegistryRowsSpy.mockReset();
   mocks.openCardSpy.mockReset();
+  mocks.refetchSpy.mockReset();
 });
 
 describe('RegistryTableView и useRegistryTableFields (#636)', () => {
@@ -256,6 +262,15 @@ describe('RegistryTableView и useRegistryTableFields (#636)', () => {
         scopeId: '55555555-5555-4555-8555-555555555555',
       }),
     );
+  });
+
+  it('при ошибке загрузки строк передаёт isError и onRetry в DataTable', () => {
+    mocks.isError = true;
+    render(<RegistryTableView registry={REGISTRY_FIXTURE} definitions={DEFS} />);
+
+    expect(screen.getByText(ui.customFields.block.loadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(mocks.refetchSpy).toHaveBeenCalledTimes(1);
   });
 });
 

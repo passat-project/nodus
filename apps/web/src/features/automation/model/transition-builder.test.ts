@@ -3,6 +3,7 @@ import type { WorkflowDraftTransition } from '@nodus/contracts';
 import { transitionFormSchema } from '@nodus/contracts';
 
 import {
+  transitionBlock,
   transitionField,
   transitionFromBuilder,
   transitionToBuilder,
@@ -71,5 +72,27 @@ describe('окно кнопки в редакторе', () => {
     expect(transitionFromBuilder(legacy, value).sections).toEqual([
       { kind: 'comment', label: 'Причина', required: true },
     ]);
+  });
+
+  it('поле, декор и формула, добавленные после блока, сохраняются в разделе «Поля»', () => {
+    const formula = { kind: 'literal', value: 42 } as never;
+    const value = {
+      items: [
+        transitionBlock('comment'),
+        { kind: 'heading' as const, id: 'd1234567', text: 'После блока' },
+        { ...transitionField(CF), extra: { formula } },
+      ],
+      locks: [],
+    };
+    const next = transitionFromBuilder({ enabled: true, sections: [] }, value);
+    expect(next.sections).toEqual([
+      {
+        kind: 'fields',
+        fields: [{ kind: 'heading', id: 'd1234567', text: 'После блока' }, CF],
+        formulas: { [CF]: formula },
+      },
+      { kind: 'comment', required: true },
+    ]);
+    expect(transitionFormSchema.safeParse(next).success).toBe(true);
   });
 });

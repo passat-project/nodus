@@ -47,6 +47,7 @@ export function FieldKindOptions({
           onChange({
             isCompany: true,
             bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
+            bindingFormulas: {},
             requiredOnInvite: false,
             defaultMode: 'none',
             defaultValue: null,
