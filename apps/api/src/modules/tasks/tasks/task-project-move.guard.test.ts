@@ -104,6 +104,17 @@ describe('assertTaskProjectEditGuards & filterActiveTaskAudience (#1794)', () =>
         vi.fn(),
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Без оракула: даже если current.nodeId уже null, внешний получает тот же 403.
+    await expect(
+      assertTaskProjectEditGuards(
+        outsiderProjects as never,
+        USER,
+        { ...baseTask, nodeId: null },
+        { nodeId: null },
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 
   it('filterActiveTaskAudience сохраняет прямых участников для активной задачи и отсекает для закрытой', async () => {

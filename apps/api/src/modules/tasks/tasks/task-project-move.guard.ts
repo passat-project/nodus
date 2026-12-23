@@ -2,6 +2,7 @@ import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 /** Заблокированное состояние проекта внутри транзакции смены/отвязки проекта. */
@@ -165,21 +166,23 @@ export async function assertTaskProjectEditGuards(
       ? [current.creatorId, assigneeAfter, ...current.participants.map((p) => p.userId)]
       : [assigneeAfter];
     await assertMembers(user, targetProjectId, memberIds, tx);
-  } else if (targetProjectId && changingNode && !changingProject) {
+  } else if (targetProjectId && !changingProject && (changingNode || patch.nodeId === null)) {
     if (patch.nodeId === null) {
       // Снятие узла (`nodeId: null`) разрешено в архивном проекте (#467),
-      // но внешнему участнику закрытого проекта запрещено менять структуру папок (#1794).
-      const visibility =
-        typeof projects.visibilityOf === 'function'
-          ? await projects.visibilityOf(targetProjectId, tx)
-          : 'open';
-      if (visibility === 'secret' && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
-        const members =
-          typeof projects.usersWithRoles === 'function'
-            ? await projects.usersWithRoles(targetProjectId, ALL_PROJECT_ROLES, tx)
-            : [];
-        if (!members.includes(user.id)) {
-          throw DomainException.forbidden('Only project members can change task folder');
+      // но для закрытого проекта проверяем членство независимо от `current.nodeId`
+      // (без булева оракула `200`/`403` для внешнего участника) и отсекаем облачный ИИ (#1794).
+      const visibility = await projects.visibilityOf(targetProjectId, tx);
+      if (visibility === 'secret') {
+        if (AiPrivacyContext.shouldExcludeConfidential()) {
+          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
+            projectId: targetProjectId,
+          });
+        }
+        if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+          const members = await projects.usersWithRoles(targetProjectId, ALL_PROJECT_ROLES, tx);
+          if (!members.includes(user.id)) {
+            throw DomainException.forbidden('Only project members can change task folder');
+          }
         }
       }
     } else {
