@@ -258,15 +258,16 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: беседы (integration)', (
         await fx.api(alice, 'GET', `/chat/conversations?search=${encodeURIComponent('избран')}`)
       ).json(),
     ).items;
-    expect(byNotesLabel.map((i) => i.id)).toContain(notesItem.id);
+    // Выдача — ровно своё «Избранное»: другие беседы словом «избран» не подмешиваются.
+    expect(byNotesLabel.map((i) => i.id)).toEqual([notesItem.id]);
     expect(byNotesLabel.find((i) => i.id === notesItem.id)?.searchMatch).toBe('direct');
-    // Чужое «Избранное» другому пользователю не выдаётся.
+    // Чужое «Избранное» другому пользователю не выдаётся (и других совпадений нет).
     const bobByNotesLabel = paginatedSchema(conversationListItemSchema).parse(
       await (
         await fx.api(bob, 'GET', `/chat/conversations?search=${encodeURIComponent('Избранное')}`)
       ).json(),
     ).items;
-    expect(bobByNotesLabel.map((i) => i.id)).not.toContain(notesItem.id);
+    expect(bobByNotesLabel).toHaveLength(0);
 
     // Негативный поиск — пусто.
     const none = await fx.api(

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 import { demoConversations } from '../../../../shared/mocks/data/chat.js';
+import { userIds } from '../../../../shared/mocks/data/users.js';
 import {
   classifyConversationSearchMatch,
   matchesConversationSearch,
@@ -46,11 +47,12 @@ describe('мок поиска бесед (#956)', () => {
   });
 
   it('находит своё «Избранное» по названию (подстрока, любой регистр) и не находит чужое (#1800)', () => {
+    const ownerId = userIds.klimovich;
     const notes = demoConversations.find(
-      (c) => c.type === 'direct' && c.membersPreview.length === 1,
+      (c) =>
+        c.type === 'direct' && c.membersPreview.length === 1 && c.membersPreview[0]?.id === ownerId,
     );
     expect(notes).toBeDefined();
-    const ownerId = notes!.membersPreview[0]!.id;
 
     expect(classifyConversationSearchMatch(notes!, ui.chat.notes, ownerId)).toBe('direct');
     expect(classifyConversationSearchMatch(notes!, ui.chat.notes.toLowerCase(), ownerId)).toBe(
@@ -58,6 +60,14 @@ describe('мок поиска бесед (#956)', () => {
     );
     expect(classifyConversationSearchMatch(notes!, 'избран', ownerId)).toBe('direct');
     expect(classifyConversationSearchMatch(notes!, ui.chat.notes, 'viewer-other')).toBeNull();
+
+    // Обычная личка (один собеседник, не «Избранное») словом «Избранное» не находится.
+    const normalDirect = demoConversations.find(
+      (c) =>
+        c.type === 'direct' && c.membersPreview.length === 1 && c.membersPreview[0]?.id !== ownerId,
+    );
+    expect(normalDirect).toBeDefined();
+    expect(classifyConversationSearchMatch(normalDirect!, ui.chat.notes, ownerId)).toBeNull();
 
     const taskChat = demoConversations.find((c) => c.type === 'task' && c.task);
     expect(classifyConversationSearchMatch(taskChat!, ui.chat.notes, ownerId)).toBeNull();
