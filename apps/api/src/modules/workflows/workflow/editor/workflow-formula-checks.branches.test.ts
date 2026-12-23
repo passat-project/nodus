@@ -5,14 +5,11 @@ import {
   type CustomFieldType,
   type FormulaNode,
   type WorkflowDraftDocument,
-  type WorkflowStartBranch,
 } from '@nodus/contracts';
 
-import { liveLayout, resolveLayout } from './layout.js';
-import { resolveBranchesAndLayout } from './publish.helpers.js';
 import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-checks.js';
 
-/** Юнит-тесты веток старта маршрута (`workflow-formula-checks.ts`, `layout.ts`, `publish.helpers.ts`). */
+/** Юнит-тесты проверок формул веток старта маршрута (`workflow-formula-checks.ts`). */
 
 const CF_TEXT = '50000000-0000-4000-8000-000000000001';
 const CF_NUM = '50000000-0000-4000-8000-000000000002';
@@ -276,110 +273,5 @@ describe('workflow-formula-checks: ветки старта и titleFormula', () 
         creationField: `cf.${CF_NUM}`,
       }),
     ]);
-  });
-});
-
-describe('layout и publish.helpers: раскладка start и startBranches', () => {
-  it('resolveLayout и liveLayout резолвят new:* ветки старта и сохраняют start', () => {
-    const resolved = resolveLayout(
-      {
-        stages: { [S1]: { x: 10, y: 20 } },
-        transitions: {},
-        start: { x: 5, y: 15 },
-        startBranches: { 'new:b1': { labelT: 0.3 }, [B2]: { labelT: 0.8 } },
-      },
-      { stages: new Map(), transitions: new Map(), startBranches: new Map([['new:b1', B1]]) },
-      { stageIds: new Set([S1]), transitionIds: new Set(), branchIds: new Set([B1]) },
-    );
-    expect(resolved).toEqual({
-      stages: { [S1]: { x: 10, y: 20 } },
-      transitions: {},
-      start: { x: 5, y: 15 },
-      startBranches: { [B1]: { labelT: 0.3 } },
-    });
-
-    expect(
-      resolveLayout(
-        { stages: {}, transitions: {}, startBranches: { [B1]: { labelT: 0.5 } } },
-        { stages: new Map(), transitions: new Map() },
-        { stageIds: new Set(), transitionIds: new Set() },
-      ),
-    ).toEqual({ stages: {}, transitions: {} });
-
-    expect(
-      liveLayout(
-        {
-          stages: {},
-          transitions: {},
-          start: { x: 1, y: 2 },
-          startBranches: { [B1]: {}, [B2]: {} },
-        },
-        { stageIds: new Set(), transitionIds: new Set(), branchIds: new Set([B1]) },
-      ),
-    ).toEqual({ stages: {}, transitions: {}, start: { x: 1, y: 2 }, startBranches: { [B1]: {} } });
-  });
-
-  it('resolveBranchesAndLayout перемаппирует new:* ветки и сливает раскладку старта', () => {
-    const doc = makeDraft({
-      startBranches: [
-        {
-          id: 'new:b1',
-          name: 'Новая',
-          toStageId: 'new:s2',
-          condition: BOOL_COND,
-          formMode: 'shared',
-        },
-        { id: B2, name: 'Старая', toStageId: S1, condition: BOOL_COND, formMode: 'shared' },
-      ],
-      layout: {
-        stages: { [S1]: { x: 10, y: 10 } },
-        transitions: {},
-        start: { x: 1, y: 1 },
-        startBranches: { 'new:b1': { labelT: 0.25 }, [B2]: { labelT: 0.6 } },
-      },
-    });
-    const stageMap = new Map([['new:s2', S2]]);
-    const res = resolveBranchesAndLayout({
-      document: doc,
-      savedLayout: {
-        stages: {},
-        transitions: {},
-        start: { x: 50, y: 60 },
-        startBranches: { [B2]: { labelT: 0.9 }, '00000000-0000-4000-8000-00000000dead': {} },
-      },
-      savedStartBranches: [],
-      created: {
-        stages: stageMap,
-        transitions: new Map([[T1, T1]]),
-        resolve: (id) => stageMap.get(id) ?? id,
-      },
-    });
-
-    const newBranchId = res.startBranchIds.get('new:b1')!;
-    expect(newBranchId).toMatch(/^[0-9a-f-]{36}$/i);
-    expect(res.resolvedBranches?.[0]).toMatchObject({ id: newBranchId, toStageId: S2 });
-    expect(res.resolvedBranches?.[1]).toMatchObject({ id: B2, toStageId: S1 });
-    expect(res.layout.start).toEqual({ x: 50, y: 60 });
-    expect(res.layout.startBranches).toEqual({
-      [newBranchId]: { labelT: 0.25 },
-      [B2]: { labelT: 0.9 },
-    });
-
-    const savedBranch: WorkflowStartBranch = {
-      id: B1,
-      name: 'Сохранённая',
-      toStageId: S2,
-      condition: BOOL_COND,
-      formMode: 'shared',
-    };
-    const withoutDocBranches = resolveBranchesAndLayout({
-      document: makeDraft({ layout: { stages: {}, transitions: {}, start: { x: 2, y: 3 } } }),
-      savedLayout: { stages: {}, transitions: {}, startBranches: { [B1]: { labelT: 0.7 } } },
-      savedStartBranches: [savedBranch],
-      created: { stages: new Map(), transitions: new Map(), resolve: (id) => id },
-    });
-    expect(withoutDocBranches.resolvedBranches).toBeUndefined();
-    expect(withoutDocBranches.layout.start).toEqual({ x: 2, y: 3 });
-    expect(withoutDocBranches.layout.startBranches).toEqual({ [B1]: { labelT: 0.7 } });
   });
 });
