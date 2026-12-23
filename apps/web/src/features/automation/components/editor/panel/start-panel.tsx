@@ -3,7 +3,7 @@ import type { WorkflowDraftDocument } from '@nodus/contracts';
 import { START_BRANCH_LIMITS, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
-import { FilePenLine, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 import { PanelAction, SectionLink } from '../../../../../shared/ui/panel/panel-kit.js';
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
@@ -107,12 +107,13 @@ export function StartPanel({
       <div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
         <SectionLink
           title={p.startBranchDefault}
-          summary={initialStage ? `→ ${initialStage.name}` : p.startBranchOpenDefaultForm}
+          summary={
+            initialStage
+              ? `→ ${initialStage.name} · ${p.startBranchOpenDefaultForm}`
+              : p.startBranchOpenDefaultForm
+          }
           onClick={() => onOpenForm(null)}
         />
-        <PanelAction icon={FilePenLine} onClick={() => onOpenForm(null)}>
-          {p.startBranchOpenDefaultForm}
-        </PanelAction>
       </div>
     </>
   );

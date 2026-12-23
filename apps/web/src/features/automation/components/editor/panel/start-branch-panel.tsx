@@ -158,7 +158,7 @@ export function StartBranchPanel({
             {
               value: 'custom',
               label: p.startBranchFormCustom,
-              hint: preOpen ? p.startBranchOpenForm : p.startBranchFormCustomSelfHint,
+              hint: preOpen ? p.startBranchCustomFormBadge : p.startBranchFormCustomSelfHint,
             },
           ]}
           onChange={handleModeChange}

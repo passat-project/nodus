@@ -84,13 +84,44 @@ export interface ResolvedRoute {
   branchLabels: Map<string, number>;
 }
 
-/** Выбор свободного порта цели для условной ветки старта без наложения на дефолтную стрелку `l2`. */
+/** Проверяет, перекрывает ли какой-либо другой статус прямой горизонтальный коридор от старта к цели. */
+function hasObstacleBetween(
+  startBox: FlowBox,
+  target: FlowBox,
+  targetId: string,
+  boxes: ReadonlyMap<string, FlowBox>,
+): boolean {
+  const minX = Math.min(startBox.x + startBox.w, target.x);
+  const maxX = Math.max(startBox.x + startBox.w, target.x);
+  const minY = Math.min(startBox.y, target.y) - 8;
+  const maxY = Math.max(startBox.y + startBox.h, target.y + target.h) + 8;
+  for (const [id, box] of boxes) {
+    if (id === targetId || transitionOfAnyNode(id) !== null) continue;
+    const overlapsX = box.x + box.w > minX && box.x < maxX;
+    const overlapsY = box.y + box.h > minY && box.y < maxY;
+    if (overlapsX && overlapsY) return true;
+  }
+  return false;
+}
+
+/** Выбор свободного порта цели для условной ветки старта без прохода сквозь промежуточные статусы. */
 function pickBranchTargetHandle(
   startBox: FlowBox,
   target: FlowBox,
   isInitialTarget: boolean,
+  blockedDirectly: boolean,
   usedSlots: Set<string>,
+  branchIndex: number,
 ): FlowHandleId {
+  if (blockedDirectly) {
+    const preferTop = branchIndex % 2 === 0;
+    const detour: readonly FlowHandleId[] = preferTop
+      ? ['t2', 'b2', 't1', 'b1', 't3', 'b3']
+      : ['b2', 't2', 'b1', 't1', 'b3', 't3'];
+    const picked = detour.find((slot) => !usedSlots.has(slot)) ?? detour[0]!;
+    usedSlots.add(picked);
+    return picked;
+  }
   const [, side] = autoSides(startBox, target);
   const candidates: readonly FlowHandleId[] =
     side === 'l'
@@ -107,11 +138,14 @@ function pickBranchTargetHandle(
   return picked;
 }
 
-/** Бокс старта «Создание задачи» у начального статуса (как в route-graph). */
-export function startBoxOf(initial: FlowPosition): FlowBox {
+/** Бокс старта «Создание задачи» у начального статуса (как в route-graph).
+ *  При наличии условных веток старта увеличиваем зазор слева, чтобы чип «По умолчанию»
+ *  не налезал на пилюлю «Создание» и карточку начального статуса (#1808 Р10). */
+export function startBoxOf(initial: FlowPosition, hasBranches = false): FlowBox {
   const g = ROUTE_GEOMETRY;
+  const gap = hasBranches ? g.startGap + 100 : g.startGap;
   return {
-    x: initial.x - g.startWidth - g.startGap,
+    x: initial.x - g.startWidth - gap,
     y: initial.y + (g.stageHeight - g.startHeight) / 2,
     w: g.startWidth,
     h: g.startHeight,
@@ -194,6 +228,7 @@ export function resolveRoute(
   // (на подпись положили статус, чужая подпись встала раньше) и новые —
   // ближайшее свободное место своей стрелки. Наездов нет никогда.
   const initial = doc.stages.find((s) => s.isInitial);
+  const branches = doc.startBranches ?? [];
   const startBox =
     initial && positions.has(initial.id)
       ? layout.start
@@ -203,7 +238,7 @@ export function resolveRoute(
             w: ROUTE_GEOMETRY.startWidth,
             h: ROUTE_GEOMETRY.startHeight,
           }
-        : startBoxOf(positions.get(initial.id)!)
+        : startBoxOf(positions.get(initial.id)!, branches.length > 0)
       : null;
   const nodeBoxes = [...boxes.values()];
   if (startBox) nodeBoxes.push(startBox);
@@ -239,27 +274,37 @@ export function resolveRoute(
   const branchHandles = new Map<string, { sourceHandle: string; targetHandle: string }>();
   const branchSpread = new Map<string, { offset: number; shift: number }>();
   const branchLabels = new Map<string, number>();
-  const branches = doc.startBranches ?? [];
   if (startBox && branches.length > 0) {
     const usedByStage = new Map<string, Set<string>>();
     const branchCountByStage = new Map<string, number>();
+    let detourIndex = 0;
     for (const branch of branches) {
       const target = boxes.get(branch.toStageId);
       if (!target) continue;
       const saved = layout.startBranches?.[branch.id];
       const used = usedByStage.get(branch.toStageId) ?? new Set<string>();
       usedByStage.set(branch.toStageId, used);
+      const blocked = hasObstacleBetween(startBox, target, branch.toStageId, boxes);
       const targetHandle =
         saved?.targetHandle ??
-        pickBranchTargetHandle(startBox, target, branch.toStageId === initial?.id, used);
+        pickBranchTargetHandle(
+          startBox,
+          target,
+          branch.toStageId === initial?.id,
+          blocked,
+          used,
+          detourIndex,
+        );
       used.add(targetHandle);
       branchHandles.set(branch.id, { sourceHandle: 'r', targetHandle });
 
       const peerIndex = branchCountByStage.get(branch.toStageId) ?? 0;
       branchCountByStage.set(branch.toStageId, peerIndex + 1);
+      const detourOffset = blocked ? 40 + Math.floor(detourIndex / 2) * 32 : U_BASE;
+      if (blocked) detourIndex += 1;
       const spreadEntry = {
-        offset: saved?.offset ?? U_BASE,
-        shift: saved?.shift ?? peerIndex * 18,
+        offset: saved?.offset ?? detourOffset,
+        shift: saved?.shift ?? (blocked ? 0 : peerIndex * 18),
       };
       branchSpread.set(branch.id, spreadEntry);
 

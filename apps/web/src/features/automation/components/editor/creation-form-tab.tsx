@@ -137,48 +137,61 @@ export function CreationFormTab({
   /** Переключатель вариантов формы для маршрутов с ветками старта. */
   const variantSwitcher =
     branches.length > 0 ? (
-      <div
-        role="tablist"
-        aria-label={ui.automation.panel.startBranchesTitle}
-        className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeBranch === null}
-          onClick={() => selectBranch(null)}
-          className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors',
-            activeBranch === null
-              ? 'border-border bg-accent font-medium text-foreground'
-              : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-          )}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
+        <div
+          role="tablist"
+          aria-label={ui.automation.panel.startBranchesTitle}
+          className="flex min-w-0 flex-wrap items-center gap-1.5"
         >
-          {v.defaultTab}
-        </button>
-        {branches.map((branch) => {
-          const active = activeBranch?.id === branch.id;
-          return (
-            <button
-              key={branch.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => selectBranch(branch.id)}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors',
-                active
-                  ? 'border-border bg-accent font-medium text-foreground'
-                  : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-              )}
-            >
-              {branch.formMode === 'custom' ? (
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
-              ) : null}
-              <span>{branch.name.trim() || ui.automation.panel.kindStartBranch}</span>
-            </button>
-          );
-        })}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeBranch === null}
+            onClick={() => selectBranch(null)}
+            className={cn(
+              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors',
+              activeBranch === null
+                ? 'border-border bg-accent font-medium text-foreground'
+                : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+            )}
+          >
+            {v.defaultTab}
+          </button>
+          {branches.map((branch) => {
+            const active = activeBranch?.id === branch.id;
+            return (
+              <button
+                key={branch.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => selectBranch(branch.id)}
+                className={cn(
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors',
+                  active
+                    ? 'border-border bg-accent font-medium text-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+                )}
+              >
+                {branch.formMode === 'custom' ? (
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
+                ) : null}
+                <span>{branch.name.trim() || ui.automation.panel.kindStartBranch}</span>
+              </button>
+            );
+          })}
+        </div>
+        {isCustomBranch && !readOnly ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0"
+            onClick={() => setRevertOpen(true)}
+          >
+            {v.revertToShared}
+          </Button>
+        ) : null}
       </div>
     ) : null;
 
@@ -193,25 +206,13 @@ export function CreationFormTab({
               note={builderLeadNote({ readOnly })}
               right={
                 isSharedBranch ? undefined : (
-                  <div className="flex items-center gap-2">
-                    {isCustomBranch && !readOnly ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setRevertOpen(true)}
-                      >
-                        {v.revertToShared}
-                      </Button>
-                    ) : null}
-                    <WindowWidthToggle
-                      value={windowWidth}
-                      disabled={readOnly}
-                      onChange={(nextWidth) =>
-                        commit(value, form.titleFormula ?? null, hideTitle, nextWidth)
-                      }
-                    />
-                  </div>
+                  <WindowWidthToggle
+                    value={windowWidth}
+                    disabled={readOnly}
+                    onChange={(nextWidth) =>
+                      commit(value, form.titleFormula ?? null, hideTitle, nextWidth)
+                    }
+                  />
                 )
               }
             />

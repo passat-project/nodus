@@ -13,9 +13,9 @@ const EMPTY: WorkflowLayout = { stages: {}, transitions: {} };
 export function resolveLayout(
   layout: WorkflowLayout | undefined,
   created: {
-    stages: Map<string, string>;
-    transitions: Map<string, string>;
-    startBranches?: Map<string, string>;
+    stages: ReadonlyMap<string, string>;
+    transitions: ReadonlyMap<string, string>;
+    startBranches?: ReadonlyMap<string, string>;
   },
   live: {
     stageIds: ReadonlySet<string>;
