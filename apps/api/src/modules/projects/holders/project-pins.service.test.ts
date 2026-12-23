@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Permission, type AuthUser, type ProjectListItem } from '@nodus/contracts';
 
+import type { PrismaService } from '../../../core/database/prisma.service.js';
 import type { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import type { ProjectsRepository } from '../projects.repository.js';
-import { attachProjectPinFlags, type ProjectPinsRepository } from './project-pins.repository.js';
+import { ProjectPinsController } from './project-pins.controller.js';
+import { attachProjectPinFlags, ProjectPinsRepository } from './project-pins.repository.js';
 import { ProjectPinsService } from './project-pins.service.js';
 
 const USER_ID = '00000000-0000-4000-8000-000000000010';
@@ -103,5 +105,44 @@ describe('ProjectPinsService', () => {
     expect(result[0]).toMatchObject({ isPinned: true, pinnedAt: '2026-12-23T12:00:00.000Z' });
     expect(result[1]).toMatchObject({ isPinned: true, pinnedAt: '2026-12-23T12:00:00.123456Z' });
     expect(result[2]).toMatchObject({ isPinned: false, pinnedAt: null });
+  });
+});
+
+describe('ProjectPinsRepository и ProjectPinsController', () => {
+  it('pinnedMapForUser, pin и unpin вызывают ожидаемые операции Prisma', async () => {
+    const pinnedAt = new Date('2026-12-23T12:00:00.000Z');
+    const prisma = {
+      projectPin: {
+        findMany: vi.fn().mockResolvedValue([{ projectId: PROJECT_ID, pinnedAt }]),
+        upsert: vi.fn().mockResolvedValue(undefined),
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    } as unknown as PrismaService;
+    const repo = new ProjectPinsRepository(prisma);
+
+    expect((await repo.pinnedMapForUser(USER_ID, [])).size).toBe(0);
+    const map = await repo.pinnedMapForUser(USER_ID, [PROJECT_ID]);
+    expect(map.get(PROJECT_ID)).toEqual(pinnedAt);
+
+    await repo.pin(PROJECT_ID, USER_ID);
+    await repo.unpin(PROJECT_ID, USER_ID);
+    expect(prisma.projectPin.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.projectPin.deleteMany).toHaveBeenCalledWith({
+      where: { projectId: PROJECT_ID, userId: USER_ID },
+    });
+  });
+
+  it('ProjectPinsController делегирует pin/unpin сервису', async () => {
+    const service = {
+      pin: vi.fn().mockResolvedValue(undefined),
+      unpin: vi.fn().mockResolvedValue(undefined),
+    } as unknown as ProjectPinsService;
+    const controller = new ProjectPinsController(service);
+    const user = makeUser();
+
+    await controller.pin(PROJECT_ID, user);
+    await controller.unpin(PROJECT_ID, user);
+    expect(service.pin).toHaveBeenCalledWith(user, PROJECT_ID);
+    expect(service.unpin).toHaveBeenCalledWith(user, PROJECT_ID);
   });
 });
