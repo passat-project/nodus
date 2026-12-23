@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { demoTasks, detailsExtra, taskDetailOf } from '../../../../shared/mocks/data/tasks.js';
 import { userRef } from '../../../../shared/mocks/data/users.js';
 import { lockDenial } from '../../../../shared/mocks/data/task-locks.js';
+import { effectiveTaskFormOf } from '../../../../shared/mocks/data/process-types-store.js';
 import { requiredKeysOf, typeOfTask } from './task-create-policy.js';
 
 function notFound(message: string) {
@@ -52,7 +53,7 @@ export const tasksParticipantsHandlers = [
     if (locked) return locked;
     // Снятие последнего обязательного участника — 422 `reason: 'clear'` (#432, Р5).
     const type = typeOfTask(task.type.id);
-    const required = requiredKeysOf(type);
+    const required = requiredKeysOf(type, type ? effectiveTaskFormOf(type, task.id) : undefined);
     const isCoexecutor = task.participants.some((p) => p.id === userId);
     const lastCoexecutor = isCoexecutor && task.participants.length === 1;
     const lastObserver = !isCoexecutor && (extra?.observers.length ?? 0) === 1;

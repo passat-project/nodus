@@ -52,9 +52,30 @@ export function freezeLayout(
     if (pinned.labelT !== undefined) keep.labelT = pinned.labelT;
     transitions[t.id] = { ...keep, ...layout.transitions[t.id] };
   }
+  const prevBranches = new Map((prev.startBranches ?? []).map((b) => [b.id, b]));
+  const startBranches: Record<string, WorkflowLayoutTransition> = { ...layout.startBranches };
+  for (const branch of next.startBranches ?? []) {
+    const old = prevBranches.get(branch.id);
+    const pinned = frozen.startBranches?.[branch.id];
+    if (!old || !pinned) continue;
+    const keep: WorkflowLayoutTransition = {};
+    if (old.toStageId === branch.toStageId) {
+      if (pinned.targetHandle) keep.targetHandle = pinned.targetHandle;
+      if (pinned.offset !== undefined) keep.offset = pinned.offset;
+      if (pinned.waypoints !== undefined) keep.waypoints = pinned.waypoints;
+    }
+    if (pinned.labelT !== undefined) keep.labelT = pinned.labelT;
+    startBranches[branch.id] = { ...keep, ...layout.startBranches?.[branch.id] };
+  }
+  const start = layout.start ?? prev.layout?.start;
   return pruneLayout({
     ...next,
-    layout: { stages: { ...frozen.stages, ...layout.stages }, transitions },
+    layout: {
+      stages: { ...frozen.stages, ...layout.stages },
+      transitions,
+      ...(start ? { start } : {}),
+      ...(Object.keys(startBranches).length > 0 ? { startBranches } : {}),
+    },
   });
 }
 
@@ -142,7 +163,18 @@ export function persistedLayout(
     const entry = own.transitions[id] ?? saved.transitions[id];
     if (entry) transitions[id] = entry;
   }
-  return { stages, transitions };
+  const startBranches: Record<string, WorkflowLayoutTransition> = {};
+  for (const { id } of baseline.startBranches ?? []) {
+    const entry = own.startBranches?.[id] ?? saved.startBranches?.[id];
+    if (entry) startBranches[id] = entry;
+  }
+  const start = own.start ?? saved.start;
+  return {
+    stages,
+    transitions,
+    ...(start ? { start } : {}),
+    ...(Object.keys(startBranches).length > 0 ? { startBranches } : {}),
+  };
 }
 
 /** Ключ значения без учёта порядка ключей объектов (jsonb их переставляет). */
@@ -188,8 +220,20 @@ export function adoptSavedLayout(
     }
     return out;
   };
+  const start =
+    server.start !== undefined &&
+    (mine.start === undefined || stableKey(mine.start) === stableKey(before.start))
+      ? server.start
+      : mine.start;
+  const startBranches = adopt(
+    mine.startBranches ?? {},
+    before.startBranches ?? {},
+    server.startBranches ?? {},
+  );
   return {
     stages: adopt(mine.stages, before.stages, server.stages),
     transitions: adopt(mine.transitions, before.transitions, server.transitions),
+    ...(start ? { start } : {}),
+    ...(Object.keys(startBranches).length > 0 ? { startBranches } : {}),
   };
 }

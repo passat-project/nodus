@@ -43,11 +43,17 @@ function withTransitionLayout(
   return { ...doc, layout: { ...layout, transitions: { ...layout.transitions, [id]: merged } } };
 }
 
-/** Без записей раскладки удалённых статусов и кнопок. */
+/** Без записей раскладки удалённых статусов, кнопок и веток старта. */
 export function pruneLayout(doc: WorkflowDraftDocument): WorkflowDraftDocument {
   if (!doc.layout) return doc;
   const stageIds = new Set(doc.stages.map((s) => s.id));
   const transitionIds = new Set(doc.transitions.map((t) => t.id));
+  const branchIds = new Set((doc.startBranches ?? []).map((b) => b.id));
+  const startBranches = doc.layout.startBranches
+    ? Object.fromEntries(
+        Object.entries(doc.layout.startBranches).filter(([id]) => branchIds.has(id)),
+      )
+    : undefined;
   return {
     ...doc,
     layout: {
@@ -57,6 +63,8 @@ export function pruneLayout(doc: WorkflowDraftDocument): WorkflowDraftDocument {
       transitions: Object.fromEntries(
         Object.entries(doc.layout.transitions).filter(([id]) => transitionIds.has(id)),
       ),
+      ...(doc.layout.start ? { start: doc.layout.start } : {}),
+      ...(startBranches && Object.keys(startBranches).length > 0 ? { startBranches } : {}),
     },
   };
 }
@@ -241,15 +249,17 @@ export function arrange(doc: WorkflowDraftDocument): WorkflowDraftDocument {
   return { ...doc, layout: { stages, transitions: {} } };
 }
 
-/** Удаление статусов и кнопок одним шагом (кнопки и действия удалённых
- *  статусов — тоже: иначе действие осталось бы призраком архивной стадии). */
+/** Удаление статусов, кнопок и веток старта одним шагом (кнопки, действия
+ *  и ветки старта удалённых статусов — тоже: иначе остались бы призраками). */
 export function removeElements(
   doc: WorkflowDraftDocument,
   stageIds: readonly string[],
   transitionIds: readonly string[],
+  branchIds: readonly string[] = [],
 ): WorkflowDraftDocument {
   const stages = new Set(stageIds);
   const transitions = new Set(transitionIds);
+  const branches = new Set(branchIds);
   return pruneLayout({
     ...doc,
     stages: doc.stages.filter((s) => !stages.has(s.id)),
@@ -260,6 +270,13 @@ export function removeElements(
         !(t.fromStageId !== null && stages.has(t.fromStageId)),
     ),
     actions: (doc.actions ?? []).filter((a) => a.stageId === null || !stages.has(a.stageId)),
+    ...(doc.startBranches !== undefined
+      ? {
+          startBranches: doc.startBranches.filter(
+            (b) => !branches.has(b.id) && !stages.has(b.toStageId),
+          ),
+        }
+      : {}),
   });
 }
 

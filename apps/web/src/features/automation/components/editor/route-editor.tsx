@@ -49,8 +49,10 @@ interface RouteEditorProps {
   /** Вкладка «Форма создания» вместо холста и правой панели (единая модель
    *  «Процессов», #857): тот же стор, те же чип проблем и «Опубликовать». */
   form?: React.ReactNode;
-  /** Узел «Создание» и проблемы формы ведут на вкладку «Форма создания». */
-  onOpenForm?: (field?: string) => void;
+  /** Узел «Создание» и проблемы формы ведут на вкладку «Форма создания» (с выбором ветки старта). */
+  onOpenForm?: (field?: string, branchId?: string | null) => void;
+  /** Проблема холста (статус/переход/ветка), открытая с другой вкладки, возвращает на «Маршрут». */
+  onOpenRoute?: () => void;
   /** Проблема правила (#448) — вкладка «Правила» с выбранным правилом. */
   onOpenRule?: (ruleId: string) => void;
   /** Подключаемый слой схемы проекта (области, карточки работ, связи и вехи, ADR-0065 п. 4). */
@@ -73,6 +75,7 @@ function RouteEditorInner({
   barHosts = null,
   form,
   onOpenForm,
+  onOpenRoute,
   onOpenRule,
   schemeLayer = null,
 }: RouteEditorProps) {
@@ -219,14 +222,21 @@ function RouteEditorInner({
     const store = useRouteDocStore.getState();
     schemeLayer?.overlay.onClearSelection?.();
     if (problem.creationField) {
-      onOpenForm?.(problem.creationField);
+      if (problem.branchId) onOpenForm?.(problem.creationField, problem.branchId);
+      else onOpenForm?.(problem.creationField);
+      return;
+    }
+    if (problem.branchId && problem.code === 'start_branch_form_missing') {
+      onOpenForm?.(undefined, problem.branchId);
       return;
     }
     if (problem.ruleId) {
       onOpenRule?.(problem.ruleId);
       return;
     }
-    if (problem.actionId) store.select({ kind: 'action', id: problem.actionId });
+    if (form !== undefined) onOpenRoute?.();
+    if (problem.branchId) store.select({ kind: 'start_branch', id: problem.branchId });
+    else if (problem.actionId) store.select({ kind: 'action', id: problem.actionId });
     else if (problem.transitionId) store.select({ kind: 'transition', id: problem.transitionId });
     else if (problem.stageId) store.select({ kind: 'stage', id: problem.stageId });
   };
@@ -296,6 +306,7 @@ function RouteEditorInner({
             <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden">
               <RouteCanvas
                 workflow={workflow}
+                category={type.category}
                 editable={canManage}
                 problemStageIds={problemStageIds}
                 overlay={schemeLayer?.overlay}
@@ -316,6 +327,7 @@ function RouteEditorInner({
             stageNameSuggestions={stageNames}
             stageNameLoading={stageNamesLoading}
             renderTransitionExtra={schemeLayer?.renderTransitionExtra}
+            onOpenForm={onOpenForm}
           />
           {selection === null ? schemeLayer?.inspector : null}
         </>

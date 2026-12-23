@@ -210,8 +210,19 @@ export function resolveWindowTypeAndForm(params: {
   projectId: string | undefined;
   projectPlaces: readonly ProjectPlaceRef[];
   preferredTypeId?: string | null;
+  /** Форма создания, подобранная сервером через `resolve-creation` (#1808 Р9). */
+  resolvedForm?: CreationForm;
 }) {
-  const { creatable, preview, draft, nodes, projectId, projectPlaces, preferredTypeId } = params;
+  const {
+    creatable,
+    preview,
+    draft,
+    nodes,
+    projectId,
+    projectPlaces,
+    preferredTypeId,
+    resolvedForm,
+  } = params;
   const candidates = preview ? [preview.type] : (creatable ?? []);
   const types = filterCreatableTypes(
     candidates,
@@ -225,8 +236,29 @@ export function resolveWindowTypeAndForm(params: {
   const shownType: ProcessType | undefined =
     preview?.type ?? types.find((type) => type.id === draft.typeId) ?? defaultTaskType(types);
   const synced = shownType ? syncDraftPlace(draft, shownType, projectId, projectPlaces) : null;
-  const form = preview?.form ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
+  const form =
+    preview?.form ?? resolvedForm ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
   return { types, shownType, synced, form };
+}
+
+/**
+ * При смене активной ветки старта сохраняет введённые значения общих видимых слотов
+ * и очищает поля, отсутствующие в новой форме создания (#1808 Р9).
+ */
+export function pruneDraftForForm(draft: TaskCreateDraft, nextForm: CreationForm): TaskCreateDraft {
+  const allowed = new Set<string>(
+    creationSlots(nextForm)
+      .filter((slot) => slot.preset === null)
+      .map((slot) => slot.key),
+  );
+  const keepProject = !hasCreationPreset(nextForm, 'project');
+  const nextValues: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(draft.values)) {
+    if (allowed.has(key) || (key === 'project' && keepProject)) {
+      nextValues[key] = value;
+    }
+  }
+  return { ...draft, values: nextValues };
 }
 
 /** Пустое состояние структуры, когда скрытый пресет уводит задачу из текущего проекта (#1390). */

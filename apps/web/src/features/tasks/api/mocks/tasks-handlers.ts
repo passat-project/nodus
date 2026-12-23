@@ -27,6 +27,7 @@ import { applyDemoPatch } from '../../../../shared/mocks/data/custom-fields-rule
 import { mockLockedFieldError } from '../../../../shared/custom-fields/formula/formula-mocks.js';
 import { taskDetailWithFormulas } from '../../../../shared/custom-fields/formula/formula-dto.js';
 import { checkClearedRequired, checkUnboundValues, typeOfTask } from './task-create-policy.js';
+import { effectiveTaskFormOf } from '../../../../shared/mocks/data/process-types-store.js';
 import { tasksChecklistHandlers } from './tasks-checklist-handlers.js';
 import { tasksListHandlers } from './tasks-list-handlers.js';
 import { tasksParticipantsHandlers } from './tasks-participants-handlers.js';
@@ -196,11 +197,15 @@ export const tasksHandlers = [
           { status },
         );
       }
-      const cleared = checkClearedRequired(type, {
-        description: body.description,
-        deadline: body.deadline,
-        customFields: body.customFields ?? undefined,
-      });
+      const cleared = checkClearedRequired(
+        type,
+        {
+          description: body.description,
+          deadline: body.deadline,
+          customFields: body.customFields ?? undefined,
+        },
+        type ? effectiveTaskFormOf(type, task.id) : undefined,
+      );
       if (!cleared.ok) {
         const { status, code, details } = cleared.error;
         return HttpResponse.json(

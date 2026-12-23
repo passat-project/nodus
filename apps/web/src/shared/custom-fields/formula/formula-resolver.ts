@@ -7,7 +7,9 @@ import { demoNodeKinds, findDemoNodeRow } from '../../mocks/data/project-nodes.j
 import { findDemoProjectRow } from '../../mocks/data/projects.js';
 import { canSeeProject, projectCustomFieldsOf } from '../../mocks/data/project-views.js';
 import { demoSubtasks, demoTasks } from '../../mocks/data/tasks.js';
-import { currentAuthUser } from '../../mocks/data/users.js';
+import { demoRoles, mockEffectiveRoleIds } from '../../mocks/data/roles.js';
+import { demoUserCards, demoUserListItems } from '../../mocks/data/users.js';
+import { getMockActor } from '../../mocks/mock-actor.js';
 
 import {
   fieldByNumber,
@@ -72,6 +74,9 @@ function letterSystem(letter: {
   correspondent?: { id: string } | null;
   theirNumber?: string | null;
   theirDate?: string | null;
+  executor?: { id: string } | null;
+  resolver?: { id: string } | null;
+  addressee?: { id: string } | null;
 }): (key: string) => FormulaValue | undefined {
   return systemReader({
     subject: letter.subject ?? null,
@@ -81,7 +86,47 @@ function letterSystem(letter: {
     correspondent: letter.correspondent?.id ?? null,
     theirNumber: letter.theirNumber ?? null,
     theirDate: letter.theirDate ?? null,
+    executor: letter.executor?.id ?? null,
+    resolver: letter.resolver?.id ?? null,
+    addressee: letter.addressee?.id ?? null,
   });
+}
+
+/** Запись сотрудника для формул (`current_user`, `record_user`, `ref_field(user)`, #1808 Р4). */
+export function employeeRecord(userId: string | null | undefined): FormulaRecord | null {
+  if (!userId) return null;
+  const card = demoUserCards.find((u) => u.id === userId);
+  const item = demoUserListItems.find((u) => u.id === userId);
+  if (!card && !item) return null;
+  const roleIds = new Set(mockEffectiveRoleIds(userId));
+  const roleNames = demoRoles.filter((role) => roleIds.has(role.id)).map((role) => role.name);
+  const rawRate = card?.workRate ?? null;
+  const workRate = rawRate !== null && rawRate > 0 ? rawRate : 1;
+  return valuesRecord(
+    card?.customFields ?? {},
+    systemReader({
+      displayName: card?.displayName ?? item?.displayName ?? null,
+      firstName: card?.firstName ?? null,
+      lastName: card?.lastName ?? null,
+      middleName: card?.middleName ?? null,
+      email: card?.email ?? item?.email ?? null,
+      mobilePhone: card?.mobilePhone ?? null,
+      city: card?.city ?? null,
+      officeLocation: card?.officeLocation ?? null,
+      workdayStart: card?.workdayStart ?? null,
+      gender: card?.gender ?? null,
+      status: card?.status ?? item?.status ?? null,
+      departmentName: item?.departmentName ?? null,
+      position: item?.positionName ?? null,
+      isRemote: card?.isRemote ?? false,
+      workRate,
+      hiredAt: card?.hiredAt ?? null,
+      birthDate: card?.birthDate ?? null,
+      department: card?.departmentId ?? item?.departmentId ?? null,
+      manager: card?.managerId ?? item?.managerId ?? null,
+      roles: roleNames,
+    }),
+  );
 }
 
 function projectSystem(row: {
@@ -130,7 +175,7 @@ export function isTaskVisible(task: {
   const projectId = task.project?.id;
   if (!projectId) return true;
   const row = findDemoProjectRow(projectId);
-  return row ? canSeeProject(row, currentAuthUser) : false;
+  return row ? canSeeProject(row, getMockActor()) : false;
 }
 
 /** Запись проекта, видимая текущему пользователю (иначе null).
@@ -138,7 +183,7 @@ export function isTaskVisible(task: {
 export function projectRecord(projectId: string | null): FormulaRecord | null {
   if (!projectId) return null;
   const row = findDemoProjectRow(projectId);
-  if (!row || !canSeeProject(row, currentAuthUser)) return null;
+  if (!row || !canSeeProject(row, getMockActor())) return null;
   return valuesRecord(projectCustomFieldsOf(row), projectSystem(row));
 }
 
@@ -216,10 +261,12 @@ function refFieldRecord(host: DemoFormulaHost, number: number): FormulaRecord | 
       const row = findDemoNodeRow(targetId);
       if (!row) return null;
       const project = findDemoProjectRow(row.projectId);
-      return project && canSeeProject(project, currentAuthUser)
+      return project && canSeeProject(project, getMockActor())
         ? valuesRecord(row.customFields, nodeSystem(row))
         : null;
     }
+    case 'user':
+      return employeeRecord(targetId);
     default:
       return null;
   }
@@ -227,6 +274,12 @@ function refFieldRecord(host: DemoFormulaHost, number: number): FormulaRecord | 
 
 /** Запись самого хоста (self): значения + системные поля сущности. */
 function hostRecord(host: DemoFormulaHost): FormulaRecord {
+  if (host.system) {
+    return valuesRecord(
+      host.customFields,
+      systemReader(host.system as Record<string, FormulaValue | undefined>),
+    );
+  }
   switch (host.kind) {
     case 'task': {
       const task = findDemoTask(host.id);
@@ -284,6 +337,12 @@ export function resolverForHost(host: DemoFormulaHost): FormulaResolver {
           return companyRecord();
         case 'ref_field':
           return refFieldRecord(host, source.field);
+        case 'current_user':
+          return employeeRecord(getMockActor().id);
+        case 'record_user': {
+          const uid = hostRecord(host).system?.(source.role);
+          return typeof uid === 'string' ? employeeRecord(uid) : null;
+        }
         default:
           return null;
       }

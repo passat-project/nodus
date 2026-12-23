@@ -1,9 +1,11 @@
 import type { FormulaHostKind } from '@nodus/contracts';
 import {
+  checkFormulaShape,
   ErrorCode,
   formulaBodySchema,
   formulaEvaluateBodySchema,
   formulaValidateBodySchema,
+  isEmployeeOnlyCard,
   isMultipleCustomField,
 } from '@nodus/contracts';
 import { evaluate, validateFormula } from '@nodus/formula-engine';
@@ -102,7 +104,9 @@ export const formulaHandlers = [
     if (!parsed.success) return badRequest();
     const body = parsed.data;
     const definition = body.targetFieldId ? demoFieldById(body.targetFieldId) : undefined;
-    if (body.targetFieldId && !definition) return notFound('Custom field not found');
+    if (body.targetFieldId && (!definition || isEmployeeOnlyCard(definition))) {
+      return notFound('Custom field not found');
+    }
     const targetFieldType = body.targetType ?? definition?.type;
     const targetFieldMultiple = definition
       ? isMultipleCustomField(definition)
@@ -113,6 +117,7 @@ export const formulaHandlers = [
       ...(targetFieldType ? { targetFieldType } : {}),
       ...(targetFieldMultiple ? { targetFieldMultiple: true } : {}),
       ...(body.typeDefault ? { typeDefault: true } : {}),
+      ...(body.allowCurrentUser ? { allowCurrentUser: true } : {}),
     });
     return HttpResponse.json({
       ok: result.ok,
@@ -131,6 +136,17 @@ export const formulaHandlers = [
       hostId?: string;
       creation?: Parameters<typeof demoCreationResolver>[0];
     };
+    const allowCurrentUser = Boolean(ctx.creation || body.allowCurrentUser);
+    const hostKind = ctx.creation?.hostKind ?? ctx.hostKind!;
+    if (!allowCurrentUser) {
+      const shape = checkFormulaShape(body.ast, hostKind, { allowCurrentUser: false });
+      if (shape.some((issue) => issue.code === 'source_forbidden')) {
+        return HttpResponse.json({
+          value: null,
+          error: { code: 'source_unavailable', message: 'current_user is not allowed' },
+        });
+      }
+    }
     const resolver = ctx.creation
       ? demoCreationResolver(ctx.creation)
       : demoResolver(ctx.hostKind!, ctx.hostId!);

@@ -58,7 +58,7 @@ export function ProblemsChip({
       >
         {problems.map((problem, index) => (
           <button
-            key={`${problem.code}-${problem.actionId ?? problem.stageId ?? problem.transitionId ?? index}`}
+            key={`${problem.code}-${problem.branchId ?? problem.actionId ?? problem.stageId ?? problem.transitionId ?? index}`}
             type="button"
             onClick={() => onProblemClick(problem)}
             className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent/60"

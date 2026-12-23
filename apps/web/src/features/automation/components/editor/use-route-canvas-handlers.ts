@@ -1,9 +1,11 @@
 import { useCallback, useEffect } from 'react';
 import type { Connection, Edge, IsValidConnection, OnDelete } from '@xyflow/react';
+import type { ProcessCategory } from '@nodus/contracts';
 
 import {
   START_EDGE_ID,
   START_NODE_ID,
+  startBranchIdOfEdge,
   transitionOfAnyNode,
 } from '../../../../shared/flow/route-graph.js';
 import { handleIdOf } from '../../model/route-doc-ops.js';
@@ -47,7 +49,10 @@ export function useRouteCanvasHotkeys(editable: boolean): void {
  * Обработчики мутаций графа `RouteCanvas` (соединение, переподключение, валидация
  * соединений и удаление элементов) с делегированием во внешний слой схемы проекта.
  */
-export function useRouteCanvasMutations(overlay: RouteCanvasOverlay | null | undefined) {
+export function useRouteCanvasMutations(
+  overlay: RouteCanvasOverlay | null | undefined,
+  category: ProcessCategory = 'task',
+) {
   const onConnect = useCallback(
     (connection: Connection) => {
       if (overlay?.onConnect?.(connection)) {
@@ -63,7 +68,11 @@ export function useRouteCanvasMutations(overlay: RouteCanvasOverlay | null | und
       }
       const store = useRouteDocStore.getState();
       if (connection.source === START_NODE_ID) {
-        store.patchStage(connection.target, { isInitial: true });
+        if (category === 'task') {
+          store.addStartBranch(connection.target, handleIdOf(connection.targetHandle));
+        } else {
+          store.patchStage(connection.target, { isInitial: true });
+        }
         return;
       }
       store.connect({
@@ -73,7 +82,7 @@ export function useRouteCanvasMutations(overlay: RouteCanvasOverlay | null | und
         targetHandle: handleIdOf(connection.targetHandle),
       });
     },
-    [overlay],
+    [overlay, category],
   );
 
   const onReconnect = useCallback(
@@ -93,6 +102,15 @@ export function useRouteCanvasMutations(overlay: RouteCanvasOverlay | null | und
       const store = useRouteDocStore.getState();
       if (edge.id === START_EDGE_ID) {
         store.patchStage(connection.target, { isInitial: true });
+        return;
+      }
+      const branchId = startBranchIdOfEdge(edge.id);
+      if (branchId) {
+        store.reconnectStartBranch(
+          branchId,
+          connection.target,
+          handleIdOf(connection.targetHandle),
+        );
         return;
       }
       store.reconnect(edge.id, {
@@ -133,14 +151,22 @@ export function useRouteCanvasMutations(overlay: RouteCanvasOverlay | null | und
         }
       }
       const stageIds = removedNodes.filter((n) => n.type === 'status').map((n) => n.id);
+      const branchIds = removedEdges
+        .map((e) => startBranchIdOfEdge(e.id))
+        .filter((id): id is string => id !== null);
       const transitionIds = [
         ...removedNodes.map((n) => transitionOfAnyNode(n.id)).filter((id) => id !== null),
         ...removedEdges
-          .filter((e) => e.id !== START_EDGE_ID && !overlay?.ownsEdge(e.id))
+          .filter(
+            (e) =>
+              e.id !== START_EDGE_ID &&
+              startBranchIdOfEdge(e.id) === null &&
+              !overlay?.ownsEdge(e.id),
+          )
           .map((e) => e.id),
       ];
-      if (stageIds.length > 0 || transitionIds.length > 0) {
-        useRouteDocStore.getState().removeElements(stageIds, transitionIds);
+      if (stageIds.length > 0 || transitionIds.length > 0 || branchIds.length > 0) {
+        useRouteDocStore.getState().removeElements(stageIds, transitionIds, branchIds);
       }
     },
     [overlay],

@@ -26,6 +26,7 @@ export function TypeFormulaControl({
   value,
   readOnly,
   allowRelated = false,
+  allowCurrentUser = false,
   removable = true,
   onChange,
 }: {
@@ -43,6 +44,8 @@ export function TypeFormulaControl({
   value: FormulaNode | null;
   readOnly: boolean;
   allowRelated?: boolean;
+  /** Разрешён ли источник `Текущий пользователь` (интерактивные окна/ветки/кнопки, #1808). */
+  allowCurrentUser?: boolean;
   /** «Убрать формулу»: у правил маршрута (условие, проверка) формула — само
    *  правило, его удаляет карточка — кнопка была бы пустышкой (#1076). */
   removable?: boolean;
@@ -88,6 +91,7 @@ export function TypeFormulaControl({
           ownDefinitions={ownDefinitions}
           initial={value}
           allowRelated={allowRelated}
+          allowCurrentUser={allowCurrentUser}
           onSave={onChange}
           onClose={() => setOpen(false)}
         />

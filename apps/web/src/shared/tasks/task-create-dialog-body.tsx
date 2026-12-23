@@ -87,6 +87,9 @@ export function TaskCreateDialogBody({
   preview,
   dirty,
   typesLoading,
+  formLoading = typesLoading,
+  resolveError = false,
+  onRetryResolve,
   types,
   shownType,
   form,
@@ -129,6 +132,11 @@ export function TaskCreateDialogBody({
   preview?: TaskCreatePreview;
   dirty: boolean;
   typesLoading: boolean;
+  /** Форма создания ещё подбирается (список типов или `resolve-creation`, #1808 Р9). */
+  formLoading?: boolean;
+  /** Сбой запроса `resolve-creation` — показать ошибку с кнопкой повтора. */
+  resolveError?: boolean;
+  onRetryResolve?: () => void;
   types: ProcessType[];
   shownType: ProcessType | undefined;
   form: CreationForm;
@@ -226,8 +234,20 @@ export function TaskCreateDialogBody({
         </>
       ) : null}
 
-      {typesLoading ? (
+      {formLoading ? (
         <FormSkeleton />
+      ) : resolveError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2.5 text-sm text-danger"
+        >
+          <span>{ui.automation.creation.variants.resolveError}</span>
+          {onRetryResolve ? (
+            <Button type="button" variant="ghost" size="sm" onClick={onRetryResolve}>
+              {ui.automation.creation.variants.resolveRetry}
+            </Button>
+          ) : null}
+        </div>
       ) : shownType ? (
         <TaskCreateFormBody
           type={shownType}

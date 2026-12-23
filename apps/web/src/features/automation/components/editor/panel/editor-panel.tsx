@@ -4,11 +4,14 @@ import { ui } from '@nodus/contracts';
 
 import type { RouteEditorTypeRef } from '../route-editor.js';
 
+import { START_NODE_ID } from '../../../../../shared/flow/route-graph.js';
 import { useRouteDocStore, type SelectionRef } from '../../../model/route-doc-store.js';
 import { SidePanel } from '../../../../../shared/ui/panel/side-panel.js';
 import { ElementSettingsDialog, type SettingsTarget } from './element-settings-dialog.js';
 import type { SettingsSection } from './element-settings-sections.js';
 import { StagePanel } from './stage-panel.js';
+import { StartBranchPanel } from './start-branch-panel.js';
+import { StartPanel } from './start-panel.js';
 import { TransitionPanel } from './transition-panel.js';
 
 const keyOf = (ref: SelectionRef) => (ref ? `${ref.kind}:${ref.id}` : null);
@@ -30,6 +33,7 @@ export function EditorPanel({
   stageNameSuggestions = [],
   stageNameLoading = false,
   renderTransitionExtra,
+  onOpenForm,
 }: {
   workflow: WorkflowDetail;
   /** Тип процесса/проекта: категория полей, названия ролей (#432, #856). */
@@ -42,6 +46,8 @@ export function EditorPanel({
   stageNameLoading?: boolean;
   /** Дополнительный блок панели перехода (веха схемы проекта, ADR-0065 п. 8). */
   renderTransitionExtra?: (transitionId: string) => React.ReactNode;
+  /** Переход во вкладку «Форма создания» (с указанием ветки старта или основной формы). */
+  onOpenForm?: (field?: string, branchId?: string | null) => void;
 }) {
   const selection = useRouteDocStore((s) => s.selection);
   const doc = useRouteDocStore((s) => s.document);
@@ -79,7 +85,7 @@ export function EditorPanel({
     : null;
 
   // В правой панели показываем статус (либо родительский статус действия,
-  // выбранного из «Проблем схемы») или переход.
+  // выбранного из «Проблем схемы»), переход, узел «Создание» или ветку старта.
   const sideStageId =
     shown?.kind === 'stage'
       ? shown.id
@@ -89,14 +95,32 @@ export function EditorPanel({
   const stage = sideStageId ? (doc.stages.find((s) => s.id === sideStageId) ?? null) : null;
   const transition =
     shown?.kind === 'transition' ? (doc.transitions.find((t) => t.id === shown.id) ?? null) : null;
-  const sideOpen = selection !== null && (stage !== null || transition !== null);
+  const isStart = shown?.kind === 'start' && type.category === 'task';
+  const startBranch =
+    shown?.kind === 'start_branch'
+      ? ((doc.startBranches ?? []).find((b) => b.id === shown.id) ?? null)
+      : null;
+  const sideOpen =
+    selection !== null &&
+    (stage !== null || transition !== null || isStart || startBranch !== null);
 
   const closeSide = useCallback(() => useRouteDocStore.getState().select(null), []);
-  const title = stage ? ui.automation.panel.kindStage : ui.automation.panel.kindTransition;
+  const title = isStart
+    ? ui.automation.panel.kindStart
+    : startBranch
+      ? ui.automation.panel.kindStartBranch
+      : stage
+        ? ui.automation.panel.kindStage
+        : ui.automation.panel.kindTransition;
   const backStageId = transition?.fromStageId ?? null;
   const backToStage = useCallback(() => {
     if (backStageId) useRouteDocStore.getState().select({ kind: 'stage', id: backStageId });
   }, [backStageId]);
+  const backToStart = useCallback(() => {
+    useRouteDocStore.getState().select({ kind: 'start', id: START_NODE_ID });
+  }, []);
+  const onBack = startBranch ? backToStart : backStageId ? backToStage : undefined;
+  const backLabel = startBranch ? ui.automation.panel.back : ui.automation.panel.backToStage;
 
   const openActionDialog = useCallback((actionId: string) => {
     setOpenedActionId(actionId);
@@ -172,10 +196,28 @@ export function EditorPanel({
       <SidePanel
         open={sideOpen}
         title={title}
-        onBack={backStageId ? backToStage : undefined}
-        backLabel={ui.automation.panel.backToStage}
+        onBack={onBack}
+        backLabel={backLabel}
         onClose={closeSide}
       >
+        {isStart ? (
+          <StartPanel
+            document={doc}
+            readOnly={readOnly}
+            onOpenForm={(branchId) => onOpenForm?.(undefined, branchId)}
+          />
+        ) : null}
+        {startBranch ? (
+          <StartBranchPanel
+            key={startBranch.id}
+            branch={startBranch}
+            document={doc}
+            type={type}
+            readOnly={readOnly}
+            autoFocusName={freshId === startBranch.id}
+            onOpenForm={(branchId) => onOpenForm?.(undefined, branchId)}
+          />
+        ) : null}
         {stage ? (
           <StagePanel
             key={stage.id}

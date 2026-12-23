@@ -6,7 +6,7 @@ import type {
   FormulaNode,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { isMultipleCustomField, ui } from '@nodus/contracts';
+import { isEmployeeOnlyCard, isMultipleCustomField, ui } from '@nodus/contracts';
 import { validateFormula, type FormulaFieldMeta } from '@nodus/formula-engine';
 import { toast } from 'sonner';
 
@@ -45,6 +45,7 @@ export function useTypeFormulaEditor({
   ownDefinitions,
   initial,
   allowRelated = false,
+  allowCurrentUser = false,
   onSave,
   onClose,
 }: {
@@ -59,6 +60,8 @@ export function useTypeFormulaEditor({
   /** Окно перехода: запись уже существует — связанные записи и цепочка
    *  папок легальны (в отличие от формулы типа/вида и окна создания). */
   allowRelated?: boolean;
+  /** Разрешён ли источник `Текущий пользователь` (интерактивные окна/ветки/кнопки, #1808). */
+  allowCurrentUser?: boolean;
   onSave: (ast: FormulaNode | null) => void;
   onClose: () => void;
 }) {
@@ -102,8 +105,9 @@ export function useTypeFormulaEditor({
         hasParent: true,
         hasProject: true,
         typeDefault: !allowRelated,
+        allowCurrentUser,
       }),
-    [hostKind, ownDefinitions, definitions.data, kinds.data, allowRelated],
+    [hostKind, ownDefinitions, definitions.data, kinds.data, allowRelated, allowCurrentUser],
   );
 
   const refresh = useCallback(() => {
@@ -170,6 +174,8 @@ export function useTypeFormulaEditor({
             number: entry.number,
             type: entry.type,
             ...(isMultipleCustomField(entry) ? { multiple: true } : {}),
+            ...(entry.bindings.employeeCard ? { employeeCard: true } : {}),
+            ...(isEmployeeOnlyCard(entry) ? { employeeOnly: true } : {}),
             dictionaryId: entry.settings.dictionaryId ?? null,
           },
         ]),
@@ -181,9 +187,18 @@ export function useTypeFormulaEditor({
       targetFieldType: targetType,
       ...(targetMultiple ? { targetFieldMultiple: true } : {}),
       typeDefault: !allowRelated,
+      allowCurrentUser,
     });
     setIssues(result.issues.filter((issue) => issue.blocking));
-  }, [parse.ast, hostKind, targetType, targetMultiple, definitions.data, allowRelated]);
+  }, [
+    parse.ast,
+    hostKind,
+    targetType,
+    targetMultiple,
+    definitions.data,
+    allowRelated,
+    allowCurrentUser,
+  ]);
 
   const insertChip = (chip: FormulaChip) => {
     const root = rootRef.current;

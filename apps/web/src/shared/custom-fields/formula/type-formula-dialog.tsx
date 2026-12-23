@@ -36,6 +36,7 @@ export function TypeFormulaDialog({
   ownDefinitions,
   initial,
   allowRelated = false,
+  allowCurrentUser = false,
   onSave,
   onClose,
 }: {
@@ -52,6 +53,8 @@ export function TypeFormulaDialog({
   ownDefinitions: readonly CustomFieldDefinition[];
   initial: FormulaNode | null;
   allowRelated?: boolean;
+  /** Разрешён ли источник `Текущий пользователь` (#1808). */
+  allowCurrentUser?: boolean;
   onSave: (ast: FormulaNode | null) => void;
   onClose: () => void;
 }) {
@@ -90,6 +93,7 @@ export function TypeFormulaDialog({
     ownDefinitions,
     initial,
     allowRelated,
+    allowCurrentUser,
     onSave,
     onClose,
   });

@@ -31,6 +31,10 @@ export interface TransitionEdgeData extends Record<string, unknown> {
   waypoints?: readonly FlowPoint[];
   /** Режим отображения линии: прямые углы (`orthogonal`) или плавная дуга Безье (`bezier`, #1389). */
   curve?: FlowEdgeCurve;
+  /** Вариант оформления ребра: обычный переход или условная ветка старта (#1808 Р10). */
+  variant?: 'transition' | 'start-branch';
+  /** Компактный бейдж в чипе подписи (например, «Своя форма» на ветке старта). */
+  badge?: string;
   /** Приглушение («Схема маршрута»: кнопка недоступна пользователю). */
   dim?: boolean;
   onSelect?: () => void;
@@ -48,7 +52,13 @@ export type TransitionFlowEdge = Edge<TransitionEdgeData, 'transition'>;
 
 const DRAG_THRESHOLD = 3;
 
-function displayClasses(display: TransitionDisplay): { line: string; label: string } {
+function displayClasses(
+  display: TransitionDisplay,
+  variant?: 'transition' | 'start-branch',
+): { line: string; label: string } {
+  if (variant === 'start-branch') {
+    return { line: 'flow-edge-start-branch', label: 'edge-label-start-branch' };
+  }
   if (display === 'primary') return { line: 'flow-edge-primary', label: 'edge-label-primary' };
   if (display === 'menu') return { line: 'flow-edge-menu', label: 'edge-label-menu' };
   return { line: 'flow-edge-button', label: 'edge-label-button' };
@@ -115,7 +125,7 @@ export const TransitionEdge = memo(function TransitionEdge({
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
 
-  const classes = displayClasses(display);
+  const classes = displayClasses(display, data?.variant);
   const curvePoints = bezier ? bezier.points : activePoints;
   const label = pointAt(curvePoints, dragT ?? data?.labelT ?? 0.5);
   const onLabelT = data?.onLabelT;
@@ -202,6 +212,7 @@ export const TransitionEdge = memo(function TransitionEdge({
             }}
           >
             {name}
+            {data?.badge ? <span className="edge-label-badge">{data.badge}</span> : null}
           </button>
         </EdgeLabelRenderer>
       ) : null}

@@ -26,15 +26,18 @@ import { useIsMobile } from '../lib/use-mobile.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { useTaskCreateStructure } from './task-create-structure.js';
 import { useProjectPlaces } from './use-project-places.js';
+import { useResolvedCreation } from './use-resolved-creation.js';
 import { taskCreateSubmit } from './task-create-submit.js';
 import {
   makeTaskCreateFileActions,
   useTaskCreateAutoPrefill,
 } from './use-task-create-auto-prefill.js';
 import {
+  EMPTY_FORM,
   computeTaskCreateState,
   createTrackingRefs,
   handleCreateDialogEscape,
+  pruneDraftForForm,
   resolveEffectiveProjectContext,
   resolveWindowTypeAndForm,
   type TaskCreatePreview,
@@ -87,6 +90,11 @@ export function TaskCreateWindow({
   const [expanded, setExpanded] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [closeConfirm, setCloseConfirm] = useState(false);
+  /** Отслеживание смены ветки старта (смена проекта/папки): сохраняет общие поля и перезапускает префилл. */
+  const [branchTrack, setBranchTrack] = useState<{ key: string | null; seq: number }>({
+    key: null,
+    seq: 0,
+  });
   const createFiles = useTaskCreateFiles();
   const projectId = (draft.values.project as string | undefined) ?? prefill?.projectId;
   const structure = useTaskCreateStructure(projectId, prefill?.parentId);
@@ -116,13 +124,14 @@ export function TaskCreateWindow({
       setExpanded(false);
       setPageIndex(0);
       setCloseConfirm(false);
+      setBranchTrack({ key: null, seq: 0 });
       trackingRef.current = createTrackingRefs();
     }
   }
 
   // Предпросмотр редактора показывает выбранный тип всегда: место ещё не
   // выбрано, фильтровать нечего (#665).
-  const { types, shownType, synced, form } = resolveWindowTypeAndForm({
+  const baseResolved = resolveWindowTypeAndForm({
     creatable,
     preview,
     draft,
@@ -131,18 +140,49 @@ export function TaskCreateWindow({
     projectPlaces,
     preferredTypeId: prefill?.typeId ?? null,
   });
+  const { types, shownType, synced } = baseResolved;
   if (open && !preview && !resetPending && synced) {
     trackingRef.current.autoType = synced.autoType;
     setDraft(synced.draft);
   }
+  const resolved = useResolvedCreation({
+    enabled: open && !preview && !resetPending,
+    type: shownType,
+    projectId,
+    nodeId: draft.nodeId,
+    parentId: prefill?.parentId ?? null,
+  });
+  const form =
+    preview?.form ?? (resolved.active ? (resolved.data?.form ?? EMPTY_FORM) : baseResolved.form);
+  const resolvedKey =
+    resolved.active && resolved.data
+      ? `${shownType?.id ?? ''}:${resolved.data.branchId ?? '__default__'}`
+      : null;
+  if (
+    open &&
+    !preview &&
+    !resetPending &&
+    resolvedKey !== null &&
+    resolvedKey !== branchTrack.key
+  ) {
+    const switched = branchTrack.key !== null;
+    setBranchTrack({ key: resolvedKey, seq: branchTrack.seq + 1 });
+    if (switched && resolved.data) {
+      trackingRef.current.autoFilled = {};
+      setDraft((prev) => pruneDraftForForm(prev, resolved.data!.form));
+      setInvalidKeys(new Set());
+      setPageIndex(0);
+    }
+  }
   const typesLoading = !preview && isLoading;
+  const formLoading = typesLoading || resolved.isLoading;
   const { formulaProjectId, structureMatchesProject, shownStructure } =
     resolveEffectiveProjectContext(form, projectId, structure);
   const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
   useTaskCreateAutoPrefill({
     open,
     preview: Boolean(preview),
-    seq: shownFor.seq,
+    seq: shownFor.seq + branchTrack.seq,
     form,
     hostKind: shownType?.category === 'letter' ? 'letter' : 'task',
     formulaProjectId,
@@ -273,6 +313,9 @@ export function TaskCreateWindow({
               preview={preview}
               dirty={dirty}
               typesLoading={typesLoading}
+              formLoading={formLoading}
+              resolveError={resolved.isError}
+              onRetryResolve={resolved.retry}
               types={types}
               shownType={shownType}
               form={form}
@@ -305,6 +348,8 @@ export function TaskCreateWindow({
               onClose={requestClose}
               disabled={
                 !canSubmit ||
+                formLoading ||
+                resolved.isError ||
                 create.isPending ||
                 createFiles.uploading ||
                 Boolean(createFiles.createdTask) ||

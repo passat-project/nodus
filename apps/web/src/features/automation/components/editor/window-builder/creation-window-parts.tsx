@@ -156,6 +156,7 @@ export function CreationFieldSettings({
           ownDefinitions={ownDefinitions}
           value={field.extra.formula ?? null}
           readOnly={readOnly}
+          allowCurrentUser
           onChange={onFormula}
         />
       </PanelField>
@@ -267,6 +268,7 @@ export function CreationFixedRows({
                   value={titleFormula}
                   readOnly={readOnly}
                   allowRelated
+                  allowCurrentUser
                   onChange={onChange}
                 />
               </PanelField>

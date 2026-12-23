@@ -112,9 +112,10 @@ const leavesOf = (items: readonly { leaf?: unknown }[]) =>
   items.filter((item) => item.leaf).map(leafOf);
 
 describe('formulaSourceGroups: матрица носителя task (#632, Р2/Р7)', () => {
-  it('все группы на месте и по порядку: свои, родитель, папки, проект, компания, ссылки, связанные', () => {
+  it('все группы на месте и по порядку: свои, сотрудник, родитель, папки, проект, компания, ссылки, связанные', () => {
     expect(taskGroups().map((entry) => entry.key)).toEqual([
       'self',
+      'employee',
       'parent',
       'folders',
       'project',
@@ -235,7 +236,7 @@ describe('formulaSourceGroups: компания, ссылки и другие н
     });
   });
 
-  it('письмо: без родителя, папок, проекта и связанных; системные поля — письма', () => {
+  it('письмо: без родителя, папок, проекта и связанных; системные поля — письма, роли сотрудника — письма', () => {
     const groups = formulaSourceGroups({
       host: { kind: 'letter', id: HOST_IDS.letter },
       ownDefinitions: [SELF_A],
@@ -244,13 +245,13 @@ describe('formulaSourceGroups: компания, ссылки и другие н
       hasParent: false,
       hasProject: false,
     });
-    expect(groups.map((entry) => entry.key)).toEqual(['self', 'company', 'ref']);
+    expect(groups.map((entry) => entry.key)).toEqual(['self', 'employee', 'company', 'ref']);
     expect(
       leavesOf(group(groups, 'self')!.items).find((leaf) => leaf.system?.key === 'subject'),
     ).toBeTruthy();
   });
 
-  it('проект: без родителя и папок — свои поля, компания, ссылки', () => {
+  it('проект: без родителя и папок — свои поля, сотрудник, компания, ссылки', () => {
     const groups = formulaSourceGroups({
       host: { kind: 'project', id: HOST_IDS.project },
       ownDefinitions: [PROJECT_FIELD],
@@ -259,7 +260,7 @@ describe('formulaSourceGroups: компания, ссылки и другие н
       hasParent: false,
       hasProject: false,
     });
-    expect(groups.map((entry) => entry.key)).toEqual(['self', 'company', 'ref']);
+    expect(groups.map((entry) => entry.key)).toEqual(['self', 'employee', 'company', 'ref']);
   });
 
   it('папка: без родительской задачи, связанные — только задачи папки', () => {
@@ -315,24 +316,86 @@ describe('formulaSourceGroups: типовое умолчание без выбо
   });
 });
 
-describe('formulaSourceGroups: employee-only не источник формул, комбинированный — да (#814)', () => {
-  it('employee-only атрибут не попадает ни в одну группу палитры', () => {
+describe('formulaSourceGroups: сотрудник и employeeCard-атрибуты (#814, #1808 Р1/Р2)', () => {
+  it('employee-only атрибут попадает в группу «Сотрудник», но НЕ в группы записи (self/parent/project/ref)', () => {
     const employee = def('a0000000-0000-4000-8000-00000000000e', 'Юридическая должность', {
       employeeCard: true,
     });
     const groups = taskGroups({ allDefinitions: [...ALL, employee] });
-    // id определения присутствует в листе источника (leaf.definition.id) —
-    // проверяем весь ответ палитры, включая вложенные группы.
-    expect(JSON.stringify(groups)).not.toContain(employee.id);
+    const nonEmployee = groups.filter((entry) => entry.key !== 'employee');
+    expect(JSON.stringify(nonEmployee)).not.toContain(employee.id);
+    const empGroup = group(groups, 'employee')!;
+    expect(empGroup.items.map((item) => item.key)).toEqual([
+      'employee:record_user:creator',
+      'employee:record_user:assignee',
+    ]);
+    const creatorLeaves = leavesOf(empGroup.items[0]!.children!);
+    expect(creatorLeaves.find((leaf) => leaf.definition?.id === employee.id)?.source).toEqual({
+      kind: 'record_user',
+      role: 'creator',
+    });
+    expect(creatorLeaves.find((leaf) => leaf.system?.key === 'workRate')?.source).toEqual({
+      kind: 'record_user',
+      role: 'creator',
+    });
   });
 
-  it('карточка сотрудника + тип задачи — атрибут доступен формулам записи', () => {
+  it('allowCurrentUser добавляет «Текущий пользователь» в группу «Сотрудник» (даже для папки)', () => {
+    const taskWithCur = taskGroups({ allowCurrentUser: true });
+    const empItems = group(taskWithCur, 'employee')!.items;
+    expect(empItems[0]!.key).toBe('employee:current_user');
+    const curLeaves = leavesOf(empItems[0]!.children!);
+    expect(curLeaves.find((leaf) => leaf.system?.key === 'roles')?.source).toEqual({
+      kind: 'current_user',
+    });
+
+    const nodeWithCur = formulaSourceGroups({
+      host: { kind: 'node', id: HOST_IDS.node },
+      ownDefinitions: [FOLDER_FIELD],
+      allDefinitions: ALL,
+      kinds: KINDS,
+      hasParent: false,
+      hasProject: true,
+      allowCurrentUser: true,
+    });
+    expect(group(nodeWithCur, 'employee')!.items.map((item) => item.key)).toEqual([
+      'employee:current_user',
+    ]);
+  });
+
+  it('ссылочный атрибут типа user раскрывает профиль сотрудника и employeeCard-атрибуты', () => {
+    const userRef = def('a0000000-0000-4000-8000-000000000011', 'Проверяющий', { type: 'user' });
+    const employeeField = def('a0000000-0000-4000-8000-000000000012', 'Табельный номер', {
+      employeeCard: true,
+    });
+    const groups = taskGroups({
+      ownDefinitions: [SELF_A, userRef],
+      allDefinitions: [...ALL, userRef, employeeField],
+    });
+    const refUser = group(groups, 'ref')!.items.find(
+      (item) => item.key === `ref:${userRef.number}`,
+    );
+    expect(refUser).toBeTruthy();
+    const leaves = leavesOf(refUser!.children!);
+    expect(
+      leaves.find((leaf) => leaf.system?.entity === 'employee' && leaf.system?.key === 'workRate'),
+    ).toBeTruthy();
+    expect(leaves.find((leaf) => leaf.definition?.id === employeeField.id)?.source).toEqual({
+      kind: 'ref_field',
+      field: userRef.number,
+    });
+    // Обычные не-employeeCard атрибуты в user-ссылке не показываются.
+    expect(leaves.find((leaf) => leaf.definition?.id === SELF_A.id)).toBeUndefined();
+  });
+
+  it('карточка сотрудника + тип задачи — атрибут доступен и в «Сотруднике», и в формулах записи', () => {
     const combined = def('a0000000-0000-4000-8000-00000000000f', 'Договор и карточка', {
       employeeCard: true,
       processTypeIds: ['t-1'],
     });
     const groups = taskGroups({ allDefinitions: [...ALL, combined] });
-    expect(JSON.stringify(groups)).toContain(combined.id);
+    expect(JSON.stringify(group(groups, 'employee'))).toContain(combined.id);
+    expect(JSON.stringify(group(groups, 'parent'))).toContain(combined.id);
   });
 
   it('множественное ссылочное поле (multiple: true) не попадает в ветку «По ссылке» (#1808 Р3)', () => {

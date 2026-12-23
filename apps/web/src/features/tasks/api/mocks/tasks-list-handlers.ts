@@ -1,5 +1,10 @@
-import type { TaskListItem } from '@nodus/contracts';
-import { ErrorCode, createTaskBodySchema, isOpenState } from '@nodus/contracts';
+import type { TaskListItem, TaskStage, WorkflowStartBranch } from '@nodus/contracts';
+import {
+  ErrorCode,
+  createTaskBodySchema,
+  isOpenState,
+  isPreOpenBranchCondition,
+} from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
 
@@ -21,13 +26,22 @@ import { userRef } from '../../../../shared/mocks/data/users.js';
 import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { taskWithFormulas } from '../../../../shared/custom-fields/formula/formula-dto.js';
+import {
+  demoCreationResolver,
+  matchDemoStartBranch,
+} from '../../../../shared/custom-fields/formula/formula-creation-resolver.js';
 import { taskRowValue } from '../../../../shared/views/list-ext/list-field-values.js';
 import {
   applyMockExt,
   parseMockExt,
 } from '../../../../shared/views/list-ext/mocks/mock-list-ext.js';
 import { prepareCreateBody, resolveCreateType } from './task-create-policy.js';
-import { creationFormOf } from '../../../../shared/mocks/data/process-types-store.js';
+import {
+  creationFormOf,
+  startBranchesOf,
+  taskCreationBranches,
+} from '../../../../shared/mocks/data/process-types-store.js';
+import { mockWorkflows } from '../../../../shared/mocks/data/workflows-store.js';
 import { addTaskLocks } from '../../../../shared/mocks/data/task-locks.js';
 import {
   filterDemoTasksByScope,
@@ -200,8 +214,25 @@ export const tasksListHandlers = [
       );
     }
     const type = typeResult.value;
-    // Политика создания: пресеты, умолчания привязанных, обязательные поля.
-    const policy = prepareCreateBody(type, parsed.data);
+    const workflow = mockWorkflows.get(type.workflowId);
+    const branches = startBranchesOf(type);
+    // Фаза A (#1808 Р8): pre-open ветка определяет активную форму создания до валидации полей.
+    let preBranch: WorkflowStartBranch | null = null;
+    if (branches.length > 0) {
+      const preResolver = demoCreationResolver({
+        hostKind: 'task',
+        projectId: parsed.data.projectId ?? null,
+        nodeId: parsed.data.nodeId ?? null,
+        parentId: parsed.data.parentId ?? null,
+      });
+      if (preResolver) {
+        preBranch = matchDemoStartBranch(branches, preResolver, { preOpenOnly: true });
+      }
+    }
+    const activeForm =
+      preBranch?.formMode === 'custom' && preBranch.form ? preBranch.form : creationFormOf(type);
+    // Политика создания: пресеты, умолчания привязанных, обязательные поля активной формы.
+    const policy = prepareCreateBody(type, parsed.data, activeForm);
     if (!policy.ok) {
       const { status, code, details } = policy.error;
       return HttpResponse.json(
@@ -215,21 +246,6 @@ export const tasksListHandlers = [
       ? demoPersonalStages.find((s) => s.id === body.personalStageId)
       : undefined;
     if (body.personalStageId && !personalColumn) return taskMockNotFound('Stage not found');
-    const stage = initialStageFor(body.stageId, personalColumn);
-    if (!stage) return taskMockNotFound('Stage not found');
-    // Колонка — та, куда кликнули, если её состояние совпало со стадией
-    // (закрытая колонка — задача встаёт в первую колонку начального
-    // состояния, как placements.sync API).
-    const personalStageId = personalColumn
-      ? personalColumn.systemState === stage.systemState
-        ? personalColumn.id
-        : firstPersonalStageOfState(demoPersonalStages, stage.systemState).id
-      : null;
-    const checklist = (body.checklist ?? []).map((text) => ({
-      id: crypto.randomUUID(),
-      text,
-      done: false,
-    }));
     const actorId = getMockActor().id;
     // Ответственный: явный (пресет формы важнее — он уже в теле) или постановщик.
     const assignee = body.assigneeId ? userRef(body.assigneeId) : userRef(actorId);
@@ -252,6 +268,62 @@ export const tasksListHandlers = [
       }
       nodeId = node.id;
     }
+    // Фаза B (#1808 Р8): финальный выбор ветки старта с учётом заполненных полей (`self`).
+    let finalBranch = preBranch;
+    if (branches.length > 0 && branches.some((b) => !isPreOpenBranchCondition(b.condition))) {
+      const fullResolver = demoCreationResolver({
+        hostKind: 'task',
+        projectId: body.projectId ?? null,
+        nodeId,
+        parentId: parent?.id ?? null,
+        customFields: body.customFields ?? {},
+        system: {
+          title: body.title,
+          deadline: body.deadline ?? null,
+          assignee: assignee.id,
+          creator: actorId,
+        },
+      });
+      if (fullResolver) {
+        finalBranch = matchDemoStartBranch(branches, fullResolver);
+      }
+    }
+    const stageFromWorkflow = (stageId: string): TaskStage | undefined => {
+      const found = workflow?.document.stages.find((s) => s.id === stageId);
+      if (!found) return undefined;
+      return {
+        id: found.id,
+        name: found.name,
+        order: found.sortOrder,
+        systemState: found.systemState,
+        color: found.color,
+        outcome: found.outcome,
+      };
+    };
+    const stage = finalBranch
+      ? stageFromWorkflow(finalBranch.toStageId)
+      : !body.stageId && !personalColumn && workflow
+        ? (() => {
+            const init = workflow.document.stages.find((s) => s.isInitial);
+            return init
+              ? stageFromWorkflow(init.id)
+              : initialStageFor(body.stageId, personalColumn);
+          })()
+        : initialStageFor(body.stageId, personalColumn);
+    if (!stage) return taskMockNotFound('Stage not found');
+    // Колонка — та, куда кликнули, если её состояние совпало со стадией
+    // (закрытая колонка — задача встаёт в первую колонку начального
+    // состояния, как placements.sync API).
+    const personalStageId = personalColumn
+      ? personalColumn.systemState === stage.systemState
+        ? personalColumn.id
+        : firstPersonalStageOfState(demoPersonalStages, stage.systemState).id
+      : null;
+    const checklist = (body.checklist ?? []).map((text) => ({
+      id: crypto.randomUUID(),
+      text,
+      done: false,
+    }));
     // Счётчики «при создании» (#630, модель v3): номер из тела молча
     // отбрасывается (выдаёт процесс); значения условий и пустые поля в
     // номере — ДО создания: нет места — 409, пустое поле без подтверждения
@@ -307,8 +379,12 @@ export const tasksListHandlers = [
       updatedAt: new Date().toISOString(),
     };
     demoTasks.push(task);
-    // Замки окна создания (#496, Р4): из формы типа, включая скрытые слоты.
-    addTaskLocks(task.id, creationFormOf(type).locks ?? [], {
+    // Пиннинг ветки рождения задачи (#1808 Р6) для `GET /tasks/:id` (`layout`) и `PATCH`.
+    const creationBranchId =
+      preBranch?.formMode === 'custom' ? preBranch.id : (finalBranch?.id ?? null);
+    taskCreationBranches.set(task.id, creationBranchId);
+    // Замки окна создания (#496, Р4): из активной формы ветки или основной формы.
+    addTaskLocks(task.id, activeForm.locks ?? [], {
       lockedAt: task.updatedAt,
       lockedBy: actorId,
       source: { kind: 'creation' },

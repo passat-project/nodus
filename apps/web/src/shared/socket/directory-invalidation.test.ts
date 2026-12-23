@@ -5,6 +5,7 @@ import { absencesKeys } from '../absences/absences-keys.js';
 import { positionsKeys } from '../api/positions.js';
 import { rolesKeys } from '../api/roles.js';
 import { usersListKey } from '../api/users-list.js';
+import { workflowKeys } from '../workflow/workflow-api.js';
 import { pushDirectoryKeys } from './directory-invalidation.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 
@@ -25,6 +26,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
         [absencesKeys.current(), 'list'],
+        [workflowKeys.resolveCreationAll(), 'list'],
         [['chat', 'conversations'], 'list'],
         [['chat', 'members'], 'list'],
         [['chat', 'conversations', 'direct'], 'list'],
@@ -43,6 +45,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
       [['directory', 'departments'], 'list'],
       [absencesKeys.scope(), 'list'],
       [absencesKeys.current(), 'list'],
+      [workflowKeys.resolveCreationAll(), 'list'],
       [['chat', 'members'], 'list'],
       [['chat', 'conversations', 'direct'], 'list'],
       [rolesKeys.all, 'list'],
@@ -57,6 +60,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
         [absencesKeys.current(), 'list'],
+        [workflowKeys.resolveCreationAll(), 'list'],
         [['chat', 'conversations'], 'list'],
         [['chat', 'members'], 'list'],
         [['chat', 'conversations', 'direct'], 'list'],
@@ -91,6 +95,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
         [absencesKeys.current(), 'list'],
+        [workflowKeys.resolveCreationAll(), 'list'],
       ]);
     }
 
@@ -102,6 +107,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
       [['directory', 'departments'], 'list'],
       [absencesKeys.scope(), 'list'],
       [absencesKeys.current(), 'list'],
+      [workflowKeys.resolveCreationAll(), 'list'],
       [rolesKeys.all, 'list'],
     ]);
   });
@@ -135,6 +141,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
       expect(push.mock.calls).toEqual([
         [rolesKeys.all, 'list'],
         [['directory', 'user'], 'list'],
+        [workflowKeys.resolveCreationAll(), 'list'],
       ]);
     }
   });

@@ -78,6 +78,8 @@ export function ProcessTypeCard({
   const [tab, setTab] = useState<ProcessTab>(deepLink ? 'rules' : 'route');
   /** Поле формы, чьи настройки открыть на вкладке (пришли из проблемы публикации). */
   const [focusField, setFocusField] = useState<string | null>(null);
+  /** Выбранная ветка старта на вкладке «Форма создания» (`null` — форма по умолчанию, #1808 Р10). */
+  const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
   /** Выбранное правило на вкладке «Правила»: им же открывается проблема
    *  публикации правила (#448) — выбор живёт здесь, как фокус поля формы. */
   const [selectedRule, setSelectedRule] = useState<string | null>(deepLink?.ruleId ?? null);
@@ -86,6 +88,7 @@ export function ProcessTypeCard({
     setShownId(type.id);
     setTab(deepLink ? 'rules' : 'route');
     setFocusField(null);
+    setActiveBranchId(null);
     setSelectedRule(deepLink?.ruleId ?? null);
   }
 
@@ -109,11 +112,17 @@ export function ProcessTypeCard({
     setFocusField(null);
     setTab(id as ProcessTab);
   };
-  /** Узел «Создание» и проблемы формы ведут на вкладку «Форма создания». */
-  const openForm = (field?: string) => {
+  /** Узел «Создание», панель ветки и проблемы формы ведут на вкладку «Форма создания». */
+  const openForm = (field?: string, branchId?: string | null) => {
     useRouteDocStore.getState().select(null);
     setFocusField(field ?? null);
+    setActiveBranchId(branchId ?? null);
     setTab('form');
+  };
+  /** Проблема холста (статус/переход/ветка), открытая с другой вкладки, возвращает на «Маршрут». */
+  const openRoute = () => {
+    setFocusField(null);
+    setTab('route');
   };
   /** Проблема правила (#448) — вкладка «Правила» с этим правилом. */
   const openRule = (ruleId: string) => {
@@ -198,6 +207,7 @@ export function ProcessTypeCard({
                 primary: primaryHost,
               }}
               onOpenForm={openForm}
+              onOpenRoute={openRoute}
               onOpenRule={openRule}
               form={
                 tab === 'rules' ? (
@@ -214,6 +224,8 @@ export function ProcessTypeCard({
                     type={type}
                     readOnly={!canManage || locked}
                     focusKey={focusField}
+                    branchId={activeBranchId}
+                    onSelectBranch={setActiveBranchId}
                   />
                 ) : undefined
               }
