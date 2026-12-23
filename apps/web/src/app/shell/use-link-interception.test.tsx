@@ -53,6 +53,13 @@ function Probe({
       >
         внешняя-стоп
       </a>
+      <a
+        href="/company/kb/pages/11111111-1111-4111-8111-111111111111"
+        data-link-handled="self"
+        onClick={(e) => e.preventDefault()}
+      >
+        своя-ссылка
+      </a>
     </div>
   );
 }
@@ -182,5 +189,20 @@ describe('useLinkInterception', () => {
     expect(navigate).toHaveBeenCalledExactlyOnceWith('/projects');
     expect(fireEvent.click(screen.getByText('внешняя-стоп'))).toBe(false);
     expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/chat');
+  });
+
+  it('десктоп: self-handled ссылки (БЗ, чипы, ассистент) не перехватываются на обычном клике, но Ctrl/средний клик открывает вкладку', () => {
+    setDesktop(vi.fn(async () => undefined));
+    const { navigate } = mount();
+    const selfLink = screen.getByText('своя-ссылка');
+
+    expect(fireEvent.click(selfLink)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(openInNewTab).not.toHaveBeenCalled();
+
+    expect(fireEvent.click(selfLink, { ctrlKey: true })).toBe(false);
+    expect(openInNewTab).toHaveBeenCalledWith(
+      '/company/kb/pages/11111111-1111-4111-8111-111111111111',
+    );
   });
 });

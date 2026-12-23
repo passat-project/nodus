@@ -3,7 +3,11 @@ import { useRef, type RefObject } from 'react';
 import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge, type CountBadgeTone } from '@nodus/ui/components/count-badge';
-import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
+import {
+  MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS,
+  MessageScrollerButton,
+} from '@nodus/ui/components/message-scroller';
+import { cn } from '@nodus/ui/lib/utils';
 
 import {
   fastJumpToEnd,
@@ -113,7 +117,7 @@ export function FeedScrollerButton({
         data-active="true"
         title={ui.chat.scrollToUnreadThread}
         onClick={threadUnread.onNavigate}
-        className="absolute inset-e-4 bottom-4 size-[40px] rounded-full border border-[var(--card-border)] bg-surface-raised text-foreground shadow-md transition-[translate,scale,opacity,background-color,border-color] duration-200 hover:border-[var(--card-border-hover)] hover:bg-accent hover:text-foreground dark:border-foreground/25 dark:shadow-none dark:hover:border-foreground/40 [&_svg:not([class*='size-'])]:size-[20px]"
+        className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
       >
         {threadUnread.direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
         <span className="sr-only">{ui.chat.scrollToUnreadThread}</span>

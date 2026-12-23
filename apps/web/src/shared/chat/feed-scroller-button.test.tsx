@@ -23,6 +23,7 @@ vi.mock('./scroll-jump.js', () => ({
 }));
 
 vi.mock('@nodus/ui/components/message-scroller', () => ({
+  MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS: 'scroller-btn',
   MessageScrollerButton: ({
     onClick,
     children,

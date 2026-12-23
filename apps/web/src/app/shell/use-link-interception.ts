@@ -29,8 +29,13 @@ import { resolveLinkTarget, type LinkTarget } from './link-target.js';
  * `SyntheticEvent.stopPropagation()` вызывает `nativeEvent.stopPropagation()` на
  * контейнере `#root` (потомке `document`), и в bubble-фазе клики по `UrlLink`,
  * `LinkPreviewCard` и `RichTextView` не доходят до `document` — WebView2 уводит их
- * через `on_new_window` в системный браузер. Если событие уже отменено нативной
- * логикой (диалог/меню/TopBar) или ссылка `download` — не вмешиваемся.
+ * через `on_new_window` в системный браузер.
+ *
+ * Поскольку capture-фаза срабатывает ДО React-обработчиков, ссылки с собственным
+ * React-обработчиком (встроенная БЗ, чипы сущностей, ассистент, `?cards=` в rich-text)
+ * помечаются `data-link-handled="self"`: обычный левый клик без модификаторов
+ * остаётся им (без двойной навигации и увода из embedded-БЗ), а Ctrl/Cmd/Shift-клик
+ * и средний клик в десктопе по-прежнему открывают новую вкладку портала.
  */
 export function useLinkInterception(
   openCards: (refs: readonly CardRef[]) => void,
@@ -62,12 +67,18 @@ export function useLinkInterception(
 
     function onClick(event: MouseEvent) {
       if (event.defaultPrevented || event.button !== 0) return;
+      const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
+      // Ссылки с собственным React-обработчиком на обычном клике не перехватываем,
+      // чтобы не дублировать навигацию и не уводить пользователя из embedded-БЗ.
+      if (!newTab && !event.altKey && event.target instanceof Element) {
+        const anchor = event.target.closest('a[href]');
+        if (anchor?.getAttribute('data-link-handled') === 'self') return;
+      }
       const link = linkUnder(event);
       if (!link || link.kind === 'default') return;
 
       const desktop = isDesktopShell();
       if (link.kind === 'cards') {
-        const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
         // В браузере Ctrl/Cmd/Shift-клик — просьба открыть в новой вкладке.
         if (!desktop && newTab) return;
         event.preventDefault();
@@ -82,7 +93,6 @@ export function useLinkInterception(
       if (link.kind === 'internal') {
         if (!desktop) return;
         event.preventDefault();
-        const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
         if (newTab) openInNewTab(link.url);
         else navigate(link.url);
         return;

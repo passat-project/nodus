@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NO_PROJECT_SPACE_ID, ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
+import { MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS } from '@nodus/ui/components/message-scroller';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useFlashStore } from '../../../../shared/chat/jump-store.js';
@@ -226,7 +227,7 @@ export function ProjectFeed({
               : ui.chat.projectSpace.feedScrollToUnread
           }
           onClick={jumpToUnread}
-          className="absolute inset-e-4 bottom-4 size-[40px] rounded-full border border-[var(--card-border)] bg-surface-raised text-foreground shadow-md transition-[translate,scale,opacity,background-color,border-color] duration-200 hover:border-[var(--card-border-hover)] hover:bg-accent hover:text-foreground dark:border-foreground/25 dark:shadow-none dark:hover:border-foreground/40 [&_svg:not([class*='size-'])]:size-[20px]"
+          className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
         >
           {urgentUnreadCount > 0 ? (
             <Zap
