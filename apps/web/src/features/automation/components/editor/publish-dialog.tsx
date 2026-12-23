@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ProcessCategory,
   PublishWorkflowResult,
@@ -130,10 +130,27 @@ export function PublishDialog({
   // Сначала — несохранённая расстановка (места стоящих элементов сервер
   // берёт из сохранённой раскладки), затем публикация структуры.
   const [flushing, setFlushing] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const busy = flushing || publish.isPending;
+  const handleClose = () => {
+    if (!busy) onClose();
+  };
+
   const submit = async () => {
+    if (busy) return;
     setFlushing(true);
-    await flushLayoutAutosave(workflow.id);
-    setFlushing(false);
+    try {
+      await flushLayoutAutosave(workflow.id);
+    } finally {
+      if (mountedRef.current) setFlushing(false);
+    }
+    if (!mountedRef.current) return;
     publish.mutate(
       { baseVersion, document: doc, migrations },
       {
@@ -173,8 +190,14 @@ export function PublishDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
+    <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
+      <DialogContent
+        className="sm:max-w-lg"
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => {
+          if (busy) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{ui.automation.publishTitle}</DialogTitle>
         </DialogHeader>
@@ -270,10 +293,10 @@ export function PublishDialog({
         ) : null}
 
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={handleClose}>
             {ui.common.cancel}
           </Button>
-          <Button disabled={publish.isPending || flushing} onClick={() => void submit()}>
+          <Button disabled={busy} onClick={() => void submit()}>
             {ui.automation.publish}
           </Button>
         </div>

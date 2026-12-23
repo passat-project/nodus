@@ -1,4 +1,4 @@
-import type { NumberHostKind } from '@nodus/contracts';
+import type { CustomFieldBindings, NumberHostKind } from '@nodus/contracts';
 import {
   numberContainerReachable,
   numberCreateTriggerProblem,
@@ -14,16 +14,21 @@ import type { FieldDraft } from './field-draft.js';
 /** Вид записи привязки — для совместимости с «отдельно для». */
 export type BindingHostKindOf = (targetId: string) => NumberHostKind | null;
 
-const boundIds = (draft: FieldDraft) => [
-  ...draft.bindings.processTypeIds,
-  ...draft.bindings.projectTypeIds,
-  ...draft.bindings.nodeKindIds,
-];
+/** Идентификаторы всех привязок, участвующих в нумерации и формулах места:
+ *  типы процессов, типы проектов, виды папок и реестры. */
+export function counterBoundIds(bindings: CustomFieldBindings): string[] {
+  return [
+    ...bindings.processTypeIds,
+    ...bindings.projectTypeIds,
+    ...bindings.nodeKindIds,
+    ...(bindings.registryIds ?? []),
+  ];
+}
 
 /** Привязки, чьи записи не лежат в условиях счётчика (письмо — в папке,
  *  проект — в проекте): пока они отмечены, сохранить нельзя. */
 export function unreachableBindings(draft: FieldDraft, hostKindOf: BindingHostKindOf): string[] {
-  return boundIds(draft).filter((id) => {
+  return counterBoundIds(draft.bindings).filter((id) => {
     const host = hostKindOf(id);
     return (
       host !== null &&
@@ -34,7 +39,7 @@ export function unreachableBindings(draft: FieldDraft, hostKindOf: BindingHostKi
 
 /** «При создании» только у отмеченных типов: отвязанный тип теряет и его. */
 export function onCreateOf(draft: FieldDraft): string[] {
-  const bound = new Set(boundIds(draft));
+  const bound = new Set(counterBoundIds(draft.bindings));
   return draft.numberingOnCreate.filter((id) => bound.has(id));
 }
 
@@ -43,7 +48,7 @@ export function onCreateOf(draft: FieldDraft): string[] {
  *  месту или полями письма. Пока они есть, сохранить нельзя. */
 export function triggerProblems(draft: FieldDraft, hostKindOf: BindingHostKindOf): string[] {
   const onCreate = new Set(onCreateOf(draft));
-  return boundIds(draft).filter((id) => {
+  return counterBoundIds(draft.bindings).filter((id) => {
     const host = hostKindOf(id);
     if (host === null) return false;
     if (!numberHostHasButtons(host)) return !onCreate.has(id);

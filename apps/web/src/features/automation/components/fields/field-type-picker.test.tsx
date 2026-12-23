@@ -25,4 +25,13 @@ describe('выбор типа атрибута: право на справочн
     expect((list as HTMLButtonElement).disabled).toBe(false);
     expect(list.getAttribute('title')).toBe(ui.customFields.familyHints.list);
   });
+
+  it('при isCompany «Счётчик» недоступен с подсказкой kindCompanyUnavailable', () => {
+    render(<FieldTypePicker {...base} canManageDictionaries isCompany />);
+    const counter = screen.getByRole('radio', { name: ui.customFields.families.counter });
+    expect((counter as HTMLButtonElement).disabled).toBe(true);
+    expect(counter.getAttribute('title')).toBe(
+      ui.customFields.dialog.counter.kindCompanyUnavailable,
+    );
+  });
 });

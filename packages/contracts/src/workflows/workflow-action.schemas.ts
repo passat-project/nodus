@@ -6,6 +6,7 @@ import { customFieldValueSchema } from '../custom-fields/custom-field-values.js'
 import { transitionFormDraftSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
   transitionBlockReasonSchema,
+  workflowTransitionRulesDraftSchema,
   workflowTransitionRulesSchema,
   workflowValidatorDtoSchema,
 } from './workflow.schemas.js';
@@ -38,9 +39,9 @@ export const workflowDraftActionSchema = z.object({
    *  `action` («ждёт нажатия» — ставит задачу в «Мои действия»). */
   intent: workflowTransitionIntentSchema.optional(),
   sortOrder: z.number().int().min(0).max(2_147_483_647),
-  /** Кто видит и кто может нажать, проверки и шаги (#634): те же правила,
-   *  что у перехода (#430/#433) — шаги живут в одном месте, `rules.steps`. */
-  rules: workflowTransitionRulesSchema,
+  /** Кто видит и кто может нажать, проверки и шаги (#634): черновиковая схема
+   *  допускает пустой заголовок проверок до публикации. */
+  rules: workflowTransitionRulesDraftSchema,
   /** Окно при нажатии (конструктор форм #496), публикуется вместе с действием. */
   form: transitionFormDraftSchema.default({ enabled: false, sections: [] }),
 });
@@ -68,10 +69,11 @@ export function isActionFormSectionKind(kind: string): kind is ActionFormSection
   return (ACTION_FORM_SECTION_KINDS as readonly string[]).includes(kind);
 }
 
-/** Граница публикации: имя обязательно, окно — строгая форма; смысл при отсутствии трактуется как `service`. */
+/** Граница публикации: имя обязательно, правила и окно — строгие; смысл при отсутствии трактуется как `service`. */
 export const workflowDocActionSchema = workflowDraftActionSchema.extend({
   name: z.string().trim().min(1).max(40),
   intent: workflowTransitionIntentSchema.optional(),
+  rules: workflowTransitionRulesSchema,
   form: transitionFormSchema.default({ enabled: false, sections: [] }),
 });
 export type WorkflowDocAction = z.infer<typeof workflowDocActionSchema>;

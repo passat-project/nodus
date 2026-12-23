@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Role, RoleDepartmentRef, RoleMembers, UserRef } from '@nodus/contracts';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -92,16 +92,19 @@ export function useUpdateRole() {
       );
       return { previous };
     },
-    onError: (error, { id }, context) => {
+    onError: (error, { id, body }, context) => {
       if (context?.previous) {
+        const previous = context.previous;
+        // Откатываем только изменённые этим PATCH поля, чтобы не затереть
+        // параллельные переключения прав в матрице.
         queryClient.setQueryData<Role[]>(rolesKeys.list(), (roles) =>
           roles?.map((role) =>
             role.id === id
               ? {
                   ...role,
-                  name: context.previous!.name,
-                  description: context.previous!.description,
-                  permissions: context.previous!.permissions,
+                  ...(body.name !== undefined ? { name: previous.name } : {}),
+                  ...(body.description !== undefined ? { description: previous.description } : {}),
+                  ...(body.permissions !== undefined ? { permissions: previous.permissions } : {}),
                 }
               : role,
           ),
@@ -215,6 +218,7 @@ export function useToggleRoleMember() {
   };
   return useMutation({
     mutationKey: ROLE_MEMBER_MUTATION_KEY,
+    scope: { id: 'role-members' },
     mutationFn: ({ roleId, target, add }: ToggleRoleMemberVars) =>
       api<Role>(
         `/directory/roles/${roleId}/members/${target.kind === 'user' ? 'users' : 'departments'}/${target.ref.id}`,
@@ -222,17 +226,35 @@ export function useToggleRoleMember() {
       ),
     onMutate: async (vars) => {
       await queryClient.cancelQueries({ queryKey: rolesKeys.list() });
+      await queryClient.cancelQueries({ queryKey: roleMembersKey(vars.roleId) });
       apply(vars, vars.add);
     },
     onError: (error, vars) => {
       apply(vars, !vars.add);
       toastError(error);
     },
-    onSettled: (_data, _error, vars) => {
+    onSettled: () => {
       if (queryClient.isMutating({ mutationKey: ROLE_MEMBER_MUTATION_KEY }) === 1) {
-        void queryClient.invalidateQueries({ queryKey: rolesKeys.list() });
-        void queryClient.invalidateQueries({ queryKey: roleMembersKey(vars.roleId) });
+        void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
       }
     },
   });
+}
+
+/** Ключ строки поповера состава роли (`user:<id>` | `department:<id>`). */
+export function roleMemberKey(kind: RoleMemberTarget['kind'], id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** Строки состава указанной роли с запросом в полёте (их флажки временно недоступны). */
+export function usePendingRoleMembers(roleId: string): ReadonlySet<string> {
+  const pending = useMutationState({
+    filters: { mutationKey: ROLE_MEMBER_MUTATION_KEY, status: 'pending' },
+    select: (mutation) => mutation.state.variables as ToggleRoleMemberVars | undefined,
+  });
+  return new Set(
+    pending
+      .filter((vars): vars is ToggleRoleMemberVars => vars !== undefined && vars.roleId === roleId)
+      .map((vars) => roleMemberKey(vars.target.kind, vars.target.ref.id)),
+  );
 }

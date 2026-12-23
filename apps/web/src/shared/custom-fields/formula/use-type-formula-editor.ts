@@ -40,6 +40,8 @@ export function useTypeFormulaEditor({
   hostKind,
   targetType,
   targetMultiple = false,
+  selfFieldId,
+  targetFieldNumber,
   ownDefinitions,
   initial,
   allowRelated = false,
@@ -53,6 +55,10 @@ export function useTypeFormulaEditor({
   targetType: CustomFieldType;
   /** Множественный режим атрибута-ячейки (`settings.multiple`, #1748). */
   targetMultiple?: boolean;
+  /** Идентификатор самого целевого атрибута (исключается из источников и подсказок). */
+  selfFieldId?: string;
+  /** Внутренний номер целевого атрибута (для запрета прямой самоссылки). */
+  targetFieldNumber?: number;
   ownDefinitions: readonly CustomFieldDefinition[];
   initial: FormulaNode | null;
   /** Окно перехода: запись уже существует — связанные записи и цепочка
@@ -76,6 +82,11 @@ export function useTypeFormulaEditor({
   const loadedRef = useRef(false);
   const definitions = useCustomFieldDefinitions();
   const kinds = useNodeKinds();
+  const safeOwnDefinitions = useMemo(
+    () =>
+      selfFieldId ? ownDefinitions.filter((entry) => entry.id !== selfFieldId) : ownDefinitions,
+    [ownDefinitions, selfFieldId],
+  );
   const fieldNameByNumber = useMemo(
     () => fieldNameMapOf(definitions.data, ownDefinitions),
     [definitions.data, ownDefinitions],
@@ -97,7 +108,7 @@ export function useTypeFormulaEditor({
     () =>
       formulaSourceGroups({
         host: { kind: hostKind, id: 'type' },
-        ownDefinitions,
+        ownDefinitions: safeOwnDefinitions,
         allDefinitions: definitions.data ?? [],
         kinds: kinds.data ?? [],
         hasParent: true,
@@ -105,7 +116,7 @@ export function useTypeFormulaEditor({
         typeDefault: !allowRelated,
         allowCurrentUser,
       }),
-    [hostKind, ownDefinitions, definitions.data, kinds.data, allowRelated, allowCurrentUser],
+    [hostKind, safeOwnDefinitions, definitions.data, kinds.data, allowRelated, allowCurrentUser],
   );
 
   const refresh = useCallback(() => {
@@ -143,7 +154,6 @@ export function useTypeFormulaEditor({
       );
       setParse({ ast, error: null });
       setEmpty(count === 0);
-      setIssues([]);
       return true;
     },
     [openAggregateEditor, openLookupEditor, fieldNameByNumber],
@@ -167,6 +177,7 @@ export function useTypeFormulaEditor({
         hostKind,
         targetType,
         targetMultiple,
+        targetFieldNumber,
         allowRelated,
         allowCurrentUser,
       }),
@@ -176,6 +187,7 @@ export function useTypeFormulaEditor({
     hostKind,
     targetType,
     targetMultiple,
+    targetFieldNumber,
     definitions.data,
     allowRelated,
     allowCurrentUser,
@@ -203,7 +215,7 @@ export function useTypeFormulaEditor({
   };
 
   const updateAutocomplete = () => {
-    setAutocomplete(findTypeFormulaAutocomplete(rootRef.current, ownDefinitions));
+    setAutocomplete(findTypeFormulaAutocomplete(rootRef.current, safeOwnDefinitions));
   };
 
   const applyAutocomplete = (entry: CustomFieldDefinition) => {

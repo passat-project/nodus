@@ -8,6 +8,7 @@ import {
   draftDefinition,
   draftType,
   isListFamily,
+  pruneBindingFormulas,
   type DraftIssue,
   type FieldDraft,
 } from '../../lib/field-draft.js';
@@ -152,6 +153,7 @@ export function FieldDialogForm({
             onChange={(bindings) =>
               onChange({
                 bindings,
+                bindingFormulas: pruneBindingFormulas(draft.bindingFormulas, bindings),
                 // #815: флаг имеет смысл только с «Карточкой сотрудника».
                 ...(bindings.employeeCard ? {} : { requiredOnInvite: false }),
               })

@@ -11,9 +11,14 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 
 import { useCreateRole } from '../api/role-admin.js';
-import { useToggleRolePermission } from '../api/roles.js';
+import {
+  rolePermissionKey,
+  usePendingRolePermissions,
+  useToggleRolePermission,
+} from '../api/roles.js';
 import { useAuthStore } from '../auth-store.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { canActorGrantPermission } from './access-model.js';
 import { LockedBadge } from './access-matrix.js';
 import { DeleteRoleDialog, RenameRoleDialog } from './role-dialogs.js';
 import { RoleMembersPopover } from './role-members-popover.js';
@@ -52,16 +57,28 @@ export function RoleColumnHeader({
   const actorPermissions = useAuthStore((state) => state.user?.permissions);
   const create = useCreateRole();
   const toggle = useToggleRolePermission();
+  const pendingPermissions = usePendingRolePermissions();
+  const hasPendingForRole = [...pendingPermissions].some((key) => key.startsWith(`${role.id}:`));
   const openable = modulePermissions.filter(
     (permission) =>
-      (actorPermissions ?? []).includes(permission) && !role.permissions.includes(permission),
+      canActorGrantPermission(actorPermissions ?? [], permission) &&
+      !role.permissions.includes(permission),
   );
   const closable = modulePermissions.filter((permission) => role.permissions.includes(permission));
   const setAll = (permissions: readonly Permission[], granted: boolean) => {
     for (const permission of permissions) {
+      if (pendingPermissions.has(rolePermissionKey(role.id, permission))) continue;
       toggle.mutate({ roleId: role.id, permission, granted });
     }
   };
+  /** Имя копии роли с гарантией лимита ≤ 128 символов (схема контракта). */
+  const copyRoleName = (() => {
+    const full = ui.access.copyName(role.name);
+    if (full.length <= 128) return full;
+    const suffix = ui.access.copyName('');
+    const maxBase = Math.max(1, 128 - suffix.length);
+    return ui.access.copyName(role.name.slice(0, maxBase).trimEnd()).slice(0, 128);
+  })();
 
   return (
     <div className="flex w-full min-w-0 flex-col items-center gap-2">
@@ -91,12 +108,14 @@ export function RoleColumnHeader({
                     icon={<Check className="size-4 text-success" strokeWidth={2} />}
                     title={ui.access.openAll}
                     hint={ui.access.openAllHint}
+                    disabled={hasPendingForRole}
                     onSelect={() => setAll(openable, true)}
                   />
                   <MenuEntry
                     icon={<Lock className="size-4 text-danger" strokeWidth={2} />}
                     title={ui.access.closeAll}
                     hint={ui.access.closeAllHint}
+                    disabled={hasPendingForRole}
                     onSelect={() => setAll(closable, false)}
                   />
                 </>
@@ -113,11 +132,14 @@ export function RoleColumnHeader({
                 hint={ui.access.copyRoleHint}
                 onSelect={() =>
                   create.mutate({
-                    name: ui.access.copyName(role.name),
+                    name: copyRoleName,
                     description: role.description,
-                    // Системное право `core.admin` принадлежит только роли «Администратор» (#1639).
+                    // Системное право `core.admin` принадлежит только «Администратору» (#1639),
+                    // а прочие права копируются только если текущий актор вправе их выдавать.
                     permissions: role.permissions.filter(
-                      (permission) => permission !== Permission.CORE_ADMIN,
+                      (permission) =>
+                        permission !== Permission.CORE_ADMIN &&
+                        canActorGrantPermission(actorPermissions ?? [], permission),
                     ),
                   })
                 }

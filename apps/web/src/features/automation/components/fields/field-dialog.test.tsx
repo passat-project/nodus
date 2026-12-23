@@ -39,6 +39,7 @@ const fixtures = vi.hoisted(() => ({
 const spies = vi.hoisted(() => ({
   createField: vi.fn(),
   updateField: vi.fn(),
+  setCompanyValue: vi.fn(),
   createDictionary: vi.fn(),
   commitOptionDrafts: vi.fn(),
   invalidateDictionaries: vi.fn(),
@@ -52,14 +53,18 @@ vi.mock('../../../../shared/dictionaries/queries.js', () => ({
 vi.mock('../../api/custom-fields-api.js', () => ({
   useCreateCustomField: () => ({ mutateAsync: spies.createField }),
   useUpdateCustomField: () => ({ mutateAsync: spies.updateField }),
-  useSetCompanyValue: () => ({ mutateAsync: vi.fn() }),
+  useSetCompanyValue: () => ({ mutateAsync: spies.setCompanyValue }),
 }));
 
-vi.mock('../../api/dictionaries-api.js', () => ({
-  useCreateDictionary: () => ({ mutateAsync: spies.createDictionary }),
-  commitOptionDrafts: spies.commitOptionDrafts,
-  invalidateDictionaries: spies.invalidateDictionaries,
-}));
+vi.mock('../../api/dictionaries-api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/dictionaries-api.js')>();
+  return {
+    ...actual,
+    useCreateDictionary: () => ({ mutateAsync: spies.createDictionary }),
+    commitOptionDrafts: spies.commitOptionDrafts,
+    invalidateDictionaries: spies.invalidateDictionaries,
+  };
+});
 
 // Форма тянет пикер мест и пикер типов; для списка они не нужны, а
 // useFitCount требует ResizeObserver — подменяем пустышками.
@@ -205,6 +210,82 @@ describe('окно атрибута-списка: права на справоч
     expect(spies.updateField).toHaveBeenCalledWith({
       id: definition.id,
       body: { name: 'Новое название' },
+    });
+  });
+
+  it('при ошибке updateField (409) инвалидирует справочник в finally и синхронизирует ID новых вариантов', async () => {
+    const CREATED_ID = '50000000-0000-4000-8000-00000000000c';
+    spies.commitOptionDrafts.mockImplementation(async (_code, _orig, drafts: { id: string }[]) => {
+      const map = new Map<string, string>();
+      for (const d of drafts) {
+        if (d.id.startsWith('draft:')) map.set(d.id, CREATED_ID);
+      }
+      return map;
+    });
+    spies.updateField
+      .mockRejectedValueOnce(new Error('409 conflict'))
+      .mockResolvedValueOnce(undefined);
+
+    renderDialog([Permission.CUSTOM_FIELD_MANAGE, Permission.DICTIONARY_MANAGE]);
+
+    // Добавляем новый вариант и меняем имя, чтобы спровоцировать 409 на updateField.
+    const addInput = screen.getByPlaceholderText(ui.customFields.dialog.optionPlaceholder);
+    fireEvent.change(addInput, { target: { value: 'В' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText(ui.customFields.dialog.name), {
+      target: { value: 'Конфликтное имя' },
+    });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(spies.updateField).toHaveBeenCalledTimes(1));
+    // В finally справочники инвалидированы несмотря на падение updateField.
+    expect(spies.invalidateDictionaries).toHaveBeenCalledTimes(1);
+
+    // Исправляем имя и сохраняем повторно: новый вариант уже имеет серверный CREATED_ID (не draft:).
+    fireEvent.change(screen.getByLabelText(ui.customFields.dialog.name), {
+      target: { value: 'Уникальное имя' },
+    });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(spies.updateField).toHaveBeenCalledTimes(2));
+    const secondCallOriginal = spies.commitOptionDrafts.mock.calls[1]?.[1] as DictionaryItem[];
+    const secondCallDrafts = spies.commitOptionDrafts.mock.calls[1]?.[2] as { id: string }[];
+    expect(secondCallDrafts.some((opt) => opt.id.startsWith('draft:'))).toBe(false);
+    expect(secondCallDrafts.map((opt) => opt.id)).toContain(CREATED_ID);
+    expect(secondCallOriginal.map((opt) => opt.id)).toContain(CREATED_ID);
+  });
+
+  it('при ошибке updateField после commitOptionDrafts кнопка «Сохранить» остаётся активной для несохранённого defaultValue', async () => {
+    const CREATED_ID = '50000000-0000-4000-8000-00000000000d';
+    spies.commitOptionDrafts.mockImplementation(async (_code, _orig, drafts: { id: string }[]) => {
+      const map = new Map<string, string>();
+      for (const d of drafts) {
+        if (d.id.startsWith('draft:')) map.set(d.id, CREATED_ID);
+      }
+      return map;
+    });
+    spies.updateField.mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(undefined);
+
+    renderDialog([Permission.CUSTOM_FIELD_MANAGE, Permission.DICTIONARY_MANAGE]);
+
+    const addInput = screen.getByPlaceholderText(ui.customFields.dialog.optionPlaceholder);
+    fireEvent.change(addInput, { target: { value: 'Новый по умолч.' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+    // Отмечаем только что добавленный вариант значением по умолчанию (других полей не трогаем).
+    const defaultButtons = screen.getAllByRole('checkbox', {
+      name: ui.customFields.dialog.optionDefault,
+    });
+    fireEvent.click(defaultButtons.at(-1)!);
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(spies.updateField).toHaveBeenCalledTimes(1));
+    // Кнопка «Сохранить» НЕ должна заблокироваться: defaultValue ещё не сохранён на сервере.
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(spies.updateField).toHaveBeenCalledTimes(2));
+    expect(spies.updateField.mock.calls[1]?.[0]).toMatchObject({
+      body: expect.objectContaining({ defaultValue: { kind: 'static', value: CREATED_ID } }),
     });
   });
 });

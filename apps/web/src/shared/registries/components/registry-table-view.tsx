@@ -282,6 +282,8 @@ export function RegistryTableView({
           label={registry.name}
           rowMenu={rowMenu}
           isLoading={rowsQuery.isLoading}
+          isError={rowsQuery.isError}
+          onRetry={() => void rowsQuery.refetch()}
           hasNextPage={rowsQuery.hasNextPage}
           isFetchingNextPage={rowsQuery.isFetchingNextPage}
           onLoadMore={() => void rowsQuery.fetchNextPage()}

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldType,
@@ -72,6 +73,13 @@ export function TypeFormulaDialog({
 }) {
   const resultType = (definition?.type ?? targetType)!;
   const resultMultiple = definition ? isMultipleCustomField(definition) : Boolean(targetMultiple);
+  // Исключаем сам целевой атрибут из списка доступных источников (включая ВПР),
+  // чтобы редактор не предлагал прямую самоссылку.
+  const availableOwnDefinitions = useMemo(
+    () =>
+      definition ? ownDefinitions.filter((entry) => entry.id !== definition.id) : ownDefinitions,
+    [definition, ownDefinitions],
+  );
   const {
     rootRef,
     definitions,
@@ -102,7 +110,9 @@ export function TypeFormulaDialog({
     hostKind,
     targetType: resultType,
     targetMultiple: resultMultiple,
-    ownDefinitions,
+    selfFieldId: definition?.id,
+    targetFieldNumber: definition && definition.number > 0 ? definition.number : undefined,
+    ownDefinitions: availableOwnDefinitions,
     initial,
     allowRelated,
     allowCurrentUser,
@@ -201,7 +211,7 @@ export function TypeFormulaDialog({
         <FormulaLookupDialog
           open
           initial={lookupDialog.initial}
-          ownDefinitions={ownDefinitions}
+          ownDefinitions={availableOwnDefinitions}
           allDefinitions={definitions.data ?? []}
           onClose={closeLookupDialog}
           onApply={applyLookup}

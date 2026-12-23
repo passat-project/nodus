@@ -78,11 +78,24 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     expect(draftType(emptyDraft)).toBeNull();
   });
 
-  it('смена семейства сбрасывает настройки и умолчание прежнего типа', () => {
-    const number = { ...withFamily(emptyDraft, 'number'), defaultMode: 'static' as const };
+  it('смена семейства сбрасывает настройки, умолчание, формулы мест, глобальное значение и numberingNext', () => {
+    const number = {
+      ...withFamily(emptyDraft, 'number'),
+      defaultMode: 'static' as const,
+      companyValue: 42,
+      companyRefs: [
+        { kind: 'project' as const, id: ID, name: 'П', avatarUrl: null, archived: false },
+      ],
+      bindingFormulas: { [ID]: { kind: 'literal' as const, value: 1 } },
+      numberingNext: 15,
+    };
     const text = withFamily(number, 'text');
     expect(text.settings).toEqual({});
     expect(text.defaultMode).toBe('none');
+    expect(text.companyValue).toBeNull();
+    expect(text.companyRefs).toEqual([]);
+    expect(text.bindingFormulas).toEqual({});
+    expect(text.numberingNext).toBeNull();
     expect(withFamily(emptyDraft, 'number').settings).toEqual({ precision: 0 });
   });
 

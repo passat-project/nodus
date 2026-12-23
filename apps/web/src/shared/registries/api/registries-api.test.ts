@@ -168,6 +168,47 @@ describe('registryKeys и query-хуки реестров (#636)', () => {
       `/registries/${REGISTRY_ID}/rows/lookup?search=%D0%B0%D0%BB%D1%8C%D1%84%D0%B0`,
     );
   });
+
+  it('placeholderData сохраняет строки при смене поиска того же реестра и сбрасывает при переключении реестра', async () => {
+    const OTHER_REG_ID = '99999999-9999-4999-8999-999999999999';
+    const { wrapper } = createWrapper();
+    let resolveSearch!: (value: unknown) => void;
+    let resolveOther!: (value: unknown) => void;
+
+    apiMock
+      .mockResolvedValueOnce({ items: [ROW_FIXTURE], nextCursor: null, totalCount: 1 })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSearch = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOther = resolve;
+          }),
+      );
+
+    const { result, rerender } = renderHook(
+      ({ id, search }: { id: string; search?: string }) => useRegistryRows(id, { search }),
+      { initialProps: { id: REGISTRY_ID, search: '' }, wrapper },
+    );
+
+    await waitFor(() => expect(result.current.data?.pages[0]?.items).toEqual([ROW_FIXTURE]));
+
+    // Смена поиска внутри того же реестра удерживает предыдущие строки как placeholder.
+    rerender({ id: REGISTRY_ID, search: 'фильтр' });
+    expect(result.current.data?.pages[0]?.items).toEqual([ROW_FIXTURE]);
+    resolveSearch({ items: [ROW_FIXTURE], nextCursor: null, totalCount: 1 });
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+
+    // Переключение на другой реестр НЕ показывает строки прежнего реестра.
+    rerender({ id: OTHER_REG_ID, search: '' });
+    expect(result.current.data).toBeUndefined();
+    resolveOther({ items: [], nextCursor: null, totalCount: 0 });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  });
 });
 
 describe('mutation-хуки реестров и строк (#636)', () => {

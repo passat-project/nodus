@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { CustomFieldDefinition } from '@nodus/contracts';
+import type { CustomFieldDefinition, DictionaryItem } from '@nodus/contracts';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -13,10 +13,7 @@ import {
 } from '@nodus/ui/components/dialog';
 
 import { useCanManageDictionaries } from '../../../../shared/custom-fields/use-can-manage-dictionaries.js';
-import {
-  fetchDictionaryItems,
-  useDictionaryItems,
-} from '../../../../shared/dictionaries/queries.js';
+import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import {
   useCreateCustomField,
   useSetCompanyValue,
@@ -24,8 +21,9 @@ import {
 } from '../../api/custom-fields-api.js';
 import {
   commitOptionDrafts,
+  createListDictionary,
   invalidateDictionaries,
-  updateDictionaryItem,
+  syncCommittedOptions,
   useCreateDictionary,
 } from '../../api/dictionaries-api.js';
 import {
@@ -101,6 +99,7 @@ export function FieldDialog({
   }
   const [errors, setErrors] = useState<Errors>({});
   const [suggestion, setSuggestion] = useState<{ definitionId: string; name: string } | null>(null);
+  const [committedItems, setCommittedItems] = useState<DictionaryItem[] | null>(null);
   const [pending, setPending] = useState(false);
 
   const readOnly = !canManage;
@@ -108,8 +107,9 @@ export function FieldDialog({
   // создании, и в правке вариантов (#491). Сервер — истина (I8), здесь —
   // честный UX: тип недоступен, варианты только для чтения.
   const canManageDictionaries = useCanManageDictionaries();
+  const baseItems = committedItems ?? items.data ?? [];
   const keptIds = new Set(draft?.options.map((option) => option.id));
-  const removedOptions = (items.data ?? []).filter((item) => !keptIds.has(item.id)).length;
+  const removedOptions = baseItems.filter((item) => !keptIds.has(item.id)).length;
   const shared =
     definition?.settings.dictionaryId !== undefined &&
     definitions.filter((d) => d.settings.dictionaryId === definition.settings.dictionaryId).length >
@@ -156,26 +156,20 @@ export function FieldDialog({
     const type = draftType(draft)!;
     setPending(true);
     setErrors({});
+    let optionsTouched = false;
     try {
       if (!definition) {
         let dictionaryId: string | undefined;
         let defaultValue = scalarDefault(draft);
         if (isListFamily(draft.family)) {
-          const dictionary = await createDictionary.mutateAsync({
-            name: draft.name.trim(),
-            items: draft.options.map((option) => option.name.trim()),
-          });
-          const created = await fetchDictionaryItems(dictionary.code);
-          const ids = new Map(draft.options.map((option, i) => [option.id, created[i]?.id ?? '']));
-          // Цвета новых вариантов: POST справочника принимает только имена.
-          for (const [index, option] of draft.options.entries()) {
-            const item = created[index];
-            if (item && option.color) {
-              await updateDictionaryItem(dictionary.code, item.id, { color: option.color });
-            }
-          }
-          dictionaryId = dictionary.id;
-          defaultValue = listDefault(draft, type, ids);
+          optionsTouched = true;
+          const createdList = await createListDictionary(
+            createDictionary.mutateAsync,
+            draft.name,
+            draft.options,
+          );
+          dictionaryId = createdList.dictionaryId;
+          defaultValue = listDefault(draft, type, createdList.ids);
         }
         const body = createBody(
           type === 'money' && !draft.settings.currencyId
@@ -184,7 +178,7 @@ export function FieldDialog({
           { dictionaryId, defaultValue },
         );
         const saved = await createField.mutateAsync(body);
-        if (draft.isCompany && draft.companyValue !== null) {
+        if (draft.isCompany && !isListFamily(draft.family) && draft.companyValue !== null) {
           await setCompanyValue.mutateAsync({
             fieldId: saved.id,
             value: draft.companyValue,
@@ -197,9 +191,25 @@ export function FieldDialog({
       let defaultValue = scalarDefault(draft);
       if (code && isListFamily(draft.family)) {
         if (canManageDictionaries) {
-          const ids = await commitOptionDrafts(code, items.data ?? [], draft.options);
+          optionsTouched = true;
+          const ids = await commitOptionDrafts(code, baseItems, draft.options);
           defaultValue = listDefault(draft, type, ids);
-          invalidateDictionaries(queryClient);
+          // Синхронизируем черновик созданными серверными ID до PATCH, чтобы повторный
+          // «Сохранить» после 409 не дублировал и не удалял варианты; в эталоне обновляем
+          // только `options` (не перетирая `defaultOptionIds`, пока PATCH ещё не прошёл).
+          const synced = syncCommittedOptions(
+            definition.settings.dictionaryId ?? '',
+            draft.options,
+            draft.defaultOptionIds,
+            ids,
+          );
+          setCommittedItems(synced.items);
+          setDraft((current) =>
+            current
+              ? { ...current, options: synced.options, defaultOptionIds: synced.defaultOptionIds }
+              : current,
+          );
+          setInitial((current) => (current ? { ...current, options: synced.options } : current));
         } else {
           // Без права варианты только для чтения: id уже серверные —
           // умолчание сохраняем, иначе PATCH молча сотрёт его (#491).
@@ -221,6 +231,7 @@ export function FieldDialog({
       setErrors(mapped.errors);
       if (mapped.suggestion !== undefined) setSuggestion(mapped.suggestion);
     } finally {
+      if (optionsTouched) invalidateDictionaries(queryClient);
       setPending(false);
     }
   }
@@ -254,6 +265,7 @@ export function FieldDialog({
               disabled={readOnly || pending}
               canManageDictionaries={canManageDictionaries}
               employeeCard={draft?.bindings.employeeCard ?? false}
+              isCompany={draft?.isCompany ?? false}
               onChange={(family) =>
                 setDraft((current) => {
                   const next = withFamily(current ?? emptyDraft, family);

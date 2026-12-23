@@ -279,4 +279,68 @@ describe('RoleMembersPopover (#1632, #1639)', () => {
     await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(1));
     expect(screen.getAllByRole('checkbox')[0]).toHaveProperty('disabled', true);
   });
+
+  it('показывает ошибку загрузки с кнопкой «Повторить» и дизейблит строку во время запроса', async () => {
+    useAuthStore.setState({
+      status: 'authenticated',
+      user: {
+        id: 'me-1',
+        email: 'admin@nodus.by',
+        displayName: 'Администратор',
+        permissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+      },
+    });
+    const { api } = await import('../api-client.js');
+    let failMembers = true;
+    let resolveToggle!: (value: Role) => void;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      const url = String(path);
+      const method = (init as { method?: string } | undefined)?.method ?? 'GET';
+      if (url === `/directory/roles/${ROLE.id}/members`) {
+        if (failMembers) throw new Error('network');
+        return { users: [], departments: [] };
+      }
+      if (url.startsWith('/directory/users')) {
+        return {
+          items: [makeUser(1, { id: 'u-1', displayName: 'Антонов Антон' })],
+          nextCursor: null,
+        };
+      }
+      if (url.startsWith('/directory/departments')) return DEPARTMENTS;
+      if (url.includes(`/directory/roles/${ROLE.id}/members/users/`) && method === 'PUT') {
+        return new Promise<Role>((resolve) => {
+          resolveToggle = resolve;
+        });
+      }
+      return ROLE;
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RoleMembersPopover role={ROLE} canManage />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: `${ui.access.membersAdd}: ${ROLE.name}` }));
+
+    expect(await screen.findByText(ui.common.loadError)).toBeTruthy();
+    failMembers = false;
+    fireEvent.click(screen.getByRole('button', { name: ui.access.retry }));
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'Антонов Антон' });
+    fireEvent.click(checkbox);
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Антонов Антон' })).toHaveProperty(
+        'disabled',
+        true,
+      ),
+    );
+    resolveToggle(ROLE);
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Антонов Антон' })).toHaveProperty(
+        'disabled',
+        false,
+      ),
+    );
+  });
 });

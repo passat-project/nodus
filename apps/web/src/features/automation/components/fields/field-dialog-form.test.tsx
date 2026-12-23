@@ -159,23 +159,35 @@ describe('место использования «Карточка сотруд�
     expect(screen.getByText(ui.customFields.dialog.defaultValue)).not.toBeNull();
   });
 
-  it('«Глобальная переменная» очищает bindings вместе с карточкой', () => {
-    const onChange = renderWith(employeeDraft);
+  it('«Глобальная переменная» очищает bindings вместе с карточкой и bindingFormulas', () => {
+    const onChange = renderWith({
+      ...employeeDraft,
+      bindingFormulas: {
+        '30000000-0000-4000-8000-000000000001': { kind: 'literal', value: 'x' },
+      },
+    });
     fireEvent.click(screen.getByRole('radio', { name: /Глобальная переменная/ }));
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         isCompany: true,
         bindings: expect.objectContaining({ employeeCard: false }),
+        bindingFormulas: {},
       }),
     );
   });
 
-  it('галочка «Карточка сотрудника» снимается кликом — bindings уходят в onChange', () => {
-    const onChange = renderWith(employeeDraft);
+  it('галочка «Карточка сотрудника» снимается кликом — bindings и очищенные bindingFormulas уходят в onChange', () => {
+    const onChange = renderWith({
+      ...employeeDraft,
+      bindingFormulas: {
+        '30000000-0000-4000-8000-000000000001': { kind: 'literal', value: 'orphan' },
+      },
+    });
     fireEvent.click(screen.getByRole('checkbox', { name: /Карточка сотрудника/ }));
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         bindings: expect.objectContaining({ employeeCard: false }),
+        bindingFormulas: {},
         requiredOnInvite: false,
       }),
     );

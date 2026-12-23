@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   PressConfigDraft,
   PressOrder,
@@ -32,6 +33,48 @@ function defaultPress(): PressConfigDraft {
     order: 'parallel',
     excludeAuthor: true,
   };
+}
+
+/** Поле ввода числа участников кворума: держит промежуточный строковый ввод
+ *  локально, в стор записывает только валидные целые в диапазоне 1..100,
+ *  а на потере фокуса синхронизируется обратно с сохранённым значением. */
+function QuorumCountInput({
+  count,
+  disabled,
+  onCommit,
+}: {
+  count: number;
+  disabled: boolean;
+  onCommit: (next: number) => void;
+}) {
+  const [raw, setRaw] = useState(() => String(count));
+  const [prevCount, setPrevCount] = useState(count);
+  if (count !== prevCount) {
+    setPrevCount(count);
+    setRaw(String(count));
+  }
+
+  return (
+    <Input
+      type="number"
+      min={1}
+      max={100}
+      value={raw}
+      disabled={disabled}
+      aria-label={ui.automation.press.quorumCountLabel}
+      onChange={(event) => {
+        const next = event.target.value;
+        setRaw(next);
+        if (/^\d+$/.test(next)) {
+          const parsed = Number(next);
+          if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 100) {
+            onCommit(parsed);
+          }
+        }
+      }}
+      onBlur={() => setRaw(String(count))}
+    />
+  );
 }
 
 /** Раздел кнопки «Кнопку жмут несколько» (#434, ADR-0025 п.5). */
@@ -106,16 +149,11 @@ export function TransitionPressSection({
           onChange={(kind) => setQuorum(kind as PressQuorum['kind'])}
         />
         {press.quorum.kind === 'count' ? (
-          <Input
-            type="number"
-            min={1}
-            max={100}
-            value={press.quorum.count}
+          <QuorumCountInput
+            key={transition.id}
+            count={press.quorum.count}
             disabled={readOnly}
-            aria-label={ui.automation.press.quorumCountLabel}
-            onChange={(event) =>
-              set({ ...press, quorum: { kind: 'count', count: Number(event.target.value) } })
-            }
+            onCommit={(count) => set({ ...press, quorum: { kind: 'count', count } })}
           />
         ) : null}
       </PanelField>

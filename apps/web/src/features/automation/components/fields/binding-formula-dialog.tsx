@@ -20,13 +20,19 @@ export function BindingFormulaDialog({
   onClose: () => void;
 }) {
   const all = useCustomFieldDefinitions();
-  const ownDefinitions = (all.data ?? []).filter((entry) =>
-    hostKind === 'task' || hostKind === 'letter'
-      ? entry.bindings.processTypeIds.includes(targetId)
-      : hostKind === 'project'
-        ? entry.bindings.projectTypeIds.includes(targetId)
-        : entry.bindings.nodeKindIds.includes(targetId),
-  );
+  const ownDefinitions = (all.data ?? []).filter((entry) => {
+    if (entry.id === definition.id) return false;
+    if (hostKind === 'task' || hostKind === 'letter') {
+      return entry.bindings.processTypeIds.includes(targetId);
+    }
+    if (hostKind === 'project') {
+      return entry.bindings.projectTypeIds.includes(targetId);
+    }
+    if (hostKind === 'registry_row') {
+      return entry.bindings.registryIds.includes(targetId);
+    }
+    return entry.bindings.nodeKindIds.includes(targetId);
+  });
   return (
     <TypeFormulaDialog
       open

@@ -205,21 +205,26 @@ function elementOf(field: BuilderField<TransitionExtra>): TransitionWindowElemen
 
 export function transitionFromBuilder(form: Form, value: BuilderValue<TransitionExtra>): Form {
   const fieldElements: TransitionWindowElement[] = [];
+  // Ключи полей, реально попавших в раздел `fields`, чтобы не тащить осиротевшие формулы.
+  const includedFieldKeys = new Set<string>();
   const blocks: BuilderBlock<TransitionExtra>[] = [];
   for (const item of value.items) {
     if (isFormDecor(item)) {
-      if (blocks.length === 0) fieldElements.push(item);
+      fieldElements.push(item);
       continue;
     }
     if (item.kind === 'block') {
       blocks.push(item);
       continue;
     }
-    if (blocks.length === 0) fieldElements.push(elementOf(item));
+    fieldElements.push(elementOf(item));
+    includedFieldKeys.add(item.key);
   }
   const formulas = Object.fromEntries(
     value.items.flatMap((item) =>
-      item.kind === 'field' && item.extra.formula ? [[item.key, item.extra.formula]] : [],
+      item.kind === 'field' && item.extra.formula && includedFieldKeys.has(item.key)
+        ? [[item.key, item.extra.formula]]
+        : [],
     ),
   ) as Record<string, FormulaNode>;
   const sections: TransitionFormSectionDraft[] = [

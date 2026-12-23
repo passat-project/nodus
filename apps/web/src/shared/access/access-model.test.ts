@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { Role } from '@nodus/contracts';
 import { Permission, ui } from '@nodus/contracts';
 
-import { catalogRows, isLockedRole, orderColumns, roleCell } from './access-model.js';
+import {
+  canActorGrantPermission,
+  catalogRows,
+  isLockedRole,
+  orderColumns,
+  roleCell,
+} from './access-model.js';
 
 /** Чистая модель матрицы прав (#379): порядок столбцов, причины
  *  недоступности ячейки, состав строк «Автоматизации». */
@@ -36,6 +42,20 @@ describe('access-model (#379)', () => {
   it('isLockedRole: только код администратора', () => {
     expect(isLockedRole(admin)).toBe(true);
     expect(isLockedRole(role({ code: 'head' }))).toBe(false);
+  });
+
+  it('canActorGrantPermission: прямое владение и делегирование операционных прав через core.admin', () => {
+    expect(canActorGrantPermission([Permission.WORKFLOW_MANAGE], Permission.WORKFLOW_MANAGE)).toBe(
+      true,
+    );
+    expect(canActorGrantPermission([], Permission.WORKFLOW_MANAGE)).toBe(false);
+    expect(canActorGrantPermission([Permission.CORE_ADMIN], Permission.ABSENCE_APPROVE)).toBe(true);
+    expect(
+      canActorGrantPermission([Permission.CORE_ADMIN], Permission.CORRESPONDENCE_REGISTER),
+    ).toBe(true);
+    expect(canActorGrantPermission([Permission.CORE_ADMIN], Permission.PROJECT_VIEW_SECRET)).toBe(
+      false,
+    );
   });
 
   it('catalogRows("automation"): права в порядке матрицы (включая проекты #52)', () => {
@@ -124,6 +144,15 @@ describe('access-model (#379)', () => {
         roleCell({
           ...base,
           permission: Permission.PROJECT_VIEW_SECRET,
+          role: role(),
+          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+        }),
+      ).toEqual({ granted: false, disabled: true, hint: ui.access.notHeldHint });
+      // Право core.admin нельзя выдавать другим ролям даже самому администратору.
+      expect(
+        roleCell({
+          ...base,
+          permission: Permission.CORE_ADMIN,
           role: role(),
           actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
         }),

@@ -20,6 +20,7 @@ export function FieldTypePicker({
   disabled,
   canManageDictionaries,
   employeeCard,
+  isCompany,
   onChange,
 }: {
   value: FieldFamily | null;
@@ -29,6 +30,8 @@ export function FieldTypePicker({
   canManageDictionaries: boolean;
   /** Отмечена «Карточка сотрудника» (#814): счётчик ей недоступен. */
   employeeCard?: boolean;
+  /** Выбран режим глобальной переменной: счётчик ей недоступен. */
+  isCompany?: boolean;
   onChange: (family: FieldFamily) => void;
 }) {
   const projectsReady = projectsAvailable();
@@ -41,15 +44,17 @@ export function FieldTypePicker({
         className="-mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1"
       >
         {FIELD_FAMILIES.map((family) => {
-          const unavailableReason: keyof typeof ui.customFields.typeUnavailable | null =
+          const unavailableHint: string | null =
             family === 'project' && !projectsReady
-              ? 'project'
+              ? ui.customFields.typeUnavailable.project
               : family === 'list' && !canManageDictionaries
-                ? 'dictionaries'
+                ? ui.customFields.typeUnavailable.dictionaries
                 : family === 'counter' && employeeCard
-                  ? 'counterEmployee'
-                  : null;
-          const unavailable = unavailableReason !== null;
+                  ? ui.customFields.typeUnavailable.counterEmployee
+                  : family === 'counter' && isCompany
+                    ? ui.customFields.dialog.counter.kindCompanyUnavailable
+                    : null;
+          const unavailable = unavailableHint !== null;
           const active = value === family;
           const off = disabled || unavailable || (locked && !active);
           return (
@@ -60,11 +65,10 @@ export function FieldTypePicker({
               aria-checked={active}
               disabled={off}
               title={
-                unavailableReason
-                  ? ui.customFields.typeUnavailable[unavailableReason]
-                  : locked && !active
-                    ? ui.customFields.dialog.typeLocked
-                    : ui.customFields.familyHints[family]
+                unavailableHint ??
+                (locked && !active
+                  ? ui.customFields.dialog.typeLocked
+                  : ui.customFields.familyHints[family])
               }
               onClick={() => onChange(family)}
               className={cn(

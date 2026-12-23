@@ -2,13 +2,20 @@ import { Plus, Search } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Role } from '@nodus/contracts';
 import { Permission, filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { usePrefetchRoleMembers, useRoleMembers, useToggleRoleMember } from '../api/role-admin.js';
+import {
+  roleMemberKey,
+  usePendingRoleMembers,
+  usePrefetchRoleMembers,
+  useRoleMembers,
+  useToggleRoleMember,
+} from '../api/role-admin.js';
 import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
@@ -44,6 +51,7 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
   const people = useActiveUsersList({ enabled: open && activeTab === 'users' });
   const tree = useDepartmentTreeManagement();
   const toggle = useToggleRoleMember();
+  const pendingMembers = usePendingRoleMembers(role.id);
 
   const memberUsersList = useMemo(() => members.data?.users ?? [], [members.data?.users]);
   const activeUsersList = useMemo(() => people.data?.items ?? [], [people.data?.items]);
@@ -68,6 +76,9 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
   }, [memberDepartments, text, tree.data]);
 
   const usersLoading = members.isPending || (people.isPending && userGroups.selected.length === 0);
+  const usersError = members.isError || people.isError;
+  const departmentsLoading = members.isPending || tree.isPending;
+  const departmentsError = members.isError || tree.isError;
   const hasUsers = userGroups.selected.length > 0 || userGroups.others.length > 0;
   const hasDepartments = departmentGroups.selected.length > 0 || departmentGroups.others.length > 0;
 
@@ -75,7 +86,7 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
     <Row
       key={user.id}
       on={user.selected}
-      disabled={!canEdit || !members.data}
+      disabled={!canEdit || !members.data || pendingMembers.has(roleMemberKey('user', user.id))}
       label={withoutPatronymic(user.displayName)}
       hint={user.positionName ?? undefined}
       leading={
@@ -155,6 +166,13 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
           {activeTab === 'users' ? (
             usersLoading ? (
               <LoadingSkeleton />
+            ) : usersError ? (
+              <LoadError
+                onRetry={() => {
+                  if (members.isError) void members.refetch();
+                  if (people.isError) void people.refetch();
+                }}
+              />
             ) : !hasUsers ? (
               <Empty />
             ) : (
@@ -166,8 +184,15 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
                 {userGroups.others.map(renderUserRow)}
               </>
             )
-          ) : members.isPending ? (
+          ) : departmentsLoading ? (
             <LoadingSkeleton />
+          ) : departmentsError ? (
+            <LoadError
+              onRetry={() => {
+                if (members.isError) void members.refetch();
+                if (tree.isError) void tree.refetch();
+              }}
+            />
           ) : !hasDepartments ? (
             <Empty />
           ) : (
@@ -176,7 +201,11 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
                 <Row
                   key={dep.id}
                   on
-                  disabled={!canEdit || !members.data}
+                  disabled={
+                    !canEdit ||
+                    !members.data ||
+                    pendingMembers.has(roleMemberKey('department', dep.id))
+                  }
                   label={dep.name}
                   indent={0}
                   onToggle={() =>
@@ -195,7 +224,11 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
                 <Row
                   key={dep.id}
                   on={false}
-                  disabled={!canEdit || !members.data}
+                  disabled={
+                    !canEdit ||
+                    !members.data ||
+                    pendingMembers.has(roleMemberKey('department', dep.id))
+                  }
                   label={dep.name}
                   indent={dep.depth}
                   onToggle={() =>
@@ -231,6 +264,18 @@ function LoadingSkeleton() {
 function Empty() {
   return (
     <p className="px-2 py-6 text-center text-xs text-muted-foreground">{ui.access.notFound}</p>
+  );
+}
+
+/** Состояние ошибки загрузки состава или справочников с кнопкой повтора. */
+function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
+      <p className="text-xs text-muted-foreground">{ui.common.loadError}</p>
+      <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+        {ui.access.retry}
+      </Button>
+    </div>
   );
 }
 

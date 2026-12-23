@@ -39,15 +39,13 @@ export function RuleEventEditor({
     event.kind === 'registry_row_deleted';
   const { data: registries = [] } = useRegistries({ enabled: !readOnly || isRegistryEvent });
   const stages = doc.stages;
-  const make = (kind: (typeof RECORD_RULE_EVENTS)[number]): WorkflowRuleEvent => {
+  /** Создаёт заготовку события; возвращает null, если обязательный справочник пуст. */
+  const make = (kind: (typeof RECORD_RULE_EVENTS)[number]): WorkflowRuleEvent | null => {
     switch (kind) {
       case 'stage_reached':
-        return { kind, stageId: stages[0]?.id ?? '' };
+        return stages[0]?.id ? { kind, stageId: stages[0].id } : null;
       case 'field_changed':
-        return {
-          kind,
-          field: definitions[0] ? customFieldKey(definitions[0].id) : ('cf.' as never),
-        };
+        return definitions[0] ? { kind, field: customFieldKey(definitions[0].id) } : null;
       case 'registry_row_created':
       case 'registry_row_updated':
       case 'registry_row_deleted':
@@ -61,7 +59,10 @@ export function RuleEventEditor({
       <Select
         value={event.kind}
         disabled={readOnly}
-        onValueChange={(kind) => onChange(make(kind as (typeof RECORD_RULE_EVENTS)[number]))}
+        onValueChange={(kind) => {
+          const next = make(kind as (typeof RECORD_RULE_EVENTS)[number]);
+          if (next) onChange(next);
+        }}
       >
         <SelectTrigger className="w-56 min-w-0" aria-label={r.rowEvent}>
           <SelectValue />
@@ -71,7 +72,10 @@ export function RuleEventEditor({
             <SelectItem
               key={kind}
               value={kind}
-              disabled={kind === 'field_changed' && definitions.length === 0}
+              disabled={
+                (kind === 'stage_reached' && stages.length === 0) ||
+                (kind === 'field_changed' && definitions.length === 0)
+              }
             >
               {r.events[kind]}
             </SelectItem>

@@ -158,6 +158,27 @@ export const workflowValidatorSchema = z.discriminatedUnion('kind', [
 export type WorkflowValidator = z.infer<typeof workflowValidatorSchema>;
 export type WorkflowValidatorKind = WorkflowValidator['kind'];
 
+/** Черновиковая схема валидаторов в редакторе: допускает пустой `title` у
+ *  проверок `records`/`formula` на время редактирования (пустую подпись ловит
+ *  `checkWorkflowDocument` кодом `condition_title_empty`, а на границе
+ *  публикации действует строгая `workflowValidatorSchema`). */
+export const workflowValidatorDraftSchema = z.discriminatedUnion('kind', [
+  ...LEGACY_VALIDATOR_OPTIONS,
+  z.object({
+    kind: z.literal('records'),
+    title: z.string().max(CONDITION_LIMITS.titleLength),
+    query: conditionQuerySchema,
+    override: gateOverridePolicySchema.default(DEFAULT_GATE_OVERRIDE),
+  }),
+  z.object({
+    kind: z.literal('formula'),
+    title: z.string().max(CONDITION_LIMITS.titleLength),
+    formula: formulaNodeSchema,
+    override: gateOverridePolicySchema.default(DEFAULT_GATE_OVERRIDE),
+  }),
+]);
+export type WorkflowValidatorDraft = z.infer<typeof workflowValidatorDraftSchema>;
+
 /** Валидатор в DTO доступности (кнопка/действие карточки): records/formula
  *  БЕЗ настройки обхода — `override.extraUserIds` (до 50 uuid сотрудников)
  *  не должен уходить каждому, кто видит карточку; обходит ли актор проверку,
@@ -210,15 +231,17 @@ export const WORKFLOW_VALIDATORS_BY_CATEGORY = {
   project: ['fields_required', 'records', 'formula'],
 } as const satisfies Record<ProcessCategory, readonly WorkflowValidator['kind'][]>;
 
-/** Правила кнопки: кто видит и жмёт, проверки, шаги (#634 — один список
- *  шагов у кнопки). Прежнее имя списка `postFunctions` читается как `steps`:
+/** Прежнее имя списка шагов `postFunctions` читается как `steps`:
  *  так приходят черновики в браузере, сохранённые до переименования. */
+function normalizeLegacyPostFunctions(raw: unknown): unknown {
+  if (raw === null || typeof raw !== 'object' || !('postFunctions' in raw)) return raw;
+  const { postFunctions, ...rest } = raw as Record<string, unknown>;
+  return 'steps' in rest ? rest : { ...rest, steps: postFunctions };
+}
+
+/** Правила кнопки на границе публикации: строгая проверка условий, гейтов и шагов. */
 export const workflowTransitionRulesSchema = z.preprocess(
-  (raw) => {
-    if (raw === null || typeof raw !== 'object' || !('postFunctions' in raw)) return raw;
-    const { postFunctions, ...rest } = raw as Record<string, unknown>;
-    return 'steps' in rest ? rest : { ...rest, steps: postFunctions };
-  },
+  normalizeLegacyPostFunctions,
   z.object({
     conditions: z.array(workflowConditionSchema).default([]),
     validators: z.array(workflowValidatorSchema).default([]),
@@ -226,6 +249,18 @@ export const workflowTransitionRulesSchema = z.preprocess(
   }),
 );
 export type WorkflowTransitionRules = z.infer<typeof workflowTransitionRulesSchema>;
+
+/** Черновиковые правила кнопки в редакторе и `localStorage`: допускают
+ *  промежуточный пустой `title` у проверок `records`/`formula`. */
+export const workflowTransitionRulesDraftSchema = z.preprocess(
+  normalizeLegacyPostFunctions,
+  z.object({
+    conditions: z.array(workflowConditionSchema).default([]),
+    validators: z.array(workflowValidatorDraftSchema).default([]),
+    steps: z.array(workflowStepSchema).max(STEP_LIMITS.steps).default([]),
+  }),
+);
+export type WorkflowTransitionRulesDraft = z.infer<typeof workflowTransitionRulesDraftSchema>;
 
 /** Причина, по которой переход недоступен/заблокирован (UI — подпись
  *  кнопки и диалог перехода; коды — i18n ui.tasks.gate.*). */

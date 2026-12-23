@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type {
   ProcessType,
   WorkflowDetail,
@@ -9,14 +9,17 @@ import type {
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const { useProcessTypes } = vi.hoisted(() => ({ useProcessTypes: vi.fn() }));
+const { useProcessTypes, flushLayoutAutosave } = vi.hoisted(() => ({
+  useProcessTypes: vi.fn(),
+  flushLayoutAutosave: vi.fn<() => Promise<void>>(async () => undefined),
+}));
 
 vi.mock('../../api/automation-api.js', () => ({ useProcessTypes }));
 vi.mock('../../../../shared/api/projects-list.js', () => ({
   useProjectTypes: () => ({ data: [] }),
 }));
 vi.mock('../../model/use-layout-autosave.js', () => ({
-  flushLayoutAutosave: vi.fn(async () => undefined),
+  flushLayoutAutosave,
 }));
 
 import { PublishDialog } from './publish-dialog.js';
@@ -74,19 +77,21 @@ function renderDialog(props: {
   category?: 'task' | 'letter';
   counts?: Record<string, number>;
   problems?: WorkflowProblem[];
+  onClose?: () => void;
+  isPending?: boolean;
 }) {
   useProcessTypes.mockReturnValue({ data: props.types ?? [] });
-  render(
+  return render(
     <PublishDialog
       open
-      onClose={() => undefined}
+      onClose={props.onClose ?? (() => undefined)}
       workflow={workflow(props.typeIds ?? [], props.counts ?? {})}
       category={props.category ?? 'task'}
       baseline={document(props.baselineStages)}
       document={document(props.docStages)}
       baseVersion={1}
       problems={props.problems}
-      publish={publish as never}
+      publish={{ ...publish, isPending: props.isPending ?? false } as never}
       onPublished={() => undefined}
       onConflictLoad={() => undefined}
     />,
@@ -132,5 +137,38 @@ describe('PublishDialog: предпросмотр публикации (#430)', 
     });
 
     expect(screen.getByText(ui.automation.publishWarnings)).toBeTruthy();
+  });
+
+  it('блокирует «Отмена» и закрытие во время сохранения раскладки и отменяет mutate при размонтировании', async () => {
+    let resolveFlush!: () => void;
+    flushLayoutAutosave.mockImplementationOnce(
+      () =>
+        new Promise<void>((res) => {
+          resolveFlush = res;
+        }),
+    );
+    const onClose = vi.fn();
+    const view = renderDialog({
+      baselineStages: [],
+      docStages: [],
+      onClose,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.publish }));
+
+    const cancelButton = screen.getByRole('button', {
+      name: ui.common.cancel,
+    }) as HTMLButtonElement;
+    expect(cancelButton.disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Диалог размонтирован до завершения flushLayoutAutosave: публикация не запускается.
+    view.unmount();
+    await act(async () => {
+      resolveFlush();
+      await Promise.resolve();
+    });
+    expect(publish.mutate).not.toHaveBeenCalled();
   });
 });

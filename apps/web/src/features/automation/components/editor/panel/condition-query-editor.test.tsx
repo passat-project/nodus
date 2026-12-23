@@ -10,16 +10,19 @@ const TASK_FIELD = '00000000-0000-4000-8000-0000000000f2';
 const NODE_KIND = '00000000-0000-4000-8000-0000000000c1';
 const TYPE_1 = '00000000-0000-4000-8000-0000000000a1';
 
-const state = vi.hoisted(() => ({ definitions: [] as unknown[] }));
+const state = vi.hoisted(() => ({
+  definitions: [] as unknown[],
+  nodeKinds: [
+    { id: '00000000-0000-4000-8000-0000000000c1', name: 'Комплект', archivedAt: null },
+  ] as { id: string; name: string; archivedAt: string | null }[],
+}));
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
   // Стадии чужих типов тесту не нужны: запросы не уходят.
   useQueries: () => [],
 }));
 vi.mock('../../../../../shared/api/node-kinds.js', () => ({
-  useNodeKinds: () => ({
-    data: [{ id: '00000000-0000-4000-8000-0000000000c1', name: 'Комплект', archivedAt: null }],
-  }),
+  useNodeKinds: () => ({ data: state.nodeKinds }),
 }));
 vi.mock('../../../../../shared/api/projects-list.js', () => ({
   useProjectTypes: () => ({ data: [] }),
@@ -112,6 +115,7 @@ const choose = (label: string, option: string) => {
 
 beforeEach(() => {
   state.definitions = REF_FIELDS;
+  state.nodeKinds = [{ id: NODE_KIND, name: 'Комплект', archivedAt: null }];
 });
 afterEach(cleanup);
 
@@ -217,5 +221,17 @@ describe('выборка шага: субъект и «сколько» (#635)',
 
     expect(screen.queryByRole('combobox', { name: t.quantifier })).toBeNull();
     expect(screen.getByRole('combobox', { name: t.subject })).toBeTruthy();
+  });
+
+  it('при пустых видах папок субъект folder_type_tasks недоступен', () => {
+    state.nodeKinds = [];
+    renderQuery(query());
+
+    fireEvent.click(screen.getByRole('combobox', { name: t.subject }));
+    const option = screen
+      .getAllByRole('option')
+      .find((item) => item.textContent === t.subjects.folder_type_tasks);
+    expect(option?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
   });
 });

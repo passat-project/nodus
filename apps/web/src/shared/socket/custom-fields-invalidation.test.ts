@@ -9,6 +9,7 @@ import { tasksKeys } from '../api/tasks-keys.js';
 import { customFieldsKeys } from '../custom-fields/queries.js';
 import { dictionariesKeys } from '../dictionaries/keys.js';
 import { kanbanColumnKey } from '../lib/board/kanban-column-key.js';
+import { registryKeys } from '../registries/api/registries-api.js';
 import type { EchoAwareBatcher, PushOptions } from './echo-batcher.js';
 import type { InvalidationTier } from './invalidation-batcher.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
@@ -42,9 +43,16 @@ describe('pushCustomFieldKeys (#431, ADR-0029)', () => {
     expect(has(keys, customFieldsKeys.all)).toBe(true);
     expect(has(keys, dictionariesKeys.all)).toBe(true);
     expect(has(keys, projectsKeys.types())).toBe(true);
+    expect(has(keys, projectsKeys.detailsAll())).toBe(true);
+    expect(has(keys, projectsKeys.journals())).toBe(true);
+    expect(has(keys, projectsKeys.structures())).toBe(true);
     expect(has(keys, nodeKindsKeys.all)).toBe(true);
+    expect(has(keys, registryKeys.all)).toBe(true);
+    expect(has(keys, lettersKeys.detailsAll())).toBe(true);
+    expect(has(keys, lettersKeys.lists())).toBe(true);
     expect(has(keys, tasksKeys.detailsAll())).toBe(true);
     expect(has(keys, tasksKeys.listPages())).toBe(true);
+    expect(has(keys, tasksKeys.kanbanAll())).toBe(true);
   });
 
   it('события справочников — тоже каталожные', () => {
@@ -114,6 +122,13 @@ describe('pushCustomFieldKeys: формула ячейки (#632, O4)', () => {
     const { handled, keys } = push({ hostKind: 'node', hostId: NODE_ID, hasError: false });
     expect(handled).toBe(true);
     expect(has(keys, projectsKeys.structures())).toBe(true);
+  });
+
+  it('строка реестра — кэши реестров с пометкой force', () => {
+    const { handled, keys } = push({ hostKind: 'registry_row', hostId: NODE_ID, hasError: false });
+    expect(handled).toBe(true);
+    expect(has(keys, registryKeys.all)).toBe(true);
+    expect(keys.every(([, , options]) => options?.force === true)).toBe(true);
   });
 
   it('битый/неизвестный адрес — событие наше, инвалидаций нет', () => {

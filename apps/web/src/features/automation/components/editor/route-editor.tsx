@@ -85,6 +85,7 @@ function RouteEditorInner({
   const draftSavedAt = useRouteDocStore((s) => s.draftSavedAt);
   const staleDraftAt = useRouteDocStore((s) => s.staleDraftAt);
   const pendingReload = useRouteDocStore((s) => s.pendingReload);
+  const remoteVersionConflict = useRouteDocStore((s) => s.remoteVersionConflict);
   // Правка закрыта без права и пока после публикации не пришла свежая версия
   // (замок каталога писем снят в #463/#464).
   const locked = false;
@@ -157,6 +158,7 @@ function RouteEditorInner({
       draftSavedAt={draftSavedAt}
       showSchemeUnsaved={Boolean(!dirty && schemeLayer?.dirty)}
       staleDraftAt={staleDraftAt}
+      remoteVersionConflict={Boolean(remoteVersionConflict)}
       dirty={dirty}
       placement={form !== undefined ? 'bottom' : 'top'}
       onResetDraft={() => {
@@ -164,6 +166,10 @@ function RouteEditorInner({
         schemeLayer?.onDiscardScheme?.();
       }}
       onResetStale={() => useRouteDocStore.getState().discard()}
+      onAcceptRemote={() => {
+        useRouteDocStore.getState().acceptRemoteVersion();
+        publish.reset();
+      }}
     />
   );
 
@@ -198,8 +204,8 @@ function RouteEditorInner({
             schemeLayer.onSaveSchemeOnly();
             return;
           }
-          // Счётчики предпросмотра — свежие: staleTime detail 30 с не
-          // должен решать, сколько задач «в полёте».
+          // Счётчики предпросмотра обновляем без риска потери локальных правок:
+          // при `dirty` и чужой новой версии `sync()` не затрёт документ, а выставит баннер конфликта.
           void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(workflow.id) });
           setPublishOpen(true);
         }}
@@ -261,9 +267,16 @@ function RouteEditorInner({
           }}
           onConflictLoad={() => {
             setPublishOpen(false);
-            // Свежая версия: сброс правок + рефеч маршрута (useEffect загрузки
-            // подхватит новую версию и baseVersion — повторный 409 исключён).
-            useRouteDocStore.getState().discard();
+            // Если свежая версия уже пришла в кэш (WS / рефеч), принимаем её сразу,
+            // иначе сбрасываем правки и синхронизируемся с `workflow`, чтобы
+            // `structuralSharing` не оставил редактор на прежней версии до F5.
+            const store = useRouteDocStore.getState();
+            if (store.remoteVersionConflict) {
+              store.acceptRemoteVersion();
+            } else {
+              store.discard();
+              store.sync(workflow);
+            }
             publish.reset();
             void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(workflow.id) });
           }}

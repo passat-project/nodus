@@ -53,12 +53,13 @@ export function ConditionPredicateRow({
   /** Показатели папок (`ind.<uuid>`, #557) при выборке по папкам. */
   indicators?: readonly { id: string; name: string }[];
   readOnly: boolean;
-  make: (kind: ConditionPredicate['kind']) => ConditionPredicate;
+  make: (kind: ConditionPredicate['kind']) => ConditionPredicate | null;
   onChange: (predicate: ConditionPredicate) => void;
   onRemove: () => void;
 }) {
   const t = ui.automation.condition;
   const shownKinds = kinds.includes(predicate.kind) ? kinds : [...kinds, predicate.kind];
+  const hasLoadedStages = typeIsIds.some((id) => (stagesByType.get(id)?.length ?? 0) > 0);
 
   return (
     <div className="flex w-full min-w-0 items-start gap-1">
@@ -66,7 +67,10 @@ export function ConditionPredicateRow({
         <Select
           value={predicate.kind}
           disabled={readOnly}
-          onValueChange={(kind) => onChange(make(kind as ConditionPredicate['kind']))}
+          onValueChange={(kind) => {
+            const next = make(kind as ConditionPredicate['kind']);
+            if (next) onChange(next);
+          }}
         >
           <SelectTrigger className="w-44 min-w-0" aria-label={ui.automation.settings.predicateKind}>
             <SelectValue />
@@ -78,7 +82,8 @@ export function ConditionPredicateRow({
                 value={kind}
                 disabled={
                   kind !== predicate.kind &&
-                  ((kind === 'stage_is' && typeIsIds.length === 0) ||
+                  ((kind === 'stage_is' && !hasLoadedStages) ||
+                    ((kind === 'type_is' || kind === 'type_in') && types.length === 0) ||
                     (kind === 'field' && definitions.length === 0 && indicators.length === 0))
                 }
                 title={kind === 'stage_is' && typeIsIds.length === 0 ? t.stageNeedsType : undefined}

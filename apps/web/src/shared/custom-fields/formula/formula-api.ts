@@ -13,6 +13,7 @@ import { markFreshFromMutation } from '../../api/fresh-from-mutation.js';
 import { lettersKeys } from '../../api/letters-keys.js';
 import { projectsKeys } from '../../api/projects-list.js';
 import { tasksKeys } from '../../api/tasks-keys.js';
+import { registryKeys } from '../../registries/api/registries-api.js';
 
 /** Хост формулы: запись, у которой живёт ячейка (#632, Р10). У папки
  *  projectId обязателен — её маршрут живёт под проектом. */
@@ -99,6 +100,16 @@ function invalidateHost(queryClient: ReturnType<typeof useQueryClient>, host: Fo
       void queryClient.invalidateQueries({ queryKey: projectsKeys.structures() });
       if (host.projectId) {
         void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(host.projectId) });
+      }
+      return;
+    case 'registry_row':
+      if (host.projectId) {
+        void queryClient.invalidateQueries({ queryKey: registryKeys.rowsRoot(host.projectId) });
+        void queryClient.invalidateQueries({
+          queryKey: [...registryKeys.all, 'lookup', host.projectId],
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: registryKeys.all });
       }
       return;
   }

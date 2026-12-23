@@ -97,10 +97,12 @@ export function FieldUsagePicker({
   const types: Target[] = (projectTypes ?? [])
     .filter((type) => type.archivedAt === null || bindings.projectTypeIds.includes(type.id))
     .map((type) => ({ id: type.id, name: label(type.name, type.archivedAt !== null) }));
-  const kinds: Target[] = (nodeKinds ?? []).map((kind) => ({
-    id: kind.id,
-    name: label(kind.name, kind.archivedAt !== null),
-  }));
+  const kinds: Target[] = (nodeKinds ?? [])
+    .filter((kind) => !kind.archivedAt || bindings.nodeKindIds.includes(kind.id))
+    .map((kind) => ({
+      id: kind.id,
+      name: label(kind.name, Boolean(kind.archivedAt)),
+    }));
   // Архивные реестры показываем, только если атрибут уже привязан к ним (как у типов проектов).
   const registryTargets: Target[] = (registries ?? [])
     .filter((reg) => reg.archivedAt === null || bindings.registryIds.includes(reg.id))
@@ -109,11 +111,24 @@ export function FieldUsagePicker({
     .filter((type) => type.archivedAt === null || bindings.resourceTypeIds.includes(type.id))
     .map((type) => ({ id: type.id, name: label(type.name, type.archivedAt !== null) }));
 
-  const toggleList = (current: string[], all: readonly Target[]): string[] => {
+  const toggleList = (
+    current: string[],
+    all: readonly Target[],
+    groupKey: FormulaHostKind | 'resource_type',
+  ): string[] => {
     const set = new Set(current);
-    const chosen = all.filter((target) => set.has(target.id)).length;
-    const selectAll = chosen !== all.length;
-    for (const target of all) {
+    // При «выбрать все» пропускаем заблокированные цели; уже выбранные остаются снимаемыми.
+    const selectable = all.filter(
+      (target) =>
+        set.has(target.id) ||
+        !describeTarget ||
+        groupKey === 'resource_type' ||
+        describeTarget(groupKey, target.id, false)?.blocked !== true,
+    );
+    if (selectable.length === 0) return current;
+    const chosen = selectable.filter((target) => set.has(target.id)).length;
+    const selectAll = chosen !== selectable.length;
+    for (const target of selectable) {
       if (selectAll) set.add(target.id);
       else set.delete(target.id);
     }
@@ -204,7 +219,7 @@ export function FieldUsagePicker({
             onToggleAll={() =>
               onChange({
                 ...bindings,
-                [group.list]: toggleList(bindings[group.list], group.targets),
+                [group.list]: toggleList(bindings[group.list], group.targets, group.key),
               })
             }
             onToggleOne={(id) =>

@@ -13,8 +13,12 @@ import {
   useReorderCustomFields,
   useUpdateCustomField,
 } from './custom-fields-api.js';
-import { customFieldsKeys } from '../../../shared/custom-fields/queries.js';
+import { lettersKeys } from '../../../shared/api/letters-keys.js';
+import { nodeKindsKeys } from '../../../shared/api/node-kinds.js';
+import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
+import { customFieldsKeys } from '../../../shared/custom-fields/queries.js';
+import { registryKeys } from '../../../shared/registries/api/registries-api.js';
 
 /** API атрибутов портала (#631): оптимистичные правки всех списков реестра
  *  (I4) с откатом, удаление пачкой с подсчётом успехов. Привязки «Где
@@ -224,6 +228,15 @@ describe('useDeleteCustomFields', () => {
     const qc = makeClient();
     seedRegistry(qc, [[FIELD]]);
     qc.setQueryData(tasksKeys.listPages(), { pages: [], pageParams: [] });
+    qc.setQueryData(registryKeys.list(), []);
+    qc.setQueryData(lettersKeys.lists(), []);
+    qc.setQueryData(lettersKeys.detail('l-1'), {});
+    qc.setQueryData(projectsKeys.types(), []);
+    qc.setQueryData(projectsKeys.detail('p-1'), {});
+    qc.setQueryData(projectsKeys.journals(), []);
+    qc.setQueryData(projectsKeys.structures(), []);
+    qc.setQueryData(nodeKindsKeys.all, []);
+    qc.setQueryData(['numbering', 'counts'], []);
     const { result } = hook(qc, () => useDeleteCustomFields());
 
     result.current.mutate([FIELD.id, '51000000-0000-4000-8000-0000000000ab']);
@@ -232,6 +245,15 @@ describe('useDeleteCustomFields', () => {
     expect(result.current.data).toBe(1);
     expect(qc.getQueryState(customFieldsKeys.definitions())?.isInvalidated).toBe(true);
     expect(qc.getQueryState(tasksKeys.listPages())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(registryKeys.list())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lettersKeys.lists())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lettersKeys.detail('l-1'))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectsKeys.types())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectsKeys.detail('p-1'))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectsKeys.journals())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectsKeys.structures())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(nodeKindsKeys.all)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(['numbering', 'counts'])?.isInvalidated).toBe(true);
   });
 });
 

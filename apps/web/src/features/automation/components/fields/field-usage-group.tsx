@@ -72,7 +72,16 @@ export function Group({
   onEditFormula: (target: Target) => void;
 }) {
   const chosen = targets.filter((target) => selected.has(target.id));
-  const state = chosen.length === 0 ? 'off' : chosen.length === targets.length ? 'on' : 'some';
+  // Состояние чекбокса «все» считаем относительно доступных целей (плюс уже выбранных).
+  const selectable = targets.filter(
+    (target) => selected.has(target.id) || describe?.(target.id, false)?.blocked !== true,
+  );
+  const state =
+    chosen.length === 0
+      ? 'off'
+      : selectable.length > 0 && chosen.length === selectable.length
+        ? 'on'
+        : 'some';
   const expandable = targets.length > 0;
   return (
     <div className="rounded-lg border border-input">
@@ -95,7 +104,7 @@ export function Group({
           role="checkbox"
           aria-checked={state === 'some' ? 'mixed' : state === 'on'}
           aria-label={label}
-          disabled={disabled || !expandable}
+          disabled={disabled || selectable.length === 0}
           onClick={onToggleAll}
           className="flex w-9 shrink-0 items-center justify-center rounded-l-lg text-secondary-foreground transition-colors hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-60"
         >

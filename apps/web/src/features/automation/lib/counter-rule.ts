@@ -134,11 +134,14 @@ export function counterSequence(
 }
 
 /** Правка вида номера сохраняет «заново» допустимым: убрали год — счёт
- *  больше не начинается заново каждый год (иначе номера лет совпали бы). */
+ *  больше не начинается заново каждый год (иначе номера лет совпали бы).
+ *  При `locked === true` (номера уже выдавались) период сброса не меняется. */
 export function withTemplate(
   rule: NumberSeriesRule,
   template: NumberTemplateSegment[],
+  locked = false,
 ): NumberSeriesRule {
+  if (locked) return { ...rule, template };
   const allowed = numberPeriodsAllowed(template);
   const addedYear =
     !rule.template.some((s) => s.kind === 'year') && template.some((s) => s.kind === 'year');

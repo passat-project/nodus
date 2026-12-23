@@ -30,8 +30,55 @@ const UNICODE_OPERATORS: Record<string, FormulaOperator> = {
   '≥': 'ge',
 };
 
+/** Проверяет, есть ли точка с запятой на верхнем уровне скобок (до парной `)`),
+ *  игнорируя строковые литералы, плашки и вложенные скобки. */
+function hasTopLevelSemicolon(source: string, openParenIndex: number): boolean {
+  let depth = 0;
+  let inString = false;
+  let i = openParenIndex + 1;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (inString) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      i += 1;
+      continue;
+    }
+    if (ch === CHIP_START) {
+      const end = source.indexOf(CHIP_END, i);
+      if (end < 0) return false;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      if (depth === 0) return false;
+      depth -= 1;
+    } else if (ch === ';' && depth === 0) {
+      return true;
+    }
+    i += 1;
+  }
+  return false;
+}
+
 function lex(source: string): LexToken[] {
   const tokens: LexToken[] = [];
+  // Стек скобок: отслеживаем, открыт ли вызов функции и есть ли на его уровне `;`,
+  // чтобы в `ROUND(1.5, 2)` и `MAX(1,2)` запятая отделяла аргументы, а в
+  // `1,5 + 2,5` и `ОКРУГЛ(1,5; 2)` работала как русская десятичная запятая.
+  const parenStack: Array<{ isCall: boolean; hasSemi: boolean }> = [];
   let index = 0;
   while (index < source.length) {
     const char = source[index]!;
@@ -77,12 +124,59 @@ function lex(source: string): LexToken[] {
     }
     if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(source[index + 1] ?? ''))) {
       let raw = '';
-      while (index < source.length && /[0-9.,eE+-]/.test(source[index]!)) {
+      let hasDecimal = false;
+      let hasExponent = false;
+      const top = parenStack.at(-1);
+      const commaIsArgSeparator = top?.isCall === true && !top.hasSemi;
+      while (index < source.length) {
         const current = source[index]!;
+        if (/[0-9]/.test(current)) {
+          raw += current;
+          index += 1;
+          continue;
+        }
+        if (current === '.') {
+          if (hasDecimal || hasExponent) {
+            throw new SyntaxProblem(ui.formulas.editor.syntaxError);
+          }
+          hasDecimal = true;
+          raw += current;
+          index += 1;
+          continue;
+        }
+        if (current === ',') {
+          if (commaIsArgSeparator) break;
+          if (hasDecimal || hasExponent) {
+            throw new SyntaxProblem(ui.formulas.editor.syntaxError);
+          }
+          if (!/[0-9]/.test(source[index + 1] ?? '')) break;
+          hasDecimal = true;
+          raw += current;
+          index += 1;
+          continue;
+        }
+        if (current === 'e' || current === 'E') {
+          if (hasExponent) break;
+          const nextChar = source[index + 1] ?? '';
+          const afterNext = source[index + 2] ?? '';
+          if (
+            /[0-9]/.test(nextChar) ||
+            ((nextChar === '+' || nextChar === '-') && /[0-9]/.test(afterNext))
+          ) {
+            hasExponent = true;
+            raw += current;
+            index += 1;
+            continue;
+          }
+          break;
+        }
         // Знак входит в число только сразу после экспоненты.
-        if ((current === '+' || current === '-') && !/[eE]/.test(raw.at(-1) ?? '')) break;
-        raw += current;
-        index += 1;
+        if ((current === '+' || current === '-') && /[eE]/.test(raw.at(-1) ?? '')) {
+          raw += current;
+          index += 1;
+          continue;
+        }
+        break;
       }
       const normalized = raw.replace(',', '.');
       const value = Number(normalized);
@@ -109,11 +203,14 @@ function lex(source: string): LexToken[] {
       continue;
     }
     if (char === '(') {
+      const isCall = tokens.at(-1)?.kind === 'ident';
+      parenStack.push({ isCall, hasSemi: isCall ? hasTopLevelSemicolon(source, index) : false });
       tokens.push({ kind: 'lparen' });
       index += 1;
       continue;
     }
     if (char === ')') {
+      parenStack.pop();
       tokens.push({ kind: 'rparen' });
       index += 1;
       continue;

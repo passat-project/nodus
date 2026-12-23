@@ -86,4 +86,36 @@ describe('PressSourcesEditor (#434)', () => {
     expect(screen.queryAllByRole('button', { name: ui.common.remove })).toHaveLength(0);
     expect(screen.queryByRole('combobox', { name: ui.automation.press.sourcesLabel })).toBeNull();
   });
+
+  it('снятие последней роли и последнего сотрудника удаляют сам источник вместо пустых массивов', () => {
+    const onChangeRole = vi.fn();
+    render(
+      <PressSourcesEditor
+        sources={[{ kind: 'role', roles: ['assignee'] }]}
+        onChange={onChangeRole}
+        readOnly={false}
+        category="task"
+      />,
+    );
+    const checked = screen
+      .getAllByRole('checkbox')
+      .find((box) => box.getAttribute('aria-checked') === 'true')!;
+    fireEvent.click(checked);
+    expect(onChangeRole).toHaveBeenCalledWith([]);
+
+    cleanup();
+    const onChangeEmployees = vi.fn();
+    render(
+      <PressSourcesEditor
+        sources={[{ kind: 'employees', userIds: ['u1'] }]}
+        onChange={onChangeEmployees}
+        readOnly={false}
+        category="task"
+      />,
+    );
+    const removeButtons = screen.getAllByRole('button', { name: ui.common.remove });
+    // Вторая кнопка удаления принадлежит чипу сотрудника «Иванов».
+    fireEvent.click(removeButtons[1]!);
+    expect(onChangeEmployees).toHaveBeenCalledWith([]);
+  });
 });

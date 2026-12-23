@@ -20,6 +20,7 @@ import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { useProcessTypes } from '../../api/automation-api.js';
+import { counterBoundIds } from '../../lib/counter-draft.js';
 import {
   counterPreviewOf,
   fill,
@@ -45,13 +46,6 @@ const HOST_OF_GROUP: Record<FormulaHostKind, NumberHostKind> = {
   project: 'project',
   registry_row: 'registry_row',
 };
-
-const idsOf = (bindings: CustomFieldBindings) => [
-  ...bindings.processTypeIds,
-  ...bindings.projectTypeIds,
-  ...bindings.nodeKindIds,
-  ...(bindings.registryIds ?? []),
-];
 
 /** Атрибуты, которые можно вставить в номер: не счётчики, только значения
  *  записей и только печатные типы (AUD-010, общий список `@nodus/contracts`) —
@@ -144,7 +138,7 @@ export function CounterPanel({
       return alive.filter((kind) => allowed.has(kind.id));
     },
     summaryOf: (rule: NumberSeriesRule, next: number | null, bindings: CustomFieldBindings) => {
-      const who = idsOf(bindings)
+      const who = counterBoundIds(bindings)
         .map(targetName)
         .filter((name): name is string => Boolean(name))
         .map((name) => `«${name}»`)
@@ -163,7 +157,7 @@ export function CounterPanel({
       },
     hostKindsOf: (bindings: CustomFieldBindings) => {
       const kinds = new Set<NumberHostKind>();
-      for (const id of idsOf(bindings)) {
+      for (const id of counterBoundIds(bindings)) {
         const host = hostKindOf(id);
         if (host) kinds.add(host);
       }
@@ -172,7 +166,7 @@ export function CounterPanel({
     // Поля «каждого значения поля»: ссылка или список, стоящие у КАЖДОГО
     // отмеченного типа — у записи без поля счёта бы не нашлось.
     fieldsFor: (bindings: CustomFieldBindings) => {
-      const chosen = idsOf(bindings);
+      const chosen = counterBoundIds(bindings);
       if (chosen.length === 0) return [];
       return allDefinitions
         .filter(
@@ -182,21 +176,21 @@ export function CounterPanel({
             !isEmployeeOnlyCard(entry) &&
             !isMultipleCustomField(entry) &&
             (NUMBER_CONTAINER_FIELD_TYPES as readonly string[]).includes(entry.type) &&
-            chosen.every((id) => idsOf(entry.bindings).includes(id)),
+            chosen.every((id) => counterBoundIds(entry.bindings).includes(id)),
         )
         .map((entry) => ({ number: entry.number, name: entry.name }));
     },
     // Палитра «Поле…» вида номера — по источникам: поля самой записи (у
     // КАЖДОГО отмеченного типа), проекта, папки вида, компании.
     segmentFieldsFor: (bindings: CustomFieldBindings): SegmentFieldGroup[] => {
-      const chosen = idsOf(bindings);
+      const chosen = counterBoundIds(bindings);
       const self = allDefinitions.filter(
         (entry) =>
           insertable(entry, definition?.id) &&
           !entry.isCompany &&
           !isEmployeeOnlyCard(entry) &&
           chosen.length > 0 &&
-          chosen.every((id) => idsOf(entry.bindings).includes(id)),
+          chosen.every((id) => counterBoundIds(entry.bindings).includes(id)),
       );
       const project = projectDefinitions.filter((entry) => insertable(entry, definition?.id));
       const company = companyDefinitions.filter((entry) => insertable(entry, definition?.id));

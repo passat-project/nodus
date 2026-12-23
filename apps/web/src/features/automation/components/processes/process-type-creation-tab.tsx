@@ -166,7 +166,10 @@ export function ProcessTypeCreationTab({ type, canSave }: { type: ProcessType; c
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
         onConnect={(ids) => {
-          for (const id of ids) setAllowed(id, true);
+          if (ids.length === 0) return;
+          // Сворачиваем мультивыбор типов проектов в один PATCH без гонок.
+          const creation = ids.reduce((acc, id) => withProjectTypeAllowed(acc, id, true), scope);
+          update.mutate({ typeId: type.id, creation });
         }}
       />
     </div>

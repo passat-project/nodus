@@ -233,4 +233,24 @@ describe('вкладка «Где создаётся» типа процесса
     fireEvent.click(screen.getByRole('button', { name: ui.automation.entry.connectProjectType }));
     expect(screen.getByText(ui.automation.entry.pickerNothingLeft)).toBeTruthy();
   });
+
+  it('подключение 3 типов проектов в пикере отправляет ровно один PATCH со всеми выбранными', () => {
+    const P4 = '44444444-4444-4444-8444-444444444444';
+    setup({
+      excluded: [P1, P2, P4],
+      projects: [projectType(P1, 'Договор'), projectType(P2, 'Тема'), projectType(P4, 'Проект')],
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.entry.connectProjectType }));
+    const picker = within(screen.getByRole('dialog'));
+    fireEvent.click(picker.getByRole('checkbox', { name: 'Договор' }));
+    fireEvent.click(picker.getByRole('checkbox', { name: 'Тема' }));
+    fireEvent.click(picker.getByRole('checkbox', { name: 'Проект' }));
+    fireEvent.click(picker.getByRole('button', { name: ui.automation.entry.connectAction }));
+
+    expect(api.mutate).toHaveBeenCalledTimes(1);
+    expect(api.mutate).toHaveBeenCalledWith({
+      typeId: 't1',
+      creation: expect.objectContaining({ excludedProjectTypeIds: [] }),
+    });
+  });
 });
