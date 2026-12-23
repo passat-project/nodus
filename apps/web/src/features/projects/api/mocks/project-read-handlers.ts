@@ -29,6 +29,10 @@ import {
 const notFound = () =>
   HttpResponse.json({ code: ErrorCode.NOT_FOUND, message: 'Project not found' }, { status: 404 });
 
+/** Мок-хранилище личных закреплений проектов: `${userId}:${projectId}` → ISO-время. */
+const mockProjectPins = new Map<string, string>();
+const pinKey = (userId: string, projectId: string) => `${userId}:${projectId}`;
+
 /** Чтение журнала/карточки/участников (#52): видимый срез, серверные
  *  фильтры, keyset-курсор — зеркало API на мок-мире. */
 export const projectReadHandlers = [
@@ -87,15 +91,35 @@ export const projectReadHandlers = [
           (row.code ?? '').toLowerCase().includes(needle),
       );
     }
-    rows = [...rows].sort(
-      (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
-    );
+    rows = [...rows].sort((a, b) => {
+      const pinA = mockProjectPins.get(pinKey(actor.id, a.id)) ?? null;
+      const pinB = mockProjectPins.get(pinKey(actor.id, b.id)) ?? null;
+      if (Boolean(pinA) !== Boolean(pinB)) return pinA ? -1 : 1;
+      if (pinA && pinB && pinA !== pinB) return pinB.localeCompare(pinA);
+      return b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id);
+    });
     if (query.cursor) {
       try {
-        const cursor = JSON.parse(query.cursor) as { at: string; id: string };
-        rows = rows.filter(
-          (row) => row.updatedAt < cursor.at || (row.updatedAt === cursor.at && row.id < cursor.id),
-        );
+        const cursor = JSON.parse(query.cursor) as {
+          at: string;
+          id: string;
+          pinnedAt?: string | null;
+        };
+        rows = rows.filter((row) => {
+          const pin = mockProjectPins.get(pinKey(actor.id, row.id)) ?? null;
+          if (cursor.pinnedAt) {
+            return (
+              pin === null ||
+              pin < cursor.pinnedAt ||
+              (pin === cursor.pinnedAt &&
+                (row.updatedAt < cursor.at || (row.updatedAt === cursor.at && row.id < cursor.id)))
+            );
+          }
+          return (
+            pin === null &&
+            (row.updatedAt < cursor.at || (row.updatedAt === cursor.at && row.id < cursor.id))
+          );
+        });
       } catch {
         return HttpResponse.json(
           { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid cursor' },
@@ -106,15 +130,24 @@ export const projectReadHandlers = [
     const page = rows.slice(0, query.limit);
     // Строка журнала несёт значения атрибутов, имена ссылок и формульное
     // состояние (#632, Р9): колонки атрибутов и значок fx в списке.
-    const items = page.map((row) =>
-      projectListItemWithFormulas(listItemOf(row, actor), projectCustomFieldsOf(row)),
-    );
+    const items = page.map((row) => {
+      const pinnedAt = mockProjectPins.get(pinKey(actor.id, row.id)) ?? null;
+      return {
+        ...projectListItemWithFormulas(listItemOf(row, actor), projectCustomFieldsOf(row)),
+        isPinned: pinnedAt !== null,
+        pinnedAt,
+      };
+    });
     const last = page[page.length - 1];
     return HttpResponse.json({
       items,
       nextCursor:
         rows.length > query.limit && last
-          ? JSON.stringify({ at: last.updatedAt, id: last.id })
+          ? JSON.stringify({
+              at: last.updatedAt,
+              id: last.id,
+              pinnedAt: mockProjectPins.get(pinKey(actor.id, last.id)) ?? null,
+            })
           : null,
     });
   }),
@@ -128,12 +161,33 @@ export const projectReadHandlers = [
 
   http.post('/api/v1/projects/:id/view', () => new HttpResponse(null, { status: 204 })),
 
+  http.post('/api/v1/projects/:id/pin', ({ params }) => {
+    const row = findDemoProjectRow(String(params.id));
+    const actor = getMockActor();
+    if (!row || !canSeeProject(row, actor)) return notFound();
+    mockProjectPins.set(pinKey(actor.id, row.id), new Date().toISOString());
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.delete('/api/v1/projects/:id/pin', ({ params }) => {
+    const row = findDemoProjectRow(String(params.id));
+    const actor = getMockActor();
+    if (!row || !canSeeProject(row, actor)) return notFound();
+    mockProjectPins.delete(pinKey(actor.id, row.id));
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.get('/api/v1/projects/:id', ({ params }) => {
     const row = findDemoProjectRow(String(params.id));
     const actor = getMockActor();
     if (!row || !canSeeProject(row, actor)) return notFound();
+    const pinnedAt = mockProjectPins.get(pinKey(actor.id, row.id)) ?? null;
     // Формулы типа проекта (#632) — на чтении, поверх клонированного DTO.
-    return HttpResponse.json(projectWithFormulas(detailOf(row, actor), row.typeId));
+    return HttpResponse.json({
+      ...projectWithFormulas(detailOf(row, actor), row.typeId),
+      isPinned: pinnedAt !== null,
+      pinnedAt,
+    });
   }),
 
   http.get('/api/v1/projects/:id/members', ({ params }) => {

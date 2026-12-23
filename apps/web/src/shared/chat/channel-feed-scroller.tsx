@@ -90,6 +90,7 @@ export function ChannelFeedScroller({
         firstUnreadId={firstUnreadId}
         viewportRef={viewportRef}
         unreadCount={conversation?.unreadCount ?? 0}
+        unread={conversation?.unread ?? null}
         feedWindow={windowApi}
         threadUnread={unreadThreadNav}
       />

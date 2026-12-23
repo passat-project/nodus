@@ -78,10 +78,11 @@ export interface ProjectRefRow {
   visibility: 'open' | 'secret';
 }
 
-/** Позиция курсора журнала: keyset для дефолтной оси (updated_at DESC, id DESC)
+/** Позиция курсора журнала: keyset для дефолтной оси (pin DESC, updated_at DESC, id DESC)
  *  или числовое смещение для остальных осей серверной сортировки (#856). */
 export type ProjectListCursor =
-  { kind: 'activity'; at: string; id: string } | { kind: 'offset'; offset: number };
+  | { kind: 'activity'; at: string; id: string; pinnedAt?: string | null }
+  | { kind: 'offset'; offset: number };
 
 export interface ProjectListFilter {
   /** Проекты, где актёр участвует (любой источник); null — весь видимый срез. */
@@ -111,6 +112,8 @@ export interface ProjectListFilter {
   memberId?: string;
   /** Только проекты, где указанный сотрудник ждёт ручной кнопки (`project_action_holders`, #1416). */
   actionRequiredForUserId?: string;
+  /** Пользователь, чьи личные закрепления (`project_pins`) поднимают строки вверх журнала. */
+  pinUserId?: string;
   /** Предсобранное SQL-условие универсального фильтра `FilterGroup` (#1319). */
   treeWhereSql?: Prisma.Sql;
 }

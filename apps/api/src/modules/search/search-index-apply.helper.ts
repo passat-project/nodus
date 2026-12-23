@@ -6,6 +6,7 @@ import {
   type SearchSourceRow,
 } from '../../core/ports/search-source.port.js';
 import { SEARCH_EMBED_PRIORITY } from './chunks/search-embed.queue.js';
+import { extractDotTokenKeywords } from './search-compound-tokens.js';
 import { clampSearchText } from './search-text.js';
 
 /** Типы сущностей, способных нести файловые вложения в `search_chunks` (письма, сообщения, БЗ, задачи). */
@@ -67,11 +68,21 @@ export function partitionSearchDocumentsForApply(
       });
       continue;
     }
+    // Сканируем также `document.keywords`, куда провайдеры кладут текстовые и ссылочные кастомные атрибуты (#1395, #1801).
+    const dotKeywords = extractDotTokenKeywords(
+      `${document.title} ${document.body} ${document.keywords}`,
+      document.keywords,
+    );
+    const mergedKeywords = dotKeywords
+      ? document.keywords.trim()
+        ? `${document.keywords.trim()} ${dotKeywords}`
+        : dotKeywords
+      : document.keywords;
     rows.push({
       ...document,
       title: clampSearchText(document.title, SEARCH_SOURCE_LIMITS.title),
       body: clampSearchText(document.body, SEARCH_SOURCE_LIMITS.body),
-      keywords: clampSearchText(document.keywords, SEARCH_SOURCE_LIMITS.title),
+      keywords: clampSearchText(mergedKeywords, SEARCH_SOURCE_LIMITS.title),
     });
     if (document.confidential || document.aiExcluded) {
       if (document.type === 'message' && document.conversationId) {

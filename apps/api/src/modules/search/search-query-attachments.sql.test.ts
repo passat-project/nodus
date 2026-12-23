@@ -37,6 +37,33 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
     expect(mixed.values).toContain('АС & договор:*');
   });
 
+  it('buildTsqExpr и buildAttachmentTsqExpr параметризуют составные токены через CAST(... AS tsquery) (#1801)', () => {
+    const dotOnly = buildTsqExpr('a.puz');
+    expect(dotOnly.sql).toContain('CAST(');
+    expect(dotOnly.sql).toContain('AS tsquery)');
+    expect(dotOnly.values).toContain("'a.puz':*");
+
+    const emailPartial = buildTsqExpr('a.puzikov@pass');
+    expect(emailPartial.sql).toContain('CAST(');
+    expect(emailPartial.values).toContain("'a.puzikov@pass':*");
+
+    const mixedWordAndDot = buildTsqExpr('почта a.puz');
+    expect(mixedWordAndDot.sql).toContain('to_tsquery(');
+    expect(mixedWordAndDot.sql).toContain('&& CAST(');
+    expect(mixedWordAndDot.values).toContain('почта:*');
+    expect(mixedWordAndDot.values).toContain("'a.puz':*");
+
+    // Мусорная пунктуация откатывается на чистый websearch_to_tsquery без CAST/to_tsquery.
+    expect(buildTsqExpr('a.').sql).not.toContain('CAST(');
+    expect(buildTsqExpr('a..b').sql).not.toContain('CAST(');
+
+    // Короткое число 1.2 в OCR (minPrefixLength=3) не получает :*, а в основном индексе получает.
+    expect(buildTsqExpr('1.2').values).toContain("'1.2':*");
+    expect(buildAttachmentTsqExpr('1.2').sql).not.toContain('CAST(');
+    // Но a.pu (3 буквенных символа) работает и для OCR.
+    expect(buildAttachmentTsqExpr('a.pu').values).toContain("'a.pu':*");
+  });
+
   it('mapAttachmentTrgmRows помечает скриншоты [скриншот] и страницы PDF [стр. N] без C0', () => {
     const hits = mapAttachmentTrgmRows(
       [

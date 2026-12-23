@@ -107,6 +107,10 @@ export const projectListItemSchema = z.object({
   requiresMyAction: z.boolean().optional(),
   /** Созревшая ручная веха ждёт нажатия текущего пользователя дольше 24ч (красный чип, #1416). */
   actionOverdue: z.boolean().optional(),
+  /** Проект лично закреплён текущим пользователем вверху журнала. */
+  isPinned: z.boolean().optional(),
+  /** Метка времени закрепления проекта текущим пользователем (UTC ISO 8601). */
+  pinnedAt: z.iso.datetime().nullable().optional(),
 });
 
 export type ProjectListItem = z.infer<typeof projectListItemSchema>;

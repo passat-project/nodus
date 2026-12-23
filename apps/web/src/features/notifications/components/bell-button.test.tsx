@@ -37,10 +37,13 @@ describe('NotificationsBellButton — 4-уровневый счётчик кол
     expect(badge.className).not.toContain('bg-danger');
   });
 
-  it('только low > 0 показывает тихую точку без числа', () => {
+  it('только low > 0 показывает тихую точку без числа в углу кнопки, а не внутри иконки Bell', () => {
     mockSummary = { attention: 0, urgent: 0, high: 0, medium: 0, low: 5 };
     const { container } = render(<NotificationsBellButton />);
-    expect(container.querySelector('[data-slot="quiet-unread-dot"]')).toBeTruthy();
+    const dot = container.querySelector('[data-slot="quiet-unread-dot"]');
+    expect(dot).toBeTruthy();
+    expect(dot?.className).toContain('top-0.5');
+    expect(dot?.className).toContain('right-0.5');
     expect(screen.queryByText('5')).toBeNull();
   });
 });
