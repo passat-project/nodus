@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
+import { QueryObserver } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -110,6 +111,47 @@ describe('AUD-005: сброс сессии', () => {
     expect(useChatDrafts.getState().drafts).toEqual({});
   });
 
+  it('мёртвая сессия вошедшего (401 на refresh) очищает кэш и черновики', async () => {
+    useAuthStore.setState({ status: 'authenticated', accessToken: 'token-a', user: USER_A });
+    queryClient.setQueryData(['tasks', 'list'], { items: [{ id: 'task-a' }] });
+    useChatDrafts.getState().setText(DRAFT_KEY, 'секрет A');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(401, { code: 'AUTH_SESSION_INVALID', message: 'Сессия недействительна' }),
+      ),
+    );
+
+    await expect(useAuthStore.getState().tryRefresh()).resolves.toBe(false);
+
+    expect(useAuthStore.getState().status).toBe('anonymous');
+    expect(queryClient.getQueryData(['tasks', 'list'])).toBeUndefined();
+    expect(useChatDrafts.getState().drafts).toEqual({});
+  });
+
+  it('resetSessionState не оставляет активный запрос в вечной загрузке (#1789)', async () => {
+    let calls = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ['public', 'token'],
+      queryFn: async () => {
+        calls += 1;
+        return calls === 1 ? new Promise<string>(() => {}) : 'fresh';
+      },
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    queryClient.setQueryData(['tasks', 'detail', 'task-a'], { title: 'секрет A' });
+    expect(observer.getCurrentResult().isLoading).toBe(true);
+
+    resetSessionState(USER_A.id);
+
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe('fresh'));
+    expect(observer.getCurrentResult().isLoading).toBe(false);
+    expect(calls).toBe(2);
+    expect(queryClient.getQueryData(['tasks', 'detail', 'task-a'])).toBeUndefined();
+    unsubscribe();
+  });
+
   it('сохранённые фильтры A не читаются под B и сбрасываются точкой сессии', () => {
     localStorage.setItem(
       listFiltersStorageKey(USER_A.id, 'tasks.list'),
@@ -189,7 +231,7 @@ describe('AUD-005: сброс сессии', () => {
     release(new Response(JSON.stringify({ id: 'task-a' }), { status: 200 }));
     await pending;
 
-    // `queryClient.clear()` мутацию не отменяет — колбэки привязаны к эпохе старта.
+    // Сброс сессии мутацию не отменяет — колбэки привязаны к эпохе старта.
     expect(queryClient.getQueryData(key)).toBeUndefined();
     expect(queryClient.getQueryData(['tasks', 'list-pages'])).toBeUndefined();
     expect(hasTaskOverlay('task-a')).toBe(false);

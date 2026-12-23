@@ -31,7 +31,13 @@ export function resetSessionState(previousUserId: string | null = null): void {
   // Новая эпоха — ДО чистки: мутации прежней сессии, ещё в полёте, по ответе
   // не пишут в чистый кэш (колбэки привязаны к эпохе старта).
   nextSessionEpoch();
-  queryClient.clear();
+  // Не `queryClient.clear()`: он уничтожает и активные запросы, а смонтированная
+  // страница (например, публичная `/reset/:token`) навсегда залипает в `isLoading`
+  // (#1789). Сбрасываем данные всех запросов (активные перезапрашиваются),
+  // неактивные удаляем; мутации чистим как раньше.
+  queryClient.getMutationCache().clear();
+  void queryClient.resetQueries();
+  queryClient.removeQueries({ type: 'inactive' });
   clearSavedListFilters(previousUserId);
   for (const handler of handlers) handler(previousUserId);
 }
