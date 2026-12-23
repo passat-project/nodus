@@ -433,6 +433,8 @@ export const chatStrings = {
   filterChannels: 'Каналы',
   forwardedFrom: 'Переслано от',
   jumpNotFound: 'Сообщение недоступно',
+  /** «Переслано от» ведёт к оригиналу, но зритель не участник беседы-источника (#1560). */
+  forwardedSourceUnavailable: 'Исходная беседа недоступна',
   quotePhoto: 'Фото',
   quoteVideo: 'Видео',
   quoteFile: 'Файл',
@@ -524,6 +526,8 @@ export const chatStrings = {
   mentionApply: 'Применить',
   mentionCancel: 'Отмена',
   mentionRemove: 'Удалить упоминание',
+  /** Клик по имени автора в пузыре — упомянуть в ответе (#1560). */
+  mentionAuthorHint: 'Упомянуть автора в ответе',
   /** Превью ссылок (#212): карточка-цитата первой ссылки сообщения. */
   linkPreviewOpen: 'Открыть ссылку',
   /** Блок перехода задачи в ленте (#380): причина и итог окна перехода. */

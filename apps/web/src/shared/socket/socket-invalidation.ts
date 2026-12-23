@@ -151,9 +151,6 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
 
       switch (envelope.type) {
         case 'chat.message_sent': {
-          // Локальное применение по seq; дыра/нет DTO — коалесцированный рефеч.
-          const applied = applySentMessage(queryClient, payload as never);
-          if (!applied) push(batcher, conversationId, 'messages');
           const msgDto = payload.message as
             | {
                 kind?: string;
@@ -162,8 +159,16 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
                 attachments?: unknown[];
                 replyToId?: string | null;
                 reply?: { author?: unknown } | null;
+                forwardedFrom?: unknown;
               }
             | undefined;
+          // Локальное применение по seq; дыра/нет DTO — коалесцированный рефеч.
+          // Для пересланного сообщения всегда догружаем ленту по REST: toFreshDto
+          // скрывает указатели источника (null), чтобы не утечь не-участникам через WS,
+          // а персонализированный доступ возвращает toDtos (#1560).
+          const applied = applySentMessage(queryClient, payload as never);
+          const isForwarded = payload.forwarded === true || msgDto?.forwardedFrom != null;
+          if (!applied || isForwarded) push(batcher, conversationId, 'messages');
           const isSystemKind = msgDto?.kind === 'system';
           const isQuietSystemWelcome = isSystemKind && isQuietUnreadSystemBlock(msgDto?.block);
           const isRegularMessage =

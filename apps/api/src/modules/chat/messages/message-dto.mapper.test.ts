@@ -166,12 +166,13 @@ describe('computeReadBy (#102, #1569)', () => {
   });
 });
 
-function stubMapper(originals: MessageRow[] = []): MessageDtoMapper {
+function stubMapper(originals: MessageRow[] = [], accessibleSources = new Set()): MessageDtoMapper {
   const messages = {
     reactionsFor: async () => [],
     attachmentsFor: async () => [],
     threadReplyCounts: async () => [],
     findByIds: async () => originals,
+    accessibleConversationIds: async () => accessibleSources,
   };
   const pins = { pinnedIds: async () => new Set<string>() };
   const threadReads = { readCursorsFor: async () => new Map() };

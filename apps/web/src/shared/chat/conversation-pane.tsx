@@ -22,6 +22,7 @@ import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
 import { EmployeeCardNavProvider } from './employee-card-nav.js';
+import { MentionTargetProvider } from './chat-message-author.js';
 import { useConversationBlocks } from './conversation-blocks.js';
 import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -176,6 +177,11 @@ function ConversationBody({
     return () => window.clearTimeout(t);
   }, [gatePending]);
 
+  const canCompose = !(
+    (conversation?.readOnly && !conversation.canJoin) ||
+    (conversation && isDeactivatedDirect(conversation, meId))
+  );
+
   return (
     <>
       {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
@@ -189,21 +195,26 @@ function ConversationBody({
         <FeedSkeleton />
       ) : (
         <EmployeeCardNavProvider conversationType={conversation?.type}>
-          <ConversationOpen
-            conversationId={conversationId}
-            conversation={conversation}
-            feed={(open) => (
-              <ConversationFeed
-                open={open}
-                conversationId={conversationId}
-                conversation={conversation}
-                showAuthor={showAuthor}
-                composerPlaceholder={composerPlaceholder}
-                emptyLabel={emptyLabel}
-                composerClassName={composerClassName}
-              />
-            )}
-          />
+          {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
+              композер — таргет жив; readOnly без canJoin или личка с уволенным —
+              заглушка, реестр не регистрируется → span (#1560). */}
+          <MentionTargetProvider focusId={canCompose ? `conversation:${conversationId}` : null}>
+            <ConversationOpen
+              conversationId={conversationId}
+              conversation={conversation}
+              feed={(open) => (
+                <ConversationFeed
+                  open={open}
+                  conversationId={conversationId}
+                  conversation={conversation}
+                  showAuthor={showAuthor}
+                  composerPlaceholder={composerPlaceholder}
+                  emptyLabel={emptyLabel}
+                  composerClassName={composerClassName}
+                />
+              )}
+            />
+          </MentionTargetProvider>
         </EmployeeCardNavProvider>
       )}
     </>
