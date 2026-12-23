@@ -8,6 +8,7 @@ import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useActionBarCompact } from '../../../shared/ui/entity-card/action-bar-compact.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { PressRing } from './task-press.js';
 
@@ -179,6 +180,7 @@ export function TaskPressButton({
   onOpenStatuses: () => void;
 }) {
   const compact = useActionBarCompact();
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [byHover, setByHover] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -209,7 +211,8 @@ export function TaskPressButton({
       aria-label={name}
       data-action-primary={main ? '' : undefined}
       className={cn(
-        'inline-flex h-9 shrink-0 items-stretch overflow-hidden rounded-md border border-transparent text-sm font-medium transition-colors',
+        'inline-flex h-9 items-stretch overflow-hidden rounded-md border border-transparent text-sm font-medium transition-colors',
+        isMobile ? 'w-full min-w-0' : 'shrink-0',
         tone,
       )}
     >
@@ -263,7 +266,8 @@ export function TaskPressButton({
         <span
           className={cn(
             'whitespace-nowrap',
-            !main && 'max-w-36 min-w-0 truncate @max-[420px]:max-w-24',
+            (isMobile || !main) && 'min-w-0 truncate',
+            !main && 'max-w-36 @max-[420px]:max-w-24',
             !main && '@max-[420px]:hidden',
             compact && !main && 'hidden',
           )}

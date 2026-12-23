@@ -153,6 +153,7 @@ describe('LetterFilesBlock (#464)', () => {
         transition={plainTransition}
         round={round}
         main
+        isMobile={false}
         pending={false}
         baseClassName="btn"
         onPressImmediate={onImmediate}
@@ -173,6 +174,7 @@ describe('LetterFilesBlock (#464)', () => {
         transition={formTransition}
         round={round}
         main={false}
+        isMobile={false}
         pending={false}
         baseClassName="btn"
         onPressImmediate={onImmediate}
@@ -181,5 +183,45 @@ describe('LetterFilesBlock (#464)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /Подписать/ }));
     expect(onOpen).toHaveBeenCalledWith(formTransition);
+  });
+
+  it('LetterPressButton на мобильном сохраняет min-w-0 и truncate у главной кнопки (#1539)', () => {
+    const round: PressRoundView = {
+      id: 'r-1',
+      transitionId: 'tr-1',
+      pressed: 1,
+      total: 2,
+      canSubmit: true,
+      canWithdraw: false,
+      canManage: false,
+      myEntry: null,
+      entries: [],
+      quorum: { kind: 'all' },
+      order: 'parallel',
+    } as unknown as PressRoundView;
+    const transition = {
+      id: 'tr-1',
+      name: 'Очень длинное название главного перехода',
+      form: null,
+      validators: [],
+    } as unknown as WorkflowTransition;
+    render(
+      <LetterPressButton
+        transition={transition}
+        round={round}
+        main
+        isMobile
+        pending={false}
+        baseClassName="btn"
+        onPressImmediate={vi.fn()}
+        onOpenWindow={vi.fn()}
+      />,
+    );
+    const button = screen.getByRole('button', { name: /Очень длинное название/ });
+    expect(button.className).toContain('min-w-0');
+    expect(button.className).toContain('flex-1');
+    expect(button.className).not.toContain('shrink-0');
+    const label = button.querySelector('span.truncate');
+    expect(label?.textContent).toBe('Очень длинное название главного перехода');
   });
 });

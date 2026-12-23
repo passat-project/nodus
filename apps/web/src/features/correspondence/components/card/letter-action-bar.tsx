@@ -45,7 +45,7 @@ import { letterExternalBlockers, LetterTransitionButton } from './letter-transit
 /* Кнопки бара — одной высоты h-8 (канон панели процесса задачи); важность —
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
 const btn =
-  'inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-40';
+  'inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-40';
 
 /** 422 прямой регистрации — молча уходим в окно: оно и есть контроль
  * пропусков, сырую ошибку не показываем. */
@@ -193,6 +193,7 @@ export function LetterActionBar({
           transition={t}
           round={round}
           main={main}
+          isMobile={isMobile}
           pending={submitPress.isPending}
           baseClassName={btn}
           onPressImmediate={() => submitPress.mutate({ letterId: letter.id })}
@@ -269,9 +270,11 @@ export function LetterActionBar({
         <button
           type="button"
           onClick={() => setReplyOpen(true)}
+          aria-label={ui.letters.outgoing.replyButton}
           title={ui.letters.outgoing.replyButton}
           className={cn(
             btn,
+            'shrink-0',
             isMobile
               ? 'size-11 justify-center rounded-xl border border-border px-0 text-foreground active:bg-accent'
               : cn('border border-border text-foreground hover:bg-accent', compact && 'px-2'),

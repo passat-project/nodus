@@ -104,6 +104,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
     enabled: !isMobile,
     rowWidth,
     userWidth: cardTabs.widths.data,
+    paused: dataDragging,
   });
 
   const branchRendered =

@@ -62,6 +62,7 @@ export function LetterPressButton({
   transition,
   round,
   main,
+  isMobile,
   pending,
   baseClassName,
   onPressImmediate,
@@ -70,6 +71,7 @@ export function LetterPressButton({
   transition: WorkflowTransition;
   round: PressRoundView;
   main: boolean;
+  isMobile: boolean;
   pending: boolean;
   baseClassName: string;
   onPressImmediate: () => void;
@@ -95,7 +97,10 @@ export function LetterPressButton({
       className={cn(
         baseClassName,
         main && canPress
-          ? 'bg-primary text-primary-foreground hover:bg-primary-hover max-md:h-11 max-md:flex-1 max-md:justify-center max-md:rounded-xl'
+          ? cn(
+              'bg-primary text-primary-foreground hover:bg-primary-hover',
+              isMobile ? 'h-11 min-w-0 flex-1 justify-center rounded-xl' : 'shrink-0',
+            )
           : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
         compact && !main && 'px-2',
         !canPress && 'cursor-default hover:bg-transparent',
@@ -107,7 +112,13 @@ export function LetterPressButton({
         <PressRing pressed={round.pressed} total={round.total} />
       )}
       {compact && !main ? null : (
-        <span className={cn('whitespace-nowrap', !main && 'min-w-0 max-w-56 truncate')}>
+        <span
+          className={cn(
+            'whitespace-nowrap',
+            (isMobile || !main) && 'min-w-0 truncate',
+            !main && 'max-w-56',
+          )}
+        >
           {transition.name}
         </span>
       )}
@@ -237,7 +248,7 @@ export function LetterActionMoreMenu({
           title={ui.letters.pipeline.more}
           className={cn(
             baseClassName,
-            'px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground',
+            'shrink-0 px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground',
           )}
         >
           <MoreHorizontal className="size-4" strokeWidth={1.75} />

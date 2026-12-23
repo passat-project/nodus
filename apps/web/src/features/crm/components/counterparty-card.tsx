@@ -11,7 +11,7 @@ import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useSplitWidth } from '../../../shared/ui/use-split-width.js';
 import { ActionBarCompactProvider } from '../../../shared/ui/entity-card/action-bar-compact.js';
-import { useActionBarWidth } from '../../../shared/ui/entity-card/use-action-bar-width.js';
+import { useCardActionBarWidth } from '../../../shared/ui/entity-card/use-action-bar-width.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
@@ -95,14 +95,22 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   const dataRef = useRef<HTMLDivElement>(null);
   const panelExpanded = usePanelExpanded();
   const {
-    ref: actionBarRef,
+    actionBarRef,
     requiredWidth: requiredActionW,
+    minWidth,
     compact: actionBarCompact,
-  } = useActionBarWidth(!isMobile);
+  } = useCardActionBarWidth({
+    enabled: !isMobile,
+    // Solver ширин карточки контрагента не используется: берём общий пол
+    // панели под primary-кнопку и компактный режим бара (#1539).
+    rowWidth: 0,
+    userWidth: undefined,
+  });
+  const splitMin = Math.max(360, minWidth);
   const split = useSplitWidth(dataRef, {
     storeKey: 'nodus-card-counterparty-split-v1',
-    min: 360,
-    minAuto: requiredActionW ? Math.max(360, requiredActionW) : undefined,
+    min: splitMin,
+    minAuto: requiredActionW ? Math.max(splitMin, requiredActionW) : undefined,
     minOther: 280,
   });
 

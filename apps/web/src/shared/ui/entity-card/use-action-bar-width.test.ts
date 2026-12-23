@@ -151,12 +151,11 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
     expect(measurePrimaryActionMinWidth(document.createElement('div'))).toBe(0);
   });
 
-  it('держит пол панели по primary/компактному бару и в ручном, и в авто-режиме', () => {
+  it('держит пол панели по primary и не поднимает его из-за компактной ширины', () => {
     expect(
       resolveAutoDataWidths({
         requiredActionW: 500,
         primaryMinWidth: 380,
-        compactWidth: undefined,
         rowWidth: 1400,
         userWidth: 300,
       }),
@@ -166,17 +165,15 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
       resolveAutoDataWidths({
         requiredActionW: 500,
         primaryMinWidth: 300,
-        compactWidth: 420,
         rowWidth: 1400,
         userWidth: 300,
       }),
-    ).toEqual({ dataPref: 420, dataMin: 420, minWidth: 420 });
+    ).toEqual({ dataPref: 320, dataMin: 320, minWidth: 320 });
 
     expect(
       resolveAutoDataWidths({
         requiredActionW: 500,
         primaryMinWidth: 360,
-        compactWidth: undefined,
         rowWidth: 500,
         userWidth: undefined,
       }),
@@ -188,7 +185,6 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
       resolveAutoDataWidths({
         requiredActionW: 500,
         primaryMinWidth: 360,
-        compactWidth: undefined,
         rowWidth: 1400,
         userWidth: undefined,
       }),
@@ -197,6 +193,29 @@ describe('measurePrimaryActionMinWidth и resolveAutoDataWidths (#1539)', () => 
 });
 
 describe('useActionBarWidth — хук', () => {
+  function mockResizeObserver() {
+    const callbacks: Array<() => void> = [];
+    const prevResize = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(() => cb([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    return {
+      trigger: () => {
+        act(() => {
+          callbacks.forEach((cb) => cb());
+        });
+      },
+      restore: () => {
+        globalThis.ResizeObserver = prevResize;
+      },
+    };
+  }
+
   it('возвращает undefined при enabled = false', () => {
     const container = document.createElement('div');
     const btn = document.createElement('button');
@@ -226,16 +245,7 @@ describe('useActionBarWidth — хук', () => {
   });
 
   it('включает compact при нехватке ширины и возвращает полную ширину при расширении (#1539)', () => {
-    const callbacks: Array<() => void> = [];
-    const prevResize = globalThis.ResizeObserver;
-    globalThis.ResizeObserver = class {
-      constructor(cb: ResizeObserverCallback) {
-        callbacks.push(() => cb([], this as unknown as ResizeObserver));
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
+    const ro = mockResizeObserver();
     try {
       const container = document.createElement('div');
       container.style.paddingLeft = '20px';
@@ -256,30 +266,58 @@ describe('useActionBarWidth — хук', () => {
       expect(result.current.compact).toBe(false);
       expect(result.current.primaryMinWidth).toBe(198);
 
-      // Сузили контейнер: ширина бара 150+8=158? нет — оставляем ту же кнопку, но
-      // доступная ширина меньше полной (подписи не помещаются).
       const secondary = document.createElement('button');
+      secondary.setAttribute('aria-label', 'Второе действие');
       mockMetrics(secondary, { width: 80 });
       container.appendChild(secondary);
       Object.defineProperty(container, 'clientWidth', { value: 180, configurable: true });
-      act(() => {
-        result.current.ref(container);
-        result.current.ref(container);
-      });
-      act(() => {
-        callbacks.forEach((cb) => cb());
-      });
+      ro.trigger();
       expect(result.current.compact).toBe(true);
       expect(result.current.compactWidth).toBe(278);
 
       // Расширили обратно — полный режим возвращается.
       Object.defineProperty(container, 'clientWidth', { value: 400, configurable: true });
-      act(() => {
-        callbacks.forEach((cb) => cb());
-      });
+      ro.trigger();
       expect(result.current.compact).toBe(false);
     } finally {
-      globalThis.ResizeObserver = prevResize;
+      ro.restore();
+    }
+  });
+
+  it('пересчитывает порог выхода из compact при смене набора кнопок (#1539)', () => {
+    const ro = mockResizeObserver();
+    try {
+      const container = document.createElement('div');
+      container.style.paddingLeft = '20px';
+      container.style.paddingRight = '20px';
+      Object.defineProperty(container, 'clientWidth', { value: 200, configurable: true });
+      const primary = document.createElement('button');
+      primary.setAttribute('data-action-primary', '');
+      primary.setAttribute('aria-label', 'Длинное действие');
+      mockMetrics(primary, { width: 200 });
+      const secondary = document.createElement('button');
+      secondary.setAttribute('aria-label', 'Второе действие');
+      mockMetrics(secondary, { width: 80 });
+      container.append(primary, secondary);
+
+      const { result } = renderHook(() => useActionBarWidth(true));
+      act(() => {
+        result.current.ref(container);
+      });
+      // 40 + 200 + 80 + 8 = 328 > 200
+      expect(result.current.compact).toBe(true);
+
+      // Кнопки сменились на одну короткую: 40 + 60 + 8 = 108 <= 200.
+      act(() => {
+        primary.setAttribute('aria-label', 'Короткое действие');
+        mockMetrics(primary, { width: 60 });
+        container.removeChild(secondary);
+      });
+      ro.trigger();
+      expect(result.current.compact).toBe(false);
+      expect(result.current.requiredWidth).toBe(108);
+    } finally {
+      ro.restore();
     }
   });
 });

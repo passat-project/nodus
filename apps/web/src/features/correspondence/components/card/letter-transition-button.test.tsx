@@ -117,4 +117,23 @@ describe('LetterTransitionButton — единая модель блокеров 
     expect(primary.className).toContain('shrink-0');
     expect(primary.className).not.toContain('min-w-0');
   });
+
+  it('на мобильном главная кнопка усекается (min-w-0 + truncate), не выталкивая соседей (#1539)', () => {
+    const mainTr = makeTransition({ name: 'Очень длинное название главного перехода' });
+    render(
+      <LetterTransitionButton
+        transition={mainTr}
+        main
+        running={false}
+        isMobile
+        baseClassName="base-btn"
+        onClick={vi.fn()}
+      />,
+    );
+    const primary = screen.getByRole('button', { name: mainTr.name });
+    expect(primary.className).toContain('min-w-0');
+    expect(primary.className).toContain('flex-1');
+    expect(primary.className).not.toContain('shrink-0');
+    expect(primary.querySelector('span')?.className).toContain('truncate');
+  });
 });

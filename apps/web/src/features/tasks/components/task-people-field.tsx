@@ -137,7 +137,7 @@ export function TaskAssigneeField({
       >
         <button
           type="button"
-          className="-mx-1 flex h-6 min-w-0 items-center rounded-md px-1 text-left transition-colors hover:bg-accent"
+          className="-mx-1 flex min-h-6 min-w-0 max-w-full items-center rounded-md px-1 py-0.5 text-left transition-colors hover:bg-accent"
         >
           {current}
         </button>
@@ -150,13 +150,18 @@ export function TaskAssigneeField({
 function PersonChip({ person, onRemove }: { person: UserRef; onRemove?: () => void }) {
   const deactivated = isDeactivatedUser(person);
   return (
-    <span className="group/chip inline-flex h-6 max-w-full items-center gap-2 rounded-md text-sm">
+    <span className="group/chip inline-flex min-h-6 min-w-0 max-w-full items-center gap-2 rounded-md text-sm">
       <PersonAvatar
         name={person.displayName}
         avatarUrl={person.avatarUrl}
-        className={cn('size-6', deactivated && 'opacity-60')}
+        className={cn('size-6 shrink-0', deactivated && 'opacity-60')}
       />
-      <span className={cn('truncate', deactivated && 'text-muted-foreground')}>
+      <span
+        className={cn(
+          'min-w-0 break-words whitespace-normal',
+          deactivated && 'text-muted-foreground',
+        )}
+      >
         {withoutPatronymic(person.displayName)}
       </span>
       <UserDeactivatedBadge user={person} />

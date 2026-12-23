@@ -95,7 +95,7 @@ export function ProcessButtonSlot({
     return first.pressNode ? (
       <>{first.pressNode}</>
     ) : (
-      <SlotButton item={first} main={main} compact={compact} />
+      <SlotButton item={first} main={main} compact={compact} isMobile={isMobile} />
     );
   }
   if (!first) return null;
@@ -107,7 +107,7 @@ export function ProcessButtonSlot({
       <>
         {/* min-w-0 (#1356): мобильный слот тоже не вылезает за ширину контейнера. */}
         <div className="inline-flex min-w-0 items-stretch" role="group" aria-label={slotLabel}>
-          {first.pressNode ?? <SlotButton item={first} main={main} attached />}
+          {first.pressNode ?? <SlotButton item={first} main={main} attached isMobile={isMobile} />}
           <button
             type="button"
             aria-label={slotLabel}
@@ -157,7 +157,9 @@ export function ProcessButtonSlot({
         role="group"
         aria-label={slotLabel}
       >
-        {first.pressNode ?? <SlotButton item={first} main={main} compact={compact} attached />}
+        {first.pressNode ?? (
+          <SlotButton item={first} main={main} compact={compact} attached isMobile={isMobile} />
+        )}
         <DropdownMenuTrigger
           aria-label={slotLabel}
           title={slotLabel}
@@ -217,11 +219,13 @@ function SlotButton({
   main,
   compact = false,
   attached = false,
+  isMobile,
 }: {
   item: ProcessSlotItem;
   main: boolean;
   compact?: boolean;
   attached?: boolean;
+  isMobile: boolean;
 }) {
   const tooltipText = item.blocked && item.blockedText ? item.blockedText : null;
   const iconOnly = compact && !main;
@@ -243,9 +247,11 @@ function SlotButton({
       onBlur={() => item.onHoverChange?.(false)}
       className={cn(
         base,
-        // Главная кнопка неприкосновенна (#1539): полная подпись, без сжатия и
-        // обрезки — минимальная ширина панели считается по ней и не даёт урезать.
-        main && 'shrink-0',
+        // Главная кнопка неприкосновенна на десктопе (#1539): полная подпись,
+        // без сжатия и обрезки — минимальная ширина панели считается по ней.
+        // На мобильном (ряд с «Ещё») длинное название усекается, чтобы не
+        // выталкивать соседние кнопки за край экрана.
+        main && (isMobile ? 'min-w-0' : 'shrink-0'),
         !main && 'min-w-0',
         iconOnly && 'px-2',
         // Без shrink-0 у вторичных (#1356): в тесном баре подпись усекается до
@@ -270,7 +276,13 @@ function SlotButton({
         item.icon
       )}
       {iconOnly ? null : (
-        <span className={cn('whitespace-nowrap', !main && 'min-w-0 max-w-64 truncate')}>
+        <span
+          className={cn(
+            'whitespace-nowrap',
+            (isMobile || !main) && 'min-w-0 truncate',
+            !main && 'max-w-64',
+          )}
+        >
           {item.name}
         </span>
       )}

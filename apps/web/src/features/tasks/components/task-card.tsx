@@ -113,6 +113,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
     enabled: !isMobile,
     rowWidth,
     userWidth: cardTabs.widths.data,
+    paused: dataDragging,
   });
   const aboutOpen = cardTabs.panelOpen;
   const [aboutMounted, setAboutMounted] = useState(cardTabs.panelOpen);

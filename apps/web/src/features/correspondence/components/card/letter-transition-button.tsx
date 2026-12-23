@@ -70,15 +70,17 @@ export function LetterTransitionButton({
         iconOnly && 'px-2',
         blocked
           ? cn(
-              'min-w-0 border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
-              main && 'shrink-0',
-              main && isMobile && 'h-11 flex-1 justify-center rounded-xl',
-              !main && isMobile && '@max-[580px]:hidden',
+              'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+              main
+                ? isMobile
+                  ? 'h-11 min-w-0 flex-1 justify-center rounded-xl'
+                  : 'shrink-0'
+                : cn('min-w-0 shrink', isMobile && '@max-[580px]:hidden'),
             )
           : main
             ? cn(
-                'shrink-0 bg-primary text-primary-foreground hover:bg-primary-hover',
-                isMobile && 'h-11 flex-1 justify-center rounded-xl',
+                'bg-primary text-primary-foreground hover:bg-primary-hover',
+                isMobile ? 'h-11 min-w-0 flex-1 justify-center rounded-xl' : 'shrink-0',
               )
             : cn(
                 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -95,7 +97,7 @@ export function LetterTransitionButton({
         <span
           className={cn(
             'whitespace-nowrap',
-            !main && 'min-w-0 truncate',
+            (!main || isMobile) && 'min-w-0 truncate',
             !main && !isMobile && 'max-w-56',
           )}
         >
