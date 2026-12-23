@@ -74,12 +74,14 @@ describe('TasksQueryService.list — fallback раскладки (#1807)', () =>
       expect.objectContaining({ search: 'ghbdtn' }),
       USER.id,
       expect.any(Date),
+      [],
     );
     expect(reads.feedFilters).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ search: 'привет' }),
       USER.id,
       expect.any(Date),
+      [],
     );
     expect(reads.list).toHaveBeenCalledTimes(2);
   });

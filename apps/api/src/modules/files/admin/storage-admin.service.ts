@@ -116,12 +116,10 @@ export class StorageAdminService {
     };
   }
 
-  /** Список пользователей хранилища с автосменой раскладки при пустом поиске (#1807). */
+  /** Список пользователей хранилища (автосмена раскладки выполняется внутри репозитория за 1 SQL, #1807). */
   async listUsers(query: StorageUsersQuery, actor: AuthUser): Promise<StorageUsersResponse> {
     await this.indexService.ensureIndexPopulated();
-    return runQueryListWithLayoutFallback(query, (q) =>
-      this.overviewRepo.listUsers(q, this.visibilityScope(actor)),
-    );
+    return this.overviewRepo.listUsers(query, this.visibilityScope(actor));
   }
 
   /** Список файлов хранилища с автосменой раскладки при пустом поиске (#1807). */

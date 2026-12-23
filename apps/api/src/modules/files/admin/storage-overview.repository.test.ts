@@ -73,6 +73,22 @@ describe('StorageOverviewRepository (#1238)', () => {
     expect(directOnly.items[0]!.directBytes).toBe(4000);
   });
 
+  it('listUsers применяет автосмену раскладки in-memory за ровно один SQL-запрос (#1807)', async () => {
+    const { repo, prisma } = makeRepo();
+
+    // 'ubg' в QWERTY = 'гип' в ЙЦУКЕН (отдел), 'bdfyjd' = 'иванов' (ФИО).
+    const byDept = await repo.listUsers({ sort: 'totalBytes:desc', limit: 10, q: 'ubg' }, false);
+    expect(byDept.totalCount).toBe(1);
+    expect(byDept.items[0]!.displayName).toBe('Иванов Иван');
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+
+    vi.mocked(prisma.$queryRaw).mockClear();
+    const byName = await repo.listUsers({ sort: 'totalBytes:desc', limit: 10, q: 'bdfyjd' }, false);
+    expect(byName.totalCount).toBe(1);
+    expect(byName.items[0]!.displayName).toBe('Иванов Иван');
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
   it('readUserTotals и sumReclaimableBytesByFileIds корректно приводят bigint-агрегаты к числам', async () => {
     const { repo, prisma } = makeRepo();
     vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ totalBytes: 9000n, directBytes: 3000n }]);

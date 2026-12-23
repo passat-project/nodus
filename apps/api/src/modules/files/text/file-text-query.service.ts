@@ -52,11 +52,16 @@ export class FileTextQueryService {
   ): Promise<FileTextSearchResponse> {
     const file = await this.assertReadable(fileId, userId);
     const extract = await this.ensurePagesReady(file, userId, signal);
-    const { result: hits } = await runWithLayoutFallback(
-      query,
-      (q) => this.pagesRepo.searchInFile(file.id, file.version, q, limit),
-      (rows) => rows.length === 0,
-    );
+    const hits = signal?.aborted
+      ? []
+      : (
+          await runWithLayoutFallback(
+            query,
+            (q) => this.pagesRepo.searchInFile(file.id, file.version, q, limit),
+            (rows) => rows.length === 0,
+            signal,
+          )
+        ).result;
     return {
       fileId: file.id,
       name: file.name,

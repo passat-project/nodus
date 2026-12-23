@@ -163,6 +163,13 @@ describe('mergeMentionCandidates', () => {
     expect(mergeMentionCandidates([], directory, 'фттф', undefined).map((c) => c.id)).toEqual([
       UUID_A,
     ]);
+    // Участник текущей беседы (есть одновременно в members и directory) также находится по email в обеих раскладках.
+    expect(mergeMentionCandidates(members, directory, 'anna', undefined).map((c) => c.id)).toEqual([
+      UUID_A,
+    ]);
+    expect(mergeMentionCandidates(members, directory, 'фттф', undefined).map((c) => c.id)).toEqual([
+      UUID_A,
+    ]);
   });
 
   it('в треде поднимает автора корня и свежих отвечающих выше остальных участников (#1753)', () => {

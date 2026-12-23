@@ -6,7 +6,6 @@ import {
   type ListFilter,
   type ListGroupBucket,
   type ListResult,
-  type ListSort,
   type ListTasksQuery,
   type ListTotalValue,
   type TaskListItem,
@@ -20,13 +19,11 @@ import {
   FILTER_ACTOR_RESOLVER,
   type FilterActorResolver,
 } from '../../../core/ports/filter-actor-resolver.port.js';
-import { encodeCursor, decodeCursor } from '../../../core/pagination/cursor.util.js';
-import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
+import { encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   assertListField,
   buildStageFlagIndex,
   filterSql,
-  type ListExtCursor,
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -53,7 +50,11 @@ import { TaskDtoMapper } from './task-dto.mapper.js';
 import { taskFilterSqlSpec } from './task-filter-sql.js';
 import { withFormulaState } from './task-formula-state.js';
 import type { TaskListRow } from './task-row.js';
-import { buildMyOverdueTasksSql, normalizeTaskTotalValue } from './tasks-ext-sql.helper.js';
+import {
+  buildMyOverdueTasksSql,
+  normalizeTaskTotalValue,
+  resolveTaskExtOrderAndCursor,
+} from './tasks-ext-sql.helper.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
@@ -188,34 +189,7 @@ export class TasksExtService {
 
     // Группировка задаёт неявную первую сортировку; при пустом `ext.sort` сохраняем
     // дефолтный порядок канбана/списка (C5 #1319: activity / stage / number DESC).
-    const isKanbanFeed = Boolean(q.stageId || (q.stageIds && q.stageIds.length > 0));
-    const defaultOrder: 'activity' | 'stage' | undefined =
-      ext.sort.length === 0 && !ext.group && isKanbanFeed
-        ? q.mode !== undefined
-          ? 'activity'
-          : 'stage'
-        : undefined;
-    const baseSorts: ListSort[] =
-      ext.sort.length > 0
-        ? ext.sort
-        : !ext.group && !isKanbanFeed
-          ? [{ field: 'number', dir: 'desc' }]
-          : [];
-    const sorts: ListSort[] = ext.group
-      ? [{ field: ext.group.field, dir: 'asc' }, ...baseSorts]
-      : baseSorts;
-    const cursor = q.cursor
-      ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
-      : undefined;
-    if (cursor) {
-      const defaultCasts =
-        defaultOrder === 'activity'
-          ? (['timestamptz'] as const)
-          : defaultOrder === 'stage'
-            ? (['text'] as const)
-            : ([] as const);
-      validateExtCursor(cursor, defaultOrder ? [] : sorts, ctx, defaultCasts);
-    }
+    const { defaultOrder, sorts, cursor } = resolveTaskExtOrderAndCursor(q, ext, ctx);
 
     // Группы и итоги считаем только на первой странице; при пустой выдаче fallback обновляет всё вместе (#1807).
     const { page, groupsRow, totalsRow } = await runExtPageWithLayoutFallback({

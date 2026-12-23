@@ -186,10 +186,16 @@ export class SearchService {
           return { ...emptyBase, mode: requestedMode, tookMs: Math.max(0, Date.now() - startedAt) };
         }
         if (!semanticOutcome.degraded) {
-          if (semanticOutcome.total === 0) {
+          // Проверяем сумму фасетов по всем доступным типам, чтобы клик по пустой вкладке типа
+          // при ненулевых других вкладках не ломал фасеты и не запускал лишний SQL-fallback (#1807).
+          const semanticTotalAllTypes = enabledTypes.reduce(
+            (sum, type) => sum + (semanticOutcome.facetCounts[type] ?? 0),
+            0,
+          );
+          if (semanticTotalAllTypes === 0) {
             const fallback = await trySearchLayoutFallback(
               { repo: this.repo, counterparties: this.counterparties },
-              { ...baseSqlParams, cursor: null },
+              baseSqlParams,
               needCounterparties,
               signal,
             );

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  getLayoutFallbackQuery,
   KB_EVENTS,
   KB_LIMITS,
   type KbPageDetail,
@@ -17,7 +18,6 @@ import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
-import { runWithLayoutFallback } from '../../core/search/layout-fallback.helper.js';
 import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
 import { KbAudienceService } from './kb-audience.service.js';
@@ -301,27 +301,29 @@ export class KbPagesTreeService {
     const spaceAccess = await this.access.resolveSpaceAccess(space, actor);
     this.access.assertSpaceReadable(spaceAccess);
 
-    const treeRows = await this.repository.listTree(spaceId, spaceAccess.canEdit);
+    // Первый поиск и дерево грузим параллельно (нулевой overhead на успешных запросах);
+    // fallback раскладки запускается, только если видимых совпадений 0 (#1807).
+    const runSearch = (q: string) =>
+      this.repository.searchInSpace(spaceId, q, spaceAccess.canEdit, actor.id, query.limit);
+    const [initialHits, treeRows] = await Promise.all([
+      runSearch(query.q),
+      this.repository.listTree(spaceId, spaceAccess.canEdit),
+    ]);
     const visibleTree = filterVisibleKbTree(treeRows, (row) =>
       this.access.canReadPage(row, spaceAccess, actor.id),
     );
     const visibleById = new Map(visibleTree.map((row) => [row.id, row]));
 
-    const { result: visibleHits, effectiveQuery } = await runWithLayoutFallback(
-      query.q,
-      async (q) => {
-        const hits = await this.repository.searchInSpace(
-          spaceId,
-          q,
-          spaceAccess.canEdit,
-          actor.id,
-          query.limit,
-        );
-        return hits.filter((hit) => visibleById.has(hit.id));
-      },
-      (items) => items.length === 0,
-    );
-    const snippetQuery = effectiveQuery ?? query.q;
+    let visibleHits = initialHits.filter((hit) => visibleById.has(hit.id));
+    let snippetQuery = query.q;
+    const flipped = visibleHits.length === 0 ? getLayoutFallbackQuery(query.q) : null;
+    if (flipped) {
+      const visibleFallback = (await runSearch(flipped)).filter((hit) => visibleById.has(hit.id));
+      if (visibleFallback.length > 0) {
+        visibleHits = visibleFallback;
+        snippetQuery = flipped;
+      }
+    }
 
     return {
       items: visibleHits.map((hit) => ({

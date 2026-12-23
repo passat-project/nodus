@@ -15,11 +15,13 @@ export interface LayoutFallbackResult<T> {
  * клавиатуры (`QWERTY ↔ ЙЦУКЕН`), только если исходный запрос вернул пустой результат.
  *
  * На обычных успешных запросах выполняется ровно один вызов `run` (нулевой overhead).
+ * При сработавшем `signal` повторный fallback-запрос не запускается.
  */
 export async function runWithLayoutFallback<T>(
   query: string | undefined,
   run: (effectiveQuery: string) => Promise<T>,
   isEmpty: (result: T) => boolean,
+  signal?: AbortSignal,
 ): Promise<LayoutFallbackResult<T>> {
   const trimmed = query?.trim();
   if (!trimmed) {
@@ -28,7 +30,7 @@ export async function runWithLayoutFallback<T>(
   }
 
   const first = await run(trimmed);
-  if (!isEmpty(first)) {
+  if (!isEmpty(first) || signal?.aborted) {
     return { result: first, effectiveQuery: trimmed, switched: false };
   }
 
@@ -51,7 +53,7 @@ export async function runWithLayoutFallback<T>(
  *
  * - Первая страница (`!hasCursor`): `run(q)` → при пустой выдаче `run(flipped)`.
  * - Вторая и следующие страницы (`hasCursor`): `run(q)` → только если страница пуста,
- *   проверяет `probeOriginalHasAny()` (обычно `limit: 1` без курсора):
+ *   проверяет `probeOriginalHasAny(originalQuery, firstResult)`:
  *   если по исходному `q` в базе действительно 0 записей (значит 1-я страница была
  *   отдана из fallback), безопасно догружает страницу через `run(flipped)`.
  */
@@ -60,7 +62,7 @@ export async function runPaginatedWithLayoutFallback<T>(
   hasCursor: boolean,
   run: (effectiveQuery: string) => Promise<T>,
   isEmpty: (result: T) => boolean,
-  probeOriginalHasAny?: (originalQuery: string) => Promise<boolean>,
+  probeOriginalHasAny?: (originalQuery: string, firstResult: T) => Promise<boolean> | boolean,
 ): Promise<LayoutFallbackResult<T>> {
   const trimmed = query?.trim();
   if (!trimmed) {
@@ -83,7 +85,7 @@ export async function runPaginatedWithLayoutFallback<T>(
     if (!probeOriginalHasAny) {
       return { result: first, effectiveQuery: trimmed, switched: false };
     }
-    const originalHasAny = await probeOriginalHasAny(trimmed);
+    const originalHasAny = await probeOriginalHasAny(trimmed, first);
     if (originalHasAny) {
       return { result: first, effectiveQuery: trimmed, switched: false };
     }
@@ -138,19 +140,25 @@ export async function runExtPageWithLayoutFallback<
 }
 
 /**
- * Обёртка для курсорных списков с query-объектом `{ q?, cursor?, limit? }` и ответом `{ items }` (#1807).
- * Снимает шаблонный probe/cursor-код в однотипных сервисах (например, `StorageAdminService`).
+ * Обёртка для курсорных списков с query-объектом `{ q?, cursor?, limit? }` и ответом `{ items, totalCount? }` (#1807).
+ * Если репозиторий уже вернул `totalCount` по всей выборке (как `StorageQueryRepository.listFiles`/`listTrash`),
+ * на 2-й+ странице probe-запрос не выполняется (0 лишних SQL-сканов).
  */
 export async function runQueryListWithLayoutFallback<
   Q extends { q?: string; cursor?: string; limit?: number },
-  R extends { items: readonly unknown[] },
+  R extends { items: readonly unknown[]; totalCount?: number },
 >(query: Q, load: (q: Q) => Promise<R>): Promise<R> {
   const { result } = await runPaginatedWithLayoutFallback(
     query.q,
     Boolean(query.cursor),
     (q) => load({ ...query, q: query.q ? q : undefined }),
     (res) => res.items.length === 0,
-    async (q) => (await load({ ...query, q, cursor: undefined, limit: 1 })).items.length > 0,
+    (q, first) => {
+      if (typeof first.totalCount === 'number') {
+        return first.totalCount > 0;
+      }
+      return load({ ...query, q, cursor: undefined, limit: 1 }).then((r) => r.items.length > 0);
+    },
   );
   return result;
 }

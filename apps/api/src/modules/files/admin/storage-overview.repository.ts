@@ -1,14 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  StorageCategoryBucket,
-  StorageFileCategory,
-  StorageMonthlyPoint,
-  StorageSource,
-  StorageSourceBucket,
-  StorageTopSavedFile,
-  StorageTopUser,
-  StorageUserRow,
-  StorageUsersQuery,
+import {
+  filterWithLayoutFallback,
+  type StorageCategoryBucket,
+  type StorageFileCategory,
+  type StorageMonthlyPoint,
+  type StorageSource,
+  type StorageSourceBucket,
+  type StorageTopSavedFile,
+  type StorageTopUser,
+  type StorageUserRow,
+  type StorageUsersQuery,
 } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -200,7 +201,7 @@ export class StorageOverviewRepository {
       this.userProfiles,
       rawRows.map((r) => r.ownerId),
     );
-    const q = query.q?.trim().toLowerCase() ?? '';
+    const q = query.q?.trim() ?? '';
 
     let rows: StorageUserRow[] = rawRows.map((r) => {
       const owner = owners.get(r.ownerId);
@@ -224,10 +225,13 @@ export class StorageOverviewRepository {
 
     if (query.directOnly) rows = rows.filter((r) => r.directBytes > 0);
     if (q) {
-      rows = rows.filter(
-        (r) =>
-          r.displayName.toLowerCase().includes(q) ||
-          (r.departmentName ?? '').toLowerCase().includes(q),
+      // Фильтрация по ФИО и отделу выполняется in-memory за 1 SQL-агрегацию с fallback раскладки (#1807).
+      rows = filterWithLayoutFallback(
+        rows,
+        q,
+        (r, needle) =>
+          r.displayName.toLowerCase().includes(needle) ||
+          (r.departmentName ?? '').toLowerCase().includes(needle),
       );
     }
 

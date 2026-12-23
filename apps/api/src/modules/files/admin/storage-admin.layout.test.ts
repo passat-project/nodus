@@ -51,11 +51,21 @@ describe('StorageAdminService — автосмена раскладки (#1807)'
     );
 
     const users = await service.listUsers({ q: 'фюзгя', limit: 20 } as never, ADMIN);
-    expect(users.items).toHaveLength(1);
-    expect(overviewRepo.listUsers).toHaveBeenCalledTimes(2);
+    expect(users.items).toHaveLength(0);
+    // Для listUsers fallback выполняется внутри StorageOverviewRepository за 1 SQL без повторного вызова.
+    expect(overviewRepo.listUsers).toHaveBeenCalledTimes(1);
 
     const files = await service.listFiles({ q: 'тщв', limit: 20 } as never, ADMIN);
     expect(files.items).toHaveLength(1);
+    expect(queryRepo.listFiles).toHaveBeenCalledTimes(2);
+
+    // На 2-й странице listFiles опирается на totalCount=0 и не делает лишний probe-запрос.
+    queryRepo.listFiles.mockClear();
+    const filesPage2 = await service.listFiles(
+      { q: 'тщв', cursor: '20', limit: 20 } as never,
+      ADMIN,
+    );
+    expect(filesPage2.items).toHaveLength(1);
     expect(queryRepo.listFiles).toHaveBeenCalledTimes(2);
 
     const trash = await service.listTrash({ q: 'cvtnf', limit: 20 } as never, ADMIN);

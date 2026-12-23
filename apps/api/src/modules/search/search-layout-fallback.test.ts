@@ -3,6 +3,7 @@ import { ErrorCode, type AuthUser, type SearchRequest } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import { encodeSearchCursor } from './search-cursor.js';
 import type { SearchResultRow } from './search.repository.js';
 import { SearchService } from './search.service.js';
 
@@ -251,5 +252,58 @@ describe('SearchService — автосмена раскладки клавиат
     expect(res.mode).toBe('instant');
     expect(res.correctedQuery).toBe('nod');
     expect(res.total).toBe(1);
+  });
+
+  it('в mode=semantic сохраняет cursor при догрузке 2-й страницы instant-fallback (без зацикливания)', async () => {
+    const semanticSearch = vi.fn(async () => ({
+      degraded: false,
+      rows: [],
+      total: 0,
+      facetCounts: {},
+    }));
+    const { service, repo } = makeService(semanticSearch);
+    repo.search.mockResolvedValueOnce({
+      rows: [ROW_NOD],
+      counts: [{ source_type: 'project', cnt: 21 }],
+    });
+    const cursor = encodeSearchCursor(ROW_NOD, 'relevance');
+
+    const res = await service.search(ACTOR, {
+      q: 'тщв',
+      mode: 'semantic',
+      sort: 'relevance',
+      limit: 20,
+      cursor,
+    });
+
+    expect(repo.search).toHaveBeenCalledTimes(1);
+    expect(repo.search).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: expect.objectContaining({ id: ROW_NOD.source_id }) }),
+    );
+    expect(res.correctedQuery).toBe('nod');
+    expect(res.nextCursor).toBeNull();
+  });
+
+  it('в mode=semantic не запускает fallback при клике по пустой вкладке, если в других типах есть фасеты', async () => {
+    const semanticSearch = vi.fn(async () => ({
+      degraded: false,
+      rows: [],
+      total: 0,
+      facetCounts: { letter: 4, task: 0 },
+    }));
+    const { service, repo } = makeService(semanticSearch);
+
+    const res = await service.search(ACTOR, {
+      q: 'договор',
+      types: ['task'],
+      mode: 'semantic',
+      sort: 'relevance',
+      limit: 20,
+    });
+
+    expect(repo.search).not.toHaveBeenCalled();
+    expect(res.mode).toBe('semantic');
+    expect(res.correctedQuery).toBeUndefined();
+    expect(res.facets.types.letter).toBe(4);
   });
 });

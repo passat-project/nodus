@@ -49,6 +49,24 @@ describe('layout-fallback.helper', () => {
 
       expect(res).toEqual({ result: firstResult, effectiveQuery: 'тщв', switched: false });
     });
+
+    it('не запускает fallback-вызов при отменённом AbortSignal', async () => {
+      const controller = new AbortController();
+      const run = vi.fn(async () => {
+        controller.abort();
+        return [] as string[];
+      });
+
+      const res = await runWithLayoutFallback(
+        'тщв',
+        run,
+        (items) => items.length === 0,
+        controller.signal,
+      );
+
+      expect(res).toEqual({ result: [], effectiveQuery: 'тщв', switched: false });
+      expect(run).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('runPaginatedWithLayoutFallback', () => {
@@ -79,7 +97,7 @@ describe('layout-fallback.helper', () => {
       );
 
       expect(res).toEqual({ result: ['page-2-row'], effectiveQuery: 'nod', switched: true });
-      expect(probe).toHaveBeenCalledWith('тщв');
+      expect(probe).toHaveBeenCalledWith('тщв', []);
     });
 
     it('блокирует fallback на 2-й странице, если по исходному запросу записи есть (конец обычной пагинации)', async () => {
@@ -96,7 +114,7 @@ describe('layout-fallback.helper', () => {
 
       expect(res).toEqual({ result: [], effectiveQuery: 'на', switched: false });
       expect(run).toHaveBeenCalledTimes(1);
-      expect(probe).toHaveBeenCalledWith('на');
+      expect(probe).toHaveBeenCalledWith('на', []);
     });
 
     it('блокирует fallback на 2-й странице, если probe не передан', async () => {
@@ -151,6 +169,27 @@ describe('layout-fallback.helper', () => {
       );
       expect(page2.items).toEqual(['a']);
       expect(load).toHaveBeenNthCalledWith(2, { q: 'тщв', cursor: undefined, limit: 1 });
+    });
+    it('runQueryListWithLayoutFallback использует totalCount без лишнего probe на 2-й странице', async () => {
+      const loadZero = vi.fn(async (q: { q?: string; cursor?: string; limit?: number }) =>
+        q.q === 'nod' ? { items: ['p2'], totalCount: 3 } : { items: [], totalCount: 0 },
+      );
+      const fallbackPage2 = await runQueryListWithLayoutFallback(
+        { q: 'тщв', cursor: '20', limit: 20 },
+        loadZero,
+      );
+      expect(fallbackPage2.items).toEqual(['p2']);
+      // Без probe: ровно 2 вызова (исходный и fallback).
+      expect(loadZero).toHaveBeenCalledTimes(2);
+
+      const loadStale = vi.fn(async () => ({ items: [] as string[], totalCount: 5 }));
+      const staleEnd = await runQueryListWithLayoutFallback(
+        { q: 'на', cursor: '20', limit: 20 },
+        loadStale,
+      );
+      expect(staleEnd.items).toEqual([]);
+      // totalCount > 0 сразу показывает, что исходный запрос непуст → ровно 1 вызов.
+      expect(loadStale).toHaveBeenCalledTimes(1);
     });
   });
 });

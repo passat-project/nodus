@@ -217,6 +217,7 @@ export function mergeMentionCandidates(
     if (existing) {
       existing.candidate.positionName = person.positionName;
       existing.candidate.departmentName = person.departmentName;
+      existing.email = person.email;
       continue;
     }
     if (person.id === meId) continue;
