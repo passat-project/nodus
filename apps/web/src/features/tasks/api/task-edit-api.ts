@@ -14,6 +14,7 @@ import { errorMessages, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api, ApiError } from '../../../shared/api-client.js';
+import { projectsKeys } from '../../../shared/api/projects-list.js';
 import {
   applyServerTask,
   publishTaskFace,
@@ -22,6 +23,7 @@ import {
 import {
   invalidateAfterTaskMutation,
   invalidateAllTasksNow,
+  markStale,
 } from '../../../shared/api/task-invalidate.js';
 import { mapTaskInPages, tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { fieldLockedText } from '../../../shared/forms/field-lock-ui.js';
@@ -188,7 +190,11 @@ export function useBulkTasks() {
       }
     },
     onError: () => toast.error(ui.common.saveError),
-    onSettled: () => invalidateAllTasksNow(queryClient),
+    onSettled: () => {
+      invalidateAllTasksNow(queryClient);
+      void markStale(queryClient, projectsKeys.externalTaskMembersAll());
+      void markStale(queryClient, projectsKeys.membersAll());
+    },
   });
 }
 
@@ -203,6 +209,10 @@ export function useDeleteTask(taskId: string) {
       toast.success(ui.tasks.deleted);
     },
     onError: () => toast.error(ui.common.saveError),
-    onSettled: () => invalidateAllTasksNow(queryClient),
+    onSettled: () => {
+      invalidateAllTasksNow(queryClient);
+      void markStale(queryClient, projectsKeys.externalTaskMembersAll());
+      void markStale(queryClient, projectsKeys.membersAll());
+    },
   });
 }

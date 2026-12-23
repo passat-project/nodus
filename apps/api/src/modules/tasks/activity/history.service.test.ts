@@ -24,6 +24,8 @@ describe('HistoryService — очистка служебных полей адр
             deciderIds: ['u-decider'],
             roleActionUserIds: ['u-role'],
             participantIds: ['u-part'],
+            nodeId: 'n-secret-new',
+            previousNodeId: 'n-secret-old',
           },
           createdAt: new Date('2026-12-12T10:00:00Z'),
         },
@@ -40,5 +42,7 @@ describe('HistoryService — очистка служебных полей адр
     expect(payload).toEqual({ taskId: 't-1', fields: ['parentId'] });
     expect(payload).not.toHaveProperty('parentAudience');
     expect(payload).not.toHaveProperty('previousParentAudience');
+    expect(payload).not.toHaveProperty('nodeId');
+    expect(payload).not.toHaveProperty('previousNodeId');
   });
 });

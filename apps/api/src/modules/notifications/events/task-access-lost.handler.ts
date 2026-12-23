@@ -22,12 +22,13 @@ interface AccessLostPayload {
   previousAssigneeId?: string | null;
   fields?: string[];
   projectId?: string | null;
+  toState?: string | null;
 }
 
 /**
- * Потеря участия в задаче (#311) и перенос задачи в секретный проект:
- * снятому участнику и внешним получателям уведомлений задачи после её переноса
- * в секретный проект уведомления по этой задаче удаляются из журнала.
+ * Потеря участия в задаче (#311), перенос задачи в закрытый проект (#1710) и закрытие
+ * задачи закрытого проекта (#1794): снятым/внешним пользователям уведомления задачи
+ * удаляются из журнала.
  */
 @Injectable()
 export class TaskAccessLostWriter {
@@ -43,11 +44,18 @@ export class TaskAccessLostWriter {
   ) {}
 
   async handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
-    const { taskId, removed, previousAssigneeId, fields, projectId } = event.payload;
+    const { taskId, removed, previousAssigneeId, fields, projectId, toState } = event.payload;
     if (typeof taskId !== 'string') return;
 
     if (event.type === TASK_EVENTS.UPDATED) {
       await this.handleProjectTransfer(taskId, fields, projectId);
+      return;
+    }
+
+    if (event.type === TASK_EVENTS.STAGE_CHANGED || event.type === TASK_EVENTS.STATUS_CHANGED) {
+      if (toState === 'closed') {
+        await this.purgeOutsideRoster(taskId, projectId);
+      }
       return;
     }
 
@@ -61,7 +69,7 @@ export class TaskAccessLostWriter {
     await this.service.purgeBySourceForUsers('task', taskId, lost);
   }
 
-  /** При переносе задачи в секретный проект очищает уведомления задачи у всех внешних пользователей. */
+  /** При переносе задачи в закрытый проект очищает уведомления задачи у всех внешних пользователей. */
   private async handleProjectTransfer(
     taskId: string,
     fields?: string[],
@@ -70,9 +78,20 @@ export class TaskAccessLostWriter {
     if (!Array.isArray(fields) || !fields.includes('projectId') || typeof projectId !== 'string') {
       return;
     }
+    await this.purgeOutsideRoster(taskId, projectId);
+  }
+
+  /** Удаляет уведомления задачи у пользователей вне её актуального ростера и без `PROJECT_VIEW_SECRET`
+   *  (для открытого проекта круг доступа не сужается; при закрытии задачи закрытого проекта
+   *  `tasks.roster` отсекает внешних участников, #1794). */
+  private async purgeOutsideRoster(taskId: string, projectId?: string | null): Promise<void> {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
-    // Для открытого проекта круг доступа не сужается.
-    const visibility = this.projects ? await this.projects.visibilityOf(projectId) : null;
+    const resolvedProjectId =
+      typeof projectId === 'string'
+        ? projectId
+        : ((await this.tasks.projectIdAndClosed?.(taskId))?.projectId ?? null);
+    if (!resolvedProjectId) return;
+    const visibility = this.projects ? await this.projects.visibilityOf(resolvedProjectId) : null;
     if (visibility === 'open') return;
 
     const notified = (await this.accessRepo?.findUserIdsBySource('task', taskId)) ?? [];
@@ -112,10 +131,30 @@ export class TaskAssigneeAccessLostHandler implements DomainEventHandler<AccessL
   }
 }
 
-/** Подписчик `task.updated`: очистка уведомлений при переносе задачи в секретный проект. */
+/** Подписчик `task.updated`: очистка уведомлений при переносе задачи в закрытый проект. */
 @Injectable()
 export class TaskUpdatedAccessLostHandler implements DomainEventHandler<AccessLostPayload> {
   static readonly eventType = TASK_EVENTS.UPDATED;
+  constructor(private readonly writer: TaskAccessLostWriter) {}
+  handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
+    return this.writer.handle(event);
+  }
+}
+
+/** Подписчик `task.stage_changed`: очистка уведомлений внешних при закрытии задачи закрытого проекта (#1794). */
+@Injectable()
+export class TaskStageChangedAccessLostHandler implements DomainEventHandler<AccessLostPayload> {
+  static readonly eventType = TASK_EVENTS.STAGE_CHANGED;
+  constructor(private readonly writer: TaskAccessLostWriter) {}
+  handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
+    return this.writer.handle(event);
+  }
+}
+
+/** Подписчик `task.status_changed`: очистка уведомлений внешних при закрытии задачи закрытого проекта (#1794). */
+@Injectable()
+export class TaskStatusChangedAccessLostHandler implements DomainEventHandler<AccessLostPayload> {
+  static readonly eventType = TASK_EVENTS.STATUS_CHANGED;
   constructor(private readonly writer: TaskAccessLostWriter) {}
   handle(event: DomainEvent<AccessLostPayload>): Promise<void> {
     return this.writer.handle(event);

@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- таймер (#1049): единая машина состояний start/pause/resume/stop и серверная математика сегментов держатся рядом, разрез скрыл бы инвариант накопления */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   ErrorCode,
@@ -24,7 +24,9 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TimeEntriesRepository } from './time-entries.repository.js';
@@ -68,6 +70,7 @@ export class TimeService {
     private readonly repo: TimeEntriesRepository,
     private readonly tasks: TasksRepository,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async list(
@@ -500,13 +503,14 @@ export class TimeService {
     },
   ) {
     const task = await this.repo.recalcSpentMinutes(tx, taskId);
+    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.TIME_LOGGED,
       {
         taskId,
         number: task.number,
-        audience: audienceIds(task),
+        audience,
         entryId,
         userId: actorId,
         minutes: delta,

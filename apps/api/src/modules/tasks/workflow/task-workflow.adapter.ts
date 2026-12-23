@@ -42,6 +42,7 @@ import { TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -294,6 +295,12 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       const added = await this.deciders.insertObserverIfAbsent(tx, deciderTask, actorId);
       if (added) {
         const fresh = await this.tasks.findWithParticipants(taskId, tx);
+        const audience = await filterActiveTaskAudience(
+          this.projects,
+          fresh,
+          audienceIds(fresh),
+          tx,
+        );
         await this.events.emit(
           tx,
           TASK_EVENTS.PARTICIPANTS_CHANGED,
@@ -301,7 +308,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
             taskId: fresh.id,
             number: fresh.number,
             projectId: fresh.projectId,
-            audience: audienceIds(fresh),
+            audience,
             title: fresh.title,
             added: [{ userId: actorId, role: 'observer' }],
             removed: [],
@@ -472,13 +479,14 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     const task = await this.tasks.findWithParticipants(taskId, tx);
     const next = { ...(task.customFields as Record<string, unknown>), ...numbers };
     await this.tasks.updateFields(tx, taskId, { customFields: next as never });
+    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
     await this.events.emit(
       tx,
       TASK_EVENTS.UPDATED,
       {
         taskId: task.id,
         number: task.number,
-        audience: audienceIds(task),
+        audience,
         fields: Object.keys(numbers).map((fieldId) => `cf.${fieldId}`),
         customFieldChanges: Object.entries(numbers).map(([fieldId, display]) => ({
           fieldId,

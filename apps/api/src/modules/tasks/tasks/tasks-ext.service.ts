@@ -37,8 +37,12 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { type Viewer, ViewerResolver } from '../access/task-visibility.js';
-import { visibleTasksSql } from '../access/task-visibility.js';
+import {
+  type Viewer,
+  ViewerResolver,
+  visibleTasksSql,
+  visibleTasksWhere,
+} from '../access/task-visibility.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
   SAVED_VIEW_READER,
@@ -79,7 +83,7 @@ export class TasksExtService {
       this.customFields.definitions(),
       this.catalog.liveStageFlags('task'),
     ]);
-    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])), viewer.hiddenProjectIds);
     this.assertFields(ext, ctx);
 
     const stages = buildStageFlagIndex(stageFlags);
@@ -127,7 +131,14 @@ export class TasksExtService {
         whereParts.push(Prisma.sql`(t.id IN (${ids}))`);
       }
     }
-    whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date()));
+    if (q.parentId && typeof this.repo.visibleTaskIds === 'function') {
+      const visibleParents = await this.repo.visibleTaskIds(
+        [q.parentId],
+        visibleTasksWhere(viewer, 'all'),
+      );
+      if (!visibleParents.has(q.parentId)) whereParts.push(Prisma.sql`FALSE`);
+    }
+    whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date(), viewer.hiddenProjectIds));
     if (ext.filter.length > 0) whereParts.push(filterSql(ext.filter, ctx, stages));
     if (q.viewId || q.filterTree) {
       const now = new Date();
@@ -248,11 +259,16 @@ export class TasksExtService {
       this.customFields.definitions(),
       this.catalog.liveStageFlags('task'),
     ]);
-    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])), viewer.hiddenProjectIds);
     const stages = buildStageFlagIndex(stageFlags);
     const parts: Prisma.Sql[] = [visibleTasksSql(viewer, 'all')];
     if (scope.kind === 'project') {
-      parts.push(Prisma.sql`t.project_id = ${scope.projectId}::uuid`);
+      // Рамка скрытого закрытого проекта не возвращает задачи внешнему участнику (#1794).
+      parts.push(
+        viewer.hiddenProjectIds.includes(scope.projectId)
+          ? Prisma.sql`FALSE`
+          : Prisma.sql`t.project_id = ${scope.projectId}::uuid`,
+      );
     }
     if (scope.kind === 'type_default') {
       // Список типа по умолчанию — записи этого типа (рамка типа).
@@ -288,7 +304,14 @@ export class TasksExtService {
     const ordered = ids
       .map((id) => byId.get(id))
       .filter((row): row is TaskListRow => row !== undefined);
-    let items = await this.mapper.toListItems(ordered, undefined, user);
+    const parentIds = ordered
+      .map((row) => row.parentId)
+      .filter((pid): pid is string => pid !== null);
+    const visibleParentIds =
+      parentIds.length > 0 && typeof this.repo.visibleTaskIds === 'function'
+        ? await this.repo.visibleTaskIds(parentIds, visibleTasksWhere(viewer, 'all'))
+        : undefined;
+    let items = await this.mapper.toListItems(ordered, undefined, user, visibleParentIds);
     items = await withFormulaState(this.formulas, items, {
       registry: this.customFields,
       actor: user,

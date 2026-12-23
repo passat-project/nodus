@@ -37,6 +37,7 @@ import {
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 /** Актёр системной записи шага (#634): права нажавшего не наследуются —
@@ -133,11 +134,20 @@ export class TaskStepTarget implements WorkflowStepTarget {
     await this.tasks.lock(tx, recordId);
     let task = await this.tasks.findWithParticipants(recordId, tx);
     if (change.assigneeId && change.assigneeId !== task.assigneeId) {
-      // Правила данных обычной правки: сотрудник жив и (в секретном проекте)
-      // состоит в проекте — иначе 422, а не тихая утечка.
+      // Правила данных обычной правки (#1794): сотрудник жив; в закрытом
+      // проекте привлекать нового внешнего может только рабочий участник проекта.
       await this.assertActiveUsers([change.assigneeId], tx);
       if (task.projectId) {
-        await this.projects.assertMembersAllowed(task.projectId, [change.assigneeId]);
+        if (this.projects.assertTaskMembersAllowed) {
+          await this.projects.assertTaskMembersAllowed(
+            systemActor(by),
+            task.projectId,
+            [change.assigneeId],
+            tx,
+          );
+        } else {
+          await this.projects.assertMembersAllowed(task.projectId, [change.assigneeId], tx);
+        }
       }
       const previousAssigneeId = task.assigneeId;
       await this.writer.apply(
@@ -161,7 +171,13 @@ export class TaskStepTarget implements WorkflowStepTarget {
     if (wanted.length === 0) return;
     const userIds = [...new Set(wanted.map((person) => person.userId))];
     await this.assertActiveUsers(userIds, tx);
-    if (task.projectId) await this.projects.assertMembersAllowed(task.projectId, userIds);
+    if (task.projectId) {
+      if (this.projects.assertTaskMembersAllowed) {
+        await this.projects.assertTaskMembersAllowed(systemActor(by), task.projectId, userIds, tx);
+      } else {
+        await this.projects.assertMembersAllowed(task.projectId, userIds, tx);
+      }
+    }
     const added: { userId: string; role: ParticipantRole }[] = [];
     for (const { userId, role } of wanted) {
       // Ответственный участником не бывает; уже стоящий в этой роли — без
@@ -194,6 +210,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
     // отметка изменения и событие — состав чата синхронизирует chat.
     const fresh = await this.tasks.findWithParticipants(recordId, tx);
     await this.tasks.touch(tx, recordId);
+    const audience = await filterActiveTaskAudience(this.projects, fresh, audienceIds(fresh), tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PARTICIPANTS_CHANGED,
@@ -201,7 +218,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
         taskId: fresh.id,
         number: fresh.number,
         projectId: fresh.projectId ?? null,
-        audience: audienceIds(fresh),
+        audience,
         title: fresh.title,
         added,
         removed: [],
@@ -231,10 +248,16 @@ export class TaskStepTarget implements WorkflowStepTarget {
       // Вторая сторона могла быть удалена (мягко) — её карточку не обновлять.
       const roster = await this.tasks.findLiveRoster(taskId, tx);
       if (!roster) continue;
+      const audience = await filterActiveTaskAudience(
+        this.projects,
+        roster,
+        audienceIds(roster),
+        tx,
+      );
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.RELATION_CHANGED,
-        { taskId: roster.id, number: roster.number, audience: audienceIds(roster) },
+        { taskId: roster.id, number: roster.number, audience },
         { actorId: by.actorId, aggregateType: 'task', aggregateId: roster.id },
       );
     }

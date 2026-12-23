@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
   type AuthUser,
+  type ProjectExternalTaskMembers,
   type ProjectMember,
   type ProjectParticipantChange,
 } from '@nodus/contracts';
@@ -19,11 +20,7 @@ import {
   type ProjectTaskStaffing,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
-import {
-  assertNoTaskRoles,
-  assertProjectVisible,
-  assertSecretAssistantsRemovable,
-} from './project-members.access.js';
+import { assertProjectVisible, isManagement } from './project-members.access.js';
 import {
   emitParticipantsChanged,
   emitRosterSynced,
@@ -55,23 +52,36 @@ export class ProjectMembersService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
-  /** Страница вкладки «Участники» (строки-источники, keyset по user_id). */
+  /** Страница вкладки «Участники» (строки-источники, keyset по user_id).
+   *  Для закрытого проекта дополнительно возвращает число активных задач
+   *  участника (`activeTaskCount`) для диалога подтверждения снятия (#1794). */
   async members(
     user: AuthUser,
     projectId: string,
     cursor: MembersCursor | null,
     limit: number,
   ): Promise<{ items: ProjectMember[]; nextCursor: string | null }> {
-    await assertProjectVisible(user, projectId, this.projects, this.participants);
+    const project = await assertProjectVisible(user, projectId, this.projects, this.participants);
     const rows = await this.participants.membersPage(projectId, cursor, limit);
     const page = rows.slice(0, limit);
-    const userRefs = await this.profiles.findRefs([...new Set(page.map((row) => row.userId))]);
+    const userIds = [...new Set(page.map((row) => row.userId))];
+    const canSeeActiveCounts =
+      project.visibility === 'secret' &&
+      Boolean(this.tasks.activeTaskCountsByUsers) &&
+      isManagement(await this.participants.rowsOfProject(projectId), user);
+    const [userRefs, activeCounts] = await Promise.all([
+      this.profiles.findRefs(userIds),
+      canSeeActiveCounts
+        ? this.tasks.activeTaskCountsByUsers!(projectId, userIds, user)
+        : Promise.resolve<Record<string, number>>({}),
+    ]);
     const users = new Map(userRefs.map((ref) => [ref.id, ref]));
     const items: ProjectMember[] = page.map((row) => ({
       user: users.get(row.userId) ?? { id: row.userId, displayName: '', avatarUrl: null },
       source: row.source as ProjectMember['source'],
       observerKind: (row.observerKind as ProjectMember['observerKind']) ?? null,
       joinedAt: row.createdAt.toISOString(),
+      ...(canSeeActiveCounts ? { activeTaskCount: activeCounts[row.userId] ?? 0 } : {}),
     }));
     const nextCursor =
       rows.length > limit && page.length > 0
@@ -81,6 +91,30 @@ export class ProjectMembersService {
           })
         : null;
     return { items, nextCursor };
+  }
+
+  /** Сотрудники вне состава закрытого проекта, привлечённые к его активным задачам (#1794). */
+  async externalTaskMembers(
+    user: AuthUser,
+    projectId: string,
+  ): Promise<ProjectExternalTaskMembers> {
+    const project = await assertProjectVisible(user, projectId, this.projects, this.participants);
+    if (project.visibility !== 'secret' || !this.tasks.externalActiveTaskHolders) {
+      return { items: [] };
+    }
+    const memberRows = await this.participants.rowsOfProject(projectId);
+    const projectMemberIds = [...new Set(memberRows.map((row) => row.userId))];
+    const holders = await this.tasks.externalActiveTaskHolders(projectId, projectMemberIds, user);
+    if (holders.length === 0) return { items: [] };
+    const refs = await this.profiles.findRefs(holders.map((holder) => holder.userId));
+    const byId = new Map(refs.map((ref) => [ref.id, ref]));
+    const items = holders
+      .map((holder) => ({
+        user: byId.get(holder.userId) ?? { id: holder.userId, displayName: '', avatarUrl: null },
+        tasks: holder.tasks,
+      }))
+      .sort((a, b) => a.user.displayName.localeCompare(b.user.displayName, 'ru'));
+    return { items };
   }
 
   /** «Присоединиться» (открытый, не-участник) — наблюдатель-вступивший.
@@ -117,19 +151,11 @@ export class ProjectMembersService {
    *  первым шагом — единый порядок блокировок со сменой видимости. */
   async leave(user: AuthUser, projectId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      const locked = await this.projects.lockForUpdate(tx, projectId);
+      await this.projects.lockForUpdate(tx, projectId);
       const rows = await this.participants.rowsOfProject(projectId, tx);
       // Не-наблюдатель выйти не может (руководство/задачи) — пустое событие
       // не пишем: лента истории не должна показывать несуществующее действие.
       if (!rows.some((row) => row.userId === user.id && row.source === 'observer')) return;
-      // SEC-04: бывший руководитель/наблюдатель секретного проекта не может
-      // выйти, пока удерживает роли в задачах проекта (иначе останутся чаты и WS).
-      if (
-        locked?.visibility === 'secret' &&
-        !rows.some((row) => row.userId === user.id && row.source !== 'observer')
-      ) {
-        await assertNoTaskRoles(this.tasks, projectId, user.id, user);
-      }
       await this.participants.remove(tx, projectId, [user.id], 'observer');
       await this.emit(
         tx,
@@ -172,16 +198,6 @@ export class ProjectMembersService {
       actor?: AuthUser;
     } = {},
   ): Promise<void> {
-    if (options.visibility === 'secret' && options.actor) {
-      const currentRows = await this.participants.rowsOfProject(projectId, tx);
-      await assertSecretAssistantsRemovable(
-        this.tasks,
-        projectId,
-        currentRows,
-        management,
-        options.actor,
-      );
-    }
     const { added, removed } = await this.participants.syncManagement(tx, projectId, management);
     const changed = [...new Set([...added, ...removed, ...(options.extraChanged ?? [])])];
     if (changed.length > 0 && options.notify !== false) {

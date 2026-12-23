@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   TASK_EVENTS,
   type AuthUser,
@@ -13,7 +13,9 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { ChecklistRepository } from './checklist.repository.js';
 
@@ -29,6 +31,7 @@ export class ChecklistService {
     private readonly eventBus: EventBus,
     private readonly query: TasksQueryService,
     private readonly repo: ChecklistRepository,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   private async access(user: AuthUser, taskId: string) {
@@ -100,16 +103,19 @@ export class ChecklistService {
     row: {
       id: string;
       number: number;
+      projectId: string | null;
+      systemState: string;
       creatorId: string;
       assigneeId: string;
       participants: { userId: string; role: string }[];
     },
   ): Promise<void> {
     const { total, done } = await this.repo.recount(tx, row.id);
+    const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.CHECKLIST_CHANGED,
-      { taskId: row.id, number: row.number, audience: audienceIds(row), done, total },
+      { taskId: row.id, number: row.number, audience, done, total },
       { actorId, aggregateType: 'task', aggregateId: row.id },
     );
   }

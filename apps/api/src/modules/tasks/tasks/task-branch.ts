@@ -13,11 +13,13 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import type { TaskCreationScope } from './task-creation-scope.service.js';
 import { stageDto } from './task-dto.mapper.js';
+import { filterSecretProjectAudience } from './task-project-move.guard.js';
 import type { TasksQueryRepository } from './tasks-query.repository.js';
 import type { TasksRepository } from './tasks.repository.js';
 
@@ -196,8 +198,15 @@ export async function emitCascadeTaskNodeMove(
   taskId: string,
   previousNodeId: string | null,
   nextNodeId: string | null,
+  projects?: ProjectReader,
 ): Promise<void> {
   const after = await repo.findWithParticipants(taskId, tx);
+  const rawAudience = audienceIds(after, [after.assigneeId]);
+  // Внешние участники задач закрытого проекта не видят структуру папок (`nodeId`)
+  // и не должны получать события переноса папок ни по активным, ни по закрытым подзадачам (#1794).
+  const audience = projects
+    ? await filterSecretProjectAudience(projects, after.projectId, rawAudience, tx)
+    : rawAudience;
   await eventBus.emit(
     tx,
     TASK_EVENTS.UPDATED,
@@ -205,7 +214,7 @@ export async function emitCascadeTaskNodeMove(
       taskId,
       number: after.number,
       // Не добавляем `actor.id` насильно: событие уходит только участникам самой подзадачи.
-      audience: audienceIds(after, [after.assigneeId]),
+      audience,
       fields: ['nodeId'],
       nodeId: nextNodeId,
       previousNodeId,

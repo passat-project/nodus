@@ -19,6 +19,10 @@ export function taskFilterSqlSpec(
     hiddenProjectIds.length > 0
       ? Prisma.sql`CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.project_id END`
       : Prisma.sql`t.project_id`;
+  const folderExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.node_id END`
+      : Prisma.sql`t.node_id`;
   return {
     cfColumn: Prisma.sql`t.custom_fields`,
     defs,
@@ -36,7 +40,7 @@ export function taskFilterSqlSpec(
       creator: { kind: 'actor', expr: Prisma.sql`t.creator_id` },
       type: { kind: 'uuid', expr: Prisma.sql`t.type_id` },
       project: { kind: 'uuid', expr: projectExpr },
-      folder: { kind: 'uuid', expr: Prisma.sql`t.node_id` },
+      folder: { kind: 'uuid', expr: folderExpr },
       decidedBy: { kind: 'actor', expr: Prisma.sql`d.decided_by` },
       decidedAt: { kind: 'timestamptz', expr: Prisma.sql`d.decided_at` },
       coexecutor: {
@@ -181,7 +185,13 @@ export function taskStagesBaseWhereSql(
     );
   }
   if (q.typeId) parts.push(Prisma.sql`t.type_id = ${q.typeId}::uuid`);
-  if (q.projectId) parts.push(Prisma.sql`t.project_id = ${q.projectId}::uuid`);
+  if (q.projectId) {
+    parts.push(
+      viewer.hiddenProjectIds.includes(q.projectId)
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`t.project_id = ${q.projectId}::uuid`,
+    );
+  }
   if (q.recentClosedDays) {
     const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
     parts.push(

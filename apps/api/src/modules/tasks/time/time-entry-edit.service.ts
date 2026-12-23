@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   Permission,
@@ -16,7 +16,9 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TimeEntriesRepository } from './time-entries.repository.js';
 import {
@@ -40,6 +42,7 @@ export class TimeEntryEditService {
     private readonly query: TasksQueryService,
     private readonly repo: TimeEntriesRepository,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Журнал изменений трудозатрат задачи (опционально по одной записи, #1374). */
@@ -103,13 +106,14 @@ export class TimeEntryEditService {
         comment: diff.nextComment,
       });
       const task = await this.repo.recalcSpentMinutes(tx, taskId);
+      const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TIME_UPDATED,
         {
           taskId,
           number: task.number,
-          audience: audienceIds(task),
+          audience,
           entryId,
           userId: user.id,
           entryUserId: current.userId,

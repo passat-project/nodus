@@ -1,7 +1,13 @@
-import { CUSTOM_FIELD_LIMITS } from '@nodus/contracts';
+import { CUSTOM_FIELD_LIMITS, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { RegistryFieldChange } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { audienceIds } from '../access/task-access.js';
+import { filterActiveTaskAudience } from './task-project-move.guard.js';
 import type { TaskFieldsRow, TaskFieldsWrite } from './task-fields.writer.js';
+import type { TasksRepository } from './tasks.repository.js';
 
 /** Обрезает длинный текст в `customFieldChanges` под лимит события (Р12). */
 function eventSafeChange(change: RegistryFieldChange): RegistryFieldChange {
@@ -102,4 +108,30 @@ export function buildTaskUpdatedPayload(args: {
         ? { parentId: after.parentId }
         : {}),
   };
+}
+
+/** Публикует `task.updated` после перестановки карточки внутри той же стадии канбана (#1452). */
+export async function emitTaskStageReorder(
+  repo: Pick<TasksRepository, 'findWithParticipants'>,
+  projects: ProjectReader,
+  eventBus: EventBus,
+  tx: TransactionClient,
+  actor: Pick<AuthUser, 'id'>,
+  taskId: string,
+  stageId: string,
+): Promise<void> {
+  const task = await repo.findWithParticipants(taskId, tx);
+  const audience = await filterActiveTaskAudience(
+    projects,
+    task,
+    audienceIds(task, [actor.id]),
+    tx,
+    [actor.id],
+  );
+  await eventBus.emit(
+    tx,
+    TASK_EVENTS.UPDATED,
+    { taskId: task.id, number: task.number, audience, fields: ['stageOrder'], stageId },
+    { actorId: actor.id, aggregateType: 'task', aggregateId: task.id },
+  );
 }

@@ -90,7 +90,15 @@ export class TasksRepository {
   findLiveRoster(id: string, tx: TransactionClient) {
     return tx.task.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true, number: true, creatorId: true, assigneeId: true, participants: true },
+      select: {
+        id: true,
+        number: true,
+        projectId: true,
+        systemState: true,
+        creatorId: true,
+        assigneeId: true,
+        participants: true,
+      },
     });
   }
 

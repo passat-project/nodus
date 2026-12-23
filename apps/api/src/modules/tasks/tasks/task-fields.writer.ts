@@ -19,7 +19,10 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
 import { assertPatchedDatesNotInPast, assertTaskRequiredFieldsKept } from './task-create.policy.js';
-import { filterSecretProjectAudience } from './task-project-move.guard.js';
+import {
+  filterActiveTaskAudience,
+  filterSecretProjectAudience,
+} from './task-project-move.guard.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
   assertFieldLocks,
@@ -27,7 +30,7 @@ import {
   lockValuesOf,
 } from './task-field-locks.guard.js';
 import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
-import { buildTaskUpdatedPayload } from './task-updated-payload.helper.js';
+import { buildTaskUpdatedPayload, emitTaskStageReorder } from './task-updated-payload.helper.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
  *  поля формы создания, #432) и текущих значений, которые пишут события
@@ -275,12 +278,9 @@ export class TaskFieldsWriter {
       await this.repo.syncTimeEntriesProject(tx, row.id, data.projectId ?? null);
     }
     const after = await this.repo.findWithParticipants(row.id, tx);
-    // deadlineChanged посчитан ДО записи (флаг #1031, комментарий выше).
-    // Актёр правки — в аудитории СВОЕЙ записи (#632); для секретного проекта
-    // внешние наблюдатели исключаются через filterSecretProjectAudience.
-    const audience = await filterSecretProjectAudience(
+    const audience = await filterActiveTaskAudience(
       this.projects,
-      after.projectId,
+      after,
       audienceIds(after, opts.foreignWrite ? [row.assigneeId] : [row.assigneeId, actor.id]),
       tx,
       opts.foreignWrite ? [] : [actor.id],
@@ -306,62 +306,60 @@ export class TaskFieldsWriter {
     // и аудит видят, кто и почему снял запрет; пересчёт формул на payload
     // без `customFieldChanges` ничего не делает.
     const eventFields = [...fields, ...changedKeys, ...(lockResult ? ['locks'] : [])];
+    const onlyNodeMove = eventFields.length > 0 && eventFields.every((f) => f === 'nodeId');
+    // Чистый перенос папки в закрытом проекте уходит только участникам проекта; при совмещённой
+    // правке `nodeId`/`previousNodeId` остаются для бэкенд-подписчиков и режутся в WS-шлюзе (#1794).
+    const updatedBase = onlyNodeMove
+      ? {
+          ...base,
+          audience: await filterSecretProjectAudience(this.projects, after.projectId, audience, tx),
+        }
+      : base;
     const parentChanged = row.parentId !== after.parentId;
-    const parentAudience =
-      parentChanged && after.parentId && typeof this.repo.parentAudienceIds === 'function'
-        ? await this.repo.parentAudienceIds(tx, after.parentId)
-        : [];
-    const previousParentAudience =
-      parentChanged && row.parentId && typeof this.repo.parentAudienceIds === 'function'
-        ? await this.repo.parentAudienceIds(tx, row.parentId)
-        : [];
-    await this.eventBus.emit(
-      tx,
-      TASK_EVENTS.UPDATED,
-      {
-        ...buildTaskUpdatedPayload({
-          base,
-          row,
-          before,
-          after,
-          patch,
-          eventFields,
-          fieldChanges,
-          deadlineChanged,
-          projectChanged,
-          nodeReset,
-          formulaWrite: opts.formulaWrite,
-          lockResult,
-          lockReason: opts.lockReason,
-        }),
-        ...(parentAudience.length > 0 ? { parentAudience } : {}),
-        ...(previousParentAudience.length > 0 ? { previousParentAudience } : {}),
-      },
-      meta,
-    );
+    const readParent = (pid: string | null) =>
+      parentChanged && pid && typeof this.repo.parentAudienceIds === 'function'
+        ? this.repo.parentAudienceIds(tx, pid)
+        : Promise.resolve<string[]>([]);
+    const [parentAudience, previousParentAudience] = await Promise.all([
+      readParent(after.parentId),
+      readParent(row.parentId),
+    ]);
+    const payload = buildTaskUpdatedPayload({
+      base: updatedBase,
+      row,
+      before,
+      after,
+      patch,
+      eventFields,
+      fieldChanges,
+      deadlineChanged,
+      projectChanged,
+      nodeReset,
+      formulaWrite: opts.formulaWrite,
+      lockResult,
+      lockReason: opts.lockReason,
+    });
+    if (parentAudience.length > 0) payload.parentAudience = parentAudience;
+    if (previousParentAudience.length > 0) payload.previousParentAudience = previousParentAudience;
+    await this.eventBus.emit(tx, TASK_EVENTS.UPDATED, payload, meta);
     return { customFieldChanges: fieldChanges };
   }
 
   /** Публикует `task.updated` после перестановки карточки внутри той же стадии канбана (#1452). */
-  async emitStageReorder(
+  emitStageReorder(
     tx: TransactionClient,
     actor: Pick<AuthUser, 'id'>,
     taskId: string,
     stageId: string,
   ): Promise<void> {
-    const task = await this.repo.findWithParticipants(taskId, tx);
-    const audience = await filterSecretProjectAudience(
+    return emitTaskStageReorder(
+      this.repo,
       this.projects,
-      task.projectId,
-      audienceIds(task, [actor.id]),
+      this.eventBus,
       tx,
-      [actor.id],
-    );
-    await this.eventBus.emit(
-      tx,
-      TASK_EVENTS.UPDATED,
-      { taskId: task.id, number: task.number, audience, fields: ['stageOrder'], stageId },
-      { actorId: actor.id, aggregateType: 'task', aggregateId: task.id },
+      actor,
+      taskId,
+      stageId,
     );
   }
 
@@ -381,6 +379,7 @@ export class TaskFieldsWriter {
       taskId,
       previousNodeId,
       nextNodeId,
+      this.projects,
     );
   }
 }

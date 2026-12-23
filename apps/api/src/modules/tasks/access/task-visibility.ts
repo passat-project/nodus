@@ -95,11 +95,18 @@ export function visibleTasksWhere(
   // Конфиденциальное вне прямого участия не раскрывается ни оргструктурой,
   // ни проектом, ни task.view_all (#461, Р5; вердикт В3 — «никто, даже админ»).
   const openOnly: Prisma.TaskWhereInput = { confidential: false };
-  // «Моё участие» тоже гейтится скрытыми секретными: исключённый из проекта
-  // (removeManual, open→secret) не сохраняет доступ к его задачам через
-  // роль постановщика/ответственного (вердикт 29.10).
+  // Прямое участие в задаче закрытого проекта (#1794):
+  // - при облачном ИИ (`excludeConfidential`) закрытые проекты режутся всегда;
+  // - обычный сотрудник видит активную (`systemState !== 'closed'`) задачу
+  //   закрытого проекта, где он прямой участник, но после закрытия задачи
+  //   (или удаления из проекта) доступ к закрытым задачам прекращается.
+  const directProjectGate: Prisma.TaskWhereInput | null = !gate
+    ? null
+    : viewer.excludeConfidential
+      ? gate
+      : { OR: [gate, { systemState: { not: 'closed' } }] };
   const mineParts: Prisma.TaskWhereInput[] = [{ OR: mine }];
-  if (gate) mineParts.push(gate);
+  if (directProjectGate) mineParts.push(directProjectGate);
   if (viewer.excludeConfidential) mineParts.push(openOnly);
   const mineGated: Prisma.TaskWhereInput =
     mineParts.length === 1 ? mineParts[0]! : { AND: mineParts };
@@ -221,9 +228,14 @@ export function visibleTasksSql(viewer: Viewer, scope: 'mine' | 'all', t = 't'):
   const tbl = Prisma.raw(t);
   const alive = Prisma.sql`${tbl}.deleted_at IS NULL`;
   const gate = notHiddenSql(t, viewer.hiddenProjectIds);
+  const directGate = !gate
+    ? null
+    : viewer.excludeConfidential
+      ? gate
+      : Prisma.sql`(${gate} OR ${tbl}.system_state <> 'closed')`;
   const mine = involvesSql(t, [viewer.id]);
   const mineConds: Prisma.Sql[] = [mine];
-  if (gate) mineConds.push(gate);
+  if (directGate) mineConds.push(directGate);
   if (viewer.excludeConfidential) mineConds.push(Prisma.sql`${tbl}.confidential = false`);
   const mineGated = Prisma.sql`(${Prisma.join(mineConds, ' AND ')})`;
   const pressIds = viewer.pressTaskIds ?? [];

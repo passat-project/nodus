@@ -44,5 +44,9 @@ export const projectRefSchema = z.object({
   code: z.string().min(1).nullable(),
   name: z.string().min(1),
   color: projectColorSchema,
+  /** Видимость проекта (`open` | `secret`): для индикации замка и пикеров без доп. запроса (#1794). */
+  visibility: projectVisibilitySchema.optional(),
+  /** Есть ли у текущего пользователя доступ к карточке проекта (`false` у внешнего участника задачи закрытого проекта, #1794). */
+  accessible: z.boolean().optional(),
 });
 export type ProjectRef = z.infer<typeof projectRefSchema>;

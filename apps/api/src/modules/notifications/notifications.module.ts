@@ -27,6 +27,8 @@ import {
   TaskAccessLostWriter,
   TaskAssigneeAccessLostHandler,
   TaskParticipantsAccessLostHandler,
+  TaskStageChangedAccessLostHandler,
+  TaskStatusChangedAccessLostHandler,
   TaskUpdatedAccessLostHandler,
 } from './events/task-access-lost.handler.js';
 import { ProjectStageNotifyHandler } from './events/project-events.handler.js';
@@ -198,11 +200,13 @@ import { WebPushWorker } from './web-push.worker.js';
     CalendarNotificationsHandler,
     // Уведомления о заявках и напоминаниях об отсутствиях (#1485): absence.*.
     AbsenceNotificationsHandler,
-    // Снят с задачи или задача перенесена в секретный проект (#311, #1710).
+    // Снят с задачи, задача перенесена в закрытый проект или закрыта (#311, #1710, #1794).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,
     TaskAssigneeAccessLostHandler,
     TaskUpdatedAccessLostHandler,
+    TaskStageChangedAccessLostHandler,
+    TaskStatusChangedAccessLostHandler,
     UrgentRepeatQueue,
     UrgentRepeatWorker,
     UserDeactivatedUrgentRepeatHandler,

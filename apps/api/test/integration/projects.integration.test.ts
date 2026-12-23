@@ -14,13 +14,14 @@ import {
 
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
-import { completeProjectViaTransitions } from './project-test-helpers.js';
+import { completeProjectViaTransitions, expectExternalTaskOnly } from './project-test-helpers.js';
 
 /**
  * Трассы Т1/Т2/Т2b техплана #52 (integration, живое HTTP): секретность
  * (список/карточка/фид задач/DTO — не-участнику пусто, view_secret видит),
  * участие открытого проекта из задач (проекция → канал → видимость) и
- * секретного (только ручной состав, назначения не-участникам — 422).
+ * секретного (только ручной состав проекта; участник может привлечь внешнего
+ * сотрудника точечно в отдельную активную задачу без входа в проект, #1794).
  * Review Focus: дубль шифра (в т.ч. архивный), лимиты, перенос задачи
  * между проектами с previousProjectId.
  */
@@ -399,29 +400,31 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
   });
 
   describe('Т2b: секретный проект — состав только ручной', () => {
-    it('назначение не-участнику (исполнитель/соисполнитель/наблюдатель) → 422; member — можно', async () => {
+    it('назначение не-участнику (исполнитель/соисполнитель/наблюдатель) → 201 без входа в проект (#1794); member — с доступом', async () => {
       const secret = await createProject(alice, {
         name: `Секрет ручной ${fx.runId}`,
         visibility: 'secret',
         managerId: alice.id,
       });
 
-      for (const body of [
+      const bodies = [
         { assigneeId: carol.id },
         { assigneeId: bob.id, coexecutorIds: [carol.id] },
         { assigneeId: bob.id, observerIds: [carol.id] },
-      ]) {
+      ];
+      const ids: string[] = [];
+      for (const body of bodies) {
         const res = await fx.api(alice, 'POST', '/tasks', {
           body: { title: `Поручение ${fx.runId}`, projectId: secret.id, ...body },
-          key: `t2b-${fx.runId}-${Math.random().toString(36).slice(2, 8)}`,
+          key: `t2b-${fx.runId}-${ids.length}`,
         });
-        expect(res.status).toBe(422);
-        const error = apiErrorResponseSchema.parse(await res.json());
-        expect(error.code).toBe(ErrorCode.PROJECT_TASK_MEMBERS_INVALID);
-        expect(error.details?.userIds).toContain(carol.id);
+        expect(res.status).toBe(201);
+        ids.push(((await res.json()) as { id: string }).id);
       }
+      await expectExternalTaskOnly(fx, secret.id, carol, ids[0]!);
+      await fx.prisma.task.updateMany({ where: { id: { in: ids } }, data: { projectId: null } });
 
-      // carol в составе (member) — назначение проходит
+      // carol в составе (member) — назначение проходит с полным доступом к проекту
       const add = await fx.api(alice, 'POST', `/projects/${secret.id}/members`, {
         body: { userId: carol.id, kind: 'member' },
       });
@@ -527,15 +530,15 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
       await fx.prisma.task.update({ where: { id: task.id }, data: { projectId: null } });
     });
 
-    it('перенос в секретный проект с не-участником в составе задачи → 422 PROJECT_TASK_MEMBERS_INVALID', async () => {
+    it('перенос в закрытый проект участником с не-участником в составе задачи → 200 без входа в проект (#1794)', async () => {
       const from = await createProject(alice, { name: `Из состава ${fx.runId}` });
       const secret = await createProject(bob, {
         name: `Секрет состава ${fx.runId}`,
         visibility: 'secret',
         managerId: bob.id,
       });
-      // Переносящий — участник целевого секретного проекта; состав задачи
-      // содержит постороннего (carol) — отказ по составу, а не по видимости.
+      // Переносящий — участник целевого закрытого проекта; посторонний (carol)
+      // сохраняет точечный доступ только к самой активной задаче без входа в проект.
       const addAlice = await fx.api(bob, 'POST', `/projects/${secret.id}/members`, {
         body: { userId: alice.id, kind: 'member' },
       });
@@ -555,10 +558,9 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
       const moved = await fx.api(alice, 'PATCH', `/tasks/${task.id}`, {
         body: { projectId: secret.id },
       });
-      expect(moved.status).toBe(422);
-      const error = apiErrorResponseSchema.parse(await moved.json());
-      expect(error.code).toBe(ErrorCode.PROJECT_TASK_MEMBERS_INVALID);
-      expect(error.details?.userIds).toContain(carol.id);
+      expect(moved.status).toBe(200);
+      await expectExternalTaskOnly(fx, secret.id, carol, task.id);
+      await fx.prisma.task.update({ where: { id: task.id }, data: { projectId: null } });
     });
 
     it('лимиты контракта: 11 помощников и описание >2000 → 400', async () => {

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { FormulaHostKind } from '@nodus/contracts';
 import { CUSTOM_FIELD_EVENTS } from '@nodus/contracts';
 
@@ -11,8 +11,10 @@ import {
   type FormulaCells,
   type FormulaRecalcOutcome,
 } from '../../custom-fields/ports/formula-cells.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
+import { filterActiveTaskAudience } from './task-project-move.guard.js';
 import { TasksRepository } from './tasks.repository.js';
 
 /**
@@ -30,6 +32,7 @@ export class TaskFormulaRecalcService {
     private readonly writer: TaskFieldsWriter,
     private readonly eventBus: EventBus,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Пересчёт набора своих ячеек: значение → writer, ошибка → событие (O4). */
@@ -238,6 +241,11 @@ export class TaskFormulaRecalcService {
     const after = await this.liveRowOrNull(tx, taskId);
     // Задачу удалили, пока шёл пересчёт: адресата у события больше нет.
     if (!after) return;
+    const rawAudience = audienceIds(
+      after,
+      opts.includeActor === false || actorId === null ? [] : [actorId],
+    );
+    const audience = await filterActiveTaskAudience(this.projects, after, rawAudience, tx);
     await this.eventBus.emit(
       tx,
       CUSTOM_FIELD_EVENTS.FORMULA_CHANGED,
@@ -246,10 +254,7 @@ export class TaskFormulaRecalcService {
         hostId: taskId,
         fieldId,
         hasError,
-        audience: audienceIds(
-          after,
-          opts.includeActor === false || actorId === null ? [] : [actorId],
-        ),
+        audience,
       },
       { actorId: actorId ?? undefined, aggregateType: 'task', aggregateId: taskId },
     );

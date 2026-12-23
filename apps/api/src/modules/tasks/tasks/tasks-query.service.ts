@@ -103,7 +103,8 @@ export class TasksQueryService {
     return this.viewers.resolve(user);
   }
 
-  /** Ссылки проектов задач для смотрящего: невидимые — пропущены (Т1). */
+  /** Ссылки проектов задач для смотрящего (#1794): видимые проекты с шифром,
+   *  недоступные закрытые — некликабельная ссылка с замком (`accessible: false`). */
   private async projectsRefsFor(
     user: Pick<AuthUser, 'id' | 'permissions'>,
     rows: readonly { projectId: string | null }[],
@@ -112,7 +113,9 @@ export class TasksQueryService {
       ...new Set(rows.map((r) => r.projectId).filter((id): id is string => Boolean(id))),
     ];
     if (ids.length === 0) return new Map();
-    const refs = await this.projects.refsFor(user, ids);
+    const refs = this.projects.taskProjectRefsFor
+      ? await this.projects.taskProjectRefsFor(user, ids)
+      : await this.projects.refsFor(user, ids);
     return new Map(refs.map((ref) => [ref.id, ref]));
   }
 
@@ -149,8 +152,15 @@ export class TasksQueryService {
     const now = new Date();
     const modeWhere = taskModeWhere(viewer, me, q, now);
     if (q.role === 'decider') modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
+    if (q.parentId && typeof this.reads.isVisible === 'function') {
+      const parentVisible = await this.reads.isVisible(
+        q.parentId,
+        visibleTasksWhere(viewer, 'all'),
+      );
+      if (!parentVisible) return { items: [], nextCursor: null };
+    }
     const { rows, sortKeys } = await this.reads.list(
-      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, now)] },
+      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, now, viewer.hiddenProjectIds)] },
       order,
       q.limit,
       me,
@@ -166,7 +176,12 @@ export class TasksQueryService {
             ? encodeCursor({ u: sortKeys.get(last.id)!, id: last.id })
             : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
     }
-    const baseItems = await this.mapper.toListItems(page, undefined, user);
+    const parentIds = page.map((r) => r.parentId).filter((pid): pid is string => pid !== null);
+    const visibleParentIds =
+      parentIds.length > 0 && typeof this.reads.visibleTaskIds === 'function'
+        ? await this.reads.visibleTaskIds(parentIds, visibleTasksWhere(viewer, 'all'))
+        : undefined;
+    const baseItems = await this.mapper.toListItems(page, undefined, user, visibleParentIds);
     let items = await withFormulaState(this.formulas, baseItems, {
       registry: this.customFields,
       actor: user,
@@ -208,6 +223,7 @@ export class TasksQueryService {
       savedViews: this.savedViews,
       nodeRefs: this.nodeRefs,
       projectRights: this.projectRights,
+      projects: this.projects,
       attachments: this.attachments,
       fileReader: this.fileReader,
       signedUrls: this.signedUrls,

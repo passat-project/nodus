@@ -73,7 +73,7 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 Pre-filter до ранжирования и лимита: `ProjectViewScope`
 (`PROJECT_READER`), наборы задач (`TASK_VIEWER_READER` — те же ветви, что
-`visibleTasksWhere`, включая фильтрацию ограниченных типов задач #437 по
+`visibleTasksWhere`, включая точечный доступ внешних участников закрытых проектов только к своим активным задачам `systemState !== 'closed'`, #1794, и фильтрацию ограниченных типов задач #437 по
 `payload.typeId`: `restrictedTypeIds` закрывает ветки открытого проекта и
 `task.view_all`, а `typeRoleAllowedTypeIds` открывает неконфиденциальные
 задачи типа выбранным ролям; `NULL` у `payload->>'typeId'` не режется),

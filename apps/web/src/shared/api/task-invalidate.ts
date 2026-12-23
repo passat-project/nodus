@@ -182,6 +182,8 @@ export function invalidateAfterTaskMutation(
   void markStale(queryClient, tasksKeys.kanbanAll());
   void markStale(queryClient, tasksKeys.listPages());
   void markStale(queryClient, tasksKeys.branchAll());
+  void markStale(queryClient, projectsKeys.externalTaskMembersAll());
+  void markStale(queryClient, projectsKeys.membersAll());
 }
 
 /** Массовая правка задач (удаление, каскад срока, bulk, перенос в узле

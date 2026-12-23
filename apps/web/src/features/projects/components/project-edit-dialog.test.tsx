@@ -120,6 +120,7 @@ function projectOf(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
       canJoin: false,
       canLeave: false,
       canPostToChannel: true,
+      canMakeSecret: true,
       canTransfer: true,
       canArchive: false,
       canUnarchive: false,
@@ -179,7 +180,22 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
 }));
 
 vi.mock('../api/projects-api.js', () => ({
-  useProjectSecretPreview: () => ({ data: undefined, isPending: false, isError: false }),
+  useProjectSecretPreview: (_id: string, enabled: boolean) => ({
+    data: enabled
+      ? {
+          willBecomeMembers: [
+            {
+              user: { id: 'u-2', displayName: 'Анна Ночная', avatarUrl: null },
+              roles: ['assignee'],
+              taskCount: 1,
+            },
+          ],
+          willLoseAccess: [],
+        }
+      : undefined,
+    isPending: false,
+    isError: false,
+  }),
 }));
 
 import { ProjectEditDialog } from './project-edit-dialog.js';
@@ -272,5 +288,47 @@ describe('ProjectEditDialog: атрибуты слотами формы типа
     expect(vars.body.customFields).toEqual({ [fieldIds.projectCode]: 'ГЗ-5' });
     // Витрина журнала не перестраивается — клиентская ссылка не едет.
     expect(vars.client).toBeUndefined();
+  });
+
+  it('перевод открытого проекта в закрытый открывает отдельное окно подтверждения поверх при нажатии «Сохранить» (#1794)', async () => {
+    const project = projectOf({
+      visibility: 'open',
+      customFields: { [fieldIds.projectCode]: '22-01' },
+    });
+    render(<ProjectEditDialog project={project} onClose={() => undefined} />);
+
+    // Переключение на «Закрытый» не вставляет блок в форму и не блокирует «Сохранить».
+    fireEvent.click(screen.getByText(ui.projects.visibility.secret));
+    expect(screen.queryByText(ui.projects.secretPreview.title)).toBeNull();
+
+    // Нажатие «Сохранить» открывает отдельное окно подтверждения поверх.
+    fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(await screen.findByText(ui.projects.secretPreview.title)).toBeTruthy();
+    expect(screen.getByText('Анна Ночная')).toBeTruthy();
+
+    // Подтверждение в окне отправляет патч с visibility: 'secret'.
+    fireEvent.click(screen.getByRole('button', { name: ui.projects.secretPreview.confirm }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const [vars] = updateMutate.mock.calls[0] as [{ body: Record<string, unknown> }];
+    expect(vars.body.visibility).toBe('secret');
+  });
+
+  it('раскрытие закрытого проекта в открытый открывает отдельное окно предупреждения поверх (#1794)', async () => {
+    const project = projectOf({
+      visibility: 'secret',
+      customFields: { [fieldIds.projectCode]: 'HR-2026' },
+    });
+    render(<ProjectEditDialog project={project} onClose={() => undefined} />);
+
+    fireEvent.click(screen.getByText(ui.projects.visibility.open));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(await screen.findByText(ui.projects.makeOpenConfirm.title)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: ui.projects.makeOpenConfirm.confirm }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const [vars] = updateMutate.mock.calls[0] as [{ body: Record<string, unknown> }];
+    expect(vars.body.visibility).toBe('open');
   });
 });

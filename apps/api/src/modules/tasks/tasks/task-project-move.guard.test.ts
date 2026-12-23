@@ -1,110 +1,140 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, type AuthUser } from '@nodus/contracts';
 
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
-  assertCanLeaveProject,
-  filterSecretProjectAudience,
-  lockAffectedProjects,
+  assertTaskProjectEditGuards,
+  filterActiveTaskAudience,
 } from './task-project-move.guard.js';
 
-const TX = { tx: true } as unknown as TransactionClient;
-const USER = { id: 'alice', permissions: [] } as unknown as AuthUser;
-const ADMIN = { id: 'admin', permissions: [Permission.PROJECT_MANAGE] } as unknown as AuthUser;
+const USER: AuthUser = { id: 'u-1', email: 'u@nodus.by', displayName: 'User', permissions: [] };
 
-/** Создаёт мок `ProjectReader` для тестов защиты переноса и аудитории секретных проектов. */
-function makeProjects(overrides: Partial<ProjectReader> = {}): ProjectReader {
-  return {
-    visibilityOf: vi.fn(async () => 'open'),
-    projectTaskRights: vi.fn(async () => ({ supervisor: false })),
-    assertProjectAttachable: vi.fn(async () => void 0),
-    lockProject: vi.fn(async () => ({ visibility: 'open' as const, status: 'active' })),
-    usersWithRoles: vi.fn(async () => []),
-    ...overrides,
-  } as unknown as ProjectReader;
-}
+/** Unit-тесты защит правки задачи закрытого проекта (оракул состава, nodeId, наблюдатели) (#1794). */
+describe('assertTaskProjectEditGuards & filterActiveTaskAudience (#1794)', () => {
+  const baseTask = {
+    projectId: 'p-sec',
+    nodeId: 'n-1',
+    creatorId: 'u-member',
+    assigneeId: 'u-1',
+    participants: [{ userId: 'u-obs' }],
+  };
 
-describe('task-project-move.guard: вынос из проекта, порядок локов и WS-аудитория секретных проектов', () => {
-  it('lockAffectedProjects блокирует уникальные проекты строго в порядке id ASC', async () => {
-    const order: string[] = [];
-    const projects = makeProjects({
-      lockProject: vi.fn(async (_tx, pid: string) => {
-        order.push(pid);
-        return { visibility: 'open' as const, status: 'active' };
-      }),
-    });
+  it('запрещает внешнему участнику смену assigneeId с 403 без оракула состава', async () => {
+    const projects = {
+      canActorManageTaskParticipants: vi.fn(async () => false),
+      assertTaskProjectVisible: vi.fn(),
+    };
+    const assertMembers = vi.fn();
 
-    const map = await lockAffectedProjects(projects, TX, ['p-z', null, 'p-a', 'p-z', undefined]);
-    expect(order).toEqual(['p-a', 'p-z']);
-    expect([...map.keys()]).toEqual(['p-a', 'p-z']);
+    await expect(
+      assertTaskProjectEditGuards(
+        projects as never,
+        USER,
+        baseTask,
+        { assigneeId: 'u-member' },
+        assertMembers,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(assertMembers).not.toHaveBeenCalled();
   });
 
-  it('assertCanLeaveProject запрещает вынос из архивного проекта (422) и секретного без прав (403)', async () => {
-    const projects = makeProjects();
-    await expect(
-      assertCanLeaveProject(
-        projects,
-        USER,
-        'p-arch',
-        { visibility: 'open', status: 'archived' },
-        TX,
-      ),
-    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+  it('при переносе в другой проект проверяет видимость проекта и всех участников включая наблюдателей', async () => {
+    const projects = {
+      canActorManageTaskParticipants: vi.fn(async () => true),
+      assertTaskProjectVisible: vi.fn(async () => undefined),
+    };
+    const assertMembers = vi.fn(async () => undefined);
 
+    await assertTaskProjectEditGuards(
+      projects as never,
+      USER,
+      baseTask,
+      { projectId: 'p-next' },
+      assertMembers,
+    );
+
+    expect(projects.assertTaskProjectVisible).toHaveBeenCalledWith(USER, 'p-next', undefined);
+    expect(assertMembers).toHaveBeenCalledWith(
+      USER,
+      'p-next',
+      ['u-member', 'u-1', 'u-obs'],
+      undefined,
+    );
+  });
+
+  it('при переносе в папку без смены проекта требует видимость проекта', async () => {
+    const projects = {
+      assertTaskProjectVisible: vi.fn(async () => undefined),
+    };
+    await assertTaskProjectEditGuards(
+      projects as never,
+      USER,
+      baseTask,
+      { nodeId: 'n-2' },
+      vi.fn(),
+    );
+    expect(projects.assertTaskProjectVisible).toHaveBeenCalledWith(USER, 'p-sec', undefined);
+  });
+
+  it('при снятии узла (nodeId: null) разрешает участнику/архиву без assertTaskProjectVisible и запрещает внешнему в закрытом проекте', async () => {
+    const memberProjects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      usersWithRoles: vi.fn(async () => [USER.id]),
+      assertTaskProjectVisible: vi.fn(async () => undefined),
+    };
+    await assertTaskProjectEditGuards(
+      memberProjects as never,
+      USER,
+      baseTask,
+      { nodeId: null },
+      vi.fn(),
+    );
+    expect(memberProjects.assertTaskProjectVisible).not.toHaveBeenCalled();
+
+    const outsiderProjects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      usersWithRoles: vi.fn(async () => ['u-member']),
+      assertTaskProjectVisible: vi.fn(async () => undefined),
+    };
     await expect(
-      assertCanLeaveProject(
-        projects,
+      assertTaskProjectEditGuards(
+        outsiderProjects as never,
         USER,
-        'p-sec',
-        { visibility: 'secret', status: 'active' },
-        TX,
+        baseTask,
+        { nodeId: null },
+        vi.fn(),
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
 
-    // Администратор с PROJECT_MANAGE может вынести задачу из секретного проекта.
+    // Без оракула: даже если current.nodeId уже null, внешний получает тот же 403.
     await expect(
-      assertCanLeaveProject(
-        projects,
-        ADMIN,
-        'p-sec',
-        { visibility: 'secret', status: 'active' },
-        TX,
+      assertTaskProjectEditGuards(
+        outsiderProjects as never,
+        USER,
+        { ...baseTask, nodeId: null },
+        { nodeId: null },
+        vi.fn(),
       ),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 
-  it('filterSecretProjectAudience исключает внешнего наблюдателя из аудитории секретного проекта', async () => {
-    const projects = makeProjects({
-      visibilityOf: vi.fn(async () => 'secret' as const),
-      usersWithRoles: vi.fn(async () => ['creator', 'assignee', 'member-observer']),
-    });
+  it('filterActiveTaskAudience сохраняет прямых участников для активной задачи и отсекает для закрытой', async () => {
+    const projects = {
+      visibilityOf: vi.fn(async () => 'secret'),
+      usersWithRoles: vi.fn(async () => ['u-member']),
+    };
 
-    const audience = await filterSecretProjectAudience(
-      projects,
-      'p-secret',
-      ['creator', 'assignee', 'member-observer', 'outsider-observer', 'actor-admin'],
-      TX,
-      ['actor-admin'],
+    const active = await filterActiveTaskAudience(
+      projects as never,
+      { ...baseTask, systemState: 'active' },
+      ['u-member', 'u-1', 'u-other'],
     );
+    expect(active).toEqual(['u-member', 'u-1']);
 
-    expect(audience).toEqual(['creator', 'assignee', 'member-observer', 'actor-admin']);
-    expect(audience).not.toContain('outsider-observer');
-    expect(projects.visibilityOf).toHaveBeenCalledWith('p-secret', TX);
-    expect(projects.usersWithRoles).toHaveBeenCalledWith(
-      'p-secret',
-      ['manager', 'assistant', 'participant', 'observer'],
-      TX,
+    const closed = await filterActiveTaskAudience(
+      projects as never,
+      { ...baseTask, systemState: 'closed' },
+      ['u-member', 'u-1', 'u-other'],
     );
-  });
-
-  it('filterSecretProjectAudience не фильтрует открытые проекты и задачи без проекта', async () => {
-    const projects = makeProjects({ visibilityOf: vi.fn(async () => 'open' as const) });
-    expect(await filterSecretProjectAudience(projects, 'p-open', ['a', 'b'], TX)).toEqual([
-      'a',
-      'b',
-    ]);
-    expect(await filterSecretProjectAudience(projects, null, ['a', 'b'], TX)).toEqual(['a', 'b']);
-    expect(projects.usersWithRoles).not.toHaveBeenCalled();
+    expect(closed).toEqual(['u-member']);
   });
 });

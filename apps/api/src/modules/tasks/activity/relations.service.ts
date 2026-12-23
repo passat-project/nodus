@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   TASK_EVENTS,
   type AuthUser,
@@ -14,8 +14,10 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { visibleTasksWhere } from '../access/task-visibility.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { RelationsRepository } from './relations.repository.js';
@@ -23,6 +25,8 @@ import { RelationsRepository } from './relations.repository.js';
 interface RosterRow {
   id: string;
   number: number;
+  projectId: string | null;
+  systemState: string;
   creatorId: string;
   assigneeId: string;
   participants: { userId: string; role: string }[];
@@ -39,6 +43,7 @@ export class RelationsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly query: TasksQueryService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async list(user: AuthUser, taskId: string): Promise<Paginated<TaskRelation>> {
@@ -107,11 +112,12 @@ export class RelationsService {
     });
   }
 
-  private emit(tx: TransactionClient, actorId: string, row: RosterRow) {
+  private async emit(tx: TransactionClient, actorId: string, row: RosterRow) {
+    const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
     return this.eventBus.emit(
       tx,
       TASK_EVENTS.RELATION_CHANGED,
-      { taskId: row.id, number: row.number, audience: audienceIds(row) },
+      { taskId: row.id, number: row.number, audience },
       { actorId, aggregateType: 'task', aggregateId: row.id },
     );
   }

@@ -63,4 +63,31 @@ describe('ResultRevisions: файлы итога (#965)', () => {
     );
     expect(fileCount).toBe(5);
   });
+
+  it('отсекает внешнего участника из WS-аудитории task.result_set на закрытой задаче закрытого проекта (#1794)', async () => {
+    const repo = {
+      create: vi.fn(async () => ({ id: 'r2', text: 'Секретный итог', createdAt: new Date() })),
+    };
+    const events = { emit: vi.fn(async () => void 0) };
+    const projects = {
+      visibilityOf: vi.fn(async () => 'secret'),
+      usersWithRoles: vi.fn(async () => ['u1']),
+    };
+    const service = new ResultRevisions(repo as never, events as never, projects as never);
+
+    await service.create(
+      {} as never,
+      'u1',
+      { ...TASK, projectId: 'p-secret', systemState: 'closed' },
+      { text: 'Секретный итог', messageIds: [], attachmentIds: [] },
+      [],
+    );
+
+    expect(events.emit).toHaveBeenCalledWith(
+      {},
+      'task.result_set',
+      expect.objectContaining({ audience: ['u1'] }),
+      expect.anything(),
+    );
+  });
 });

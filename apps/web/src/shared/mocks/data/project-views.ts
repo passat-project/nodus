@@ -48,7 +48,14 @@ function safeUserRef(id: string): UserRef {
 }
 
 export function projectRefOf(row: DemoProjectRow): ProjectRef {
-  return { id: row.id, code: row.code, name: row.name, color: row.color };
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    color: row.color,
+    visibility: row.visibility,
+    accessible: true,
+  };
 }
 
 export function myMembershipOf(projectId: string, userId: string): ProjectMyMembership {
@@ -85,7 +92,8 @@ export function accessOf(
     canLeave: membership.observer && !membership.manager && !membership.assistant,
     canPostToChannel:
       manager || membership.assistant || permissions.includes(Permission.PROJECT_CHANNEL_POST),
-    canTransfer: !archived && manager,
+    canMakeSecret: !archived && (manager || permissions.includes(Permission.PROJECT_MANAGE)),
+    canTransfer: !archived && (manager || permissions.includes(Permission.PROJECT_MANAGE)),
     canArchive: !archived && isCompleted && canManage,
     canUnarchive: archived && (manager || permissions.includes(Permission.PROJECT_MANAGE)),
   };

@@ -23,7 +23,11 @@ import {
 } from '../../custom-fields/ports/formula-title.port.js';
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
 import { cascadeSubtasksNodeMove } from './task-branch.js';
-import { assertCanLeaveProject, lockAffectedProjects } from './task-project-move.guard.js';
+import {
+  assertCanLeaveProject,
+  assertTaskProjectEditGuards,
+  lockAffectedProjects,
+} from './task-project-move.guard.js';
 import type { TaskDetailRow, TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -93,31 +97,13 @@ export class TaskEditService {
       throw DomainException.forbidden('Task edit not allowed');
     if (body.assigneeId) {
       await this.tasks.assertActiveUsers([body.assigneeId]);
-      // Секретный проект: новый ответственный обязан состоять в проекте —
-      // проверка нужна и без переноса (PATCH assigneeId, вердикт 29.10).
-      // При переносе ответственного проверит целевой проект (ниже), а не
-      // покидаемый: иначе вынос из секретного требует членства в нём.
-      if (row.projectId && (body.projectId === undefined || body.projectId === row.projectId)) {
-        await this.projects.assertMembersAllowed(row.projectId, [body.assigneeId]);
-      }
     }
-    // Перенос между проектами (#52 Р5): видимость проекту актёру, состав
-    // секретного (все люди задачи после правки — участники), не-архивность.
-    if (body.projectId !== undefined && body.projectId !== row.projectId) {
-      if (row.projectId) {
-        await assertCanLeaveProject(this.projects, user, row.projectId);
-      }
-      if (body.projectId) {
-        await this.projects.assertTaskProjectVisible(user, body.projectId);
-        const assignee = body.assigneeId ?? row.assigneeId;
-        // Наблюдатель прав на задачу не получает — проверяем только соисполнителей, как под локом ниже (BIZ-13).
-        await this.projects.assertMembersAllowed(body.projectId, [
-          row.creatorId,
-          assignee,
-          ...row.participants.filter((p) => p.role === 'coexecutor').map((p) => p.userId),
-        ]);
-      }
+    if (body.projectId !== undefined && body.projectId !== row.projectId && row.projectId) {
+      await assertCanLeaveProject(this.projects, user, row.projectId);
     }
+    await assertTaskProjectEditGuards(this.projects, user, row, body, (u, pid, uids, innerTx) =>
+      this.assertProjectMembers(u, pid, uids, innerTx),
+    );
     if (body.parentId === id) {
       throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
     }
@@ -178,10 +164,7 @@ export class TaskEditService {
         { projectId: body.projectId, nodeId: body.nodeId },
       );
       const targetProjectId = body.projectId === undefined ? fresh.projectId : body.projectId;
-      const assigneeAfter = body.assigneeId ?? fresh.assigneeId;
       const changingProject = body.projectId !== undefined && body.projectId !== fresh.projectId;
-      const changingAssignee =
-        body.assigneeId !== undefined && body.assigneeId !== fresh.assigneeId;
       // Покидаемый проект перепроверяем ПОД ЛОКОМ внутри tx (защита от TOCTOU и архива).
       if (changingProject && fresh.projectId) {
         await assertCanLeaveProject(
@@ -192,25 +175,14 @@ export class TaskEditService {
           tx,
         );
       }
-      if (targetProjectId && (changingProject || changingAssignee)) {
-        // DATA-02: передаём tx внутрь проверок под FOR UPDATE — не занимаем 2-е соединение пула.
-        if (changingProject) {
-          await this.projects.assertTaskProjectVisible(user, body.projectId!, tx);
-        }
-        await this.projects.assertMembersAllowed(
-          targetProjectId,
-          changingProject
-            ? [
-                fresh.creatorId,
-                assigneeAfter,
-                // Наблюдатель прав на задачу не получает — состав секретного
-                // проекта его не ограничивает (#541, security-аудит).
-                ...fresh.participants.filter((p) => p.role === 'coexecutor').map((p) => p.userId),
-              ]
-            : [assigneeAfter],
-          tx,
-        );
-      }
+      await assertTaskProjectEditGuards(
+        this.projects,
+        user,
+        fresh,
+        body,
+        (u, pid, uids, innerTx) => this.assertProjectMembers(u, pid, uids, innerTx),
+        tx,
+      );
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
         // Каскадный перенос живых подзадач в целевую папку с проверкой прав, замков, scope и аудитом (#557).
@@ -244,8 +216,6 @@ export class TaskEditService {
         // Сначала добавляем нового ответственного, затем снимаем прежнего (DATA-08),
         // чтобы открытый сбор с одним участником не закрылся преждевременно как пустой.
         await this.press.syncAdded(tx, 'task', id, body.assigneeId);
-      }
-      if (changingAssignee) {
         // Прежний ответственный уходит из сбора, если его больше не даёт
         // источник кнопки; если он остался соисполнителем — останется.
         await this.press.syncRemoved(tx, 'task', id, [fresh.assigneeId], user);
@@ -260,6 +230,18 @@ export class TaskEditService {
       if (this.holders) await this.holders.recompute(tx, id);
     });
     return this.tasks.listItem(user, id);
+  }
+
+  /** Проверяет допустимость назначения/привлечения участников в задачу проекта (#1794). */
+  private assertProjectMembers(
+    user: AuthUser,
+    projectId: string,
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    return this.projects.assertTaskMembersAllowed
+      ? this.projects.assertTaskMembersAllowed(user, projectId, userIds, tx)
+      : this.projects.assertMembersAllowed(projectId, userIds, tx);
   }
 
   private async applyFields(

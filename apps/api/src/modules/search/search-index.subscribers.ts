@@ -26,13 +26,20 @@ const handlerFor = (name: string, eventTypes: readonly string[]) => {
   return Handler;
 };
 
-/** Подписчик событий задач для актуализации поисковой проекции. */
-export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
+/** События задач, требующие точечной переиндексации документа задачи (#952, #1794). */
+export const SIMPLE_TASK_INDEX_EVENTS = new Set<string>([
   TASK_EVENTS.CREATED,
-  TASK_EVENTS.UPDATED,
   TASK_EVENTS.ASSIGNED,
   TASK_EVENTS.PARTICIPANTS_CHANGED,
+  TASK_EVENTS.STAGE_CHANGED,
+  TASK_EVENTS.STATUS_CHANGED,
   TASK_EVENTS.TYPE_CHANGED,
+]);
+
+/** Подписчик событий задач для актуализации поисковой проекции. */
+export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
+  ...SIMPLE_TASK_INDEX_EVENTS,
+  TASK_EVENTS.UPDATED,
   TASK_EVENTS.DELETED,
 ]);
 

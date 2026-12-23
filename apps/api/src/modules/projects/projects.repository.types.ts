@@ -67,14 +67,15 @@ export const projectSelect = {
 
 export type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
 
-/** Строка ссылки проекта: имя/цвет + СЫРЫЕ значения атрибутов (эффективный
- *  шифр, включая формулу типа, выводит порт ссылок — #657). */
+/** Строка ссылки проекта: имя/цвет/видимость + СЫРЫЕ значения атрибутов (эффективный
+ *  шифр, включая формулу типа, выводит порт ссылок — #657, #1794). */
 export interface ProjectRefRow {
   id: string;
   typeId: string;
   values: Prisma.JsonValue;
   name: string;
   color: ProjectRef['color'];
+  visibility: 'open' | 'secret';
 }
 
 /** Позиция курсора журнала: keyset для дефолтной оси (pin DESC, updated_at DESC, id DESC)

@@ -19,6 +19,8 @@ import {
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches, TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
@@ -63,6 +65,7 @@ export class TaskTypeChangeService {
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
     @Optional() private readonly deciders?: TaskDeciders,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
@@ -206,13 +209,19 @@ export class TaskTypeChangeService {
         task.parentId && typeof this.tasks.parentAudienceIds === 'function'
           ? await this.tasks.parentAudienceIds(tx, task.parentId)
           : [];
+      const audience = await filterActiveTaskAudience(
+        this.projects,
+        { ...task, systemState: freshTarget.systemState },
+        audienceIds(task),
+        tx,
+      );
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TYPE_CHANGED,
         {
           taskId: task.id,
           number: task.number,
-          audience: audienceIds(task),
+          audience,
           title: task.title,
           typeId: nextType.id,
           typeName: nextType.name,

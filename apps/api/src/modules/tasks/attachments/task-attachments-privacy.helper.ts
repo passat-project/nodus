@@ -57,19 +57,23 @@ export async function assertTaskVisibleInTx(
   task: {
     confidential: boolean;
     projectId: string | null;
+    systemState: string;
     creatorId: string;
     assigneeId: string;
     participants: readonly { userId: string; role: string }[];
   },
   tx: TransactionClient,
 ): Promise<void> {
-  if (task.confidential && actorRoles(task, user.id).size === 0) {
+  const myRoles = actorRoles(task, user.id);
+  if (task.confidential && myRoles.size === 0) {
     throw DomainException.notFound('Task not found');
   }
   if (!task.projectId) return;
   const secret = await isProjectSecretFailClosed(projects, task.projectId, tx);
   if (!secret) return;
   if (user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) return;
+  // Внешний участник активной задачи закрытого проекта имеет доступ к ней и её вложениям (#1794).
+  if (myRoles.size > 0 && Boolean(task.systemState) && task.systemState !== 'closed') return;
   if (!projects || typeof projects.rolesIn !== 'function') {
     throw DomainException.notFound('Task not found');
   }

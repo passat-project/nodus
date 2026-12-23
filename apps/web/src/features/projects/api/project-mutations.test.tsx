@@ -91,6 +91,7 @@ function detail(extra: Partial<ProjectDetail> = {}): ProjectDetail {
       canJoin: false,
       canLeave: false,
       canPostToChannel: true,
+      canMakeSecret: true,
       canTransfer: true,
       canArchive: false,
       canUnarchive: false,

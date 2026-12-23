@@ -11,6 +11,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { EventBus } from '../../../core/events/event-bus.js';
 import { audienceIds } from '../access/task-access.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import {
@@ -109,13 +110,14 @@ export class TaskNumberHostProvider implements NumberHostProvider {
     const task = await this.tasks.findWithParticipants(id, tx);
     const next = { ...asValues(task.customFields), [fieldId]: display };
     await this.tasks.updateFields(tx, id, { customFields: next as never });
+    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
     await this.events.emit(
       tx,
       TASK_EVENTS.UPDATED,
       {
         taskId: task.id,
         number: task.number,
-        audience: audienceIds(task),
+        audience,
         fields: [`cf.${fieldId}`],
         customFieldChanges: [{ fieldId, from: null, to: display }],
       },

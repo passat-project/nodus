@@ -54,9 +54,10 @@ export class TaskChatReaderProvider implements TaskChatReader {
       if (!members.has(p.userId)) members.set(p.userId, p.role === 'observer');
     }
     let userIds = [...members.keys()];
-    // Внешние наблюдатели, оставшиеся после переноса задачи в секретный проект,
-    // не должны попадать в беседу задачи и видеть системные строки (#1676).
-    if (this.projects && task.projectId) {
+    // Закрытый проект (#1794): в АКТИВНОЙ задаче прямые участники (включая
+    // привлечённых вне проекта) состоят в чате этой задачи; после закрытия задачи
+    // (`systemState === 'closed'`) внешние участники исключаются из ростера чата.
+    if (this.projects && task.projectId && task.systemState === 'closed') {
       userIds = await filterSecretProjectAudience(this.projects, task.projectId, userIds);
     }
     // Деактивированные/удалённые сотрудники не включаются в состав чата (#1711).
@@ -134,9 +135,9 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return this.reads.visibleIds(candidates, visibleTasksWhere(viewer, 'all'));
   }
 
-  /** Вправе ли пользователь добавлять наблюдателей в задачу (#440): видимость
-   *  задачи + матрица прав `canManageParticipants` (постановщик, ответственный,
-   *  `task.manage_any`). */
+  /** Вправе ли пользователь добавлять наблюдателей в задачу (#440, #1794):
+   *  видимость задачи + матрица прав `canManageParticipants` + в закрытом проекте
+   *  запрет для внешних участников задачи (гость не приглашает через `@mention`). */
   async canInviteObservers(
     taskId: string,
     user: { id: string; permissions: readonly string[] },
@@ -145,7 +146,13 @@ export class TaskChatReaderProvider implements TaskChatReader {
     if (!(await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all')))) return false;
     const task = await this.reads.findLiveRoster(taskId);
     if (!task) return false;
-    return taskAccess(actorRoles(task, user.id), user.permissions).canManageParticipants;
+    if (!taskAccess(actorRoles(task, user.id), user.permissions).canManageParticipants) {
+      return false;
+    }
+    if (task.projectId && this.projects?.canActorManageTaskParticipants) {
+      return this.projects.canActorManageTaskParticipants(user, task.projectId);
+    }
+    return true;
   }
 
   /**
