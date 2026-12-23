@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FormulaNode } from '@nodus/contracts';
 
-import { FormulaContextService } from './formula-context.service.js';
+import { FormulaContextService, NIL_ACTOR_ID } from './formula-context.service.js';
 import { FormulaEngineProvider } from '../ports/formula-engine.provider.js';
 import { FormulaValuesService } from './formula-values.service.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
@@ -320,5 +320,34 @@ describe('FormulaContextService: выборки агрегатов (A7-1/A7-2)',
     expect(context!.resolver.select({ kind: 'related', selector: { kind: 'node_tasks' } })).toEqual(
       [],
     );
+  });
+
+  it('trustHost: true изолирует внешние выборки, но сохраняет actingUserId для интерактивного актёра (#1808 Р3)', async () => {
+    const reader = readerFor({ projectId: 'p1', nodeId: 'n1' });
+    const context = await service(reader as unknown as RecordValuesReader).build({
+      hostKind: 'task',
+      hostId: 'task1',
+      asts: [subtasksAst],
+      snapshot: snapshot(),
+      actor: ACTOR,
+      trustHost: true,
+    });
+    // Внешняя выборка идёт без visibilityActor (строгая изоляция trustHost).
+    expect(reader.subtasks).toHaveBeenCalledWith('task1', undefined, undefined);
+    // Но личность действующего пользователя сохраняется.
+    expect(context?.actingUserId).toBe(ACTOR.id);
+  });
+
+  it('нулевой системный актёр NIL_ACTOR_ID не задаёт actingUserId (#1808 Р3)', async () => {
+    const reader = readerFor({ projectId: 'p1' });
+    const context = await service(reader as unknown as RecordValuesReader).build({
+      hostKind: 'task',
+      hostId: 'task1',
+      asts: [subtasksAst],
+      snapshot: snapshot(),
+      actor: { id: NIL_ACTOR_ID, permissions: [] },
+      trustHost: true,
+    });
+    expect(context?.actingUserId).toBeUndefined();
   });
 });

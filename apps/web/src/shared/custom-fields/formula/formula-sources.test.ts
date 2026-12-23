@@ -334,4 +334,18 @@ describe('formulaSourceGroups: employee-only не источник формул,
     const groups = taskGroups({ allDefinitions: [...ALL, combined] });
     expect(JSON.stringify(groups)).toContain(combined.id);
   });
+
+  it('множественное ссылочное поле (multiple: true) не попадает в ветку «По ссылке» (#1808 Р3)', () => {
+    const multiProject: CustomFieldDefinition = {
+      ...def('a0000000-0000-4000-8000-000000000010', 'Проекты переработки', { type: 'project' }),
+      settings: { multiple: true },
+    };
+    const groups = taskGroups({
+      ownDefinitions: [SELF_A, SELF_REF, multiProject],
+      allDefinitions: [...ALL, multiProject],
+    });
+    const refItems = group(groups, 'ref')!.items;
+    expect(refItems.some((item) => item.key === `ref:${SELF_REF.number}`)).toBe(true);
+    expect(refItems.some((item) => item.key === `ref:${multiProject.number}`)).toBe(false);
+  });
 });

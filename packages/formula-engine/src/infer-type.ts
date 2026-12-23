@@ -123,6 +123,57 @@ function numericBinary(
   }
 }
 
+/** Допустимые ссылочные типы атрибутов для источника `ref_field` и соответствующая им сущность формулы. */
+const REF_FIELD_ENTITY_MAP: Readonly<Partial<Record<CustomFieldType, string>>> = {
+  task: 'task',
+  letter: 'letter',
+  node: 'node',
+  project: 'project',
+  counterparty: 'counterparty',
+  registry_row: 'registry_row',
+};
+
+/**
+ * Проверяет корректность атрибута-ссылки для источника `ref_field` (#1808 Р3):
+ * атрибут должен существовать, быть одиночным (`!multiple`) и иметь допустимый ссылочный тип;
+ * если передана ожидаемая сущность (для узла `system`), она обязана совпадать с типом ссылки.
+ */
+function validateRefFieldSource(
+  refNumber: number,
+  meta: FormulaRegistryMeta,
+  path: string,
+  issues: FormulaTypeIssue[],
+  expectedEntity?: string,
+): boolean {
+  const refField = meta.byNumber.get(refNumber);
+  if (!refField) {
+    issue(issues, 'attribute_deleted', path, `ref attribute ${refNumber} is deleted`, refNumber);
+    return false;
+  }
+  const targetEntity = REF_FIELD_ENTITY_MAP[refField.type];
+  if (refField.multiple === true || !targetEntity) {
+    issue(
+      issues,
+      'type_mismatch',
+      path,
+      `attribute ${refNumber} is not a single record reference`,
+      refNumber,
+    );
+    return false;
+  }
+  if (expectedEntity !== undefined && targetEntity !== expectedEntity) {
+    issue(
+      issues,
+      'type_mismatch',
+      path,
+      `ref attribute ${refNumber} (${targetEntity}) does not match entity ${expectedEntity}`,
+      refNumber,
+    );
+    return false;
+  }
+  return true;
+}
+
 function inferNode(
   node: FormulaNode,
   meta: FormulaRegistryMeta,
@@ -135,34 +186,11 @@ function inferNode(
       if (typeof node.value === 'boolean') return 'boolean';
       return 'string';
     case 'field': {
-      if (node.source.kind === 'ref_field') {
-        const refField = meta.byNumber.get(node.source.field);
-        if (!refField) {
-          return issue(
-            issues,
-            'attribute_deleted',
-            path,
-            `ref attribute ${node.source.field} is deleted`,
-            node.source.field,
-          );
-        }
-        if (
-          refField.multiple === true ||
-          (refField.type !== 'task' &&
-            refField.type !== 'letter' &&
-            refField.type !== 'node' &&
-            refField.type !== 'project' &&
-            refField.type !== 'counterparty' &&
-            refField.type !== 'registry_row')
-        ) {
-          return issue(
-            issues,
-            'type_mismatch',
-            path,
-            `attribute ${node.source.field} is not a record reference`,
-            node.source.field,
-          );
-        }
+      if (
+        node.source.kind === 'ref_field' &&
+        !validateRefFieldSource(node.source.field, meta, path, issues)
+      ) {
+        return null;
       }
       const field = meta.byNumber.get(node.number);
       if (!field) {
@@ -177,6 +205,12 @@ function inferNode(
       return formulaTypeOfField(field.type, field.multiple);
     }
     case 'system': {
+      if (
+        node.source.kind === 'ref_field' &&
+        !validateRefFieldSource(node.source.field, meta, path, issues, node.entity)
+      ) {
+        return null;
+      }
       const spec = FORMULA_SYSTEM_FIELD_BY_KEY.get(`${node.entity}:${node.key}`);
       if (!spec)
         return issue(

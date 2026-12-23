@@ -6,7 +6,12 @@ import type {
   FormulaSource,
   NodeKind,
 } from '@nodus/contracts';
-import { FORMULA_SYSTEM_FIELDS, isEmployeeOnlyCard, ui } from '@nodus/contracts';
+import {
+  FORMULA_SYSTEM_FIELDS,
+  isEmployeeOnlyCard,
+  isMultipleCustomField,
+  ui,
+} from '@nodus/contracts';
 
 import type { FormulaHost } from './formula-api.js';
 
@@ -215,7 +220,11 @@ export function formulaSourceGroups({
     items: leavesFor(company, () => ({ kind: 'company' }), 'company'),
   });
 
-  const refFields = ownDefinitions.filter((definition) => REF_FIELD_TYPES.has(definition.type));
+  // Множественные ссылочные поля (`multiple: true`) исключаем из ветки «По ссылке» (#1808 Р3):
+  // вложенное чтение одного поля по массиву ссылок не поддерживается движком.
+  const refFields = ownDefinitions.filter(
+    (definition) => REF_FIELD_TYPES.has(definition.type) && !isMultipleCustomField(definition),
+  );
   groups.push({
     key: 'ref',
     label: ui.formulas.sourceGroups.ref,

@@ -42,10 +42,15 @@ import {
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
 
+/** Служебный нулевой UUID системного актора: не считается живым сотрудником для `current_user`. */
+export const NIL_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
+
 /** Собранный контекст вычисления: резолвер движка + зависимости + хост. */
 export interface FormulaContext {
   resolver: FormulaResolver;
   host: FormulaRecordData;
+  /** Идентификатор действующего пользователя (отдельно от `visibilityActor` при `trustHost: true`). */
+  actingUserId?: string;
   /** Ключи formula_deps: что должно измениться для пересчёта (Р4). */
   depKeys: FormulaDepKey[];
   /** Выборка агрегата превысила лимит записей (Р13 `selection_limit`). */
@@ -124,22 +129,23 @@ export class FormulaContextService {
     cache: FormulaContextCache = createFormulaCache(),
   ): Promise<FormulaContext | null> {
     const { hostKind, hostId, asts, snapshot, actor, trustHost, override } = args;
-    // При `trustHost: true` (правила автоматизации, `for_each`) вычисление идёт в
-    // фоновом системном контексте: сама запись-хост доступна, а связанные/внешние
-    // источники строго изолируются по проекту, `!confidential`, `!restricted` и SEC-1.
-    const effectiveActor = trustHost ? undefined : actor;
+    // Разделяем видимость источников (`visibilityActor`) и личность актёра (`actingUserId`, #1808 Р3):
+    // при `trustHost: true` (шаги автоматизации, действия папок) сама запись-хост и связанные
+    // источники остаются под строгой фоновой изоляцией, но действующий пользователь не теряется.
+    const visibilityActor = trustHost ? undefined : actor;
+    const actingUserId = actor && actor.id !== NIL_ACTOR_ID ? actor.id : undefined;
     // Опции выборок агрегатов (A7-1): актор нужен порту — у безпроектного
     // (личного) хоста выборка сужается до его зоны видимости.
-    const selection: RecordReadOptions | undefined = effectiveActor
-      ? { actor: effectiveActor }
+    const selection: RecordReadOptions | undefined = visibilityActor
+      ? { actor: visibilityActor }
       : undefined;
     const loaded =
-      args.hostData ?? (await this.record(hostKind, hostId, effectiveActor, tx, cache, true));
+      args.hostData ?? (await this.record(hostKind, hostId, visibilityActor, tx, cache, true));
     if (!loaded) return null;
-    if (args.hostData && effectiveActor) {
+    if (args.hostData && visibilityActor) {
       const visible = await isSyntheticHostVisible(
         loaded,
-        effectiveActor,
+        visibilityActor,
         { record: this.record.bind(this), registryReader: this.registryReader },
         tx,
         cache,
@@ -169,10 +175,10 @@ export class FormulaContextService {
           )
         : new Map<string, FormulaRecordData>();
 
-    // SEC-08: передаём effectiveActor, чтобы задачи ограниченных типов проверялись через visibleTasksWhere.
+    // SEC-08: передаём visibilityActor, чтобы задачи ограниченных типов проверялись через visibleTasksWhere.
     const parent =
       needed.parent && host.parentId
-        ? await this.record('task', host.parentId, effectiveActor, tx, cache)
+        ? await this.record('task', host.parentId, visibilityActor, tx, cache)
         : null;
 
     const overflowedSources = new Set<string>();
@@ -233,7 +239,7 @@ export class FormulaContextService {
         tx,
         cache,
         this,
-        effectiveActor,
+        visibilityActor,
       );
       refCache.set(number, target);
       return target;
@@ -255,7 +261,7 @@ export class FormulaContextService {
       deps,
       hostKind,
       host,
-      effectiveActor,
+      visibilityActor,
       tx,
       cache,
     );
@@ -266,7 +272,7 @@ export class FormulaContextService {
 
     // Фильтруем родителя один раз ДО загрузки справочников, чтобы скрытые
     // справочные значения не попадали в общий `cache.items` (Р7 + SEC-08).
-    const visibleParentRow = filterVisibleParent(parent, host, Boolean(effectiveActor));
+    const visibleParentRow = filterVisibleParent(parent, host, Boolean(visibilityActor));
 
     // Справочники — одной пачкой по всем записям, которые увидят формулы
     // (включая предзагруженные цели атрибутов-ссылок и строки реестров ВПР).
@@ -305,6 +311,7 @@ export class FormulaContextService {
     return {
       resolver,
       host,
+      ...(actingUserId ? { actingUserId } : {}),
       depKeys: buildDepKeys({
         host,
         hostKind,
