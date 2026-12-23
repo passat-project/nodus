@@ -68,8 +68,9 @@ export function partitionSearchDocumentsForApply(
       });
       continue;
     }
+    // Сканируем также `document.keywords`, куда провайдеры кладут текстовые и ссылочные кастомные атрибуты (#1395, #1801).
     const dotKeywords = extractDotTokenKeywords(
-      `${document.title} ${document.body}`,
+      `${document.title} ${document.body} ${document.keywords}`,
       document.keywords,
     );
     const mergedKeywords = dotKeywords
