@@ -21,7 +21,7 @@ import {
 import { defaultTaskType } from '../api/process-types-api.js';
 import { draftBody, missingFor, missingTextOf, type TaskCreateDraft } from './task-create-draft.js';
 import { TITLE_KEY } from './task-create-prefill-model.js';
-import { syncDraftPlace, typeAllowedAtPlace, type ProjectPlaceRef } from './task-create-scope.js';
+import { typeAllowedAtPlace, type ProjectPlaceRef } from './task-create-scope.js';
 import type { TaskCreateStructureState } from './task-create-structure.js';
 
 export {
@@ -159,8 +159,7 @@ export function taskCreateSubmitLabel(fixing: boolean, fixable: boolean): string
 }
 
 /**
- * Вычисляет доступные типы, отображаемый тип, синхронизацию места и активную форму
- * для окна создания задачи (#665).
+ * Вычисляет доступные типы, отображаемый тип и базовую форму для окна создания задачи (#665).
  */
 export function resolveWindowTypeAndForm(params: {
   creatable: readonly ProcessType[] | undefined;
@@ -195,10 +194,9 @@ export function resolveWindowTypeAndForm(params: {
   );
   const shownType: ProcessType | undefined =
     preview?.type ?? types.find((type) => type.id === draft.typeId) ?? defaultTaskType(types);
-  const synced = shownType ? syncDraftPlace(draft, shownType, projectId, projectPlaces) : null;
   const form =
     preview?.form ?? resolvedForm ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
-  return { types, shownType, synced, form };
+  return { types, shownType, form };
 }
 
 /** Пустое состояние структуры, когда скрытый пресет уводит задачу из текущего проекта (#1390). */

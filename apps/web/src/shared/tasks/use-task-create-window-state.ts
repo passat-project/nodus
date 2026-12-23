@@ -12,6 +12,7 @@ import { useIsMobile } from '../lib/use-mobile.js';
 import { resolveTaskCreatePagination } from './task-create-dialog-body.js';
 import { emptyDraft, type TaskCreateDraft, type TaskCreatePrefill } from './task-create-draft.js';
 import type { CreateFailure } from './task-create-errors.js';
+import { syncDraftPlace } from './task-create-scope.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { useTaskCreateStructure } from './task-create-structure.js';
 import { taskCreateSubmit } from './task-create-submit.js';
@@ -114,7 +115,7 @@ export function useTaskCreateWindowState({
     projectPlaces,
     preferredTypeId: prefill?.typeId ?? null,
   });
-  const { types, shownType, synced } = baseResolved;
+  const { types, shownType } = baseResolved;
   const resolved = useResolvedCreation({
     enabled: open && !preview && !resetPending,
     type: shownType,
@@ -122,18 +123,17 @@ export function useTaskCreateWindowState({
     nodeId: draft.nodeId,
     parentId: prefill?.parentId ?? null,
   });
-  // Не запускаем автоподстановку места по базовой форме, пока активен `resolve-creation`
-  // в загрузке или у активной формы ветки есть пресет `project` (исключает цикл ре-рендеров, #1808).
-  const activeHasProjectPreset = Boolean(
-    resolved.active && resolved.data && hasCreationPreset(resolved.data.form, 'project'),
+  // Пока `resolve-creation` грузится или у активной ветки есть пресет `project`,
+  // подавляем только автоподстановку `project` (без цикла ре-рендеров, #1808),
+  // но синхронизацию `draft.typeId` и `autoType` с `shownType` выполняем всегда.
+  const skipAutoProject = Boolean(
+    resolved.active &&
+    (resolved.isLoading || (resolved.data && hasCreationPreset(resolved.data.form, 'project'))),
   );
-  if (
-    open &&
-    !preview &&
-    !resetPending &&
-    synced &&
-    !(resolved.active && (resolved.isLoading || activeHasProjectPreset))
-  ) {
+  const synced = shownType
+    ? syncDraftPlace(draft, shownType, projectId, projectPlaces, skipAutoProject)
+    : null;
+  if (open && !preview && !resetPending && synced) {
     trackingRef.current.autoType = synced.autoType;
     setDraft(synced.draft);
   }
