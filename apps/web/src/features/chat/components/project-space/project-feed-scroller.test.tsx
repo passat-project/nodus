@@ -122,4 +122,58 @@ describe('ProjectFeed: кнопка перехода к непрочитанно
     fireEvent.click(btn);
     expect(viewport.scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: 'smooth' });
   });
+
+  it('пересчитывает видимость кнопки «К последним» при изменении размера через ResizeObserver', async () => {
+    const roCallbacks: Array<() => void> = [];
+    const disconnect = vi.fn();
+    const OrigRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        roCallbacks.push(() => cb([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect = disconnect;
+    } as unknown as typeof ResizeObserver;
+    try {
+      feedState.cards = [makeCard({ ...EMPTY_UNREAD_BUCKETS })];
+      const { container, unmount } = renderFeed();
+      const viewport = container.querySelector<HTMLDivElement>('.overflow-y-auto')!;
+      let clientHeight = 400;
+      Object.defineProperty(viewport, 'scrollHeight', { value: 1000, configurable: true });
+      Object.defineProperty(viewport, 'clientHeight', {
+        get: () => clientHeight,
+        configurable: true,
+      });
+      Object.defineProperty(viewport, 'scrollTop', {
+        value: 350,
+        writable: true,
+        configurable: true,
+      });
+
+      // Изначально distFromBottom = 250 > 200 — кнопка появляется по ресайзу без scroll
+      // (последний наблюдатель принадлежит ProjectFeed.scheduleSync).
+      expect(roCallbacks.length).toBeGreaterThan(0);
+      roCallbacks[roCallbacks.length - 1]();
+      await waitFor(() => {
+        expect(
+          screen.getByRole('button', { name: ui.chat.projectSpace.feedScrollToBottom }),
+        ).toBeTruthy();
+      });
+
+      // Расширение окна: distFromBottom = 150 <= 200 — кнопка исчезает без scroll.
+      clientHeight = 500;
+      roCallbacks[roCallbacks.length - 1]();
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('button', { name: ui.chat.projectSpace.feedScrollToBottom }),
+        ).toBeNull();
+      });
+
+      unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      globalThis.ResizeObserver = OrigRO;
+    }
+  });
 });

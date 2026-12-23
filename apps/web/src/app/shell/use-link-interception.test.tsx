@@ -205,4 +205,15 @@ describe('useLinkInterception', () => {
       '/company/kb/pages/11111111-1111-4111-8111-111111111111',
     );
   });
+
+  it('Alt+клик не перехватывается (остаётся нативным действием браузера/десктопа)', () => {
+    const openExternal = vi.fn(async () => undefined);
+    setDesktop(openExternal);
+    const { navigate } = mount();
+
+    expect(fireEvent.click(screen.getByText('внутренняя-стоп'), { altKey: true })).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(openInNewTab).not.toHaveBeenCalled();
+  });
 });

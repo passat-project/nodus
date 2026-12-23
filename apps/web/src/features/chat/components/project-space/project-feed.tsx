@@ -119,7 +119,8 @@ export function ProjectFeed({
     const viewport = viewportRef.current;
     if (!viewport) return;
     let raf = 0;
-    const onScroll = () => {
+    /** Общий троттлер пересчёта направления и видимости «К последним» на scroll и resize. */
+    const scheduleSync = () => {
       if (raf !== 0) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
@@ -127,9 +128,14 @@ export function ProjectFeed({
         syncScrollBottom();
       });
     };
-    viewport.addEventListener('scroll', onScroll, { passive: true });
+    viewport.addEventListener('scroll', scheduleSync, { passive: true });
+    // Отслеживаем ресайз окна, панели ОБСУЖДЕНИЕ и рост превью без события scroll.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null;
+    ro?.observe(viewport);
+    if (contentRef.current) ro?.observe(contentRef.current);
     return () => {
-      viewport.removeEventListener('scroll', onScroll);
+      viewport.removeEventListener('scroll', scheduleSync);
+      ro?.disconnect();
       if (raf !== 0) window.cancelAnimationFrame(raf);
     };
   }, [cards.length, projectId, syncDirection, syncScrollBottom, unreadCards.length]);
