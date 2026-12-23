@@ -135,6 +135,7 @@ describe('ConversationsService', () => {
           cursor: undefined,
           searchTitle: undefined,
           searchUserIds: undefined,
+          searchNotes: undefined,
         }),
       );
       expect(userProfiles.searchByDisplayName).not.toHaveBeenCalled();
@@ -176,7 +177,20 @@ describe('ConversationsService', () => {
           searchUserIds: ['u-2', 'u-3'],
           searchTaskIds: [],
           searchLetterIds: [],
+          searchNotes: false,
         }),
+      );
+    });
+
+    it('запрос совпадает с названием «Избранное» (подстрока, любой регистр) → searchNotes=true (#1800)', async () => {
+      repo.listForUser.mockResolvedValue([]);
+      userProfiles.searchByDisplayName.mockResolvedValue([]);
+
+      await service.list('me-1', { limit: 50, search: 'избран' });
+
+      expect(repo.listForUser).toHaveBeenCalledWith(
+        'me-1',
+        expect.objectContaining({ searchNotes: true }),
       );
     });
 

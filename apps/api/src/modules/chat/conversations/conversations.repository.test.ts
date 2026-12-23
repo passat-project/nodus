@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ConversationsRepository } from './conversations.repository.js';
+import { buildConversationSearchSql } from './conversations-list.select.js';
 
 describe('ConversationsRepository — читатель-решающий (#433)', () => {
   it('строка читателя помечается readerAccess, обычная — нет', async () => {
@@ -111,6 +112,21 @@ describe('ConversationsRepository — поиск бесед по сущност�
     expect(sql.sql).toContain('sm.user_id <>');
     expect(sql.sql).toContain('ORDER BY');
     expect(sql.sql).toContain('ASC,');
+  });
+
+  it('совпадение с названием «Избранное» добавляет свою беседу с собой в direct (#1800)', () => {
+    const withNotes = buildConversationSearchSql('me-1', {
+      searchTitle: 'Избранное',
+      searchNotes: true,
+    });
+    expect(withNotes.where.sql).toContain("c.type = 'direct'");
+    expect(withNotes.where.sql).toContain('c.user_min =');
+    expect(withNotes.where.sql).toContain('c.user_max =');
+    expect(withNotes.where.values.flat(Infinity)).toEqual(expect.arrayContaining(['me-1', 'me-1']));
+
+    const withoutNotes = buildConversationSearchSql('me-1', { searchTitle: 'Избранное' });
+    expect(withoutNotes.where.sql).not.toContain('c.user_min =');
+    expect(withoutNotes.where.sql).not.toContain('c.user_max =');
   });
 });
 
