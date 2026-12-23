@@ -58,6 +58,24 @@ describe('индексатор поисковой проекции (#952)', () =
     expect(repository.remove).toHaveBeenCalledWith('task', 'b', validDate);
   });
 
+  it('indexIds дописывает суффиксные сегменты email/логина в хвост keywords без потери существующих (#1801)', async () => {
+    const provider = {
+      load: vi.fn().mockResolvedValue([
+        sourceRow({
+          title: 'Доступ сотрудника',
+          body: 'Ваша почта: a.puzikov@passatproekt.by и логин i.ivanov',
+          keywords: 'ПП-1 50-23/37.1',
+        }),
+      ]),
+    } as unknown as SearchSourceProvider;
+    const { repository, service } = serviceWith(provider);
+
+    await service.indexIds('task', ['a']);
+
+    const rows = repository.apply.mock.calls[0]?.[0] as { keywords: string }[];
+    expect(rows[0]?.keywords).toBe('ПП-1 50-23/37.1 puzikov passatproekt.by ivanov');
+  });
+
   it('индексация несуществующего типа — no-op', async () => {
     const { repository, service } = serviceWith(null);
     await service.indexIds('task', ['a']);

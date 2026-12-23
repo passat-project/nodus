@@ -322,4 +322,19 @@ describe('репозиторий поиска: счётчики и таймау�
     expect(tx.$executeRawUnsafe).not.toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
     expect(tx.$queryRaw).toHaveBeenCalledTimes(4);
   });
+
+  it('hasSearchTerms проверяет numnode поверх buildTsqExpr, включая составные токены с @ и точкой (#1801)', async () => {
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ n: 1 }])
+      .mockResolvedValueOnce([{ n: 0 }]);
+    const repo = new SearchRepository({ $queryRaw: queryRaw } as never);
+
+    expect(await repo.hasSearchTerms('a@in')).toBe(true);
+    expect(await repo.hasSearchTerms('и в')).toBe(false);
+
+    const firstSql = queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
+    expect(firstSql.sql).toContain('CAST(');
+    expect(firstSql.values).toContain("'a@in':*");
+  });
 });
