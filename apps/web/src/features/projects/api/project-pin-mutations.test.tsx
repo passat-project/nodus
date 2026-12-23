@@ -195,4 +195,37 @@ describe('useTogglePinProject', () => {
       resolveSecond();
     });
   });
+
+  it('сохраняет порядок незакреплённых строк при не-дефолтной сортировке журнала (sortBy: name)', async () => {
+    apiMock.mockResolvedValue(undefined);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const journalKey = projectsKeys.journal({ scope: 'all', sortBy: 'name', sortDir: 'asc' });
+    qc.setQueryData<JournalPages>(journalKey, {
+      pageParams: [null],
+      pages: [
+        {
+          items: [
+            makeItem('a', { name: 'А', activityAt: '2026-12-10T10:00:00.000Z' }),
+            makeItem('b', { name: 'Б', activityAt: '2026-12-20T10:00:00.000Z' }),
+            makeItem('c', { name: 'В', activityAt: '2026-12-15T10:00:00.000Z' }),
+          ],
+          nextCursor: null,
+        },
+      ],
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useTogglePinProject(), { wrapper });
+
+    act(() => {
+      result.current.mutate({ id: 'c', pinned: true });
+    });
+
+    await waitFor(() => {
+      const ids = qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items.map((i) => i.id);
+      expect(ids).toEqual(['c', 'a', 'b']);
+    });
+  });
 });

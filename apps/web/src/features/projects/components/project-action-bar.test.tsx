@@ -134,4 +134,14 @@ describe('ProjectHeaderActions (#856)', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusUnarchive }));
     expect(mocks.unarchiveMutate).toHaveBeenCalledWith({ id: project.id });
   });
+
+  it('кнопка скрепки в шапке переключает закрепление проекта', () => {
+    const project = makeProject({ isPinned: false });
+    render(<ProjectHeaderActions project={project} />);
+
+    const pinButton = screen.getByRole('button', { name: ui.projects.pinProject });
+    expect(pinButton.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(pinButton);
+    expect(mocks.pinMutate).toHaveBeenCalledWith({ id: project.id, pinned: true });
+  });
 });

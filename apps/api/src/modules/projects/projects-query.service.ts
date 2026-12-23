@@ -46,10 +46,13 @@ import { buildProjectListFilter } from './projects-where.helper.js';
 import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
 
 const historyCursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
+const nonZeroYearDatetime = z.iso
+  .datetime()
+  .refine((value) => !value.startsWith('0000-'), { message: 'Invalid year in cursor timestamp' });
 const activityCursorSchema = z.object({
-  at: z.iso.datetime(),
+  at: nonZeroYearDatetime,
   id: z.uuid(),
-  pinnedAt: z.iso.datetime().nullable().optional(),
+  pinnedAt: nonZeroYearDatetime.nullable().optional(),
 });
 const offsetCursorSchema = z.object({ offset: z.number().int().min(0).max(100_000) });
 

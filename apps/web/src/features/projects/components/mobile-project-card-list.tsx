@@ -90,28 +90,28 @@ export function MobileProjectCardList({
           const pinned = Boolean(project.isPinned);
           const pinLabel = pinned ? ui.projects.unpinProject : ui.projects.pinProject;
           return (
-            <div
+            <article
               key={project.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpenProject(project.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onOpenProject(project.id);
-                }
-              }}
               className={cn(
-                'relative flex min-h-[68px] w-full cursor-pointer flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring',
+                'relative flex min-h-[68px] w-full flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60',
                 pinned && 'bg-muted/25',
               )}
             >
+              <button
+                type="button"
+                aria-label={project.name}
+                onClick={() => onOpenProject(project.id)}
+                className="absolute inset-0 cursor-pointer rounded-[14px] focus-visible:outline-2 focus-visible:outline-ring"
+              />
               <span
                 aria-hidden
-                className={cn('absolute inset-y-0 left-0 w-[4px]', identityTone[project.color].dot)}
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 left-0 w-[4px]',
+                  identityTone[project.color].dot,
+                )}
               />
               {/* Верхняя строка: иконка, шифр/портфель, замок секретности, скрепка и статус */}
-              <div className="flex min-w-0 items-center justify-between gap-2">
+              <div className="pointer-events-none relative flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ProjectIdentityIcon color={project.color} className="size-5 shrink-0" />
                   {project.code ? (
@@ -141,15 +141,9 @@ export function MobileProjectCardList({
                       aria-label={pinLabel}
                       aria-pressed={pinned}
                       title={pinLabel}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTogglePin(project);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-                      }}
+                      onClick={() => onTogglePin(project)}
                       className={cn(
-                        'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                        'pointer-events-auto relative z-10 inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors',
                         pinned
                           ? 'text-primary hover:bg-accent'
                           : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -171,13 +165,13 @@ export function MobileProjectCardList({
               </div>
 
               {/* Название проекта */}
-              <p className="order-first text-[17px] leading-snug font-semibold tracking-tight text-foreground wrap-anywhere">
+              <p className="pointer-events-none relative order-first text-[17px] leading-snug font-semibold tracking-tight text-foreground wrap-anywhere">
                 {project.name}
               </p>
 
               {/* Нижняя строка: руководитель, роль и срок — скрываем, если пустая. */}
               {hasFooter ? (
-                <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
+                <div className="pointer-events-none relative flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
                   {project.manager ? (
                     <span className="flex min-w-0 flex-1 items-center gap-1.5">
                       <PersonAvatar
@@ -205,7 +199,7 @@ export function MobileProjectCardList({
                   </div>
                 </div>
               ) : null}
-            </div>
+            </article>
           );
         })}
       </div>
