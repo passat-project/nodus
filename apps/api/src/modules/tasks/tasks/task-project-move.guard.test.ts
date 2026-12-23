@@ -61,12 +61,49 @@ describe('assertTaskProjectEditGuards & filterActiveTaskAudience (#1794)', () =>
     );
   });
 
-  it('при правке nodeId без смены проекта требует видимость проекта', async () => {
+  it('при переносе в папку без смены проекта требует видимость проекта', async () => {
     const projects = {
       assertTaskProjectVisible: vi.fn(async () => undefined),
     };
-    await assertTaskProjectEditGuards(projects as never, USER, baseTask, { nodeId: null }, vi.fn());
+    await assertTaskProjectEditGuards(
+      projects as never,
+      USER,
+      baseTask,
+      { nodeId: 'n-2' },
+      vi.fn(),
+    );
     expect(projects.assertTaskProjectVisible).toHaveBeenCalledWith(USER, 'p-sec', undefined);
+  });
+
+  it('при снятии узла (nodeId: null) разрешает участнику/архиву без assertTaskProjectVisible и запрещает внешнему в закрытом проекте', async () => {
+    const memberProjects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      usersWithRoles: vi.fn(async () => [USER.id]),
+      assertTaskProjectVisible: vi.fn(async () => undefined),
+    };
+    await assertTaskProjectEditGuards(
+      memberProjects as never,
+      USER,
+      baseTask,
+      { nodeId: null },
+      vi.fn(),
+    );
+    expect(memberProjects.assertTaskProjectVisible).not.toHaveBeenCalled();
+
+    const outsiderProjects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      usersWithRoles: vi.fn(async () => ['u-member']),
+      assertTaskProjectVisible: vi.fn(async () => undefined),
+    };
+    await expect(
+      assertTaskProjectEditGuards(
+        outsiderProjects as never,
+        USER,
+        baseTask,
+        { nodeId: null },
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 
   it('filterActiveTaskAudience сохраняет прямых участников для активной задачи и отсекает для закрытой', async () => {

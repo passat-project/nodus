@@ -166,6 +166,24 @@ export async function assertTaskProjectEditGuards(
       : [assigneeAfter];
     await assertMembers(user, targetProjectId, memberIds, tx);
   } else if (targetProjectId && changingNode && !changingProject) {
-    await projects.assertTaskProjectVisible(user, targetProjectId, tx);
+    if (patch.nodeId === null) {
+      // Снятие узла (`nodeId: null`) разрешено в архивном проекте (#467),
+      // но внешнему участнику закрытого проекта запрещено менять структуру папок (#1794).
+      const visibility =
+        typeof projects.visibilityOf === 'function'
+          ? await projects.visibilityOf(targetProjectId, tx)
+          : 'open';
+      if (visibility === 'secret' && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+        const members =
+          typeof projects.usersWithRoles === 'function'
+            ? await projects.usersWithRoles(targetProjectId, ALL_PROJECT_ROLES, tx)
+            : [];
+        if (!members.includes(user.id)) {
+          throw DomainException.forbidden('Only project members can change task folder');
+        }
+      }
+    } else {
+      await projects.assertTaskProjectVisible(user, targetProjectId, tx);
+    }
   }
 }
