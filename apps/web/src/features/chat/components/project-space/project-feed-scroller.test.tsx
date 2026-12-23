@@ -153,8 +153,9 @@ describe('ProjectFeed: кнопка перехода к непрочитанно
 
       // Изначально distFromBottom = 250 > 200 — кнопка появляется по ресайзу без scroll
       // (последний наблюдатель принадлежит ProjectFeed.scheduleSync).
-      expect(roCallbacks.length).toBeGreaterThan(0);
-      roCallbacks[roCallbacks.length - 1]();
+      const lastRo = roCallbacks.at(-1);
+      expect(lastRo).toBeDefined();
+      lastRo?.();
       await waitFor(() => {
         expect(
           screen.getByRole('button', { name: ui.chat.projectSpace.feedScrollToBottom }),
@@ -163,7 +164,7 @@ describe('ProjectFeed: кнопка перехода к непрочитанно
 
       // Расширение окна: distFromBottom = 150 <= 200 — кнопка исчезает без scroll.
       clientHeight = 500;
-      roCallbacks[roCallbacks.length - 1]();
+      lastRo?.();
       await waitFor(() => {
         expect(
           screen.queryByRole('button', { name: ui.chat.projectSpace.feedScrollToBottom }),
