@@ -76,13 +76,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderPane(type: ConversationListItem['type']): void {
+function renderPane(type?: ConversationListItem['type']): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(chatKeys.messages(CONV), { items: [], nextCursor: null });
   render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
-        <ConversationPane conversationId={CONV} conversation={conversation(type)} />
+        <ConversationPane
+          conversationId={CONV}
+          conversation={type ? conversation(type) : undefined}
+        />
       </TooltipProvider>
     </QueryClientProvider>,
   );
@@ -91,6 +94,17 @@ function renderPane(type: ConversationListItem['type']): void {
 describe('ConversationPane — доступность опроса (#1793)', () => {
   it('в личной переписке ChatComposer получает pollEnabled=false', async () => {
     renderPane('direct');
+    await waitFor(() => expect(captured.pollEnabled).toBe(false));
+  });
+
+  it('без метаданных беседы ChatComposer получает pollEnabled=false (fail-closed для direct)', async () => {
+    vi.mocked(api).mockImplementation((path: string) => {
+      if (path === `/chat/conversations/${CONV}`) {
+        return Promise.reject(new Error('not loaded'));
+      }
+      return Promise.resolve({ items: [], nextCursor: null });
+    });
+    renderPane(undefined);
     await waitFor(() => expect(captured.pollEnabled).toBe(false));
   });
 

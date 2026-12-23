@@ -582,7 +582,7 @@ function ConversationFeed({
         conversationId={conversationId}
         projectId={conversation?.project?.id}
         attachmentsEnabled
-        pollEnabled={conversation ? canCreatePoll(conversation) : true}
+        pollEnabled={conversation ? canCreatePoll(conversation) : false}
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}
         disabledPlaceholder={

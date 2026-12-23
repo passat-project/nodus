@@ -209,7 +209,10 @@ export class PollsService {
           'Poll cannot be edited after the first vote',
         );
       }
-      const draft = buildPollDraft(body, poll.id);
+      // Для уже существующего опроса в личной переписке анонимность по-прежнему запрещена (#1793).
+      const effectiveBody =
+        poll.conversationType === 'direct' ? { ...body, anonymous: false } : body;
+      const draft = buildPollDraft(effectiveBody, poll.id);
       await this.polls.edit(tx, poll.id, draft);
       await this.polls.updateMessageSnapshot(tx, messageId, draft.question, buildPollBlock(draft));
       await this.eventBus.emit(
