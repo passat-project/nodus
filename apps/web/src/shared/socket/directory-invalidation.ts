@@ -5,6 +5,7 @@ import { chatKeys } from '../chat/chat-keys.js';
 import { positionsKeys } from '../api/positions.js';
 import { rolesKeys } from '../api/roles.js';
 import { usersListKey } from '../api/users-list.js';
+import { workflowKeys } from '../workflow/workflow-api.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 
 /** Множество широковещательных событий справочника людей, оргструктуры и ролей. */
@@ -48,6 +49,8 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
   if (type.startsWith('directory.role.')) {
     batcher.push(rolesKeys.all, 'list');
     batcher.push(USER_CARDS_PREFIX, 'list');
+    // Смена ролей может поменять срабатывающую ветку старта и её форму создания (#1808 Р9).
+    batcher.push(workflowKeys.resolveCreationAll(), 'list');
     return true;
   }
 
@@ -61,9 +64,11 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
     batcher.push(DEPARTMENTS_PREFIX, 'list');
   }
   if (isDepartmentEvent || isUserEvent) {
-    // Изменение оргструктуры или статуса сотрудника меняет область ведения и текущие значки отсутствий (W9-21).
+    // Изменение оргструктуры или статуса сотрудника меняет область ведения,
+    // текущие значки отсутствий (W9-21) и условия веток старта маршрута (#1808 Р9).
     batcher.push(absencesKeys.scope(), 'list');
     batcher.push(absencesKeys.current(), 'list');
+    batcher.push(workflowKeys.resolveCreationAll(), 'list');
   }
   if (USER_LIFECYCLE_EVENTS.has(type)) {
     // При найме/увольнении/восстановлении обновляем списки, участников и открытые
@@ -80,6 +85,8 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
   }
   if (type.startsWith('directory.position.')) {
     batcher.push(positionsKeys.all, 'list');
+    // Переименование должности может влиять на условия веток старта по `employee.position` (#1808).
+    batcher.push(workflowKeys.resolveCreationAll(), 'list');
   }
   if (ROLE_AFFECTING_EVENTS.has(type)) {
     batcher.push(rolesKeys.all, 'list');

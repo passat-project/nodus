@@ -24,6 +24,8 @@ export function loadedState(detail: WorkflowDetail) {
     layout: detail.document.layout ?? EMPTY_LAYOUT,
     // Форма создания — раздел документа (#432): null — форма по умолчанию.
     creation: detail.document.creation ?? null,
+    // Условные ветки старта (#1808 Р5): упорядоченный список поверх `isInitial` + `creation`.
+    startBranches: (detail.document.startBranches ?? []).map((branch) => ({ ...branch })),
     // Правила процесса (#448): без раздела вкладка «Правила» была пустой даже
     // у опубликованного маршрута с правилами.
     rules: (detail.document.rules ?? []).map((rule) => ({ ...rule })),
@@ -34,6 +36,7 @@ export function loadedState(detail: WorkflowDetail) {
       ? {
           ...draft.document,
           actions: draft.document.actions ?? [],
+          startBranches: draft.document.startBranches ?? [],
           rules: draft.document.rules ?? [],
           layout: layoutOf(draft.document),
         }

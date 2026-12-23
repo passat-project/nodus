@@ -127,8 +127,9 @@ function invalidPresetKeys(form: CreationForm): string[] {
 export function prepareCreateBody(
   type: DemoProcessType,
   input: CreateTaskBody,
+  formOverride?: CreationForm,
 ): PolicyResult<CreateTaskBody> {
-  const form = creationFormOf(type);
+  const form = formOverride ?? creationFormOf(type);
   const unbound = unboundIssues(type, input.customFields ?? {});
   if (unbound.length > 0) {
     return fail(422, ErrorCode.CUSTOM_FIELD_VALUE_INVALID, { issues: unbound });
@@ -172,7 +173,11 @@ export function prepareCreateBody(
 }
 
 /** Обязательные ключи типа задачи (карточка: нельзя очистить). */
-export function requiredKeysOf(type: DemoProcessType | undefined): CreationFieldKey[] {
+export function requiredKeysOf(
+  type: DemoProcessType | undefined,
+  formOverride?: CreationForm,
+): CreationFieldKey[] {
+  if (formOverride) return requiredCreateKeys(formOverride);
   return type
     ? requiredCreateKeys(creationFormOf(type))
     : requiredCreateKeys(defaultCreationForm('task'));
@@ -199,8 +204,12 @@ export function creationValuesOfPatch(patch: {
 export function checkClearedRequired(
   type: DemoProcessType | undefined,
   patch: Parameters<typeof creationValuesOfPatch>[0],
+  formOverride?: CreationForm,
 ): PolicyResult<true> {
-  const cleared = clearedRequiredKeys(requiredKeysOf(type), creationValuesOfPatch(patch));
+  const cleared = clearedRequiredKeys(
+    requiredKeysOf(type, formOverride),
+    creationValuesOfPatch(patch),
+  );
   if (cleared.length > 0) {
     return fail(422, ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED, {
       typeId: type?.id,

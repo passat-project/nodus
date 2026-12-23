@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  effectiveCreationForm,
+  effectiveTaskCreationForm,
   ErrorCode,
   fieldLocksAfterChange,
   fieldLocksOf,
@@ -148,12 +148,13 @@ export class ParticipantsService {
       }
       await this.repo.assignRole(tx, taskId, body.userId, body.role);
       if (currentRole && currentRole !== body.role) {
-        // Нельзя перевести последнего обязательного участника в другую роль (#432).
+        // Нельзя перевести последнего обязательного участника в другую роль (#432, #1808).
         await this.assertRequiredKept(
           tx,
           fresh.typeId,
           taskId,
           currentRole as 'coexecutor' | 'observer',
+          fresh.creationBranchId,
         );
         await this.press.syncRemoved(tx, 'task', taskId, [body.userId], user);
       }
@@ -224,9 +225,9 @@ export class ParticipantsService {
       }
       // Как у чек-листа и связей: снимать некого — 404, а не тихий успех.
       if (count === 0) throw DomainException.notFound('Participant not found');
-      // Обязательные при создании участники (#432, Р5): снятие последнего
-      // соисполнителя/наблюдателя запрещено — форма типа требует хотя бы одного.
-      await this.assertRequiredKept(tx, row.typeId, taskId, role);
+      // Обязательные при создании участники (#432, Р5; с учётом ветки старта #1808):
+      // снятие последнего соисполнителя/наблюдателя запрещено — форма требует хотя бы одного.
+      await this.assertRequiredKept(tx, row.typeId, taskId, role, fresh.creationBranchId);
       // Открытый раунд: снятый уходит из кворума, не сохраняя доступ к
       // карточке через участие в сборе (#965).
       await this.press.syncRemoved(tx, 'task', taskId, [userId], user);
@@ -287,18 +288,19 @@ export class ParticipantsService {
     }
   }
 
-  /** Последний обязательный участник не снимается (#432, Р5). */
+  /** Последний обязательный участник не снимается (#432, Р5; форма ветки старта #1808 Р6). */
   private async assertRequiredKept(
     tx: TransactionClient,
     typeId: string,
     taskId: string,
     role: 'coexecutor' | 'observer' | undefined,
+    creationBranchId?: string | null,
   ): Promise<void> {
     const key = role === 'coexecutor' ? 'coexecutors' : role === 'observer' ? 'observers' : null;
     if (!key) return;
     const type = await this.catalog.typeById(typeId);
     if (!type) return;
-    const required = requiredCreateKeys(effectiveCreationForm(type.creationForm, type.category));
+    const required = requiredCreateKeys(effectiveTaskCreationForm(type, creationBranchId));
     if (!required.includes(key)) return;
     if ((await this.repo.countRole(tx, taskId, role!)) > 0) return;
     throw new DomainException(

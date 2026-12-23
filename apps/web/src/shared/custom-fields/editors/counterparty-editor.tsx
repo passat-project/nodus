@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
 import type { CounterpartyListItem, CustomFieldRef } from '@nodus/contracts';
-import { isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { useCounterpartyOptions } from '../../counterparties/queries.js';
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
@@ -48,20 +48,14 @@ export function CounterpartyEditor(props: EditorProps) {
     multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
   const refsMap = new Map(refsById(props.refs));
   const byId = new Map(options.map((c) => [c.id, c]));
-  const q = text.trim().toLowerCase();
-  const filteredSelectedIds = q
-    ? ids.filter((id) => {
-        const live = byId.get(id);
-        const ref = refsMap.get(id);
-        const name = (
-          live?.shortName ??
-          ref?.name ??
-          ui.customFields.block.unavailable
-        ).toLowerCase();
-        const unp = (live?.unp ?? ref?.hint ?? '').toLowerCase();
-        return name.includes(q) || unp.includes(q);
-      })
-    : ids;
+  // Локальная фильтрация выбранных контрагентов с поддержкой смены раскладки.
+  const filteredSelectedIds = filterWithLayoutFallback(ids, text, (id, q) => {
+    const live = byId.get(id);
+    const ref = refsMap.get(id);
+    const name = (live?.shortName ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
+    const unp = (live?.unp ?? ref?.hint ?? '').toLowerCase();
+    return name.includes(q) || unp.includes(q);
+  });
 
   function toggle(id: string, item?: CounterpartyListItem) {
     const ref = item ? [cpRefOf(item)] : undefined;

@@ -11,7 +11,11 @@ import { demoSubtasks, demoTasks } from '../../../../shared/mocks/data/tasks.js'
 import { mockWorkflows } from '../../../../shared/mocks/data/workflows-store.js';
 import { resolvePublishedDocument } from './publish-resolve.js';
 import { documentFacts, typeDto } from '../../../../shared/mocks/data/process-types-dto.js';
-import { mockTypes, nextId } from '../../../../shared/mocks/data/process-types-store.js';
+import {
+  mockTypes,
+  nextId,
+  taskCreationBranches,
+} from '../../../../shared/mocks/data/process-types-store.js';
 import {
   automationTypeHandlers,
   isLockedLetterType,
@@ -132,11 +136,12 @@ export const automationHandlers = [
       version: detail.version,
       publishedAt: detail.publishedAt,
       scheduledMoves,
+      createdIds: resolved.createdIds,
     });
   }),
 
   // Расстановка холста — без новой версии; слияние по элементам, только
-  // живые статусы и кнопки (как на сервере).
+  // живые статусы, кнопки и ветки старта (как на сервере).
   http.put('/api/v1/workflows/:id/layout', async ({ request, params }) => {
     const detail = mockWorkflows.get(String(params.id));
     if (!detail) return notFound();
@@ -148,6 +153,14 @@ export const automationHandlers = [
     const current = detail.document.layout ?? { stages: {}, transitions: {} };
     const stageIds = new Set(detail.document.stages.map((s) => s.id));
     const transitionIds = new Set(detail.document.transitions.map((t) => t.id));
+    const branchIds = new Set((detail.document.startBranches ?? []).map((b) => b.id));
+    const mergedBranches = Object.fromEntries(
+      Object.entries({
+        ...(current.startBranches ?? {}),
+        ...(parsed.data.layout.startBranches ?? {}),
+      }).filter(([id]) => branchIds.has(id)),
+    );
+    const start = parsed.data.layout.start ?? current.start;
     const merged = {
       stages: Object.fromEntries(
         Object.entries({ ...current.stages, ...parsed.data.layout.stages }).filter(([id]) =>
@@ -159,6 +172,8 @@ export const automationHandlers = [
           ([id]) => transitionIds.has(id),
         ),
       ),
+      ...(start ? { start } : {}),
+      ...(Object.keys(mergedBranches).length > 0 ? { startBranches: mergedBranches } : {}),
     };
     detail.document = { ...detail.document, layout: merged };
     return HttpResponse.json({ layout: merged });
@@ -223,6 +238,8 @@ export const automationHandlers = [
       systemState: stageDoc.systemState,
       color: stageDoc.color,
     };
+    // Смена типа сбрасывает закреплённую ветку старта (#1808 Р6).
+    taskCreationBranches.delete(task.id);
     // Контракт POST /tasks/:id/type — строка задачи (TaskListItem).
     return HttpResponse.json(task);
   }),

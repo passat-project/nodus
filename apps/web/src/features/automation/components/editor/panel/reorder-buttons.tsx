@@ -1,19 +1,29 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
-/** Стрелки порядка строки панели (кнопки из статуса, действия): видны на
- *  ховере строки. Общие для разделов — порядок в карточке один и тот же. */
+/** Стрелки порядка строки панели (кнопки из статуса, действия, ветки старта):
+ *  по умолчанию проявляются на ховере строки; при `alwaysVisible` видны всегда
+ *  (для списков, где порядок влияет на логику, например приоритет веток старта). */
 export function ReorderButtons({
   index,
   count,
   onMove,
+  alwaysVisible = false,
 }: {
   index: number;
   count: number;
   onMove: (to: number) => void;
+  /** Оставлять стрелки видимыми приглушённо даже без наведения курсора. */
+  alwaysVisible?: boolean;
 }) {
   return (
-    <span className="flex shrink-0 flex-col opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+    <span
+      className={cn(
+        'flex shrink-0 flex-col transition-opacity group-hover:opacity-100 focus-within:opacity-100',
+        alwaysVisible ? 'opacity-65 hover:opacity-100' : 'opacity-0',
+      )}
+    >
       <button
         type="button"
         aria-label={ui.automation.moveUp}

@@ -56,15 +56,35 @@ export async function applyTypeFormulas(args: {
     return Boolean(place && (snapshot.bindingFormulas.get(place) ?? []).length > 0);
   });
   if (relevantHostIds.length === 0) return;
+  const loadedHosts: Awaited<ReturnType<typeof context.record>>[] = [];
   if (!tx && relevantHostIds.length > 1) {
     const PREFETCH_CONCURRENCY = 8;
     for (let index = 0; index < relevantHostIds.length; index += PREFETCH_CONCURRENCY) {
-      await Promise.all(
+      const batch = await Promise.all(
         relevantHostIds
           .slice(index, index + PREFETCH_CONCURRENCY)
           .map((hostId) => context.record(hostKind, hostId, actor, undefined, cache, true)),
       );
+      loadedHosts.push(...batch);
     }
+  } else {
+    for (const hostId of relevantHostIds) {
+      loadedHosts.push(await context.record(hostKind, hostId, actor, tx, cache, true));
+    }
+  }
+  // Единый батч-прогрев профилей сотрудников по всей странице списка (убирает N+1, #1808).
+  const presentHosts = loadedHosts.filter(
+    (h): h is NonNullable<typeof h> => h !== null && Boolean(h.placeId),
+  );
+  if (presentHosts.length > 0 && typeof context.prefetchEmployees === 'function') {
+    await context.prefetchEmployees({
+      hosts: presentHosts,
+      snapshot,
+      ownByHost,
+      actor,
+      tx,
+      cache,
+    });
   }
 
   for (const hostId of relevantHostIds) {

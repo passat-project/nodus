@@ -1,4 +1,4 @@
-import { ErrorCode, errorMessages, isFormDecor, isTitleHidden, ui } from '@nodus/contracts';
+import { isFormDecor, isTitleHidden, ui } from '@nodus/contracts';
 import type { CreationForm, CustomFieldDefinition, ProcessType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -11,11 +11,11 @@ import {
 } from './task-create-draft.js';
 import type { CreateFailure } from './task-create-errors.js';
 import { TaskCreateChips } from './task-create-chips.js';
+import { TaskCreateBodyAlerts, TaskCreateResolveAlert } from './task-create-dialog-parts.js';
 import type { PeoplePickerProjectContext } from '../ui/people-picker.js';
 import { TaskCreateFilesStrip, type PendingCreateFile } from './task-create-files.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { TaskCreateHead } from './task-create-head.js';
-import { TaskCreateFailure } from './task-create-secret-members.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateSourceLink } from './task-create-source-link.js';
 import { TaskCreateStructure, type useTaskCreateStructure } from './task-create-structure.js';
@@ -38,6 +38,9 @@ export function TaskCreateDialogBody({
   preview,
   dirty,
   typesLoading,
+  formLoading = typesLoading,
+  resolveError = false,
+  onRetryResolve,
   types,
   shownType,
   form,
@@ -81,6 +84,11 @@ export function TaskCreateDialogBody({
   preview?: TaskCreatePreview;
   dirty: boolean;
   typesLoading: boolean;
+  /** Форма создания ещё подбирается (список типов или `resolve-creation`, #1808 Р9). */
+  formLoading?: boolean;
+  /** Сбой запроса `resolve-creation` — показать ошибку с кнопкой повтора. */
+  resolveError?: boolean;
+  onRetryResolve?: () => void;
   types: ProcessType[];
   shownType: ProcessType | undefined;
   form: CreationForm;
@@ -147,7 +155,7 @@ export function TaskCreateDialogBody({
   return (
     <div
       data-mobile-form-body=""
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3 [overflow-anchor:none]"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-5 [overflow-anchor:none]"
     >
       {safePageIndex === 0 ? (
         <>
@@ -179,8 +187,10 @@ export function TaskCreateDialogBody({
         </>
       ) : null}
 
-      {typesLoading ? (
+      {formLoading ? (
         <FormSkeleton />
+      ) : resolveError ? (
+        <TaskCreateResolveAlert onRetry={onRetryResolve} />
       ) : shownType ? (
         <TaskCreateFormBody
           type={shownType}
@@ -243,17 +253,13 @@ export function TaskCreateDialogBody({
         </Button>
       ) : null}
 
-      {failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
-      {pastDateKeys.length > 0 ? (
-        <p id="task-create-past-date" className="text-xs text-danger" aria-live="polite">
-          {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
-        </p>
-      ) : null}
-      {missingCount > 0 ? (
-        <p id="task-create-missing" className="text-xs text-muted-foreground" aria-live="polite">
-          {ui.taskCreate.missing} <span className="text-foreground">{missingText}</span>
-        </p>
-      ) : null}
+      <TaskCreateBodyAlerts
+        failure={failure}
+        notice={notice}
+        pastDateKeys={pastDateKeys}
+        missingCount={missingCount}
+        missingText={missingText}
+      />
     </div>
   );
 }

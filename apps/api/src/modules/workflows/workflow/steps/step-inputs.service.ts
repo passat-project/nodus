@@ -1,11 +1,9 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import {
-  effectiveCreationForm,
   type StepInputDescriptor,
   type StepPickOption,
   type StepPeople,
-  type StepTaskInput,
   type TaskTemplate,
   type WorkflowStep,
 } from '@nodus/contracts';
@@ -44,12 +42,14 @@ import { TaskTemplatesRepository } from '../../templates/task-templates.reposito
 import { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 import { WorkflowRepository } from '../workflow.repository.js';
+import { ResolveCreationService } from '../../types/resolve-creation.service.js';
 import { StepPickOptions, type PickOption } from './step-pick-options.service.js';
 import { StepRunner } from './step-runner.service.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { runnerTemplateValues } from './step-template-values.js';
 import {
   assigneeAskOf,
+  buildCreateTaskFormDescriptor,
   buildIssuedOriginsMap,
   buildRegistryFormDescriptor,
   resolveAssigneeNames,
@@ -89,6 +89,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() private readonly resolveCreation?: ResolveCreationService,
   ) {}
 
   private get schemeButtons(): ProjectSchemeButtonsPort | null {
@@ -230,11 +231,22 @@ export class StepInputs implements WorkflowStepInputsReader {
       // дерево окну показать нечего — шаг откажет на нажатии понятной
       // причиной (публикация проекта не знает).
       const folder = step.place.kind === 'window_folder' && source.projectId !== null;
-      // Форма создания типа в окне (#463): только режим «одна задача» —
-      // публикация такую настройку без него не пропускает.
+      // Форма создания типа в окне (#463, с учётом веток старта #1808):
+      // только режим «одна задача» — публикация такую настройку без него не пропускает.
       const form =
         step.form === true && step.mode.kind === 'single'
-          ? await this.formOf(tx, entity, actor, template, defaults, step.id)
+          ? await buildCreateTaskFormDescriptor({
+              tx,
+              catalog: this.catalog,
+              runner: this.runner,
+              resolveCreation: this.resolveCreation,
+              entity,
+              actor,
+              template,
+              defaults,
+              step,
+              source,
+            })
           : null;
       if (picks === null && assignee === null && !folder && !pickPeople && !rows && form === null) {
         continue;
@@ -254,40 +266,6 @@ export class StepInputs implements WorkflowStepInputsReader {
       });
     }
     return descriptors;
-  }
-
-  /**
-   * Форма создания типа шаблона для окна (#463): форма типа и значения
-   * шаблона по записи-источнику — тот же расчёт, что на нажатии
-   * (`runnerTemplateValues`), поэтому предзаполнение не разъезжается с
-   * созданием. Тип, который шаг создать не может (архивный, чужая
-   * категория), форму не показывает: нажатие откажет 404.
-   */
-  private async formOf(
-    tx: TransactionClient,
-    entity: { kind: 'task' | 'letter' | 'project' | 'node'; id: string },
-    actor: WorkflowActor,
-    template: TaskTemplate,
-    defaults: ReadonlyMap<string, StepDefaultAssignee>,
-    stepId: string,
-  ): Promise<StepInputDescriptor['form']> {
-    const type = await this.catalog.typeById(template.typeId);
-    if (!type || type.archivedAt !== null || type.category !== 'task') return null;
-    const values = await runnerTemplateValues(this.runner, tx, entity, actor, template, stepId);
-    const assigneeId = defaults.get('')?.id;
-    return {
-      typeId: template.typeId,
-      creation: effectiveCreationForm(type.creationForm, type.category),
-      defaults: {
-        title: values.title,
-        ...(values.description ? { description: values.description } : {}),
-        ...(assigneeId ? { assigneeId } : {}),
-        ...(values.deadline ? { deadline: values.deadline } : {}),
-        ...(Object.keys(values.customFields).length > 0
-          ? { customFields: values.customFields as StepTaskInput['customFields'] }
-          : {}),
-      },
-    };
   }
 
   /**

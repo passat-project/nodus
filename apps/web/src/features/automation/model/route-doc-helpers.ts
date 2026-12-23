@@ -80,6 +80,7 @@ export function structureChanged(
       document.transitions,
       document.actions ?? [],
       document.creation ?? null,
+      document.startBranches ?? [],
       document.rules ?? [],
     ]) !==
     JSON.stringify([
@@ -87,6 +88,7 @@ export function structureChanged(
       baseline.transitions,
       baseline.actions ?? [],
       baseline.creation ?? null,
+      baseline.startBranches ?? [],
       baseline.rules ?? [],
     ])
   );

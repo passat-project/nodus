@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  getLayoutFallbackQuery,
   KB_EVENTS,
   KB_LIMITS,
   type KbPageDetail,
@@ -289,7 +290,7 @@ export class KbPagesTreeService {
     return this.mapper.toPageDetail(restored, spaceAccess, breadcrumbs);
   }
 
-  /** Ищет статьи внутри одной базы с проверкой видимости всей цепочки предков (без утечки черновиков). */
+  /** Ищет статьи внутри одной базы с проверкой видимости всей цепочки предков и автосменой раскладки (#1807). */
   async searchInSpace(
     actor: KbActor,
     spaceId: string,
@@ -300,8 +301,12 @@ export class KbPagesTreeService {
     const spaceAccess = await this.access.resolveSpaceAccess(space, actor);
     this.access.assertSpaceReadable(spaceAccess);
 
-    const [hits, treeRows] = await Promise.all([
-      this.repository.searchInSpace(spaceId, query.q, spaceAccess.canEdit, actor.id, query.limit),
+    // Первый поиск и дерево грузим параллельно (нулевой overhead на успешных запросах);
+    // fallback раскладки запускается, только если видимых совпадений 0 (#1807).
+    const runSearch = (q: string) =>
+      this.repository.searchInSpace(spaceId, q, spaceAccess.canEdit, actor.id, query.limit);
+    const [initialHits, treeRows] = await Promise.all([
+      runSearch(query.q),
       this.repository.listTree(spaceId, spaceAccess.canEdit),
     ]);
     const visibleTree = filterVisibleKbTree(treeRows, (row) =>
@@ -309,17 +314,26 @@ export class KbPagesTreeService {
     );
     const visibleById = new Map(visibleTree.map((row) => [row.id, row]));
 
+    let visibleHits = initialHits.filter((hit) => visibleById.has(hit.id));
+    let snippetQuery = query.q;
+    const flipped = visibleHits.length === 0 ? getLayoutFallbackQuery(query.q) : null;
+    if (flipped) {
+      const visibleFallback = (await runSearch(flipped)).filter((hit) => visibleById.has(hit.id));
+      if (visibleFallback.length > 0) {
+        visibleHits = visibleFallback;
+        snippetQuery = flipped;
+      }
+    }
+
     return {
-      items: hits
-        .filter((hit) => visibleById.has(hit.id))
-        .map((hit) => ({
-          id: hit.id,
-          title: hit.title,
-          status: hit.status as KbPageStatus,
-          pathLabel: formatPathLabel(buildBreadcrumbsForNode(hit.id, visibleById)),
-          snippet: buildKbSearchSnippet(hit.contentMarkdown, query.q),
-          updatedAt: hit.updatedAt.toISOString(),
-        })),
+      items: visibleHits.map((hit) => ({
+        id: hit.id,
+        title: hit.title,
+        status: hit.status as KbPageStatus,
+        pathLabel: formatPathLabel(buildBreadcrumbsForNode(hit.id, visibleById)),
+        snippet: buildKbSearchSnippet(hit.contentMarkdown, snippetQuery),
+        updatedAt: hit.updatedAt.toISOString(),
+      })),
     };
   }
 }

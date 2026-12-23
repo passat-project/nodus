@@ -1,4 +1,10 @@
-import { effectiveCreationForm, isTitleHidden, type CustomFieldValues } from '@nodus/contracts';
+import {
+  effectiveCreationForm,
+  effectiveTaskCreationForm,
+  isTitleHidden,
+  type CreationForm,
+  type CustomFieldValues,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { FormulaTitleEvaluator } from '../../custom-fields/ports/formula-title.port.js';
@@ -6,9 +12,14 @@ import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { TasksRepository } from './tasks.repository.js';
 
+/** Проверяет, настроена ли у формы скрытая формула автоназвания. */
+function hasHiddenTitleFormula(form: CreationForm | null | undefined): boolean {
+  return Boolean(form && isTitleHidden(form) && form.titleFormula);
+}
+
 /**
  * Пересчитывает скрытое автоназвание задачи (`hideTitle: true` + `titleFormula`)
- * после изменения полей, формул или типа задачи (BIZ-16).
+ * после изменения полей, формул или типа задачи (BIZ-16, с учётом ветки старта #1808 Р6).
  * При отсутствии скрытого заголовка или формулы — no-op.
  */
 export async function recomputeHiddenTaskTitle(args: {
@@ -24,10 +35,15 @@ export async function recomputeHiddenTaskTitle(args: {
   if (!titleEvaluator) return;
   const type = await catalog.typeById(typeId);
   if (!type) return;
-  const form = effectiveCreationForm(type.creationForm, type.category);
-  if (!isTitleHidden(form) || !form.titleFormula) return;
+  const baseForm = effectiveCreationForm(type.creationForm, type.category);
+  const anyBranchHasFormula = (type.startBranches ?? []).some(
+    (branch) => branch.formMode === 'custom' && hasHiddenTitleFormula(branch.form),
+  );
+  if (!hasHiddenTitleFormula(baseForm) && !anyBranchHasFormula) return;
 
   const fresh = await repo.findWithParticipants(taskId, tx);
+  const form = effectiveTaskCreationForm(type, fresh.creationBranchId);
+  if (!isTitleHidden(form) || !form.titleFormula) return;
   const stage = await catalog.findLiveStage(fresh.stageId);
   const evaluated = await titleEvaluator.evaluateTitle(
     {

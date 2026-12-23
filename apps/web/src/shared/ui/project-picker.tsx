@@ -1,6 +1,6 @@
 import { FolderOpen, Plus, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../api/projects-list.js';
@@ -60,10 +60,13 @@ export function ProjectPicker({
     return items.filter((project) => !project.type?.id || !excluded.has(project.type.id));
   }, [items, excludedProjectTypeIds]);
   const selected = items.find((p) => p.id === value);
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   const filtered = q
-    ? selectable.filter(
-        (p) => p.name.toLowerCase().includes(q) || (p.code ?? '').toLowerCase().includes(q),
+    ? filterWithLayoutFallback(
+        selectable,
+        q,
+        (p, needle) =>
+          p.name.toLowerCase().includes(needle) || (p.code ?? '').toLowerCase().includes(needle),
       )
     : selectable;
 

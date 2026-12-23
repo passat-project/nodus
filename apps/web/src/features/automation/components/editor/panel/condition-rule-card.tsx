@@ -98,6 +98,7 @@ export function ConditionCard({
             ownDefinitions={definitions}
             value={rule.formula}
             readOnly={readOnly}
+            allowCurrentUser
             removable={false}
             onChange={(formula) => formula && onChange({ kind: 'formula', formula })}
           />
@@ -160,6 +161,7 @@ export function CheckCard({
             ownDefinitions={definitions}
             value={rule.formula}
             readOnly={readOnly}
+            allowCurrentUser
             removable={false}
             onChange={(formula) =>
               onChange({ ...rule, formula: formula ?? rule.formula } as CheckValidator)

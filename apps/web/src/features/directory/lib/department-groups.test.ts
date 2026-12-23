@@ -101,4 +101,16 @@ describe('группы панели подразделения (#768, верди
     expect(groups.head).toBeNull();
     expect(groups.deputies.map((user) => user.id)).toEqual([DEPUTY_ID]);
   });
+
+  it('поиск поддерживает автосмену раскладки при пустом прямом результате', () => {
+    // «by;tyth» → «инженер»
+    const groups = structurePanelGroups(node, users, {
+      mainCard: true,
+      activeDepartmentIds: activeIds,
+      query: 'by;tyth',
+    });
+    expect(groups.head).toBeNull();
+    expect(groups.deputies).toEqual([]);
+    expect(groups.subordinates.map((user) => user.id)).toEqual(['member']);
+  });
 });

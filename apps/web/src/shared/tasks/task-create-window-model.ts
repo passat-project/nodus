@@ -8,7 +8,6 @@ import type {
 import {
   creationPresetValue,
   creationSlots,
-  customFieldIdOfKey,
   hasCreationPreset,
   hasPairedRow,
   isFormDecor,
@@ -20,18 +19,21 @@ import {
 } from '@nodus/contracts';
 
 import { defaultTaskType } from '../api/process-types-api.js';
-import {
-  applyFormulaPrefill,
-  draftBody,
-  missingFor,
-  missingTextOf,
-  withNode,
-  withTitle,
-  withValue,
-  type TaskCreateDraft,
-} from './task-create-draft.js';
-import { syncDraftPlace, typeAllowedAtPlace, type ProjectPlaceRef } from './task-create-scope.js';
+import { draftBody, missingFor, missingTextOf, type TaskCreateDraft } from './task-create-draft.js';
+import { TITLE_KEY } from './task-create-prefill-model.js';
+import { typeAllowedAtPlace, type ProjectPlaceRef } from './task-create-scope.js';
 import type { TaskCreateStructureState } from './task-create-structure.js';
+
+export {
+  TITLE_KEY,
+  applyAuthorDepartmentDefaults,
+  applyManualFieldChange,
+  authorDepartmentPrefill,
+  createTrackingRefs,
+  mergeFormulaPrefillIntoDraft,
+  pruneDraftForForm,
+  type TaskCreateTrackingRefs,
+} from './task-create-prefill-model.js';
 
 /** Форма без типа (типы не загрузились): пустая — низ окна покажет заглушку. */
 export const EMPTY_FORM: CreationForm = { fields: [], chips: [] };
@@ -44,9 +46,6 @@ export function wideWindow(form: CreationForm): boolean {
     (element) => !isFormDecor(element) && element.preset === null && element.width === 'half',
   );
 }
-
-/** Ключ названия в трассе префилла: человек тронул — формула не затирает. */
-export const TITLE_KEY = 'title';
 
 /** Слоты формул окна + формула названия (#496, Р7) отдельным псевдо-слотом.
  *  При `hideTitle: true` (#437) формула названия считается сервером при
@@ -70,45 +69,6 @@ export function withTitleSlot(form: CreationForm): CreationFieldSlot[] {
 export interface TaskCreatePreview {
   type: ProcessType;
   form: CreationForm;
-}
-
-/**
- * Значения по умолчанию «подразделение автора» для видимых слотов окна создания (#437):
- * если у атрибута настроено `defaultValue.kind === 'author_department'` и у пользователя
- * задано подразделение, поле предзаполняется сразу в окне (с возможностью поменять руками).
- */
-export function authorDepartmentPrefill(
-  form: CreationForm,
-  definitions: readonly CustomFieldDefinition[],
-  departmentId: string | null | undefined,
-): Record<string, string> {
-  if (!departmentId) return {};
-  const byId = new Map(definitions.map((definition) => [definition.id, definition]));
-  const result: Record<string, string> = {};
-  for (const slot of creationSlots(form)) {
-    if (slot.preset !== null || slot.formula) continue;
-    const fieldId = customFieldIdOfKey(slot.key);
-    if (!fieldId) continue;
-    const definition = byId.get(fieldId);
-    if (definition?.defaultValue?.kind === 'author_department') {
-      result[slot.key] = departmentId;
-    }
-  }
-  return result;
-}
-
-/** Применяет автоподстановку «подразделение автора» к нетронутым пустым полям черновика. */
-export function applyAuthorDepartmentDefaults(
-  draft: TaskCreateDraft,
-  defaults: Record<string, string>,
-  touched: ReadonlySet<string>,
-): TaskCreateDraft {
-  let next = draft;
-  for (const [key, value] of Object.entries(defaults)) {
-    if (touched.has(key) || next.values[key] !== undefined) continue;
-    next = withValue(next, key as CreationFieldKey, value);
-  }
-  return next;
 }
 
 /** Возвращает доступные типы процессов для текущего места создания (проект + узел).
@@ -199,8 +159,7 @@ export function taskCreateSubmitLabel(fixing: boolean, fixable: boolean): string
 }
 
 /**
- * Вычисляет доступные типы, отображаемый тип, синхронизацию места и активную форму
- * для окна создания задачи (#665).
+ * Вычисляет доступные типы, отображаемый тип и базовую форму для окна создания задачи (#665).
  */
 export function resolveWindowTypeAndForm(params: {
   creatable: readonly ProcessType[] | undefined;
@@ -210,8 +169,19 @@ export function resolveWindowTypeAndForm(params: {
   projectId: string | undefined;
   projectPlaces: readonly ProjectPlaceRef[];
   preferredTypeId?: string | null;
+  /** Форма создания, подобранная сервером через `resolve-creation` (#1808 Р9). */
+  resolvedForm?: CreationForm;
 }) {
-  const { creatable, preview, draft, nodes, projectId, projectPlaces, preferredTypeId } = params;
+  const {
+    creatable,
+    preview,
+    draft,
+    nodes,
+    projectId,
+    projectPlaces,
+    preferredTypeId,
+    resolvedForm,
+  } = params;
   const candidates = preview ? [preview.type] : (creatable ?? []);
   const types = filterCreatableTypes(
     candidates,
@@ -224,9 +194,9 @@ export function resolveWindowTypeAndForm(params: {
   );
   const shownType: ProcessType | undefined =
     preview?.type ?? types.find((type) => type.id === draft.typeId) ?? defaultTaskType(types);
-  const synced = shownType ? syncDraftPlace(draft, shownType, projectId, projectPlaces) : null;
-  const form = preview?.form ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
-  return { types, shownType, synced, form };
+  const form =
+    preview?.form ?? resolvedForm ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
+  return { types, shownType, form };
 }
 
 /** Пустое состояние структуры, когда скрытый пресет уводит задачу из текущего проекта (#1390). */
@@ -271,43 +241,6 @@ export function resolveEffectiveProjectContext(
   };
 }
 
-/** Следы автозаполнения и ручных правок окна создания (сбрасываются при открытии). */
-export interface TaskCreateTrackingRefs {
-  autoFilled: Record<string, unknown>;
-  touched: Set<string>;
-  autoTitle: string | null;
-  autoType: string | null;
-}
-
-/** Создаёт чистый набор следов автозаполнения и ручных правок. */
-export function createTrackingRefs(): TaskCreateTrackingRefs {
-  return { autoFilled: {}, touched: new Set(), autoTitle: null, autoType: null };
-}
-
-/**
- * Применяет формульные значения и формульное название к черновику, не затирая
- * поля и название, уже отредактированные пользователем (#496, #632).
- */
-export function mergeFormulaPrefillIntoDraft(
-  prev: TaskCreateDraft,
-  values: Record<string, unknown>,
-  refs: TaskCreateTrackingRefs,
-): TaskCreateDraft {
-  const { title: formulaTitle, ...slotValues } = values;
-  const applied = applyFormulaPrefill(prev, slotValues, {
-    auto: refs.autoFilled,
-    touched: refs.touched,
-  });
-  refs.autoFilled = applied.auto;
-  const titleUntouched =
-    !refs.touched.has(TITLE_KEY) && (prev.title === '' || prev.title === refs.autoTitle);
-  if (typeof formulaTitle === 'string' && titleUntouched) {
-    refs.autoTitle = formulaTitle;
-    return withTitle(applied.draft, formulaTitle);
-  }
-  return applied.draft;
-}
-
 /** Обрабатывает нажатие Esc внутри диалога создания (сначала закрывает вложенный чек-лист/локальные поповеры). */
 export function handleCreateDialogEscape(
   event: { preventDefault: () => void; target: EventTarget | null },
@@ -320,20 +253,4 @@ export function handleCreateDialogEscape(
   } else if ((event.target as Element | null)?.closest?.('[data-esc-local]')) {
     event.preventDefault();
   }
-}
-
-/**
- * Обновляет значение слота при ручной правке пользователем:
- * помечает ключ как тронутый, снимает авто-префилл и сбрасывает узел при смене проекта.
- */
-export function applyManualFieldChange(
-  draft: TaskCreateDraft,
-  key: CreationFieldKey,
-  value: unknown,
-  refs: TaskCreateTrackingRefs,
-): TaskCreateDraft {
-  refs.touched.add(key);
-  delete refs.autoFilled[key];
-  const next = withValue(draft, key, value);
-  return key === 'project' && value !== draft.values.project ? withNode(next, null) : next;
 }

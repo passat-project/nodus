@@ -1,4 +1,4 @@
-import type { CustomFieldValues, FormulaAggregateFrom } from '@nodus/contracts';
+import type { CustomFieldValues, FormulaAggregateFrom, RecordUserRole } from '@nodus/contracts';
 import type {
   FormulaDependency,
   FormulaRecord,
@@ -7,6 +7,7 @@ import type {
   FormulaValue,
 } from '@nodus/formula-engine';
 
+import type { EmployeeFormulaRecord } from '../../directory/ports/employee-formula-values.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
@@ -20,6 +21,10 @@ export interface NeededSources {
   relations: boolean;
   company: boolean;
   refs: boolean;
+  /** Нужен профиль текущего пользователя (`current_user`, #1808). */
+  currentUser: boolean;
+  /** Нужны профили сотрудников ролей записи (`record_user`, #1808). */
+  recordUserRoles: Set<RecordUserRole>;
 }
 
 export { resolveRefSource } from './formula-ref.js';
@@ -34,6 +39,8 @@ export function neededSources(deps: readonly FormulaDependency[]): NeededSources
     relations: false,
     company: false,
     refs: false,
+    currentUser: false,
+    recordUserRoles: new Set(),
   };
   for (const dep of deps) {
     switch (dep.kind) {
@@ -59,6 +66,12 @@ export function neededSources(deps: readonly FormulaDependency[]): NeededSources
         break;
       case 'ref':
         needed.refs = true;
+        break;
+      case 'current_user':
+        needed.currentUser = true;
+        break;
+      case 'record_user':
+        if (dep.userRole) needed.recordUserRoles.add(dep.userRole);
         break;
       case 'system':
         // Системное поле может стоять на любом источнике (родитель, папка,
@@ -130,11 +143,15 @@ export function createFormulaResolver(params: {
   project: FormulaRecordData | null;
   company: FormulaRecord;
   refCache: ReadonlyMap<number, FormulaRecordData | null>;
+  refEmployeeCache?: ReadonlyMap<number, EmployeeFormulaRecord | null>;
+  currentUser?: EmployeeFormulaRecord | null;
+  recordUsers?: ReadonlyMap<RecordUserRole, EmployeeFormulaRecord | null>;
   related: ReadonlyMap<string, FormulaRecordData[]>;
   registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
   toRecord: (data: FormulaRecordData | null) => FormulaRecord | null;
+  toEmployeeRecord?: (data: EmployeeFormulaRecord | null) => FormulaRecord | null;
 }): FormulaResolver {
-  const { toRecord } = params;
+  const { toRecord, toEmployeeRecord } = params;
   const mapList = (rows: readonly FormulaRecordData[]): FormulaRecord[] =>
     rows.map((row) => toRecord(row)).filter((r): r is FormulaRecord => r !== null);
   return {
@@ -150,7 +167,18 @@ export function createFormulaResolver(params: {
           return toRecord(params.project);
         case 'company':
           return params.company;
+        case 'current_user':
+          return toEmployeeRecord ? toEmployeeRecord(params.currentUser ?? null) : null;
+        case 'record_user':
+          return toEmployeeRecord
+            ? toEmployeeRecord(params.recordUsers?.get(source.role) ?? null)
+            : null;
         case 'ref_field':
+          if (params.refEmployeeCache?.has(source.field)) {
+            return toEmployeeRecord
+              ? toEmployeeRecord(params.refEmployeeCache.get(source.field) ?? null)
+              : null;
+          }
           return toRecord(params.refCache.get(source.field) ?? null);
         default:
           return null;
@@ -207,6 +235,7 @@ export function collectContextRecords(params: {
   registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
   refCache: ReadonlyMap<number, FormulaRecordData | null>;
   company: Pick<FormulaRecordData, 'values'>;
+  employees?: Iterable<EmployeeFormulaRecord | null>;
 }): Pick<FormulaRecordData, 'values'>[] {
   const records: Pick<FormulaRecordData, 'values'>[] = [
     params.host,
@@ -218,6 +247,11 @@ export function collectContextRecords(params: {
   for (const rows of params.registryLookupCache.values()) records.push(...rows);
   for (const target of params.refCache.values()) {
     if (target) records.push(target);
+  }
+  if (params.employees) {
+    for (const emp of params.employees) {
+      if (emp) records.push(emp);
+    }
   }
   records.push(params.company);
   return records;

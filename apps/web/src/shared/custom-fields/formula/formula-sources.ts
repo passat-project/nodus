@@ -1,16 +1,19 @@
-import type {
-  CustomFieldDefinition,
-  FormulaAggregate,
-  FormulaEntity,
-  FormulaHostKind,
-  FormulaSource,
-  NodeKind,
-} from '@nodus/contracts';
-import { FORMULA_SYSTEM_FIELDS, isEmployeeOnlyCard, ui } from '@nodus/contracts';
+import type { CustomFieldDefinition, FormulaHostKind, NodeKind } from '@nodus/contracts';
+import { isEmployeeOnlyCard, isMultipleCustomField, ui } from '@nodus/contracts';
 
 import type { FormulaHost } from './formula-api.js';
+import {
+  buildEmployeeSourceGroup,
+  buildUserRefChildren,
+  leavesFor,
+  systemLeavesFor,
+  type SourceGroup,
+  type SourceNode,
+} from './formula-sources-employee.js';
 
-/** Тип «запись по ссылке»: по нему открывается второй шаг — атрибуты цели. */
+export type { SourceGroup, SourceLeaf, SourceNode } from './formula-sources-employee.js';
+
+/** Тип «запись по ссылке»: по нему открывается второй шаг — атрибуты цели (вкл. `user` → профиль сотрудника, #1808). */
 const REF_FIELD_TYPES = new Set([
   'project',
   'counterparty',
@@ -18,78 +21,11 @@ const REF_FIELD_TYPES = new Set([
   'letter',
   'node',
   'registry_row',
+  'user',
 ]);
 
 /** Дерево источников редактора формул (#632, Р2/Р7): свои поля, родитель,
  *  папки, проект, компания, ссылки, связанные выборки — по матрице носителя. */
-
-export interface SourceLeaf {
-  key: string;
-  label: string;
-  /** Атрибут (для плашки атрибута). */
-  definition?: CustomFieldDefinition;
-  /** Системное поле сущности (#632): название, срок, рег. номер… */
-  system?: { entity: FormulaEntity; key: string };
-  source: FormulaSource;
-}
-
-export interface SourceNode {
-  key: string;
-  label: string;
-  /** Лист: вставка плашки атрибута. */
-  leaf?: SourceLeaf;
-  /** Ветка: раскрывается списком (вид папки → его атрибуты, ссылка → цель). */
-  children?: SourceNode[];
-  /** Открыть диалог агрегата с готовой выборкой. */
-  aggregate?: FormulaAggregate;
-  /** Пункт недоступен (нет родителя/проекта/связанных) — подсказка. */
-  disabledHint?: string;
-}
-
-export interface SourceGroup {
-  key: string;
-  label: string;
-  items: SourceNode[];
-}
-
-function byName(left: CustomFieldDefinition, right: CustomFieldDefinition): number {
-  return left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'ru');
-}
-
-function systemLeavesFor(
-  entity: FormulaEntity,
-  source: FormulaSource,
-  keyPrefix: string,
-): SourceNode[] {
-  const labels = ui.formulas.systemFields as Record<string, Record<string, string>>;
-  return FORMULA_SYSTEM_FIELDS.filter((field) => field.entity === entity).map((field) => ({
-    key: `${keyPrefix}:sys:${field.key}`,
-    label: labels[entity]?.[field.key] ?? field.key,
-    leaf: {
-      key: `${keyPrefix}:sys:${field.key}`,
-      label: labels[entity]?.[field.key] ?? field.key,
-      source,
-      system: { entity, key: field.key },
-    },
-  }));
-}
-
-function leavesFor(
-  definitions: readonly CustomFieldDefinition[],
-  sourceOf: (definition: CustomFieldDefinition) => FormulaSource,
-  keyPrefix: string,
-): SourceNode[] {
-  return [...definitions].sort(byName).map((definition) => ({
-    key: `${keyPrefix}:${definition.number}`,
-    label: definition.name,
-    leaf: {
-      key: `${keyPrefix}:${definition.number}`,
-      label: definition.name,
-      definition,
-      source: sourceOf(definition),
-    },
-  }));
-}
 
 /** Левая панель редактора: источники по матрице носителя (Р2/Р7). Свои поля —
  *  привязки места; родитель/папки/проект/компания/ссылки — по реестру;
@@ -102,6 +38,7 @@ export function formulaSourceGroups({
   hasParent,
   hasProject,
   typeDefault = false,
+  allowCurrentUser = false,
 }: {
   host: FormulaHost;
   ownDefinitions: readonly CustomFieldDefinition[];
@@ -111,6 +48,8 @@ export function formulaSourceGroups({
   hasProject: boolean;
   /** Формула типа/вида: связанные записи и цепочка папок запрещены (Р6). */
   typeDefault?: boolean;
+  /** Разрешён ли источник `Текущий пользователь` (окна, формы создания, ветки старта, кнопки, #1808 Р2). */
+  allowCurrentUser?: boolean;
 }): SourceGroup[] {
   const hostKind: FormulaHostKind = host.kind;
   // Атрибуты записей — всё, кроме глобальных переменных и атрибутов,
@@ -119,6 +58,10 @@ export function formulaSourceGroups({
   // сотрудника» И местом-записью — обычный.
   const normal = allDefinitions.filter(
     (definition) => !definition.isCompany && !isEmployeeOnlyCard(definition),
+  );
+  // Атрибуты карточки сотрудника (`employeeCard: true`) доступны только на источниках сотрудника (#1808 Р2).
+  const employeeDefinitions = allDefinitions.filter(
+    (definition) => !definition.isCompany && definition.bindings.employeeCard === true,
   );
   const company = allDefinitions.filter((definition) => definition.isCompany);
   const projectDefinitions = normal.filter(
@@ -134,6 +77,17 @@ export function formulaSourceGroups({
       ...systemLeavesFor(host.kind, { kind: 'self' }, 'self'),
     ],
   });
+
+  // Секция «Сотрудник» (#1808 Р1/Р2): «Текущий пользователь» (только в интерактивном контексте)
+  // и роли записи (Автор, Ответственный, Руководитель проекта и т.д.).
+  const employeeGroup = buildEmployeeSourceGroup({
+    hostKind,
+    employeeDefinitions,
+    allowCurrentUser,
+  });
+  if (employeeGroup) {
+    groups.push(employeeGroup);
+  }
 
   if (hostKind === 'task') {
     groups.push({
@@ -215,7 +169,11 @@ export function formulaSourceGroups({
     items: leavesFor(company, () => ({ kind: 'company' }), 'company'),
   });
 
-  const refFields = ownDefinitions.filter((definition) => REF_FIELD_TYPES.has(definition.type));
+  // Множественные ссылочные поля (`multiple: true`) исключаем из ветки «По ссылке» (#1808 Р3):
+  // вложенное чтение одного поля по массиву ссылок не поддерживается движком.
+  const refFields = ownDefinitions.filter(
+    (definition) => REF_FIELD_TYPES.has(definition.type) && !isMultipleCustomField(definition),
+  );
   groups.push({
     key: 'ref',
     label: ui.formulas.sourceGroups.ref,
@@ -224,22 +182,25 @@ export function formulaSourceGroups({
         ? refFields.map((definition) => ({
             key: `ref:${definition.number}`,
             label: definition.name,
-            children: [
-              ...leavesFor(
-                normal.filter((entry) => entry.number !== definition.number),
-                () => ({ kind: 'ref_field', field: definition.number }),
-                `ref-${definition.number}`,
-              ),
-              ...(['task', 'letter', 'project', 'node'] as const)
-                .filter((entity) => entity === definition.type)
-                .flatMap((entity) =>
-                  systemLeavesFor(
-                    entity,
-                    { kind: 'ref_field', field: definition.number },
-                    `ref-${definition.number}`,
-                  ),
-                ),
-            ],
+            children:
+              definition.type === 'user'
+                ? buildUserRefChildren(definition.number, employeeDefinitions)
+                : [
+                    ...leavesFor(
+                      normal.filter((entry) => entry.number !== definition.number),
+                      () => ({ kind: 'ref_field', field: definition.number }),
+                      `ref-${definition.number}`,
+                    ),
+                    ...(['task', 'letter', 'project', 'node'] as const)
+                      .filter((entity) => entity === definition.type)
+                      .flatMap((entity) =>
+                        systemLeavesFor(
+                          entity,
+                          { kind: 'ref_field', field: definition.number },
+                          `ref-${definition.number}`,
+                        ),
+                      ),
+                  ],
           }))
         : [{ key: 'ref:none', label: ui.formulas.sources.noRefField }],
   });

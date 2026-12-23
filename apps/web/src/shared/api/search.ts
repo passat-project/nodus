@@ -112,13 +112,14 @@ export function searchHint(data: InfiniteData<SearchResponse> | undefined) {
   return data?.pages[0]?.hint ?? null;
 }
 
-/** Сводные метаданные выдачи поиска (`mode`, доступность семантики, деградация на любой странице, итог). */
+/** Сводные метаданные выдачи поиска (`mode`, доступность семантики, деградация, автосмена раскладки, итог). */
 export function searchMeta(data: InfiniteData<SearchResponse> | undefined) {
   const first = data?.pages[0];
   return {
     mode: first?.mode ?? 'instant',
     semanticAvailable: first?.semanticAvailable,
     degradedToInstant: data?.pages.some((page) => page.degradedToInstant === true) ?? false,
+    correctedQuery: first?.correctedQuery ?? null,
     total: first?.total ?? 0,
     totalCapped: first?.totalCapped ?? false,
     tookMs: first?.tookMs ?? null,

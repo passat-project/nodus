@@ -127,6 +127,7 @@ export function usePublishWorkflow(workflowId: string) {
         body,
       }),
     onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: automationKeys.all });
       void queryClient.invalidateQueries({ queryKey: workflowKeys.all });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.all });
       toast.success(

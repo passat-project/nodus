@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Building2, Check, ChevronDown } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
@@ -33,11 +33,13 @@ export function DepartmentPickerField({
     () => departments.find((d) => d.id === value) ?? null,
     [departments, value],
   );
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return activeDepts;
-    return activeDepts.filter((d) => d.name.toLowerCase().includes(q));
-  }, [activeDepts, query]);
+  const filtered = useMemo(
+    () =>
+      filterWithLayoutFallback(activeDepts, query, (d, needle) =>
+        d.name.toLowerCase().includes(needle),
+      ),
+    [activeDepts, query],
+  );
 
   const trigger = (
     <button

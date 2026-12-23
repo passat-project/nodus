@@ -12,6 +12,21 @@ export const workflowKeys = {
   /** Подсказки имён статусов (#430): категория + исключённый маршрут. */
   stageNames: (category: string, excludeWorkflowId: string) =>
     [...workflowKeys.all, 'stage-names', category, excludeWorkflowId] as const,
+  /** Префикс кэша пре-резолва формы создания веток старта (#1808 Р7/Р9). */
+  resolveCreationAll: () => [...workflowKeys.all, 'resolve-creation'] as const,
+  /** Кэш пре-резолва формы создания для конкретного типа и контекста места (#1808 Р9). */
+  resolveCreation: (
+    typeId: string,
+    ctx: { projectId: string | null; nodeId: string | null; parentId: string | null },
+  ) =>
+    [
+      ...workflowKeys.all,
+      'resolve-creation',
+      typeId,
+      ctx.projectId,
+      ctx.nodeId,
+      ctx.parentId,
+    ] as const,
 };
 
 export function fetchWorkflowDetail(workflowId: string): Promise<WorkflowDetail> {

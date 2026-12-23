@@ -1,4 +1,5 @@
 import {
+  filterWithLayoutFallback,
   filtersStrings,
   isActorToken,
   type ActorToken,
@@ -255,7 +256,7 @@ function formatMinutes(minutes: number): string {
   return `${hours}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
-/** Универсальная клиентская фильтрация (используется в моках и в непереведённых таблицах). */
+/** Универсальная клиентская фильтрация (используется в моках и таблицах; поддерживает автосмену раскладки #1807). */
 export function applyListFilters<T>(
   items: readonly T[],
   defs: readonly FilterFieldDef<T>[],
@@ -263,13 +264,16 @@ export function applyListFilters<T>(
   query: string,
   searchText?: (item: T) => string,
 ): T[] {
-  const q = query.trim().toLowerCase();
   const active = defs.filter((d) => isActiveFilter(state[d.id]));
-  if (!q && active.length === 0) return [...items];
-  return items.filter((item) => {
-    if (q && searchText && !searchText(item).toLowerCase().includes(q)) return false;
-    return active.every((d) => d.match(item, state[d.id]));
-  });
+  const byDefs =
+    active.length > 0
+      ? items.filter((item) => active.every((d) => d.match(item, state[d.id])))
+      : [...items];
+  const trimmed = query.trim();
+  if (!trimmed || !searchText) return byDefs;
+  return filterWithLayoutFallback(byDefs, trimmed, (item, q) =>
+    searchText(item).toLowerCase().includes(q),
+  );
 }
 
 /** Число активных фильтров. */

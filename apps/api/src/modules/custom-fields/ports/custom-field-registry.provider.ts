@@ -81,8 +81,11 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     // местом-записью — обычный: формы/формулы задач его видят. Значения
     // валидируются приватным `allDefinitions` — иначе PATCH получал бы
     // `unknown` (C24).
-    if (opts.target === undefined)
-      return all.filter((definition) => !isEmployeeOnlyCard(definition));
+    if (opts.target === undefined) {
+      return opts.includeEmployeeOnly
+        ? all
+        : all.filter((definition) => !isEmployeeOnlyCard(definition));
+    }
     if (opts.target.kind === 'employee') {
       return all.filter((definition) => definition.bindings.employeeCard);
     }

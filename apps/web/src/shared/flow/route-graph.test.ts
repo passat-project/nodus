@@ -202,4 +202,37 @@ describe('route-graph: холст из документа (#378 ред. 2)', () 
     expect(selected.nodes.find((n) => n.id === B)!.data).toMatchObject({ selectedActionId: 'a1' });
     expect(selected.nodes.find((n) => n.id === A)).toMatchObject({ selected: false });
   });
+
+  it('обходная ветка старта поднимает коридор над перетащенной промежуточной карточкой (#1808)', () => {
+    const withBranch: WorkflowDraftDocument = {
+      ...doc({
+        stages: {
+          [A]: { x: 48, y: 200 },
+          // B перетащили вверх прямо на траекторию стандартного верхнего обхода (y = 200 - 40 = 160).
+          [B]: { x: 420, y: 140 },
+          [C]: { x: 800, y: 200 },
+        },
+        transitions: {},
+        startBranches: {
+          'sb-1': { targetHandle: 't2' },
+        },
+      }),
+      startBranches: [
+        {
+          id: 'sb-1',
+          name: 'Неполная ставка',
+          toStageId: C,
+          condition: { kind: 'literal', value: true },
+          formMode: 'custom',
+          form: { fields: [], chips: [] },
+        },
+      ],
+    };
+
+    const { edges } = buildRouteGraph(withBranch, { readOnly: false });
+    const branchEdge = edges.find((e) => e.id === 'start-branch:sb-1')!;
+    const offset = (branchEdge.data as { offset: number }).offset;
+    // Горизонтальный коридор `target.y - offset` обязан пройти выше `B.y - 32 = 108` (`offset >= 92`).
+    expect(200 - offset).toBeLessThanOrEqual(140 - 32);
+  });
 });

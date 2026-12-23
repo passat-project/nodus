@@ -30,6 +30,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { REDIS_CLIENT } from '../../../core/redis/redis.module.js';
+import { runQueryListWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import { FileStorageProvider } from '../file-storage.provider.js';
 import { FilesTrashRepository } from '../storage/files-trash.repository.js';
 import { StorageCleanupService } from './storage-cleanup.service.js';
@@ -115,14 +116,18 @@ export class StorageAdminService {
     };
   }
 
+  /** Список пользователей хранилища (автосмена раскладки выполняется внутри репозитория за 1 SQL, #1807). */
   async listUsers(query: StorageUsersQuery, actor: AuthUser): Promise<StorageUsersResponse> {
     await this.indexService.ensureIndexPopulated();
     return this.overviewRepo.listUsers(query, this.visibilityScope(actor));
   }
 
+  /** Список файлов хранилища с автосменой раскладки при пустом поиске (#1807). */
   async listFiles(query: StorageFilesQuery, actor: AuthUser): Promise<StorageFilesResponse> {
     await this.indexService.ensureIndexPopulated();
-    return this.queryRepo.listFiles(query, this.visibilityScope(actor));
+    return runQueryListWithLayoutFallback(query, (q) =>
+      this.queryRepo.listFiles(q, this.visibilityScope(actor)),
+    );
   }
 
   /** Список всех видимых активных мест использования физического файла (#1504). */
@@ -131,10 +136,13 @@ export class StorageAdminService {
     return this.queryRepo.listFileUsages(fileId, this.visibilityScope(actor));
   }
 
+  /** Список корзины с автосменой раскладки при пустом поиске (#1807). */
   async listTrash(query: StorageTrashQuery, actor: AuthUser): Promise<StorageTrashResponse> {
     // Всегда доиндексируем свежие файлы корзины до fail-closed фильтрации по доменам приватности (#1709).
     await this.indexService.indexUnindexedTrashFiles();
-    return this.queryRepo.listTrash(query, this.visibilityScope(actor));
+    return runQueryListWithLayoutFallback(query, (q) =>
+      this.queryRepo.listTrash(q, this.visibilityScope(actor)),
+    );
   }
 
   /** Перемещение файлов в 30-дневную корзину с must-be-fresh проверкой под `FOR UPDATE`. */

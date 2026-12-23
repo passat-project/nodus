@@ -17,6 +17,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { ConversationsWriteRepository } from '../conversations/conversations-write.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
@@ -48,13 +49,26 @@ export class FavoritesService {
     private readonly sourcesRepo: FavoriteSourcesRepository,
   ) {}
 
-  /** Список карточек: ключ по моменту закладки (свежие первыми). */
+  /** Список карточек: ключ по моменту закладки (свежие первыми, с fallback раскладки по `q`, #1807). */
   async list(userId: string, query: ListFavoritesQuery): Promise<Paginated<FavoriteCard>> {
     const cursor = query.cursor ? decodeCursor(query.cursor, favoriteCursorSchema) : null;
-    const { rows, nextCursor } = await this.favorites.list(userId, query, cursor);
+    const buildQuery = (effectiveQ: string): ListFavoritesQuery =>
+      query.q !== undefined && effectiveQ !== query.q ? { ...query, q: effectiveQ } : query;
+    const { result } = await runPaginatedWithLayoutFallback(
+      query.q,
+      Boolean(query.cursor),
+      (effectiveQ) => this.favorites.list(userId, buildQuery(effectiveQ), cursor),
+      (res) => res.rows.length === 0,
+      (originalQ) =>
+        this.favorites
+          .list(userId, { ...query, q: originalQ, limit: 1 }, null)
+          .then((res) => res.rows.length > 0),
+    );
     return {
-      items: await this.cards.toDtos(rows, userId),
-      nextCursor: nextCursor ? encodeCursor({ t: nextCursor.t, id: nextCursor.id }) : null,
+      items: await this.cards.toDtos(result.rows, userId),
+      nextCursor: result.nextCursor
+        ? encodeCursor({ t: result.nextCursor.t, id: result.nextCursor.id })
+        : null,
     };
   }
 

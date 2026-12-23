@@ -135,6 +135,25 @@ function evalCall(
       return args.some(Boolean);
     case 'not':
       return !args[0];
+    case 'contains': {
+      const container = args[0];
+      const needle = args[1];
+      if (
+        container === null ||
+        container === undefined ||
+        needle === null ||
+        needle === undefined
+      ) {
+        return false;
+      }
+      const target = toDisplayText(needle, optionLabels).toLowerCase();
+      if (Array.isArray(container)) {
+        return container.some((item) => toDisplayText(item, optionLabels).toLowerCase() === target);
+      }
+      return (
+        target.length > 0 && toDisplayText(container, optionLabels).toLowerCase().includes(target)
+      );
+    }
     case 'round': {
       const digits = Math.max(0, Math.min(8, Math.trunc(toNumber(args[1] ?? 0))));
       const factor = 10 ** digits;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CHAT_EVENTS, NO_PROJECT_SPACE_ID } from '@nodus/contracts';
 
+import { encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { ProjectSpaceService } from './project-space.service.js';
 
 const USER_ID = '00000000-0000-4000-8000-000000000001';
@@ -173,5 +174,75 @@ describe('ProjectSpaceService — приоритеты, «Другие зада�
       [],
       ['00000000-0000-4000-8000-000000000099'],
     );
+  });
+
+  it('listProjects (#1807): автосмена раскладки для списка проектов и детерминированная пагинация', async () => {
+    const PROJ_C = '00000000-0000-4000-8000-000000000013';
+    const service = new ProjectSpaceService(
+      {
+        projectListAggregates: vi.fn().mockResolvedValue(new Map()),
+        projectLastPreviews: vi.fn().mockResolvedValue(new Map()),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        userProjectStates: vi.fn().mockResolvedValue([
+          {
+            id: PROJ_A,
+            name: 'Проект А',
+            code: 'П-1',
+            color: 'blue',
+            closed: false,
+            hasFolders: false,
+          },
+          {
+            id: PROJ_B,
+            name: 'Проект Б',
+            code: 'П-2',
+            color: 'green',
+            closed: false,
+            hasFolders: false,
+          },
+          {
+            id: PROJ_C,
+            name: 'Другой объект',
+            code: 'Д-3',
+            color: 'amber',
+            closed: false,
+            hasFolders: false,
+          },
+        ]),
+      } as never,
+      { findRefs: vi.fn().mockResolvedValue([]) } as never,
+    );
+
+    // Обычный прямой поиск не подмешивает посторонние записи.
+    const direct = await service.listProjects(
+      { id: USER_ID, permissions: [] },
+      { limit: 10, search: 'Проект А', includeClosed: false, unreadOnly: false },
+    );
+    expect(direct.items.map((i) => i.id)).toEqual([PROJ_A]);
+
+    // Поиск в ошибочной раскладке ('Ghjtrn' → 'Проект') находит оба проекта и детерминированно режется курсором.
+    const page1 = await service.listProjects(
+      { id: USER_ID, permissions: [] },
+      { limit: 1, search: 'Ghjtrn', includeClosed: false, unreadOnly: false },
+    );
+    expect(page1.items.map((i) => i.id)).toEqual([PROJ_A]);
+    expect(page1.nextCursor).toBe(encodeCursor({ offset: 1 }));
+
+    const page2 = await service.listProjects(
+      { id: USER_ID, permissions: [] },
+      {
+        limit: 1,
+        cursor: page1.nextCursor!,
+        search: 'Ghjtrn',
+        includeClosed: false,
+        unreadOnly: false,
+      },
+    );
+    expect(page2.items.map((i) => i.id)).toEqual([PROJ_B]);
+    expect(page2.nextCursor).toBeNull();
   });
 });

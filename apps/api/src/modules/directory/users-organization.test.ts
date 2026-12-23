@@ -100,12 +100,13 @@ function makeDeps(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 describe('listUsersOf: страница справочника', () => {
-  it('передаёт фильтры и курсор, маппит строки', async () => {
+  it('передаёт фильтры и курсор, маппит строки; при успешном поиске — 1 вызов без повтора', async () => {
     const { deps, users } = makeDeps();
     const page = await listUsersOf(
       { search: 'иван', departmentId: DEPARTMENT_ID, status: 'active', cursor: 'c1', limit: 20 },
       deps,
     );
+    expect(users.findPage).toHaveBeenCalledTimes(1);
     expect(users.findPage).toHaveBeenCalledWith(
       { search: 'иван', departmentId: DEPARTMENT_ID, status: 'active' },
       'c1',
@@ -113,6 +114,55 @@ describe('listUsersOf: страница справочника', () => {
     );
     expect(page.items[0]).toMatchObject({ id: USER_ID, positionName: 'Главный инженер' });
     expect(page.nextCursor).toBe('next');
+  });
+
+  it('делает fallback по раскладке на 1-й странице при пустой выдаче', async () => {
+    const findPage = vi.fn(async (filter: { search?: string }) =>
+      filter.search === 'иван'
+        ? { items: [listRow()], nextCursor: null }
+        : { items: [], nextCursor: null },
+    );
+    const { deps } = makeDeps({ users: { findPage } });
+
+    const page = await listUsersOf({ search: 'bdfy', limit: 20 }, deps);
+
+    expect(findPage).toHaveBeenCalledTimes(2);
+    expect(findPage).toHaveBeenNthCalledWith(1, { search: 'bdfy' }, undefined, 20);
+    expect(findPage).toHaveBeenNthCalledWith(2, { search: 'иван' }, undefined, 20);
+    expect(page.items).toHaveLength(1);
+  });
+
+  it('на 2-й странице (cursor) делает fallback только если probe по исходному запросу вернул 0', async () => {
+    const findPage = vi.fn(async (filter: { search?: string }, cursor?: string) => {
+      if (filter.search === 'иван' && cursor === 'c1') {
+        return { items: [listRow()], nextCursor: null };
+      }
+      return { items: [], nextCursor: null };
+    });
+    const { deps } = makeDeps({ users: { findPage } });
+
+    const page = await listUsersOf({ search: 'bdfy', cursor: 'c1', limit: 20 }, deps);
+
+    expect(findPage).toHaveBeenCalledTimes(3);
+    expect(findPage).toHaveBeenNthCalledWith(1, { search: 'bdfy' }, 'c1', 20);
+    expect(findPage).toHaveBeenNthCalledWith(2, { search: 'bdfy' }, undefined, 1);
+    expect(findPage).toHaveBeenNthCalledWith(3, { search: 'иван' }, 'c1', 20);
+    expect(page.items).toHaveLength(1);
+  });
+
+  it('на 2-й странице блокирует fallback, если probe нашёл записи по исходному запросу', async () => {
+    const findPage = vi.fn(async (filter: { search?: string }, cursor?: string, limit?: number) => {
+      if (filter.search === 'bdfy' && cursor === undefined && limit === 1) {
+        return { items: [listRow()], nextCursor: null };
+      }
+      return { items: [], nextCursor: null };
+    });
+    const { deps } = makeDeps({ users: { findPage } });
+
+    const page = await listUsersOf({ search: 'bdfy', cursor: 'c1', limit: 20 }, deps);
+
+    expect(findPage).toHaveBeenCalledTimes(2);
+    expect(page.items).toEqual([]);
   });
 });
 

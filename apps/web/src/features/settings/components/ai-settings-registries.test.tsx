@@ -161,16 +161,29 @@ describe('AiProvidersSection: реестр провайдеров (регрес�
     await waitFor(() => expect(mocks.providerSave).toHaveBeenCalledTimes(1));
   });
 
-  it('поиск фильтрует строки реестра', async () => {
+  it('поиск фильтрует строки реестра и поддерживает автосмену раскладки (#1807)', async () => {
     render(<AiProvidersSection section="providers" onSection={() => undefined} />);
     expect(screen.queryAllByText('OpenRouter')).toHaveLength(1);
     const search = screen.getByPlaceholderText(ui.assistant.settings.searchPlaceholder);
+    // «щзуткщгеук» -> «openrouter»
+    fireEvent.change(search, { target: { value: 'щзуткщгеук' } });
+    await waitFor(() => expect(screen.queryAllByText('OpenRouter')).toHaveLength(1));
     fireEvent.change(search, { target: { value: 'нет-такого' } });
     await waitFor(() => expect(screen.queryAllByText('OpenRouter')).toHaveLength(0));
   });
 });
 
 describe('AiMcpSection: действия строки и отказы', () => {
+  it('поиск фильтрует MCP-серверы с поддержкой автосмены раскладки (#1807)', async () => {
+    render(<AiMcpSection section="mcp" onSection={() => undefined} />);
+    expect(screen.queryAllByText('Exa')).toHaveLength(1);
+    const search = screen.getByPlaceholderText(ui.assistant.settings.mcpSearchPlaceholder);
+    // «учф» -> «exa»
+    fireEvent.change(search, { target: { value: 'учф' } });
+    await waitFor(() => expect(screen.queryAllByText('Exa')).toHaveLength(1));
+    fireEvent.change(search, { target: { value: 'нет-такого' } });
+    await waitFor(() => expect(screen.queryAllByText('Exa')).toHaveLength(0));
+  });
   it('сбой сохранения показывает ошибку и не теряет список', async () => {
     mocks.mcpSave.mockRejectedValueOnce(new Error('boom'));
     render(<AiMcpSection section="mcp" onSection={() => undefined} />);

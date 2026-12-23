@@ -12,6 +12,7 @@ import { checkPressRules } from './workflow-document-press-check.js';
 import { checkConditionRules } from './workflow-document-condition-check.js';
 import { checkFormulaSlots } from './workflow-document-formula-check.js';
 import { checkRuleProblems } from './workflow-document-rules-check.js';
+import { checkStartBranches } from './workflow-document-start-branches-check.js';
 import { checkStepProblems, type WorkflowStepFacts } from './workflow-document-steps-check.js';
 import { windowFieldKeys } from './transition-form.schemas.js';
 import { checkWindowLayoutAndLocks } from './workflow-document-window-check.js';
@@ -371,6 +372,10 @@ export function checkWorkflowDocument(
     );
   }
 
+  // --- Условные ветки старта маршрута (#1808 Р5) --------------------------
+
+  problems.push(...checkStartBranches(doc, byId, opts));
+
   // --- Итог ----------------------------------------------------------------
 
   for (const s of stages) {
@@ -405,7 +410,15 @@ export function checkWorkflowDocument(
   const initial = initialStages.length === 1 ? initialStages[0] : null;
   if (initial) {
     const reachable = new Set<string>([initial.id]);
-    const queue = [initial];
+    const queue: WorkflowDraftStage[] = [initial];
+    // Условные ветки старта (#1808 Р5): валидные цели веток тоже стартовые точки BFS.
+    for (const branch of doc.startBranches ?? []) {
+      const target = byId.get(branch.toStageId);
+      if (target && !reachable.has(target.id)) {
+        reachable.add(target.id);
+        queue.push(target);
+      }
+    }
     while (queue.length > 0) {
       const current = queue.shift()!;
       for (const nextId of neighbors(current)) {

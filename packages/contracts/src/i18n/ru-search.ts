@@ -73,6 +73,7 @@ export const searchStrings = {
   emptyInstantHint: 'Нажмите «Умный поиск», чтобы искать по смыслу',
   hintStopwords: 'Запрос состоит только из служебных слов — добавьте значимое слово',
   hintIndexEmpty: 'Поиск ещё наполняется — попробуйте чуть позже',
+  layoutSwitchedPrefix: 'Показаны результаты для',
   errorTitle: 'Поиск не выполнился',
   errorHint: 'Повторите запрос или уточните его',
   timeoutTitle: 'Запрос слишком тяжёлый',

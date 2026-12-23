@@ -76,8 +76,8 @@ describe('metaOf: мета тайпинга (#632, Р2)', () => {
   });
 });
 
-describe('FormulaMetaService: employee-only вне формул (#814)', () => {
-  it('employee-only определение не попадает в снимок и мету', async () => {
+describe('FormulaMetaService: employeeCard и employeeOnly флаги (#814, #1808 Р2)', () => {
+  it('employee-only определение попадает в снимок с флагами employeeCard + employeeOnly (для источников сотрудника)', async () => {
     const employee = {
       ...ROW_A,
       id: '35560000-0000-4000-8000-00000000008e',
@@ -86,11 +86,15 @@ describe('FormulaMetaService: employee-only вне формул (#814)', () => {
       bindings: [],
     };
     const snapshot = await service([ROW_A, employee]).snapshot();
-    expect(snapshot.byNumber.has(9)).toBe(false);
-    expect(snapshot.byId.has(employee.id)).toBe(false);
+    expect(snapshot.byNumber.has(9)).toBe(true);
+    expect(snapshot.byId.has(employee.id)).toBe(true);
+    expect(snapshot.meta.byNumber.get(9)).toMatchObject({
+      employeeCard: true,
+      employeeOnly: true,
+    });
   });
 
-  it('карточка сотрудника + место-запись — в снимке, формулы записи видят поле', async () => {
+  it('карточка сотрудника + место-запись — employeeCard: true без employeeOnly', async () => {
     const combined = {
       ...ROW_A,
       id: '35560000-0000-4000-8000-00000000009e',
@@ -101,5 +105,7 @@ describe('FormulaMetaService: employee-only вне формул (#814)', () => {
     const snapshot = await service([ROW_A, combined]).snapshot();
     expect(snapshot.byNumber.has(10)).toBe(true);
     expect(snapshot.byId.has(combined.id)).toBe(true);
+    expect(snapshot.meta.byNumber.get(10)?.employeeCard).toBe(true);
+    expect(snapshot.meta.byNumber.get(10)?.employeeOnly).toBeUndefined();
   });
 });

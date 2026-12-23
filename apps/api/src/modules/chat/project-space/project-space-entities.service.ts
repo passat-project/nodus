@@ -13,6 +13,7 @@ import {
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -115,26 +116,39 @@ export class ProjectSpaceEntitiesService {
       targetProjectId = projectId;
     }
 
-    let searchIds: string[] | undefined;
-    if (query.search) {
-      searchIds =
-        query.kind === 'task'
-          ? ((await this.taskChat?.searchIds(query.search, SEARCH_ENTITY_LIMIT)) ?? [])
-          : ((await this.letterChat?.searchIds(query.search, SEARCH_ENTITY_LIMIT)) ?? []);
-    }
     const offset = query.cursor ? decodeCursor(query.cursor, offsetCursorSchema).offset : 0;
-    const rows = await this.entitiesRepo.listEntityConversations({
-      userId: actor.id,
-      projectId: targetProjectId,
-      memberProjectIds,
-      hiddenTaskProjectIds,
-      kind: query.kind,
-      searchIds,
-      includeClosed: query.includeClosed,
-      unreadOnly: query.unreadOnly,
-      offset,
-      limit: query.limit,
-    });
+    // Загружает строки сущностей (задачи/письма) для заданной поисковой фразы и окна пагинации (#1807).
+    const fetchRows = async (
+      effectiveSearch: string,
+      pageOpts: { offset: number; limit: number },
+    ) => {
+      const searchIds = effectiveSearch
+        ? query.kind === 'task'
+          ? ((await this.taskChat?.searchIds(effectiveSearch, SEARCH_ENTITY_LIMIT)) ?? [])
+          : ((await this.letterChat?.searchIds(effectiveSearch, SEARCH_ENTITY_LIMIT)) ?? [])
+        : undefined;
+      return this.entitiesRepo.listEntityConversations({
+        userId: actor.id,
+        projectId: targetProjectId,
+        memberProjectIds,
+        hiddenTaskProjectIds,
+        kind: query.kind,
+        searchIds,
+        includeClosed: query.includeClosed,
+        unreadOnly: query.unreadOnly,
+        offset: pageOpts.offset,
+        limit: pageOpts.limit,
+      });
+    };
+
+    const { result: rows } = await runPaginatedWithLayoutFallback(
+      query.search,
+      Boolean(query.cursor),
+      (effectiveSearch) => fetchRows(effectiveSearch, { offset, limit: query.limit }),
+      (r) => r.length === 0,
+      (originalSearch) =>
+        fetchRows(originalSearch, { offset: 0, limit: 1 }).then((r) => r.length > 0),
+    );
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
     if (page.length === 0) return { items: [], nextCursor: null };

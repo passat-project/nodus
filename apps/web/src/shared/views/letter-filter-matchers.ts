@@ -1,4 +1,10 @@
-import { isActorToken, ui, type LetterListItem, type LetterListPreset } from '@nodus/contracts';
+import {
+  isActorToken,
+  matchesWithLayout,
+  ui,
+  type LetterListItem,
+  type LetterListPreset,
+} from '@nodus/contracts';
 
 import { isFilterConditionValue, type FilterValue } from './list-filters.js';
 import type { FilterPreset } from './use-list-toolbar.js';
@@ -106,20 +112,21 @@ export function matchLetterDay(day: string | null | undefined, value: FilterValu
   return (!value.from || day >= value.from) && (!value.to || day <= value.to);
 }
 
-/** Клиентское сопоставление текстового поля. */
+/** Клиентское сопоставление текстового поля (с автосменой раскладки для `contains`, #1807). */
 export function matchLetterText(raw: string | null | undefined, value: FilterValue): boolean {
   if (value === undefined) return true;
   const text = (raw ?? '').toLowerCase();
   if (isFilterConditionValue(value)) {
     if (value.op === 'empty') return text.length === 0;
     if (value.op === 'not_empty') return text.length > 0;
-    const needle = typeof value.value === 'string' ? value.value.toLowerCase() : '';
+    const rawNeedle = typeof value.value === 'string' ? value.value : '';
+    const needle = rawNeedle.toLowerCase();
     if (value.op === 'eq') return text === needle;
     if (value.op === 'ne') return text !== needle;
     if (value.op === 'not_contains') return !text.includes(needle);
-    return text.includes(needle);
+    return matchesWithLayout(text, rawNeedle);
   }
-  return typeof value === 'string' ? text.includes(value.toLowerCase()) : true;
+  return typeof value === 'string' ? matchesWithLayout(text, value) : true;
 }
 
 /** Клиентское сопоставление числового диапазона. */

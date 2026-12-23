@@ -1,20 +1,21 @@
 import type {
-  MentionSuggestionsResponse,
   SearchFacets,
-  SearchLetterHit,
   SearchMatch,
-  SearchProjectHit,
-  SearchProjectNodeHit,
   SearchReason,
   SearchRequest,
   SearchResponse,
-  SearchTaskHit,
 } from '@nodus/contracts';
-import { SEARCH_LIMITS, SEARCH_SNIPPET_END, SEARCH_SNIPPET_START } from '@nodus/contracts';
+import {
+  getLayoutFallbackQuery,
+  SEARCH_LIMITS,
+  SEARCH_SNIPPET_END,
+  SEARCH_SNIPPET_START,
+} from '@nodus/contracts';
 
 import type { MockActor } from '../../../../shared/mocks/mock-actor.js';
 import { HALF_LIFE_DAYS, mockSearchDocuments, type MockDocument } from './search-mock-corpus.js';
 import { buildMockSearchHit, type ScoredMockDocument } from './search-mock-hit.js';
+export { runMockMentionSuggestions } from './search-mock-mentions.js';
 
 /**
  * Ранжирование мок-поиска (#952, P1): те же правила ответа, что у сервера,
@@ -215,8 +216,21 @@ function spaceMatches(doc: MockDocument, request: SearchRequest): boolean {
   return Boolean(doc.spaceId && request.spaceIds.includes(doc.spaceId));
 }
 
-/** Ответ мока: контракт `SearchResponse` (форма и правила — как у сервера). */
+/** Суммирует все фасетные счётчики мок-выдачи. */
+const countMockFacets = (res: SearchResponse) =>
+  Object.values(res.facets.types).reduce((sum, count) => sum + (count ?? 0), 0);
+
+/** Ответ мока: контракт `SearchResponse` (форма и правила — как у сервера, включая автосмену раскладки #1807). */
 export function runMockSearch(request: SearchRequest, actor: MockActor): SearchResponse {
+  const first = runMockSearchOnce(request, actor);
+  if (countMockFacets(first) > 0) return first;
+  const flipped = getLayoutFallbackQuery(request.q);
+  if (!flipped) return first;
+  const fallback = runMockSearchOnce({ ...request, q: flipped }, actor);
+  return countMockFacets(fallback) > 0 ? { ...fallback, correctedQuery: flipped } : first;
+}
+
+function runMockSearchOnce(request: SearchRequest, actor: MockActor): SearchResponse {
   const started = Date.now();
   const q = normalizeSearchText(request.q);
   const mode = request.mode ?? 'instant';
@@ -297,49 +311,5 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
     mode,
     semanticAvailable: true,
     tookMs: Date.now() - started,
-  };
-}
-
-/** Свежие подсказки для `++`/`@@` и окна «Ссылка» (`GET /api/v1/search/mention-suggestions`, #1395):
- *  до 4 видимых сущностей на каждый вид (`task`, `letter`, `project`, `project_node`),
- *  сначала объекты указанного `projectId`, затем по `sourceUpdatedAt DESC`. */
-export function runMockMentionSuggestions(
-  projectId: string | undefined,
-  actor: MockActor,
-  onlyProject = false,
-): MentionSuggestionsResponse {
-  const docs = mockSearchDocuments(actor);
-  const pick = <T extends 'task' | 'letter' | 'project' | 'project_node'>(kind: T) =>
-    docs
-      .filter((d) => {
-        if (d.type !== kind) return false;
-        if (onlyProject && projectId) {
-          return d.projectId === projectId || d.id === projectId;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const aBoost = projectId && (a.projectId === projectId || a.id === projectId) ? 1 : 0;
-        const bBoost = projectId && (b.projectId === projectId || b.id === projectId) ? 1 : 0;
-        if (aBoost !== bBoost) return bBoost - aBoost;
-        return b.sourceUpdatedAt.localeCompare(a.sourceUpdatedAt);
-      })
-      .slice(0, 4)
-      .map((doc) =>
-        buildMockSearchHit(
-          { doc, base: 1, match: 'exact', reasons: ['recent'] },
-          actor,
-          doc.title,
-          'instant',
-        ),
-      );
-
-  return {
-    groups: {
-      task: pick('task') as SearchTaskHit[],
-      letter: pick('letter') as SearchLetterHit[],
-      project: pick('project') as SearchProjectHit[],
-      project_node: pick('project_node') as SearchProjectNodeHit[],
-    },
   };
 }

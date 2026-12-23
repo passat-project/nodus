@@ -1,10 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, TASK_EVENTS, type AuthUser, type CustomFieldValue } from '@nodus/contracts';
+import {
+  effectiveTaskCreationForm,
+  ErrorCode,
+  type AuthUser,
+  type CustomFieldValue,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { audienceIds } from '../access/task-access.js';
 import { ParticipantsRepository } from '../participants/participants.repository.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -18,11 +22,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
-import { assertPatchedDatesNotInPast, assertTaskRequiredFieldsKept } from './task-create.policy.js';
-import {
-  filterActiveTaskAudience,
-  filterSecretProjectAudience,
-} from './task-project-move.guard.js';
+import { assertTaskRequiredFieldsKept } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
   assertFieldLocks,
@@ -30,7 +30,12 @@ import {
   lockValuesOf,
 } from './task-field-locks.guard.js';
 import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
-import { buildTaskUpdatedPayload, emitTaskStageReorder } from './task-updated-payload.helper.js';
+import {
+  applyBasicTaskPatchFields,
+  assertChangedTaskDatesValid,
+  emitTaskFieldWriteEvents,
+} from './task-fields-writer.helper.js';
+import { emitTaskStageReorder } from './task-updated-payload.helper.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
  *  поля формы создания, #432) и текущих значений, которые пишут события
@@ -167,35 +172,26 @@ export class TaskFieldsWriter {
     if (projectChanged) nodeReset = true;
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
     // не должны блокировать сохранение формулы проверкой обязательных полей
-    // (Р13: ошибка живёт в ячейке, а не отменяет действие).
+    // (Р13: ошибка живёт в ячейке, а не отменяет действие). Учитываем форму ветки старта (#1808 Р6).
     if (!opts.formulaWrite) {
       const type = await this.catalog.typeById(row.typeId);
-      if (type) assertTaskRequiredFieldsKept(type, patch);
+      if (type) {
+        assertTaskRequiredFieldsKept(
+          type,
+          patch,
+          effectiveTaskCreationForm(type, before.creationBranchId),
+        );
+      }
     }
     const data: TaskFieldsPatch = {};
     // Накопитель замков после разрешённой ручной правки (lastChange, Р4).
     if (lockResult) data.fieldLocks = lockResult.locks;
     /** Фактическая смена срока — считается до записи (нужна и флагу #1031,
      *  и событию #996). */
-    let deadlineChanged = false;
+    const deadlineChanged = applyBasicTaskPatchFields(data, before.deadline, patch, nodeReset);
     // Значения атрибутов читаются и пишутся под замком строки: параллельные
     // PATCH сливаются по ключам, а не перетирают карту целиком (#431).
     let fieldChanges: RegistryFieldChange[] = [];
-    if (patch.priority !== undefined) data.priority = patch.priority as TaskFieldsPatch['priority'];
-    for (const k of ['title', 'description', 'plannedMinutes', 'parentId', 'projectId'] as const) {
-      if (patch[k] !== undefined) Object.assign(data, { [k]: patch[k] });
-    }
-    if (patch.nodeId !== undefined || nodeReset) data.nodeId = nodeReset ? null : patch.nodeId;
-    if (patch.deadline !== undefined) {
-      const next = patch.deadline ? new Date(patch.deadline) : null;
-      // #1031: флаг однократного уведомления перевзводится только реальной
-      // сменой срока. PATCH присылает deadline и при «просто сохранил»;
-      // иначе сканер просрочки пришлёт то же уведомление повторно.
-      deadlineChanged = (before.deadline?.toISOString() ?? null) !== (next?.toISOString() ?? null);
-      data.deadline = next;
-      if (deadlineChanged)
-        Object.assign(data, { overdueNotifiedAt: null, deadlineSoonNotifiedAt: null });
-    }
     const newAssigneeId =
       patch.assigneeId !== undefined && patch.assigneeId !== before.assigneeId
         ? patch.assigneeId
@@ -254,19 +250,14 @@ export class TaskFieldsWriter {
     // Правило `minDate: 'today'` при ручной правке (#437, security): проверяем
     // только фактически изменённые непустые даты (неизменённые не блокируются).
     if (!opts.formulaWrite && (deadlineChanged || fieldChanges.length > 0)) {
-      const changedDates: Record<string, unknown> = {};
-      for (const change of fieldChanges) {
-        if (change.to !== null) changedDates[change.fieldId] = change.to;
-      }
-      if ((deadlineChanged && data.deadline) || Object.keys(changedDates).length > 0) {
-        const type = await this.catalog.typeById(row.typeId);
-        if (type) {
-          assertPatchedDatesNotInPast(type, {
-            ...(deadlineChanged && data.deadline ? { deadline: data.deadline.toISOString() } : {}),
-            ...(Object.keys(changedDates).length > 0 ? { customFields: changedDates } : {}),
-          });
-        }
-      }
+      await assertChangedTaskDatesValid({
+        catalog: this.catalog,
+        typeId: row.typeId,
+        creationBranchId: before.creationBranchId,
+        deadlineChanged,
+        nextDeadline: data.deadline,
+        fieldChanges,
+      });
     }
     // Формульная запись без фактических изменений не эмитит `task.updated`:
     // иначе пересчёт «значение не изменилось» запускал бы новую волну
@@ -278,70 +269,27 @@ export class TaskFieldsWriter {
       await this.repo.syncTimeEntriesProject(tx, row.id, data.projectId ?? null);
     }
     const after = await this.repo.findWithParticipants(row.id, tx);
-    const audience = await filterActiveTaskAudience(
-      this.projects,
-      after,
-      audienceIds(after, opts.foreignWrite ? [row.assigneeId] : [row.assigneeId, actor.id]),
+    await emitTaskFieldWriteEvents({
       tx,
-      opts.foreignWrite ? [] : [actor.id],
-    );
-    const base = { taskId: row.id, number: row.number, audience };
-    const meta = { actorId: actor.id, aggregateType: 'task', aggregateId: row.id };
-    if (reassigned) {
-      await this.eventBus.emit(
-        tx,
-        TASK_EVENTS.ASSIGNED,
-        {
-          ...base,
-          title: after.title,
-          projectId: after.projectId ?? null,
-          assigneeId: after.assigneeId,
-          previousAssigneeId: row.assigneeId,
-        },
-        meta,
-      );
-    }
-    const changedKeys = fieldChanges.map((change) => `cf.${change.fieldId}`);
-    // Правка закреплённого — маркер и причина в событии (#496, Р9): история
-    // и аудит видят, кто и почему снял запрет; пересчёт формул на payload
-    // без `customFieldChanges` ничего не делает.
-    const eventFields = [...fields, ...changedKeys, ...(lockResult ? ['locks'] : [])];
-    const onlyNodeMove = eventFields.length > 0 && eventFields.every((f) => f === 'nodeId');
-    // Чистый перенос папки в закрытом проекте уходит только участникам проекта; при совмещённой
-    // правке `nodeId`/`previousNodeId` остаются для бэкенд-подписчиков и режутся в WS-шлюзе (#1794).
-    const updatedBase = onlyNodeMove
-      ? {
-          ...base,
-          audience: await filterSecretProjectAudience(this.projects, after.projectId, audience, tx),
-        }
-      : base;
-    const parentChanged = row.parentId !== after.parentId;
-    const readParent = (pid: string | null) =>
-      parentChanged && pid && typeof this.repo.parentAudienceIds === 'function'
-        ? this.repo.parentAudienceIds(tx, pid)
-        : Promise.resolve<string[]>([]);
-    const [parentAudience, previousParentAudience] = await Promise.all([
-      readParent(after.parentId),
-      readParent(row.parentId),
-    ]);
-    const payload = buildTaskUpdatedPayload({
-      base: updatedBase,
+      repo: this.repo,
+      projects: this.projects,
+      eventBus: this.eventBus,
+      actorId: actor.id,
       row,
       before,
       after,
       patch,
-      eventFields,
+      fields,
       fieldChanges,
       deadlineChanged,
       projectChanged,
       nodeReset,
+      reassigned,
+      foreignWrite: opts.foreignWrite,
       formulaWrite: opts.formulaWrite,
       lockResult,
       lockReason: opts.lockReason,
     });
-    if (parentAudience.length > 0) payload.parentAudience = parentAudience;
-    if (previousParentAudience.length > 0) payload.previousParentAudience = previousParentAudience;
-    await this.eventBus.emit(tx, TASK_EVENTS.UPDATED, payload, meta);
     return { customFieldChanges: fieldChanges };
   }
 

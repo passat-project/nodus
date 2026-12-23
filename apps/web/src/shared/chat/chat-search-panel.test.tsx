@@ -317,4 +317,18 @@ describe('ChatSearchPanel — поиск сообщений беседы (#956)'
       );
     expect(leaked).toBe(false);
   });
+
+  it('показывает пометку автосмены раскладки, когда сервер вернул correctedQuery (#1807)', async () => {
+    searchState.data = {
+      pages: [{ ...emptyPage, items: [messageHit], total: 1, correctedQuery: 'трубы' }],
+    };
+    mount();
+
+    searchWith('nhe,s');
+    await waitFor(() => {
+      const banner = screen.getByTestId('chat-search-layout-banner');
+      expect(banner.textContent).toContain(ui.search.layoutSwitchedPrefix);
+      expect(banner.textContent).toContain('«трубы»');
+    });
+  });
 });

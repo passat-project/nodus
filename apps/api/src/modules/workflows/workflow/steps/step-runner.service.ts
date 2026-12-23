@@ -61,6 +61,7 @@ import {
 } from './create-tasks-step.js';
 import { StepPickOptions } from './step-pick-options.service.js';
 import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
+import { ResolveCreationService } from '../../types/resolve-creation.service.js';
 import {
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
@@ -152,8 +153,9 @@ export class StepRunner {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_STEP_WRITER))
     private readonly registryWriter?: RegistryStepWriter,
+    @Optional() resolveCreation?: ResolveCreationService,
   ) {
-    this.deps436 = { creator, templates, picks, catalog };
+    this.deps436 = { creator, templates, picks, catalog, resolveCreation };
   }
 
   private readonly deps436: CreateTasksServices;

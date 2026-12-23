@@ -365,7 +365,9 @@ export function DateTimePicker({
                       }}
                       className={cn(
                         'flex h-7 items-center justify-center rounded-md text-sm tabular-nums transition-colors',
-                        disabledDay ? 'cursor-default text-muted-foreground/30' : 'hover:bg-accent',
+                        disabledDay
+                          ? 'cursor-not-allowed text-muted-foreground/30 line-through'
+                          : 'hover:bg-accent',
                         !disabledDay && !cell.inMonth && 'text-muted-foreground/50',
                         !disabledDay &&
                           cell.inMonth &&

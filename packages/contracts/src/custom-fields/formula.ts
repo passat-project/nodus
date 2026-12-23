@@ -17,11 +17,29 @@ import { z } from 'zod';
 export const formulaHostKindSchema = z.enum(['task', 'letter', 'node', 'project', 'registry_row']);
 export type FormulaHostKind = z.infer<typeof formulaHostKindSchema>;
 
-/** Сущность, у которой читается системное поле (#632): задача, письмо,
- *  проект, папка. Системные поля — название, номер, срок, рег. номер и т.п.;
- *  список — `FORMULA_SYSTEM_FIELDS` в каталоге. */
-export const formulaEntitySchema = formulaHostKindSchema;
+/** Сущность, у которой читается системное поле (#632, #1808): носители
+ *  формул + сотрудник (`employee` — только источник, не носитель ячейки). */
+export const formulaEntitySchema = z.enum([
+  'task',
+  'letter',
+  'node',
+  'project',
+  'registry_row',
+  'employee',
+]);
 export type FormulaEntity = z.infer<typeof formulaEntitySchema>;
+
+/** Роль сотрудника у записи-источника для источника `record_user` (#1808 Р2). */
+export const recordUserRoleSchema = z.enum([
+  'creator',
+  'assignee',
+  'executor',
+  'resolver',
+  'addressee',
+  'manager',
+  'createdBy',
+]);
+export type RecordUserRole = z.infer<typeof recordUserRoleSchema>;
 
 /** Тип значения формулы (статический тайпинг до вычисления). `ref` — id
  *  записи/сотрудника/подразделения/контрагента, `list` — массив id. */
@@ -56,7 +74,9 @@ export type FormulaOperator = z.infer<typeof formulaOperatorSchema>;
 /** Источники одного значения (одна запись). `folder_nearest` — ближайшая
  *  папка нужного вида (включая саму запись, если она папка этого вида);
  *  `folder_chain` — вся цепочка папок от корня (агрегат, см. ниже);
- *  `ref_field` — запись, на которую указывает атрибут-ссылка. */
+ *  `ref_field` — запись или сотрудник по атрибуту-ссылке;
+ *  `current_user` — действующий пользователь (окна/ветки/кнопки, #1808);
+ *  `record_user` — сотрудник роли текущей записи (автор/ответственный/…, #1808). */
 export const formulaSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('self') }).strict(),
   z.object({ kind: z.literal('parent_task') }).strict(),
@@ -66,6 +86,8 @@ export const formulaSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('company') }).strict(),
   z.object({ kind: z.literal('ref_field'), field: z.number().int().min(1) }).strict(),
   z.object({ kind: z.literal('related'), selector: z.lazy(() => formulaSelectorSchema) }).strict(),
+  z.object({ kind: z.literal('current_user') }).strict(),
+  z.object({ kind: z.literal('record_user'), role: recordUserRoleSchema }).strict(),
 ]);
 export type FormulaSource = z.infer<typeof formulaSourceSchema>;
 
@@ -113,12 +135,13 @@ export const formulaAggregateFnSchema = z.enum([
 ]);
 export type FormulaAggregateFn = z.infer<typeof formulaAggregateFnSchema>;
 
-/** Идентификаторы функций V1 (имена в UI — русская локализация Excel). */
+/** Идентификаторы функций V1 + `contains` («СОДЕРЖИТ», #1808 Р1). */
 export const formulaFunctionIdSchema = z.enum([
   'if',
   'and',
   'or',
   'not',
+  'contains',
   'round',
   'roundup',
   'rounddown',

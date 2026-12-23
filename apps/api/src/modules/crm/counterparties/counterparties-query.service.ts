@@ -22,6 +22,10 @@ import {
   type FilterActorResolver,
 } from '../../../core/ports/filter-actor-resolver.port.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import {
+  runPaginatedWithLayoutFallback,
+  runWithLayoutFallback,
+} from '../../../core/search/layout-fallback.helper.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -76,6 +80,7 @@ export class CounterpartiesQueryService {
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
+  /** Список контрагентов с курсорной пагинацией, фильтром и автосменой раскладки поиска (#1807). */
   async list(
     query: ListCounterpartiesQuery,
     viewer: AuthUser | LetterVisibilityViewer,
@@ -85,14 +90,37 @@ export class CounterpartiesQueryService {
       query,
       viewer as AuthUser,
     );
-    const rows = await this.counterparties.findPage(
-      {
-        search: query.search,
-        includeArchived: query.includeArchived || hasArchivedRule,
-        ...(extraFilter ? { extraFilter } : {}),
-      },
-      after,
-      query.limit,
+    const includeArchived = query.includeArchived || hasArchivedRule;
+    /** Загружает страницу контрагентов для текущей поисковой строки. */
+    const runPage = (effectiveSearch: string) =>
+      this.counterparties.findPage(
+        {
+          search: effectiveSearch || undefined,
+          includeArchived,
+          ...(extraFilter ? { extraFilter } : {}),
+        },
+        after,
+        query.limit,
+      );
+    /** Проверяет наличие записей по исходной строке (защита конца пагинации). */
+    const probeOriginal = async (originalSearch: string): Promise<boolean> => {
+      const probe = await this.counterparties.findPage(
+        {
+          search: originalSearch,
+          includeArchived,
+          ...(extraFilter ? { extraFilter } : {}),
+        },
+        null,
+        1,
+      );
+      return probe.length > 0;
+    };
+    const { result: rows } = await runPaginatedWithLayoutFallback(
+      query.search,
+      Boolean(after),
+      runPage,
+      (res) => res.length === 0,
+      probeOriginal,
     );
     const items = rows.slice(0, query.limit);
     const ids = items.map((row) => row.id);
@@ -229,18 +257,27 @@ export class CounterpartiesQueryService {
 
   /**
    * Подсказка похожих: точный УНП и/или нечёткое сходство названия
-   * (`word_similarity`). Пустой запрос — пустой ответ (без запроса к БД).
+   * (`word_similarity`) с автосменой раскладки по `query.name` (#1807).
+   * Пустой запрос — пустой ответ (без запроса к БД).
    */
   async similar(query: SimilarCounterpartiesQuery): Promise<CounterpartyMatch[]> {
     const name = similarNameQuery(query.name);
     const unp = query.unp ?? null;
     if (unp === null && name === '') return [];
-    const rows = await this.counterparties.findSimilar({
-      unp,
-      name,
-      threshold: SIMILAR_NAME_THRESHOLD,
-      limit: SIMILAR_LIMIT,
-    });
+    const { result: rows } = await runWithLayoutFallback(
+      name ? query.name : undefined,
+      (effectiveName) => {
+        const normalized = similarNameQuery(effectiveName);
+        if (unp === null && normalized === '') return Promise.resolve([]);
+        return this.counterparties.findSimilar({
+          unp,
+          name: normalized,
+          threshold: SIMILAR_NAME_THRESHOLD,
+          limit: SIMILAR_LIMIT,
+        });
+      },
+      (res) => res.length === 0,
+    );
     return rows.map((row) => ({
       id: row.id,
       shortName: row.shortName,

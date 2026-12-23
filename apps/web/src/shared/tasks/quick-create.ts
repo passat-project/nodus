@@ -46,6 +46,11 @@ export function useQuickCreate() {
   const planFor = (prefill: TaskCreatePrefill) => {
     const type = resolveType(prefill.typeId);
     if (!type) return { mode: 'create' as const, type: undefined, prefill };
+    // При наличии условных веток старта форма и стартовый статус определяются
+    // на сервере по сотруднику и месту — всегда открываем окно (#1808 Р9).
+    if ((type.startBranches?.length ?? 0) > 0) {
+      return { mode: 'window' as const, type, prefill };
+    }
     const form = typeCreationFormOf(type);
     if (requiredCreateKeys(form).length > 0 || isTitleHidden(form)) {
       return { mode: 'window' as const, type, prefill };

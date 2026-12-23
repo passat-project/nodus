@@ -224,6 +224,7 @@ function useTransitionHost(
               value={field.extra.formula ?? null}
               readOnly={readOnly}
               allowRelated
+              allowCurrentUser
               onChange={(ast) => patch({ extra: { formula: ast ?? undefined } })}
             />
           </PanelField>

@@ -238,6 +238,29 @@ export interface FormulaCells {
     },
   ): Promise<FormulaComputation>;
 
+  /**
+   * Пакетное вычисление нескольких формул на одном общем контексте без материализации (#1808 Р4):
+   * используется для условных веток старта (`match_first`), чтобы построить `FormulaContext`
+   * и загрузить профили/роли сотрудников один раз на все ветки.
+   * При `creation` строит синтетический хост с наследованием места и проверкой видимости (404 при скрытом).
+   */
+  evaluateBatch?(
+    hostKind: FormulaHostKind,
+    hostId: string,
+    asts: readonly FormulaNode[],
+    opts?: {
+      actor?: ProjectActor;
+      trustHost?: boolean;
+      tx?: TransactionClient;
+      hostData?: FormulaRecordData;
+      creation?: {
+        projectId?: string | null;
+        nodeId?: string | null;
+        parentId?: string | null;
+      };
+    },
+  ): Promise<FormulaComputation[]>;
+
   /** Уборка ячеек удалённого/архивного хоста (Р4, «смерть связей»). */
   cleanupHost(tx: TransactionClient, hostKind: FormulaHostKind, hostId: string): Promise<void>;
 

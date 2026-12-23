@@ -206,4 +206,35 @@ describe('MeetingsQueryService, AvailabilityService и helpers (#471)', () => {
     expect(res.users.find((u) => u.userId === guestId)?.absences).toHaveLength(1);
     expect(res.suggestedSlots.length).toBeGreaterThan(0);
   });
+
+  it('MeetingsQueryService.list находит встречи при ошибочной раскладке (#1807)', async () => {
+    const ev = makeEventRow(randomUUID(), { title: 'Совещание по Nodus' });
+    const repo = {
+      findInWindow: vi.fn(async () => [ev]),
+      findBookingsByEventIds: vi.fn(async () => []),
+      findBookingsForWindow: vi.fn(async () => []),
+    };
+    const svc = new MeetingsQueryService(
+      repo as never,
+      { findAll: vi.fn(async () => []) } as never,
+      { findRefs: vi.fn(async () => []) } as never,
+      { listDeadlinesForActor: vi.fn(async () => []) } as never,
+    );
+
+    const byRuToEn = await svc.list(makeUser(orgId), {
+      from: '2030-07-01T00:00:00.000Z',
+      to: '2030-07-31T00:00:00.000Z',
+      view: 'month',
+      search: 'тщвгы',
+    } as never);
+    expect(byRuToEn.items).toHaveLength(1);
+
+    const byEnToRu = await svc.list(makeUser(orgId), {
+      from: '2030-07-01T00:00:00.000Z',
+      to: '2030-07-31T00:00:00.000Z',
+      view: 'month',
+      search: 'cjdt',
+    } as never);
+    expect(byEnToRu.items).toHaveLength(1);
+  });
 });

@@ -105,6 +105,14 @@ export const problemStrings = {
   rule_registry_missing: 'Выберите реестр для события правила',
   stage_read_only_field_invalid:
     'В списке полей «только чтение» статуса указано недопустимое или отвязанное от типа поле',
+  // Условные ветки старта маршрута (#1808 Р5).
+  start_branch_not_allowed_in_category: 'Ветки старта доступны только для маршрутов задач',
+  too_many_start_branches: 'В маршруте не может быть больше 10 веток старта',
+  duplicate_start_branch_name: 'Две ветки старта с одинаковым названием',
+  start_branch_target_missing: 'Целевой статус ветки старта удалён или не найден в маршруте',
+  start_branch_form_missing: 'У ветки старта выбрана своя форма, но она не настроена',
+  start_branch_custom_form_uses_self:
+    'Своя форма создания доступна только для веток, условие которых не зависит от полей самой заявки',
   // Решающие (#433): тексты — ru-automation-deciders.ts.
   ...deciderProblemStrings,
   ...stepProblemStrings,

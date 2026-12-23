@@ -20,6 +20,7 @@ import type { RegistryReader } from '../../../registries/ports/registry-reader.p
 import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import { creationFactsOf } from './creation-facts.js';
 import { customFieldFactsOf } from './custom-field-facts.js';
+import { publishedStartBranchesOf } from './document-of.js';
 import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-checks.js';
 import { conditionFactsOf } from './condition-facts.js';
 import { checkWorkflowRegistries } from './publish-registry-checks.js';
@@ -40,6 +41,7 @@ export function serverChecksOf(
   loaded: LoadedWorkflow,
   document: WorkflowDocument,
   migrations: readonly WorkflowMigration[],
+  savedStartBranches?: unknown,
 ): void {
   const stageIds = new Set(loaded.stages.map((s) => s.id));
   const docStageIds = new Set(document.stages.map((s) => s.id));
@@ -99,6 +101,31 @@ export function serverChecksOf(
       throw new DomainException(
         ErrorCode.WORKFLOW_INVALID,
         'Action stage is not a stage of the document',
+      );
+    }
+  }
+  // Ветки старта (#1808 Р5): уникальность id, принадлежность существующих UUID
+  // текущему маршруту и проверка целевых статусов внутри документа.
+  const existingBranchIds = new Set(publishedStartBranchesOf(savedStartBranches).map((b) => b.id));
+  const seenBranchIds = new Set<string>();
+  for (const branch of document.startBranches ?? []) {
+    if (seenBranchIds.has(branch.id)) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_INVALID,
+        'Duplicate start branch id in document',
+      );
+    }
+    seenBranchIds.add(branch.id);
+    if (!branch.id.startsWith('new:') && !existingBranchIds.has(branch.id)) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_INVALID,
+        'Document references foreign start branches',
+      );
+    }
+    if (!docStageIds.has(branch.toStageId)) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_INVALID,
+        'Start branch target is not a stage of the document',
       );
     }
   }
@@ -174,6 +201,7 @@ export async function checkDocumentForPublish(
       actor: ctx.actor,
       projects: deps.projects,
       creationScopes: ctx.creationScopes,
+      startBranches: ctx.document.startBranches,
     },
   );
   // Сначала проверяем границы прав редактора маршрута проекта и ссылки на реестры (403 до загрузки фактов, #856).
@@ -230,7 +258,8 @@ export async function checkDocumentForPublish(
   // атрибутов (номер → тип). Без формул лишнего чтения реестра нет.
   // Формулы-условия/проверки (#635) проверяет тот же движок (результат — истина).
   if (hasSlotFormulas(ctx.document) || hasConditionFormulas(ctx.document)) {
-    const definitions = await deps.registry.definitions({}, ctx.tx);
+    // Включаем `employeeOnly`-атрибуты, чтобы формулы с полями карточки сотрудника типизировались (#1808 Р2).
+    const definitions = await deps.registry.definitions({ includeEmployeeOnly: true }, ctx.tx);
     problems.push(...checkWorkflowFormulas(ctx.document, { category: ctx.category, definitions }));
   }
   problems.push(...registryProblems);
@@ -253,12 +282,13 @@ export async function assertPublishable(
   deps: Parameters<typeof checkDocumentForPublish>[0],
   ctx: Parameters<typeof checkDocumentForPublish>[1] & {
     migrations: readonly WorkflowMigration[];
+    savedStartBranches?: unknown;
     load: () => Promise<LoadedWorkflow>;
   },
 ): Promise<LoadedWorkflow> {
   await checkDocumentForPublish(deps, ctx);
   const loaded = await ctx.load();
-  serverChecksOf(loaded, ctx.document, ctx.migrations);
+  serverChecksOf(loaded, ctx.document, ctx.migrations, ctx.savedStartBranches);
   return loaded;
 }
 

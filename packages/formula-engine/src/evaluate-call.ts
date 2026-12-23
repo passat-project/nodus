@@ -84,6 +84,20 @@ export function evaluateCall(
     case 'not':
       if (args.length !== 1) fail('type_mismatch', 'НЕ expects one argument');
       return !asBoolean(evaluateNode(args[0]!, resolver));
+    case 'contains': {
+      // `СОДЕРЖИТ` (#1808 Р1): вхождение в список (`roles` / `multiple`-атрибут) или подстрока.
+      const container = args[0] ? evaluateNode(args[0], resolver) : null;
+      const needle = args[1] ? evaluateNode(args[1], resolver) : null;
+      if (container === null || needle === null) return false;
+      const target = asText(needle).toLowerCase();
+      if (Array.isArray(container)) {
+        return container.some((item) => String(item).toLowerCase() === target);
+      }
+      if (typeof container === 'string') {
+        return target.length > 0 && container.toLowerCase().includes(target);
+      }
+      return fail('type_mismatch', 'СОДЕРЖИТ expects a list or string');
+    }
     case 'len': {
       const value = args[0] ? evaluateNode(args[0], resolver) : null;
       return value === null ? 0 : asText(value).length;

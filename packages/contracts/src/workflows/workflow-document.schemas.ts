@@ -5,6 +5,11 @@ import { RULE_LIMITS, workflowRuleSchema } from './workflow-rules.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { creationFormSchema } from './creation-form.js';
 import { pressConfigDraftSchema, pressConfigSchema } from './press.js';
+import {
+  START_BRANCH_LIMITS,
+  workflowStartBranchDocSchema,
+  workflowStartBranchDraftSchema,
+} from './start-branch.schemas.js';
 import { transitionFormDraftSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
   stageColorSchema,
@@ -131,10 +136,20 @@ export const workflowLayoutSchema = z
   .object({
     stages: z.record(docIdSchema, flowPointSchema),
     transitions: z.record(docIdSchema, workflowLayoutTransitionSchema),
+    /** Позиция узла «Создание» на холсте (перетаскивается для задач, #1808 Р10). */
+    start: flowPointSchema.optional(),
+    /** Геометрия условных рёбер веток старта (`branchId → layout`, #1808 Р10). */
+    startBranches: z.record(docIdSchema, workflowLayoutTransitionSchema).optional(),
   })
-  .refine((v) => Object.keys(v.stages).length <= 40 && Object.keys(v.transitions).length <= 160, {
-    message: 'layout too large',
-  });
+  .refine(
+    (v) =>
+      Object.keys(v.stages).length <= 40 &&
+      Object.keys(v.transitions).length <= 160 &&
+      Object.keys(v.startBranches ?? {}).length <= 20,
+    {
+      message: 'layout too large',
+    },
+  );
 export type WorkflowLayout = z.infer<typeof workflowLayoutSchema>;
 
 export const workflowDraftDocumentSchema = z.object({
@@ -148,6 +163,9 @@ export const workflowDraftDocumentSchema = z.object({
    *  документа, публикуется версиями вместе с маршрутом; `null` — форма по
    *  умолчанию категории. Старые черновики без раздела валидны. */
   creation: creationFormSchema.nullable().optional(),
+  /** Условные ветки старта маршрута задачи (#1808 Р5): упорядоченный список
+   *  `match_first` поверх базового `isInitial` + `creation`. */
+  startBranches: z.array(workflowStartBranchDraftSchema).optional(),
   /** Правила процесса (#448): «событие → условия → шаги», по порядку списка.
    *  Старые черновики без раздела валидны. */
   rules: z.array(workflowRuleSchema).max(RULE_LIMITS.rules).optional(),
@@ -176,6 +194,11 @@ export const workflowDocumentSchema = z.object({
   layout: workflowLayoutSchema.optional(),
   /** Форма создания типа (#432): публикуется вместе с маршрутом. */
   creation: creationFormSchema.nullable().optional(),
+  /** Условные ветки старта маршрута задачи (#1808 Р5): до 10 веток. */
+  startBranches: z
+    .array(workflowStartBranchDocSchema)
+    .max(START_BRANCH_LIMITS.maxBranches)
+    .optional(),
   /** Правила процесса (#448): публикуются вместе с маршрутом — одна история
    *  версий и одна проверка публикации. Старые документы без раздела валидны
    *  (публикация без раздела правила не трогает). */
@@ -226,6 +249,8 @@ export const publishWorkflowResultSchema = z.object({
       stages: z.record(z.string(), z.uuid()),
       transitions: z.record(z.string(), z.uuid()),
       actions: z.record(z.string(), z.uuid()),
+      /** Резолв `new:*` веток старта в серверные UUID (#1808 Р5). */
+      startBranches: z.record(z.string(), z.uuid()).optional(),
     })
     .optional(),
 });
@@ -427,6 +452,13 @@ export const workflowProblemCodeSchema = z.enum([
   'rule_owner_missing',
   'rule_overlap',
   'rule_registry_missing',
+  /** Условные ветки старта маршрута (#1808 Р5). */
+  'start_branch_not_allowed_in_category',
+  'too_many_start_branches',
+  'duplicate_start_branch_name',
+  'start_branch_target_missing',
+  'start_branch_form_missing',
+  'start_branch_custom_form_uses_self',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 
@@ -439,6 +471,8 @@ export const workflowProblemSchema = z.object({
   actionId: docIdSchema.optional(),
   /** Правило процесса (#448): подсветка в редакторе и в журнале запусков. */
   ruleId: z.string().min(1).max(64).optional(),
+  /** Ветка старта маршрута (#1808 Р5): подсветка ребра/панели в редакторе. */
+  branchId: docIdSchema.optional(),
   /** Ключ слота формы создания (#432); `'*'` — форма целиком. */
   creationField: z.string().min(1).optional(),
   /** Человекочитаемая деталь проблемы (какой именно слот/узел формулы):

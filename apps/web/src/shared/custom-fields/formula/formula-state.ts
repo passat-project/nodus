@@ -5,7 +5,7 @@ import type {
   FormulaHostKind,
   FormulaNode,
 } from '@nodus/contracts';
-import { isMultipleCustomField } from '@nodus/contracts';
+import { isEmployeeOnlyCard, isMultipleCustomField } from '@nodus/contracts';
 import type {
   FormulaCellError,
   FormulaFieldMeta,
@@ -91,6 +91,8 @@ export interface DemoFormulaHost {
   nodeId: string | null;
   /** Родительская задача (источник `parent_task`). */
   parentId: string | null;
+  /** Синтетические системные поля ещё не созданной записи (`creation` / Фаза B, #1808). */
+  system?: Readonly<Record<string, unknown>>;
 }
 
 /** Задача по id: общий список + свежесозданные подзадачи (демо-мир). */
@@ -202,7 +204,7 @@ export function fieldByNumber(number: number): CustomFieldDefinition | undefined
   return demoCustomFieldDefinitions.find((definition) => definition.number === number);
 }
 
-/** Мета реестра для статического тайпинга формулы: number → тип. */
+/** Мета реестра для статического тайпинга формулы: number → тип и флаги сотрудника (#1808). */
 export function demoFormulaMeta(): FormulaRegistryMeta {
   const byNumber = new Map<number, FormulaFieldMeta>();
   for (const definition of demoCustomFieldDefinitions) {
@@ -210,6 +212,8 @@ export function demoFormulaMeta(): FormulaRegistryMeta {
       number: definition.number,
       type: definition.type,
       ...(isMultipleCustomField(definition) ? { multiple: true } : {}),
+      ...(definition.bindings.employeeCard ? { employeeCard: true } : {}),
+      ...(isEmployeeOnlyCard(definition) ? { employeeOnly: true } : {}),
       dictionaryId: definition.settings.dictionaryId ?? null,
     });
   }

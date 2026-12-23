@@ -36,6 +36,11 @@ export function TypeFormulaDialog({
   ownDefinitions,
   initial,
   allowRelated = false,
+  allowCurrentUser = false,
+  removable = true,
+  dialogTitle,
+  dialogHint,
+  dialogPreviewHint,
   onSave,
   onClose,
 }: {
@@ -52,6 +57,16 @@ export function TypeFormulaDialog({
   ownDefinitions: readonly CustomFieldDefinition[];
   initial: FormulaNode | null;
   allowRelated?: boolean;
+  /** Разрешён ли источник `Текущий пользователь` (#1808). */
+  allowCurrentUser?: boolean;
+  /** Показывать ли кнопку «Убрать формулу» в подвале окна (false — для обязательных условий веток/правил). */
+  removable?: boolean;
+  /** Переопределение заголовка окна (например, для условия ветки старта). */
+  dialogTitle?: string;
+  /** Переопределение плашки-пояснения сверху окна конструктора. */
+  dialogHint?: string;
+  /** Переопределение текста результата в строке формулы. */
+  dialogPreviewHint?: string;
   onSave: (ast: FormulaNode | null) => void;
   onClose: () => void;
 }) {
@@ -90,6 +105,7 @@ export function TypeFormulaDialog({
     ownDefinitions,
     initial,
     allowRelated,
+    allowCurrentUser,
     onSave,
     onClose,
   });
@@ -111,7 +127,7 @@ export function TypeFormulaDialog({
         >
           <DialogHeader className="shrink-0">
             <DialogTitle className="flex min-w-0 items-baseline gap-2">
-              <span className="shrink-0">{ui.formulas.typeFormula.title}</span>
+              <span className="shrink-0">{dialogTitle ?? ui.formulas.typeFormula.title}</span>
               <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
                 {definition?.name ?? label ?? ''}
               </span>
@@ -120,13 +136,13 @@ export function TypeFormulaDialog({
 
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
             <p className="rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-xs text-info">
-              {ui.formulas.typeFormula.hint}
+              {dialogHint ?? ui.formulas.typeFormula.hint}
             </p>
             <FormulaLine
               rootRef={rootRef}
               empty={empty}
               error={parse.error}
-              resultText={ui.formulas.typeFormula.previewHint}
+              resultText={dialogPreviewHint ?? ui.formulas.typeFormula.previewHint}
               resultEmpty={false}
               issues={issues}
               autocomplete={autocomplete}
@@ -152,15 +168,17 @@ export function TypeFormulaDialog({
           </div>
 
           <DialogFooter className="items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              className="mr-auto text-danger hover:text-danger"
-              disabled={initial === null}
-              onClick={handleRemove}
-            >
-              {ui.formulas.typeFormula.remove}
-            </Button>
+            {removable ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="mr-auto text-danger hover:text-danger"
+                disabled={initial === null}
+                onClick={handleRemove}
+              >
+                {ui.formulas.typeFormula.remove}
+              </Button>
+            ) : null}
             <Button type="button" variant="ghost" onClick={onClose}>
               {ui.formulas.editor.cancel}
             </Button>

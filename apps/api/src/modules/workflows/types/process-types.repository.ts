@@ -153,6 +153,17 @@ export class ProcessTypesRepository {
     return new Map(rows.map((row) => [row.id, row.creation]));
   }
 
+  /** Опубликованные ветки старта по каждому маршруту (#1808 Р5). */
+  async startBranchesMap(workflowIds: readonly string[]): Promise<Map<string, unknown>> {
+    const unique = [...new Set(workflowIds)];
+    if (unique.length === 0) return new Map();
+    const rows = await this.prisma.workflow.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, startBranches: true },
+    });
+    return new Map(rows.map((row) => [row.id, row.startBranches]));
+  }
+
   /** Копия маршрута-основы: новые id, каталог-кодов нет, route_if цели
    *  перемапливаются на новые стадии. Возвращает id нового маршрута. */
   async copyWorkflow(
@@ -243,18 +254,32 @@ export class ProcessTypesRepository {
         },
       });
     }
-    // BIZ-10: копируем правила автоматизации (`workflows.rules`) с перемапливанием id стадий
-    // и генерацией новых id правил, чтобы копия типа сохраняла всю автоматизацию оригинала.
+    // BIZ-10 + #1808: копируем правила автоматизации (`workflows.rules`) и условные ветки
+    // старта (`workflows.start_branches`) с перемапливанием id стадий и новыми UUID.
     if (source.id && source.id !== 'simple' && tx.workflow?.findUnique) {
       const sourceRow = await tx.workflow.findUnique({
         where: { id: source.id },
-        select: { rules: true },
+        select: { rules: true, startBranches: true },
       });
+      const nextData: Prisma.WorkflowUpdateInput = {};
       if (Array.isArray(sourceRow?.rules) && sourceRow.rules.length > 0) {
-        const remapped = remapRulesStageIds(sourceRow.rules, idMap);
+        nextData.rules = remapRulesStageIds(sourceRow.rules, idMap) as Prisma.InputJsonValue;
+      }
+      if (Array.isArray(sourceRow?.startBranches) && sourceRow.startBranches.length > 0) {
+        nextData.startBranches = sourceRow.startBranches.map((item) => {
+          if (typeof item !== 'object' || item === null) return item;
+          const branch = item as Record<string, unknown>;
+          const toStageId =
+            typeof branch.toStageId === 'string'
+              ? (idMap.get(branch.toStageId) ?? branch.toStageId)
+              : branch.toStageId;
+          return { ...branch, id: randomUUID(), toStageId };
+        }) as Prisma.InputJsonValue;
+      }
+      if (Object.keys(nextData).length > 0) {
         await tx.workflow.update({
           where: { id: created.id },
-          data: { rules: remapped as Prisma.InputJsonValue },
+          data: nextData,
         });
       }
     }

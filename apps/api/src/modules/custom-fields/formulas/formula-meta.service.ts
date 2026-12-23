@@ -52,12 +52,10 @@ export class FormulaMetaService {
   }
 
   private async load(tx?: TransactionClient): Promise<FormulaRegistrySnapshot> {
-    // Атрибуты, живущие ТОЛЬКО в карточке сотрудника, в формулах не участвуют
-    // (#814): их значения не у записей. Атрибут с галочкой «Карточка
-    // сотрудника» и местом-записью — обычный, формулы задач его видят.
-    const rows = (await this.repo.list(tx)).filter(
-      (row) => !(row.employeeCard && row.bindings.length === 0),
-    );
+    // Сохраняем весь реестр, включая `employeeCard`-only определения (#1808 Р2):
+    // доступность на источниках сотрудника vs хоста контролирует `inferType`
+    // через флаги `employeeCard` и `employeeOnly` в `FormulaFieldMeta`.
+    const rows = await this.repo.list(tx);
     const byNumber = new Map<number, FieldDefinitionRow>();
     const byId = new Map<string, FieldDefinitionRow>();
     const bindingFormulas = new Map<string, BindingFormulaEntry[]>();
@@ -83,15 +81,19 @@ export class FormulaMetaService {
   }
 }
 
-/** Мета для тайпинга: номер, тип, справочник и множественность (#1748). */
+/** Мета для тайпинга: номер, тип, справочник, множественность (#1748) и флаги сотрудника (#1808). */
 export function metaOf(rows: readonly FieldDefinitionRow[]): FormulaRegistryMeta {
   const byNumber = new Map<number, FormulaFieldMeta>();
   for (const row of rows) {
+    const employeeCard = row.employeeCard === true;
+    const employeeOnly = employeeCard && row.bindings.length === 0;
     byNumber.set(row.number, {
       number: row.number,
       type: row.type as FormulaFieldMeta['type'],
       dictionaryId: dictionaryIdOf(row),
       ...(isMultipleOf(row) ? { multiple: true } : {}),
+      ...(employeeCard ? { employeeCard: true } : {}),
+      ...(employeeOnly ? { employeeOnly: true } : {}),
     });
   }
   return { byNumber };

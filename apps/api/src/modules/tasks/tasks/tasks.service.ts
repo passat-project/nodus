@@ -1,13 +1,12 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   buildCreationLocks,
-  effectiveCreationForm,
   ErrorCode,
-  TASK_EVENTS,
   type AuthUser,
   type CreateTaskBody,
   type TaskListItem,
 } from '@nodus/contracts';
+import { PinoLogger } from 'nestjs-pino';
 
 import {
   TransactionRunner,
@@ -19,7 +18,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -41,18 +40,21 @@ import {
   type FormulaTitleEvaluator,
 } from '../../custom-fields/ports/formula-title.port.js';
 import { withFormulaState } from './task-formula-state.js';
-import { filterActiveTaskAudience } from './task-project-move.guard.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
-import { participantRows } from './task-create.mapper.js';
+import { resolvePreOpenStartBranch } from './task-create-branch.helper.js';
 import { resolveCreateStage } from './task-create.stage.js';
-import { assertInitialStageReadOnlyFields } from './task-field-locks.guard.js';
 import {
   createTaskInTx,
   taskNumberTarget,
   type TaskCreateDeps,
   type TaskCreatePlan,
 } from './task-create.tx.js';
+import {
+  emitTaskDeletedEvent,
+  inheritParentAndValidateCreateTarget,
+  validateEarlyParentAndPlace,
+} from './tasks-create.helper.js';
 import { TasksQueryService } from './tasks-query.service.js';
 import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
@@ -96,7 +98,10 @@ export class TasksService {
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
     @Optional() private readonly deciders?: TaskDeciders,
-  ) {}
+    @Optional() private readonly logger?: PinoLogger,
+  ) {
+    this.logger?.setContext(TasksService.name);
+  }
 
   /** Подзадача/перепривязка: родителя правят только те, кто может править
    *  его самого (наблюдатель или руководитель не блокируют чужую задачу
@@ -128,61 +133,41 @@ export class TasksService {
       requireCreatable: input.typeId !== undefined,
       actorId: user.id,
     });
-    // Скрытые значения формы важнее введённого (Р4) — до всех проверок тела.
-    let body = await this.policy.withPresets(type, input);
-    // Подзадача живёт там же, где родитель: проект и узел структуры
-    // наследуются, если вход их не задал (#467). Иначе подзадача молча
-    // выпадала из проекта и из дерева.
-    if (body.parentId) {
-      const parent = await this.assertCanEditParent(user, body.parentId);
-      // Закрытая задача фиксирована (#557): подзадачи к ней добавлять нельзя.
-      if (parent.systemState === 'closed') {
-        throw new DomainException(
-          ErrorCode.TASK_PARENT_CLOSED,
-          'Cannot add subtask to a closed task',
-          { parentId: body.parentId },
-          409,
-        );
-      }
-      if (!body.projectId && parent.projectId) body = { ...body, projectId: parent.projectId };
-      // Узел структуры наследуется только внутри того же проекта: если пресет
-      // формы перевёл подзадачу в другой проект, чужой nodeId не переносится (#1390).
-      if (!body.nodeId && parent.nodeId && body.projectId === parent.projectId) {
-        body = { ...body, nodeId: parent.nodeId };
-      }
-    }
-    const assigneeId = body.assigneeId ?? user.id;
-    const participants = participantRows(body, user.id, assigneeId);
-    await this.assertActiveUsers([assigneeId, ...participants.map((p) => p.userId)]);
-    // Привязка к проекту (#52 Р5, #1794): видимость проекта актёру, не-архивность
-    // и право привлекать внешних участников в задачу закрытого проекта (только
-    // рабочий участник проекта или `project.manage`). Одна точка закрывает и явный
-    // ввод, и пресет формы типа (#432).
-    if (body.projectId) {
-      await this.projects.assertTaskProjectVisible(user, body.projectId);
-      const taskMemberIds = [user.id, assigneeId, ...participants.map((p) => p.userId)];
-      if (this.projects.assertTaskMembersAllowed) {
-        await this.projects.assertTaskMembersAllowed(user, body.projectId, taskMemberIds);
-      } else {
-        await this.projects.assertMembersAllowed(body.projectId, taskMemberIds);
-      }
-    }
-    // Узел структуры («+ задача» на узле дерева, #467): только вместе с
-    // проектом и только узел этого проекта (порт, 422 без оракула).
-    if (body.nodeId) {
-      if (!body.projectId) {
-        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'nodeId requires projectId', {
-          nodeId: body.nodeId,
-        });
-      }
-      await this.projects.assertNodeAllowed(body.projectId, body.nodeId);
-    }
-    // «Где создаётся» (#665): тип проекта, папка и «без проекта» проверяются
-    // ПОСЛЕ наследования проекта/узла от родителя — проверяется фактическое
-    // место рождения задачи.
-    await this.scope.assertCreate(type, {
-      projectId: body.projectId ?? null,
-      nodeId: body.nodeId ?? null,
+    // Ранняя проверка родителя и места ДО Фазы A (#1808 Р8), чтобы сохранять
+    // исходные 422/409/403 коды и не прогонять формулы по невидимому месту.
+    const { parent, preProjectId, preNodeId } = await validateEarlyParentAndPlace({
+      user,
+      input,
+      projects: this.projects,
+      assertCanEditParent: (actor, parentId) => this.assertCanEditParent(actor, parentId),
+    });
+
+    // Фаза A (#1808 Р8): вычисляем pre-open ветки старта до `withPresets`,
+    // чтобы применить скрытые значения и замки именно активной формы ветки.
+    const { preBranch, activeForm } = await resolvePreOpenStartBranch({
+      type,
+      actor: user,
+      preProjectId,
+      parentId: input.parentId ?? null,
+      preNodeId,
+      formulas: this.formulas,
+      logger: this.logger,
+    });
+
+    // Скрытые значения активной формы важнее введённого (Р4) — до всех проверок тела.
+    const withPresets = await this.policy.withPresets(type, input, activeForm);
+    // Подзадача наследует проект и узел структуры родителя; затем проверяются права и область (#467, #665, #1794).
+    const { body, assigneeId, participants } = await inheritParentAndValidateCreateTarget({
+      user,
+      type,
+      input,
+      initialBody: withPresets,
+      parent,
+      preProjectId,
+      projects: this.projects,
+      scope: this.scope,
+      assertCanEditParent: (actor, parentId) => this.assertCanEditParent(actor, parentId),
+      assertActiveUsers: (ids) => this.assertActiveUsers(ids),
     });
     const message = body.sourceMessageId
       ? await this.messages.snapshot(body.sourceMessageId, user.id)
@@ -193,21 +178,16 @@ export class TasksService {
       if (existing) return existing;
     }
     const workflowStages = await this.catalog.liveStages(type.workflowId);
-    // Новая задача рождается только в открытой стадии; если указан stageId —
-    // выполняется переход маршрута с проверкой условий (#402).
+    // Новая задача по умолчанию рождается в открытой стадии; если сработает
+    // условная ветка старта — `createTaskInTx` подменит стартовую стадию (#1808 Р8).
     const { initial, requested, targetIsInitial } = resolveCreateStage(
       workflowStages,
       null,
       body.stageId,
     );
-    const creationForm = effectiveCreationForm(type.creationForm, type.category);
-    // Запрещаем передачу служебных полей `readOnlyFields` начальной стадии в `POST /tasks`
-    // (значения, перекрытые скрытыми пресетами формы создания, не блокируются).
-    assertInitialStageReadOnlyFields(initial.readOnlyFields, input, creationForm);
-    // Замки окна создания (#496, Р4): «Закрепить после создания» ставится в
-    // строку той же транзакцией, что и сама задача. Ключи проверены
-    // публикацией формы; снять замок может только правка с причиной.
-    const fieldLocks = buildCreationLocks(creationForm, user.id, new Date().toISOString());
+    // Замки окна создания (#496, Р4; по активной форме ветки #1808):
+    // «Закрепить после создания» ставится в строку той же транзакцией.
+    const fieldLocks = buildCreationLocks(activeForm, user.id, new Date().toISOString());
 
     // Ядро создания — одно на все двери (#436): обычное создание и шаг
     // «Создать задачи по шаблону» пишут задачу одним порядком.
@@ -223,14 +203,20 @@ export class TasksService {
       ...(this.holders ? { holders: this.holders } : {}),
       ...(this.deciders ? { deciders: this.deciders } : {}),
       ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
+      ...(this.logger ? { logger: this.logger } : {}),
       formulas: this.formulas,
       events: this.eventBus,
     };
     const plan: TaskCreatePlan = {
       authorId: user.id,
       actor: user,
+      branchActor: user,
       type,
       body,
+      rawInput: input,
+      activeForm,
+      preBranch,
+      workflowStages,
       assigneeId,
       participants,
       fieldLocks,
@@ -306,32 +292,15 @@ export class TasksService {
         row.parentId && typeof this.repo.parentAudienceIds === 'function'
           ? await this.repo.parentAudienceIds(tx, row.parentId)
           : [];
-      const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
-      await this.eventBus.emit(
+      await emitTaskDeletedEvent({
+        eventBus: this.eventBus,
+        projects: this.projects,
         tx,
-        TASK_EVENTS.DELETED,
-        // projectId — пересчёт участия «из задач» (Р2): событие удаления
-        // снимает строки task-источника. nodeId/parentId — формулы-агрегаты
-        // папки и подзадач (#632): состав выборок изменился.
-        {
-          taskId: id,
-          number: row.number,
-          title: row.title,
-          audience,
-          // Роли для уведомления об удалении (#1545): ответственный и
-          // соисполнители должны узнать, что задачу сняли; наблюдатели —
-          // нет (их канал — чат задачи, по конвенции #996).
-          assigneeId: row.assigneeId ?? null,
-          coexecutorIds: row.participants
-            .filter((p) => p.role === 'coexecutor')
-            .map((p) => p.userId),
-          projectId: row.projectId,
-          nodeId: row.nodeId,
-          parentId: row.parentId,
-          ...(parentAudience.length > 0 ? { parentAudience } : {}),
-        },
-        { actorId: user.id, aggregateType: 'task', aggregateId: id },
-      );
+        actorId: user.id,
+        taskId: id,
+        row,
+        parentAudience,
+      });
     });
   }
 

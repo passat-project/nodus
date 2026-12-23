@@ -1,14 +1,26 @@
 ﻿import type { Edge, Node } from '@xyflow/react';
-import { isFinalState, type FlowPoint, type WorkflowDraftDocument } from '@nodus/contracts';
+import {
+  isFinalState,
+  ui,
+  type FlowPoint,
+  type ProcessCategory,
+  type WorkflowDraftDocument,
+} from '@nodus/contracts';
 
 import type { AnyFlowNode } from './any-node.js';
 import { ARROW_MARKER, ARROW_MARKER_SELECTED } from './flow-markers.js';
-import { U_BASE, anyNodeId, resolveRoute, startBoxOf } from './route-resolve.js';
+import { U_BASE, anyNodeId, resolveRoute, startBranchEdgeId } from './route-resolve.js';
 import type { StartFlowNode } from './start-node.js';
 import type { StatusFlowNode } from './status-node.js';
 import type { TransitionFlowEdge } from './transition-edge.js';
 
-export { anyNodeId, transitionOfAnyNode } from './route-resolve.js';
+export {
+  START_BRANCH_EDGE_PREFIX,
+  anyNodeId,
+  startBranchEdgeId,
+  startBranchIdOfEdge,
+  transitionOfAnyNode,
+} from './route-resolve.js';
 
 /**
  * Сборка графа холста из документа маршрута (#378 ред. 2, ADR-0022):
@@ -24,6 +36,8 @@ const START_TARGET = 'l2';
 
 export interface RouteGraphOptions {
   readOnly: boolean;
+  /** Категория маршрута: перетаскивание старта и ветки старта доступны только для задач (#1808 Р10). */
+  category?: ProcessCategory;
   /** Бейдж проблемы на статусе (id статуса). */
   problemStageIds?: ReadonlySet<string>;
   /** Подсветка текущего статуса задачи («Схема маршрута»). */
@@ -33,17 +47,28 @@ export interface RouteGraphOptions {
   /** Счётчики задач по статусам (редактор). */
   stageEntityCounts?: Readonly<Record<string, number>>;
   /** Выделение редактора (кольцо узла, подсветка стрелки и её подписи);
-   *  `creation` — выделен узел «Создание» (#432). */
-  selection?: { kind: 'stage' | 'transition' | 'action' | 'creation'; id: string } | null;
+   *  `start` / `start_branch` — узел старта и условные ветки старта (#1808 Р10). */
+  selection?: {
+    kind: 'stage' | 'transition' | 'action' | 'creation' | 'start' | 'start_branch';
+    id: string;
+  } | null;
   onSelectTransition?: (id: string) => void;
+  /** Выбор условной ветки старта по клику на чип подписи (#1808 Р10). */
+  onSelectStartBranch?: (branchId: string) => void;
   /** Подпись перетащили вдоль стрелки (только редактор). */
   onLabelT?: (transitionId: string, t: number) => void;
+  /** Подпись ветки старта перетащили вдоль стрелки (#1808 Р10). */
+  onStartBranchLabelT?: (branchId: string, t: number) => void;
   /** Свободный участок стрелки отодвинули (только редактор). */
   onBend?: (transitionId: string, param: 'shift' | 'offset', value: number | null) => void;
   /** Ручные изломы ломаной обновлены (`null` — сброс в авто, #1378). */
   onWaypoints?: (transitionId: string, waypoints: FlowPoint[] | null) => void;
+  /** Ручные изломы ветки старта обновлены (`null` — сброс в авто, #1808 Р10). */
+  onStartBranchWaypoints?: (branchId: string, waypoints: FlowPoint[] | null) => void;
   /** ПКМ по чипу подписи стрелки открывает меню выбора режима отображения (#1389). */
   onEdgeContextMenu?: (transitionId: string, event: React.MouseEvent) => void;
+  /** ПКМ по чипу подписи ветки старта открывает меню режима отображения линии (#1808 Р10). */
+  onStartBranchContextMenu?: (branchId: string, event: React.MouseEvent) => void;
 }
 
 export function buildRouteGraph(
@@ -91,7 +116,12 @@ export function buildRouteGraph(
     markPort(input.source, h.sourceHandle);
     markPort(input.target, h.targetHandle);
   }
+  const branches = doc.startBranches ?? [];
   if (initial) markPort(initial.id, START_TARGET);
+  for (const branch of branches) {
+    const h = route.branchHandles.get(branch.id);
+    if (h) markPort(branch.toStageId, h.targetHandle);
+  }
 
   // Точки на концах выделенной стрелки — подсвечиваются на узлах.
   const selectedPorts = new Map<string, string[]>();
@@ -106,6 +136,16 @@ export function buildRouteGraph(
       ...(selectedPorts.get(selectedInput.target) ?? []),
       selectedHandles.targetHandle,
     ]);
+  }
+  if (options.selection?.kind === 'start_branch') {
+    const selectedBranch = branches.find((b) => b.id === options.selection!.id);
+    const branchHandle = selectedBranch ? route.branchHandles.get(selectedBranch.id) : undefined;
+    if (selectedBranch && branchHandle) {
+      selectedPorts.set(selectedBranch.toStageId, [
+        ...(selectedPorts.get(selectedBranch.toStageId) ?? []),
+        branchHandle.targetHandle,
+      ]);
+    }
   }
 
   const nodes: Node[] = doc.stages.map(
@@ -196,23 +236,23 @@ export function buildRouteGraph(
       },
     });
   }
-  // Выделенная стрелка — последней: поверх соседних линий, но ПОД слоем
-  // подписей (z-index ребра не поднимаем — иначе линия перечёркивала чипы).
-  edges.sort((a, b) => Number(a.selected) - Number(b.selected));
-
-  // Старт «Создание задачи»: центр на линии центра начального — стрелка прямая.
-  if (initial) {
-    const box = startBoxOf(route.positions.get(initial.id)!);
+  // Старт «Создание задачи»: позиция из `layout.start` или на линии центра начального.
+  // Для задач узел перетаскиваемый и выделяемый (панель веток старта, #1808 Р10).
+  const allowStartBranches = (options.category ?? 'task') === 'task';
+  if (initial && route.startBox) {
+    const box = route.startBox;
     nodes.push({
       id: START_NODE_ID,
       type: 'start',
       position: { x: box.x, y: box.y },
-      draggable: false,
-      selectable: false,
+      draggable: !readOnly && allowStartBranches,
+      selectable: !readOnly && allowStartBranches,
       deletable: false,
       connectable: !readOnly,
-      // Форма создания (#432): узел «Создание» выделяется как элемент холста.
-      data: { readOnly, selected: options.selection?.kind === 'creation' },
+      data: {
+        readOnly,
+        selected: options.selection?.kind === 'creation' || options.selection?.kind === 'start',
+      },
     } satisfies StartFlowNode);
     edges.push({
       id: START_EDGE_ID,
@@ -225,9 +265,65 @@ export function buildRouteGraph(
       deletable: false,
       reconnectable: readOnly ? false : 'target',
       markerEnd: ARROW_MARKER,
-      data: { name: '', display: 'button', labelT: 0.5, offset: U_BASE, shift: 0 },
+      data: {
+        name: branches.length > 0 ? ui.automation.panel.startBranchDefault : '',
+        display: 'button',
+        labelT: 0.5,
+        offset: U_BASE,
+        shift: 0,
+      },
     });
+    for (const branch of branches) {
+      const h = route.branchHandles.get(branch.id);
+      if (!h) continue;
+      const selected =
+        options.selection?.kind === 'start_branch' && options.selection.id === branch.id;
+      const { offset, shift } = route.branchSpread.get(branch.id) ?? { offset: U_BASE, shift: 0 };
+      const savedLayout = doc.layout?.startBranches?.[branch.id];
+      edges.push({
+        id: startBranchEdgeId(branch.id),
+        type: 'transition',
+        source: START_NODE_ID,
+        sourceHandle: 'r',
+        target: branch.toStageId,
+        targetHandle: h.targetHandle,
+        selected,
+        deletable: !readOnly,
+        reconnectable: readOnly ? false : 'target',
+        markerEnd: selected ? ARROW_MARKER_SELECTED : ARROW_MARKER,
+        data: {
+          name: branch.name,
+          display: 'button',
+          variant: 'start-branch',
+          badge:
+            branch.formMode === 'custom'
+              ? ui.automation.panel.startBranchCustomFormBadge
+              : undefined,
+          labelT: route.branchLabels.get(branch.id) ?? 0.5,
+          offset,
+          shift,
+          waypoints: savedLayout?.waypoints,
+          curve: savedLayout?.curve,
+          onSelect: options.onSelectStartBranch
+            ? () => options.onSelectStartBranch!(branch.id)
+            : undefined,
+          onContextMenu: options.onStartBranchContextMenu
+            ? (event) => options.onStartBranchContextMenu!(branch.id, event)
+            : undefined,
+          onLabelT: options.onStartBranchLabelT
+            ? (value) => options.onStartBranchLabelT!(branch.id, value)
+            : undefined,
+          onWaypoints: options.onStartBranchWaypoints
+            ? (value) => options.onStartBranchWaypoints!(branch.id, value)
+            : undefined,
+        },
+      });
+    }
   }
+
+  // Выделенная стрелка — последней: поверх соседних линий, но ПОД слоем
+  // подписей (z-index ребра не поднимаем — иначе линия перечёркивала чипы).
+  edges.sort((a, b) => Number(a.selected) - Number(b.selected));
 
   return { nodes, edges };
 }

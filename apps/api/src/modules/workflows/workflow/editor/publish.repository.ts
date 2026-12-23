@@ -136,7 +136,7 @@ export class WorkflowPublishRepository {
   }
 
   /** Новая версия маршрута + раскладка холста (общая для всех) + форма
-   *  создания (#432) + правила процесса (#448): всё это части одного
+   *  создания (#432) + ветки старта (#1808) + правила процесса (#448): всё это части одного
    *  документа публикации. `undefined` — раздел не пришёл, не трогаем. */
   async bumpVersion(
     tx: TransactionClient,
@@ -146,6 +146,7 @@ export class WorkflowPublishRepository {
       at: Date;
       layout: Prisma.InputJsonValue;
       creation?: Prisma.InputJsonValue | null;
+      startBranches?: Prisma.InputJsonValue;
       rules?: Prisma.InputJsonValue;
     },
   ): Promise<number> {
@@ -160,6 +161,7 @@ export class WorkflowPublishRepository {
         ...(by.creation === undefined
           ? {}
           : { creation: by.creation === null ? Prisma.DbNull : by.creation }),
+        ...(by.startBranches === undefined ? {} : { startBranches: by.startBranches }),
         ...(by.rules === undefined ? {} : { rules: by.rules }),
       },
       select: { version: true },

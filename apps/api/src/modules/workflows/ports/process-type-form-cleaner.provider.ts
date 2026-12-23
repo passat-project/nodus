@@ -38,7 +38,7 @@ export class ProcessTypeFormCleanerProvider implements ProcessTypeFormCleaner {
               )})
           )`
         : Prisma.empty;
-    const changed = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    const changedCreation = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
       UPDATE "workflows" w
       SET "creation" = jsonb_set(w."creation", '{fields}', (
         SELECT COALESCE(jsonb_agg(e ORDER BY ord), '[]'::jsonb)
@@ -52,8 +52,44 @@ export class ProcessTypeFormCleanerProvider implements ProcessTypeFormCleaner {
         ${keep}
       RETURNING w."id"
     `);
-    if (changed.length === 0) return [];
-    const ids = changed.map((row) => row.id);
+    // Синхронно вычищаем удалённый/отвязанный слот `cf.<id>` и из custom-форм веток старта (#1808 Р5).
+    const changedBranches = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE "workflows" w
+      SET "start_branches" = (
+        SELECT COALESCE(
+          jsonb_agg(
+            CASE
+              WHEN b->>'formMode' = 'custom' AND jsonb_typeof(b->'form'->'fields') = 'array'
+              THEN jsonb_set(b, '{form,fields}', (
+                SELECT COALESCE(jsonb_agg(f ORDER BY f_ord), '[]'::jsonb)
+                FROM jsonb_array_elements(b->'form'->'fields') WITH ORDINALITY AS tf(f, f_ord)
+                WHERE f->>'key' IS DISTINCT FROM ${key}
+              ))
+              ELSE b
+            END
+            ORDER BY b_ord
+          ),
+          '[]'::jsonb
+        )
+        FROM jsonb_array_elements(w."start_branches") WITH ORDINALITY AS tb(b, b_ord)
+      )
+      WHERE jsonb_typeof(w."start_branches") = 'array'
+        AND EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements(w."start_branches") b
+          WHERE b->>'formMode' = 'custom'
+            AND jsonb_typeof(b->'form'->'fields') = 'array'
+            AND b->'form'->'fields' @> jsonb_build_array(
+              jsonb_build_object('key', ${key}::text)
+            )
+        )
+        ${keep}
+      RETURNING w."id"
+    `);
+    const ids = [
+      ...new Set([...changedCreation.map((r) => r.id), ...changedBranches.map((r) => r.id)]),
+    ];
+    if (ids.length === 0) return [];
     const types = await tx.$queryRaw<{ id: string; name: string }[]>(Prisma.sql`
       SELECT DISTINCT pt."id", pt."name"
       FROM "process_types" pt

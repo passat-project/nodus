@@ -18,6 +18,7 @@ import { toastApiError } from '../../../shared/api/error-toast.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { DEPARTMENTS_TREE_PATH } from '../../../shared/api/departments-list.js';
 import { rolesKeys } from '../../../shared/api/roles.js';
+import { workflowKeys } from '../../../shared/workflow/workflow-api.js';
 import { invalidateChatAvatarCaches } from '../../../shared/chat/avatar-cache.js';
 import { uploadAvatar } from '../../../shared/chat/avatar-upload.js';
 import { insertDepartment, patchDepartment } from '../lib/department-tree.js';
@@ -83,6 +84,7 @@ export function useCreateDepartment(kind: OrgUnitKind) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
     },
   });
 }
@@ -106,6 +108,7 @@ export function useUpdateDepartment(kind: OrgUnitKind) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
     },
   });
 }
@@ -153,6 +156,7 @@ export function useUpdateUser(id: string, options?: { successMessage?: string })
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
       void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
     },
   });
 }
@@ -195,6 +199,7 @@ export function useUpdateMyProfile() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
     },
   });
 }
@@ -224,6 +229,7 @@ export function useDeactivateUser(id: string) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
       void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
     },
   });
 }
@@ -254,6 +260,7 @@ export function useActivateUser(id: string) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
       void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
     },
   });
 }

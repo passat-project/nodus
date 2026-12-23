@@ -1,6 +1,6 @@
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -127,14 +127,16 @@ export function EmojiPanel({
 
   const sections = useMemo<Section[]>(() => {
     if (!data) return [];
-    const q = query.trim().toLowerCase();
-    if (q.length > 0) {
-      const found: EmojiEntry[] = [];
-      for (const group of data.EMOJI_GROUPS) {
-        for (const entry of group.emojis) {
-          if (entry.n.includes(q) || entry.s?.includes(q)) found.push(entry);
-        }
-      }
+    const trimmed = query.trim();
+    if (trimmed.length > 0) {
+      // Поиск эмодзи по английским и русским тегам с fallback по раскладке.
+      const allEmojis = data.EMOJI_GROUPS.flatMap((group) => group.emojis);
+      const found = filterWithLayoutFallback(
+        allEmojis,
+        trimmed,
+        (entry, q) =>
+          entry.n.toLowerCase().includes(q) || (entry.s?.toLowerCase().includes(q) ?? false),
+      );
       return [{ id: 'search', title: ui.chat.emojiSearchResults, emojis: found.slice(0, 120) }];
     }
     const sections = data.EMOJI_GROUPS.map((group) => ({

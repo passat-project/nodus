@@ -24,6 +24,7 @@ function setup() {
     updateConfig: vi.fn(async () => void 0),
     workflowIdOf: vi.fn(async () => 'wf'),
     creationMap: vi.fn(async () => new Map<string, unknown>()),
+    startBranchesMap: vi.fn(async () => new Map<string, unknown[]>()),
     seriesRefs: vi.fn(async () => []),
   };
   const emit = vi.fn(async () => void 0);
@@ -33,6 +34,7 @@ function setup() {
     {
       load: vi.fn(async () => ({ id: 'wf', stages: [], transitions: [] })),
       creationOf: vi.fn(async () => null),
+      creationAndBranchesOf: vi.fn(async () => ({ creation: null, startBranches: [] })),
     } as never,
     { has: vi.fn(() => true) } as never,
     { emit } as never,

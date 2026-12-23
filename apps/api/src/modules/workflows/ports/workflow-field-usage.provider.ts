@@ -143,6 +143,28 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
               )
             )
           )
+          OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(COALESCE(w.start_branches, '[]'::jsonb)) sb
+            WHERE (
+              sb->>'formMode' = 'custom'
+              AND EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(COALESCE(sb->'form'->'fields', '[]'::jsonb)) f
+                WHERE f->>'key' = ${key}
+              )
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM field_definitions fd
+              WHERE fd.id = ${fieldId}::uuid
+                AND jsonb_path_exists(
+                  sb->'condition',
+                  '$.** ? (@.number == $num || @.field == $num || @.matchAttr == $num || @.upperAttr == $num || @.returnAttr == $num)',
+                  jsonb_build_object('num', fd.number)
+                )
+            )
+          )
         )
       ORDER BY name
     `);
@@ -156,10 +178,22 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
       FROM workflows w
       LEFT JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       LEFT JOIN process_types pt ON pt.id = se.process_type_id
-      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
       WHERE w.kind IN ('task', 'letter', 'project')
         AND w.owner_id IS NULL
-        AND f->>'key' = ${key}
+        AND (
+          EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
+            WHERE f->>'key' = ${key}
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(COALESCE(w.start_branches, '[]'::jsonb)) sb
+            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(sb->'form'->'fields', '[]'::jsonb)) f
+            WHERE sb->>'formMode' = 'custom'
+              AND f->>'key' = ${key}
+          )
+        )
       ORDER BY name
     `);
   }
@@ -184,6 +218,30 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
               WHERE f->>'key' = ${key} AND f->'formula' IS NOT NULL
+            ))
+        +
+        (SELECT COUNT(*) FROM workflows w
+          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(w.start_branches, '[]'::jsonb)) sb
+          WHERE w.kind = 'task'
+            AND w.owner_id IS NULL
+            AND (
+              (
+                sb->>'formMode' = 'custom'
+                AND EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(COALESCE(sb->'form'->'fields', '[]'::jsonb)) f
+                  WHERE f->>'key' = ${key} AND f->'formula' IS NOT NULL
+                )
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM field_definitions fd
+                WHERE fd.id = ${fieldId}::uuid
+                  AND jsonb_path_exists(
+                    sb->'condition',
+                    '$.** ? (@.number == $num || @.field == $num || @.matchAttr == $num || @.upperAttr == $num || @.returnAttr == $num)',
+                    jsonb_build_object('num', fd.number)
+                  )
+              )
             ))
       )::int AS count
     `);

@@ -15,6 +15,7 @@ import type {
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   FILE_OBJECT_READER,
   type FileObjectReader,
@@ -159,11 +160,33 @@ export class TasksQueryService {
       );
       if (!parentVisible) return { items: [], nextCursor: null };
     }
-    const { rows, sortKeys } = await this.reads.list(
-      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, now, viewer.hiddenProjectIds)] },
-      order,
-      q.limit,
-      me,
+    // Выборка страницы задач с опциональной строкой поиска для fallback по раскладке (#1807).
+    const baseOrder = this.order({ ...q, cursor: undefined });
+    const fetchTasksPage = (search: string | undefined, rowOrder: TaskOrder, limit: number) =>
+      this.reads.list(
+        {
+          AND: [
+            ...modeWhere,
+            ...this.reads.feedFilters(
+              search ? { ...q, search } : { ...q, search: undefined },
+              me,
+              now,
+              viewer.hiddenProjectIds,
+            ),
+          ],
+        },
+        rowOrder,
+        limit,
+        me,
+      );
+    const {
+      result: { rows, sortKeys },
+    } = await runPaginatedWithLayoutFallback(
+      q.search,
+      Boolean(q.cursor),
+      (effectiveSearch) => fetchTasksPage(effectiveSearch || undefined, order, q.limit),
+      (res) => res.rows.length === 0,
+      async (originalQuery) => (await fetchTasksPage(originalQuery, baseOrder, 1)).rows.length > 0,
     );
     const page = rows.slice(0, q.limit);
     const last = page[page.length - 1];

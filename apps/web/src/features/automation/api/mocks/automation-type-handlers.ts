@@ -4,16 +4,24 @@ import {
   createProcessTypeBodySchema,
   isDefaultProcessType,
   normalizeTypeConfig,
+  resolveCreationBodySchema,
   updateProcessTypeBodySchema,
   updateProcessTypeConfigBodySchema,
 } from '@nodus/contracts';
 
+import {
+  demoCreationResolver,
+  matchDemoStartBranch,
+} from '../../../../shared/custom-fields/formula/formula-creation-resolver.js';
 import { mockWorkflows } from '../../../../shared/mocks/data/workflows-store.js';
 import { quickDocument } from '../../../../shared/mocks/data/workflows.js';
 import { canSeeAllTypes, typeDto } from '../../../../shared/mocks/data/process-types-dto.js';
 import {
+  creationFormOf,
+  maskMockCreationForm,
   mockTypes,
   nextId,
+  startBranchesOf,
   type DemoProcessType,
 } from '../../../../shared/mocks/data/process-types-store.js';
 
@@ -39,7 +47,7 @@ export function isLockedLetterType(type: Pick<DemoProcessType, 'category'> | und
   return false;
 }
 
-/** Копия маршрута с НОВЫМИ id стадий/переходов (коды — null). */
+/** Копия маршрута с НОВЫМИ id стадий, переходов и веток старта (коды — null). */
 function cloneDocument(source: typeof quickDocument) {
   const remap = new Map<string, string>();
   const stages = source.stages.map((s) => {
@@ -54,7 +62,17 @@ function cloneDocument(source: typeof quickDocument) {
     fromStageId: t.fromStageId ? remap.get(t.fromStageId)! : null,
     toStageId: remap.get(t.toStageId)!,
   }));
-  return { stages, transitions, ...(source.creation ? { creation: source.creation } : {}) };
+  const startBranches = source.startBranches?.map((branch) => ({
+    ...structuredClone(branch),
+    id: nextId(),
+    toStageId: remap.get(branch.toStageId) ?? stages[0]!.id,
+  }));
+  return {
+    stages,
+    transitions,
+    ...(source.creation ? { creation: structuredClone(source.creation) } : {}),
+    ...(startBranches && startBranches.length > 0 ? { startBranches } : {}),
+  };
 }
 
 function simpleDocument() {
@@ -94,7 +112,7 @@ export const automationTypeHandlers = [
     const baseType = base.kind === 'copy' ? mockTypes.find((t) => t.id === base.typeId) : null;
     const workflowId = nextId();
     const source = baseType ? mockWorkflows.get(baseType.workflowId)?.document : undefined;
-    const document = source ? cloneDocument(source) : simpleDocument();
+    const document = cloneDocument(source ?? simpleDocument());
     mockWorkflows.set(workflowId, {
       id: workflowId,
       typeIds: [],
@@ -182,5 +200,43 @@ export const automationTypeHandlers = [
     if (isLockedLetterType(type)) return letterCatalogLocked();
     type.archivedAt = null;
     return HttpResponse.json(typeDto(type));
+  }),
+
+  // Пре-резолв формы создания по условным веткам старта (#1808 Р7, зеркало API).
+  http.post('/api/v1/workflows/types/:id/resolve-creation', async ({ request, params }) => {
+    const parsed = resolveCreationBodySchema.safeParse(await request.json());
+    if (!parsed.success) return validationFailed();
+    const type = mockTypes.find((t) => t.id === params.id && t.category === 'task');
+    if (!type || type.archivedAt) return notFound();
+    const viewer = typeDto(type).viewer;
+    if (!viewer.canCreate) {
+      return invalid(403, 'PROCESS_TYPE_FORBIDDEN', {
+        typeId: type.id,
+        reason: viewer.canView ? 'not_creatable' : 'view',
+      });
+    }
+    const workflow = mockWorkflows.get(type.workflowId);
+    const initial =
+      workflow?.document.stages.find((s) => s.isInitial) ?? workflow?.document.stages[0];
+    if (!workflow || !initial) return notFound();
+    const { projectId, nodeId, parentId } = parsed.data;
+    const resolver = demoCreationResolver({
+      hostKind: 'task',
+      projectId: projectId ?? null,
+      nodeId: nodeId ?? null,
+      parentId: parentId ?? null,
+    });
+    if (!resolver) return notFound();
+    const branches = startBranchesOf(type);
+    const matched = matchDemoStartBranch(branches, resolver, { preOpenOnly: true });
+    const rawForm =
+      matched?.formMode === 'custom' && matched.form ? matched.form : creationFormOf(type);
+    const form = canSeeAllTypes() ? rawForm : maskMockCreationForm(rawForm);
+    return HttpResponse.json({
+      branchId: matched?.id ?? null,
+      branchName: matched?.name ?? null,
+      targetStageId: matched?.toStageId ?? initial.id,
+      form,
+    });
   }),
 ];

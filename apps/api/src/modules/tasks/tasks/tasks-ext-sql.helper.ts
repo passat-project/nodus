@@ -1,8 +1,16 @@
-import { statesOfPhase, type ListTasksQuery, type ListTotalValue } from '@nodus/contracts';
+import {
+  statesOfPhase,
+  type ListSort,
+  type ListTasksQuery,
+  type ListTotalValue,
+  type toListQueryExt,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
-import type { ListSqlContext } from '../../../core/lists/list-ext-sql.js';
+import { decodeCursor } from '../../../core/pagination/cursor.util.js';
+import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
+import type { ListExtCursor, ListSqlContext } from '../../../core/lists/list-ext-sql.js';
 
 /**
  * «Кто решил/когда» (#435): последнее решение человека по журналу переходов.
@@ -167,4 +175,43 @@ export function normalizeTaskTotalValue(raw: unknown): ListTotalValue['value'] {
   if (raw instanceof Date) return raw.toISOString();
   if (typeof raw === 'number' || typeof raw === 'string') return raw;
   return String(raw);
+}
+
+/** Вычисляет порядок сортировки и валидирует курсор расширенного списка задач (C5 #1319). */
+export function resolveTaskExtOrderAndCursor(
+  q: ListTasksQuery,
+  ext: ReturnType<typeof toListQueryExt>,
+  ctx: ListSqlContext,
+): {
+  defaultOrder: 'activity' | 'stage' | undefined;
+  sorts: ListSort[];
+  cursor: ListExtCursor | undefined;
+} {
+  const isKanbanFeed = Boolean(q.stageId || (q.stageIds && q.stageIds.length > 0));
+  const defaultOrder: 'activity' | 'stage' | undefined =
+    ext.sort.length === 0 && !ext.group && isKanbanFeed
+      ? q.mode !== undefined
+        ? 'activity'
+        : 'stage'
+      : undefined;
+  const baseSorts: ListSort[] =
+    ext.sort.length > 0
+      ? ext.sort
+      : !ext.group && !isKanbanFeed
+        ? [{ field: 'number', dir: 'desc' }]
+        : [];
+  const sorts: ListSort[] = ext.group
+    ? [{ field: ext.group.field, dir: 'asc' }, ...baseSorts]
+    : baseSorts;
+  const cursor = q.cursor ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor) : undefined;
+  if (cursor) {
+    const defaultCasts =
+      defaultOrder === 'activity'
+        ? (['timestamptz'] as const)
+        : defaultOrder === 'stage'
+          ? (['text'] as const)
+          : ([] as const);
+    validateExtCursor(cursor, defaultOrder ? [] : sorts, ctx, defaultCasts);
+  }
+  return { defaultOrder, sorts, cursor };
 }
