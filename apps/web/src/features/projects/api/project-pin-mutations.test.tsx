@@ -325,4 +325,119 @@ describe('useTogglePinProject', () => {
       ).toBe(true);
     });
   });
+
+  it('учитывает ext.sort во вкладке «Проекты» сотрудника (пустой sort не морозит порядок)', async () => {
+    apiMock.mockResolvedValue(undefined);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const memberEmptySortKey = ['projects', 'member', 'u1', { ext: { sort: [] } }] as const;
+    const memberWithSortKey = [
+      'projects',
+      'member',
+      'u1',
+      { ext: JSON.stringify({ sort: [{ field: 'name', dir: 'asc' }] }) },
+    ] as const;
+    const memberBrokenExtKey = ['projects', 'member', 'u1', { ext: '{broken' }] as const;
+    const items = () => [
+      makeItem('a', { activityAt: '2026-12-10T10:00:00.000Z' }),
+      makeItem('b', { activityAt: '2026-12-20T10:00:00.000Z' }),
+      makeItem('c', { activityAt: '2026-12-15T10:00:00.000Z' }),
+    ];
+    qc.setQueryData<Paginated<ProjectListItem>>(memberEmptySortKey, {
+      items: items(),
+      nextCursor: null,
+    });
+    qc.setQueryData<Paginated<ProjectListItem>>(memberWithSortKey, {
+      items: items(),
+      nextCursor: null,
+    });
+    qc.setQueryData<Paginated<ProjectListItem>>(memberBrokenExtKey, {
+      items: items(),
+      nextCursor: null,
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useTogglePinProject(), { wrapper });
+
+    act(() => {
+      result.current.mutate({ id: 'c', pinned: true });
+    });
+
+    await waitFor(() => {
+      expect(
+        qc.getQueryData<Paginated<ProjectListItem>>(memberEmptySortKey)?.items.map((i) => i.id),
+      ).toEqual(['c', 'b', 'a']);
+      expect(
+        qc.getQueryData<Paginated<ProjectListItem>>(memberWithSortKey)?.items.map((i) => i.id),
+      ).toEqual(['c', 'a', 'b']);
+      expect(
+        qc.getQueryData<Paginated<ProjectListItem>>(memberBrokenExtKey)?.items.map((i) => i.id),
+      ).toEqual(['c', 'a', 'b']);
+    });
+  });
+
+  it('предпочитает наиболее свежий dataUpdatedAt при откате между закрытой карточкой и журналом', async () => {
+    apiMock.mockRejectedValue(new Error('offline'));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const journalKey = projectsKeys.journal({ scope: 'all' });
+    const detailKey = projectsKeys.detail('p2');
+    qc.setQueryData<ProjectDetail>(
+      detailKey,
+      {
+        ...makeItem('p2', { isPinned: false, pinnedAt: null }),
+        description: '',
+        creator: { id: 'u1', displayName: 'Автор', avatarUrl: null },
+        observers: [],
+        startDate: null,
+        completedAt: null,
+        customFields: {},
+        customFieldRefs: [],
+        access: {
+          canManage: true,
+          canManageMembers: false,
+          canJoin: false,
+          canLeave: false,
+          canPostToChannel: true,
+          canTransfer: false,
+          canArchive: false,
+          canUnarchive: false,
+        },
+        structureSummary: { nodeCount: 0, hasTaskNodes: false },
+        createdAt: '2026-12-20T10:00:00.000Z',
+      },
+      { updatedAt: 100 },
+    );
+    qc.setQueryData<JournalPages>(
+      journalKey,
+      {
+        pageParams: [null],
+        pages: [
+          {
+            items: [
+              makeItem('p2', { isPinned: true, pinnedAt: '2026-12-23T12:00:00.000000Z' }),
+              makeItem('p1'),
+            ],
+            nextCursor: null,
+          },
+        ],
+      },
+      { updatedAt: 500 },
+    );
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useTogglePinProject(), { wrapper });
+
+    act(() => {
+      result.current.mutate({ id: 'p2', pinned: false });
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(
+      qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items.find((i) => i.id === 'p2')
+        ?.isPinned,
+    ).toBe(true);
+  });
 });

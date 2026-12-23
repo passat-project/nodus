@@ -5,6 +5,7 @@ import { api } from '../../../shared/api-client.js';
 import { counterpartyRelationsKeys } from '../../../shared/api/counterparty-relations.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
 import { JOURNAL_PREFIX, type JournalPages } from './project-mutation-helpers.js';
 
 const PIN_MUTATION_KEY = ['projects', 'pin'] as const;
@@ -26,6 +27,13 @@ interface PinFlight {
 const pinRequestQueues = new Map<string, Promise<unknown>>();
 /** Активные серии мутаций по каждому `projectId` с подтверждённым базовым состоянием. */
 const pinFlightsByProject = new Map<string, PinFlight>();
+
+// Сбрасываем модульные карты пинов при выходе/смене пользователя (AUD-005),
+// чтобы `baseline` и `count` предыдущей сессии никогда не попали к следующему пользователю.
+registerSessionReset(() => {
+  pinFlightsByProject.clear();
+  pinRequestQueues.clear();
+});
 
 /** Сериализует мутации одного проекта в порядке кликов и не копит ключи в `Map`. */
 function enqueuePinRequest<T>(projectId: string, run: () => Promise<T>): Promise<T> {
@@ -65,6 +73,12 @@ function shouldPreserveUnpinnedOrder(queryKey: readonly unknown[]): boolean {
   return false;
 }
 
+/** Кодовое сравнение ISO-строк по убыванию (не зависит от локали, в т.ч. для микросекунд). */
+function compareIsoDesc(a: string, b: string): number {
+  if (a === b) return 0;
+  return b > a ? 1 : -1;
+}
+
 /** Сортирует строки: закреплённые всегда сверху (`pinnedAt DESC`), порядок остальных зависит от оси. */
 function sortItemsWithPins(
   items: readonly ProjectListItem[],
@@ -72,11 +86,12 @@ function sortItemsWithPins(
 ): ProjectListItem[] {
   const pinned = items
     .filter((item) => item.isPinned)
-    .sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? ''));
+    .sort((a, b) => compareIsoDesc(a.pinnedAt ?? '', b.pinnedAt ?? ''));
   const unpinned = items.filter((item) => !item.isPinned);
   if (!preserveUnpinnedOrder) {
     unpinned.sort(
-      (a, b) => (b.activityAt ?? '').localeCompare(a.activityAt ?? '') || b.id.localeCompare(a.id),
+      (a, b) =>
+        compareIsoDesc(a.activityAt ?? '', b.activityAt ?? '') || compareIsoDesc(a.id, b.id),
     );
   }
   return [...pinned, ...unpinned];
@@ -139,30 +154,43 @@ function patchProjectPinInCaches(
   }
 }
 
-/** Считывает исходное состояние пина строки из кэшей проектов до старта серии мутаций. */
+/** Считывает наиболее свежий снимок пина строки среди всех кэшей проектов (по `dataUpdatedAt`). */
 function readPreviousPinState(
   queryClient: ReturnType<typeof useQueryClient>,
   id: string,
 ): PinState | null {
-  const detail = queryClient.getQueryData<ProjectDetail>(projectsKeys.detail(id));
+  let best: { state: PinState; updatedAt: number } | null = null;
+  const consider = (queryKey: readonly unknown[], state: PinState) => {
+    const updatedAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+    if (!best || updatedAt > best.updatedAt) {
+      best = { state, updatedAt };
+    }
+  };
+  const detailKey = projectsKeys.detail(id);
+  const detail = queryClient.getQueryData<ProjectDetail>(detailKey);
   if (detail) {
-    return { isPinned: Boolean(detail.isPinned), pinnedAt: detail.pinnedAt ?? null };
+    consider(detailKey, { isPinned: Boolean(detail.isPinned), pinnedAt: detail.pinnedAt ?? null });
   }
   const journals = queryClient.getQueriesData<JournalPages>({ queryKey: JOURNAL_PREFIX });
-  for (const [, data] of journals) {
+  for (const [key, data] of journals) {
     for (const page of data?.pages ?? []) {
       const found = page.items.find((row) => row.id === id);
-      if (found) return { isPinned: Boolean(found.isPinned), pinnedAt: found.pinnedAt ?? null };
+      if (found) {
+        consider(key, { isPinned: Boolean(found.isPinned), pinnedAt: found.pinnedAt ?? null });
+        break;
+      }
     }
   }
   for (const prefix of [counterpartyRelationsKeys.projectsByClientAll(), MEMBER_PROJECTS_PREFIX]) {
     const lists = queryClient.getQueriesData<Paginated<ProjectListItem>>({ queryKey: prefix });
-    for (const [, data] of lists) {
+    for (const [key, data] of lists) {
       const found = data?.items.find((row) => row.id === id);
-      if (found) return { isPinned: Boolean(found.isPinned), pinnedAt: found.pinnedAt ?? null };
+      if (found) {
+        consider(key, { isPinned: Boolean(found.isPinned), pinnedAt: found.pinnedAt ?? null });
+      }
     }
   }
-  return null;
+  return best ? (best as { state: PinState }).state : null;
 }
 
 /**
