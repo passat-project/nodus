@@ -22,6 +22,8 @@ export interface DurationInputProps {
   onCancel?: () => void;
   /** Вызывать ли `onCommit`, даже если значение не изменилось (нужно для inline-чипов). */
   commitUnchanged?: boolean;
+  /** Прокидывать валидное значение в `onCommit` по мере ввода (для форм создания, чтобы кнопка «Создать» активировалась без blur). */
+  commitOnChange?: boolean;
   /** Максимум допустимых минут (`null` — без потолка). */
   maxMinutes?: number | null;
   /** Как трактовать голое целое число: `smart` (задачи) или `hours` (кастомные поля). */
@@ -61,6 +63,7 @@ export function DurationInput({
   onCommit,
   onCancel,
   commitUnchanged = false,
+  commitOnChange = false,
   maxMinutes = MAX_PLANNED_MINUTES,
   bareNumberMode = 'smart',
   formatValue = formatDurationRu,
@@ -231,11 +234,20 @@ export function DurationInput({
               setFocused(true);
             }}
             onChange={(event) => {
+              const nextText = event.target.value;
               skipBlurRef.current = false;
-              setText(event.target.value);
+              setText(nextText);
               setSubmittedInvalid(false);
               setActiveIndex(-1);
               if (isInteractive) setFocused(true);
+              if (commitOnChange && isInteractive) {
+                const nextAnalysis = analyzeDuration(nextText, { maxMinutes, bareNumberMode });
+                if (nextAnalysis.kind === 'valid' && nextAnalysis.minutes !== value) {
+                  onCommit(nextAnalysis.minutes);
+                } else if (nextAnalysis.kind === 'empty' && value !== null) {
+                  onCommit(null);
+                }
+              }
             }}
             onBlur={() => {
               if (skipBlurRef.current) {

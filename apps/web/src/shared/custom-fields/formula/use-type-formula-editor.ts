@@ -6,8 +6,7 @@ import type {
   FormulaNode,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { isEmployeeOnlyCard, isMultipleCustomField, ui } from '@nodus/contracts';
-import { validateFormula, type FormulaFieldMeta } from '@nodus/formula-engine';
+import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { useNodeKinds } from '../../api/node-kinds.js';
@@ -19,16 +18,15 @@ import {
   readTokens,
   removeWordBeforeCaret,
   renderFormulaAstInto,
-  wordBeforeCaret,
 } from './formula-dom.js';
 import { tokensToAst } from './formula-parser.js';
 import { formulaSourceGroups, type SourceLeaf } from './formula-sources.js';
+import { nextChipKey, type FormulaChip } from './formula-text.js';
 import {
-  nextChipKey,
-  type FormulaChip,
-  type FormulaFieldChip,
-  type FormulaSystemChip,
-} from './formula-text.js';
+  findTypeFormulaAutocomplete,
+  sourceLeafToChip,
+  validateTypeFormulaAst,
+} from './type-formula-editor-helpers.js';
 import { useFormulaDialogs } from './use-formula-aggregate.js';
 
 /**
@@ -162,34 +160,17 @@ export function useTypeFormulaEditor({
   }, [open, initial, setDom, rootEpoch]);
 
   useEffect(() => {
-    if (!parse.ast) {
-      setIssues([]);
-      return;
-    }
-    const meta = {
-      byNumber: new Map<number, FormulaFieldMeta>(
-        (definitions.data ?? []).map((entry) => [
-          entry.number,
-          {
-            number: entry.number,
-            type: entry.type,
-            ...(isMultipleCustomField(entry) ? { multiple: true } : {}),
-            ...(entry.bindings.employeeCard ? { employeeCard: true } : {}),
-            ...(isEmployeeOnlyCard(entry) ? { employeeOnly: true } : {}),
-            dictionaryId: entry.settings.dictionaryId ?? null,
-          },
-        ]),
-      ),
-    };
-    const result = validateFormula(parse.ast, {
-      hostKind,
-      meta,
-      targetFieldType: targetType,
-      ...(targetMultiple ? { targetFieldMultiple: true } : {}),
-      typeDefault: !allowRelated,
-      allowCurrentUser,
-    });
-    setIssues(result.issues.filter((issue) => issue.blocking));
+    setIssues(
+      validateTypeFormulaAst({
+        ast: parse.ast,
+        definitions: definitions.data,
+        hostKind,
+        targetType,
+        targetMultiple,
+        allowRelated,
+        allowCurrentUser,
+      }),
+    );
   }, [
     parse.ast,
     hostKind,
@@ -208,26 +189,8 @@ export function useTypeFormulaEditor({
   };
 
   const insertField = (leaf: SourceLeaf) => {
-    if (leaf.system) {
-      const chip: FormulaSystemChip = {
-        type: 'system',
-        key: nextChipKey(),
-        entity: leaf.system.entity,
-        fieldKey: leaf.system.key,
-        source: leaf.source,
-      };
-      insertChip(chip);
-      return;
-    }
-    if (!leaf.definition) return;
-    const chip: FormulaFieldChip = {
-      type: 'field',
-      key: nextChipKey(),
-      number: leaf.definition.number,
-      name: leaf.definition.name,
-      source: leaf.source,
-    };
-    insertChip(chip);
+    const chip = sourceLeafToChip(leaf);
+    if (chip) insertChip(chip);
   };
 
   const closeAutocomplete = () => setAutocomplete({ open: false, word: '', items: [] });
@@ -240,17 +203,7 @@ export function useTypeFormulaEditor({
   };
 
   const updateAutocomplete = () => {
-    const root = rootRef.current;
-    if (!root) return;
-    const word = wordBeforeCaret(root);
-    if (word.length < 1) {
-      setAutocomplete({ open: false, word: '', items: [] });
-      return;
-    }
-    const items = ownDefinitions
-      .filter((entry) => entry.name.toLowerCase().includes(word.toLowerCase()))
-      .slice(0, 8);
-    setAutocomplete({ open: items.length > 0, word, items });
+    setAutocomplete(findTypeFormulaAutocomplete(rootRef.current, ownDefinitions));
   };
 
   const applyAutocomplete = (entry: CustomFieldDefinition) => {

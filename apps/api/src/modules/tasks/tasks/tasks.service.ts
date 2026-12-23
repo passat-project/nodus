@@ -1,14 +1,10 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   buildCreationLocks,
-  effectiveCreationForm,
   ErrorCode,
-  isPreOpenBranchCondition,
-  TASK_EVENTS,
   type AuthUser,
   type CreateTaskBody,
   type TaskListItem,
-  type WorkflowStartBranch,
 } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -22,11 +18,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import {
-  NIL_SYNTHETIC_HOST_ID,
-  selectMatchingStartBranch,
-} from '../../../core/workflows/start-branch-select.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -50,7 +42,7 @@ import {
 import { withFormulaState } from './task-formula-state.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
-import { participantRows } from './task-create.mapper.js';
+import { resolvePreOpenStartBranch } from './task-create-branch.helper.js';
 import { resolveCreateStage } from './task-create.stage.js';
 import {
   createTaskInTx,
@@ -58,6 +50,11 @@ import {
   type TaskCreateDeps,
   type TaskCreatePlan,
 } from './task-create.tx.js';
+import {
+  emitTaskDeletedEvent,
+  inheritParentAndValidateCreateTarget,
+  validateEarlyParentAndPlace,
+} from './tasks-create.helper.js';
 import { TasksQueryService } from './tasks-query.service.js';
 import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
@@ -138,128 +135,39 @@ export class TasksService {
     });
     // Ранняя проверка родителя и места ДО Фазы A (#1808 Р8), чтобы сохранять
     // исходные 422/409/403 коды и не прогонять формулы по невидимому месту.
-    let parent: Awaited<ReturnType<TasksService['assertCanEditParent']>> | null = null;
-    if (input.parentId) {
-      parent = await this.assertCanEditParent(user, input.parentId);
-      // Закрытая задача фиксирована (#557): подзадачи к ней добавлять нельзя.
-      if (parent.systemState === 'closed') {
-        throw new DomainException(
-          ErrorCode.TASK_PARENT_CLOSED,
-          'Cannot add subtask to a closed task',
-          { parentId: input.parentId },
-          409,
-        );
-      }
-    }
-    const preProjectId = input.projectId ?? parent?.projectId ?? null;
-    const preNodeId =
-      input.nodeId ?? (parent?.nodeId && preProjectId === parent.projectId ? parent.nodeId : null);
-    if (input.nodeId && !preProjectId) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'nodeId requires projectId', {
-        nodeId: input.nodeId,
-      });
-    }
-    if (input.projectId) {
-      await this.projects.assertTaskProjectVisible(user, input.projectId);
-    }
-    if (input.nodeId && preProjectId) {
-      await this.projects.assertNodeAllowed(preProjectId, input.nodeId);
-    }
+    const { parent, preProjectId, preNodeId } = await validateEarlyParentAndPlace({
+      user,
+      input,
+      projects: this.projects,
+      assertCanEditParent: (actor, parentId) => this.assertCanEditParent(actor, parentId),
+    });
 
     // Фаза A (#1808 Р8): вычисляем pre-open ветки старта до `withPresets`,
     // чтобы применить скрытые значения и замки именно активной формы ветки.
-    const preOpenBranches = (type.startBranches ?? []).filter((branch) =>
-      isPreOpenBranchCondition(branch.condition),
-    );
-    let preBranch: WorkflowStartBranch | null = null;
-    if (preOpenBranches.length > 0 && this.formulas.evaluateBatch) {
-      const outcomes = await this.formulas.evaluateBatch(
-        'task',
-        NIL_SYNTHETIC_HOST_ID,
-        preOpenBranches.map((branch) => branch.condition),
-        {
-          actor: user,
-          trustHost: false,
-          hostData: {
-            kind: 'task',
-            id: NIL_SYNTHETIC_HOST_ID,
-            values: {},
-            system: { creator: user.id, assignee: user.id },
-            projectId: preProjectId,
-            parentId: input.parentId ?? null,
-            nodeId: preNodeId,
-            placeId: type.id,
-            confidential: false,
-          },
-        },
-      );
-      preBranch = selectMatchingStartBranch(preOpenBranches, outcomes, {
-        workflowId: type.workflowId,
-        logger: this.logger,
-      });
-    }
-    const activeForm =
-      preBranch?.formMode === 'custom' && preBranch.form
-        ? preBranch.form
-        : effectiveCreationForm(type.creationForm, type.category);
+    const { preBranch, activeForm } = await resolvePreOpenStartBranch({
+      type,
+      actor: user,
+      preProjectId,
+      parentId: input.parentId ?? null,
+      preNodeId,
+      formulas: this.formulas,
+      logger: this.logger,
+    });
 
     // Скрытые значения активной формы важнее введённого (Р4) — до всех проверок тела.
-    let body = await this.policy.withPresets(type, input, activeForm);
-    // Подзадача живёт там же, где родитель: проект и узел структуры
-    // наследуются, если вход и пресет формы их не задали (#467).
-    if (body.parentId) {
-      if (!parent) {
-        parent = await this.assertCanEditParent(user, body.parentId);
-        if (parent.systemState === 'closed') {
-          throw new DomainException(
-            ErrorCode.TASK_PARENT_CLOSED,
-            'Cannot add subtask to a closed task',
-            { parentId: body.parentId },
-            409,
-          );
-        }
-      }
-      if (!body.projectId && parent.projectId) body = { ...body, projectId: parent.projectId };
-      // Узел структуры наследуется только внутри того же проекта: если пресет
-      // формы перевёл подзадачу в другой проект, чужой nodeId не переносится (#1390).
-      if (!body.nodeId && parent.nodeId && body.projectId === parent.projectId) {
-        body = { ...body, nodeId: parent.nodeId };
-      }
-    }
-    const assigneeId = body.assigneeId ?? user.id;
-    const participants = participantRows(body, user.id, assigneeId);
-    await this.assertActiveUsers([assigneeId, ...participants.map((p) => p.userId)]);
-    // Привязка к проекту (#52 Р5): видимость проекту актёру, состав
-    // секретного (все люди задачи — участники) и не-архивность. Одна точка
-    // закрывает и явный ввод, и пресет формы типа (#432).
-    if (body.projectId) {
-      if (body.projectId !== input.projectId) {
-        await this.projects.assertTaskProjectVisible(user, body.projectId);
-      }
-      await this.projects.assertMembersAllowed(body.projectId, [
-        user.id,
-        assigneeId,
-        ...participants.map((p) => p.userId),
-      ]);
-    }
-    // Узел структуры («+ задача» на узле дерева, #467): только вместе с
-    // проектом и только узел этого проекта (порт, 422 без оракула).
-    if (body.nodeId) {
-      if (!body.projectId) {
-        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'nodeId requires projectId', {
-          nodeId: body.nodeId,
-        });
-      }
-      if (body.nodeId !== input.nodeId || body.projectId !== preProjectId) {
-        await this.projects.assertNodeAllowed(body.projectId, body.nodeId);
-      }
-    }
-    // «Где создаётся» (#665): тип проекта, папка и «без проекта» проверяются
-    // ПОСЛЕ наследования проекта/узла от родителя — проверяется фактическое
-    // место рождения задачи.
-    await this.scope.assertCreate(type, {
-      projectId: body.projectId ?? null,
-      nodeId: body.nodeId ?? null,
+    const withPresets = await this.policy.withPresets(type, input, activeForm);
+    // Подзадача наследует проект и узел структуры родителя; затем проверяются права и область (#467, #665).
+    const { body, assigneeId, participants } = await inheritParentAndValidateCreateTarget({
+      user,
+      type,
+      input,
+      initialBody: withPresets,
+      parent,
+      preProjectId,
+      projects: this.projects,
+      scope: this.scope,
+      assertCanEditParent: (actor, parentId) => this.assertCanEditParent(actor, parentId),
+      assertActiveUsers: (ids) => this.assertActiveUsers(ids),
     });
     const message = body.sourceMessageId
       ? await this.messages.snapshot(body.sourceMessageId, user.id)
@@ -384,31 +292,14 @@ export class TasksService {
         row.parentId && typeof this.repo.parentAudienceIds === 'function'
           ? await this.repo.parentAudienceIds(tx, row.parentId)
           : [];
-      await this.eventBus.emit(
+      await emitTaskDeletedEvent({
+        eventBus: this.eventBus,
         tx,
-        TASK_EVENTS.DELETED,
-        // projectId — пересчёт участия «из задач» (Р2): событие удаления
-        // снимает строки task-источника. nodeId/parentId — формулы-агрегаты
-        // папки и подзадач (#632): состав выборок изменился.
-        {
-          taskId: id,
-          number: row.number,
-          title: row.title,
-          audience: audienceIds(row),
-          // Роли для уведомления об удалении (#1545): ответственный и
-          // соисполнители должны узнать, что задачу сняли; наблюдатели —
-          // нет (их канал — чат задачи, по конвенции #996).
-          assigneeId: row.assigneeId ?? null,
-          coexecutorIds: row.participants
-            .filter((p) => p.role === 'coexecutor')
-            .map((p) => p.userId),
-          projectId: row.projectId,
-          nodeId: row.nodeId,
-          parentId: row.parentId,
-          ...(parentAudience.length > 0 ? { parentAudience } : {}),
-        },
-        { actorId: user.id, aggregateType: 'task', aggregateId: id },
-      );
+        actorId: user.id,
+        taskId: id,
+        row,
+        parentAudience,
+      });
     });
   }
 

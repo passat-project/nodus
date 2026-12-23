@@ -1,15 +1,7 @@
-import {
-  ErrorCode,
-  errorMessages,
-  isFormDecor,
-  isTitleHidden,
-  splitFormPages,
-  ui,
-} from '@nodus/contracts';
+import { isFormDecor, isTitleHidden, ui } from '@nodus/contracts';
 import type { CreationForm, CustomFieldDefinition, ProcessType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
-import { dialogWidthClass } from '../forms/form-stepper.js';
 import {
   withNode,
   withTitle,
@@ -18,10 +10,10 @@ import {
 } from './task-create-draft.js';
 import type { CreateFailure } from './task-create-errors.js';
 import { TaskCreateChips } from './task-create-chips.js';
+import { TaskCreateBodyAlerts, TaskCreateResolveAlert } from './task-create-dialog-parts.js';
 import { TaskCreateFilesStrip, type PendingCreateFile } from './task-create-files.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { TaskCreateHead } from './task-create-head.js';
-import { TaskCreateFailure } from './task-create-secret-members.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateSourceLink } from './task-create-source-link.js';
 import { TaskCreateStructure, type useTaskCreateStructure } from './task-create-structure.js';
@@ -30,52 +22,11 @@ import { TaskCreateTypeField } from './task-create-type-field.js';
 import {
   TITLE_KEY,
   applyManualFieldChange,
-  wideWindow,
   type TaskCreatePreview,
   type TaskCreateTrackingRefs,
 } from './task-create-window-model.js';
 
-/** Вычисляет видимую форму, разбиение на страницы и класс ширины окна создания задачи (#468). */
-export function resolveTaskCreatePagination(
-  form: CreationForm,
-  compact: boolean,
-  pageIndex: number,
-) {
-  const visibleForm = compact
-    ? {
-        ...form,
-        fields: form.fields.filter(
-          (s) =>
-            !isFormDecor(s) && (s.required || ['assignee', 'deadline', 'project'].includes(s.key)),
-        ),
-      }
-    : form;
-  const pages = compact
-    ? [
-        {
-          id: 'page-0',
-          title: ui.projectScheme.forms.defaultFirstPage,
-          elements: visibleForm.fields,
-        },
-      ]
-    : splitFormPages(visibleForm.fields, ui.projectScheme.forms.defaultFirstPage);
-  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
-  const currentPage = pages[safePageIndex] ?? {
-    id: 'page-0',
-    title: ui.projectScheme.forms.defaultFirstPage,
-    elements: visibleForm.fields,
-  };
-  const pageForm = { ...visibleForm, fields: currentPage.elements };
-  const isMultiPage = pages.length > 1;
-  const isLastPage = safePageIndex >= pages.length - 1;
-  const widthClass =
-    form.windowWidth === 'wide' || isMultiPage
-      ? dialogWidthClass(form.windowWidth, isMultiPage)
-      : wideWindow(form)
-        ? 'max-w-2xl'
-        : 'max-w-lg';
-  return { pages, safePageIndex, pageForm, isMultiPage, isLastPage, widthClass };
-}
+export { resolveTaskCreatePagination } from './task-create-dialog-parts.js';
 
 /** Прокручиваемое тело окна создания задачи (`TaskCreateWindow`) с учётом текущей страницы (#468). */
 export function TaskCreateDialogBody({
@@ -237,17 +188,7 @@ export function TaskCreateDialogBody({
       {formLoading ? (
         <FormSkeleton />
       ) : resolveError ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2.5 text-sm text-danger"
-        >
-          <span>{ui.automation.creation.variants.resolveError}</span>
-          {onRetryResolve ? (
-            <Button type="button" variant="ghost" size="sm" onClick={onRetryResolve}>
-              {ui.automation.creation.variants.resolveRetry}
-            </Button>
-          ) : null}
-        </div>
+        <TaskCreateResolveAlert onRetry={onRetryResolve} />
       ) : shownType ? (
         <TaskCreateFormBody
           type={shownType}
@@ -309,17 +250,13 @@ export function TaskCreateDialogBody({
         </Button>
       ) : null}
 
-      {failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
-      {pastDateKeys.length > 0 ? (
-        <p id="task-create-past-date" className="text-xs text-danger" aria-live="polite">
-          {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
-        </p>
-      ) : null}
-      {missingCount > 0 ? (
-        <p id="task-create-missing" className="text-xs text-muted-foreground" aria-live="polite">
-          {ui.taskCreate.missing} <span className="text-foreground">{missingText}</span>
-        </p>
-      ) : null}
+      <TaskCreateBodyAlerts
+        failure={failure}
+        notice={notice}
+        pastDateKeys={pastDateKeys}
+        missingCount={missingCount}
+        missingText={missingText}
+      />
     </div>
   );
 }

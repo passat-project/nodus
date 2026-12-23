@@ -1,11 +1,9 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import {
-  effectiveCreationForm,
   type StepInputDescriptor,
   type StepPickOption,
   type StepPeople,
-  type StepTaskInput,
   type TaskTemplate,
   type WorkflowStep,
 } from '@nodus/contracts';
@@ -51,6 +49,7 @@ import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { runnerTemplateValues } from './step-template-values.js';
 import {
   assigneeAskOf,
+  buildCreateTaskFormDescriptor,
   buildIssuedOriginsMap,
   buildRegistryFormDescriptor,
   resolveAssigneeNames,
@@ -236,7 +235,18 @@ export class StepInputs implements WorkflowStepInputsReader {
       // только режим «одна задача» — публикация такую настройку без него не пропускает.
       const form =
         step.form === true && step.mode.kind === 'single'
-          ? await this.formOf(tx, entity, actor, template, defaults, step, source)
+          ? await buildCreateTaskFormDescriptor({
+              tx,
+              catalog: this.catalog,
+              runner: this.runner,
+              resolveCreation: this.resolveCreation,
+              entity,
+              actor,
+              template,
+              defaults,
+              step,
+              source,
+            })
           : null;
       if (picks === null && assignee === null && !folder && !pickPeople && !rows && form === null) {
         continue;
@@ -256,63 +266,6 @@ export class StepInputs implements WorkflowStepInputsReader {
       });
     }
     return descriptors;
-  }
-
-  /**
-   * Форма создания типа шаблона для окна (#463, #1808): форма типа (с учётом
-   * pre-open ветки старта по контексту места и нажавшего) и значения шаблона
-   * по записи-источнику — тот же расчёт, что на нажатии (`runnerTemplateValues`),
-   * поэтому предзаполнение не разъезжается с созданием. Тип, который шаг создать
-   * не может (архивный, чужая категория), форму не показывает: нажатие откажет 404.
-   */
-  private async formOf(
-    tx: TransactionClient,
-    entity: { kind: 'task' | 'letter' | 'project' | 'node'; id: string },
-    actor: WorkflowActor,
-    template: TaskTemplate,
-    defaults: ReadonlyMap<string, StepDefaultAssignee>,
-    step: CreateTasksStep,
-    source: ConditionRecordData,
-  ): Promise<StepInputDescriptor['form']> {
-    const type = await this.catalog.typeById(template.typeId);
-    if (!type || type.archivedAt !== null || type.category !== 'task') return null;
-    const values = await runnerTemplateValues(this.runner, tx, entity, actor, template, step.id);
-    const assigneeId = defaults.get('')?.id;
-    const projectId = entity.kind === 'project' ? entity.id : source.projectId;
-    const nodeId =
-      step.place.kind === 'same_folder'
-        ? entity.kind === 'node'
-          ? entity.id
-          : source.nodeId
-        : step.place.kind === 'ref_field'
-          ? typeof source.values[step.place.field.replace(/^cf\./, '')] === 'string'
-            ? (source.values[step.place.field.replace(/^cf\./, '')] as string)
-            : null
-          : null;
-    const parentId = step.place.kind === 'subtask' && entity.kind === 'task' ? entity.id : null;
-    const creation = this.resolveCreation
-      ? await this.resolveCreation.resolveFormForContext(type, {
-          actor,
-          trustHost: false,
-          projectId,
-          nodeId,
-          parentId,
-          tx,
-        })
-      : effectiveCreationForm(type.creationForm, type.category);
-    return {
-      typeId: template.typeId,
-      creation,
-      defaults: {
-        title: values.title,
-        ...(values.description ? { description: values.description } : {}),
-        ...(assigneeId ? { assigneeId } : {}),
-        ...(values.deadline ? { deadline: values.deadline } : {}),
-        ...(Object.keys(values.customFields).length > 0
-          ? { customFields: values.customFields as StepTaskInput['customFields'] }
-          : {}),
-      },
-    };
   }
 
   /**

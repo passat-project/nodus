@@ -9,9 +9,11 @@ import { outcomeStrings } from './ru-automation-outcome.js';
 import { pressStrings } from './ru-press.js';
 import { publishPreviewStrings } from './ru-automation-publish.js';
 import { settingsStrings } from './ru-automation-settings.js';
+import { startBranchStrings } from './ru-automation-start-branches.js';
 import { stepsStrings } from './ru-automation-steps.js';
 import { templateStrings } from './ru-automation-templates.js';
 import { rulesUiStrings } from './ru-automation-rules-ui.js';
+import { windowStrings } from './ru-automation-window.js';
 
 /** UI-строки раздела «Автоматизация» (#378, эпик #377; «Процессы» — #428,
  *  ADR-0024): библиотека типов процессов, редактор маршрутов на холсте,
@@ -200,56 +202,7 @@ export const automationStrings = {
     endDate: 'Крайний срок',
   },
   /** Раздел «Окно перехода» инспектора кнопки (#380). */
-  window: {
-    enable: 'Открывать окно',
-    titleLabel: 'Заголовок окна',
-    titleHint: 'По умолчанию — название кнопки',
-    titlePlaceholder: 'Название кнопки',
-    sections: {
-      registration: 'Регистрация',
-      fields: 'Поля задачи',
-      time: 'Трудозатраты',
-      result: 'Итог',
-      result_files: 'Файлы итога',
-      result_messages: 'Сообщения из чата как итог',
-      comment: 'Причина / комментарий',
-      delivery_mail: 'Отправка по электронной почте',
-      delivery_other: 'Отправка иным способом',
-      confirm_actor: 'Подтверждение подписавшего',
-      project_composition: 'Поля состава проекта',
-      folder_tree_preview: 'Дерево структуры',
-      starter_works: 'Стартовые работы',
-      page_break: 'Новая страница',
-    },
-    registrationHint:
-      'Корреспондент, подписант, их № и дата, тема, способ поступления, проект, адресат, срок ответа и атрибуты типа',
-    fieldsHint: 'Поле обязательно, если оно есть в условии «Заполнены поля»',
-    /** Подгруппа атрибутов в разделе «Поля» (#431). */
-    customFieldsGroup: 'Атрибуты',
-    customFieldsEmpty: 'Атрибутов пока нет — создайте их во вкладке «Атрибуты»',
-    fieldsLimit: 'В окне можно выбрать не больше 12 полей',
-    timeHint: 'Раздел обязателен, если у кнопки включено условие «Есть трудозатраты»',
-    resultHint: 'Раздел обязателен, если у кнопки включено условие «Есть итог»',
-    filesHint: 'При минимуме от 1 появляется условие «Приложены файлы итога»',
-    messagesHint: 'Исполнитель отмечает сообщения чата задачи как отчёт',
-    commentHint: 'Подпись видна в окне и в блоке перехода в чате',
-    label: 'Подпись',
-    labelPlaceholder: 'Например: Акт выполненных работ',
-    required: 'Обязательно',
-    gateHint: 'Без заполненного блока кнопка не переведёт задачу',
-    minFiles: 'Минимум файлов',
-    mode: 'Когда показывать',
-    modeIfEmpty: 'Если ещё не списаны',
-    modeIfEmptyShort: 'Если пусто',
-    modeIfEmptyHint: 'Показывать раздел, только когда время ещё не внесено',
-    modeAlways: 'Всегда',
-    modeAlwaysShort: 'Всегда',
-    modeAlwaysHint: 'Показывать раздел в каждом переходе',
-    preview: 'Посмотреть окно',
-    summaryOff: 'Выключено',
-    summaryOn: 'Включено',
-    summaryEmpty: 'Разделы не выбраны',
-  },
+  window: windowStrings,
   deleteTransition: 'Удалить кнопку',
   press: pressStrings.automation,
   creation: creationStrings,
@@ -270,41 +223,7 @@ export const automationStrings = {
     kindTransition: 'Кнопка перехода',
     kindAction: 'Действие',
     kindStart: 'Создание',
-    kindStartBranch: 'Ветка старта',
-    startBranchesTitle: 'Условные ветки старта',
-    startBranchesHint:
-      'Проверяются сверху вниз — сработает первая подходящая; если ни одна не подошла, задача пойдёт по маршруту «По умолчанию»',
-    startBranchesEmpty:
-      'Веток старта пока нет — все задачи идут в начальный статус по основной форме',
-    startBranchAdd: 'Добавить ветку',
-    startBranchDefault: 'По умолчанию',
-    startBranchCustomFormBadge: 'Своя форма',
-    startBranchName: 'Название ветки',
-    startBranchNamePlaceholder: 'Например: Неполная ставка',
-    startBranchTargetStage: 'Стартовый статус',
-    startBranchCondition: 'Условие ветки',
-    startBranchConditionHint:
-      'Формула должна возвращать «Истина» или «Ложь» (например: Текущий пользователь · {Ставка} < 1)',
-    startBranchConditionDialogTitle: 'Условие ветки старта',
-    startBranchConditionDialogHint:
-      'Проверяется при создании задачи — если формула вернёт «Истина», сработает эта ветка',
-    startBranchConditionPreviewHint: 'Результат условия: «Истина» или «Ложь»',
-    startBranchFormMode: 'Форма создания',
-    startBranchFormShared: 'Общая форма',
-    startBranchFormCustom: 'Своя форма',
-    startBranchFormCustomHint: 'Отдельная форма создания только для этой ветки',
-    startBranchFormCustomSelfHint:
-      'Условие зависит от полей самой заявки — форма открывается до ввода полей, поэтому доступна только общая форма',
-    startBranchOpenForm: 'Настроить форму ветки',
-    startBranchOpenDefaultForm: 'Открыть основную форму',
-    startBranchDelete: 'Удалить ветку',
-    startBranchDeleteTitle: 'Удалить ветку старта?',
-    startBranchDeleteHint: 'Условие ветки будет удалено. Существующие задачи не изменятся.',
-    startBranchDeleteCustomHint:
-      'Условие и отдельная форма создания этой ветки будут удалены. Существующие задачи не изменятся.',
-    startBranchMoveUp: 'Выше по приоритету',
-    startBranchMoveDown: 'Ниже по приоритету',
-    startBranchLimit: 'Максимум 10 веток старта',
+    ...startBranchStrings,
     stageGroup: 'Группа статуса',
     stageGroupWhy: 'От группы зависят просрочка, колонки «Канбана» и отчёты',
     canAnyFrom: 'Можно перейти из любого статуса',

@@ -1,47 +1,15 @@
-import { useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_COMPANY_TIMEZONE, companyDate, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 
-import { useAuthStore } from '../auth-store.js';
-import { useCreatableProcessTypes } from '../api/process-types-api.js';
-import { useCreateTask } from '../api/task-create.js';
-import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
-import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
-import { FileDropOverlay, useFileDrop } from '../chat/feed-dropzone.js';
+import { FileDropOverlay } from '../chat/feed-dropzone.js';
 import { FormStepperHeader, FormUnsavedCloseDialog } from '../forms/form-stepper.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
-import { useTaskCreateFiles } from './use-task-create-files.js';
 import { TaskCreateActions } from './task-create-actions.js';
-import { resolveTaskCreatePagination, TaskCreateDialogBody } from './task-create-dialog-body.js';
-import {
-  emptyDraft,
-  withChecklist,
-  type TaskCreateDraft,
-  type TaskCreatePrefill,
-} from './task-create-draft.js';
-import { type CreateFailure } from './task-create-errors.js';
-import { useIsMobile } from '../lib/use-mobile.js';
-import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
-import { useTaskCreateStructure } from './task-create-structure.js';
-import { useProjectPlaces } from './use-project-places.js';
-import { useResolvedCreation } from './use-resolved-creation.js';
-import { taskCreateSubmit } from './task-create-submit.js';
-import {
-  makeTaskCreateFileActions,
-  useTaskCreateAutoPrefill,
-} from './use-task-create-auto-prefill.js';
-import {
-  EMPTY_FORM,
-  computeTaskCreateState,
-  createTrackingRefs,
-  handleCreateDialogEscape,
-  pruneDraftForForm,
-  resolveEffectiveProjectContext,
-  resolveWindowTypeAndForm,
-  type TaskCreatePreview,
-} from './task-create-window-model.js';
+import { TaskCreateDialogBody } from './task-create-dialog-body.js';
+import { withChecklist, type TaskCreatePrefill } from './task-create-draft.js';
+import { handleCreateDialogEscape, type TaskCreatePreview } from './task-create-window-model.js';
+import { useTaskCreateWindowState } from './use-task-create-window-state.js';
 
 export type { TaskCreatePreview };
 
@@ -74,196 +42,56 @@ export function TaskCreateWindow({
   preview?: TaskCreatePreview;
   onClose: () => void;
 }) {
-  const queryClient = useQueryClient();
-  const authUser = useAuthStore((state) => state.user);
-  const companyTimezone = authUser?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE;
-  const companyToday = companyDate(new Date(), companyTimezone);
-  const canManage = useCanManageWorkflows();
-  const create = useCreateTask();
-  const { data: creatable, isLoading } = useCreatableProcessTypes();
-  const { data: definitions } = useCustomFieldDefinitions('task');
-  const initial = useMemo(() => emptyDraft(prefill ?? {}), [prefill]);
-  const [draft, setDraft] = useState<TaskCreateDraft>(initial);
-  const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(new Set());
-  const [failure, setFailure] = useState<CreateFailure | null>(null);
-  const [checklistOpen, setChecklistOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [pageIndex, setPageIndex] = useState(0);
-  const [closeConfirm, setCloseConfirm] = useState(false);
-  /** Отслеживание смены ветки старта (смена проекта/папки): сохраняет общие поля и перезапускает префилл. */
-  const [branchTrack, setBranchTrack] = useState<{ key: string | null; seq: number }>({
-    key: null,
-    seq: 0,
-  });
-  const createFiles = useTaskCreateFiles();
-  const projectId = (draft.values.project as string | undefined) ?? prefill?.projectId;
-  const structure = useTaskCreateStructure(projectId, prefill?.parentId);
-  // «Где создаётся» (#665): место решает, какие типы предлагать, и
-  // подставляет единственный проект под тип.
-  const projectPlaces = useProjectPlaces();
-  // След формульного префилла (Р12) и автоподстановок: сбрасывается при
-  // каждом открытии окна (A8-4).
-  const trackingRef = useRef(createTrackingRefs());
-
-  // Чистое окно при каждом открытии и смене заполнения (плюсик другой
-  // колонки) — рендер-тайм сброс, канон React (аудит #45). `seq` — сигнал
-  // «черновик пересоздан»: эффект префилла обязан примениться заново, иначе
-  // после переоткрытия окно останется без формульных значений.
-  const [shownFor, setShownFor] = useState({ open, initial, seq: 0 });
-  // Сброс в этом же рендере: `draft` ещё старый, поэтому блок подстановки
-  // типа ниже обязан молчать — иначе он затрёт `initial` (проект из префилла)
-  // и окно покажет «Без проекта».
-  const resetPending = shownFor.open !== open || (open && shownFor.initial !== initial);
-  if (resetPending) {
-    setShownFor({ open, initial, seq: shownFor.seq + 1 });
-    if (open) {
-      setDraft(initial);
-      setInvalidKeys(new Set());
-      setFailure(null);
-      setChecklistOpen(false);
-      setExpanded(false);
-      setPageIndex(0);
-      setCloseConfirm(false);
-      setBranchTrack({ key: null, seq: 0 });
-      trackingRef.current = createTrackingRefs();
-    }
-  }
-
-  // Предпросмотр редактора показывает выбранный тип всегда: место ещё не
-  // выбрано, фильтровать нечего (#665).
-  const baseResolved = resolveWindowTypeAndForm({
-    creatable,
-    preview,
+  const {
+    canManage,
+    companyToday,
+    createPending,
     draft,
-    nodes: structure.nodes,
+    checklistOpen,
+    setChecklistOpen,
+    setExpanded,
+    setPageIndex,
+    setInvalidKeys,
+    closeConfirm,
+    setCloseConfirm,
     projectId,
     projectPlaces,
-    preferredTypeId: prefill?.typeId ?? null,
-  });
-  const { types, shownType, synced } = baseResolved;
-  if (open && !preview && !resetPending && synced) {
-    trackingRef.current.autoType = synced.autoType;
-    setDraft(synced.draft);
-  }
-  const resolved = useResolvedCreation({
-    enabled: open && !preview && !resetPending,
-    type: shownType,
-    projectId,
-    nodeId: draft.nodeId,
-    parentId: prefill?.parentId ?? null,
-  });
-  const form =
-    preview?.form ?? (resolved.active ? (resolved.data?.form ?? EMPTY_FORM) : baseResolved.form);
-  const resolvedKey =
-    resolved.active && resolved.data
-      ? `${shownType?.id ?? ''}:${resolved.data.branchId ?? '__default__'}`
-      : null;
-  if (
-    open &&
-    !preview &&
-    !resetPending &&
-    resolvedKey !== null &&
-    resolvedKey !== branchTrack.key
-  ) {
-    const switched = branchTrack.key !== null;
-    setBranchTrack({ key: resolvedKey, seq: branchTrack.seq + 1 });
-    if (switched && resolved.data) {
-      trackingRef.current.autoFilled = {};
-      setDraft((prev) => pruneDraftForForm(prev, resolved.data!.form));
-      setInvalidKeys(new Set());
-      setPageIndex(0);
-    }
-  }
-  const typesLoading = !preview && isLoading;
-  const formLoading = typesLoading || resolved.isLoading;
-  const { formulaProjectId, structureMatchesProject, shownStructure } =
-    resolveEffectiveProjectContext(form, projectId, structure);
-  const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
-  useTaskCreateAutoPrefill({
-    open,
-    preview: Boolean(preview),
-    seq: shownFor.seq + branchTrack.seq,
-    form,
-    hostKind: shownType?.category === 'letter' ? 'letter' : 'task',
-    formulaProjectId,
-    nodeId: structureMatchesProject ? draft.nodeId : null,
-    parentId: prefill?.parentId ?? null,
-    fieldDefs,
-    authorDepartmentId: authUser?.departmentId,
     trackingRef,
-    setDraft,
-    resetCreateFiles: createFiles.reset,
-  });
-
-  const {
+    types,
+    shownType,
+    resolved,
+    form,
+    typesLoading,
+    formLoading,
+    shownStructure,
+    fieldDefs,
     pastDateKeys,
     shownInvalidKeys,
     canSubmit,
     missingText,
     missingCount,
-    dirty: draftDirty,
-  } = computeTaskCreateState({
-    shownType,
-    form,
-    draft,
-    initial,
-    autoTypeId: trackingRef.current.autoType,
-    fieldDefs,
-    invalidKeys,
-    structureRequired: shownStructure.required,
-    structureLoading: shownStructure.loading,
-    preview: Boolean(preview),
-    companyTimezone,
-  });
-  const dirty = draftDirty || createFiles.files.length > 0;
-  const filesEnabled = !preview && form.chips.includes('files');
-  const fileDrop = useFileDrop(createFiles.addFiles, !filesEnabled || createFiles.uploading);
-
-  const { submit, retryCreate, editDraft } = taskCreateSubmit({
-    create,
-    draft,
-    prefill,
-    form,
-    canSubmit,
-    setDraft,
-    setFailure,
-    setInvalidKeys,
-    queryClient,
-    onClose,
-    uploadFiles:
-      filesEnabled && createFiles.files.length > 0 ? createFiles.uploadToTask : undefined,
-  });
-
-  const { fixable, notice, fixing, fixAndCreate } = useTaskCreateSecretFix({
-    failure,
-    create,
-    retryCreate,
-  });
-
-  const isMobile = useIsMobile();
-  const compact = isMobile && !expanded;
-  const { pages, safePageIndex, pageForm, isLastPage, widthClass } = useMemo(
-    () => resolveTaskCreatePagination(form, compact, pageIndex),
-    [form, compact, pageIndex],
-  );
-
-  const { requestClose, goNextPage, fileBodyProps, resolveSubmit } = makeTaskCreateFileActions({
-    createFiles,
-    onCreated: prefill?.onCreated,
-    onClose,
-    preview: Boolean(preview),
     dirty,
-    createPending: create.isPending,
-    setCloseConfirm,
-    shownType,
+    fileDrop,
+    submit,
+    editDraft,
+    failure,
+    fixable,
+    notice,
+    fixing,
+    fixAndCreate,
+    isMobile,
+    compact,
+    pages,
     safePageIndex,
-    pagesCount: pages.length,
-    form,
     pageForm,
-    draft,
-    setInvalidKeys,
-    setPageIndex,
-  });
+    isLastPage,
+    widthClass,
+    createFiles,
+    requestClose,
+    goNextPage,
+    fileBodyProps,
+    resolveSubmit,
+  } = useTaskCreateWindowState({ open, prefill, preview, onClose });
 
   return (
     <>
@@ -350,7 +178,7 @@ export function TaskCreateWindow({
                 !canSubmit ||
                 formLoading ||
                 resolved.isError ||
-                create.isPending ||
+                createPending ||
                 createFiles.uploading ||
                 Boolean(createFiles.createdTask) ||
                 fixing

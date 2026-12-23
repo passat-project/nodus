@@ -1,23 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { bindingsOf, checkWorkflowDocument } from '@nodus/contracts';
 import type { ProcessCategory, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
 import { workflowKeys } from '../../../../shared/workflow/workflow-api.js';
-import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { projectsAvailable } from '../../../../shared/api/projects-available.js';
-import { ROUTE_GEOMETRY } from '../../../../shared/flow/route-layout.js';
-import { usePublishWorkflow, useStageNames } from '../../api/automation-api.js';
-import { useConditionFacts } from '../../api/condition-facts.js';
+import { usePublishWorkflow } from '../../api/automation-api.js';
 import { useCanManageWorkflows } from '../../lib/use-can-manage-workflows.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { useLayoutAutosave } from '../../model/use-layout-autosave.js';
 import { AddTransitionPopover } from './add-transition-popover.js';
 import { NavigationGuard, RouteEditorBanners } from './editor-parts.js';
 import { EditorPanel } from './panel/editor-panel.js';
-import { SIDE_PANEL_WIDTH } from '../../../../shared/ui/panel/side-panel.js';
 import { PublishDialog } from './publish-dialog.js';
 import { RouteCanvas } from './route-canvas.js';
+import {
+  computeNewStagePosition,
+  navigateToRouteProblem,
+  useRouteEditorChecks,
+} from './route-editor-helpers.js';
 import type { RouteEditorSchemeLayer } from './route-editor-overlay.types.js';
 import { RouteBarPortals, type RouteBarHosts } from './route-toolbar.js';
 
@@ -106,86 +105,13 @@ function RouteEditorInner({
   // Расстановка холста сохраняется сама — без черновика и новой версии.
   useLayoutAutosave(workflow.id, canManage);
 
-  // Атрибуты в окне, гейтах и форме создания (#431, #432): неизвестный —
-  // ошибка публикации, чужой типу — ошибка; факты — из реестра атрибутов
-  // и привязок типа. «Существует» — ВЕСЬ реестр портала, как на сервере
-  // (`customFieldFactsOf`): условие «Значение поля» у проекта и папок
-  // ссылается на атрибуты проекта и папок, и редактор не должен считать их
-  // удалёнными (#1076).
-  const { data: customFieldDefinitions } = useCustomFieldDefinitions();
-  const customFieldFacts = useMemo(() => {
-    if (!customFieldDefinitions) return undefined;
-    const active = new Set(customFieldDefinitions.map((d) => d.id));
-    const inType = new Set(
-      customFieldDefinitions
-        .filter((d) =>
-          type.category === 'project'
-            ? bindingsOf(d).projectTypeIds.includes(type.id)
-            : bindingsOf(d).processTypeIds.includes(type.id),
-        )
-        .map((d) => d.id),
-    );
-    return { active, inType };
-  }, [customFieldDefinitions, type.category, type.id]);
-  const definitions = useMemo(
-    () => customFieldDefinitions?.map(({ id, type: t, settings }) => ({ id, type: t, settings })),
-    [customFieldDefinitions],
-  );
-  // Мягкий каталог имён статусов (#430): подсказки и warning-и имён.
-  const { data: stageNames = [], isLoading: stageNamesLoading } = useStageNames(
-    type.category,
-    workflow.id,
+  const { stageNames, stageNamesLoading, problems, problemStageIds } = useRouteEditorChecks({
+    type,
+    workflowId: workflow.id,
+    doc,
+    baseline,
     canManage,
-  );
-  const stageNameFacts = useMemo(
-    () => (type.isSystem ? [] : stageNames.map(({ systemState, name }) => ({ systemState, name }))),
-    [stageNames, type.isSystem],
-  );
-  // Warning-и имён — только для новых и переименованных статусов (#430):
-  // копия каталога и неизменённые статусы не шумят.
-  const stageNameStageIds = useMemo(() => {
-    if (type.isSystem) return new Set<string>();
-    const before = new Map(baseline.stages.map((s) => [s.id, s.name.trim()]));
-    return new Set(doc.stages.filter((s) => before.get(s.id) !== s.name.trim()).map((s) => s.id));
-  }, [baseline, doc.stages, type.isSystem]);
-  // Живые типы/стадии/виды папок для проверок общей выборки (#635): мёртвая
-  // ссылка ловится в редакторе теми же кодами, что и на публикации.
-  // Временный черновик создаваемого действия исключён до нажатия «Создать»,
-  // чтобы на фоне не мигали ошибки пустого окна и красная рамка статуса.
-  const creatingActionId = useRouteDocStore((s) => s.creatingAction?.id ?? null);
-  const checkedDoc = useMemo(
-    () =>
-      creatingActionId
-        ? { ...doc, actions: (doc.actions ?? []).filter((a) => a.id !== creatingActionId) }
-        : doc,
-    [doc, creatingActionId],
-  );
-  const conditionFacts = useConditionFacts(checkedDoc, type.id);
-  const problems = useMemo(
-    () =>
-      checkWorkflowDocument(checkedDoc, {
-        customFields: customFieldFacts,
-        category: type.category,
-        definitions,
-        projectsAvailable: projectsAvailable(),
-        stageNameFacts,
-        stageNameStageIds,
-        ...conditionFacts,
-      }),
-    [
-      checkedDoc,
-      customFieldFacts,
-      definitions,
-      type.category,
-      stageNameFacts,
-      stageNameStageIds,
-      conditionFacts,
-    ],
-  );
-  const problemStageIds = useMemo(
-    () => new Set(problems.filter((p) => p.stageId).map((p) => p.stageId as string)),
-    [problems],
-  );
+  });
 
   const anyDirty = dirty || Boolean(schemeLayer?.dirty);
   // Несохранённые правки: предупреждение при закрытии вкладки.
@@ -201,44 +127,27 @@ function RouteEditorInner({
   const addStage = () => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const visible = panelOpen
-      ? rect.width
-      : Math.max(rect.width - SIDE_PANEL_WIDTH, rect.width / 2);
-    const center = screenToFlowPosition({
-      x: rect.left + visible / 2,
-      y: rect.top + rect.height / 2,
-    });
-    const { stageWidth: w, stageHeight: h, rowGap } = ROUTE_GEOMETRY;
     const taken = Object.values(useRouteDocStore.getState().document.layout?.stages ?? {});
-    const position = { x: center.x - w / 2, y: center.y - h / 2 };
-    while (taken.some((p) => Math.abs(p.x - position.x) < w && Math.abs(p.y - position.y) < h)) {
-      position.y += h + rowGap / 2;
-    }
+    const position = computeNewStagePosition({
+      rect,
+      panelOpen,
+      taken,
+      screenToFlowPosition,
+    });
     schemeLayer?.overlay.onClearSelection?.();
     useRouteDocStore.getState().addStage('active', position);
   };
 
   const onProblemClick = (problem: WorkflowProblem) => {
-    const store = useRouteDocStore.getState();
-    schemeLayer?.overlay.onClearSelection?.();
-    if (problem.creationField) {
-      if (problem.branchId) onOpenForm?.(problem.creationField, problem.branchId);
-      else onOpenForm?.(problem.creationField);
-      return;
-    }
-    if (problem.branchId && problem.code === 'start_branch_form_missing') {
-      onOpenForm?.(undefined, problem.branchId);
-      return;
-    }
-    if (problem.ruleId) {
-      onOpenRule?.(problem.ruleId);
-      return;
-    }
-    if (form !== undefined) onOpenRoute?.();
-    if (problem.branchId) store.select({ kind: 'start_branch', id: problem.branchId });
-    else if (problem.actionId) store.select({ kind: 'action', id: problem.actionId });
-    else if (problem.transitionId) store.select({ kind: 'transition', id: problem.transitionId });
-    else if (problem.stageId) store.select({ kind: 'stage', id: problem.stageId });
+    navigateToRouteProblem({
+      problem,
+      hasForm: form !== undefined,
+      onOpenForm,
+      onOpenRoute,
+      onOpenRule,
+      onSelect: (sel) => useRouteDocStore.getState().select(sel),
+      onClearOverlaySelection: schemeLayer?.overlay.onClearSelection,
+    });
   };
 
   const banners = (

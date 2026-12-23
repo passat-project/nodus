@@ -1,3 +1,5 @@
+import { employeeSystemFieldStrings, recordUserRoleStrings } from './ru-formulas-employee.js';
+
 /**
  * UI-строки формул в ячейках атрибутов (#632, ADR-0037 п.3): редактор
  * формул, ячейка со значком fx, атрибутные колонки видов, диалог переноса,
@@ -101,28 +103,7 @@ export const formulasStrings = {
       createdAt: 'Строка создана',
       createdBy: 'Автор строки',
     },
-    employee: {
-      displayName: 'ФИО',
-      firstName: 'Имя',
-      lastName: 'Фамилия',
-      middleName: 'Отчество',
-      email: 'Эл. почта',
-      mobilePhone: 'Телефон',
-      city: 'Город',
-      officeLocation: 'Офис / кабинет',
-      workdayStart: 'Начало рабочего дня',
-      gender: 'Пол',
-      status: 'Статус сотрудника',
-      departmentName: 'Подразделение (название)',
-      position: 'Должность',
-      isRemote: 'Удалённая работа',
-      workRate: 'Ставка',
-      hiredAt: 'Дата найма',
-      birthDate: 'Дата рождения',
-      department: 'Подразделение',
-      manager: 'Руководитель',
-      roles: 'Роли',
-    },
+    employee: employeeSystemFieldStrings,
   },
   /** Формула типа/вида: блок в настройках места и его диалог. */
   typeFormula: {
@@ -152,15 +133,7 @@ export const formulasStrings = {
   sources: {
     self: 'Эта запись',
     currentUser: 'Текущий пользователь',
-    recordUserRoles: {
-      creator: 'Автор',
-      assignee: 'Ответственный',
-      executor: 'Исполнитель письма',
-      resolver: 'Расписавший',
-      addressee: 'Адресат письма',
-      manager: 'Руководитель проекта',
-      createdBy: 'Автор строки',
-    },
+    recordUserRoles: recordUserRoleStrings,
     parent: 'Родительская задача',
     folderNearest: 'Ближайшая папка',
     folderChain: 'Цепочка папок',

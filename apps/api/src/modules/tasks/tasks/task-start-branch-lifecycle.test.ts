@@ -1,13 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  effectiveTaskCreationForm,
-  ErrorCode,
-  normalizeTypeConfig,
-  type CreationForm,
-  type FormulaNode,
-  type ProcessType,
-  type WorkflowStartBranch,
-} from '@nodus/contracts';
+import { effectiveTaskCreationForm, ErrorCode, type WorkflowStartBranch } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
@@ -17,10 +9,7 @@ import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field
 import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import type { NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
-import type {
-  CatalogStage,
-  ProcessCatalogReader,
-} from '../../workflows/ports/process-catalog-reader.port.js';
+import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import type { RelationsRepository } from '../activity/relations.repository.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
@@ -32,6 +21,21 @@ import type { TaskCreationScope } from './task-creation-scope.service.js';
 import type { TaskFactsRepository } from './task-facts.repository.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { TasksRepository } from './tasks.repository.js';
+import {
+  BRANCH_PART_TIME,
+  CF_DATE,
+  CF_HOURS,
+  FULL_TIME_FORM,
+  OLYA_ID,
+  PART_TIME_FORM,
+  STAGE_CONFIRM,
+  START_BRANCH_STAGES,
+  TASK_ID,
+  TYPE_ID,
+  WF_ID,
+  WORK_RATE_LT_1,
+  makeStartBranchType,
+} from './task-create-start-branches.test-helper.js';
 
 /**
  * Жизненный цикл пиннинга ветки старта задачи (#1808 Р6, Р8):
@@ -41,96 +45,7 @@ import { TasksRepository } from './tasks.repository.js';
  * - `TasksRepository.setType`: сброс `creationBranchId = null` при смене типа.
  */
 
-const TYPE_ID = '11111111-1111-4111-8111-111111111111';
-const WF_ID = '22222222-2222-4222-8222-222222222222';
-const STAGE_APPROVE = '33333333-3333-4333-8333-333333333331';
-const STAGE_CONFIRM = '33333333-3333-4333-8333-333333333332';
-const BRANCH_PART_TIME = '44444444-4444-4444-8444-444444444441';
-const CF_DATE = '55555555-5555-4555-8555-555555555551';
-const CF_HOURS = '55555555-5555-4555-8555-555555555552';
-const OLYA_ID = '66666666-6666-4666-8666-666666666661';
-const TASK_ID = '88888888-8888-4888-8888-888888888881';
-
-const FULL_TIME_FORM: CreationForm = {
-  fields: [
-    {
-      key: `cf.${CF_DATE}`,
-      label: 'Дата переработки',
-      required: true,
-      preset: null,
-      minDate: 'today',
-    },
-  ],
-  chips: [],
-};
-
-const PART_TIME_FORM: CreationForm = {
-  fields: [
-    { key: `cf.${CF_DATE}`, label: 'Дата переработки', required: true, preset: null },
-    { key: `cf.${CF_HOURS}`, label: 'Трудозатраты', required: true, preset: null },
-  ],
-  chips: [],
-};
-
-const WORK_RATE_LT_1: FormulaNode = {
-  kind: 'op',
-  op: 'lt',
-  args: [
-    { kind: 'system', source: { kind: 'current_user' }, entity: 'employee', key: 'workRate' },
-    { kind: 'literal', value: 1 },
-  ],
-};
-
-const STAGES: CatalogStage[] = [
-  {
-    id: STAGE_APPROVE,
-    workflowId: WF_ID,
-    code: null,
-    name: 'На разрешении',
-    color: 'info',
-    systemState: 'backlog',
-    outcome: null,
-    isInitial: true,
-    sortOrder: 0,
-    archivedAt: null,
-  },
-  {
-    id: STAGE_CONFIRM,
-    workflowId: WF_ID,
-    code: null,
-    name: 'На подтверждении',
-    color: 'warning',
-    systemState: 'done',
-    outcome: null,
-    isInitial: false,
-    sortOrder: 1,
-    resultIssued: true,
-    archivedAt: null,
-  },
-];
-
-function makeType(startBranches: WorkflowStartBranch[]): ProcessType {
-  return {
-    id: TYPE_ID,
-    code: 'overtime',
-    name: 'Переработка',
-    category: 'task',
-    direction: null,
-    icon: 'calendar-clock',
-    color: 'warning',
-    description: '',
-    creatable: true,
-    isSystem: false,
-    sortOrder: 0,
-    archivedAt: null,
-    workflowId: WF_ID,
-    config: normalizeTypeConfig({}),
-    creationForm: FULL_TIME_FORM,
-    startBranches,
-    viewer: { canView: true, canCreate: true },
-    numbering: null,
-  };
-}
+const STAGES = START_BRANCH_STAGES.slice(0, 2);
 
 describe('Жизненный цикл creationBranchId и TaskStepCreator (#1808 Р6, Р8)', () => {
   const partBranch: WorkflowStartBranch = {
@@ -143,7 +58,7 @@ describe('Жизненный цикл creationBranchId и TaskStepCreator (#1808
   };
 
   it('PATCH старой заявки Оли держит правила её ветки; удалённая ветка откатывается на базовую', async () => {
-    const type = makeType([partBranch]);
+    const type = makeStartBranchType([partBranch]);
     const existingTask = {
       id: TASK_ID,
       number: 101,
@@ -218,11 +133,13 @@ describe('Жизненный цикл creationBranchId и TaskStepCreator (#1808
     ).resolves.toBeDefined();
 
     // Удалённая ветка откатывается на базовую форму.
-    expect(effectiveTaskCreationForm(makeType([]), BRANCH_PART_TIME)).toEqual(FULL_TIME_FORM);
+    expect(effectiveTaskCreationForm(makeStartBranchType([]), BRANCH_PART_TIME)).toEqual(
+      FULL_TIME_FORM,
+    );
   });
 
   it('TaskStepCreator: button пробрасывает actor+trustHost:true, а фоновое rule передаёт actor:undefined', async () => {
-    const type = makeType([partBranch]);
+    const type = makeStartBranchType([partBranch]);
     const evaluateBatch = vi.fn(async () => [{ value: true, error: null }]);
     const profiles = {
       filterActiveUserIds: vi.fn(async (ids: string[]) => ids),

@@ -1,7 +1,6 @@
 import {
   effectiveCreationForm,
   ErrorCode,
-  isPreOpenBranchCondition,
   isTitleHidden,
   TASK_EVENTS,
   type CreateTaskBody,
@@ -13,10 +12,6 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
-import {
-  NIL_SYNTHETIC_HOST_ID,
-  selectMatchingStartBranch,
-} from '../../../core/workflows/start-branch-select.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import type { FormulaTitleEvaluator } from '../../custom-fields/ports/formula-title.port.js';
@@ -31,12 +26,13 @@ import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
 import type { TaskHoldersService } from '../holders/task-holders.service.js';
-import {
-  invalidateAllTaskDecidersCaches,
-  type TaskDeciders,
-} from '../access/task-deciders.service.js';
+import type { TaskDeciders } from '../access/task-deciders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { assertInitialStageReadOnlyFields } from './task-field-locks.guard.js';
+import { resolvePhaseBStartBranch } from './task-create-branch.helper.js';
+import {
+  finalizeCreatedNumbersAndTitle,
+  resolveStartStageDeciders,
+} from './task-create-finalize.helper.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
@@ -214,66 +210,29 @@ export async function createTaskInTx(
   // Фаза B выбора ветки старта (#1808 Р8): если у маршрута есть ветки с
   // условиями по полям самой создаваемой задачи (`!isPreOpenBranchCondition`),
   // прогоняем полный список веток поверх `customFields` и всех полей тела.
-  const now = new Date();
   const preBranch = plan.preBranch ?? null;
-  const startBranches = type.startBranches ?? [];
-  const hasSelfBranches = startBranches.some(
-    (branch) => !isPreOpenBranchCondition(branch.condition),
-  );
   const branchActor = 'branchActor' in plan ? plan.branchActor : plan.actor;
-  let finalBranch: WorkflowStartBranch | null = preBranch;
-  if (hasSelfBranches && deps.formulas?.evaluateBatch) {
-    const outcomes = await deps.formulas.evaluateBatch(
-      'task',
-      NIL_SYNTHETIC_HOST_ID,
-      startBranches.map((branch) => branch.condition),
-      {
-        actor: branchActor,
-        trustHost: true,
-        tx,
-        hostData: {
-          kind: 'task',
-          id: NIL_SYNTHETIC_HOST_ID,
-          values: customFields,
-          system: {
-            title: body.title,
-            number: null,
-            deadline: body.deadline ?? null,
-            createdAt: now.toISOString(),
-            stage: null,
-            assignee: plan.assigneeId,
-            creator: plan.authorId,
-          },
-          projectId: body.projectId ?? null,
-          parentId: body.parentId ?? null,
-          nodeId: body.nodeId ?? null,
-          placeId: typeId,
-          confidential: Boolean(plan.confidential),
-        },
-      },
-    );
-    finalBranch = selectMatchingStartBranch(startBranches, outcomes, {
-      workflowId: type.workflowId,
+  const { startStage, targetIsInitial, requested, creationBranchId, completedAt, resultIssuedAt } =
+    await resolvePhaseBStartBranch({
+      tx,
+      type,
+      body,
+      rawInput: plan.rawInput,
+      activeForm,
+      customFields,
+      authorId: plan.authorId,
+      assigneeId: plan.assigneeId,
+      preBranch,
+      workflowStages: plan.workflowStages,
+      initial: plan.initial,
+      requested: plan.requested,
+      targetIsInitial: plan.targetIsInitial,
+      assertProjectVisible: plan.assertProjectVisible,
+      confidential: plan.confidential,
+      branchActor,
+      formulas: deps.formulas,
       logger: deps.logger,
     });
-  }
-  const matchedStage = finalBranch
-    ? (plan.workflowStages?.find((stage) => stage.id === finalBranch.toStageId) ?? null)
-    : null;
-  const startStage = matchedStage ?? plan.initial;
-  // Условная ветка имеет приоритет над `body.stageId` (например, с колонки канбана, #1808 Р8).
-  const targetIsInitial = matchedStage ? true : plan.targetIsInitial;
-  const requested = matchedStage ? null : plan.requested;
-  // В пользовательской двери проверяем `readOnlyFields` именно выбранного стартового статуса (#1808 Р8).
-  if (plan.assertProjectVisible) {
-    assertInitialStageReadOnlyFields(startStage.readOnlyFields, plan.rawInput ?? body, activeForm);
-  }
-  // Пиннинг ветки (#1808 Р6): если форма была `custom` от `preBranch`, закрепляем её,
-  // чтобы последующие `PATCH` держали правила той же формы.
-  const creationBranchId =
-    preBranch?.formMode === 'custom' ? preBranch.id : (finalBranch?.id ?? null);
-  const completedAt = startStage.systemState === 'closed' ? now : null;
-  const resultIssuedAt = startStage.resultIssued ? now : null;
 
   // Для пользовательской двери (`assertProjectVisible === true`) или типа со скрытым
   // заголовком и формулой названия (`titleFormula`, #557) заголовок вычисляется сервером
@@ -304,76 +263,22 @@ export async function createTaskInTx(
     tx,
   );
   await deps.checklist.createInitial(tx, created.id, body.checklist ?? []);
-  const numbers = await numberPlan.issue(tx, created.id);
-  let withNumbers: Record<string, unknown> =
-    Object.keys(numbers).length > 0 ? { ...customFields, ...numbers } : { ...customFields };
-  let fieldsUpdated = Object.keys(numbers).length > 0;
-  if (fieldsUpdated) {
-    // Записываем выданные номера до вычисления формул привязки, чтобы формулы их видели.
-    await deps.repo.updateFields(tx, created.id, { customFields: withNumbers as never });
-  }
-  // BIZ-08: материализуем формулы привязки типа в `custom_fields` при создании задачи.
-  if (deps.formulas?.computeBindingValues) {
-    const bound = await deps.formulas.computeBindingValues(tx, 'task', created.id, {
-      placeId: typeId,
-    });
-    if (bound.changedFields.length > 0) {
-      withNumbers = { ...withNumbers };
-      for (const fieldId of bound.changedFields) {
-        const val = bound.values[fieldId];
-        if (val !== null && val !== undefined) withNumbers[fieldId] = val;
-        else delete withNumbers[fieldId];
-      }
-      fieldsUpdated = true;
-    }
-  }
-  let resolvedTitle = created.title;
-  if (needsAutoTitle) {
-    // Скрытое название (#437, #1808): вычисляем формулу активной формы уже после
-    // сохранения полей и выдачи системного/кастомных номеров; при пустоте/ошибке — «Тип №номер».
-    const evaluated =
-      activeForm.titleFormula && deps.titleEvaluator
-        ? await deps.titleEvaluator.evaluateTitle(
-            {
-              ast: activeForm.titleFormula,
-              hostKind: 'task',
-              hostData: {
-                kind: 'task',
-                id: created.id,
-                values: withNumbers as typeof customFields,
-                system: {
-                  title: type.name,
-                  number: created.number,
-                  deadline: created.deadline?.toISOString() ?? null,
-                  createdAt: created.createdAt.toISOString(),
-                  stage: startStage.name,
-                  assignee: plan.assigneeId,
-                  creator: plan.authorId,
-                },
-                projectId: created.projectId,
-                parentId: created.parentId,
-                nodeId: created.nodeId,
-                placeId: typeId,
-                confidential: created.confidential,
-              },
-              actor: plan.actor,
-            },
-            tx,
-          )
-        : null;
-    resolvedTitle = (evaluated ?? `${type.name} №${created.number}`).slice(0, 200);
-  }
-  if (fieldsUpdated || needsAutoTitle) {
-    await deps.repo.updateFields(tx, created.id, {
-      ...(fieldsUpdated ? { customFields: withNumbers as never } : {}),
-      ...(needsAutoTitle ? { title: resolvedTitle } : {}),
-    });
-  }
-  const task: CreatedTaskRow = {
-    ...created,
-    ...(fieldsUpdated ? { customFields: withNumbers as never } : {}),
-    ...(needsAutoTitle ? { title: resolvedTitle } : {}),
-  };
+  const task = await finalizeCreatedNumbersAndTitle({
+    tx,
+    repo: deps.repo,
+    formulas: deps.formulas,
+    titleEvaluator: deps.titleEvaluator,
+    type,
+    created,
+    customFields,
+    issueNumbers: (t, id) => numberPlan.issue(t, id),
+    needsAutoTitle,
+    activeForm,
+    startStageName: startStage.name,
+    assigneeId: plan.assigneeId,
+    authorId: plan.authorId,
+    actor: plan.actor,
+  });
   let finalStage: { id: string; systemState: string; outcome: string | null } = startStage;
   if (!targetIsInitial && requested) {
     if (!deps.engine) {
@@ -403,33 +308,17 @@ export async function createTaskInTx(
   // Решающие стартового статуса (#1616, #1808): если задача осталась в стартовой
   // стадии (`open`/`done`, не `closed` и не уехала переходом `engine.execute`),
   // вычисляем внешних решающих (`action.decision`) и ролевых держателей кнопок (`task.stage_action`).
-  const deciderIds =
-    targetIsInitial && finalStage.systemState !== 'closed' && deps.deciders
-      ? (
-          await deps.deciders.idsForStage(
-            tx,
-            {
-              id: task.id,
-              workflowId: task.workflowId,
-              stageId: startStage.id,
-              systemState: startStage.systemState,
-              creatorId: plan.authorId,
-              assigneeId: plan.assigneeId,
-              projectId: task.projectId,
-              confidential: task.confidential,
-              customFields: (task.customFields ?? {}) as Record<string, unknown>,
-            },
-            { id: startStage.id, systemState: startStage.systemState },
-          )
-        ).slice(0, 200)
-      : [];
-  const deciderSet = new Set(deciderIds);
-  const roleActionUserIds =
-    targetIsInitial && finalStage.systemState !== 'closed' && holdersDiff
-      ? holdersDiff.added.filter((uid) => !deciderSet.has(uid)).slice(0, 200)
-      : [];
-  // Новая задача может сразу появиться у решающих — post-commit сброс TTL-кэша (#1616).
-  if (deciderIds.length > 0) invalidateAllTaskDecidersCaches(deciderIds);
+  const { deciderIds, roleActionUserIds } = await resolveStartStageDeciders({
+    tx,
+    targetIsInitial,
+    finalSystemState: finalStage.systemState,
+    startStage,
+    task,
+    authorId: plan.authorId,
+    assigneeId: plan.assigneeId,
+    deciders: deps.deciders,
+    holdersAdded: holdersDiff?.added,
+  });
   const parentAudience =
     task.parentId && typeof deps.repo.parentAudienceIds === 'function'
       ? await deps.repo.parentAudienceIds(tx, task.parentId)

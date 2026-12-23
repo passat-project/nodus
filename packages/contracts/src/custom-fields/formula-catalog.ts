@@ -1,14 +1,19 @@
 import type { CustomFieldType } from './custom-field.schemas.js';
 import type {
   FormulaAggregateFn,
-  FormulaEntity,
   FormulaFunctionId,
   FormulaHostKind,
   FormulaSelector,
   FormulaSource,
   FormulaValueType,
-  RecordUserRole,
 } from './formula.js';
+import {
+  FORMULA_EMPLOYEE_SYSTEM_FIELDS,
+  FORMULA_RECORD_USER_ROLES,
+  type FormulaSystemFieldSpec,
+} from './formula-catalog-employee.js';
+
+export { FORMULA_RECORD_USER_ROLES, type FormulaSystemFieldSpec };
 
 /**
  * Каталог языка формул (#632, Р2): функции с сигнатурами, агрегаты, матрица
@@ -145,17 +150,6 @@ export const FORMULA_SINGLE_VALUE_SOURCES: readonly FormulaSource['kind'][] = [
   'current_user',
   'record_user',
 ];
-
-/** Допустимые роли `record_user` для каждого носителя формулы (#1808 Р2). */
-export const FORMULA_RECORD_USER_ROLES: Readonly<
-  Record<FormulaHostKind, readonly RecordUserRole[]>
-> = {
-  task: ['creator', 'assignee'],
-  letter: ['executor', 'resolver', 'addressee'],
-  project: ['manager'],
-  registry_row: ['createdBy'],
-  node: [],
-};
 
 /** Агрегаты: нужен ли атрибут выборки, нужен ли фильтр и какой тип даёт
  *  результат. «Все/хотя бы одна» — про условие выборки (filter), а не про
@@ -300,12 +294,6 @@ export const FORMULA_LIMITS = {
 /** Системные поля, доступные формулам (#632): адресуются `entity:key` и
  *  читаются у записи-источника (self, родитель, папка, проект, ссылка).
  *  Список закрыт и расширяется вместе с DTO сущностей. */
-export interface FormulaSystemFieldSpec {
-  entity: FormulaEntity;
-  key: string;
-  type: FormulaValueType;
-}
-
 export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'task', key: 'title', type: 'string' },
   { entity: 'task', key: 'number', type: 'number' },
@@ -337,27 +325,7 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'node', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdBy', type: 'ref' },
-  // Системные поля профиля сотрудника (#1808 Р1, 20 полей).
-  { entity: 'employee', key: 'displayName', type: 'string' },
-  { entity: 'employee', key: 'firstName', type: 'string' },
-  { entity: 'employee', key: 'lastName', type: 'string' },
-  { entity: 'employee', key: 'middleName', type: 'string' },
-  { entity: 'employee', key: 'email', type: 'string' },
-  { entity: 'employee', key: 'mobilePhone', type: 'string' },
-  { entity: 'employee', key: 'city', type: 'string' },
-  { entity: 'employee', key: 'officeLocation', type: 'string' },
-  { entity: 'employee', key: 'workdayStart', type: 'string' },
-  { entity: 'employee', key: 'gender', type: 'string' },
-  { entity: 'employee', key: 'status', type: 'string' },
-  { entity: 'employee', key: 'departmentName', type: 'string' },
-  { entity: 'employee', key: 'position', type: 'string' },
-  { entity: 'employee', key: 'isRemote', type: 'boolean' },
-  { entity: 'employee', key: 'workRate', type: 'number' },
-  { entity: 'employee', key: 'hiredAt', type: 'date' },
-  { entity: 'employee', key: 'birthDate', type: 'date' },
-  { entity: 'employee', key: 'department', type: 'ref' },
-  { entity: 'employee', key: 'manager', type: 'ref' },
-  { entity: 'employee', key: 'roles', type: 'list' },
+  ...FORMULA_EMPLOYEE_SYSTEM_FIELDS,
 ];
 
 export const FORMULA_SYSTEM_FIELD_BY_KEY: ReadonlyMap<string, FormulaSystemFieldSpec> = new Map(
