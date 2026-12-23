@@ -23,6 +23,7 @@ vi.mock('./scroll-jump.js', () => ({
 }));
 
 vi.mock('@nodus/ui/components/message-scroller', () => ({
+  MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS: 'scroller-btn',
   MessageScrollerButton: ({
     onClick,
     children,
@@ -250,5 +251,38 @@ describe('FeedScrollerButton', () => {
     );
     expect(screen.getByRole('button').getAttribute('data-mode')).toBeNull();
     expect(screen.getByText('4')).toBeTruthy();
+  });
+
+  it('цвет счётчика на кнопке соответствует уровню важности (включая quiet → muted)', () => {
+    const viewport = makeViewport('');
+    const { rerender, container } = render(
+      <FeedScrollerButton
+        viewportRef={ref(viewport)}
+        unreadCount={1}
+        unread={{ urgent: 0, important: 0, normal: 0, quiet: 1 }}
+      />,
+    );
+    expect(container.querySelector('[data-slot="count-badge"]')?.className).toContain(
+      'bg-badge-muted',
+    );
+    expect(screen.getByText('1')).toBeTruthy();
+
+    rerender(
+      <FeedScrollerButton
+        viewportRef={ref(viewport)}
+        unreadCount={2}
+        unread={{ urgent: 0, important: 2, normal: 0, quiet: 0 }}
+      />,
+    );
+    expect(container.querySelector('[data-slot="count-badge"]')?.className).toContain('bg-danger');
+
+    rerender(
+      <FeedScrollerButton
+        viewportRef={ref(viewport)}
+        unreadCount={3}
+        unread={{ urgent: 1, important: 0, normal: 2, quiet: 0 }}
+      />,
+    );
+    expect(container.querySelector('[data-slot="count-badge"]')?.className).toContain('bg-primary');
   });
 });

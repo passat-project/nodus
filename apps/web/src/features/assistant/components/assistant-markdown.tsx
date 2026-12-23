@@ -78,9 +78,10 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
       href={href}
       target={internal ? undefined : '_blank'}
       rel={internal ? undefined : 'noopener noreferrer'}
+      data-link-handled={internal ? 'self' : undefined}
       className="text-info wrap-anywhere underline underline-offset-2 hover:underline"
       onClick={(event) => {
-        if (!internal) return;
+        if (!internal || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         openCardFromHref(href);
       }}

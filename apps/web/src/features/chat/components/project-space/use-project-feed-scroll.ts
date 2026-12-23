@@ -240,5 +240,19 @@ export function useProjectFeedScroll({
     pinnedToBottomRef.current = false;
   }
 
-  return { beginLoadOlder, finishLoadOlderIfUnchanged, detachForJump };
+  /** Плавно возвращает ленту к самым свежим карточкам и снова приклеивает её к дну. */
+  function scrollToBottom() {
+    stopHold(null);
+    skipHoldForCardIdRef.current = null;
+    pinnedToBottomRef.current = true;
+    const vp = viewportRef.current;
+    if (!vp) return;
+    if (typeof vp.scrollTo === 'function') {
+      vp.scrollTo({ top: vp.scrollHeight, behavior: 'smooth' });
+    } else {
+      vp.scrollTop = vp.scrollHeight;
+    }
+  }
+
+  return { beginLoadOlder, finishLoadOlderIfUnchanged, detachForJump, scrollToBottom };
 }

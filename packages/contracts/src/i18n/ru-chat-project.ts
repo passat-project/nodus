@@ -59,6 +59,7 @@ export const projectSpaceChatStrings = {
   feedKindLetter: 'Письмо',
   feedLoadOlder: 'Загрузить более ранние',
   feedScrollToUnread: 'К непрочитанному',
+  feedScrollToBottom: 'К последним',
   /** Панель `ОБСУЖДЕНИЕ`, режим чтения и автоподключение при первом сообщении. */
   readOnlyProjectHint: 'Вы видите это обсуждение как участник проекта',
   readOnlyTaskAutoJoinHint: 'Отправьте сообщение — вы станете наблюдателем задачи',

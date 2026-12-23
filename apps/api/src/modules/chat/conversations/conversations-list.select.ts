@@ -119,6 +119,14 @@ const IMPORTANT_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
 )`;
 
 /**
+ * Условие включения `unread_quiet` в агрегированные счётчики (рейка, вкладки, проекты,
+ * сводки вкладок «Задачи»/«Письма»): у закрытых задач и писем (`entity_closed = true`)
+ * тихие непрочитанные (например, переходы статусов) скрыты из основных списков (#1511),
+ * поэтому не должны зажигать фантомную серую точку, которую нельзя найти и прочитать.
+ */
+export const NOT_CLOSED_ENTITY_QUIET_SQL = Prisma.sql`NOT (c.type IN ('task', 'letter') AND c.entity_closed = true)`;
+
+/**
  * Единый `LATERAL` для 4 бакетов непрочитанных (#456, Р4) одним range-сканом
  * `(conversation_id, seq)`:
  * - `unread_urgent`: срочные с молнией (`um.urgent = true`, пробивают Mute и `following=false`);
