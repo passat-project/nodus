@@ -86,6 +86,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.CHAT_POLL_USER_OPTIONS_LIMIT]: 'Вы уже добавили 3 варианта в этот опрос',
   [ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN]: 'Опрос нельзя переслать',
   [ErrorCode.CHAT_POLL_ADD_OPTION_DISABLED]: 'В этом опросе нельзя добавлять свои варианты',
+  [ErrorCode.CHAT_POLL_DIRECT_FORBIDDEN]: 'В личной переписке опросы недоступны',
   [ErrorCode.FILE_SIZE_MISMATCH]: 'Файл передался не полностью — попробуйте ещё раз',
   [ErrorCode.FILE_QUARANTINED]: 'Файл заблокирован проверкой безопасности',
   [ErrorCode.FILE_RANGE_NOT_SATISFIABLE]:

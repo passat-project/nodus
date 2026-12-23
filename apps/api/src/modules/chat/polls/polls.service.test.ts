@@ -256,6 +256,26 @@ describe('PollsService.edit (#1121)', () => {
     expect(polls.edit).not.toHaveBeenCalled();
   });
 
+  it('правка существующего опроса в личной переписке принудительно отключает анонимность (#1793)', async () => {
+    const { instance, polls } = setup({
+      poll: pollRow({ conversationType: 'direct', anonymous: false }),
+      role: 'member',
+    });
+    await instance.edit(AUTHOR, CONVERSATION_ID, MESSAGE_ID, {
+      question: 'Новый вопрос',
+      options: ['Да', 'Нет'],
+      multiple: false,
+      anonymous: true,
+      revote: true,
+      allowAddOptions: true,
+    });
+    expect(polls.edit).toHaveBeenCalledWith(
+      expect.anything(),
+      POLL_ID,
+      expect.objectContaining({ anonymous: false, allowAddOptions: true }),
+    );
+  });
+
   it('не автор править не может', async () => {
     const { instance } = setup({ role: 'admin' });
     await expect(

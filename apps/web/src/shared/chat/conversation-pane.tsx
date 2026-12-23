@@ -16,7 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
-import { canPostFeed, isDeactivatedDirect } from './conversations.js';
+import { canCreatePoll, canPostFeed, isDeactivatedDirect } from './conversations.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
@@ -582,6 +582,7 @@ function ConversationFeed({
         conversationId={conversationId}
         projectId={conversation?.project?.id}
         attachmentsEnabled
+        pollEnabled={conversation ? canCreatePoll(conversation) : false}
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}
         disabledPlaceholder={

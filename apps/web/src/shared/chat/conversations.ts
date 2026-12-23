@@ -151,6 +151,11 @@ export function isDeactivatedDirect(
   return directPeer(conversation, meId)?.status === 'deactivated';
 }
 
+/** Опросы создаются в любой беседе, кроме личной переписки 1:1 (#1793). */
+export function canCreatePoll(conversation: ConversationListItem): boolean {
+  return conversation.type !== 'direct';
+}
+
 /** Право публиковать КОРНЕВЫЕ посты в ленту канала/беседы (матрица прав,
  *  #91/#58: ответы в тредах открыты всем участникам независимо от post). */
 export function canPostFeed(conversation: ConversationListItem, meId?: string): boolean {

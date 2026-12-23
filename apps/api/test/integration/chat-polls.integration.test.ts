@@ -1,5 +1,6 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый набор опросов (#1121, #1793): создание, голос, права и выгрузка на общей фикстуре */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { messageSchema, type ChatMessage } from '@nodus/contracts';
+import { ErrorCode, messageSchema, type ChatMessage } from '@nodus/contracts';
 
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 
@@ -74,6 +75,32 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
     });
     expect(poll?.question).toBe('Куда поедем?');
     expect(poll?.options).toHaveLength(2);
+  });
+
+  it('в личной переписке опрос создать нельзя: 400 CHAT_POLL_DIRECT_FORBIDDEN (#1793)', async () => {
+    const directRes = await fx.api(alice, 'POST', `/chat/conversations/direct/${bob.id}`);
+    expect([200, 201]).toContain(directRes.status);
+    const { id: conv } = (await directRes.json()) as { id: string };
+
+    const res = await fx.api(alice, 'POST', `/chat/conversations/${conv}/messages`, {
+      body: {
+        text: '',
+        poll: {
+          question: 'Куда поедем?',
+          options: ['Минск', 'Гомель'],
+          multiple: false,
+          anonymous: false,
+          revote: true,
+        },
+      },
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code: string }).code).toBe(
+      ErrorCode.CHAT_POLL_DIRECT_FORBIDDEN,
+    );
+    expect(await fx.prisma.message.count({ where: { conversationId: conv, kind: 'poll' } })).toBe(
+      0,
+    );
   });
 
   it('участник добавляет свой вариант: сразу в опросе, payload обновлён, дубль — 409', async () => {
