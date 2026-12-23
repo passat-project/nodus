@@ -1,15 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import type { FormulaAggregate } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { SourceGroup, SourceLeaf, SourceNode } from './formula-sources.js';
-
-function matches(label: string, query: string): boolean {
-  return query.length === 0 || label.toLowerCase().includes(query.toLowerCase());
-}
 
 /** Заголовок группы палитры: плотный вариант NodeLabel (11px semibold
  *  uppercase, трекинг 0.08em) — дерево источника читается секциями, но не
@@ -34,21 +30,27 @@ export function FormulaPalette({
 }) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const filtered = useMemo(
-    () =>
-      groups
-        .map((group) => ({
-          ...group,
-          items: group.items.filter(
-            (item) =>
-              matches(item.label, query) ||
-              item.children?.some((child) => matches(child.label, query)) ||
-              item.leaf !== undefined,
-          ),
-        }))
-        .filter((group) => group.items.length > 0),
-    [groups, query],
-  );
+  // Фильтруем дерево источников с fallback по раскладке; собственные листья не прячем (канон палитры).
+  const filtered = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return groups;
+    const allNodes = groups.flatMap((group) => group.items);
+    const matchedNodes = new Set(
+      filterWithLayoutFallback(
+        allNodes,
+        trimmed,
+        (item, needle) =>
+          item.label.toLowerCase().includes(needle) ||
+          Boolean(item.children?.some((child) => child.label.toLowerCase().includes(needle))),
+      ),
+    );
+    return groups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => matchedNodes.has(item) || item.leaf !== undefined),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [groups, query]);
 
   const toggle = (key: string) => {
     setExpanded((current) => {

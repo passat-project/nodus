@@ -17,7 +17,7 @@ import {
   Table2,
   type LucideIcon,
 } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 const t = ui.kb;
@@ -171,12 +171,13 @@ export function KbSlashMenu({
 }) {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
+  // Фильтрация слэш-команд с fallback по раскладке клавиатуры.
   const items = useMemo(() => {
     if (!state) return [];
-    const q = state.query.trim().toLowerCase();
-    if (!q) return [...SLASH_ITEMS];
-    return SLASH_ITEMS.filter(
-      (item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q),
+    return filterWithLayoutFallback(
+      SLASH_ITEMS,
+      state.query,
+      (item, needle) => item.label.toLowerCase().includes(needle) || item.keywords.includes(needle),
     );
   }, [state]);
 

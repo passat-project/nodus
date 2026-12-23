@@ -50,4 +50,14 @@ describe('chatParticipantCandidates (#1013)', () => {
     });
     expect(result.map((u) => u.id)).toEqual(['active-1']);
   });
+
+  it('поддерживает автосмену раскладки при вводе на неверной раскладке', () => {
+    // «gtnhjd» → «петров»
+    const result = chatParticipantCandidates(users, {
+      meId: 'me',
+      selectedIds: [],
+      query: 'gtnhjd',
+    });
+    expect(result.map((u) => u.id)).toEqual(['active-2']);
+  });
 });

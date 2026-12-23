@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, Search, X } from 'lucide-react';
 import type { CustomFieldDefinition, FolderNodeDisplay, FolderTreeNode } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -163,10 +163,14 @@ function MultiSelectDropdown({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items;
-  }, [items, query]);
+  // Поиск значений справочника с fallback по раскладке клавиатуры.
+  const filtered = useMemo(
+    () =>
+      filterWithLayoutFallback(items, query, (item, needle) =>
+        item.name.toLowerCase().includes(needle),
+      ),
+    [items, query],
+  );
 
   const selectedItems = useMemo(
     () => items.filter((item) => selectedSet.has(item.id)),

@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import { isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
@@ -41,15 +41,13 @@ export function RegistryRowEditor(props: EditorProps) {
     multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
   const refsMap = refsById(props.refs);
   const byId = new Map(items.map((item) => [item.id, item]));
-  const q = text.trim().toLowerCase();
-  const filteredSelectedIds = q
-    ? ids.filter((id) => {
-        const live = byId.get(id);
-        const ref = refsMap.get(id);
-        const label = (live?.label ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
-        return label.includes(q);
-      })
-    : ids;
+  // Локальная фильтрация вкладки «Выбрано» с поддержкой смены раскладки.
+  const filteredSelectedIds = filterWithLayoutFallback(ids, text, (id, q) => {
+    const live = byId.get(id);
+    const ref = refsMap.get(id);
+    const label = (live?.label ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
+    return label.includes(q);
+  });
 
   const toggle = (id: string, label?: string) => {
     const ref = label

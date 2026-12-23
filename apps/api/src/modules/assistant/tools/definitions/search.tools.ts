@@ -180,6 +180,11 @@ function projectSearchResponse(
   if (payload.degradedToInstant) {
     lines.push('Умный поиск временно недоступен — показаны точные совпадения.');
   }
+  if (payload.correctedQuery) {
+    lines.push(
+      `Показаны результаты для «${cleanText(payload.correctedQuery, 200)}» (автосмена раскладки).`,
+    );
+  }
   const facets = Object.entries(payload.facets?.types ?? {}).filter(([, count]) => count > 0);
   if (facets.length > 0) {
     lines.push(

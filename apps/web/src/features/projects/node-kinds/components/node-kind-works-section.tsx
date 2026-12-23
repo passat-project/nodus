@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { NodeKind, ProcessType } from '@nodus/contracts';
-import { typeConfigOf, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, typeConfigOf, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Switch } from '@nodus/ui/components/switch';
@@ -61,16 +61,18 @@ export function NodeKindWorksSection({
     setPendingId(null);
   }, [pending, kind.id, update]);
 
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Поиск типов задач вида папки с fallback по раскладке клавиатуры.
   const rows = useMemo(
     () =>
-      all.filter(
-        (type) =>
-          !q ||
-          type.name.toLowerCase().includes(q) ||
-          (type.description ?? '').toLowerCase().includes(q),
+      filterWithLayoutFallback(
+        all,
+        toolbar.query,
+        (type, needle) =>
+          type.name.toLowerCase().includes(needle) ||
+          (type.description ?? '').toLowerCase().includes(needle),
       ),
-    [all, q],
+    [all, toolbar.query],
   );
 
   if (all.length === 0) {

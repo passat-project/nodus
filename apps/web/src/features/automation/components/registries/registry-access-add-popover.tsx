@@ -1,6 +1,6 @@
 import { Building2, Check, Plus, Search, Shield } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ui, type Role, type UserListItem } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui, type Role, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -44,29 +44,34 @@ export function RegistryAccessAddPopover({
   const [tab, setTab] = useState<AccessSubjectKind>('role');
   const [query, setQuery] = useState('');
   const t = ui.registries.access;
-  const normalized = query.trim().toLowerCase();
+  const normalized = query.trim();
 
+  // Фильтрация ролей, активных подразделений и сотрудников с fallback по раскладке.
   const filteredRoles = useMemo(
-    () => roles.filter((role) => role.name.toLowerCase().includes(normalized)),
-    [roles, normalized],
+    () => filterWithLayoutFallback(roles, query, (role, q) => role.name.toLowerCase().includes(q)),
+    [roles, query],
   );
 
+  const activeDepartments = useMemo(() => departments.filter((dep) => dep.isActive), [departments]);
   const filteredDepartments = useMemo(
-    () => departments.filter((dep) => dep.isActive && dep.name.toLowerCase().includes(normalized)),
-    [departments, normalized],
+    () =>
+      filterWithLayoutFallback(activeDepartments, query, (dep, q) =>
+        dep.name.toLowerCase().includes(q),
+      ),
+    [activeDepartments, query],
   );
 
   const filteredUsers = useMemo(
     () =>
-      users.filter((user) => {
-        if (!normalized) return true;
-        return (
-          user.displayName.toLowerCase().includes(normalized) ||
-          (user.positionName ?? '').toLowerCase().includes(normalized) ||
-          user.email.toLowerCase().includes(normalized)
-        );
-      }),
-    [users, normalized],
+      filterWithLayoutFallback(
+        users,
+        query,
+        (user, q) =>
+          user.displayName.toLowerCase().includes(q) ||
+          (user.positionName ?? '').toLowerCase().includes(q) ||
+          user.email.toLowerCase().includes(q),
+      ),
+    [users, query],
   );
 
   /** Выбирает субъект (если его ещё нет в списке) и закрывает поповер. */

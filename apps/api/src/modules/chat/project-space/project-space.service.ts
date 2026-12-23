@@ -48,7 +48,10 @@ import {
   type FeedCardMetadataMaps,
 } from './project-space.mappers.js';
 import { ProjectSpaceEntitiesRepository } from './project-space-entities.repository.js';
-import { buildSortedProjectCandidates } from './project-space-list.helper.js';
+import {
+  buildSortedProjectCandidates,
+  selectCandidateProjectIds,
+} from './project-space-list.helper.js';
 import { ProjectSpaceRepository, type ProjectLastPreviewRow } from './project-space.repository.js';
 
 const feedCursorSchema = z.object({ at: z.iso.datetime(), id: z.string().uuid() });
@@ -88,16 +91,12 @@ export class ProjectSpaceService {
   ): Promise<Paginated<ProjectMessengerItem>> {
     const states = (await this.projects.userProjectStates?.(actor.id)) ?? [];
     const memberProjectIds = states.map((s) => s.id);
-    const needle = query.search?.trim().toLowerCase();
-    const filtered = needle
-      ? states.filter(
-          (p) =>
-            p.name.toLowerCase().includes(needle) ||
-            (p.code?.toLowerCase().includes(needle) ?? false),
-        )
+    const ids = selectCandidateProjectIds(states, query.search);
+    const candidateIdSet = new Set(ids);
+    const candidateProjects = query.search
+      ? states.filter((p) => candidateIdSet.has(p.id))
       : states;
 
-    const ids = filtered.map((p) => p.id);
     // Скрытые секретные проекты исключаем из задач «Без проекта» (fail-closed при отсутствии ProjectReader).
     const hiddenTaskProjectIds = this.projectReader?.viewScopeFor
       ? (await this.projectReader.viewScopeFor(actor)).hiddenProjectIds
@@ -111,12 +110,12 @@ export class ProjectSpaceService {
     ]);
 
     const candidates = buildSortedProjectCandidates({
-      projects: filtered,
+      projects: candidateProjects,
       aggregates,
       previews,
       noProjectAgg,
       query,
-      needle,
+      search: query.search,
     });
 
     const offset = query.cursor ? decodeCursor(query.cursor, projectsCursorSchema).offset : 0;

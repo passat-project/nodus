@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, type ListRegistryRowsQuery } from '@nodus/contracts';
 
 import { encodeCursor } from '../../core/pagination/cursor.util.js';
@@ -159,5 +159,96 @@ describe('RegistryRowsQueryService (#636)', () => {
     await expect(noCreate.requireRegistryAccess(user, REG_ID, 'create')).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
+  });
+
+  it('list: при пустой выдаче переключает раскладку и пересчитывает groups и totals (#1807)', async () => {
+    const { service, rows } = makeDeps({
+      rawRows: [makeRow(ROW_ID, 'Первая')],
+    });
+    const hasSqlTerm = (where: unknown, term: string) => JSON.stringify(where).includes(term);
+
+    vi.mocked(rows.page as (...args: unknown[]) => unknown).mockImplementation((where: unknown) =>
+      Promise.resolve(
+        hasSqlTerm(where, 'перв')
+          ? { ids: [ROW_ID], sortValues: [[NOW.toISOString()]] }
+          : { ids: [], sortValues: [] },
+      ),
+    );
+    vi.mocked(rows.groups as (...args: unknown[]) => unknown).mockImplementation((where: unknown) =>
+      Promise.resolve(hasSqlTerm(where, 'перв') ? [{ key: 'П', count: 1, totals: [1, 42] }] : []),
+    );
+    vi.mocked(rows.totals as (...args: unknown[]) => unknown).mockImplementation((where: unknown) =>
+      Promise.resolve(
+        hasSqlTerm(where, 'перв') ? { count: 1, t0: 1, t1: 42 } : { count: 0, t0: 0, t1: 0 },
+      ),
+    );
+
+    const res = await service.list(user, REG_ID, {
+      limit: 20,
+      search: 'gthd',
+      group: { field: `cf.${FIELD_ID}` },
+      totals: [{ fn: 'count' }, { field: `cf.${FIELD_NUM}`, fn: 'sum' }],
+    });
+
+    expect(res.items).toHaveLength(1);
+    expect(res.groups).toEqual([
+      {
+        key: 'П',
+        count: 1,
+        totals: [
+          { fn: 'count', value: 1 },
+          { fn: 'sum', value: 42 },
+        ],
+      },
+    ]);
+    expect(res.totals).toEqual([
+      { fn: 'count', value: 1 },
+      { fn: 'sum', value: 42 },
+    ]);
+    expect(rows.page).toHaveBeenCalledTimes(2);
+    expect(rows.groups).toHaveBeenCalledTimes(2);
+    expect(rows.totals).toHaveBeenCalledTimes(2);
+
+    // Проверка защиты конца пагинации через probe (cursor + непустой probe блокирует fallback).
+    vi.clearAllMocks();
+    vi.mocked(rows.page as (...args: unknown[]) => unknown).mockImplementation(
+      (where: unknown, _s: unknown, cursor: unknown, limit: unknown) => {
+        if (hasSqlTerm(where, 'gthd') && cursor === undefined && limit === 1) {
+          return Promise.resolve({ ids: [ROW_ID], sortValues: [[NOW.toISOString()]] });
+        }
+        return Promise.resolve({ ids: [], sortValues: [] });
+      },
+    );
+    const blocked = await service.list(user, REG_ID, {
+      limit: 20,
+      search: 'gthd',
+      cursor: encodeCursor({ o: [NOW.toISOString()], id: ROW_ID }),
+    });
+    expect(blocked.items).toEqual([]);
+    expect(rows.page).toHaveBeenCalledTimes(2);
+  });
+
+  it('lookup: при 0 совпадений переключает раскладку, при успехе делает 1 вызов (#1807)', async () => {
+    const { service, rows } = makeDeps({
+      rawRows: [makeRow(ROW_ID, 'Видимая')],
+    });
+    const direct = await service.lookup(user, REG_ID, { search: 'вид', limit: 10 });
+    expect(direct.items).toHaveLength(1);
+    expect(rows.page).toHaveBeenCalledTimes(1);
+
+    vi.mocked(rows.page as (...args: unknown[]) => unknown)
+      .mockClear()
+      .mockImplementation((where: unknown) =>
+        Promise.resolve(
+          JSON.stringify(where).includes('вид')
+            ? { ids: [ROW_ID], sortValues: [[NOW.toISOString()]] }
+            : { ids: [], sortValues: [] },
+        ),
+      );
+    const fallback = await service.lookup(user, REG_ID, { search: 'dbl', limit: 10 });
+    expect(fallback.items).toEqual([
+      { id: ROW_ID, registryId: REG_ID, label: 'Видимая', subtitle: null },
+    ]);
+    expect(rows.page).toHaveBeenCalledTimes(2);
   });
 });

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ErrorCode,
   Permission,
+  searchLayoutVariants,
   ui,
   type AuthUser,
   type CalendarBirthdays,
@@ -126,53 +127,62 @@ export class MeetingsQueryService {
     const occDates = [...new Set(expanded.map((o) => o.occurrenceStart))].map((s) => new Date(s));
     const bookings = await this.repo.findBookingsForWindow(eventIds, occDates);
     const resourceNames = await this.loadResourceNames(expanded);
-    const search = query.search?.trim().toLowerCase();
+    const searchVariants = query.search?.trim()
+      ? searchLayoutVariants(query.search).map((v) => v.toLowerCase())
+      : [undefined];
 
-    const matched: Array<{
-      item: MeetingItem;
-      filterTarget: MeetingFilterTarget;
-      key: { startsAt: string; id: string; occurrenceStart: string };
-    }> = [];
-    for (const occ of expanded) {
-      const mine = occ.attendees.some((a) => a.userId === user.id);
-      const colleague =
-        Boolean(query.colleagueId) &&
-        occ.attendees.some((a) => a.userId === query.colleagueId && a.status !== 'declined');
-      const visibleOwn = occ.isCompanyEvent ? includeCompany : mine && includeMine;
+    const collectVisible = (needle: string | undefined) => {
+      const matched: Array<{
+        item: MeetingItem;
+        filterTarget: MeetingFilterTarget;
+        key: { startsAt: string; id: string; occurrenceStart: string };
+      }> = [];
+      for (const occ of expanded) {
+        const mine = occ.attendees.some((a) => a.userId === user.id);
+        const colleague =
+          Boolean(query.colleagueId) &&
+          occ.attendees.some((a) => a.userId === query.colleagueId && a.status !== 'declined');
+        const visibleOwn = occ.isCompanyEvent ? includeCompany : mine && includeMine;
 
-      if (!visibleOwn) {
-        // Чужие opaqueBusy не включаются в курсорный список (защита от утечки eventId в nextCursor).
-        if (query.view === 'list' || !colleague || occ.isCompanyEvent || mine || search) continue;
-        const maskedItem: Extract<MeetingItem, { opaqueBusy: true }> = {
-          opaqueBusy: true,
-          startsAt: occ.startsAt,
-          endsAt: occ.endsAt,
-          ...(canManageAll && occ.visibility === 'private'
-            ? { id: occ.event.id, canAdminCancel: true as const }
-            : {}),
-        };
+        if (!visibleOwn) {
+          // Чужие opaqueBusy не включаются в курсорный список (защита от утечки eventId в nextCursor).
+          if (query.view === 'list' || !colleague || occ.isCompanyEvent || mine || needle) continue;
+          const maskedItem: Extract<MeetingItem, { opaqueBusy: true }> = {
+            opaqueBusy: true,
+            startsAt: occ.startsAt,
+            endsAt: occ.endsAt,
+            ...(canManageAll && occ.visibility === 'private'
+              ? { id: occ.event.id, canAdminCancel: true as const }
+              : {}),
+          };
+          matched.push({
+            item: maskedItem,
+            filterTarget: maskedMeetingFilterTarget(),
+            key: { startsAt: occ.startsAt, id: occ.event.id, occurrenceStart: occ.occurrenceStart },
+          });
+          continue;
+        }
+
+        if (needle && !occ.title.toLowerCase().includes(needle)) continue;
+        const resDto = buildMeetingResourcesDto(occ, bookings, resourceNames);
+        const summary = buildMeetingSummaryDto(occ, user.id, canManageAll, resDto);
         matched.push({
-          item: maskedItem,
-          filterTarget: maskedMeetingFilterTarget(),
+          item: summary,
+          filterTarget: visibleMeetingFilterTarget(summary, occ, resDto),
           key: { startsAt: occ.startsAt, id: occ.event.id, occurrenceStart: occ.occurrenceStart },
         });
-        continue;
       }
+      // Пост-масочная оценка (I-F4): строго после маскировки opaqueBusy и строго до курсора/лимита.
+      return filterCtx
+        ? matched.filter((entry) => filterCtx.matches(entry.filterTarget, MEETING_FILTER_EVAL_SPEC))
+        : matched;
+    };
 
-      if (search && !occ.title.toLowerCase().includes(search)) continue;
-      const resDto = buildMeetingResourcesDto(occ, bookings, resourceNames);
-      const summary = buildMeetingSummaryDto(occ, user.id, canManageAll, resDto);
-      matched.push({
-        item: summary,
-        filterTarget: visibleMeetingFilterTarget(summary, occ, resDto),
-        key: { startsAt: occ.startsAt, id: occ.event.id, occurrenceStart: occ.occurrenceStart },
-      });
+    // Fallback по раскладке клавиатуры только при 0 совпадений исходного поиска (#1807).
+    let filteredByTree = collectVisible(searchVariants[0]);
+    if (filteredByTree.length === 0 && searchVariants[1]) {
+      filteredByTree = collectVisible(searchVariants[1]);
     }
-
-    // Пост-масочная оценка (I-F4): строго после маскировки opaqueBusy и строго до курсора/лимита.
-    const filteredByTree = filterCtx
-      ? matched.filter((entry) => filterCtx.matches(entry.filterTarget, MEETING_FILTER_EVAL_SPEC))
-      : matched;
 
     if (query.view !== 'list') {
       return { items: filteredByTree.map((m) => m.item), nextCursor: null };

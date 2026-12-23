@@ -21,6 +21,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -95,23 +96,38 @@ export class ConversationMembersService {
     const allDeactivatedIds = this.userProfiles.listDeactivatedIds
       ? await this.userProfiles.listDeactivatedIds()
       : [];
-    let searchUserIds: string[] | undefined;
-    if (query.search) {
-      const found = deactivatedOnly
-        ? await (this.userProfiles.searchAllByDisplayName?.(query.search, MAX_MEMBERS) ??
-            this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS))
-        : await this.userProfiles.searchByDisplayName(query.search, MAX_MEMBERS);
-      searchUserIds = found.map((ref) => ref.id);
-    }
     const cursor = decodeMemberCursor(query.cursor);
-    const rows = await this.repo.listMembersPage(conversationId, {
-      limit: query.limit,
-      cursor,
-      searchUserIds,
-      ...(deactivatedOnly
-        ? { includeUserIds: allDeactivatedIds }
-        : { excludeUserIds: allDeactivatedIds }),
-    });
+    // Выборка страницы участников с автосменой раскладки при пустой выдаче (#1807).
+    const fetchMembersPage = async (
+      effectiveSearch: string,
+      pageOpts: { limit: number; cursor?: ReturnType<typeof decodeMemberCursor> },
+    ) => {
+      let searchUserIds: string[] | undefined;
+      if (effectiveSearch) {
+        const found = deactivatedOnly
+          ? await (this.userProfiles.searchAllByDisplayName?.(effectiveSearch, MAX_MEMBERS) ??
+              this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS))
+          : await this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS);
+        searchUserIds = found.map((ref) => ref.id);
+      }
+      return this.repo.listMembersPage(conversationId, {
+        limit: pageOpts.limit,
+        cursor: pageOpts.cursor,
+        searchUserIds,
+        ...(deactivatedOnly
+          ? { includeUserIds: allDeactivatedIds }
+          : { excludeUserIds: allDeactivatedIds }),
+      });
+    };
+
+    const { result: rows } = await runPaginatedWithLayoutFallback(
+      query.search,
+      Boolean(query.cursor),
+      (effectiveSearch) => fetchMembersPage(effectiveSearch, { limit: query.limit, cursor }),
+      (r) => r.length === 0,
+      (originalSearch) =>
+        fetchMembersPage(originalSearch, { limit: 1, cursor: undefined }).then((r) => r.length > 0),
+    );
     const page = rows.length > query.limit ? rows.slice(0, query.limit) : rows;
     return buildMembersPageResult(rows, query.limit, await this.toMembers(page));
   }

@@ -129,6 +129,26 @@ describe('MediaPickerButton: вкладка эмодзи (#130/#143)', () => {
     expect(emojiButton('Party popper')).not.toBeNull();
   }, 30000);
 
+  it('поиск эмодзи поддерживает автосмену раскладки по русским и английским тегам (#1807)', async () => {
+    setup();
+    fireEvent.click(document.body.querySelector('button[aria-label="Эмодзи"]') as Element);
+    await waitFor(
+      () => {
+        expect(emojiButton('Огонь')).not.toBeNull();
+      },
+      { timeout: 8000 },
+    );
+    const search = document.body.querySelector('[role="tablist"] ~ div input') as HTMLInputElement;
+    // 'jujym' в QWERTY = 'огонь' в ЙЦУКЕН.
+    fireEvent.change(search, { target: { value: 'jujym' } });
+    expect(emojiButton('Огонь')).not.toBeNull();
+    expect(emojiButton('Широко улыбается')).toBeNull();
+    // 'ашку' в ЙЦУКЕН = 'fire' в QWERTY.
+    fireEvent.change(search, { target: { value: 'ашку' } });
+    expect(emojiButton('Огонь')).not.toBeNull();
+    expect(emojiButton('Широко улыбается')).toBeNull();
+  }, 30000);
+
   it('вкладки переключаются: «Стикеры» выбирается, эмодзи скрываются', async () => {
     setup();
     fireEvent.click(document.body.querySelector('button[aria-label="Эмодзи"]') as Element);

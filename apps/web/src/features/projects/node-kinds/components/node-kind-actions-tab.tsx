@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react';
-import { NODE_KIND_LIMITS, ui, type FolderActionDef, type NodeKind } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  NODE_KIND_LIMITS,
+  ui,
+  type FolderActionDef,
+  type NodeKind,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { ArrowDown, ArrowUp, Plus, Trash2, Zap } from 'lucide-react';
 
@@ -27,16 +33,18 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
   const limitReached = actions.length >= NODE_KIND_LIMITS.actions;
   const s = ui.nodeKinds.actions;
 
-  const query = toolbar.query.trim().toLowerCase();
+  const query = toolbar.query.trim();
+  // Поиск действий вида папки с автоматическим переключением раскладки.
   const visible = useMemo(
     () =>
-      actions.filter(
-        (action) =>
-          !query ||
-          action.name.toLowerCase().includes(query) ||
-          actionSummary(action).toLowerCase().includes(query),
+      filterWithLayoutFallback(
+        actions,
+        toolbar.query,
+        (action, needle) =>
+          action.name.toLowerCase().includes(needle) ||
+          actionSummary(action).toLowerCase().includes(needle),
       ),
-    [actions, query],
+    [actions, toolbar.query],
   );
 
   function saveList(next: FolderActionDef[]) {

@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react';
 import type { ProcessType, ProjectType } from '@nodus/contracts';
-import { typeConfigOf, ui, withProjectTypeAllowed } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  typeConfigOf,
+  ui,
+  withProjectTypeAllowed,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 import { Plus } from 'lucide-react';
@@ -58,16 +63,18 @@ export function ProjectTypeCreationTab({
   );
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Поиск подключённых типов задач с fallback по раскладке клавиатуры.
   const filtered = useMemo(
     () =>
-      connected.filter(
-        (item) =>
-          !q ||
-          item.name.toLowerCase().includes(q) ||
-          (item.description ?? '').toLowerCase().includes(q),
+      filterWithLayoutFallback(
+        connected,
+        toolbar.query,
+        (item, needle) =>
+          item.name.toLowerCase().includes(needle) ||
+          (item.description ?? '').toLowerCase().includes(needle),
       ),
-    [connected, q],
+    [connected, toolbar.query],
   );
 
   function setAllowed(item: ProcessType, allowed: boolean): void {

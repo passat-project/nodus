@@ -76,6 +76,10 @@ describe('SearchService — защита фильтра projectId от скры�
 
   it('выполняет поиск, если projectId входит в видимые проекты актора', async () => {
     const { service, repo } = makeService([VISIBLE_PROJECT]);
+    repo.search.mockResolvedValueOnce({
+      rows: [],
+      counts: [{ source_type: 'task', cnt: 1 }] as never,
+    });
     const request: SearchRequest = {
       q: 'договор',
       mode: 'instant',
@@ -87,6 +91,9 @@ describe('SearchService — защита фильтра projectId от скры�
     await service.search(ACTOR, request);
 
     expect(repo.search).toHaveBeenCalledTimes(1);
+    expect(repo.search).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: VISIBLE_PROJECT, q: 'договор' }),
+    );
   });
 
   it('логирует SEARCH_TIMEOUT в search_queries с hint="timeout" и пробрасывает 504 (#1774)', async () => {

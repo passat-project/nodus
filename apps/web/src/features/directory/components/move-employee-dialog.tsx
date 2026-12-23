@@ -1,7 +1,7 @@
 import { ArrowRightLeft, Check, Search, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
@@ -93,10 +93,10 @@ export function MoveEmployeeDialog({
         }),
     [users, department.id, departmentNameById],
   );
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? candidates.filter((candidate) => candidate.haystack.includes(needle))
-    : candidates;
+  // Поиск кандидатов с поддержкой автоматического переключения раскладки клавиатуры.
+  const visible = filterWithLayoutFallback(candidates, query, (candidate, needle) =>
+    candidate.haystack.includes(needle),
+  );
   const selected = userId
     ? candidates.find((candidate) => candidate.user.id === userId)
     : undefined;

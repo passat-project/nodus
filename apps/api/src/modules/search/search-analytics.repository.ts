@@ -4,8 +4,8 @@ import type { AuthUser, SearchHint, SearchMode, SearchRequest } from '@nodus/con
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 
-/** Значение колонки `search_queries.hint`: штатные подсказки ответа + технический маркер `timeout` (#1774). */
-export type SearchAnalyticsHint = SearchHint | 'timeout';
+/** Значение колонки `search_queries.hint`: штатные подсказки ответа + технические маркеры `timeout` (#1774) и `layout_switched` (#1807). */
+export type SearchAnalyticsHint = SearchHint | 'timeout' | 'layout_switched';
 
 /** Разбирает границу периода (`YYYY-MM-DD` или полный ISO-момент из UI-фильтра) в валидную `Date` или `null`. */
 function parseAnalyticsDate(raw?: string): Date | null {

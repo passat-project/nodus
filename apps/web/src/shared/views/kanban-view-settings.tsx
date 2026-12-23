@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, RotateCcw, Settings2 } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -42,11 +42,9 @@ export function splitKanbanViewFields(
     if (field.group === 'attributes') attributeFields.push(field);
     else systemFields.push(field);
   }
-  const needle = query.trim().toLocaleLowerCase('ru');
-  const filteredAttributes =
-    needle.length === 0
-      ? attributeFields
-      : attributeFields.filter((field) => field.label.toLocaleLowerCase('ru').includes(needle));
+  const filteredAttributes = filterWithLayoutFallback(attributeFields, query, (field, needle) =>
+    field.label.toLocaleLowerCase('ru').includes(needle),
+  );
   return {
     systemFields,
     attributeFields,

@@ -70,6 +70,58 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
     expect(filter('text', '')).toEqual(['a', 'b', 'c']);
   });
 
+  it('текст: автосмена раскладки работает для положительного поиска и не ломает ne/not_contains (#1807)', () => {
+    const [def] = customFieldFilterDef<Row>(
+      definition('text'),
+      (row) => row.customFields ?? {},
+      [],
+      [],
+      [],
+      [],
+    );
+    const data: Row[] = [
+      { id: 'ru', customFields: { [FIELD]: 'Проектирование' } },
+      { id: 'other', customFields: { [FIELD]: 'Согласование' } },
+    ];
+    // 'ghjtrn' в QWERTY = 'проект' в ЙЦУКЕН.
+    expect(applyListFilters(data, [def!], { [def!.id]: 'ghjtrn' }, '').map((r) => r.id)).toEqual([
+      'ru',
+    ]);
+    expect(
+      applyListFilters(
+        data,
+        [def!],
+        { [def!.id]: { __cond: true, op: 'contains', value: 'ghjtrn' } },
+        '',
+      ).map((r) => r.id),
+    ).toEqual(['ru']);
+    // Отрицательные операторы работают строго по введённому значению без переключения раскладки.
+    expect(
+      applyListFilters(
+        data,
+        [def!],
+        { [def!.id]: { __cond: true, op: 'not_contains', value: 'ghjtrn' } },
+        '',
+      ).map((r) => r.id),
+    ).toEqual(['ru', 'other']);
+    expect(
+      applyListFilters(
+        data,
+        [def!],
+        { [def!.id]: { __cond: true, op: 'not_contains', value: 'проект' } },
+        '',
+      ).map((r) => r.id),
+    ).toEqual(['other']);
+    expect(
+      applyListFilters(
+        data,
+        [def!],
+        { [def!.id]: { __cond: true, op: 'ne', value: 'ghjtrn' } },
+        '',
+      ).map((r) => r.id),
+    ).toEqual(['ru', 'other']);
+  });
+
   it('ссылка ищется как текст (URL/путь)', () => {
     expect(filter('link', 'srv')).toEqual([]);
   });

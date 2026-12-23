@@ -2,6 +2,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
+  filterWithLayoutFallback,
   numberEmptySegments,
   numberPeriodKey,
   type NumberContainerMissingReason,
@@ -144,7 +145,6 @@ export class NumberingApiService {
   ): Promise<NumberCountsResponse> {
     const counter = await this.counterOrThrow(tx, definitionId);
     const rows = await this.series.counters(tx, counter.series.id);
-    const needle = q.trim().toLowerCase();
     const items: NumberCount[] = [];
     for (const row of rows) {
       const containers = await this.refs.refs(tx, row.hits, counter.rule.containers, actor);
@@ -159,11 +159,9 @@ export class NumberingApiService {
         nextDisplay: render(counter.rule, row.lastValue + counter.rule.step),
       });
     }
-    const filtered = needle
-      ? items.filter((item) =>
-          item.containers.some((container) => container.name.toLowerCase().includes(needle)),
-        )
-      : items;
+    const filtered = filterWithLayoutFallback(items, q, (item, needle) =>
+      item.containers.some((container) => container.name.toLowerCase().includes(needle)),
+    );
     const issued =
       (await this.series.issuedCounts(tx, [counter.series.id])).get(counter.series.id) ?? 0;
     return {

@@ -34,6 +34,10 @@ import {
 } from '../../core/lists/list-ext-sql.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import {
+  runExtPageWithLayoutFallback,
+  runWithLayoutFallback,
+} from '../../core/search/layout-fallback.helper.js';
+import {
   LETTER_REF_READER,
   type LetterRefReader,
 } from '../correspondence/ports/letter-ref-reader.port.js';
@@ -54,14 +58,11 @@ import {
   registryRowListSqlContext,
   RegistryRowsRepository,
 } from './registry-rows.repository.js';
-import { registryRowFilterSqlSpec } from './registry-rows.sql.js';
-
-function totalValue(raw: unknown): string | number | null {
-  if (raw === null || raw === undefined) return null;
-  if (typeof raw === 'bigint') return Number(raw);
-  if (typeof raw === 'number' || typeof raw === 'string') return raw;
-  return String(raw);
-}
+import {
+  mapRegistryAggregates,
+  orderRegistryRowsByIds,
+  registryRowFilterSqlSpec,
+} from './registry-rows.sql.js';
 
 /**
  * Сервис чтений строк реестра (#636, I5):
@@ -149,13 +150,15 @@ export class RegistryRowsQueryService {
         : filterParts.length === 1
           ? filterParts[0]
           : Prisma.join(filterParts, ' AND ');
-    const where = buildRegistryRowsWhereSql({
-      registryId: registry.id,
-      visibility,
-      scope: q.scopeKind && q.scopeId ? { kind: q.scopeKind, id: q.scopeId } : undefined,
-      search: q.search,
-      extraFilter,
-    });
+    /** Формирует SQL-условие выборки строк реестра с переданной строкой поиска. */
+    const buildWhere = (search: string | undefined) =>
+      buildRegistryRowsWhereSql({
+        registryId: registry.id,
+        visibility,
+        scope: q.scopeKind && q.scopeId ? { kind: q.scopeKind, id: q.scopeId } : undefined,
+        search,
+        extraFilter,
+      });
 
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
@@ -165,45 +168,40 @@ export class RegistryRowsQueryService {
       : undefined;
     if (cursor) validateExtCursor(cursor, sorts, ctx, ['timestamptz']);
 
-    const [page, groupsRow, totalsRow] = await Promise.all([
-      this.rows.page(where, sorts, cursor, q.limit, ctx),
-      !cursor && ext.group
-        ? this.rows.groups(where, ext.group.field, ext.totals, ctx)
-        : Promise.resolve(null),
-      !cursor && ext.totals.length > 0
-        ? this.rows.totals(where, ext.totals, ctx)
-        : Promise.resolve(null),
-    ]);
+    const { page, groupsRow, totalsRow } = await runExtPageWithLayoutFallback({
+      search: q.search,
+      hasCursor: Boolean(cursor),
+      buildWhere,
+      loadPage: (where) => this.rows.page(where, sorts, cursor, q.limit, ctx),
+      loadGroups: (where) =>
+        !cursor && ext.group
+          ? this.rows.groups(where, ext.group.field, ext.totals, ctx)
+          : Promise.resolve(null),
+      loadTotals: (where) =>
+        !cursor && ext.totals.length > 0
+          ? this.rows.totals(where, ext.totals, ctx)
+          : Promise.resolve(null),
+      probePage: (where) => this.rows.page(where, sorts, undefined, 1, ctx),
+    });
 
     const hasMore = page.ids.length > q.limit;
     const ids = page.ids.slice(0, q.limit);
     const values = page.sortValues.slice(0, q.limit);
-    const last = ids.length - 1;
     const nextCursor =
-      hasMore && last >= 0 ? encodeCursor({ o: values[last], id: ids[last]! }) : null;
+      hasMore && ids.length > 0
+        ? encodeCursor({ o: values[ids.length - 1], id: ids[ids.length - 1]! })
+        : null;
 
-    const rawRows = await this.rows.findManyByIds(ids);
-    const byId = new Map(rawRows.map((r) => [r.id, r]));
-    const ordered = ids
-      .map((id) => byId.get(id))
-      .filter((r): r is NonNullable<typeof r> => Boolean(r));
-    const items = await this.hydrator.hydrateMany(user, registry, ordered, defs);
-
-    const groups: ListGroupBucket[] | undefined = groupsRow
-      ? groupsRow.map((b) => ({
-          key: b.key,
-          count: b.count,
-          totals: ext.totals.map((t, i) => ({ fn: t.fn, value: totalValue(b.totals[i]) })),
-        }))
-      : undefined;
-
-    const totals: ListTotalValue[] | undefined = totalsRow
-      ? ext.totals.map((t, i) => ({
-          fn: t.fn,
-          value: t.fn === 'count' ? Number(totalsRow.count ?? 0) : totalValue(totalsRow[`t${i}`]),
-        }))
-      : undefined;
-
+    const items = await this.hydrator.hydrateMany(
+      user,
+      registry,
+      orderRegistryRowsByIds(ids, await this.rows.findManyByIds(ids)),
+      defs,
+    );
+    const { groups, totals } = mapRegistryAggregates(ext.totals, groupsRow, totalsRow) as {
+      groups?: ListGroupBucket[];
+      totals?: ListTotalValue[];
+    };
     return { items, nextCursor, ...(groups ? { groups } : {}), ...(totals ? { totals } : {}) };
   }
 
@@ -226,7 +224,7 @@ export class RegistryRowsQueryService {
     return dto!;
   }
 
-  /** Выпадающий поиск строк реестра для поля «ссылка на строку реестра» (только видимые + filterTree #1749!). */
+  /** Выпадающий поиск строк реестра (с автосменой раскладки, только видимые + filterTree #1749, #1807). */
   async lookup(
     user: AuthUser,
     registryId: string,
@@ -246,29 +244,27 @@ export class RegistryRowsQueryService {
       this.actorResolver,
       visibility.hiddenProjectIds,
     );
-    const where = buildRegistryRowsWhereSql({
-      registryId: registry.id,
-      visibility,
-      search: q.search,
-      extraFilter,
-    });
-    const page = await this.rows.page(where, [], undefined, q.limit, ctx);
-    const ids = page.ids.slice(0, q.limit);
-    const rawRows = await this.rows.findManyByIds(ids);
-    const byId = new Map(rawRows.map((r) => [r.id, r]));
-    const ordered = ids
-      .map((id) => byId.get(id))
-      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    const whereFor = (s: string | undefined) =>
+      buildRegistryRowsWhereSql({ registryId: registry.id, visibility, search: s, extraFilter });
+    const { result: page } = await runWithLayoutFallback(
+      q.search,
+      (s) => this.rows.page(whereFor(s || undefined), [], undefined, q.limit, ctx),
+      (res) => res.ids.length === 0,
+    );
+    const sliceIds = page.ids.slice(0, q.limit);
+    const ordered = orderRegistryRowsByIds(sliceIds, await this.rows.findManyByIds(sliceIds));
     return {
-      items: ordered.map((row) => {
-        const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
-        return {
-          id: row.id,
-          registryId: row.registryId,
-          label: computeRegistryRowDisplayTitle(registry, cf, defs, row.id),
-          subtitle: null,
-        };
-      }),
+      items: ordered.map((row) => ({
+        id: row.id,
+        registryId: row.registryId,
+        label: computeRegistryRowDisplayTitle(
+          registry,
+          (row.customFields ?? {}) as Record<string, CustomFieldValue>,
+          defs,
+          row.id,
+        ),
+        subtitle: null,
+      })),
     };
   }
 

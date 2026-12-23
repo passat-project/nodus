@@ -1,4 +1,5 @@
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
+import { getLayoutFallbackQuery } from '@nodus/contracts';
 
 /**
  * Поиск по структуре (#768): отделы и АКТИВНЫЕ сотрудники одной
@@ -49,24 +50,31 @@ export function structureDepartmentOf(
   return mainId;
 }
 
-/** Живой поиск по названиям отделов и ФИО/должностям активных. */
+/** Живой поиск по названиям отделов и ФИО/должностям активных с fallback по раскладке. */
 export function searchStructure(
   roots: DepartmentNode[],
   users: readonly UserListItem[],
   query: string,
 ): StructureSearchResults {
-  const q = query.trim().toLowerCase();
-  if (!q) return { departments: [], employees: [] };
-  return {
-    departments: flattenDepartmentNodes(roots).filter((node) =>
-      node.name.toLowerCase().includes(q),
+  const trimmed = query.trim();
+  if (!trimmed) return { departments: [], employees: [] };
+
+  const allNodes = flattenDepartmentNodes(roots);
+  const activeUsers = users.filter((user) => user.status === 'active');
+
+  // Подбирает отделы и активных сотрудников по нормализованному запросу.
+  const runSearch = (q: string): StructureSearchResults => ({
+    departments: allNodes.filter((node) => node.name.toLowerCase().includes(q)),
+    employees: activeUsers.filter(
+      (user) =>
+        user.displayName.toLowerCase().includes(q) ||
+        (user.positionName ?? '').toLowerCase().includes(q),
     ),
-    employees: users
-      .filter((user) => user.status === 'active')
-      .filter(
-        (user) =>
-          user.displayName.toLowerCase().includes(q) ||
-          (user.positionName ?? '').toLowerCase().includes(q),
-      ),
-  };
+  });
+
+  const direct = runSearch(trimmed.toLowerCase());
+  if (direct.departments.length > 0 || direct.employees.length > 0) return direct;
+
+  const fallback = getLayoutFallbackQuery(trimmed);
+  return fallback ? runSearch(fallback.toLowerCase()) : direct;
 }

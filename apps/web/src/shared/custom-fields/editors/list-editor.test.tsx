@@ -55,4 +55,24 @@ describe('ListEditor: сброс поиска при выборе (#843)', () =>
     expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');
     expect(screen.getByText('Первый')).toBeTruthy();
   });
+
+  it('поиск по элементам списка поддерживает автосмену раскладки (#1807)', () => {
+    render(
+      <ListEditor
+        definition={DEFINITION}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="inline"
+        onCommit={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
+    const search = screen.getByLabelText(ui.common.search);
+    // 'dnjh' в QWERTY = 'втор' в ЙЦУКЕН.
+    fireEvent.change(search, { target: { value: 'dnjh' } });
+    expect(screen.getByText('Второй')).toBeTruthy();
+    expect(screen.queryByText('Первый')).toBeNull();
+  });
 });

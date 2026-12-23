@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ProcessCategory, WorkflowRule } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
 import { ArrowDown, ArrowUp, CircleAlert, Plus, Trash2, Zap } from 'lucide-react';
@@ -60,14 +60,16 @@ export function RulesTab({
     ? (rules.find((rule) => rule.id === selectedRuleId) ?? null)
     : null;
 
-  const query = toolbar.query.trim().toLowerCase();
+  const query = toolbar.query.trim();
+  // Фильтрация правил маршрута по названию и сводке с fallback по раскладке клавиатуры.
   const visible = useMemo(
     () =>
-      rules.filter(
-        (rule) =>
-          !query ||
-          (rule.name.trim() || r.newName).toLowerCase().includes(query) ||
-          ruleSummary(rule).toLowerCase().includes(query),
+      filterWithLayoutFallback(
+        rules,
+        query,
+        (rule, needle) =>
+          (rule.name.trim() || r.newName).toLowerCase().includes(needle) ||
+          ruleSummary(rule).toLowerCase().includes(needle),
       ),
     [rules, query, r.newName],
   );

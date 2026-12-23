@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   customFieldIdOfKey,
   indicatorFieldKey,
+  matchesWithLayout,
   ui,
   type CustomFieldDefinition,
   type FolderIndicatorDef,
@@ -154,9 +155,9 @@ export function makeFolderIndicatorFilterDefs(
           ...base,
           type: 'text',
           match: (folder, raw) => {
-            const q = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+            const q = typeof raw === 'string' ? raw.trim() : '';
             if (!q) return true;
-            return textFromIndicator(folder.indicatorValues?.[ind.id]).includes(q);
+            return matchesWithLayout(textFromIndicator(folder.indicatorValues?.[ind.id]), q);
           },
         });
       }

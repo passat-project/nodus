@@ -131,4 +131,57 @@ describe('LettersExtService + LettersExtRepository.defaultJournalPage (#465)', (
     expect(sqlText).toContain('l.subject ILIKE');
     expect(sqlText).toContain('l.addressee_id = ANY(?::uuid[])');
   });
+
+  it('list переключает раскладку при 0 строк и пересчитывает counterparties + page/groups/totals (#1807)', async () => {
+    const extRepo = new LettersExtRepository({} as never);
+    const pageSpy = vi
+      .spyOn(extRepo, 'page')
+      .mockResolvedValueOnce({ ids: [], sortValues: [] })
+      .mockResolvedValueOnce({
+        ids: [L1],
+        sortValues: [['st-1']],
+      });
+    const defaultPageSpy = vi.spyOn(extRepo, 'defaultJournalPage').mockResolvedValueOnce({
+      ids: [L1],
+      sortValues: [[0, '2026-12-01T10:00:00.000Z']],
+    });
+    const groupsSpy = vi
+      .spyOn(extRepo, 'groups')
+      .mockResolvedValue([{ key: 'st-1', count: 1, totals: [1] }]);
+    const totalsSpy = vi.spyOn(extRepo, 'totals').mockResolvedValue({ t0: 1 });
+    const counterparties = { searchIds: vi.fn().mockResolvedValue([]) };
+    const service = new LettersExtService(
+      extRepo,
+      { rowsByIds: vi.fn().mockResolvedValue([{ id: L1 }]) } as never,
+      { pageItems: vi.fn().mockResolvedValue([{ id: L1 }]) } as never,
+      { definitions: vi.fn().mockResolvedValue([]) } as never,
+      { liveStageFlags: vi.fn().mockResolvedValue([]) } as never,
+      counterparties as never,
+    );
+    const user = { id: U1, permissions: [Permission.CORRESPONDENCE_REGISTER] } as AuthUser;
+
+    // 1. 0 → fallback пересчитывает counterparties, страницу, groups и totals.
+    const res = await service.list(user, {
+      box: 'incoming',
+      search: 'ghbdtn',
+      group: { field: 'stage' },
+      totals: [{ fn: 'count' }],
+      limit: 20,
+    });
+    expect(res.items).toEqual([{ id: L1 }]);
+    expect(res.groups).toEqual([{ key: 'st-1', count: 1, totals: [{ fn: 'count', value: 1 }] }]);
+    expect(res.totals).toEqual([{ fn: 'count', value: 1 }]);
+    expect(counterparties.searchIds).toHaveBeenCalledTimes(2);
+    expect(counterparties.searchIds).toHaveBeenNthCalledWith(1, 'ghbdtn', 50);
+    expect(counterparties.searchIds).toHaveBeenNthCalledWith(2, 'привет', 50);
+    expect(pageSpy).toHaveBeenCalledTimes(2);
+    expect(groupsSpy).toHaveBeenCalledTimes(2);
+    expect(totalsSpy).toHaveBeenCalledTimes(2);
+
+    // 2. Успешный запрос → 1 вызов без повтора.
+    counterparties.searchIds.mockClear();
+    await service.list(user, { box: 'incoming', search: 'привет', limit: 20 });
+    expect(counterparties.searchIds).toHaveBeenCalledTimes(1);
+    expect(defaultPageSpy).toHaveBeenCalledTimes(1);
+  });
 });

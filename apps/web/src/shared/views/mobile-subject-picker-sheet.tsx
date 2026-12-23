@@ -2,6 +2,7 @@ import { Clock, Network, Search, Shield, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   actorTokenKey,
+  filterWithLayoutFallback,
   filtersStrings,
   Permission,
   ui,
@@ -115,25 +116,37 @@ export function MobileSubjectPickerSheet({
     onChange([...tokens, token], nextLabels);
   };
 
-  const q = search.trim().toLowerCase();
+  const q = search.trim();
   const filteredUsers = useMemo(
     () =>
       q
-        ? users.filter(
-            (u) =>
-              u.displayName.toLowerCase().includes(q) ||
-              (u.positionName?.toLowerCase().includes(q) ?? false) ||
-              (u.departmentName?.toLowerCase().includes(q) ?? false),
+        ? filterWithLayoutFallback(
+            users,
+            q,
+            (u, needle) =>
+              u.displayName.toLowerCase().includes(needle) ||
+              (u.positionName?.toLowerCase().includes(needle) ?? false) ||
+              (u.departmentName?.toLowerCase().includes(needle) ?? false),
           )
         : users,
     [q, users],
   );
   const filteredDepts = useMemo(
-    () => (q ? flatDepts.filter((d) => d.isActive && d.name.toLowerCase().includes(q)) : []),
+    () =>
+      q
+        ? filterWithLayoutFallback(
+            flatDepts.filter((d) => d.isActive),
+            q,
+            (d, needle) => d.name.toLowerCase().includes(needle),
+          )
+        : [],
     [flatDepts, q],
   );
   const filteredRoles = useMemo(
-    () => (q ? roles.filter((r) => r.name.toLowerCase().includes(q)) : roles),
+    () =>
+      q
+        ? filterWithLayoutFallback(roles, q, (r, needle) => r.name.toLowerCase().includes(needle))
+        : roles,
     [q, roles],
   );
 

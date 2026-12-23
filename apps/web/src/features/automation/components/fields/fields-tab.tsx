@@ -2,7 +2,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CustomFieldDefinition, CustomFieldModule } from '@nodus/contracts';
-import { customFieldModuleSchema, ui } from '@nodus/contracts';
+import { customFieldModuleSchema, filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
@@ -105,16 +105,17 @@ export function FieldsTab() {
         .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)),
     [all, module, typeCategories],
   );
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Фильтрация атрибутов по названию и подсказке с fallback по раскладке клавиатуры.
   const rows = useMemo(
     () =>
-      q
-        ? inModuleRows.filter(
-            (definition) =>
-              definition.name.toLowerCase().includes(q) ||
-              (definition.hint ?? '').toLowerCase().includes(q),
-          )
-        : inModuleRows,
+      filterWithLayoutFallback(
+        inModuleRows,
+        q,
+        (definition, needle) =>
+          definition.name.toLowerCase().includes(needle) ||
+          (definition.hint ?? '').toLowerCase().includes(needle),
+      ),
     [inModuleRows, q],
   );
   const rowKeys = useMemo(() => rows.map((row) => row.id), [rows]);

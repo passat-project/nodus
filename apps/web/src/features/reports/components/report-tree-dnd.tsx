@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useDroppable } from '@dnd-kit/core';
 import { BarChart3, Folder } from 'lucide-react';
 import {
+  getLayoutFallbackQuery,
   ui,
   type ReportFolder,
   type ReportSummary,
@@ -10,15 +11,15 @@ import {
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Фильтрует дерево отчётов по поиску и флагу «Только избранные». */
-export function filterReportTreeGroups(
+/** Внутренний проход фильтрации дерева отчётов по поисковому токену в нижнем регистре. */
+function runReportTreeFilter(
   tree: ReportTreeResponse | undefined,
-  query: string,
+  needle: string,
   onlyFavorites: boolean,
 ) {
   const matchesFilter = (r: ReportSummary) => {
     if (onlyFavorites && !r.isFavorite) return false;
-    if (query && !r.title.toLowerCase().includes(query)) return false;
+    if (needle && !r.title.toLowerCase().includes(needle)) return false;
     return true;
   };
   const own: ReportSummary[] = [];
@@ -37,7 +38,7 @@ export function filterReportTreeGroups(
     if (r.isFavorite) favMap.set(r.id, r);
   }
   for (const r of tree?.favorites ?? []) {
-    if (query && !r.title.toLowerCase().includes(query)) continue;
+    if (needle && !r.title.toLowerCase().includes(needle)) continue;
     favMap.set(r.id, r);
   }
 
@@ -49,6 +50,19 @@ export function filterReportTreeGroups(
     favoriteReports: favs,
     hasAnyVisibleReports: own.length > 0 || shared.length > 0 || favs.length > 0,
   };
+}
+
+/** Фильтрует дерево отчётов по поиску (с автосменой раскладки при пустой выдаче) и флагу «Только избранные». */
+export function filterReportTreeGroups(
+  tree: ReportTreeResponse | undefined,
+  query: string,
+  onlyFavorites: boolean,
+) {
+  const trimmed = query.trim();
+  const direct = runReportTreeFilter(tree, trimmed.toLowerCase(), onlyFavorites);
+  if (!trimmed || direct.hasAnyVisibleReports) return direct;
+  const fallback = getLayoutFallbackQuery(trimmed);
+  return fallback ? runReportTreeFilter(tree, fallback.toLowerCase(), onlyFavorites) : direct;
 }
 
 /** Идентификаторы зон сброса в корень дерева отчётов (1-в-1 с `KbTree`). */

@@ -1,11 +1,12 @@
-import type {
-  FilterGroup,
-  ProjectArchivedFilter,
-  ProjectListItem,
-  ProjectSortDir,
-  ProjectSortField,
-  ProjectStatus,
-  ProjectVisibility,
+import {
+  matchesWithLayout,
+  type FilterGroup,
+  type ProjectArchivedFilter,
+  type ProjectListItem,
+  type ProjectSortDir,
+  type ProjectSortField,
+  type ProjectStatus,
+  type ProjectVisibility,
 } from '@nodus/contracts';
 
 import { primaryProjectRole, type ProjectRole } from '../../../shared/lib/project-role.js';
@@ -149,15 +150,16 @@ export function projectJournalUrl(
 }
 
 /** Удовлетворяет ли строка фильтрам журнала (оптимистичная вставка новой
- *  записи только в подходящие кэши — канон patterns.md, I4). */
+ *  записи только в подходящие кэши — канон patterns.md, I4; поиск учитывает
+ *  раскладку клавиатуры). */
 export function matchesProjectFilters(
   project: ProjectListItem,
   filters: ProjectJournalFilters,
 ): boolean {
-  const q = filters.search?.trim().toLowerCase();
-  if (q) {
-    const haystack = `${project.code ?? ''} ${project.name}`.toLowerCase();
-    if (!haystack.includes(q)) return false;
+  const search = filters.search?.trim();
+  if (search) {
+    const haystack = `${project.code ?? ''} ${project.name}`;
+    if (!matchesWithLayout(haystack, search)) return false;
   }
   if (filters.visibility && project.visibility !== filters.visibility) return false;
   if (filters.status && project.status !== filters.status) return false;

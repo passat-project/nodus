@@ -221,3 +221,60 @@ describe('ProjectsQueryService.history (#52)', () => {
     expect(historyRepo.findPage).toHaveBeenCalledWith(ID, null, 10, null);
   });
 });
+
+describe('ProjectsQueryService.list — fallback раскладки (#1807)', () => {
+  it('при 0 проектов по search переключается на альтернативную раскладку, а при успехе делает 1 вызов', async () => {
+    const repo = {
+      participantProjectIds: vi.fn().mockResolvedValue([]),
+      findPage: vi.fn(),
+    };
+    const participantsRepo = { rowsOfProjects: vi.fn().mockResolvedValue([]) };
+    const mapper = {
+      toListItems: vi.fn(async (items: { row: { id: string } }[]) =>
+        items.map((i) => ({ id: i.row.id })),
+      ),
+    };
+    const service = new ProjectsQueryService(
+      repo as never,
+      participantsRepo as never,
+      {} as never,
+      mapper as never,
+      {} as never,
+    );
+
+    const row = { id: ID, updatedAt: new Date('2026-12-01T10:00:00.000Z') };
+    // 1. 0 → fallback находит проект.
+    repo.findPage.mockResolvedValueOnce([]).mockResolvedValueOnce([row]);
+    const res = await service.list(user(ACTOR), {
+      limit: 20,
+      scope: 'all',
+      archived: 'exclude',
+      search: 'ghbdtn',
+    });
+    expect(res.items).toEqual([expect.objectContaining({ id: ID })]);
+    expect(repo.findPage).toHaveBeenCalledTimes(2);
+    expect(repo.findPage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ search: 'ghbdtn' }),
+      null,
+      20,
+    );
+    expect(repo.findPage).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ search: 'привет' }),
+      null,
+      20,
+    );
+
+    // 2. Успешный запрос → 1 вызов без повтора.
+    repo.findPage.mockReset().mockResolvedValueOnce([row]);
+    const direct = await service.list(user(ACTOR), {
+      limit: 20,
+      scope: 'all',
+      archived: 'exclude',
+      search: 'привет',
+    });
+    expect(direct.items).toEqual([expect.objectContaining({ id: ID })]);
+    expect(repo.findPage).toHaveBeenCalledTimes(1);
+  });
+});

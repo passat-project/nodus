@@ -4,6 +4,7 @@ import type { CustomFieldDefinition, CustomFieldModule, CustomFieldValues } from
 import {
   customFieldKey,
   isCustomFieldValueFilled,
+  matchesWithLayout,
   readCustomFieldValue,
   ui,
 } from '@nodus/contracts';
@@ -166,15 +167,21 @@ export function customFieldFilterDef<T>(
         {
           ...base,
           type: 'text',
+          // Текстовый матчер с поддержкой раскладки для положительных проверок (без смены раскладки для ne/not_contains).
           match: (item, value) => {
-            const raw = read(item);
-            const q = typeof value === 'string' ? value.trim().toLowerCase() : '';
-            return (
-              q === '' ||
-              String(raw ?? '')
-                .toLowerCase()
-                .includes(q)
-            );
+            const text = String(read(item) ?? '');
+            if (isFilterConditionValue(value)) {
+              const lower = text.toLowerCase();
+              if (value.op === 'empty') return lower.length === 0;
+              if (value.op === 'not_empty') return lower.length > 0;
+              const rawNeedle = typeof value.value === 'string' ? value.value : '';
+              const needle = rawNeedle.trim().toLowerCase();
+              if (value.op === 'eq') return lower === needle;
+              if (value.op === 'ne') return lower !== needle;
+              if (value.op === 'not_contains') return !lower.includes(needle);
+              return matchesWithLayout(text, rawNeedle);
+            }
+            return typeof value === 'string' ? matchesWithLayout(text, value) : true;
           },
         },
       ];

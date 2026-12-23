@@ -18,6 +18,7 @@ import {
   type FilterActorResolver,
 } from '../../core/ports/filter-actor-resolver.port.js';
 import type { OrgStructureReader } from '../../core/ports/org-structure.port.js';
+import { runPaginatedWithLayoutFallback } from '../../core/search/layout-fallback.helper.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { ProjectActor, ProjectReader } from '../projects/ports/project-reader.port.js';
 import type { SavedViewReader } from '../views/ports/saved-view-reader.port.js';
@@ -62,7 +63,7 @@ export function organizationDepsOf(
   return { users, org, departments, avatarUrlOf, registry, savedViews, actorResolver, projects };
 }
 
-/** Страница сотрудников с фильтрами: поиск, подразделение, статус, filterTree/viewId. */
+/** Страница сотрудников с фильтрами: поиск (с автосменой раскладки), подразделение, статус, filterTree/viewId. */
 export async function listUsersOf(
   query: ListUsersQuery,
   deps: OrganizationDeps,
@@ -107,20 +108,45 @@ export async function listUsersOf(
       extraFilter = parts.length === 1 ? parts[0] : Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
     }
   }
-  const page = await deps.users.findPage(
-    {
-      search: query.search,
-      departmentId: query.departmentId,
-      status: query.status,
-      ...(extraFilter ? { extraFilter } : {}),
-    },
-    query.cursor,
-    query.limit,
-  );
-  return {
-    items: page.items.map((row) => toListItem(row, deps.avatarUrlOf)),
-    nextCursor: page.nextCursor,
+  /** Загружает и маппит одну страницу сотрудников по переданной строке поиска. */
+  const runPage = async (effectiveSearch: string): Promise<Paginated<UserListItem>> => {
+    const page = await deps.users.findPage(
+      {
+        search: effectiveSearch || undefined,
+        departmentId: query.departmentId,
+        status: query.status,
+        ...(extraFilter ? { extraFilter } : {}),
+      },
+      query.cursor,
+      query.limit,
+    );
+    return {
+      items: page.items.map((row) => toListItem(row, deps.avatarUrlOf)),
+      nextCursor: page.nextCursor,
+    };
   };
+  /** Проверяет наличие хотя бы одного сотрудника по исходному запросу (защита конца пагинации). */
+  const probeOriginal = async (originalQuery: string): Promise<boolean> => {
+    const probe = await deps.users.findPage(
+      {
+        search: originalQuery,
+        departmentId: query.departmentId,
+        status: query.status,
+        ...(extraFilter ? { extraFilter } : {}),
+      },
+      undefined,
+      1,
+    );
+    return probe.items.length > 0;
+  };
+  const { result } = await runPaginatedWithLayoutFallback(
+    query.search,
+    Boolean(query.cursor),
+    runPage,
+    (res) => res.items.length === 0,
+    probeOriginal,
+  );
+  return result;
 }
 
 /**

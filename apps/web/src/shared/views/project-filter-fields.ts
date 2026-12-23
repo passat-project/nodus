@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ProjectListItem, ProjectStage } from '@nodus/contracts';
-import { listSystemFieldLabel, NO_PORTFOLIO_FILTER, ui } from '@nodus/contracts';
+import { listSystemFieldLabel, matchesWithLayout, NO_PORTFOLIO_FILTER, ui } from '@nodus/contracts';
 
 import { useProjectGroups, useProjectStages, useProjectTypes } from '../api/projects-list.js';
 import { useActiveUsersList } from '../api/users-list.js';
@@ -164,16 +164,14 @@ export function useProjectFilterDefs(
         label: ui.projects.fieldCode,
         type: 'text' as const,
         match: (p: ProjectListItem, v: FilterValue) =>
-          typeof v === 'string'
-            ? (p.code ?? '').toLowerCase().includes(v.trim().toLowerCase())
-            : true,
+          typeof v === 'string' ? matchesWithLayout(p.code ?? '', v) : true,
       },
       {
         id: 'name',
         label: ui.projects.fieldName,
         type: 'text' as const,
         match: (p: ProjectListItem, v: FilterValue) =>
-          typeof v === 'string' ? p.name.toLowerCase().includes(v.trim().toLowerCase()) : true,
+          typeof v === 'string' ? matchesWithLayout(p.name, v) : true,
       },
       {
         id: 'createdAt',

@@ -1,4 +1,5 @@
 import type { UserListItem } from '@nodus/contracts';
+import { filterWithLayoutFallback } from '@nodus/contracts';
 
 /**
  * Кандидаты в участники нового группового чата/канала (#1013): только
@@ -11,13 +12,12 @@ export function chatParticipantCandidates(
   users: readonly UserListItem[],
   opts: { meId?: string | null; selectedIds: readonly string[]; query: string },
 ): UserListItem[] {
-  const query = opts.query.trim().toLowerCase();
   const selected = new Set(opts.selectedIds);
-  return users.filter(
-    (user) =>
-      user.status === 'active' &&
-      user.id !== opts.meId &&
-      !selected.has(user.id) &&
-      (!query || user.displayName.toLowerCase().includes(query)),
+  const eligible = users.filter(
+    (user) => user.status === 'active' && user.id !== opts.meId && !selected.has(user.id),
+  );
+  // Фильтрация кандидатов по ФИО с fallback по раскладке клавиатуры.
+  return filterWithLayoutFallback(eligible, opts.query, (user, query) =>
+    user.displayName.toLowerCase().includes(query),
   );
 }

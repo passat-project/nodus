@@ -226,4 +226,18 @@ describe('FileTextQueryService', () => {
     expect(pagesRepo.deleteAllByFileIds).toHaveBeenCalledWith([file.id], { __tx: true });
     expect(pagesRepo.upsertPages).not.toHaveBeenCalled();
   });
+
+  it('searchInFile делает fallback по раскладке клавиатуры при пустой выдаче (#1807)', async () => {
+    pagesRepo.searchInFile
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ page: 5, source: 'native', confidence: null, snippet: '…nodus…' }]);
+
+    const res = await service.searchInFile(file.id, 'u1', 'тщвгы', 5);
+
+    expect(pagesRepo.searchInFile).toHaveBeenCalledTimes(2);
+    expect(pagesRepo.searchInFile).toHaveBeenNthCalledWith(1, file.id, 2, 'тщвгы', 5);
+    expect(pagesRepo.searchInFile).toHaveBeenNthCalledWith(2, file.id, 2, 'nodus', 5);
+    expect(res.hits).toHaveLength(1);
+    expect(res.hits[0]?.page).toBe(5);
+  });
 });

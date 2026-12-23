@@ -355,6 +355,8 @@ export const searchResponseSchema = z.object({
   semanticAvailable: z.boolean(),
   /** true — запрошен `mode=semantic`, но локальный сервис был недоступен/упал по таймауту и выполнен fallback на `instant` (#1252). */
   degradedToInstant: z.boolean().optional(),
+  /** Фактический запрос в переключённой раскладке, по которому сформирована выдача при пустом исходном поиске (#1807). */
+  correctedQuery: z.string().optional(),
   tookMs: z.number().int().nonnegative(),
 });
 export type SearchResponse = z.infer<typeof searchResponseSchema>;

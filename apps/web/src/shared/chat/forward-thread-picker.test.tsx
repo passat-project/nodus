@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
 vi.mock('@nodus/ui/components/dialog', () => ({
   DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
@@ -76,5 +77,16 @@ describe('ThreadLevel — превью корня треда (#672)', () => {
     expect(preview.className).toContain('line-clamp-2');
     expect(preview.className).toContain('wrap-anywhere');
     expect(preview.className).not.toMatch(/(^|\s)block(\s|$)/);
+  });
+
+  it('поиск веток поддерживает автосмену раскладки клавиатуры (#1807)', () => {
+    render(<ThreadLevel conversation={conversation} onBack={vi.fn()} onPick={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(ui.chat.forwardThreadSearchPlaceholder);
+    // 'j,ce;l' в QWERTY = 'обсужд' в ЙЦУКЕН.
+    fireEvent.change(input, { target: { value: 'j,ce;l' } });
+
+    expect(screen.getByText(/Очень длинный текст обсуждения/)).toBeTruthy();
+    expect(screen.queryByText(/https:\/\/example\.com\/very\/long/)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Settings2 } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   DropdownMenu,
@@ -44,9 +44,8 @@ export function groupViewFields(
   fields: readonly ViewField<FieldDef>[],
   query = '',
 ): ViewFieldGroup[] {
-  const needle = query.trim().toLocaleLowerCase('ru');
-  const matched = fields.filter(
-    (field) => needle.length === 0 || field.label.toLocaleLowerCase('ru').includes(needle),
+  const matched = filterWithLayoutFallback(fields, query, (field, needle) =>
+    field.label.toLocaleLowerCase('ru').includes(needle),
   );
   const groups: { id: FieldGroup; title: string; fields: ViewField<FieldDef>[] }[] = [
     {
