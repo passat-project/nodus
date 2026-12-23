@@ -66,11 +66,11 @@ export function useLinkInterception(
     };
 
     function onClick(event: MouseEvent) {
-      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.defaultPrevented || event.button !== 0 || event.altKey) return;
       const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
       // Ссылки с собственным React-обработчиком на обычном клике не перехватываем,
       // чтобы не дублировать навигацию и не уводить пользователя из embedded-БЗ.
-      if (!newTab && !event.altKey && event.target instanceof Element) {
+      if (!newTab && event.target instanceof Element) {
         const anchor = event.target.closest('a[href]');
         if (anchor?.getAttribute('data-link-handled') === 'self') return;
       }

@@ -255,21 +255,22 @@ describe('ProjectSpaceEntitiesRepository, ProjectVaultRepository & Controller (#
       return parts.join('');
     };
     const expectedGuard = "NOT (c.type IN ('task', 'letter') AND c.entity_closed = true)";
+    const countGuard = (sql: string) => sql.split(expectedGuard).length - 1;
 
     const entitiesQuery = vi.fn().mockResolvedValue([]);
     const entitiesRepo = new ProjectSpaceEntitiesRepository({ $queryRaw: entitiesQuery } as never);
     await entitiesRepo.noProjectAggregate(USER, [PROJ]);
     await entitiesRepo.spaceSummary(USER, PROJ, []);
-    expect(sqlText(entitiesQuery.mock.calls[0]?.[0])).toContain(expectedGuard);
-    expect(sqlText(entitiesQuery.mock.calls[2]?.[0])).toContain(expectedGuard);
+    expect(countGuard(sqlText(entitiesQuery.mock.calls[0]?.[0]))).toBe(1);
+    expect(countGuard(sqlText(entitiesQuery.mock.calls[2]?.[0]))).toBe(2);
 
     const spaceQuery = vi.fn().mockResolvedValue([]);
     const spaceRepo = new ProjectSpaceRepository({ $queryRaw: spaceQuery } as never);
     await spaceRepo.projectListAggregates(USER, [PROJ]);
-    expect(sqlText(spaceQuery.mock.calls[0]?.[0])).toContain(expectedGuard);
+    expect(countGuard(sqlText(spaceQuery.mock.calls[0]?.[0]))).toBe(1);
 
     const summaryQuery = vi.fn().mockResolvedValue([]);
     await queryUnreadSummaryForUser({ $queryRaw: summaryQuery } as never, USER);
-    expect(sqlText(summaryQuery.mock.calls[0]?.[0])).toContain(expectedGuard);
+    expect(countGuard(sqlText(summaryQuery.mock.calls[0]?.[0]))).toBe(3);
   });
 });
