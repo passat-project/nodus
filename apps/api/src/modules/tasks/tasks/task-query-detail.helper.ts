@@ -297,19 +297,11 @@ export async function buildTaskStagesSqlWhere(
     buildStageFlagIndex(stageFlags),
     viewer.hiddenProjectIds,
   );
-  if (viewTree) {
+  const pushTree = (tree: FilterGroup, tolerateUnknownCustomFields: boolean) =>
     parts.push(
-      filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
-        tolerateUnknownCustomFields: true,
-      }),
+      filterTreeSql(tree, filterSpec, resolvedActors, now, { tolerateUnknownCustomFields }),
     );
-  }
-  if (q.filterTree) {
-    parts.push(
-      filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
-        tolerateUnknownCustomFields: false,
-      }),
-    );
-  }
+  if (viewTree) pushTree(viewTree, true);
+  if (q.filterTree) pushTree(q.filterTree, false);
   return Prisma.join(parts, ' AND ');
 }
