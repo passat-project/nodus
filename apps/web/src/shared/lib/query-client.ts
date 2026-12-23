@@ -95,6 +95,14 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
  * сброс сессии (`shared/session-reset.ts`) обязан очищать кэш при выходе и
  * смене аккаунта, а слою shared нельзя импортировать app (boundaries).
  */
+/**
+ * Мета публичных запросов, не принадлежащих сессии сотрудника (возможности входа,
+ * информация по одноразовой ссылке сброса/приглашения). Сброс сессии не удаляет
+ * активные такие запросы: они не содержат пользовательских данных, а их
+ * уничтожение оставляет смонтированную публичную страницу в вечной загрузке (#1789).
+ */
+export const PUBLIC_SESSION_QUERY_META = { publicSession: true } as const;
+
 export const queryClient = new QueryClient({
   mutationCache: new SessionBoundMutationCache(),
   defaultOptions: {
