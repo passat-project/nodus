@@ -228,4 +228,101 @@ describe('useTogglePinProject', () => {
       expect(ids).toEqual(['c', 'a', 'b']);
     });
   });
+
+  it('двойной клик по одному проекту с падением обоих запросов откатывается к исходному false (без призрачного пина)', async () => {
+    const rejects: Array<(err: Error) => void> = [];
+    apiMock.mockImplementation(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejects.push(reject);
+        }),
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const journalKey = projectsKeys.journal({ scope: 'all' });
+    qc.setQueryData<JournalPages>(journalKey, {
+      pageParams: [null],
+      pages: [{ items: [makeItem('p1'), makeItem('p2')], nextCursor: null }],
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useTogglePinProject(), { wrapper });
+
+    act(() => {
+      result.current.mutate({ id: 'p2', pinned: true });
+      result.current.mutate({ id: 'p2', pinned: false });
+    });
+
+    await waitFor(() => expect(rejects.length).toBe(1));
+    act(() => {
+      rejects[0]!(new Error('offline 1'));
+    });
+
+    await waitFor(() => expect(rejects.length).toBe(2));
+    act(() => {
+      rejects[1]!(new Error('offline 2'));
+    });
+
+    await waitFor(() => {
+      const items = qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items ?? [];
+      expect(items.find((i) => i.id === 'p2')?.isPinned).toBe(false);
+      expect(items.find((i) => i.id === 'p2')?.pinnedAt).toBeNull();
+    });
+  });
+
+  it('тройной клик (true → false → true) при падении первого запроса не перетирает более свежий клик', async () => {
+    const deferred: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+    apiMock.mockImplementation(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          deferred.push({ resolve, reject });
+        }),
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const journalKey = projectsKeys.journal({ scope: 'all' });
+    qc.setQueryData<JournalPages>(journalKey, {
+      pageParams: [null],
+      pages: [{ items: [makeItem('p1'), makeItem('p2')], nextCursor: null }],
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useTogglePinProject(), { wrapper });
+
+    act(() => {
+      result.current.mutate({ id: 'p2', pinned: true });
+      result.current.mutate({ id: 'p2', pinned: false });
+      result.current.mutate({ id: 'p2', pinned: true });
+    });
+
+    await waitFor(() => expect(deferred.length).toBe(1));
+    act(() => {
+      deferred[0]!.reject(new Error('transient'));
+    });
+
+    await waitFor(() => expect(deferred.length).toBe(2));
+    // Более свежий оптимистичный клик (true) не затёрт падением первого запроса.
+    expect(
+      qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items.find((i) => i.id === 'p2')
+        ?.isPinned,
+    ).toBe(true);
+
+    act(() => {
+      deferred[1]!.resolve();
+    });
+    await waitFor(() => expect(deferred.length).toBe(3));
+    act(() => {
+      deferred[2]!.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items.find((i) => i.id === 'p2')
+          ?.isPinned,
+      ).toBe(true);
+    });
+  });
 });

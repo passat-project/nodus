@@ -10,11 +10,22 @@ import { JOURNAL_PREFIX, type JournalPages } from './project-mutation-helpers.js
 const PIN_MUTATION_KEY = ['projects', 'pin'] as const;
 const MEMBER_PROJECTS_PREFIX = ['projects', 'member'] as const;
 
+interface PinState {
+  isPinned: boolean;
+  pinnedAt: string | null;
+}
+
+interface PinFlight {
+  count: number;
+  /** Исходное до серии или последнее подтверждённое сервером состояние пина проекта. */
+  baseline: PinState | null;
+}
+
 /** Очередь последовательного выполнения запросов пина по каждому `projectId`
  *  (исключает гонки переупорядочивания `POST`/`DELETE` при быстром двойном клике). */
 const pinRequestQueues = new Map<string, Promise<unknown>>();
-/** Счётчик активных мутаций пина по каждому `projectId` (для безопасной инвалидации `detail`). */
-const inFlightPinsByProject = new Map<string, number>();
+/** Активные серии мутаций по каждому `projectId` с подтверждённым базовым состоянием. */
+const pinFlightsByProject = new Map<string, PinFlight>();
 
 /** Сериализует мутации одного проекта в порядке кликов и не копит ключи в `Map`. */
 function enqueuePinRequest<T>(projectId: string, run: () => Promise<T>): Promise<T> {
@@ -37,7 +48,19 @@ function shouldPreserveUnpinnedOrder(queryKey: readonly unknown[]): boolean {
     return params.sortBy !== 'activity' || params.sortDir === 'asc';
   }
   if (queryKey[0] === 'projects' && queryKey[1] === 'member') {
-    return queryKey.some((part) => typeof part === 'object' && part !== null && 'ext' in part);
+    return queryKey.some((part) => {
+      if (typeof part !== 'object' || part === null || !('ext' in part)) return false;
+      const ext = (part as { ext?: { sort?: unknown } | string }).ext;
+      if (typeof ext === 'string') {
+        try {
+          const parsed = JSON.parse(ext) as { sort?: unknown };
+          return Array.isArray(parsed.sort) && parsed.sort.length > 0;
+        } catch {
+          return true;
+        }
+      }
+      return Array.isArray(ext?.sort) && ext.sort.length > 0;
+    });
   }
   return false;
 }
@@ -76,12 +99,11 @@ function reorderJournalWithPins(data: JournalPages, preserveUnpinnedOrder: boole
   };
 }
 
-/** Применяет изменение пина одной строки в журнале и в списках карточек контрагента/сотрудника. */
+/** Применяет изменение пина одной строки в журнале, списках связей и карточке. */
 function patchProjectPinInCaches(
   queryClient: ReturnType<typeof useQueryClient>,
   id: string,
-  isPinned: boolean,
-  pinnedAt: string | null,
+  state: PinState,
 ): void {
   const journals = queryClient.getQueriesData<JournalPages>({ queryKey: JOURNAL_PREFIX });
   for (const [key, data] of journals) {
@@ -90,7 +112,7 @@ function patchProjectPinInCaches(
       ...data,
       pages: data.pages.map((page) => ({
         ...page,
-        items: page.items.map((row) => (row.id === id ? { ...row, isPinned, pinnedAt } : row)),
+        items: page.items.map((row) => (row.id === id ? { ...row, ...state } : row)),
       })),
     };
     queryClient.setQueryData<JournalPages>(
@@ -105,19 +127,23 @@ function patchProjectPinInCaches(
       queryClient.setQueryData<Paginated<ProjectListItem>>(key, {
         ...data,
         items: sortItemsWithPins(
-          data.items.map((row) => (row.id === id ? { ...row, isPinned, pinnedAt } : row)),
+          data.items.map((row) => (row.id === id ? { ...row, ...state } : row)),
           shouldPreserveUnpinnedOrder(key),
         ),
       });
     }
   }
+  const detail = queryClient.getQueryData<ProjectDetail>(projectsKeys.detail(id));
+  if (detail) {
+    queryClient.setQueryData<ProjectDetail>(projectsKeys.detail(id), { ...detail, ...state });
+  }
 }
 
-/** Считывает предыдущее состояние пина для конкретной строки из всех кэшей проектов. */
+/** Считывает исходное состояние пина строки из кэшей проектов до старта серии мутаций. */
 function readPreviousPinState(
   queryClient: ReturnType<typeof useQueryClient>,
   id: string,
-): { isPinned: boolean; pinnedAt: string | null } | null {
+): PinState | null {
   const detail = queryClient.getQueryData<ProjectDetail>(projectsKeys.detail(id));
   if (detail) {
     return { isPinned: Boolean(detail.isPinned), pinnedAt: detail.pinnedAt ?? null };
@@ -142,8 +168,8 @@ function readPreviousPinState(
 /**
  * Оптимистичное закрепление/открепление проекта вверху журнала («скрепка», I4):
  * - сериализует клики по одному проекту в FIFO-порядке (`enqueuePinRequest`);
- * - сразу обновляет `isPinned` / `pinnedAt` в карточке, журнале и списках контрагента/сотрудника;
- * - точечно откатывает только изменённую строку при ошибке;
+ * - хранит исходное / последнее подтверждённое сервером состояние серии (`pinFlightsByProject`),
+ *   чтобы двойные и тройные клики с ошибками не откатывались к «призрачному» оптимистичному пину;
  * - инвалидирует `detail` и списки только когда завершилась последняя активная мутация.
  */
 export function useTogglePinProject() {
@@ -155,55 +181,45 @@ export function useTogglePinProject() {
         api<void>(`/projects/${id}/pin`, { method: pinned ? 'POST' : 'DELETE' }),
       ),
     onMutate: async ({ id, pinned }) => {
-      inFlightPinsByProject.set(id, (inFlightPinsByProject.get(id) ?? 0) + 1);
+      const existingFlight = pinFlightsByProject.get(id);
+      if (existingFlight) {
+        existingFlight.count += 1;
+      } else {
+        pinFlightsByProject.set(id, { count: 1, baseline: readPreviousPinState(queryClient, id) });
+      }
       await Promise.all([
         queryClient.cancelQueries({ queryKey: JOURNAL_PREFIX }),
         queryClient.cancelQueries({ queryKey: counterpartyRelationsKeys.projectsByClientAll() }),
         queryClient.cancelQueries({ queryKey: MEMBER_PROJECTS_PREFIX }),
         queryClient.cancelQueries({ queryKey: projectsKeys.detail(id) }),
       ]);
-      const previousRow = readPreviousPinState(queryClient, id);
       const pinnedAt = pinned ? new Date().toISOString() : null;
-
-      patchProjectPinInCaches(queryClient, id, pinned, pinnedAt);
-
-      const detail = queryClient.getQueryData<ProjectDetail>(projectsKeys.detail(id));
-      if (detail) {
-        queryClient.setQueryData<ProjectDetail>(projectsKeys.detail(id), {
-          ...detail,
-          isPinned: pinned,
-          pinnedAt,
-        });
+      patchProjectPinInCaches(queryClient, id, { isPinned: pinned, pinnedAt });
+      return { id, pinned, pinnedAt };
+    },
+    onSuccess: (_data, _vars, context) => {
+      const flight = context ? pinFlightsByProject.get(context.id) : undefined;
+      if (flight && context) {
+        flight.baseline = { isPinned: context.pinned, pinnedAt: context.pinnedAt };
       }
-
-      return { previousRow, id };
     },
     onError: (error, _vars, context) => {
-      if (context?.previousRow) {
-        patchProjectPinInCaches(
-          queryClient,
-          context.id,
-          context.previousRow.isPinned,
-          context.previousRow.pinnedAt,
-        );
-        const detail = queryClient.getQueryData<ProjectDetail>(projectsKeys.detail(context.id));
-        if (detail) {
-          queryClient.setQueryData<ProjectDetail>(projectsKeys.detail(context.id), {
-            ...detail,
-            isPinned: context.previousRow.isPinned,
-            pinnedAt: context.previousRow.pinnedAt,
-          });
-        }
-      }
       toastApiError(error);
+      if (!context) return;
+      const flight = pinFlightsByProject.get(context.id);
+      // Откатываем к подтверждённому baseline только на последней мутации серии:
+      // пока в очереди есть более свежие клики, их оптимистичное состояние не перетираем.
+      if (flight && flight.count === 1 && flight.baseline) {
+        patchProjectPinInCaches(queryClient, context.id, flight.baseline);
+      }
     },
     onSettled: (_data, _error, vars) => {
-      const remaining = (inFlightPinsByProject.get(vars.id) ?? 1) - 1;
-      if (remaining <= 0) {
-        inFlightPinsByProject.delete(vars.id);
+      const flight = pinFlightsByProject.get(vars.id);
+      if (!flight || flight.count <= 1) {
+        pinFlightsByProject.delete(vars.id);
         void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(vars.id) });
       } else {
-        inFlightPinsByProject.set(vars.id, remaining);
+        flight.count -= 1;
       }
       // Пока летят соседние клики закрепления, не перетираем оптимистичный порядок старым ответом.
       if (queryClient.isMutating({ mutationKey: PIN_MUTATION_KEY }) <= 1) {
