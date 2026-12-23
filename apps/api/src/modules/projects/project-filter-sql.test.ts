@@ -249,10 +249,7 @@ describe('projectFilterSqlSpec (#1319)', () => {
     expect(textOf(rawSql)).toContain("p.visibility = 'open' OR p.id = ANY(?::uuid[])");
     expect(textOf(rawSql)).toContain('p.portfolio_id = ?::uuid');
     expect(textOf(rawSql)).toContain('p.manager_id = ANY(?::uuid[])');
-    expect(textOf(rawSql)).toContain('LEFT JOIN project_pins pin ON pin.project_id = p.id');
-    expect(textOf(rawSql)).toContain(
-      'ORDER BY (pin.pinned_at IS NOT NULL) DESC, pin.pinned_at DESC NULLS LAST, p.updated_at DESC, p.id DESC',
-    );
+    expect(textOf(rawSql)).toContain('ORDER BY p.updated_at DESC, p.id DESC');
     expect(textOf(rawSql)).toContain('LIMIT ?::int');
     expect(findMany).toHaveBeenCalledTimes(1);
     // Правило archived=true в filterTree автоматически снимает базовый archived=exclude (I2).

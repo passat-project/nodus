@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Permission, type AuthUser, type ProjectListItem } from '@nodus/contracts';
 
+import type { ProjectParticipantsRepository } from '../project-participants.repository.js';
+import type { ProjectsRepository } from '../projects.repository.js';
 import { attachProjectPinFlags, type ProjectPinsRepository } from './project-pins.repository.js';
 import { ProjectPinsService } from './project-pins.service.js';
-import type { ProjectsRepository } from '../projects.repository.js';
 
 const USER_ID = '00000000-0000-4000-8000-000000000010';
 const PROJECT_ID = '00000000-0000-4000-8000-000000000020';
@@ -23,63 +24,84 @@ function makeUser(permissions: string[] = []): AuthUser {
 }
 
 describe('ProjectPinsService', () => {
-  it('закрепляет и открепляет открытый проект идемпотентно', async () => {
+  it('закрепляет и открепляет открытый проект идемпотентно (узкий findVisibilityById)', async () => {
     const projects = {
-      findById: vi.fn().mockResolvedValue({ id: PROJECT_ID, visibility: 'open' }),
-      participantProjectIds: vi.fn().mockResolvedValue([]),
+      findVisibilityById: vi.fn().mockResolvedValue({ id: PROJECT_ID, visibility: 'open' }),
     } as unknown as ProjectsRepository;
+    const participantsRepo = {
+      hasRow: vi.fn().mockResolvedValue(false),
+    } as unknown as ProjectParticipantsRepository;
     const pinsRepo = {
       pin: vi.fn().mockResolvedValue(undefined),
       unpin: vi.fn().mockResolvedValue(undefined),
     } as unknown as ProjectPinsRepository;
-    const service = new ProjectPinsService(projects, pinsRepo);
+    const service = new ProjectPinsService(projects, participantsRepo, pinsRepo);
 
     await service.pin(makeUser(), PROJECT_ID);
     await service.unpin(makeUser(), PROJECT_ID);
 
+    expect(projects.findVisibilityById).toHaveBeenCalledWith(PROJECT_ID);
+    expect(participantsRepo.hasRow).not.toHaveBeenCalled();
     expect(pinsRepo.pin).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
     expect(pinsRepo.unpin).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
   });
 
   it('возвращает 404 для секретного проекта без участия и без project.view_secret', async () => {
     const projects = {
-      findById: vi.fn().mockResolvedValue({ id: PROJECT_ID, visibility: 'secret' }),
-      participantProjectIds: vi.fn().mockResolvedValue([]),
+      findVisibilityById: vi.fn().mockResolvedValue({ id: PROJECT_ID, visibility: 'secret' }),
     } as unknown as ProjectsRepository;
+    const participantsRepo = {
+      hasRow: vi.fn().mockResolvedValue(false),
+    } as unknown as ProjectParticipantsRepository;
     const pinsRepo = {
       pin: vi.fn(),
       unpin: vi.fn(),
     } as unknown as ProjectPinsRepository;
-    const service = new ProjectPinsService(projects, pinsRepo);
+    const service = new ProjectPinsService(projects, participantsRepo, pinsRepo);
 
     await expect(service.pin(makeUser(), PROJECT_ID)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(service.unpin(makeUser(), PROJECT_ID)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
+    expect(participantsRepo.hasRow).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
     expect(pinsRepo.pin).not.toHaveBeenCalled();
     expect(pinsRepo.unpin).not.toHaveBeenCalled();
   });
 
-  it('разрешает закрепление секретного проекта для обладателя project.view_secret', async () => {
+  it('разрешает закрепление секретного проекта для участника и обладателя project.view_secret', async () => {
     const projects = {
-      findById: vi.fn().mockResolvedValue({ id: PROJECT_ID, visibility: 'secret' }),
-      participantProjectIds: vi.fn().mockResolvedValue([]),
+      findVisibilityById: vi.fn().mockResolvedValue({ id: PROJECT_ID, visibility: 'secret' }),
     } as unknown as ProjectsRepository;
+    const participantsRepo = {
+      hasRow: vi.fn().mockResolvedValue(true),
+    } as unknown as ProjectParticipantsRepository;
     const pinsRepo = {
       pin: vi.fn().mockResolvedValue(undefined),
       unpin: vi.fn().mockResolvedValue(undefined),
     } as unknown as ProjectPinsRepository;
-    const service = new ProjectPinsService(projects, pinsRepo);
+    const service = new ProjectPinsService(projects, participantsRepo, pinsRepo);
 
+    await service.pin(makeUser(), PROJECT_ID);
     await service.pin(makeUser([Permission.PROJECT_VIEW_SECRET]), PROJECT_ID);
-    expect(pinsRepo.pin).toHaveBeenCalledWith(PROJECT_ID, USER_ID);
+    expect(pinsRepo.pin).toHaveBeenCalledTimes(2);
   });
 
-  it('attachProjectPinFlags корректно проставляет isPinned и pinnedAt', () => {
+  it('attachProjectPinFlags корректно проставляет isPinned и pinnedAt для Date и ISO-строки', () => {
     const pinnedAt = new Date('2026-12-23T12:00:00.000Z');
-    const items = [{ id: 'p1' } as ProjectListItem, { id: 'p2' } as ProjectListItem];
-    const result = attachProjectPinFlags(items, new Map([['p1', pinnedAt]]));
+    const items = [
+      { id: 'p1' } as ProjectListItem,
+      { id: 'p2' } as ProjectListItem,
+      { id: 'p3' } as ProjectListItem,
+    ];
+    const result = attachProjectPinFlags(
+      items,
+      new Map<string, Date | string>([
+        ['p1', pinnedAt],
+        ['p2', '2026-12-23T12:00:00.123456Z'],
+      ]),
+    );
     expect(result[0]).toMatchObject({ isPinned: true, pinnedAt: '2026-12-23T12:00:00.000Z' });
-    expect(result[1]).toMatchObject({ isPinned: false, pinnedAt: null });
+    expect(result[1]).toMatchObject({ isPinned: true, pinnedAt: '2026-12-23T12:00:00.123456Z' });
+    expect(result[2]).toMatchObject({ isPinned: false, pinnedAt: null });
   });
 });

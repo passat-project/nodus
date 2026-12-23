@@ -75,8 +75,11 @@ export function useCreateProject() {
             if (index !== 0) return page;
             const withoutDup = page.items.filter((row) => row.id !== item.id);
             const firstUnpinned = withoutDup.findIndex((row) => !row.isPinned);
-            if (firstUnpinned <= 0) {
+            if (firstUnpinned === 0) {
               return { ...page, items: [item, ...withoutDup] };
+            }
+            if (firstUnpinned === -1) {
+              return { ...page, items: [...withoutDup, item] };
             }
             return {
               ...page,

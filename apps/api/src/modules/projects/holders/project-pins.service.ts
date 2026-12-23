@@ -3,6 +3,7 @@ import { Permission, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
+import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectPinsRepository } from './project-pins.repository.js';
 
@@ -15,6 +16,7 @@ import { ProjectPinsRepository } from './project-pins.repository.js';
 export class ProjectPinsService {
   constructor(
     private readonly projects: ProjectsRepository,
+    private readonly participantsRepo: ProjectParticipantsRepository,
     private readonly pinsRepo: ProjectPinsRepository,
   ) {}
 
@@ -30,17 +32,17 @@ export class ProjectPinsService {
     await this.pinsRepo.unpin(projectId, user.id);
   }
 
-  /** Проверка существования и видимости проекта без оракула для секретных проектов (I8). */
+  /** Узкая проверка существования и видимости проекта без оракула для секретных (I8). */
   private async assertVisible(user: AuthUser, projectId: string): Promise<void> {
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findVisibilityById(projectId);
     if (!project) throw DomainException.notFound('Project not found');
     if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
       throw DomainException.notFound('Project not found');
     }
     const seeAll = user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
     if (project.visibility === 'secret' && !seeAll) {
-      const myProjectIds = await this.projects.participantProjectIds(user.id);
-      if (!myProjectIds.includes(projectId)) {
+      const isParticipant = await this.participantsRepo.hasRow(projectId, user.id);
+      if (!isParticipant) {
         throw DomainException.notFound('Project not found');
       }
     }

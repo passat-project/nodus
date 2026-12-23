@@ -6,14 +6,18 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 /** Дополняет строки списка проектов персональными флагами закрепления (`isPinned` / `pinnedAt`). */
 export function attachProjectPinFlags<T extends ProjectListItem>(
   items: readonly T[],
-  pinnedMap: ReadonlyMap<string, Date>,
+  pinnedMap: ReadonlyMap<string, Date | string>,
 ): T[] {
   return items.map((item) => {
     const pinnedAt = pinnedMap.get(item.id);
     return {
       ...item,
       isPinned: pinnedAt !== undefined,
-      pinnedAt: pinnedAt ? pinnedAt.toISOString() : null,
+      pinnedAt: pinnedAt
+        ? typeof pinnedAt === 'string'
+          ? pinnedAt
+          : pinnedAt.toISOString()
+        : null,
     };
   });
 }

@@ -87,18 +87,30 @@ export function MobileProjectCardList({
         {projects.map((project) => {
           const hasRole = primaryProjectRole(project.myMembership) !== null;
           const hasFooter = Boolean(project.manager || hasRole || project.endDate);
+          const pinned = Boolean(project.isPinned);
+          const pinLabel = pinned ? ui.projects.unpinProject : ui.projects.pinProject;
           return (
-            <button
+            <div
               key={project.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={() => onOpenProject(project.id)}
-              className="relative flex min-h-[68px] w-full flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenProject(project.id);
+                }
+              }}
+              className={cn(
+                'relative flex min-h-[68px] w-full cursor-pointer flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring',
+                pinned && 'bg-muted/25',
+              )}
             >
               <span
                 aria-hidden
                 className={cn('absolute inset-y-0 left-0 w-[4px]', identityTone[project.color].dot)}
               />
-              {/* Верхняя строка: иконка, шифр/портфель, замок секретности и статус */}
+              {/* Верхняя строка: иконка, шифр/портфель, замок секретности, скрепка и статус */}
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ProjectIdentityIcon color={project.color} className="size-5 shrink-0" />
@@ -123,21 +135,35 @@ export function MobileProjectCardList({
                       className="size-3.5 shrink-0 text-muted-foreground"
                     />
                   ) : null}
-                  {project.isPinned ? (
+                  {onTogglePin ? (
+                    <button
+                      type="button"
+                      aria-label={pinLabel}
+                      aria-pressed={pinned}
+                      title={pinLabel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTogglePin(project);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                      }}
+                      className={cn(
+                        'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                        pinned
+                          ? 'text-primary hover:bg-accent'
+                          : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      )}
+                    >
+                      <Pin className={cn('size-3', pinned && 'fill-current')} strokeWidth={1.75} />
+                    </button>
+                  ) : pinned ? (
                     <span
                       className="inline-flex shrink-0 items-center text-primary"
                       aria-label={ui.projects.pinnedLabel}
                       title={ui.projects.pinnedLabel}
-                      onClick={
-                        onTogglePin
-                          ? (e) => {
-                              e.stopPropagation();
-                              onTogglePin(project);
-                            }
-                          : undefined
-                      }
                     >
-                      <Pin className="size-3 fill-current" strokeWidth={1.75} />
+                      <Pin className="size-3 fill-current" strokeWidth={1.75} aria-hidden />
                     </span>
                   ) : null}
                 </div>
@@ -179,7 +205,7 @@ export function MobileProjectCardList({
                   </div>
                 </div>
               ) : null}
-            </button>
+            </div>
           );
         })}
       </div>

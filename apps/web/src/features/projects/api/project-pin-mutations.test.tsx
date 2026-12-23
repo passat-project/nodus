@@ -3,8 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectDetail, ProjectListItem } from '@nodus/contracts';
+import type { Paginated, ProjectDetail, ProjectListItem } from '@nodus/contracts';
 
+import { counterpartyRelationsKeys } from '../../../shared/api/counterparty-relations.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
 import type { JournalPages } from './project-mutation-helpers.js';
 import { useTogglePinProject } from './project-pin-mutations.js';
@@ -56,7 +57,7 @@ describe('useTogglePinProject', () => {
     apiMock.mockReset();
   });
 
-  it('оптимистично поднимает закреплённый проект вверх журнала и обновляет карточку', async () => {
+  it('оптимистично поднимает закреплённый проект вверх журнала, карточек связей и детали', async () => {
     let resolveReq!: () => void;
     apiMock.mockImplementation(
       () =>
@@ -66,9 +67,19 @@ describe('useTogglePinProject', () => {
     );
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const journalKey = projectsKeys.journal({ scope: 'all' });
+    const clientKey = counterpartyRelationsKeys.projects('c1');
+    const memberKey = ['projects', 'member', 'u1'] as const;
     qc.setQueryData<JournalPages>(journalKey, {
       pageParams: [null],
       pages: [{ items: [makeItem('p1'), makeItem('p2')], nextCursor: null }],
+    });
+    qc.setQueryData<Paginated<ProjectListItem>>(clientKey, {
+      items: [makeItem('p1'), makeItem('p2')],
+      nextCursor: null,
+    });
+    qc.setQueryData<Paginated<ProjectListItem>>(memberKey, {
+      items: [makeItem('p1'), makeItem('p2')],
+      nextCursor: null,
     });
     qc.setQueryData<ProjectDetail>(projectsKeys.detail('p2'), {
       ...makeItem('p2'),
@@ -103,9 +114,16 @@ describe('useTogglePinProject', () => {
     });
 
     await waitFor(() => {
-      const journal = qc.getQueryData<JournalPages>(journalKey);
-      expect(journal?.pages[0]?.items.map((item) => item.id)).toEqual(['p2', 'p1']);
-      expect(journal?.pages[0]?.items[0]?.isPinned).toBe(true);
+      expect(qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items.map((i) => i.id)).toEqual([
+        'p2',
+        'p1',
+      ]);
+      expect(
+        qc.getQueryData<Paginated<ProjectListItem>>(clientKey)?.items.map((i) => i.id),
+      ).toEqual(['p2', 'p1']);
+      expect(
+        qc.getQueryData<Paginated<ProjectListItem>>(memberKey)?.items.map((i) => i.id),
+      ).toEqual(['p2', 'p1']);
       expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail('p2'))?.isPinned).toBe(true);
     });
 
@@ -113,13 +131,37 @@ describe('useTogglePinProject', () => {
     resolveReq();
   });
 
-  it('откатывает закрепление в журнале и карточке при ошибке сервера', async () => {
-    apiMock.mockRejectedValue(new Error('network fail'));
+  it('точечно откатывает только упавший проект, сохраняя параллельный оптимистичный пин соседней строки', async () => {
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    apiMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const journalKey = projectsKeys.journal({ scope: 'all' });
     qc.setQueryData<JournalPages>(journalKey, {
       pageParams: [null],
-      pages: [{ items: [makeItem('p1'), makeItem('p2')], nextCursor: null }],
+      pages: [
+        {
+          items: [
+            makeItem('p1', { activityAt: '2026-12-22T10:00:00.000Z' }),
+            makeItem('p2', { activityAt: '2026-12-21T10:00:00.000Z' }),
+            makeItem('p3', { activityAt: '2026-12-20T10:00:00.000Z' }),
+          ],
+          nextCursor: null,
+        },
+      ],
     });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
@@ -129,12 +171,28 @@ describe('useTogglePinProject', () => {
 
     act(() => {
       result.current.mutate({ id: 'p2', pinned: true });
+      result.current.mutate({ id: 'p3', pinned: true });
     });
 
-    await waitFor(() => expect(result.current.isError).toBe(true));
+    await waitFor(() => {
+      const items = qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items ?? [];
+      expect(items.find((i) => i.id === 'p2')?.isPinned).toBe(true);
+      expect(items.find((i) => i.id === 'p3')?.isPinned).toBe(true);
+    });
 
-    const journal = qc.getQueryData<JournalPages>(journalKey);
-    expect(journal?.pages[0]?.items.map((item) => item.id)).toEqual(['p1', 'p2']);
-    expect(journal?.pages[0]?.items[1]?.isPinned).toBe(false);
+    act(() => {
+      rejectFirst(new Error('network fail'));
+    });
+
+    await waitFor(() => {
+      const items = qc.getQueryData<JournalPages>(journalKey)?.pages[0]?.items ?? [];
+      expect(items.find((i) => i.id === 'p2')?.isPinned).toBe(false);
+      expect(items.find((i) => i.id === 'p3')?.isPinned).toBe(true);
+      expect(items[0]?.id).toBe('p3');
+    });
+
+    act(() => {
+      resolveSecond();
+    });
   });
 });

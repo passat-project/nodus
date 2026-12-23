@@ -139,7 +139,7 @@ export class ProjectsQueryService {
         orderedStageIds,
         expandedStageIds,
       }),
-      pinUserId: user.id,
+      ...(this.pinsRepo ? { pinUserId: user.id } : {}),
       ...(treeResult?.sql ? { treeWhereSql: treeResult.sql } : {}),
     };
 
@@ -148,14 +148,19 @@ export class ProjectsQueryService {
         ? { kind: 'activity', ...decodeCursor(query.cursor, activityCursorSchema) }
         : { kind: 'offset', ...decodeCursor(query.cursor, offsetCursorSchema) }
       : null;
-    const rows = await this.repo.findPage(filter, cursor, query.limit);
+    const { rows, pinnedAtMap } =
+      this.pinsRepo && typeof this.repo.findPageWithPins === 'function'
+        ? await this.repo.findPageWithPins(filter, cursor, query.limit)
+        : {
+            rows: await this.repo.findPage(filter, cursor, query.limit),
+            pinnedAtMap: new Map<string, string>(),
+          };
     const page = rows.slice(0, query.limit);
     const pageIds = page.map((row) => row.id);
-    const [participants, heldMap, pinnedMap] = await Promise.all([
+    const [participants, heldMap] = await Promise.all([
       this.participantsRepo.rowsOfProjects(pageIds),
       this.holdersRepo?.heldProjectsMap(user.id, pageIds) ??
         Promise.resolve(new Map<string, Date>()),
-      this.pinsRepo?.pinnedMapForUser(user.id, pageIds) ?? Promise.resolve(new Map<string, Date>()),
     ]);
     const mapped = await this.mapper.toListItems(
       page.map((row) => ({
@@ -164,16 +169,16 @@ export class ProjectsQueryService {
         viewer: user,
       })),
     );
-    const items = attachProjectPinFlags(attachProjectActionFlags(mapped, heldMap), pinnedMap);
+    const items = attachProjectPinFlags(attachProjectActionFlags(mapped, heldMap), pinnedAtMap);
     const last = page[page.length - 1];
     let nextCursor: string | null = null;
     if (rows.length > query.limit && last) {
       if (useKeyset) {
-        const lastPinnedAt = pinnedMap.get(last.id);
+        const lastPinnedAt = pinnedAtMap.get(last.id);
         nextCursor = encodeCursor({
           at: last.updatedAt.toISOString(),
           id: last.id,
-          pinnedAt: lastPinnedAt ? lastPinnedAt.toISOString() : null,
+          ...(this.pinsRepo ? { pinnedAt: lastPinnedAt ?? null } : {}),
         });
       } else {
         const currentOffset = cursor?.kind === 'offset' ? cursor.offset : 0;
