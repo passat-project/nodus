@@ -41,6 +41,7 @@ import {
   type FormulaTitleEvaluator,
 } from '../../custom-fields/ports/formula-title.port.js';
 import { withFormulaState } from './task-formula-state.js';
+import { filterActiveTaskAudience } from './task-project-move.guard.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
 import { participantRows } from './task-create.mapper.js';
@@ -153,16 +154,18 @@ export class TasksService {
     const assigneeId = body.assigneeId ?? user.id;
     const participants = participantRows(body, user.id, assigneeId);
     await this.assertActiveUsers([assigneeId, ...participants.map((p) => p.userId)]);
-    // Привязка к проекту (#52 Р5): видимость проекту актёру, состав
-    // секретного (все люди задачи — участники) и не-архивность. Одна точка
-    // закрывает и явный ввод, и пресет формы типа (#432).
+    // Привязка к проекту (#52 Р5, #1794): видимость проекта актёру, не-архивность
+    // и право привлекать внешних участников в задачу закрытого проекта (только
+    // рабочий участник проекта или `project.manage`). Одна точка закрывает и явный
+    // ввод, и пресет формы типа (#432).
     if (body.projectId) {
       await this.projects.assertTaskProjectVisible(user, body.projectId);
-      await this.projects.assertMembersAllowed(body.projectId, [
-        user.id,
-        assigneeId,
-        ...participants.map((p) => p.userId),
-      ]);
+      const taskMemberIds = [user.id, assigneeId, ...participants.map((p) => p.userId)];
+      if (this.projects.assertTaskMembersAllowed) {
+        await this.projects.assertTaskMembersAllowed(user, body.projectId, taskMemberIds);
+      } else {
+        await this.projects.assertMembersAllowed(body.projectId, taskMemberIds);
+      }
     }
     // Узел структуры («+ задача» на узле дерева, #467): только вместе с
     // проектом и только узел этого проекта (порт, 422 без оракула).
@@ -303,6 +306,7 @@ export class TasksService {
         row.parentId && typeof this.repo.parentAudienceIds === 'function'
           ? await this.repo.parentAudienceIds(tx, row.parentId)
           : [];
+      const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.DELETED,
@@ -313,7 +317,7 @@ export class TasksService {
           taskId: id,
           number: row.number,
           title: row.title,
-          audience: audienceIds(row),
+          audience,
           // Роли для уведомления об удалении (#1545): ответственный и
           // соисполнители должны узнать, что задачу сняли; наблюдатели —
           // нет (их канал — чат задачи, по конвенции #996).

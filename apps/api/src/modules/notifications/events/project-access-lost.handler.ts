@@ -140,7 +140,29 @@ export class ProjectAccessLostWriter {
 
     const lostUsers = eventCandidates.filter((id) => !stay.has(id));
     if (lostUsers.length > 0) {
-      await this.service.purgeBySourcesForUsers('task', taskIds, lostUsers);
+      // При снятии с закрытого проекта сохраняем уведомления по активным задачам,
+      // где пользователь остаётся прямым участником; пользователей без активных задач
+      // очищаем одним пакетным вызовом без N+1 транзакций (#1794).
+      if (this.taskProjects?.activeParticipantTaskIds) {
+        const keepByUser = await this.taskProjects.activeParticipantTaskIds(projectId, lostUsers);
+        const fullPurgeUsers: string[] = [];
+        for (const userId of lostUsers) {
+          const keep = keepByUser.get(userId);
+          if (!keep || keep.size === 0) {
+            fullPurgeUsers.push(userId);
+            continue;
+          }
+          const toPurge = taskIds.filter((tid) => !keep.has(tid));
+          if (toPurge.length > 0) {
+            await this.service.purgeByUserSources('task', userId, toPurge);
+          }
+        }
+        if (fullPurgeUsers.length > 0) {
+          await this.service.purgeBySourcesForUsers('task', taskIds, fullPurgeUsers);
+        }
+      } else {
+        await this.service.purgeBySourcesForUsers('task', taskIds, lostUsers);
+      }
     }
   }
 
@@ -210,12 +232,35 @@ export class ProjectAccessLostWriter {
       else lostProjectsByUser.set(pair.userId, [pair.sourceId]);
     }
 
+    // Для закрытых проектов, по которым реально есть задачные уведомления,
+    // одним батч-запросом загружаем активные задачи прямых участников (без N+1, #1794).
+    const secretTaskProjectIds = [
+      ...new Set([...taskToProject.values()].filter((pid) => secretProjectRosters.has(pid))),
+    ];
+    let activeKeepByProject = new Map<string, Map<string, Set<string>>>();
+    if (secretTaskProjectIds.length > 0) {
+      if (this.taskProjects?.activeParticipantTaskIdsByProjects) {
+        activeKeepByProject = await this.taskProjects.activeParticipantTaskIdsByProjects(
+          secretTaskProjectIds,
+          withoutSecretPerm,
+        );
+      } else if (this.taskProjects?.activeParticipantTaskIds) {
+        for (const projectId of secretTaskProjectIds) {
+          activeKeepByProject.set(
+            projectId,
+            await this.taskProjects.activeParticipantTaskIds(projectId, withoutSecretPerm),
+          );
+        }
+      }
+    }
+
     const lostTasksByUser = new Map<string, Set<string>>();
     for (const pair of taskPairs) {
       const projectId = taskToProject.get(pair.sourceId);
       if (!projectId) continue;
       const roster = secretProjectRosters.get(projectId);
       if (!roster || roster.has(pair.userId)) continue;
+      if (activeKeepByProject.get(projectId)?.get(pair.userId)?.has(pair.sourceId)) continue;
       const set = lostTasksByUser.get(pair.userId);
       if (set) set.add(pair.sourceId);
       else lostTasksByUser.set(pair.userId, new Set([pair.sourceId]));

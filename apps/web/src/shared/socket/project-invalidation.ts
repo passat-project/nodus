@@ -50,6 +50,8 @@ export function pushProjectKeys(
     batcher.push(projectsKeys.transitions(projectId), 'list');
     batcher.push(projectsKeys.actions(projectId), 'list');
     batcher.push(projectsKeys.members(projectId), 'list');
+    batcher.push(projectsKeys.memberIds(projectId), 'list');
+    batcher.push(projectsKeys.externalTaskMembers(projectId), 'list');
     batcher.push(projectsKeys.history(projectId), 'list');
     batcher.push(projectsKeys.structure(projectId), 'list');
     batcher.push(projectsKeys.folders(projectId), 'list');
@@ -57,10 +59,19 @@ export function pushProjectKeys(
   }
   // Правка атрибутов проекта/папки меняет формульные значения записей-
   // наследников (шифры читают атрибуты папки/проекта): списки задач и канбан
-  // перечитываются — свежесть без F5 (#632). Событие редкое; точечно
-  // адресовать записи неоткуда (on-read формулы без dep-таблицы).
+  // перечитываются — свежесть без F5 (#632). Смена видимости или состава
+  // закрытого проекта меняет `project.visibility`/`accessible`/`externalParticipantIds`
+  // и доступ к задачам (#1794) — обновляем открытые карточки, списки и доски.
   const fields = Array.isArray(payload.fields) ? payload.fields : [];
-  if (fields.some((field) => typeof field === 'string' && field.startsWith('cf.'))) {
+  const affectsTaskVisibility =
+    type === PROJECT_EVENT_NAMES.PARTICIPANTS_CHANGED ||
+    type === PROJECT_EVENT_NAMES.ROSTER_SYNCED ||
+    fields.includes('visibility');
+  if (affectsTaskVisibility) {
+    batcher.push(tasksKeys.detailsAll(), 'list');
+    batcher.push(tasksKeys.listPages(), 'list');
+    batcher.push(tasksKeys.kanbanAll(), 'list');
+  } else if (fields.some((field) => typeof field === 'string' && field.startsWith('cf.'))) {
     batcher.push(tasksKeys.listPages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');
   }

@@ -266,6 +266,30 @@ describe('ProjectLifecycleService (#52: статусы и передача, Т5/
       expect(members.syncManagement).not.toHaveBeenCalled();
     });
 
+    it('transfer: администратор с project.manage передаёт руководство; наблюдателем становится прежний РП, а повтор тому же РП — no-op (#1794)', async () => {
+      repo.findById.mockResolvedValue(row({ managerId: MANAGER, assistantIds: [HIP] }));
+      participantsRepo.rowsOfProject.mockResolvedValue([
+        { userId: MANAGER, source: 'manager', observerKind: null },
+        { userId: HIP, source: 'assistant', observerKind: null },
+      ]);
+      const admin = user('admin-1', ['project.manage']);
+      await service.transfer(admin, ID, HIP);
+
+      expect(repo.update).toHaveBeenCalledWith({}, ID, { managerId: HIP, assistantIds: [] });
+      expect(participantsRepo.add).toHaveBeenCalledWith({}, [
+        { projectId: ID, userId: MANAGER, source: 'observer', observerKind: 'creator' },
+      ]);
+      expect(members.syncManagement).toHaveBeenCalled();
+
+      // Повторная передача тому же руководителю — тихий no-op без записи и событий.
+      vi.clearAllMocks();
+      projects.loadForManage.mockResolvedValue({ row: row({ managerId: HIP }) });
+      repo.findById.mockResolvedValue(row({ managerId: HIP }));
+      await service.transfer(admin, ID, HIP);
+      expect(repo.update).not.toHaveBeenCalled();
+      expect(eventBus.emit).not.toHaveBeenCalled();
+    });
+
     it('transfer: помощники вырезаются из свежей строки, а не из снимка', async () => {
       repo.findById.mockResolvedValue(row({ assistantIds: [HELPER, HIP] }));
       await service.transfer(user(MANAGER), ID, HIP);

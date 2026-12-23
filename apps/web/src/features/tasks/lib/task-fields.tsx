@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { Mail, MessageSquare } from 'lucide-react';
+import { Lock, Mail, MessageSquare } from 'lucide-react';
 import type { TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
@@ -134,7 +134,21 @@ export const taskListFields: ListFieldDef[] = [
     minWidth: 120,
     render: (task) =>
       task.project ? (
-        <span className="truncate text-body-xs text-info/80">{task.project.name}</span>
+        <span
+          title={
+            task.project.accessible === false ? ui.tasks.closedProjectNoAccess : task.project.name
+          }
+          className={
+            task.project.accessible === false
+              ? 'flex min-w-0 items-center gap-1 text-body-xs text-muted-foreground'
+              : 'flex min-w-0 items-center gap-1 text-body-xs text-info/80'
+          }
+        >
+          {task.project.visibility === 'secret' ? (
+            <Lock className="size-[0.6rem] shrink-0 opacity-75" strokeWidth={1.75} aria-hidden />
+          ) : null}
+          <span className="truncate">{task.project.name}</span>
+        </span>
       ) : (
         <span className={monoCell}>—</span>
       ),

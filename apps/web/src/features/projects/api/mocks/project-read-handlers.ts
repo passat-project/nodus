@@ -143,6 +143,13 @@ export const projectReadHandlers = [
     return HttpResponse.json({ items: demoProjectMembersFor(row.id), nextCursor: null });
   }),
 
+  http.get('/api/v1/projects/:id/external-task-members', ({ params }) => {
+    const row = findDemoProjectRow(String(params.id));
+    const actor = getMockActor();
+    if (!row || !canSeeProject(row, actor)) return notFound();
+    return HttpResponse.json({ items: [] });
+  }),
+
   http.get('/api/v1/projects/:id/secret-preview', ({ params }) => {
     const row = findDemoProjectRow(String(params.id));
     const actor = getMockActor();

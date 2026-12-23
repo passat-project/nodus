@@ -42,8 +42,8 @@ export function isManagement(facts: ProjectFacts, userId: string): boolean {
 /**
  * Права на проект (I8 — сервер истина). Управление полями и архивация —
  * руководство проекта (руководитель + помощники, вердикт 29.10) и
- * `project.manage`; возврат из архива — руководитель или `project.manage`;
- * передача руководства и закрытие в секретный — только действующий руководитель.
+ * `project.manage`; возврат из архива, перевод в закрытый и передача
+ * руководства — действующий руководитель или `project.manage` (#1794).
  */
 export function projectAccess(
   facts: ProjectFacts,
@@ -61,7 +61,7 @@ export function projectAccess(
       : facts.status === 'completed';
   return {
     canManage,
-    // Ручной состав: секретный — участники и наблюдатели; открытый — только
+    // Ручной состав: закрытый — участники и наблюдатели; открытый — только
     // наблюдатели (участники живут из задач, вердикт 29.10 В2).
     canManageMembers: canManage,
     canJoin:
@@ -74,7 +74,8 @@ export function projectAccess(
     canLeave: membership.observer && !membership.manager && !membership.assistant,
     canPostToChannel:
       manager || membership.assistant || permissions.includes(Permission.PROJECT_CHANNEL_POST),
-    canTransfer: manager,
+    canMakeSecret: manager || managePermission,
+    canTransfer: manager || managePermission,
     canArchive: canManage && isCompleted && !isArchived,
     canUnarchive: (manager || managePermission) && isArchived,
   };

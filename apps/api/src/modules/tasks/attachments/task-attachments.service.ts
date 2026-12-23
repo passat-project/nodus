@@ -38,7 +38,7 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
-import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskAttachmentsRepository } from './task-attachments.repository.js';
@@ -130,9 +130,7 @@ export class TaskAttachmentsService {
       created = await this.txRunner.run(async (tx) => {
         await this.tasksRepo.lock(tx, taskId);
         const task = await this.tasksRepo.findPressRecord(taskId, tx);
-        if (!task || task.deletedAt !== null) {
-          throw DomainException.notFound('Task not found');
-        }
+        if (!task || task.deletedAt !== null) throw DomainException.notFound('Task not found');
         await assertTaskVisibleInTx(this.projects, user, task, tx);
         if (isFinalState(task.systemState)) {
           throw new DomainException(ErrorCode.TASK_CLOSED_ATTACHMENTS, 'Task is closed');
@@ -149,19 +147,17 @@ export class TaskAttachmentsService {
         }
         const sortOrder = await this.attachments.nextSortOrder(taskId, tx);
         const row = await this.attachments.create(
-          {
-            taskId,
-            fileId: saved.fileId,
-            uploadedById: user.id,
-            sortOrder,
-          },
+          { taskId, fileId: saved.fileId, uploadedById: user.id, sortOrder },
           tx,
         );
 
-        const rawAudience = audienceIds(task, [user.id]);
-        const audience = this.projects
-          ? await filterSecretProjectAudience(this.projects, task.projectId, rawAudience, tx)
-          : rawAudience;
+        const audience = await filterActiveTaskAudience(
+          this.projects,
+          task,
+          audienceIds(task, [user.id]),
+          tx,
+          [user.id],
+        );
 
         const isSecretProject = await isProjectSecretFailClosed(this.projects, task.projectId, tx);
         const silent =
@@ -272,9 +268,7 @@ export class TaskAttachmentsService {
   ): Promise<void> {
     await this.tasksRepo.lock(tx, taskId);
     const task = await this.tasksRepo.findPressRecord(taskId, tx);
-    if (!task || task.deletedAt !== null) {
-      throw DomainException.notFound('Task not found');
-    }
+    if (!task || task.deletedAt !== null) throw DomainException.notFound('Task not found');
     await assertTaskVisibleInTx(this.projects, user, task, tx);
     if (isFinalState(task.systemState)) {
       throw new DomainException(ErrorCode.TASK_CLOSED_ATTACHMENTS, 'Task is closed');
@@ -283,19 +277,18 @@ export class TaskAttachmentsService {
     const canDelete =
       access.canDeleteAnyAttachment ||
       (access.canUploadAttachments && attachment.uploadedById === user.id);
-    if (!canDelete) {
-      throw DomainException.forbidden('Cannot delete this task attachment');
-    }
+    if (!canDelete) throw DomainException.forbidden('Cannot delete this task attachment');
 
     const detached = await this.attachments.detachById(attachment.id, tx);
-    if (detached === 0) {
-      throw DomainException.notFound('Task attachment not found');
-    }
+    if (detached === 0) throw DomainException.notFound('Task attachment not found');
 
-    const rawAudience = audienceIds(task, [user.id]);
-    const audience = this.projects
-      ? await filterSecretProjectAudience(this.projects, task.projectId, rawAudience, tx)
-      : rawAudience;
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      task,
+      audienceIds(task, [user.id]),
+      tx,
+      [user.id],
+    );
 
     const silent = silentFallback || !fileName;
     const payload: TaskAttachmentRemovedPayload = {
@@ -333,9 +326,9 @@ export class TaskAttachmentsService {
   }
 
   private async resolveUserRef(userId: string) {
-    const refs = await this.userProfiles.findRefs([userId]);
-    const found = refs.find((r) => r.id === userId);
-    if (found) return found;
-    return { id: userId, displayName: 'Сотрудник', avatarUrl: null, status: 'active' as const };
+    const found = (await this.userProfiles.findRefs([userId])).find((r) => r.id === userId);
+    return (
+      found ?? { id: userId, displayName: 'Сотрудник', avatarUrl: null, status: 'active' as const }
+    );
   }
 }

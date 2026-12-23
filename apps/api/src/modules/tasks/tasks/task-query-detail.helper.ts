@@ -31,6 +31,7 @@ import type { ChatMessageAccess } from '../../chat/message-access.port.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import type { NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { SavedViewReader } from '../../views/ports/saved-view-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -46,6 +47,7 @@ import { selfChainNode, type TaskDtoMapper } from './task-dto.mapper.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
 import { taskFilterSqlSpec, taskStagesBaseWhereSql } from './task-filter-sql.js';
 import { withFormulaState } from './task-formula-state.js';
+import { resolveTaskDetailClosedProject } from './task-detail-closed-project.helper.js';
 import type { TaskListRow } from './task-row.js';
 import type { TasksQueryRepository } from './tasks-query.repository.js';
 import type { TasksRepository } from './tasks.repository.js';
@@ -65,6 +67,7 @@ export interface TaskDetailAssembleDeps {
   savedViews?: SavedViewReader;
   nodeRefs?: NodeRefReader;
   projectRights?: TaskProjectRights;
+  projects?: ProjectReader;
   attachments?: TaskAttachmentsRepository;
   fileReader?: FileObjectReader;
   signedUrls?: SignedUrlService;
@@ -126,7 +129,7 @@ export async function assembleTaskDetail(
   const roles = deps.projectRights
     ? await deps.projectRights.supplement(baseRoles, user.id, row.projectId)
     : baseRoles;
-  const access = taskAccess(roles, user.permissions, { systemState: row.systemState });
+  const baseAccess = taskAccess(roles, user.permissions, { systemState: row.systemState });
   const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
   const refs = await deps.mapper.refs([
     ...deps.mapper.userIdsOf([row as unknown as TaskListRow, ...children]),
@@ -138,7 +141,17 @@ export async function assembleTaskDetail(
   const catalog = await deps.mapper.catalogOf([row as unknown as TaskListRow, ...children]);
   const projectRefs = await deps.projectsRefsFor(user, [row, ...children]);
   const cardConfig = normalizeTypeConfig(type?.config);
-  const visibleProjectId = row.projectId && projectRefs.has(row.projectId) ? row.projectId : null;
+  const projectRef = row.projectId ? (projectRefs.get(row.projectId) ?? null) : null;
+  const { access, visibleProjectId, parentVisible, externalParticipantIds } =
+    await resolveTaskDetailClosedProject({
+      user,
+      viewer,
+      row,
+      access: baseAccess,
+      projectRef,
+      projects: deps.projects,
+      reads: deps.reads,
+    });
   const defaultTabs = await resolveTaskDefaultTabs(
     cardConfig.defaultTabs,
     { id: row.id, projectId: visibleProjectId, nodeId: visibleProjectId ? row.nodeId : null },
@@ -206,9 +219,11 @@ export async function assembleTaskDetail(
   }
   return {
     ...withFormulasParent!,
+    parentId: parentVisible ? withFormulasParent!.parentId : null,
     workflowId: full.workflowId,
     description: full.description,
     observers: observerIds.map((uid) => deps.mapper.ref(refs, uid)),
+    ...(externalParticipantIds.length > 0 ? { externalParticipantIds } : {}),
     checklist: full.checklist.map((c) => ({ id: c.id, text: c.text, done: c.done })),
     subtasks: withFormulasChildren,
     chain: [

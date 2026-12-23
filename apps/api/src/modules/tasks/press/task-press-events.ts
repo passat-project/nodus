@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS, type PressConfig, type PressEntryResult } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -8,8 +8,10 @@ import type {
   PressRecord,
   PressRoundRef,
 } from '../../../core/ports/workflow-press-host.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 /**
@@ -27,6 +29,7 @@ export class TaskPressEvents implements PressHostEvents {
     private readonly tasks: TasksRepository,
     private readonly eventBus: EventBus,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Прогресс в карточке перечитать (payload task.updated): обычные роли
@@ -40,18 +43,20 @@ export class TaskPressEvents implements PressHostEvents {
   ): Promise<void> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
     const broadcast = config.sources.some((source) => source.kind === 'all_employees');
+    const rawAudience = [
+      ...new Set([
+        ...audienceIds(task),
+        ...(broadcast ? [] : round.entries.map((entry) => entry.userId)),
+      ]),
+    ];
+    const audience = await filterActiveTaskAudience(this.projects, task, rawAudience, tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.UPDATED,
       {
         taskId: task.id,
         number: task.number,
-        audience: [
-          ...new Set([
-            ...audienceIds(task),
-            ...(broadcast ? [] : round.entries.map((entry) => entry.userId)),
-          ]),
-        ],
+        audience,
         fields: ['press'],
       },
       { actorId, aggregateType: 'task', aggregateId: task.id },
@@ -72,6 +77,7 @@ export class TaskPressEvents implements PressHostEvents {
     total: number,
   ): Promise<void> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
+    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_SUBMITTED,
@@ -79,7 +85,7 @@ export class TaskPressEvents implements PressHostEvents {
         taskId: task.id,
         number: task.number,
         title: task.title,
-        audience: audienceIds(task),
+        audience,
         transitionName,
         broadcast: false,
         result: {
@@ -106,6 +112,13 @@ export class TaskPressEvents implements PressHostEvents {
     broadcast: boolean,
   ): Promise<void> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
+    const rawAudience = [
+      ...new Set([
+        ...audienceIds(task),
+        ...(broadcast ? userIds : round.entries.map((entry) => entry.userId)),
+      ]),
+    ];
+    const audience = await filterActiveTaskAudience(this.projects, task, rawAudience, tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_RETURNED,
@@ -113,12 +126,7 @@ export class TaskPressEvents implements PressHostEvents {
         taskId: task.id,
         number: task.number,
         title: task.title,
-        audience: [
-          ...new Set([
-            ...audienceIds(task),
-            ...(broadcast ? userIds : round.entries.map((entry) => entry.userId)),
-          ]),
-        ],
+        audience,
         transitionName: round.transitionName,
         broadcast,
         userIds,
@@ -139,6 +147,7 @@ export class TaskPressEvents implements PressHostEvents {
     reasons: string[],
   ): Promise<void> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
+    const audience = await filterActiveTaskAudience(this.projects, task, [task.assigneeId], tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_BLOCKED,
@@ -146,7 +155,7 @@ export class TaskPressEvents implements PressHostEvents {
         taskId: task.id,
         number: task.number,
         title: task.title,
-        audience: [task.assigneeId],
+        audience,
         transitionName: round.transitionName,
         reasons: reasons.slice(0, 20),
       },
@@ -170,6 +179,8 @@ export class TaskPressEvents implements PressHostEvents {
     },
   ): Promise<void> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
+    const rawAudience = [...new Set([...audienceIds(task), ...payload.participantIds])];
+    const audience = await filterActiveTaskAudience(this.projects, task, rawAudience, tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_REQUESTED,
@@ -177,7 +188,7 @@ export class TaskPressEvents implements PressHostEvents {
         taskId: task.id,
         number: task.number,
         title: task.title,
-        audience: [...new Set([...audienceIds(task), ...payload.participantIds])],
+        audience,
         transitionName: payload.transitionName,
         broadcast: payload.broadcast,
         participantIds: payload.participantIds,

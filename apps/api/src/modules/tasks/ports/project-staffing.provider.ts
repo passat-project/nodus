@@ -1,10 +1,11 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import type { DeciderTaskRow } from '../access/task-decider-facts.js';
 import { TaskDeciderRecipients } from '../access/task-decider-recipients.service.js';
@@ -14,6 +15,7 @@ import {
   visibleTasksWhere,
   type Viewer,
 } from '../access/task-visibility.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import type {
   ProjectTaskHolder,
   ProjectTaskHolderRole,
@@ -33,6 +35,7 @@ export class ProjectStaffingProvider {
     private readonly deciders: TaskDeciderRecipients,
     private readonly events: EventBus,
     @Optional() private readonly viewers?: ViewerResolver,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async staffingOf(
@@ -100,6 +103,7 @@ export class ProjectStaffingProvider {
         number: true,
         title: true,
         projectId: true,
+        systemState: true,
         creatorId: true,
         assigneeId: true,
         participants: { select: { userId: true, role: true } },
@@ -107,6 +111,14 @@ export class ProjectStaffingProvider {
     });
     for (const task of tasks) {
       const removed = [...new Set(byTask.get(task.id) ?? [])];
+      // При переводе проекта в закрытый снятым наблюдателям и внешним участникам
+      // закрытых задач не шлём WS-события закрытого проекта (#1794).
+      const audience = await filterActiveTaskAudience(
+        this.projects,
+        task,
+        audienceIds(task, removed),
+        tx,
+      );
       await this.events.emit(
         tx,
         TASK_EVENTS.PARTICIPANTS_CHANGED,
@@ -115,7 +127,7 @@ export class ProjectStaffingProvider {
           number: task.number,
           title: task.title,
           projectId: task.projectId,
-          audience: audienceIds(task, removed),
+          audience,
           added: [],
           removed,
         },
@@ -174,16 +186,19 @@ export class ProjectStaffingProvider {
         SELECT id AS task_id, creator_id AS user_id, TRUE AS is_creator,
                FALSE AS is_assignee, FALSE AS is_coexecutor
         FROM tasks WHERE project_id = ${projectId}::uuid AND deleted_at IS NULL
+          AND system_state <> 'closed'
           ${byTasks}
         UNION ALL
         SELECT id, assignee_id, FALSE, TRUE, FALSE
         FROM tasks WHERE project_id = ${projectId}::uuid AND deleted_at IS NULL
+          AND system_state <> 'closed'
           ${byTasks}
         UNION ALL
         SELECT t.id, tp.user_id, FALSE, FALSE, TRUE
         FROM task_participants tp
         JOIN tasks t ON t.id = tp.task_id
         WHERE t.project_id = ${projectId}::uuid AND t.deleted_at IS NULL
+          AND t.system_state <> 'closed'
           AND tp.role = 'coexecutor'
           ${byT}
       ) u
@@ -198,7 +213,7 @@ export class ProjectStaffingProvider {
     });
   }
 
-  /** Наблюдатели задач проекта с числом задач (#541). */
+  /** Наблюдатели активных задач проекта с числом задач (#541, #1794). */
   private async observersOf(
     projectId: string,
     opts: {
@@ -214,6 +229,7 @@ export class ProjectStaffingProvider {
       FROM task_participants tp
       JOIN tasks t ON t.id = tp.task_id
       WHERE t.project_id = ${projectId}::uuid AND t.deleted_at IS NULL
+        AND t.system_state <> 'closed'
         AND tp.role = 'observer'
         ${filter}
       GROUP BY tp.user_id

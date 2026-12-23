@@ -67,13 +67,14 @@ describe('task-tree-audience.helper (#1452, #1454)', () => {
     });
   });
 
-  it('секретный проект: отсекает внешних участников из queryParentAudienceIds и emitDeleteSideEffectEvents', async () => {
+  it('закрытый проект: отсекает внешних участников в закрытой задаче и сохраняет в активной (#1794)', async () => {
     const projects = {
       visibilityOf: vi.fn(async () => 'secret' as const),
       usersWithRoles: vi.fn(async () => ['member-1']),
     };
     const findFirst = vi.fn().mockResolvedValue({
       projectId: 'proj-secret',
+      systemState: 'closed',
       creatorId: 'member-1',
       assigneeId: 'outsider-1',
       participants: [{ userId: 'outsider-2' }],
@@ -94,9 +95,19 @@ describe('task-tree-audience.helper (#1452, #1454)', () => {
       projects: projects as never,
       children: [
         {
-          id: 'child-1',
+          id: 'child-closed',
           number: 11,
           projectId: 'proj-secret',
+          systemState: 'closed',
+          creatorId: 'member-1',
+          assigneeId: 'outsider-1',
+          participants: [{ userId: 'outsider-2' }],
+        },
+        {
+          id: 'child-active',
+          number: 12,
+          projectId: 'proj-secret',
+          systemState: 'active',
           creatorId: 'member-1',
           assigneeId: 'outsider-1',
           participants: [{ userId: 'outsider-2' }],
@@ -106,7 +117,16 @@ describe('task-tree-audience.helper (#1452, #1454)', () => {
     expect(emit).toHaveBeenCalledWith(
       tx,
       'task.updated',
-      expect.objectContaining({ taskId: 'child-1', audience: ['member-1'] }),
+      expect.objectContaining({ taskId: 'child-closed', audience: ['member-1'] }),
+      expect.anything(),
+    );
+    expect(emit).toHaveBeenCalledWith(
+      tx,
+      'task.updated',
+      expect.objectContaining({
+        taskId: 'child-active',
+        audience: ['member-1', 'outsider-1', 'outsider-2'],
+      }),
       expect.anything(),
     );
   });

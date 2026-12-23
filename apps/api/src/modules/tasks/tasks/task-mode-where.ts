@@ -73,7 +73,13 @@ export function taskStagesWhere(
   } else if (q.role === 'coexecutor' || q.role === 'observer') {
     and.push({ participants: { some: { userId, role: q.role } } });
   }
-  if (q.projectId) and.push({ projectId: q.projectId });
+  if (q.projectId) {
+    and.push(
+      viewer.hiddenProjectIds.includes(q.projectId)
+        ? { id: { in: [] } }
+        : { projectId: q.projectId },
+    );
+  }
   if (q.typeId) and.push({ typeId: q.typeId });
   if (q.recentClosedDays) {
     const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);

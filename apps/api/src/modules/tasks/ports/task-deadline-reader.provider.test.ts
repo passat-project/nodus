@@ -39,7 +39,12 @@ it('не расширяет мой календарь до всех задач, 
           { participants: { some: { userId: { in: ['a'] } } } },
         ],
       },
-      { OR: [{ projectId: null }, { projectId: { notIn: ['secret'] } }] },
+      {
+        OR: [
+          { OR: [{ projectId: null }, { projectId: { notIn: ['secret'] } }] },
+          { systemState: { not: 'closed' } },
+        ],
+      },
     ],
   });
   expect(where.systemState.in).not.toContain('closed');

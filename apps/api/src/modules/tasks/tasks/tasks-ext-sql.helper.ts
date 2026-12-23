@@ -20,11 +20,24 @@ export const DECIDED_JOIN = Prisma.sql`
 /**
  * SQL-контекст задач для билдеров core/lists: системные поля tasks (+ d.* —
  * колонки решения из DECIDED_JOIN), атрибуты — t.custom_fields.
+ * При непустом `hiddenProjectIds` поля `project` и `folder` маскируются в NULL
+ * для задач скрытых закрытых проектов (#1794), исключая утечку UUID папок в group/filter.
  */
-export function taskListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
+export function taskListSqlContext(
+  defs: ListSqlContext['defs'],
+  hiddenProjectIds: readonly string[] = [],
+): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
   const uuid = (expr: Prisma.Sql) => ({ expr, cast: 'uuid' as const });
+  const projectExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.project_id END`
+      : Prisma.sql`t.project_id`;
+  const folderExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.node_id END`
+      : Prisma.sql`t.node_id`;
   return {
     entity: 'task',
     defs,
@@ -36,8 +49,8 @@ export function taskListSqlContext(defs: ListSqlContext['defs']): ListSqlContext
       createdAt: ts(Prisma.sql`t.created_at`),
       assignee: uuid(Prisma.sql`t.assignee_id`),
       type: uuid(Prisma.sql`t.type_id`),
-      project: uuid(Prisma.sql`t.project_id`),
-      folder: uuid(Prisma.sql`t.node_id`),
+      project: uuid(projectExpr),
+      folder: uuid(folderExpr),
       decidedBy: uuid(Prisma.sql`d.decided_by`),
       decidedAt: ts(Prisma.sql`d.decided_at`),
     },
@@ -52,7 +65,12 @@ export function taskListSqlContext(defs: ListSqlContext['defs']): ListSqlContext
 }
 
 /** Фильтры фида задач поверх видимости — SQL-эквивалент `feedFilters`. */
-export function buildTaskFeedFiltersSql(q: ListTasksQuery, me: string, now: Date): Prisma.Sql[] {
+export function buildTaskFeedFiltersSql(
+  q: ListTasksQuery,
+  me: string,
+  now: Date,
+  hiddenProjectIds: readonly string[] = [],
+): Prisma.Sql[] {
   const and: Prisma.Sql[] = [];
   if (q.role === 'assignee') and.push(Prisma.sql`t.assignee_id = ${me}::uuid`);
   if (q.role === 'creator') and.push(Prisma.sql`t.creator_id = ${me}::uuid`);
@@ -76,8 +94,20 @@ export function buildTaskFeedFiltersSql(q: ListTasksQuery, me: string, now: Date
     const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
     and.push(Prisma.sql`(t.system_state <> 'closed' OR t.completed_at >= ${cutoff}::timestamptz)`);
   }
-  if (q.projectId) and.push(Prisma.sql`t.project_id = ${q.projectId}::uuid`);
-  if (q.nodeId) and.push(Prisma.sql`t.node_id = ${q.nodeId}::uuid`);
+  if (q.projectId) {
+    and.push(
+      hiddenProjectIds.length > 0
+        ? Prisma.sql`(CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.project_id END) = ${q.projectId}::uuid`
+        : Prisma.sql`t.project_id = ${q.projectId}::uuid`,
+    );
+  }
+  if (q.nodeId) {
+    and.push(
+      hiddenProjectIds.length > 0
+        ? Prisma.sql`(CASE WHEN t.project_id = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t.node_id END) = ${q.nodeId}::uuid`
+        : Prisma.sql`t.node_id = ${q.nodeId}::uuid`,
+    );
+  }
   if (q.assigneeId) and.push(Prisma.sql`t.assignee_id = ${q.assigneeId}::uuid`);
   if (q.parentId) and.push(Prisma.sql`t.parent_id = ${q.parentId}::uuid`);
   if (q.typeId) and.push(Prisma.sql`t.type_id = ${q.typeId}::uuid`);

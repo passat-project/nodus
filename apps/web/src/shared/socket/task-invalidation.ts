@@ -320,6 +320,19 @@ export function pushTaskKeys(
     fields.some((f) => !HARMLESS_FOR_STRUCTURE.has(f));
   if (STRUCTURE_EVENTS.has(type) && touchesStructure)
     batcher.push(projectsKeys.structures(), 'list');
+  // Секция «Только в задачах» открытой вкладки «Участники» закрытого проекта (#1794)
+  // обновляется без F5 при изменении состава, проекта или завершении задачи.
+  if (
+    NEW_ON_BOARD_EVENTS.has(type) ||
+    type === TASK_EVENTS.STAGE_CHANGED ||
+    type === TASK_EVENTS.STATUS_CHANGED ||
+    type === TASK_EVENTS.COMPLETED ||
+    type === TASK_EVENTS.DELETED ||
+    (type === TASK_EVENTS.UPDATED && fields.includes('projectId'))
+  ) {
+    batcher.push(projectsKeys.externalTaskMembersAll(), 'list');
+    batcher.push(projectsKeys.membersAll(), 'list');
+  }
   if (COUNT_EVENTS.has(type) || (type === TASK_EVENTS.UPDATED && fields.includes('deadline'))) {
     batcher.push(tasksKeys.counters(), 'list');
     batcher.push(tasksKeys.stages(), 'list');

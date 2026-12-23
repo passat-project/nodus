@@ -1,9 +1,18 @@
-import { ChevronDown, X } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, Lock, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { TaskDetail, TaskFieldLock } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import {
+  fetchAllProjectMemberIds,
+  projectsKeys,
+  useProjectsList,
+} from '../../../shared/api/projects-list.js';
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
+import { withoutPatronymic } from '../../../shared/lib/format.js';
+import { ExternalInviteConfirmDialog } from '../../../shared/tasks/external-invite-confirm-dialog.js';
 import { identityTone } from '../../../shared/ui/identity-tone.js';
 import { ProjectPicker } from '../../../shared/ui/project-picker.js';
 import { useUpdateTask } from '../api/task-edit-api.js';
@@ -24,17 +33,117 @@ export function TaskProjectField({
   lock?: TaskFieldLock;
 }) {
   const openCard = useOpenCard();
+  const queryClient = useQueryClient();
   const update = useUpdateTask(task.id);
   const { editable, request, dialog } = useFieldLock(lock);
   const canEdit = task.access.canEdit && editable;
+  const projectAccessible = task.project?.accessible !== false;
+  const { data: projects } = useProjectsList({ enabled: canEdit && projectAccessible });
+  const [pendingMove, setPendingMove] = useState<{
+    projectId: string;
+    projectName: string;
+    externalNames: string[];
+  } | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  /** Сохраняет перепривязку задачи к выбранному проекту (или отвязку при `null`). */
-  function handleChange(nextProjectId: string | undefined) {
+  useEffect(
+    () => () => {
+      // Отменяем незавершённый запрос состава при смене карточки или размонтировании (#1794).
+      requestSeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    },
+    [task.id],
+  );
+
+  /** Выполняет перепривязку задачи с учётом замка поля. */
+  function commitProjectChange(next: string | null) {
+    request((reason) =>
+      update.mutate({ projectId: next, ...(reason ? { lockReason: reason } : {}) }),
+    );
+  }
+
+  /** Сохраняет перепривязку задачи к выбранному проекту (или отвязку при `null`);
+   *  при переносе в закрытый проект с внешними участниками задачи просит подтверждение (#1794). */
+  async function handleChange(nextProjectId: string | undefined) {
     const next = nextProjectId ?? null;
     if (required && next === null) return;
     if (next === (task.project?.id ?? null)) return;
-    request((reason) =>
-      update.mutate({ projectId: next, ...(reason ? { lockReason: reason } : {}) }),
+    // Отменяем предыдущий незавершённый выбор проекта против гонки ответов (#1794).
+    const seq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    if (next) {
+      const target = projects?.items.find((entry) => entry.id === next);
+      if (target?.visibility === 'secret') {
+        try {
+          const ids = await queryClient.fetchQuery({
+            queryKey: projectsKeys.memberIds(next),
+            queryFn: ({ signal }) => fetchAllProjectMemberIds(next, signal ?? controller.signal),
+            staleTime: 30_000,
+          });
+          if (controller.signal.aborted || requestSeqRef.current !== seq) return;
+          const memberIds = new Set(ids);
+          const taskPeople = [
+            task.creator,
+            ...(task.assignee ? [task.assignee] : []),
+            ...task.participants,
+            ...task.observers,
+          ];
+          const seen = new Set<string>();
+          const externalNames: string[] = [];
+          for (const person of taskPeople) {
+            if (seen.has(person.id) || memberIds.has(person.id)) continue;
+            seen.add(person.id);
+            externalNames.push(withoutPatronymic(person.displayName));
+          }
+          if (externalNames.length > 0) {
+            setPendingMove({ projectId: next, projectName: target.name, externalNames });
+            return;
+          }
+        } catch {
+          if (controller.signal.aborted || requestSeqRef.current !== seq) return;
+          // Если не удалось загрузить состав, сервер выполнит проверку сам.
+        }
+      }
+    }
+    if (controller.signal.aborted || requestSeqRef.current !== seq) return;
+    commitProjectChange(next);
+  }
+
+  const moveConfirmDialog = (
+    <ExternalInviteConfirmDialog
+      open={pendingMove !== null}
+      names={pendingMove?.externalNames ?? []}
+      projectName={pendingMove?.projectName ?? ''}
+      confirmLabel={ui.tasks.externalInviteMoveConfirm}
+      onCancel={() => setPendingMove(null)}
+      onConfirm={() => {
+        if (!pendingMove) return;
+        const nextId = pendingMove.projectId;
+        setPendingMove(null);
+        commitProjectChange(nextId);
+      }}
+    />
+  );
+
+  // Внешний участник задачи закрытого проекта (`accessible === false`):
+  // видит название проекта с замком без перехода и без смены проекта (#1794).
+  if (task.project && task.project.accessible === false) {
+    return (
+      <span
+        title={ui.tasks.closedProjectNoAccess}
+        className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground"
+      >
+        <span
+          aria-hidden
+          className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
+        />
+        <Lock className="size-[0.6rem] shrink-0 opacity-80" strokeWidth={1.75} aria-hidden />
+        <span className="truncate">{task.project.name}</span>
+      </span>
     );
   }
 
@@ -50,6 +159,9 @@ export function TaskProjectField({
           aria-hidden
           className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
         />
+        {task.project.visibility === 'secret' ? (
+          <Lock className="size-[0.6rem] shrink-0 opacity-75" strokeWidth={1.75} aria-hidden />
+        ) : null}
         <span className="truncate">{task.project.name}</span>
       </button>
     ) : (
@@ -61,9 +173,10 @@ export function TaskProjectField({
     return (
       <>
         {dialog}
+        {moveConfirmDialog}
         <ProjectPicker
           value={undefined}
-          onChange={handleChange}
+          onChange={(id) => void handleChange(id)}
           ariaLabel={ui.tasks.project}
           width="inline"
         >
@@ -83,6 +196,7 @@ export function TaskProjectField({
   return (
     <>
       {dialog}
+      {moveConfirmDialog}
       <div className="flex min-w-0 items-center gap-1">
         <button
           type="button"
@@ -94,11 +208,14 @@ export function TaskProjectField({
             aria-hidden
             className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
           />
+          {task.project.visibility === 'secret' ? (
+            <Lock className="size-[0.6rem] shrink-0 opacity-75" strokeWidth={1.75} aria-hidden />
+          ) : null}
           <span className="truncate">{task.project.name}</span>
         </button>
         <ProjectPicker
           value={task.project.id}
-          onChange={handleChange}
+          onChange={(id) => void handleChange(id)}
           ariaLabel={ui.tasks.project}
           width="inline"
         >
@@ -116,7 +233,7 @@ export function TaskProjectField({
             type="button"
             aria-label={ui.filters.reset}
             title={ui.tasks.noProject}
-            onClick={() => handleChange(undefined)}
+            onClick={() => void handleChange(undefined)}
             className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <X className="size-3" strokeWidth={1.75} />

@@ -4,10 +4,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail, TaskFieldLock } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const { openCardMock, updateMock } = vi.hoisted(() => ({
+const { openCardMock, updateMock, fetchMembersMock } = vi.hoisted(() => ({
   openCardMock: vi.fn(),
   updateMock: vi.fn(),
+  fetchMembersMock: vi.fn(async () => ['u-member']),
 }));
+
+vi.mock('@tanstack/react-query', async () => {
+  const actual =
+    await vi.importActual<typeof import('@tanstack/react-query')>('@tanstack/react-query');
+  return {
+    ...actual,
+    useQueryClient: () => ({
+      fetchQuery: ({ queryFn }: { queryFn: (ctx: { signal?: AbortSignal }) => Promise<unknown> }) =>
+        queryFn({}),
+    }),
+  };
+});
 
 vi.mock('../../../app/shell/use-card-stack.js', () => ({
   useOpenCard: () => openCardMock,
@@ -15,6 +28,21 @@ vi.mock('../../../app/shell/use-card-stack.js', () => ({
 
 vi.mock('../api/task-edit-api.js', () => ({
   useUpdateTask: () => ({ mutate: updateMock, isPending: false }),
+}));
+
+vi.mock('../../../shared/api/projects-list.js', () => ({
+  projectsKeys: {
+    memberIds: (id: string) => ['projects', 'member-ids', id] as const,
+  },
+  useProjectsList: () => ({
+    data: {
+      items: [
+        { id: 'proj-2', name: 'Открытый проект', visibility: 'open' },
+        { id: 'proj-sec', name: 'Подбор персонала', visibility: 'secret' },
+      ],
+    },
+  }),
+  fetchAllProjectMemberIds: fetchMembersMock,
 }));
 
 vi.mock('../../../shared/ui/project-picker.js', () => ({
@@ -29,6 +57,9 @@ vi.mock('../../../shared/ui/project-picker.js', () => ({
       {children}
       <button type="button" onClick={() => onChange('proj-2')}>
         pick-project-2
+      </button>
+      <button type="button" onClick={() => onChange('proj-sec')}>
+        pick-secret
       </button>
       <button type="button" onClick={() => onChange(undefined)}>
         clear-project
@@ -128,5 +159,41 @@ describe('TaskProjectField', () => {
       projectId: 'proj-2',
       lockReason: 'перенос в другой договор',
     });
+  });
+
+  it('для внешнего участника закрытого проекта (accessible=false) показывает название без ссылки и пикера', () => {
+    render(
+      <TaskProjectField
+        task={makeTask({
+          project: { ...PROJECT_A, visibility: 'secret', accessible: false },
+          access: { canEdit: true },
+        })}
+      />,
+    );
+
+    expect(screen.getByText(PROJECT_A.name)).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('при переносе задачи с внешним сотрудником в закрытый проект запрашивает подтверждение', async () => {
+    render(
+      <TaskProjectField
+        task={makeTask({
+          creator: { id: 'u-member', displayName: 'Анна Ночная', avatarUrl: null },
+          assignee: { id: 'u-ext', displayName: 'Климович Александр Сергеевич', avatarUrl: null },
+          participants: [],
+          observers: [],
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick-secret' }));
+    const confirmBtn = await screen.findByRole('button', {
+      name: ui.tasks.externalInviteMoveConfirm,
+    });
+    expect(updateMock).not.toHaveBeenCalled();
+
+    fireEvent.click(confirmBtn);
+    expect(updateMock).toHaveBeenCalledWith({ projectId: 'proj-sec' });
   });
 });

@@ -21,9 +21,11 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { ParticipantsRepository } from './participants.repository.js';
@@ -54,11 +56,34 @@ export class ParticipantsService {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() private readonly projectRights?: TaskProjectRights,
   ) {}
+
+  /** Проверяет, имеет ли актор право управлять составом участников задачи с учётом
+   *  руководства проекта (Р12) и ограничения для внешних участников закрытого проекта (#1794). */
+  private async canManageParticipants(
+    user: AuthUser,
+    row: {
+      creatorId: string;
+      assigneeId: string;
+      projectId: string | null;
+      participants: readonly { userId: string; role: string }[];
+    },
+  ): Promise<boolean> {
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    if (!taskAccess(roles, user.permissions).canManageParticipants) return false;
+    if (row.projectId && this.projects.canActorManageTaskParticipants) {
+      return this.projects.canActorManageTaskParticipants(user, row.projectId);
+    }
+    return true;
+  }
 
   async add(user: AuthUser, taskId: string, body: TaskParticipantAddBody): Promise<TaskDetail> {
     const row = await this.query.visibleRow(user, taskId);
-    if (!taskAccess(actorRoles(row, user.id), user.permissions).canManageParticipants) {
+    if (!(await this.canManageParticipants(user, row))) {
       throw DomainException.forbidden('Participants change not allowed');
     }
     if (body.userId === row.assigneeId) {
@@ -68,10 +93,15 @@ export class ParticipantsService {
       throw DomainException.conflict('Creator is already on the task');
     }
     await this.tasks.assertActiveUsers([body.userId]);
-    // Секретный проект: в задачу нельзя добавить никого (даже наблюдателем),
-    // кто не состоит в проекте (вердикт 29.10, Р5).
+    // Закрытый проект (#1794): рабочий участник проекта или `project.manage`
+    // может привлечь внешнего сотрудника точечно в задачу; внешний гость и
+    // наблюдатель закрытого проекта привлекать новых людей не могут (403).
     if (row.projectId) {
-      await this.projects.assertMembersAllowed(row.projectId, [body.userId]);
+      if (this.projects.assertTaskMembersAllowed) {
+        await this.projects.assertTaskMembersAllowed(user, row.projectId, [body.userId]);
+      } else {
+        await this.projects.assertMembersAllowed(row.projectId, [body.userId]);
+      }
     }
     await this.txRunner.run(async (tx) => {
       // Единый порядок блокировок (#541, security): проект → задача.
@@ -84,10 +114,19 @@ export class ParticipantsService {
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
       }
-      // Состав проекта — под локом его строки (#541): участник не окажется
-      // вне секретного проекта, пока тот переключается.
+      // Перепроверяем право управлять составом и привлечения под локом проекта в той же tx (#541, #1794).
       if (fresh.projectId) {
-        await this.projects.assertMembersAllowed(fresh.projectId, [body.userId]);
+        if (
+          this.projects.canActorManageTaskParticipants &&
+          !(await this.projects.canActorManageTaskParticipants(user, fresh.projectId, tx))
+        ) {
+          throw DomainException.forbidden('Participants change not allowed');
+        }
+        if (this.projects.assertTaskMembersAllowed) {
+          await this.projects.assertTaskMembersAllowed(user, fresh.projectId, [body.userId], tx);
+        } else {
+          await this.projects.assertMembersAllowed(fresh.projectId, [body.userId], tx);
+        }
       }
       // Смена роли участника при открытом раунде — это снятие/добавление:
       // состав раунда синхронизируется с составом задачи, а не блокирует
@@ -140,7 +179,7 @@ export class ParticipantsService {
     lockReason?: string,
   ): Promise<TaskDetail | null> {
     const row = await this.query.visibleRow(user, taskId);
-    const manager = taskAccess(actorRoles(row, user.id), user.permissions).canManageParticipants;
+    const manager = await this.canManageParticipants(user, row);
     // Самоснятие — только наблюдателю; соисполнителя снимает постановщик/
     // ответственный (спека #37).
     const selfObserver = userId === user.id && !manager;
@@ -156,6 +195,16 @@ export class ParticipantsService {
       const fresh = await this.tasksRepo.findWithParticipants(taskId, tx);
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
+      }
+      // Против TOCTOU (#1794): если актёра успели снять с закрытого проекта до лока,
+      // он не может удалять других участников задачи (самоснятие наблюдателя разрешено).
+      if (
+        !selfObserver &&
+        fresh.projectId &&
+        this.projects.canActorManageTaskParticipants &&
+        !(await this.projects.canActorManageTaskParticipants(user, fresh.projectId, tx))
+      ) {
+        throw DomainException.forbidden('Participants change not allowed');
       }
       const role = selfObserver
         ? 'observer'
@@ -270,6 +319,12 @@ export class ParticipantsService {
     const task = await this.tasksRepo.findWithParticipants(taskId, tx);
     await this.tasksRepo.touch(tx, taskId);
     if (this.holders) await this.holders.recompute(tx, taskId);
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      task,
+      audienceIds(task, removed),
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PARTICIPANTS_CHANGED,
@@ -277,7 +332,7 @@ export class ParticipantsService {
         taskId,
         number: task.number,
         projectId: task.projectId ?? null,
-        audience: audienceIds(task, removed),
+        audience,
         title: task.title,
         added,
         removed,

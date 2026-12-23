@@ -33,6 +33,7 @@ import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TimeService } from '../time/time.service.js';
 
@@ -111,11 +112,27 @@ export class TaskFormApplier {
         fields.plannedMinutes = { from: task.plannedMinutes, to: input.fields.plannedMinutes };
       }
       if (input.fields.assigneeId !== undefined && input.fields.assigneeId !== task.assigneeId) {
-        // Секретный проект: новый ответственный — только участник проекта;
-        // лок строки проекта исключает гонку с open→secret (#541).
+        // Закрытый проект (#541, #1794): лок строки проекта исключает гонку с
+        // open→secret; менять ответственного в закрытом проекте может только
+        // рабочий участник проекта или полный надзор (без оракула состава).
         if (task.projectId) {
           await this.projects.lockProject(tx, task.projectId);
-          await this.projects.assertMembersAllowed(task.projectId, [input.fields.assigneeId]);
+          if (
+            this.projects.canActorManageTaskParticipants &&
+            !(await this.projects.canActorManageTaskParticipants(actor, task.projectId, tx))
+          ) {
+            throw DomainException.forbidden('Only project members can change task assignee');
+          }
+          if (this.projects.assertTaskMembersAllowed) {
+            await this.projects.assertTaskMembersAllowed(
+              actor,
+              task.projectId,
+              [input.fields.assigneeId],
+              tx,
+            );
+          } else {
+            await this.projects.assertMembersAllowed(task.projectId, [input.fields.assigneeId], tx);
+          }
         }
         patch.assigneeId = input.fields.assigneeId;
         previousAssigneeId = task.assigneeId;
@@ -259,6 +276,7 @@ export class TaskFormApplier {
       .map((lock) => ({ key: lock.key, editors: next[lock.key]!.editors }));
     if (changed.length === 0) return;
     await this.tasks.updateFields(tx, taskId, { fieldLocks: next });
+    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
     // Маркер замков (#496, Р9): без `customFieldChanges` пересчёт формул на
     // этом payload ничего не делает; история и аудит видят кнопку-источник.
     await this.eventBus.emit(
@@ -267,7 +285,7 @@ export class TaskFormApplier {
       {
         taskId,
         number: task.number,
-        audience: audienceIds(task),
+        audience,
         fields: ['locks'],
         locks: changed,
       },

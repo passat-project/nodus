@@ -46,7 +46,8 @@ export class HistoryService {
     const last = page[page.length - 1];
     return {
       items: page.map((r) => {
-        // Адресаты доставки — служебные поля gateway, в историю не отдаём
+        // Адресаты доставки и внутренние UUID папок (`nodeId`/`previousNodeId`, #1794) —
+        // служебные поля gateway/подписчиков, в публичную историю задачи их не отдаём
         // (#433: deciderIds, #1452: parentAudience/previousParentAudience).
         const payload = { ...(r.payload as Record<string, unknown>) };
         delete payload.audience;
@@ -55,6 +56,8 @@ export class HistoryService {
         delete payload.deciderIds;
         delete payload.roleActionUserIds;
         delete payload.participantIds;
+        delete payload.nodeId;
+        delete payload.previousNodeId;
         return {
           id: r.id,
           type: r.type,

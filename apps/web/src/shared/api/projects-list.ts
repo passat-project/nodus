@@ -4,6 +4,7 @@ import type {
   Paginated,
   ProjectGroup,
   ProjectListItem,
+  ProjectMember,
   ProjectStage,
   ProjectType,
 } from '@nodus/contracts';
@@ -39,6 +40,14 @@ export const projectsKeys = {
   journals: () => [...projectsKeys.all, 'journal'] as const,
   detail: (id: string) => [...projectsKeys.all, 'detail', id] as const,
   members: (id: string) => [...projectsKeys.all, 'members', id] as const,
+  /** Префикс кэшей вкладки «Участники» всех проектов (обновляет `activeTaskCount` без F5, #1794). */
+  membersAll: () => [...projectsKeys.all, 'members'] as const,
+  /** Множество id участников проекта для секций пикера людей в закрытом проекте (#1794). */
+  memberIds: (id: string) => [...projectsKeys.all, 'member-ids', id] as const,
+  /** Сотрудники вне состава закрытого проекта, привлечённые к его активным задачам (#1794). */
+  externalTaskMembers: (id: string) => [...projectsKeys.all, 'external-task-members', id] as const,
+  /** Префикс кэшей внешних участников по задачам всех закрытых проектов (#1794). */
+  externalTaskMembersAll: () => [...projectsKeys.all, 'external-task-members'] as const,
   history: (id: string) => [...projectsKeys.all, 'history', id] as const,
   /** Справочник статусов маршрутов проектов для фильтров списка (#856). */
   stages: () => [...projectsKeys.all, 'stages'] as const,
@@ -106,6 +115,42 @@ export function useProjectsList(
     queryFn: ({ signal }) => fetchAllProjects(options.filterTree, signal),
     enabled: options.enabled ?? true,
   });
+}
+
+/** Загружает множество id всех участников проекта (для секций пикера в закрытом проекте, #1794). */
+export async function fetchAllProjectMemberIds(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const ids = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < PROJECTS_MAX_PAGES; page += 1) {
+    if (signal?.aborted) break;
+    const params = new URLSearchParams({ limit: String(PAGINATION_MAX_LIMIT) });
+    if (cursor) params.set('cursor', cursor);
+    const result = await api<Paginated<ProjectMember>>(`/projects/${projectId}/members?${params}`, {
+      signal,
+    });
+    for (const row of result.items) ids.add(row.user.id);
+    cursor = result.nextCursor;
+    if (!cursor) break;
+  }
+  return [...ids];
+}
+
+/** Хук получения множества id участников проекта: активен только для закрытых проектов
+ *  с доступом, чтобы пикер людей показывал секции «Участники проекта / Другие сотрудники» (#1794). */
+export function useProjectMemberIds(projectId: string | null | undefined, enabled: boolean) {
+  const query = useQuery({
+    queryKey: projectsKeys.memberIds(projectId ?? ''),
+    queryFn: ({ signal }) => fetchAllProjectMemberIds(projectId!, signal),
+    enabled: Boolean(projectId) && enabled,
+    staleTime: 30_000,
+  });
+  return {
+    memberIds: query.data ? new Set(query.data) : null,
+    isLoading: query.isLoading,
+  };
 }
 
 /** Каталог типов проектов (создание проекта; архивные — по флагу). */

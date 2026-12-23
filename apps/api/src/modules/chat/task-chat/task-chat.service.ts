@@ -13,7 +13,10 @@ import {
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
-import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
+import {
+  activeProjectRosterIds,
+  isActiveProjectRosterMember,
+} from '../conversations/roster-active.helper.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
 /**
@@ -43,17 +46,22 @@ export class TaskChatService {
   async sync(
     taskId: string,
     actorId: string | null,
-    opts?: { unmuteUserId?: string; touchIfUnchanged?: boolean },
+    opts?: { unmuteUserId?: string; touchIfUnchanged?: boolean; createIfMissing?: boolean },
   ): Promise<string | null> {
-    const [preRoster, preEntity] = await Promise.all([
-      this.tasks.roster(taskId),
-      this.tasks.projectIdAndClosed ? this.tasks.projectIdAndClosed(taskId) : Promise.resolve(null),
-    ]);
+    const createIfMissing = opts?.createIfMissing !== false;
+    const [preRoster, preEntity] = createIfMissing
+      ? await Promise.all([
+          this.tasks.roster(taskId),
+          this.tasks.projectIdAndClosed
+            ? this.tasks.projectIdAndClosed(taskId)
+            : Promise.resolve(null),
+        ])
+      : [null, null];
     return this.txRunner.run(async (tx) => {
       let id = await this.repo.find(tx, taskId);
       let created = false;
       if (!id) {
-        if (!preRoster) return null;
+        if (!createIfMissing || !preRoster) return null;
         ({ id, created } = await this.repo.findOrCreate(
           tx,
           taskId,
@@ -158,13 +166,18 @@ export class TaskChatService {
     });
   }
 
-  /** Обновляет `project_id` и `entity_closed` существующей беседы задачи без пересинхронизации ролей (#456, #1510).
-   *  При `touchOnNoop=true` (открытая смена стадии/статуса без смены `entity_closed`) всё равно уведомляет чат о новом `stageName`. */
+  /** Обновляет `project_id`, `entity_closed` и состав существующей беседы задачи атомарно
+   *  в одной транзакции (#456, #1510, #1794): при закрытии задачи закрытого проекта внешние
+   *  участники удаляются из чата вместе с флагом `entity_closed`, идемпотентно при ретраях outbox. */
   async syncEntityState(
     taskId: string,
     actorId: string | null,
     touchOnNoop = false,
   ): Promise<void> {
+    if (typeof this.tasks.roster === 'function') {
+      await this.sync(taskId, actorId, { createIfMissing: false, touchIfUnchanged: touchOnNoop });
+      return;
+    }
     const entity = this.tasks.projectIdAndClosed
       ? await this.tasks.projectIdAndClosed(taskId)
       : null;
@@ -172,15 +185,14 @@ export class TaskChatService {
     await this.txRunner.run(async (tx) => {
       const id = await this.repo.find(tx, taskId);
       if (!id) return;
-      const syncResult = await this.repo.syncEntityState(
+      const res = await this.repo.syncEntityState(
         tx,
         id,
         nextProjectId,
         entity ? entity.closed : true,
       );
-      const changed = typeof syncResult === 'boolean' ? syncResult : syncResult.changed;
-      const previousProjectId =
-        typeof syncResult === 'boolean' ? null : syncResult.previousProjectId;
+      const changed = typeof res === 'boolean' ? res : res.changed;
+      const prevProjectId = typeof res === 'boolean' ? null : res.previousProjectId;
       if (changed || touchOnNoop) {
         await this.eventBus.emit(
           tx,
@@ -189,13 +201,12 @@ export class TaskChatService {
           { actorId, aggregateType: 'conversation', aggregateId: id },
         );
       }
-      if (changed && previousProjectId !== nextProjectId) {
-        // При переносе задачи между проектами уведомляем только пересечение участников беседы и проекта (fail-closed для секретных проектов).
+      if (changed && prevProjectId !== nextProjectId) {
         const members = await this.repo.members(tx, id);
         await this.emitTransferProjectActivity(
           tx,
           id,
-          previousProjectId,
+          prevProjectId,
           nextProjectId,
           members,
           actorId,
@@ -278,11 +289,12 @@ export class TaskChatService {
     }
   }
 
-  /** Беседа задачи для карточки: задача видна И пользователь — её участник
-   *  ЛИБО решающий текущего шага (#433): решающему чат открывается read-only
-   *  (sync не добавляет его в состав, писать он не сможет). Руководитель по
-   *  оргструктуре и `task.view_all` видят задачу, но обсуждение не читают —
-   *  404 тем же текстом (без оракула). */
+  /** Беседа задачи для карточки: задача видна И пользователь — её участник,
+   *  решающий текущего шага (#433) ЛИБО участник открытого проекта для публичной
+   *  неконфиденциальной задачи (выравнивание с «Лентой» проекта `/feed`, #1794):
+   *  решающему и читателю из проекта чат открывается `readOnly` (sync не добавляет
+   *  в состав). Руководитель по оргструктуре и `task.view_all` без участия в проекте
+   *  обсуждение не читают — 404 тем же текстом (без оракула). */
   async openForUser(
     taskId: string,
     user: { id: string; permissions: readonly string[] },
@@ -298,9 +310,30 @@ export class TaskChatService {
       : null;
     if (!roster) throw DomainException.notFound('Task not found');
     const isMember = roster.members.some((member) => member.userId === user.id);
-    const allowed = isMember || (await this.tasks.isDecider(taskId, user.id));
+    const allowed =
+      isMember ||
+      (await this.tasks.isDecider(taskId, user.id)) ||
+      (await this.canOpenViaProjectFeed(taskId, user));
     const id = allowed ? await this.sync(taskId, user.id) : null;
     if (!id) throw DomainException.notFound('Task not found');
     return id;
+  }
+
+  /** Проверяет read-only доступ участника открытого проекта к беседе публичной
+   *  неконфиденциальной задачи по тем же правилам, что `checkProjectFeedAccess` (#1794). */
+  private async canOpenViaProjectFeed(
+    taskId: string,
+    user: { id: string; permissions: readonly string[] },
+  ): Promise<boolean> {
+    const { projectIdAndClosed, confidentialTaskIds, isPublicToProject } = this.tasks;
+    if (!this.projects || !projectIdAndClosed || !confidentialTaskIds || !isPublicToProject) {
+      return false;
+    }
+    const entity = await projectIdAndClosed(taskId);
+    if (!entity?.projectId) return false;
+    if ((await confidentialTaskIds([taskId])).has(taskId)) return false;
+    if (!(await isPublicToProject(taskId))) return false;
+    if (!(await this.projects.canView(entity.projectId, user))) return false;
+    return isActiveProjectRosterMember(await this.projects.roster(entity.projectId), user.id);
   }
 }

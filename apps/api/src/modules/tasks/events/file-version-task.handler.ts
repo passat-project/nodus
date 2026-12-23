@@ -41,8 +41,15 @@ export class FileVersionTaskHandler implements DomainEventHandler<FileVersionCre
     await this.txRunner.run(async (tx) => {
       for (const link of links) {
         const rawAudience = audienceIds(link.task);
+        const activeDirectIds = link.task.systemState !== 'closed' ? rawAudience : [];
         const audience = this.projects
-          ? await filterSecretProjectAudience(this.projects, link.task.projectId, rawAudience, tx)
+          ? await filterSecretProjectAudience(
+              this.projects,
+              link.task.projectId,
+              rawAudience,
+              tx,
+              activeDirectIds,
+            )
           : rawAudience;
         const payload: TaskAttachmentUpdatedPayload = {
           taskId: link.task.id,

@@ -5,6 +5,7 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { buildTaskFeedFilters } from './task-feed-filters.js';
 import { taskListSelect, type TaskListRow } from './task-row.js';
 
 /** Просрочка — только у фазы open (сданная работа и итог не краснеют,
@@ -46,39 +47,27 @@ export class TasksQueryRepository {
 
   /** Фильтры фида поверх видимости (роль смотрящего, колонка, проект,
    *  ответственный, родитель, тип, просрочка, поиск по названию / «ПП-N»). */
-  feedFilters(q: ListTasksQuery, me: string, now: Date): Prisma.TaskWhereInput[] {
-    const and: Prisma.TaskWhereInput[] = [];
-    if (q.role === 'assignee') and.push({ assigneeId: me });
-    if (q.role === 'creator') and.push({ creatorId: me });
-    if (q.role === 'coexecutor' || q.role === 'observer') {
-      and.push({ participants: { some: { userId: me, role: q.role } } });
-    }
-    if (q.stageId) and.push({ stageId: q.stageId });
-    if (q.stageIds && q.stageIds.length > 0) and.push({ stageId: { in: q.stageIds } });
-    if (q.recentClosedDays) {
-      const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
-      and.push({
-        OR: [{ systemState: { not: 'closed' } }, { completedAt: { gte: cutoff } }],
-      });
-    }
-    if (q.projectId) and.push({ projectId: q.projectId });
-    if (q.nodeId) and.push({ nodeId: q.nodeId });
-    if (q.assigneeId) and.push({ assigneeId: q.assigneeId });
-    if (q.parentId) and.push({ parentId: q.parentId });
-    if (q.typeId) and.push({ typeId: q.typeId });
-    if (q.overdue) and.push(overdueWhere(now));
-    if (q.search) {
-      const n = Number(q.search.replace(/^ПП-/i, ''));
-      const needle = escapeLikePattern(q.search);
-      and.push({
-        OR: [
-          { title: { contains: needle, mode: 'insensitive' } },
-          // Верхняя граница INT4 (PostgreSQL integer) предотвращает 500 при поиске длинных чисел (УНП/телефон).
-          ...(Number.isSafeInteger(n) && n > 0 && n <= 2_147_483_647 ? [{ number: n }] : []),
-        ],
-      });
-    }
-    return and;
+  feedFilters(
+    q: ListTasksQuery,
+    me: string,
+    now: Date,
+    hiddenProjectIds: readonly string[] = [],
+  ): Prisma.TaskWhereInput[] {
+    return buildTaskFeedFilters(q, me, now, hiddenProjectIds);
+  }
+
+  /** Возвращает подмножество id задач из `ids`, видимых смотрящему (маскировка `parentId`, #1794). */
+  async visibleTaskIds(
+    ids: readonly string[],
+    visibilityWhere: Prisma.TaskWhereInput,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.prisma.task.findMany({
+      where: { id: { in: unique }, deletedAt: null, AND: [visibilityWhere] },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
   }
 
   async list(
@@ -240,7 +229,13 @@ export class TasksQueryRepository {
   findLiveRoster(taskId: string) {
     return this.prisma.task.findFirst({
       where: { id: taskId, deletedAt: null },
-      select: { creatorId: true, assigneeId: true, projectId: true, participants: true },
+      select: {
+        creatorId: true,
+        assigneeId: true,
+        projectId: true,
+        systemState: true,
+        participants: true,
+      },
     });
   }
 

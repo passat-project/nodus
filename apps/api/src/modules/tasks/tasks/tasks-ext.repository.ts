@@ -58,8 +58,27 @@ export class TasksExtRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Фильтры фида поверх видимости — SQL-эквивалент feedFilters того же запроса. */
-  feedFiltersSql(q: ListTasksQuery, me: string, now: Date): Prisma.Sql[] {
-    return buildTaskFeedFiltersSql(q, me, now);
+  feedFiltersSql(
+    q: ListTasksQuery,
+    me: string,
+    now: Date,
+    hiddenProjectIds: readonly string[] = [],
+  ): Prisma.Sql[] {
+    return buildTaskFeedFiltersSql(q, me, now, hiddenProjectIds);
+  }
+
+  /** Возвращает подмножество id задач из `ids`, видимых смотрящему (маскировка `parentId`, #1794). */
+  async visibleTaskIds(
+    ids: readonly string[],
+    visibilityWhere: Prisma.TaskWhereInput,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.prisma.task.findMany({
+      where: { id: { in: unique }, deletedAt: null, AND: [visibilityWhere] },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
   }
 
   /** Страница ключей: id + значения сортировок + решение, +1 строка — признак следующей страницы. */

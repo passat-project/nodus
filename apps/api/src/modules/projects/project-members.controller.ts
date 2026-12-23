@@ -12,11 +12,13 @@ import { z } from 'zod';
 import {
   cursorQuerySchema,
   paginatedSchema,
+  projectExternalTaskMembersSchema,
   projectMemberAddBodySchema,
   projectMemberSchema,
   type AuthUser,
   type CursorQuery,
   type Paginated,
+  type ProjectExternalTaskMembers,
   type ProjectMember,
   type ProjectMemberAddBody,
 } from '@nodus/contracts';
@@ -69,6 +71,21 @@ export class ProjectMembersController {
       query.cursor ? parseCursor(query.cursor) : null,
       query.limit,
     );
+  }
+
+  @Get(':id/external-task-members')
+  @ApiParam({ name: 'id', description: 'UUID проекта', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary:
+      'Сотрудники вне состава закрытого проекта, привлечённые к его активным задачам (#1794)',
+  })
+  @ApiOkResponse({ standardSchema: projectExternalTaskMembersSchema })
+  @ApiErrors(400, 401, 404)
+  externalTaskMembers(
+    @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
+    @GetUser() user: AuthUser,
+  ): Promise<ProjectExternalTaskMembers> {
+    return this.members.externalTaskMembers(user, id);
   }
 
   @Post(':id/join')

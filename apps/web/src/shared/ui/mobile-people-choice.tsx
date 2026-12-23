@@ -1,6 +1,6 @@
 import type * as React from 'react';
 import { Check, Plus, Search, Users, X } from 'lucide-react';
-import type { UserListItem } from '@nodus/contracts';
+import type { ProjectVisibility, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -101,6 +101,7 @@ export function MobilePeopleChoice({
   query,
   multiple = true,
   loading = false,
+  projectContext,
   onQuery,
   onPick,
 }: {
@@ -113,6 +114,8 @@ export function MobilePeopleChoice({
   multiple?: boolean;
   /** Идёт первичная загрузка списка (не показываем пустое состояние до ответа). */
   loading?: boolean;
+  /** Контекст закрытого проекта (#1794): секции «Участники проекта» / «Другие сотрудники». */
+  projectContext?: { visibility: ProjectVisibility; memberIds: ReadonlySet<string> } | null;
   onQuery: (value: string) => void;
   onPick: (person: UserListItem) => void;
 }) {
@@ -123,6 +126,67 @@ export function MobilePeopleChoice({
         .map((id) => byId.get(id))
         .filter((person): person is UserListItem => person !== undefined)
     : [];
+  const splitByProject =
+    projectContext?.visibility === 'secret' && projectContext.memberIds.size > 0;
+  const projectMembers = splitByProject
+    ? people.filter((person) => projectContext.memberIds.has(person.id))
+    : people;
+  const otherUsers = splitByProject
+    ? people.filter((person) => !projectContext.memberIds.has(person.id))
+    : [];
+
+  /** Рендерит одну строку мобильного выбора сотрудника с опциональной меткой «Не в проекте». */
+  function renderRow(person: UserListItem, outsideProject: boolean) {
+    const checked = selectedIds.includes(person.id);
+    return (
+      <button
+        key={person.id}
+        type="button"
+        aria-pressed={checked}
+        onClick={() => onPick(person)}
+        className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-left active:bg-accent"
+      >
+        <PersonAvatar
+          name={person.displayName}
+          avatarUrl={person.avatarUrl}
+          decorative
+          className="size-10 shrink-0"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium break-words text-foreground">
+            {person.displayName}
+          </span>
+          <AbsenceStatusOr userId={person.id} className="text-xs">
+            {person.positionName ? (
+              <span className="block text-xs break-words text-muted-foreground">
+                {person.positionName}
+              </span>
+            ) : null}
+          </AbsenceStatusOr>
+        </span>
+        {outsideProject ? (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {ui.tasks.pickerOutsideProject}
+          </span>
+        ) : null}
+        {multiple ? (
+          <span
+            aria-hidden
+            className={cn(
+              'flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors',
+              checked
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-transparent',
+            )}
+          >
+            {checked ? <Check className="size-[0.8rem]" strokeWidth={2.5} /> : null}
+          </span>
+        ) : checked ? (
+          <Check className="size-5 shrink-0 text-primary" aria-hidden />
+        ) : null}
+      </button>
+    );
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -194,52 +258,28 @@ export function MobilePeopleChoice({
         data-mobile-form-body=""
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 [overflow-anchor:none]"
       >
-        {people.map((person) => {
-          const checked = selectedIds.includes(person.id);
-          return (
-            <button
-              key={person.id}
-              type="button"
-              aria-pressed={checked}
-              onClick={() => onPick(person)}
-              className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-left active:bg-accent"
-            >
-              <PersonAvatar
-                name={person.displayName}
-                avatarUrl={person.avatarUrl}
-                decorative
-                className="size-10 shrink-0"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium break-words text-foreground">
-                  {person.displayName}
-                </span>
-                <AbsenceStatusOr userId={person.id} className="text-xs">
-                  {person.positionName ? (
-                    <span className="block text-xs break-words text-muted-foreground">
-                      {person.positionName}
-                    </span>
-                  ) : null}
-                </AbsenceStatusOr>
-              </span>
-              {multiple ? (
-                <span
-                  aria-hidden
-                  className={cn(
-                    'flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors',
-                    checked
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border bg-transparent',
-                  )}
-                >
-                  {checked ? <Check className="size-3.5" strokeWidth={2.5} /> : null}
-                </span>
-              ) : checked ? (
-                <Check className="size-5 shrink-0 text-primary" aria-hidden />
-              ) : null}
-            </button>
-          );
-        })}
+        {splitByProject ? (
+          <>
+            {projectMembers.length > 0 ? (
+              <>
+                <div className="px-2 pt-2 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  {ui.tasks.pickerProjectMembers}
+                </div>
+                {projectMembers.map((person) => renderRow(person, false))}
+              </>
+            ) : null}
+            {otherUsers.length > 0 ? (
+              <>
+                <div className="px-2 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  {ui.tasks.pickerOtherUsers}
+                </div>
+                {otherUsers.map((person) => renderRow(person, true))}
+              </>
+            ) : null}
+          </>
+        ) : (
+          people.map((person) => renderRow(person, false))
+        )}
         {!loading && people.length === 0 ? (
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">
             {ui.filters.notFound}

@@ -41,9 +41,10 @@ export class SearchIndexRunner {
       case TASK_EVENTS.CREATED:
       case TASK_EVENTS.ASSIGNED:
       case TASK_EVENTS.PARTICIPANTS_CHANGED:
+      case TASK_EVENTS.STAGE_CHANGED:
+      case TASK_EVENTS.STATUS_CHANGED:
       case TASK_EVENTS.TYPE_CHANGED:
         return this.one('task', text(payload['taskId']));
-
       case TASK_EVENTS.UPDATED:
       case TASK_EVENTS.DELETED: {
         const taskId = text(payload['taskId']);
@@ -325,29 +326,22 @@ export class SearchIndexRunner {
 
       case KB_EVENTS.SPACE_ARCHIVED: {
         const spaceId = text(payload['spaceId']);
-        if (spaceId) await this.index.removeBySpace(spaceId);
-        return;
+        return spaceId ? this.index.removeBySpace(spaceId) : undefined;
       }
-
       case KB_EVENTS.SPACE_RESTORED: {
         const spaceId = text(payload['spaceId']);
-        if (spaceId) await this.index.indexBySpace(spaceId, { clearTombstones: true });
-        return;
+        return spaceId ? this.index.indexBySpace(spaceId, { clearTombstones: true }) : undefined;
       }
-
       case KB_EVENTS.SPACE_UPDATED: {
         const spaceId = text(payload['spaceId']);
         if (!spaceId) return;
         const spaceFields = stringArray(payload['fields']);
-        // Не переиндексируем всю базу знаний при смене оформления/описания (W11-08, #1709):
-        // переиндексация нужна только при изменении видимости/архива/привязки или при отсутствии `fields`.
         const indexRelevant =
           spaceFields.length === 0 ||
           spaceFields.some(
             (f) => f === 'archivedAt' || f === 'projectId' || f === 'kind' || f === 'readMode',
           );
-        if (indexRelevant) await this.index.indexBySpace(spaceId);
-        return;
+        return indexRelevant ? this.index.indexBySpace(spaceId) : undefined;
       }
 
       default:

@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import type { ChatMessageSnapshot } from '../../chat/message-access.port.js';
 import { ResultsRepository } from './results.repository.js';
 
@@ -11,6 +13,8 @@ import { ResultsRepository } from './results.repository.js';
 export interface ResultTask {
   id: string;
   number: number;
+  projectId?: string | null;
+  systemState?: string;
   creatorId: string;
   assigneeId: string;
   participants: readonly { userId: string; role: string }[];
@@ -29,6 +33,7 @@ export class ResultRevisions {
   constructor(
     private readonly repo: ResultsRepository,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async create(
@@ -48,13 +53,26 @@ export class ResultRevisions {
     });
     const trimmed = data.text.trim();
     const excerpt = trimmed.length > 0 ? trimmed.slice(0, 140) : undefined;
+    // Для закрытой задачи закрытого проекта отсекаем внешних участников из WS-аудитории (#1794).
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      {
+        projectId: task.projectId ?? null,
+        systemState: task.systemState ?? '',
+        creatorId: task.creatorId,
+        assigneeId: task.assigneeId,
+        participants: task.participants,
+      },
+      audienceIds(task),
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.RESULT_SET,
       {
         taskId: task.id,
         number: task.number,
-        audience: audienceIds(task),
+        audience,
         resultId: result.id,
         ...(opts?.fromTransition ? { fromTransition: true } : {}),
         ...(excerpt ? { excerpt } : {}),

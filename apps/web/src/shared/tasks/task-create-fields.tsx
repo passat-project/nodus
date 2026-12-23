@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import type { CreationFieldSlot, CustomFieldDefinition, CustomFieldRef } from '@nodus/contracts';
+import type { ReactNode } from 'react';
+import type { CreationFieldSlot, CustomFieldDefinition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
   Select,
@@ -13,16 +13,19 @@ import { Plus, X } from 'lucide-react';
 
 import { projectsAvailable } from '../api/projects-available.js';
 import { useActiveUsersList } from '../api/users-list.js';
-import { CustomFieldEditor } from '../custom-fields/value-editor.js';
 import { RichTextEditor } from '../rich-text/rich-text-editor.js';
 import { AbsenceBadge } from '../absences/absence-badge.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { MobilePeopleAvatarStack } from '../ui/mobile-people-choice.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { DateTimePicker } from '../ui/date-time-picker.js';
-import { PeoplePicker } from '../ui/people-picker.js';
+import { PeoplePicker, type PeoplePickerProjectContext } from '../ui/people-picker.js';
 import { ProjectPicker } from '../ui/project-picker.js';
 import { FilterCombobox } from '../views/filter-combobox.js';
+import {
+  ClosedProjectAssigneePicker,
+  CustomFieldSlotEditor,
+} from './task-create-closed-project.js';
 
 /**
  * Контролы полей окна создания (#432): системные поля задачи и атрибуты типа.
@@ -40,6 +43,7 @@ export function SlotControl({
   minDate,
   excludedProjectTypeIds,
   descriptionFooter,
+  projectContext,
   onChange,
 }: {
   slot: CreationFieldSlot;
@@ -53,6 +57,8 @@ export function SlotControl({
   excludedProjectTypeIds?: readonly string[];
   /** Дополнительная нижняя полоса внутри поля «Описание» (миниатюры файлов при создании, #495). */
   descriptionFooter?: ReactNode;
+  /** Контекст закрытого проекта для пикеров людей (#1794). */
+  projectContext?: PeoplePickerProjectContext | null;
   onChange: (value: unknown) => void;
 }) {
   if (definition) {
@@ -84,10 +90,26 @@ export function SlotControl({
         />
       );
     case 'assignee':
-      return <AssigneeField value={value} invalid={invalid} label={label} onChange={onChange} />;
+      return (
+        <AssigneeField
+          value={value}
+          invalid={invalid}
+          label={label}
+          projectContext={projectContext}
+          onChange={onChange}
+        />
+      );
     case 'coexecutors':
     case 'observers':
-      return <PeopleField value={value} invalid={invalid} label={label} onChange={onChange} />;
+      return (
+        <PeopleField
+          value={value}
+          invalid={invalid}
+          label={label}
+          projectContext={projectContext}
+          onChange={onChange}
+        />
+      );
     case 'deadline':
       return (
         <div className={cn('min-w-0', invalid && 'rounded-lg ring-1 ring-danger')}>
@@ -141,14 +163,28 @@ function AssigneeField({
   value,
   invalid,
   label,
+  projectContext,
   onChange,
 }: {
   value: unknown;
   invalid: boolean;
   label: string;
+  projectContext?: PeoplePickerProjectContext | null;
   onChange: (value: unknown) => void;
 }) {
   const { data: users } = useActiveUsersList();
+  const currentId = typeof value === 'string' ? value : undefined;
+  if (projectContext?.visibility === 'secret') {
+    return (
+      <ClosedProjectAssigneePicker
+        currentId={currentId}
+        invalid={invalid}
+        label={label}
+        projectContext={projectContext}
+        onChange={onChange}
+      />
+    );
+  }
   const options = (users?.items ?? []).map((user) => ({
     value: user.id,
     label: user.displayName,
@@ -158,7 +194,7 @@ function AssigneeField({
     <div className={cn('min-w-0', invalid && 'rounded-lg ring-1 ring-danger')}>
       <FilterCombobox
         options={options}
-        value={typeof value === 'string' ? value : undefined}
+        value={currentId}
         onChange={(id) => onChange(id ?? null)}
         ariaLabel={label}
         placeholder={ui.common.notSet}
@@ -172,11 +208,13 @@ function PeopleField({
   value,
   invalid,
   label,
+  projectContext,
   onChange,
 }: {
   value: unknown;
   invalid: boolean;
   label: string;
+  projectContext?: PeoplePickerProjectContext | null;
   onChange: (value: unknown) => void;
 }) {
   const isMobile = useIsMobile();
@@ -193,7 +231,13 @@ function PeopleField({
       avatarUrl: byId.get(id)?.avatarUrl ?? null,
     }));
     return (
-      <PeoplePicker selectedIds={selected} multiple ariaLabel={label} onToggle={(id) => toggle(id)}>
+      <PeoplePicker
+        selectedIds={selected}
+        multiple
+        projectContext={projectContext}
+        ariaLabel={label}
+        onToggle={(id) => toggle(id)}
+      >
         <MobilePeopleAvatarStack
           people={selectedPeople}
           placeholder={ui.common.notSet}
@@ -208,6 +252,7 @@ function PeopleField({
     <PeoplePicker
       selectedIds={selected}
       multiple
+      projectContext={projectContext}
       ariaLabel={label}
       onToggle={(id) => toggle(id)}
       width="field"
@@ -261,45 +306,5 @@ function PeopleField({
         </button>
       </div>
     </PeoplePicker>
-  );
-}
-
-/** Обёртка редактора атрибута в окне создания (#1616): сохраняет `refs` выбранных
- *  записей (проект, задача, письмо, контрагент, папка, строка реестра), чтобы после
- *  выбора показывалось название записи, а не заглушка «Запись недоступна». */
-function CustomFieldSlotEditor({
-  definition,
-  value,
-  invalid,
-  minDate,
-  onChange,
-}: {
-  definition: CustomFieldDefinition;
-  value: unknown;
-  invalid: boolean;
-  minDate?: string;
-  onChange: (value: unknown) => void;
-}) {
-  const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
-  const mergedRefs = [...(definition.defaultRefs ?? []), ...pickedRefs];
-  return (
-    <div className={cn('min-w-0', invalid && 'rounded-lg ring-1 ring-danger')}>
-      <CustomFieldEditor
-        definition={definition}
-        value={value as never}
-        refs={mergedRefs}
-        variant="form"
-        minDate={minDate}
-        onCommit={(next, refs) => {
-          // Сливаем ссылки по id, чтобы мультивыбор (`users`) не затирал ранее выбранных (#1616).
-          if (refs && refs.length > 0) {
-            setPickedRefs((prev) => [
-              ...new Map([...prev, ...refs].map((r) => [r.id, r])).values(),
-            ]);
-          }
-          onChange(next);
-        }}
-      />
-    </div>
   );
 }

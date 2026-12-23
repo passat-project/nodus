@@ -59,6 +59,12 @@ export interface ProjectReader extends FilterTreeEvalCapability {
   /** Ссылки проектов, видимых актёру; невидимые — пропущены (без оракула). */
   refsFor(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]>;
 
+  /** Ссылки проектов для карточек/списков задач (#1794): видимые проекты отдают
+   *  полную ссылку (`accessible: true`), а закрытые проекты, в которые актор
+   *  не входит (внешний участник задачи), отдают ограниченную некликабельную
+   *  ссылку (`{ id, name, code: null, color, visibility: 'secret', accessible: false }`). */
+  taskProjectRefsFor?(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]>;
+
   /** Служебные ссылки проектов с эффективным шифром (без фильтра видимости — для индексации, #1774). */
   refs?(ids: readonly string[]): Promise<ProjectRef[]>;
 
@@ -83,13 +89,36 @@ export interface ProjectReader extends FilterTreeEvalCapability {
    *  DTO фильтрует ссылку по видимости смотрящего (Р13, #52). */
   assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void>;
 
-  /** Люди задачи секретного проекта: все должны состоять в проекте (любой
-   *  источник), иначе 422 (вердикт 29.10). Открытый/флаг выкл — пропуск. */
+  /** Люди задачи закрытого проекта: все должны состоять в проекте (любой
+   *  рабочий источник), иначе 422. Сохраняется для корреспонденции и строгих путей. */
   assertMembersAllowed(
     projectId: string,
     userIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void>;
+
+  /** Проверка привлечения участников в задачу закрытого проекта (#1794):
+   *  - архивный или несуществующий проект → 422;
+   *  - открытый проект → без ограничений;
+   *  - закрытый проект → участник проекта (`source !== 'observer'`) или
+   *    обладатель `project.manage` может назначить/добавить сотрудника вне проекта
+   *    (точечный доступ только к этой задаче); внешний участник или наблюдатель
+   *    закрытого проекта привлекать новых людей вне проекта НЕ может → 403. */
+  assertTaskMembersAllowed?(
+    actor: ProjectActor,
+    projectId: string,
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void>;
+
+  /** Может ли актёр управлять составом участников задачи в этом проекте (#1794):
+   *  в закрытом проекте — только рабочий участник проекта (`source !== 'observer'`)
+   *  или обладатель `project.manage` (внешний участник и наблюдатель — `false`). */
+  canActorManageTaskParticipants?(
+    actor: ProjectActor,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<boolean>;
 
   /** Права руководства проекта на задачи (Р12): supervisor — уровень
    *  постановщика на все задачи проекта. */

@@ -37,6 +37,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
@@ -234,10 +235,16 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       // Вторая сторона могла быть удалена (мягко) — её карточку не обновлять.
       const roster = await this.tasks.findLiveRoster(id, tx);
       if (!roster) continue;
+      const audience = await filterActiveTaskAudience(
+        this.projects,
+        roster,
+        audienceIds(roster),
+        tx,
+      );
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.RELATION_CHANGED,
-        { taskId: roster.id, number: roster.number, audience: audienceIds(roster) },
+        { taskId: roster.id, number: roster.number, audience },
         { actorId, aggregateType: 'task', aggregateId: roster.id },
       );
     }

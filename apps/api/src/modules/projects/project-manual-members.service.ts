@@ -9,7 +9,7 @@ import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
-import { assertManageMembers, assertNoTaskRoles, isManagement } from './project-members.access.js';
+import { assertManageMembers, isManagement } from './project-members.access.js';
 import { emitParticipantsChanged, type ParticipationEventDeps } from './project-members.events.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
 import { ProjectsRepository } from './projects.repository.js';
@@ -98,16 +98,9 @@ export class ProjectManualMembersService {
       ) {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Too many observers');
       }
-      // Понижение участника до наблюдателя оставило бы ему роли в задачах
-      // секретного проекта (canEdit и уведомления с заголовками) — та же
-      // граница, что у полного снятия: сначала снимите с задач.
-      if (
-        locked.visibility === 'secret' &&
-        kind === 'observer' &&
-        targetRows.some((row) => row.source === 'member')
-      ) {
-        await assertNoTaskRoles(this.tasks, projectId, targetId, user);
-      }
+      // Понижение участника закрытого проекта до наблюдателя (#1794):
+      // задачи не блокируют смену роли — доступ к закрытым задачам проекта
+      // определяется ролью наблюдателя, а к активным задачам участия сохраняется.
       const previousManual = targetRows.some((row) => row.source === 'member')
         ? ('member' as const)
         : targetRows.some((row) => row.source === 'observer')
@@ -160,13 +153,10 @@ export class ProjectManualMembersService {
       if (!isManagement(rows, user)) {
         throw DomainException.forbidden('Only project management can manage members');
       }
-      // Сотрудник с ролями в задачах секретного проекта остаётся адресатом
-      // уведомлений и push даже после снятия участия — сначала снимите его с
-      // задач (иначе заголовки секретных задач продолжают утекать). Причина —
-      // доменный код, а не общая валидация формы (#714).
-      if (locked.visibility === 'secret') {
-        await assertNoTaskRoles(this.tasks, projectId, targetId, user);
-      }
+      // Снятие из закрытого проекта (#1794): не блокируется старыми задачами
+      // (`422 PROJECT_MEMBER_HAS_TASKS` снят) — сотрудник сразу теряет доступ
+      // к проекту, чату, ленте и закрытым задачам; к активным задачам, где он
+      // прямой участник, остаётся точечный доступ без доступа к проекту.
       const targetRows = rows.filter((row) => row.userId === targetId);
       const hasMember = targetRows.some((row) => row.source === 'member');
       const hasObserver = targetRows.some((row) => row.source === 'observer');

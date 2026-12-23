@@ -29,7 +29,7 @@ import {
   type TaskDeciders,
 } from '../access/task-deciders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
+import { filteredTaskCreatedPayload, taskCreateData } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
 import type { CreateStageRequest } from './task-create.stage.js';
@@ -158,19 +158,24 @@ export async function createTaskInTx(
     await deps.projects.lockNodeStructure(tx, body.projectId);
     await deps.projects.assertNodeAllowed(body.projectId, body.nodeId, tx);
   }
-  // Состав проекта перепроверяется под локом строки проекта внутри `tx` (#541):
-  // флип в секретный и создание задачи сериализуются, исполнитель не
-  // родится вне состава секретного проекта, а новый проект виден внутри транзакции.
+  // Состав проекта перепроверяется под локом строки проекта внутри `tx` (#541, #1794):
+  // флип в закрытый и создание задачи сериализуются, привлекать внешних в задачу
+  // закрытого проекта могут только рабочие участники проекта или `project.manage`.
   if (body.projectId) {
     await deps.projects.lockProject(tx, body.projectId);
     if (plan.assertProjectVisible) {
       await deps.projects.assertTaskProjectVisible(plan.actor, body.projectId, tx);
     }
-    await deps.projects.assertMembersAllowed(
-      body.projectId,
-      [plan.authorId, plan.assigneeId, ...plan.participants.map((p) => p.userId)],
-      tx,
-    );
+    const taskMemberIds = [
+      plan.authorId,
+      plan.assigneeId,
+      ...plan.participants.map((p) => p.userId),
+    ];
+    if (deps.projects.assertTaskMembersAllowed) {
+      await deps.projects.assertTaskMembersAllowed(plan.actor, body.projectId, taskMemberIds, tx);
+    } else {
+      await deps.projects.assertMembersAllowed(body.projectId, taskMemberIds, tx);
+    }
   }
   // Запрет добавления подзадач к закрытой задаче перепроверяем под FOR UPDATE родителя
   // (защита от TOCTOU-гонки с закрытием родительской задачи, порядок: project → lockTree → task).
@@ -342,17 +347,19 @@ export async function createTaskInTx(
     task.parentId && typeof deps.repo.parentAudienceIds === 'function'
       ? await deps.repo.parentAudienceIds(tx, task.parentId)
       : [];
+  const createdPayload = await filteredTaskCreatedPayload(deps.projects, tx, task, {
+    creatorId: plan.authorId,
+    assigneeId: plan.assigneeId,
+    participants: plan.participants,
+    systemState: finalStage.systemState,
+    roleActionUserIds,
+  });
   await deps.events.emit(
     tx,
     TASK_EVENTS.CREATED,
     {
-      ...taskCreatedPayload(task, {
-        creatorId: plan.authorId,
-        assigneeId: plan.assigneeId,
-        participants: plan.participants,
-      }),
+      ...createdPayload,
       ...(deciderIds.length > 0 ? { deciderIds } : {}),
-      ...(roleActionUserIds.length > 0 ? { roleActionUserIds } : {}),
       ...(parentAudience.length > 0 ? { parentAudience } : {}),
     },
     { actorId: plan.authorId, aggregateType: 'task', aggregateId: task.id },

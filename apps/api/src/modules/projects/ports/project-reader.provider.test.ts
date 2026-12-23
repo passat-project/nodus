@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- полный набор unit-тестов ProjectReaderProvider (#52, #657, #1794) */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
@@ -149,6 +150,7 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     values: unknown;
     name: string;
     color: string;
+    visibility: 'open' | 'secret';
   }
   type State = { values: Record<string, unknown>; formulas: Record<string, unknown> };
 
@@ -207,6 +209,7 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     values: {},
     name: 'Офис на Немиге',
     color: 'blue',
+    visibility: 'open',
     ...over,
   });
 
@@ -217,7 +220,14 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     });
 
     await expect(provider.refsFor(ACTOR, ['p-1'])).resolves.toEqual([
-      { id: 'p-1', code: 'ОФ-2026/17', name: 'Офис на Немиге', color: 'blue' },
+      {
+        id: 'p-1',
+        code: 'ОФ-2026/17',
+        name: 'Офис на Немиге',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
     ]);
     // Один батч-расчёт на список id; место (тип) — подсказкой, чтобы
     // stateFor не читал каждый проект отдельно (N+1).
@@ -235,7 +245,14 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     });
 
     await expect(provider.refsFor(ACTOR, ['p-1'])).resolves.toEqual([
-      { id: 'p-1', code: 'ОФ-1', name: 'Офис на Немиге', color: 'blue' },
+      {
+        id: 'p-1',
+        code: 'ОФ-1',
+        name: 'Офис на Немиге',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
     ]);
     expect(stateFor).toHaveBeenCalledTimes(1);
   });
@@ -247,8 +264,22 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     });
 
     await expect(provider.refsFor(ACTOR, ['p-1', 'p-2'])).resolves.toEqual([
-      { id: 'p-1', code: 'ОФ-2026/17', name: 'Офис на Немиге', color: 'blue' },
-      { id: 'p-2', code: 'ОФ-2', name: 'Склад', color: 'blue' },
+      {
+        id: 'p-1',
+        code: 'ОФ-2026/17',
+        name: 'Офис на Немиге',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
+      {
+        id: 'p-2',
+        code: 'ОФ-2',
+        name: 'Склад',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
     ]);
     expect(stateFor).toHaveBeenCalledTimes(1);
     expect(stateFor.mock.calls[0]?.[1]).toEqual(['p-1', 'p-2']);
@@ -264,7 +295,14 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     const { provider } = makeRefs({ rows: [row({ values: null })] });
 
     await expect(provider.refsFor(ACTOR, ['p-1'])).resolves.toEqual([
-      { id: 'p-1', code: null, name: 'Офис на Немиге', color: 'blue' },
+      {
+        id: 'p-1',
+        code: null,
+        name: 'Офис на Немиге',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
     ]);
   });
 
@@ -280,6 +318,42 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     expect(stateFor.mock.calls[0]?.[1]).toEqual(['p-1']);
   });
 
+  it('taskProjectRefsFor отдаёт ограниченную ссылку (accessible: false, code: null) для закрытого проекта внешнего участника (#1794)', async () => {
+    const { provider, stateFor } = makeRefs({
+      rows: [
+        row(),
+        row({
+          id: 'p-secret',
+          name: 'Подбор персонала',
+          visibility: 'secret',
+          values: { [CODE]: 'HR-01' },
+        }),
+      ],
+      visible: ['p-1'],
+    });
+
+    await expect(provider.taskProjectRefsFor(ACTOR, ['p-1', 'p-secret'])).resolves.toEqual([
+      {
+        id: 'p-1',
+        code: null,
+        name: 'Офис на Немиге',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
+      {
+        id: 'p-secret',
+        code: null,
+        name: 'Подбор персонала',
+        color: 'blue',
+        visibility: 'secret',
+        accessible: false,
+      },
+    ]);
+    // Для недоступного закрытого проекта формулы не считаются.
+    expect(stateFor.mock.calls[0]?.[1]).toEqual(['p-1']);
+  });
+
   it('refs (список бесед) — тоже эффективное значение шифра', async () => {
     const { provider } = makeRefs({
       rows: [row()],
@@ -287,7 +361,14 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     });
 
     await expect(provider.refs(['p-1'])).resolves.toEqual([
-      { id: 'p-1', code: 'ОФ-2026/17', name: 'Офис на Немиге', color: 'blue' },
+      {
+        id: 'p-1',
+        code: 'ОФ-2026/17',
+        name: 'Офис на Немиге',
+        color: 'blue',
+        visibility: 'open',
+        accessible: true,
+      },
     ]);
   });
 

@@ -12,6 +12,8 @@ export interface ProjectMemberGroup {
   sources: ProjectParticipantSource[];
   /** Вид наблюдателя, если есть строка observer. */
   observerKind: ProjectObserverKind | null;
+  /** Число активных (незакрытых) задач сотрудника в закрытом проекте (#1794). */
+  activeTaskCount?: number;
   joinedAt: string;
 }
 
@@ -33,12 +35,16 @@ export function groupProjectMembers(rows: readonly ProjectMember[]): ProjectMemb
     if (existing) {
       if (!existing.sources.includes(row.source)) existing.sources.push(row.source);
       if (row.source === 'observer' && row.observerKind) existing.observerKind = row.observerKind;
+      if (row.activeTaskCount !== undefined) {
+        existing.activeTaskCount = Math.max(existing.activeTaskCount ?? 0, row.activeTaskCount);
+      }
       continue;
     }
     groups.set(row.user.id, {
       user: row.user,
       sources: [row.source],
       observerKind: row.source === 'observer' ? row.observerKind : null,
+      ...(row.activeTaskCount !== undefined ? { activeTaskCount: row.activeTaskCount } : {}),
       joinedAt: row.joinedAt,
     });
   }

@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { useMemo } from 'react';
 import type { CustomFieldDefinition, TaskListItem, TaskPriority } from '@nodus/contracts';
 import { listSystemFieldLabel, ui } from '@nodus/contracts';
@@ -129,13 +130,33 @@ export function makeTaskTableFields({
       minWidth: 120,
       render: (task) =>
         task.project ? (
-          <>
+          <span
+            title={
+              task.project.accessible === false ? ui.tasks.closedProjectNoAccess : task.project.name
+            }
+            className="flex min-w-0 items-center gap-1.5"
+          >
             <span
               aria-hidden
               className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
             />
-            <span className="truncate text-body-xs text-info/80">{task.project.name}</span>
-          </>
+            {task.project.visibility === 'secret' ? (
+              <Lock
+                className="size-[0.6rem] shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+            ) : null}
+            <span
+              className={
+                task.project.accessible === false
+                  ? 'truncate text-body-xs text-muted-foreground'
+                  : 'truncate text-body-xs text-info/80'
+              }
+            >
+              {task.project.name}
+            </span>
+          </span>
         ) : (
           <span className={monoCell}>—</span>
         ),

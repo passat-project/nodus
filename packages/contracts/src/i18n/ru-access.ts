@@ -163,8 +163,8 @@ export const accessStrings = {
     },
     'project.view_secret': {
       group: 'Проекты',
-      label: 'Видеть секретные проекты',
-      description: 'Секретные проекты вне участия — системный надзор',
+      label: 'Видеть закрытые проекты',
+      description: 'Закрытые проекты вне участия — системный надзор',
     },
     'project.setup.manage': {
       group: 'Типы проектов',

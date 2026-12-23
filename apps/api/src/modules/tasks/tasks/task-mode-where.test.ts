@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Viewer } from '../access/task-visibility.js';
-import { taskModeWhere } from './task-mode-where.js';
+import { taskModeWhere, taskStagesWhere } from './task-mode-where.js';
 
 /** Unit-тесты среза режимов экрана «Задачи» (#438). */
 describe('taskModeWhere (#438)', () => {
@@ -54,5 +54,25 @@ describe('taskModeWhere (#438)', () => {
         { actionHolders: { some: { userId: 'u-1' } } },
       ],
     });
+  });
+
+  it('taskStagesWhere отсекает скрытый закрытый projectId через { id: { in: [] } } (#1794)', () => {
+    const now = new Date('2026-12-23T12:00:00Z');
+    const hiddenViewer: Viewer = { ...viewer, hiddenProjectIds: ['p-secret'] };
+    const whereHidden = taskStagesWhere(
+      hiddenViewer,
+      'u-1',
+      { scope: 'all', projectId: 'p-secret' },
+      now,
+    );
+    expect(whereHidden.AND).toContainEqual({ id: { in: [] } });
+
+    const whereOpen = taskStagesWhere(
+      hiddenViewer,
+      'u-1',
+      { scope: 'all', projectId: 'p-open' },
+      now,
+    );
+    expect(whereOpen.AND).toContainEqual({ projectId: 'p-open' });
   });
 });

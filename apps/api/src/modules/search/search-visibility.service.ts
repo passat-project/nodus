@@ -191,9 +191,15 @@ export class SearchVisibilityService {
       allowedRestrictedTypes.length === 0
         ? Prisma.sql`FALSE`
         : Prisma.sql`((doc.payload->>'typeId') = ANY(${[...allowedRestrictedTypes]}::text[]))`;
+    // Прямое участие в активной задаче закрытого проекта (#1794):
+    // старые документы без `systemState` в payload не пропускаются (fail-closed).
+    const directProjectGate =
+      ctx.hiddenProjectIds.length === 0
+        ? Prisma.sql`TRUE`
+        : Prisma.sql`(${hiddenGate} OR ((doc.payload->>'systemState') IS NOT NULL AND (doc.payload->>'systemState') <> 'closed'))`;
     const taskBranches = task
       ? Prisma.sql`(
-          (doc.participant_ids @> ${me} AND ${hiddenGate})
+          (doc.participant_ids @> ${me} AND ${directProjectGate})
           OR (
             doc.confidential = false
             AND ${hiddenGate}

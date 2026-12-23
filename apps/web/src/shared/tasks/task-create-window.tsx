@@ -10,8 +10,9 @@ import { useCreateTask } from '../api/task-create.js';
 import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { FileDropOverlay, useFileDrop } from '../chat/feed-dropzone.js';
-import { FormStepperHeader, FormUnsavedCloseDialog } from '../forms/form-stepper.js';
+import { FormStepperHeader } from '../forms/form-stepper.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
+import { useTaskCreateGuards } from './task-create-closed-project.js';
 import { useTaskCreateFiles } from './use-task-create-files.js';
 import { TaskCreateActions } from './task-create-actions.js';
 import { resolveTaskCreatePagination, TaskCreateDialogBody } from './task-create-dialog-body.js';
@@ -23,10 +24,8 @@ import {
 } from './task-create-draft.js';
 import { type CreateFailure } from './task-create-errors.js';
 import { useIsMobile } from '../lib/use-mobile.js';
-import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { useTaskCreateStructure } from './task-create-structure.js';
 import { useProjectPlaces } from './use-project-places.js';
-import { taskCreateSubmit } from './task-create-submit.js';
 import {
   makeTaskCreateFileActions,
   useTaskCreateAutoPrefill,
@@ -43,22 +42,9 @@ import {
 export type { TaskCreatePreview };
 
 /**
- * Единое окно создания задачи (#432, В1/Р9): верх зафиксирован — строка
- * названия с крестиком и тип, низ — форма выбранного типа, перестраивается
- * на лету. Значения живут в черновике по ключу слота: смена типа не стирает
- * совместимое. «Создать» неактивна, пока пусто название или обязательное
- * поле; живая строка «Не хватает: …» — `aria-describedby`. Создание
- * пессимистичное: номер, стадию и скрытые значения назначает сервер.
- *
- * Правый край ровный (вердикт владельца 26.10.2026): крестик — кнопка-иконка
- * по центру строки названия, ⚙ типа — такая же кнопка в той же колонке, поле
- * названия и поле типа кончаются на одной вертикали. Клик мимо окно не
- * закрывает (канон заполняемых окон); Esc сначала закрывает вложенный лист
- * чек-листа и ввод плана — Radix ловит Esc на document в capture раньше их
- * обработчиков, поэтому гасим его здесь (`onEscapeKeyDown`, gotchas).
- *
- * `preview` — «Посмотреть окно» редактора: настоящее окно по центру экрана с
- * черновой формой, поля живые (видно «Не хватает»), отправки нет.
+ * Единое окно создания задачи (#432, В1/Р9): заголовок, тип и форма слотов типа
+ * (перестраивается на лету, черновик сохраняет совместимое). Создание пессимистичное;
+ * при выборе внешних сотрудников в закрытом проекте запрашивает подтверждение (#1794).
  */
 export function TaskCreateWindow({
   open,
@@ -102,9 +88,6 @@ export function TaskCreateWindow({
   // «черновик пересоздан»: эффект префилла обязан примениться заново, иначе
   // после переоткрытия окно останется без формульных значений.
   const [shownFor, setShownFor] = useState({ open, initial, seq: 0 });
-  // Сброс в этом же рендере: `draft` ещё старый, поэтому блок подстановки
-  // типа ниже обязан молчать — иначе он затрёт `initial` (проект из префилла)
-  // и окно покажет «Без проекта».
   const resetPending = shownFor.open !== open || (open && shownFor.initial !== initial);
   if (resetPending) {
     setShownFor({ open, initial, seq: shownFor.seq + 1 });
@@ -179,7 +162,8 @@ export function TaskCreateWindow({
   const filesEnabled = !preview && form.chips.includes('files');
   const fileDrop = useFileDrop(createFiles.addFiles, !filesEnabled || createFiles.uploading);
 
-  const { submit, retryCreate, editDraft } = taskCreateSubmit({
+  const guards = useTaskCreateGuards({
+    projectId: preview ? undefined : (formulaProjectId ?? undefined),
     create,
     draft,
     prefill,
@@ -192,19 +176,17 @@ export function TaskCreateWindow({
     onClose,
     uploadFiles:
       filesEnabled && createFiles.files.length > 0 ? createFiles.uploadToTask : undefined,
-  });
-
-  const { fixable, notice, fixing, fixAndCreate } = useTaskCreateSecretFix({
     failure,
-    create,
-    retryCreate,
+    closeConfirm,
+    setCloseConfirm,
   });
 
   const isMobile = useIsMobile();
   const compact = isMobile && !expanded;
-  const { pages, safePageIndex, pageForm, isLastPage, widthClass } = useMemo(
-    () => resolveTaskCreatePagination(form, compact, pageIndex),
-    [form, compact, pageIndex],
+  const { pages, safePageIndex, pageForm, isLastPage, widthClass } = resolveTaskCreatePagination(
+    form,
+    compact,
+    pageIndex,
   );
 
   const { requestClose, goNextPage, fileBodyProps, resolveSubmit } = makeTaskCreateFileActions({
@@ -225,9 +207,20 @@ export function TaskCreateWindow({
     setPageIndex,
   });
 
+  const canSubmitDisabled =
+    !canSubmit ||
+    create.isPending ||
+    createFiles.uploading ||
+    Boolean(createFiles.createdTask) ||
+    guards.fixing;
+  const formClass = cn(
+    'relative flex min-w-0 flex-col',
+    isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
+  );
+
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => !next && requestClose()}>
+      <Dialog open={open} onOpenChange={(next) => !next && !guards.confirmOpen && requestClose()}>
         <DialogContent
           data-mobile-form-actions=""
           data-mobile-expanded={isMobile && !compact ? '' : undefined}
@@ -249,11 +242,13 @@ export function TaskCreateWindow({
           <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
           <form
             {...fileDrop.handlers}
-            onSubmit={resolveSubmit(isLastPage, fixable, fixAndCreate, submit)}
-            className={cn(
-              'relative flex min-w-0 flex-col',
-              isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
+            onSubmit={resolveSubmit(
+              isLastPage,
+              guards.fixable,
+              guards.fixAndCreate,
+              guards.guardedSubmit,
             )}
+            className={formClass}
           >
             <FileDropOverlay active={fileDrop.active} label={ui.tasks.files.dropTitle} />
             <FormStepperHeader
@@ -280,18 +275,19 @@ export function TaskCreateWindow({
               draft={draft}
               prefill={prefill}
               projectId={projectId}
+              projectContext={guards.projectContext}
               projectPlaces={projectPlaces}
               fieldDefs={fieldDefs}
               shownInvalidKeys={shownInvalidKeys}
               companyToday={companyToday}
               structure={shownStructure}
               failure={failure}
-              notice={notice}
+              notice={guards.notice}
               pastDateKeys={pastDateKeys}
               missingCount={missingCount}
               missingText={missingText}
               trackingRef={trackingRef}
-              editDraft={editDraft}
+              editDraft={guards.editDraft}
               setInvalidKeys={setInvalidKeys}
               setPageIndex={setPageIndex}
               setChecklistOpen={setChecklistOpen}
@@ -303,15 +299,9 @@ export function TaskCreateWindow({
 
             <TaskCreateActions
               onClose={requestClose}
-              disabled={
-                !canSubmit ||
-                create.isPending ||
-                createFiles.uploading ||
-                Boolean(createFiles.createdTask) ||
-                fixing
-              }
-              fixing={fixing}
-              fixable={fixable}
+              disabled={canSubmitDisabled}
+              fixing={guards.fixing}
+              fixable={guards.fixable}
               missingCount={missingCount}
               pageIndex={safePageIndex}
               pageCount={pages.length}
@@ -325,20 +315,13 @@ export function TaskCreateWindow({
             <TaskChecklistSheet
               open={checklistOpen}
               items={draft.checklist}
-              onChange={(items) => editDraft(withChecklist(draft, items))}
+              onChange={(items) => guards.editDraft(withChecklist(draft, items))}
               onClose={() => setChecklistOpen(false)}
             />
           </form>
         </DialogContent>
       </Dialog>
-      <FormUnsavedCloseDialog
-        open={closeConfirm}
-        onStay={() => setCloseConfirm(false)}
-        onDiscard={() => {
-          setCloseConfirm(false);
-          onClose();
-        }}
-      />
+      {guards.dialogs}
     </>
   );
 }

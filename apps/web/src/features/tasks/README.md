@@ -59,11 +59,12 @@
   пустым, карточка не падает.
 
 - Контракты: `TaskListItem` (+`parentId`, +`primaryAction`), `TaskDetail`
-  (+`chain`, +`attachments: TaskAttachment[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired }`), `TaskChainNode`,
+  (+`chain`, +`attachments: TaskAttachment[]`, +`externalParticipantIds?: string[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired }`), `TaskChainNode`,
   `TaskBranch` (дерево ветки навигатора),
   `CreateTaskBody` (+поля экспресс-формы: description/assigneeId/deadline/
   checklist), `ChecklistItemCreate/UpdateBody`,
   `ChatMessage` (`@nodus/contracts`).
+- **Закрытые проекты и внешние участники (#1794):** `TaskProjectField` и колонка `project` (`task-fields.tsx`, `shared/views/task-table-fields.tsx`) отображают иконку замка для закрытых проектов; при `project.accessible === false` проект некликабелен (без перехода и смены). `TaskCardDataPanel` показывает спокойную инфо-плашку о привлечённых внешних участниках (`externalParticipantIds`) только участникам закрытого проекта (для самого внешнего участника `accessible === false` плашка не выводится — достаточно замка в поле «Проект»). `PeoplePicker` / `TaskPeopleField` / `TaskAssigneeField` и окно создания задачи (`task-create-closed-project.tsx`) разделяют список на «Участники проекта» / «Другие сотрудники» с пометкой «Не в проекте» и запрашивают подтверждение (`ExternalInviteConfirmDialog`) перед привлечением внешнего сотрудника в создании, карточке и переносе задачи.
 - **Файлы карточки задачи (#495):**
   - В окне создания (`shared/tasks/task-create-files.tsx`, `use-task-create-files.ts`, чип `files` в `CreationForm`): компактный горизонтальный ряд квадратных миниатюр `TaskFileTile` прямо внутри поля «Описание» снизу; после `POST /tasks` файлы загружаются пакетно с `source='create'` (чат молчит 5 мин) и поддержкой повтора при частичном сбое без дубля задачи; при закрытии окна `ObjectURL` освобождаются и незавершённые XHR отменяются (`AbortController`).
   - В карточке (`components/task-files-block.tsx`, `shared/tasks/task-file-tile.tsx`, `shared/api/task-attachments-api.ts`): единый блок «Файлы» под описанием (квадратные плитки `96×96` с «×» и меню «⋯», оптимистичное удаление по I4), drop-зона на всю левую половину карточки (`task-card-data-panel.tsx`), лимиты 200 МБ / 20 файлов; эндпоинты `POST /tasks/:id/attachments` и `DELETE /tasks/:id/attachments/:attachmentId`.

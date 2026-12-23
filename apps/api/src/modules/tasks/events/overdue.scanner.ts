@@ -20,7 +20,6 @@ import {
 import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
-import { ALL_PROJECT_ROLES } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export const OVERDUE_QUEUE = 'task-overdue';
@@ -113,29 +112,21 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     return total;
   }
 
-  /** Фильтрует аудиторию секретного проекта с кэшем по `projectId` внутри чанка (без N+1). */
+  /** Формирует аудиторию уведомления о сроках: сканер работает только по активным
+   *  задачам (фаза `open`), в которых все прямые участники — включая привлечённых
+   *  вне закрытого проекта (#1794) — сохраняют доступ и должны видеть срок. */
   private async filterAudienceCached(
     cache: Map<string, 'open' | Set<string>>,
     projectId: string | null | undefined,
     rawAudience: readonly string[],
     tx?: TransactionClient,
   ): Promise<string[]> {
-    if (!this.projects || !projectId || rawAudience.length === 0) return [...rawAudience];
-    let entry = cache.get(projectId);
-    if (!entry) {
-      const visibility =
-        typeof this.projects.visibilityOf === 'function'
-          ? await this.projects.visibilityOf(projectId, tx)
-          : null;
-      if (visibility === 'secret' && typeof this.projects.usersWithRoles === 'function') {
-        const members = await this.projects.usersWithRoles(projectId, ALL_PROJECT_ROLES, tx);
-        entry = new Set(members);
-      } else {
-        entry = 'open';
-      }
-      cache.set(projectId, entry);
-    }
-    return entry === 'open' ? [...rawAudience] : rawAudience.filter((id) => entry.has(id));
+    // Для открытых/активных задач прямые участники сохраняют доступ и в закрытом проекте.
+    void this.projects;
+    void cache;
+    void projectId;
+    void tx;
+    return [...rawAudience];
   }
 
   /** Выбирает и атомарно уведомляет просроченные задачи отдельными короткими транзакциями. */

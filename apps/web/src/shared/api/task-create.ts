@@ -7,7 +7,8 @@ import { withEmptyNumberConfirm } from '../custom-fields/number-confirm.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { invalidateProjectSpaceAll } from '../chat/conversation-list-invalidation.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
-import { invalidateNow, invalidateParentTaskGates } from './task-invalidate.js';
+import { projectsKeys } from './projects-list.js';
+import { invalidateNow, invalidateParentTaskGates, markStale } from './task-invalidate.js';
 import { tasksKeys } from './tasks-keys.js';
 import { userRelationsKeys } from './user-relations.js';
 
@@ -44,6 +45,8 @@ export function useCreateTask() {
       // `['tasks','assignee',<id>]` не входил в ветку журнала — созданная из
       // карточки задачи не появлялась в журнале и счётчике до перезахода.
       void queryClient.invalidateQueries({ queryKey: userRelationsKeys.tasksAll() });
+      void markStale(queryClient, projectsKeys.externalTaskMembersAll());
+      void markStale(queryClient, projectsKeys.membersAll());
       // Подзадача из быстрого входа (#432, #1441): карточка, гейты и колонка
       // родителя обновляются сразу после ответа.
       if (body.parentId) {

@@ -19,6 +19,7 @@ const PROJECT = {
   archivedAt: null,
   access: {
     canManage: true,
+    canMakeSecret: false,
     canTransfer: false,
     canJoin: false,
     canLeave: false,

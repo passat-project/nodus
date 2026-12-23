@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- словарь UI-строк раздела «Задачи» (I15) */
 import { pressStrings } from './ru-press.js';
 import { taskFilesStrings } from './ru-task-files.js';
 import { taskProcessStrings } from './ru-task-process.js';
@@ -89,6 +90,22 @@ export const tasksStrings = {
   subtaskPlaceholder: 'Новая подзадача — Enter, чтобы создать',
   closedFolderLinkHint: 'Задача закрыта — продолжить работу можно в папке',
   openFolderLink: 'Открыть папку',
+  /** Точечное привлечение сотрудников в задачу закрытого проекта (#1794). */
+  closedProjectNoAccess: 'Закрытый проект — доступ только к этой задаче',
+  externalBannerPrefix: 'Привлечены вне закрытого проекта:',
+  externalBannerTail: 'видят только эту задачу',
+  pickerProjectMembers: 'Участники проекта',
+  pickerOtherUsers: 'Другие сотрудники',
+  pickerOutsideProject: 'Не в проекте',
+  externalInviteTitle: 'Привлечь сотрудника вне закрытого проекта?',
+  externalInviteTitleMany: 'Привлечь сотрудников вне закрытого проекта?',
+  externalInviteBody:
+    '{name} не состоит в закрытом проекте «{project}». Сотрудник получит доступ только к этой задаче и её чату — без доступа к проекту, ленте и другим задачам.',
+  externalInviteBodyMany:
+    '{names} не состоят в закрытом проекте «{project}». Они получат доступ только к этой задаче и её чату — без доступа к проекту, ленте и другим задачам.',
+  externalInviteConfirm: 'Привлечь к задаче',
+  externalInviteCreateConfirm: 'Создать и привлечь',
+  externalInviteMoveConfirm: 'Перенести и привлечь',
   stageReadOnlyBadge: 'Только чтение на этом статусе',
   /** Вкладки правой зоны карточки (редизайн 04.11.2026): «Чат» — постоянная. */
   tabsLabel: 'Содержимое задачи',

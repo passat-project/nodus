@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- словарь UI-строк мессенджера (I15) */
 /** UI-строки мессенджера: секция вынесена из ru.ts (лимит 500 строк, #91). */
 import { chatFavoritesStrings } from './ru-chat-favorites.js';
 import { entityMentionsChatStrings } from './ru-chat-mentions.js';
@@ -561,7 +562,7 @@ export const chatStrings = {
       'Уведомление не отправлено: попросите постановщика или ответственного добавить в наблюдатели',
     noRightsLetter:
       'Уведомление не отправлено: попросите адресата, исполнителя или канцелярию добавить в наблюдатели',
-    secretProjectError: 'Сотрудник не состоит в секретном проекте задачи',
+    secretProjectError: 'Сотрудник не состоит в закрытом проекте задачи',
     lockedError: 'Состав наблюдателей закреплён — добавьте в карточке с указанием причины',
     partialError: 'Не всех сотрудников удалось добавить в наблюдатели',
   },

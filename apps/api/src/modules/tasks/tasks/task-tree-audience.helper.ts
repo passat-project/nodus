@@ -14,6 +14,7 @@ export function queryChildrenWithParticipants(tx: TransactionClient, parentId: s
       id: true,
       number: true,
       projectId: true,
+      systemState: true,
       creatorId: true,
       assigneeId: true,
       participants: { select: { userId: true } },
@@ -33,6 +34,7 @@ export async function queryParentAudienceIds(
     where: { id: parentId, deletedAt: null },
     select: {
       projectId: true,
+      systemState: true,
       creatorId: true,
       assigneeId: true,
       participants: { select: { userId: true } },
@@ -42,7 +44,10 @@ export async function queryParentAudienceIds(
   const raw = [
     ...new Set([parent.creatorId, parent.assigneeId, ...parent.participants.map((p) => p.userId)]),
   ];
-  return projects ? filterSecretProjectAudience(projects, parent.projectId, raw, tx) : raw;
+  const activeDirectIds = parent.systemState !== 'closed' ? raw : [];
+  return projects
+    ? filterSecretProjectAudience(projects, parent.projectId, raw, tx, activeDirectIds)
+    : raw;
 }
 
 /** Переносит `time_entries.project_id` вслед за задачей при смене проекта (#1454). */
@@ -102,6 +107,7 @@ export async function emitDeleteSideEffectEvents(
       id: string;
       number: number;
       projectId?: string | null;
+      systemState?: string;
       creatorId: string;
       assigneeId: string;
       participants: readonly { userId: string }[];
@@ -126,8 +132,15 @@ export async function emitDeleteSideEffectEvents(
     const rawChildAudience = [
       ...new Set([child.creatorId, child.assigneeId, ...child.participants.map((p) => p.userId)]),
     ];
+    const activeDirectIds = child.systemState !== 'closed' ? rawChildAudience : [];
     const childAudience = args.projects
-      ? await filterSecretProjectAudience(args.projects, child.projectId, rawChildAudience, tx)
+      ? await filterSecretProjectAudience(
+          args.projects,
+          child.projectId,
+          rawChildAudience,
+          tx,
+          activeDirectIds,
+        )
       : rawChildAudience;
     await eventBus.emit(
       tx,

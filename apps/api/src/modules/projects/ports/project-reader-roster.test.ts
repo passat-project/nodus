@@ -47,7 +47,7 @@ describe('ProjectReaderProvider.roster и project-reader.mappers (#1711)', () =>
     expect(asValues({ a: 1 })).toEqual({ a: 1 });
     expect(
       effectiveProjectValues(
-        { id: 'p1', name: 'П', color: 'blue', typeId: 't1', values: { a: 1 } },
+        { id: 'p1', name: 'П', color: 'blue', visibility: 'open', typeId: 't1', values: { a: 1 } },
         {
           values: { b: 2 },
         } as never,

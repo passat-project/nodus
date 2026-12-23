@@ -1,15 +1,8 @@
-import {
-  ErrorCode,
-  errorMessages,
-  isFormDecor,
-  isTitleHidden,
-  splitFormPages,
-  ui,
-} from '@nodus/contracts';
+import { ErrorCode, errorMessages, isFormDecor, isTitleHidden, ui } from '@nodus/contracts';
 import type { CreationForm, CustomFieldDefinition, ProcessType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
-import { dialogWidthClass } from '../forms/form-stepper.js';
+export { resolveTaskCreatePagination } from './task-create-pagination.js';
 import {
   withNode,
   withTitle,
@@ -18,6 +11,7 @@ import {
 } from './task-create-draft.js';
 import type { CreateFailure } from './task-create-errors.js';
 import { TaskCreateChips } from './task-create-chips.js';
+import type { PeoplePickerProjectContext } from '../ui/people-picker.js';
 import { TaskCreateFilesStrip, type PendingCreateFile } from './task-create-files.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { TaskCreateHead } from './task-create-head.js';
@@ -30,52 +24,9 @@ import { TaskCreateTypeField } from './task-create-type-field.js';
 import {
   TITLE_KEY,
   applyManualFieldChange,
-  wideWindow,
   type TaskCreatePreview,
   type TaskCreateTrackingRefs,
 } from './task-create-window-model.js';
-
-/** Вычисляет видимую форму, разбиение на страницы и класс ширины окна создания задачи (#468). */
-export function resolveTaskCreatePagination(
-  form: CreationForm,
-  compact: boolean,
-  pageIndex: number,
-) {
-  const visibleForm = compact
-    ? {
-        ...form,
-        fields: form.fields.filter(
-          (s) =>
-            !isFormDecor(s) && (s.required || ['assignee', 'deadline', 'project'].includes(s.key)),
-        ),
-      }
-    : form;
-  const pages = compact
-    ? [
-        {
-          id: 'page-0',
-          title: ui.projectScheme.forms.defaultFirstPage,
-          elements: visibleForm.fields,
-        },
-      ]
-    : splitFormPages(visibleForm.fields, ui.projectScheme.forms.defaultFirstPage);
-  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
-  const currentPage = pages[safePageIndex] ?? {
-    id: 'page-0',
-    title: ui.projectScheme.forms.defaultFirstPage,
-    elements: visibleForm.fields,
-  };
-  const pageForm = { ...visibleForm, fields: currentPage.elements };
-  const isMultiPage = pages.length > 1;
-  const isLastPage = safePageIndex >= pages.length - 1;
-  const widthClass =
-    form.windowWidth === 'wide' || isMultiPage
-      ? dialogWidthClass(form.windowWidth, isMultiPage)
-      : wideWindow(form)
-        ? 'max-w-2xl'
-        : 'max-w-lg';
-  return { pages, safePageIndex, pageForm, isMultiPage, isLastPage, widthClass };
-}
 
 /** Прокручиваемое тело окна создания задачи (`TaskCreateWindow`) с учётом текущей страницы (#468). */
 export function TaskCreateDialogBody({
@@ -94,6 +45,7 @@ export function TaskCreateDialogBody({
   draft,
   prefill,
   projectId,
+  projectContext,
   projectPlaces,
   fieldDefs,
   shownInvalidKeys,
@@ -136,6 +88,7 @@ export function TaskCreateDialogBody({
   draft: TaskCreateDraft;
   prefill: TaskCreatePrefill | null;
   projectId: string | undefined;
+  projectContext?: PeoplePickerProjectContext | null;
   projectPlaces: readonly ProjectPlaceRef[];
   fieldDefs: readonly CustomFieldDefinition[];
   shownInvalidKeys: ReadonlySet<string>;
@@ -237,6 +190,7 @@ export function TaskCreateDialogBody({
           invalidKeys={shownInvalidKeys}
           companyToday={companyToday}
           descriptionFooter={embeddedFilesNode}
+          projectContext={projectContext}
           onChange={(key, value) =>
             editDraft(applyManualFieldChange(draft, key, value, trackingRef.current))
           }

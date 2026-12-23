@@ -1,8 +1,9 @@
 import { Trash2 } from 'lucide-react';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -16,8 +17,9 @@ import {
 } from '../../../shared/ui/user-deactivated-badge.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import { useRemoveProjectMember } from '../api/project-member-mutations.js';
-import { useProjectMembers } from '../api/projects-api.js';
+import { useProjectExternalTaskMembers, useProjectMembers } from '../api/projects-api.js';
 import { AddProjectMemberButton } from './project-add-member-button.js';
+import { ProjectExternalTaskMembersSection } from './project-external-task-members.js';
 import {
   groupProjectMembers,
   manualMembershipKind,
@@ -56,7 +58,13 @@ export function ProjectMembersTab({ project }: { project: ProjectDetail }) {
   });
   const openCard = useOpenCard();
   const remove = useRemoveProjectMember(project.id);
+  const [confirmRemove, setConfirmRemove] = useState<{
+    group: ProjectMemberGroup;
+    kind: 'member' | 'observer';
+  } | null>(null);
   const secret = project.visibility === 'secret';
+  const externalMembers = useProjectExternalTaskMembers(project.id, secret);
+  const externalItems = externalMembers.data?.items ?? [];
   const canManage = project.access.canManageMembers;
   const managementIds = rows
     .filter((row) => row.source === 'manager' || row.source === 'assistant')
@@ -120,7 +128,14 @@ export function ProjectMembersTab({ project }: { project: ProjectDetail }) {
                   removeKind={canManage ? removeKind : null}
                   onOpen={() => openCard({ kind: 'employee', id: group.user.id })}
                   onRemove={() => {
-                    if (removeKind) remove.mutate({ userId: group.user.id, kind: removeKind });
+                    if (!removeKind) return;
+                    // В закрытом проекте показываем понятное подтверждение с числом
+                    // активных задач, к которым сохранится точечный доступ (#1794).
+                    if (secret) {
+                      setConfirmRemove({ group, kind: removeKind });
+                    } else {
+                      remove.mutate({ userId: group.user.id, kind: removeKind });
+                    }
                   }}
                 />
               );
@@ -133,7 +148,56 @@ export function ProjectMembersTab({ project }: { project: ProjectDetail }) {
             {isFetchingNextPage ? <Skeleton className="h-8 w-40" /> : null}
           </div>
         ) : null}
+
+        {secret ? (
+          <ProjectExternalTaskMembersSection
+            items={externalItems}
+            onOpenEmployee={(id) => openCard({ kind: 'employee', id })}
+            onOpenTask={(id) => openCard({ kind: 'task', id })}
+          />
+        ) : null}
       </div>
+
+      {/* Подтверждение удаления участника из закрытого проекта (#1794, эталон ProjectArchiveDialog). */}
+      <Dialog
+        open={confirmRemove !== null}
+        onOpenChange={(next) => !next && setConfirmRemove(null)}
+      >
+        <DialogContent className="max-w-md sm:max-w-md" aria-describedby={undefined}>
+          <DialogTitle>{ui.projects.removeMemberConfirmTitle}</DialogTitle>
+          <p className="text-sm text-muted-foreground">
+            {confirmRemove
+              ? (confirmRemove.group.activeTaskCount ?? 0) > 0
+                ? ui.projects.removeMemberConfirmWithTasks
+                    .replace('{name}', confirmRemove.group.user.displayName)
+                    .replace('{count}', String(confirmRemove.group.activeTaskCount))
+                : ui.projects.removeMemberConfirmBody.replace(
+                    '{name}',
+                    confirmRemove.group.user.displayName,
+                  )
+              : null}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                if (!confirmRemove) return;
+                remove.mutate({
+                  userId: confirmRemove.group.user.id,
+                  kind: confirmRemove.kind,
+                });
+                setConfirmRemove(null);
+              }}
+            >
+              {ui.projects.removeMemberConfirmSubmit}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setConfirmRemove(null)}>
+              {ui.common.cancel}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
