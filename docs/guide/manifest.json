@@ -176,6 +176,15 @@
       "file": "tasks/time-tracking.md"
     },
     {
+      "id": "00000000-0000-4000-8000-00000000b415",
+      "parentId": "00000000-0000-4000-8000-00000000b400",
+      "kind": "page",
+      "title": "Переработки: как оформить, согласовать и подтвердить",
+      "sortOrder": 5,
+      "isPinned": true,
+      "file": "tasks/overtime.md"
+    },
+    {
       "id": "00000000-0000-4000-8000-00000000b500",
       "parentId": null,
       "kind": "folder",
