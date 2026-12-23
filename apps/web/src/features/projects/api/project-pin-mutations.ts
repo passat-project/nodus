@@ -21,9 +21,11 @@ function enqueuePinRequest<T>(projectId: string, run: () => Promise<T>): Promise
   const prev = pinRequestQueues.get(projectId) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(run);
   pinRequestQueues.set(projectId, next);
-  void next.finally(() => {
-    if (pinRequestQueues.get(projectId) === next) pinRequestQueues.delete(projectId);
-  });
+  void next
+    .catch(() => undefined)
+    .finally(() => {
+      if (pinRequestQueues.get(projectId) === next) pinRequestQueues.delete(projectId);
+    });
   return next;
 }
 
