@@ -1,4 +1,11 @@
-import { createContext, createElement, useContext, type ReactNode } from 'react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { ConversationType } from '@nodus/contracts';
 
 import { openCardViaBridge, type CardBridgeSourceRect } from '../lib/card-bridge.js';
@@ -63,12 +70,29 @@ export function stageEmployeeCardTab(userId: string, tab: EmployeeCardStartTab):
   for (const fn of listeners) fn();
 }
 
+/** Прочитать пристойку без потребления: useState-инициализаторы React
+ *  StrictMode в dev вызывает дважды (иначе первый `take` съедает вкладку,
+ *  второй получает null → «Чат», #1792). Потребление — после commit. */
+export function peekEmployeeCardTab(userId: string): EmployeeCardStartTab | null {
+  return staged.get(userId) ?? null;
+}
+
 /** Забрать стартовую вкладку сотрудника (одноразово). */
 export function takeEmployeeCardTab(userId: string): EmployeeCardStartTab | null {
   const tab = staged.get(userId);
   if (!tab) return null;
   staged.delete(userId);
   return tab;
+}
+
+/** Стартовая вкладка для маунта карточки: читает пристойку без потребления
+ *  (StrictMode в dev дважды зовёт initializer), а гасит её после commit. */
+export function useInitialEmployeeCardTab(userId: string): EmployeeCardStartTab | null {
+  const [initial] = useState(() => peekEmployeeCardTab(userId));
+  useEffect(() => {
+    takeEmployeeCardTab(userId);
+  }, [userId]);
+  return initial;
 }
 
 /** Подписка живой карточки: клик при уже открытой карточке тоже меняет
