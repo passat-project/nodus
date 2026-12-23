@@ -19,9 +19,11 @@ import {
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
+import type { FormulaRecordData } from '../custom-fields/ports/record-values.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
+import { toFormulaRecord } from './providers/registry-formula-values.provider.js';
 import type { RegistryRecord } from './registries.repository.js';
 import type { RegistryRowRecord } from './registry-rows.repository.js';
 
@@ -120,6 +122,7 @@ export class RegistryRowsHydrator {
     const taskIds = new Set<string>();
     const letterIds = new Set<string>();
     const places = new Map<string, string | null>();
+    const prefetchedHosts = new Map<string, FormulaRecordData>();
     for (const row of rows) {
       userIds.add(row.createdBy);
       if (row.projectId) projectIds.add(row.projectId);
@@ -127,6 +130,7 @@ export class RegistryRowsHydrator {
       if (row.taskId) taskIds.add(row.taskId);
       if (row.letterId) letterIds.add(row.letterId);
       places.set(row.id, registry.id);
+      prefetchedHosts.set(row.id, toFormulaRecord(row));
     }
 
     const [
@@ -160,6 +164,7 @@ export class RegistryRowsHydrator {
         tx,
         places,
         user,
+        prefetchedHosts,
       ),
     ]);
 

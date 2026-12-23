@@ -99,13 +99,25 @@ export class ProjectValuesWriter {
     value: CustomFieldValue | null,
     opts: { trusted?: boolean } = {},
   ): Promise<boolean> {
+    return this.writeProjectBatch(tx, actorId, projectId, { [fieldId]: value }, opts);
+  }
+
+  /** Батчевая запись нескольких формульных значений проекта в 1 UPDATE + 1 событие (W10-10). */
+  async writeProjectBatch(
+    tx: TransactionClient,
+    actorId: string | null,
+    projectId: string,
+    patch: Record<string, CustomFieldValue | null>,
+    opts: { trusted?: boolean } = {},
+  ): Promise<boolean> {
+    if (Object.keys(patch).length === 0) return false;
     if (!(await this.lockProject(tx, projectId))) return false;
     const fresh = await this.projects.findById(projectId, tx);
     if (!fresh) return false;
     const prepared = await this.registry.prepareUpdate(
       {
         current: (fresh.customFields ?? {}) as CustomFieldValues,
-        patch: { [fieldId]: value },
+        patch,
         actor: systemActor(actorId, fresh.creatorId),
         target: { kind: 'project_type', id: fresh.typeId },
         trusted: opts.trusted ?? true,
@@ -166,13 +178,26 @@ export class ProjectValuesWriter {
     value: CustomFieldValue | null,
     opts: { includeActor?: boolean; trusted?: boolean } = {},
   ): Promise<boolean> {
+    return this.writeNodeBatch(tx, actorId, projectId, nodeId, { [fieldId]: value }, opts);
+  }
+
+  /** Батчевая запись нескольких формульных значений папки в 1 UPDATE + 1 событие (W10-10). */
+  async writeNodeBatch(
+    tx: TransactionClient,
+    actorId: string | null,
+    projectId: string,
+    nodeId: string,
+    patch: Record<string, CustomFieldValue | null>,
+    opts: { includeActor?: boolean; trusted?: boolean } = {},
+  ): Promise<boolean> {
+    if (Object.keys(patch).length === 0) return false;
     await this.lockNode(tx, projectId, nodeId);
     const node = await this.nodes.findInProject(projectId, nodeId, tx);
     if (!node) return false;
     const prepared = await this.registry.prepareUpdate(
       {
         current: valuesOf(node),
-        patch: { [fieldId]: value },
+        patch,
         actor: systemActor(actorId, null),
         target: { kind: 'node_kind', id: node.kindId },
         trusted: opts.trusted ?? true,

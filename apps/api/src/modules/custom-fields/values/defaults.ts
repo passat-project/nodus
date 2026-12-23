@@ -55,8 +55,9 @@ export class CustomFieldDefaults {
         }
         continue;
       }
-      if (customFieldValueSchemaOf(definition).safeParse(defaultValue.value).success) {
-        values[definition.id] = defaultValue.value;
+      const parsed = customFieldValueSchemaOf(definition).safeParse(defaultValue.value);
+      if (parsed.success) {
+        values[definition.id] = parsed.data;
       } else {
         this.logger.warn(
           { definitionId: definition.id },

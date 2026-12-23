@@ -83,6 +83,7 @@ export class ProjectFormulaService {
         fieldId,
         ast,
         actorId: user.id,
+        actor: user,
       });
       await this.writer.writeProject(tx, user.id, projectId, fieldId, outcome.value);
       await this.events.emitChanged(
@@ -165,6 +166,7 @@ export class ProjectFormulaService {
         fieldId,
         ast,
         actorId: user.id,
+        actor: user,
       });
       await this.writer.writeNode(tx, user.id, projectId, nodeId, fieldId, outcome.value);
       await this.events.emitChanged(

@@ -7,9 +7,14 @@ import {
   FORMULA_SINGLE_VALUE_SOURCES,
   FORMULA_SOURCE_MATRIX,
   FORMULA_SYSTEM_FIELD_BY_KEY,
-  FORMULA_TYPE_FORBIDDEN_SOURCES,
 } from './formula-catalog.js';
 import type { FormulaHostKind, FormulaNode, FormulaSource } from './formula.js';
+import {
+  containsForbiddenTypeSource,
+  validateRegistryLookupShape,
+} from './formula-validation-lookup.js';
+
+export { containsForbiddenTypeSource };
 
 /**
  * Хелперы обхода и структурной проверки AST формулы (`checkFormulaShape`).
@@ -245,6 +250,14 @@ export function walkFormulaShape(
             message: `selector ${node.from.selector.kind} is not available for ${hostKind}`,
           });
         }
+      } else if (node.from.kind === 'folder_chain') {
+        if (!FORMULA_SOURCE_MATRIX[hostKind].includes('folder_chain')) {
+          issues.push({
+            code: 'source_forbidden',
+            path,
+            message: `source folder_chain is not available for ${hostKind}`,
+          });
+        }
       }
       if (node.filter) {
         // Фильтр агрегата проверяется относительно сущности ВЫБОРКИ
@@ -264,6 +277,7 @@ export function walkFormulaShape(
     }
     case 'registry_lookup': {
       counters.sources += 1;
+      validateRegistryLookupShape(node, path, hostKind, issues);
       walkFormulaShape(
         node.lookup,
         `${path}.lookup`,
@@ -275,25 +289,5 @@ export function walkFormulaShape(
       );
       return;
     }
-  }
-}
-
-/** Проверяет, содержит ли формула источники, запрещённые для формулы типа/вида. */
-export function containsForbiddenTypeSource(node: FormulaNode): boolean {
-  switch (node.kind) {
-    case 'field':
-    case 'system':
-      return FORMULA_TYPE_FORBIDDEN_SOURCES.includes(node.source.kind);
-    case 'op':
-    case 'call':
-      return node.args.some(containsForbiddenTypeSource);
-    case 'aggregate':
-      return (
-        node.from.kind === 'related' ||
-        node.from.kind === 'folder_chain' ||
-        (node.filter ? containsForbiddenTypeSource(node.filter) : false)
-      );
-    default:
-      return false;
   }
 }

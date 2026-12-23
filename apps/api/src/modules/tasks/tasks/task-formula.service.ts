@@ -101,6 +101,7 @@ export class TaskFormulaService {
         fieldId,
         ast,
         actorId: user.id,
+        actor: user,
       });
       await this.writer.apply(
         tx,
@@ -110,7 +111,7 @@ export class TaskFormulaService {
         ['customFields'],
         { formulaWrite: true },
       );
-      await this.emitChanged(tx, user.id, taskId, fieldId, outcome.error !== null);
+      await this.recalcWriter.emitChanged(tx, user.id, taskId, fieldId, outcome.error !== null);
       return { ast, origin: 'own' as const };
     });
   }
@@ -150,7 +151,7 @@ export class TaskFormulaService {
         placeId: row.typeId,
         includeActor: true,
       });
-      await this.emitChanged(tx, user.id, taskId, fieldId, false);
+      await this.recalcWriter.emitChanged(tx, user.id, taskId, fieldId, false);
     });
   }
 
@@ -170,7 +171,10 @@ export class TaskFormulaService {
         ? await this.repo.findWithParticipants(taskId, tx)
         : null;
     const stageId = fresh?.stageId ?? fallbackStageId;
-    const [stage] = await this.catalog.stagesByIds([stageId]);
+    const stage =
+      typeof this.catalog.findLiveStage === 'function'
+        ? await this.catalog.findLiveStage(stageId, tx)
+        : (await this.catalog.stagesByIds([stageId]))[0];
     const key = customFieldKey(fieldId);
     if (stage?.readOnlyFields?.includes(key)) {
       throw new DomainException(
@@ -279,7 +283,7 @@ export class TaskFormulaService {
     taskId: string,
     numbers: readonly number[],
     depth: number,
-    opts: { includeActorForOwnHost?: boolean } = {},
+    opts: { includeActorForOwnHost?: boolean; onlyDependentOwn?: boolean } = {},
   ): Promise<void> {
     // Свои ячейки (I3): значение пишется только в строку своего хоста.
     const dependent =
@@ -287,9 +291,14 @@ export class TaskFormulaService {
         ? await this.cells.dependentCellsByValues('task', taskId, numbers, tx)
         : [];
     const mine = dependent.filter((cell) => cell.hostKind === 'task' && cell.hostId === taskId);
-    const own = await this.cells.cellsForHost('task', taskId, tx);
-    const seen = new Set(mine.map((cell) => cell.cellId));
-    const all = [...mine, ...own.filter((cell) => !seen.has(cell.cellId))];
+    let all: FormulaCellRef[];
+    if (opts.onlyDependentOwn && numbers.length > 0) {
+      all = mine;
+    } else {
+      const own = await this.cells.cellsForHost('task', taskId, tx);
+      const seen = new Set(mine.map((cell) => cell.cellId));
+      all = [...mine, ...own.filter((cell) => !seen.has(cell.cellId))];
+    }
     if (all.length > 0)
       await this.recalcOwn(tx, actorId, taskId, all, depth, {
         includeActor: opts.includeActorForOwnHost === true,
@@ -307,7 +316,7 @@ export class TaskFormulaService {
       ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
       ...(await this.cells.dependentCellsByDepKey(`parent:task:${taskId}`, tx)),
     ].filter((cell) => cell.hostKind === 'task' && cell.hostId !== taskId);
-    await this.recalcForeign(tx, actorId, [...foreign, ...linked], depth);
+    await this.recalcWriter.recalcForeign(tx, actorId, [...foreign, ...linked], depth);
   }
 
   /** Материализация формул привязки задачи (для обработчиков событий, BIZ-08). */
@@ -330,27 +339,6 @@ export class TaskFormulaService {
     opts: { includeActor?: boolean } = {},
   ): Promise<void> {
     return this.recalcWriter.recalcOwn(tx, actorId, taskId, cells, depth, opts);
-  }
-
-  /** Зависимые задачи модуля — писатель пересчёта (I5). */
-  private recalcForeign(
-    tx: TransactionClient,
-    actorId: string | null,
-    cells: readonly FormulaCellRef[],
-    depth: number,
-  ): Promise<void> {
-    return this.recalcWriter.recalcForeign(tx, actorId, cells, depth);
-  }
-
-  /** Адресное событие формулы (O4). */
-  private emitChanged(
-    tx: TransactionClient,
-    actorId: string | null,
-    taskId: string,
-    fieldId: string,
-    hasError: boolean,
-  ): Promise<void> {
-    return this.recalcWriter.emitChanged(tx, actorId, taskId, fieldId, hasError);
   }
 
   /**

@@ -1,4 +1,5 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { CUSTOM_FIELD_EVENTS } from '@nodus/contracts';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
@@ -6,6 +7,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { TaskFormulaDefinitionHandler } from './formula-recalc.handler.js';
+import { TaskFormulaRegistryRunner } from './formula-registry-source.handler.js';
 import {
   TASK_FORMULA_RECALC_PREFIX,
   TASK_FORMULA_RECALC_QUEUE,
@@ -26,6 +28,7 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly handler: TaskFormulaDefinitionHandler,
     private readonly logger: PinoLogger,
+    @Optional() private readonly registryRunner?: TaskFormulaRegistryRunner,
   ) {
     this.logger.setContext(TaskFormulaRecalcWorker.name);
   }
@@ -42,7 +45,13 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
     );
     this.worker = new Worker<TaskFormulaRecalcJobData>(
       TASK_FORMULA_RECALC_QUEUE,
-      async (job) => this.handler.processEvent(job.data.event),
+      async (job) => {
+        if (job.data.event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
+          await this.handler.processEvent(job.data.event);
+          return;
+        }
+        await this.registryRunner?.processQueuedEvent(job.data.event);
+      },
       { connection: this.connection, prefix: TASK_FORMULA_RECALC_PREFIX, concurrency: 1 },
     );
     this.worker.on('failed', (job, error) => {

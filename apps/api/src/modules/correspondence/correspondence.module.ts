@@ -38,6 +38,7 @@ import {
   LetterFormulaNodeSourceHandler,
   LetterFormulaProjectSourceHandler,
   LetterFormulaTaskSourceHandler,
+  LetterFormulaTaskTypeChangedHandler,
 } from './events/letter-formula-source.handler.js';
 import {
   LetterFormulaAssignedSourceHandler,
@@ -46,11 +47,15 @@ import {
   LetterFormulaStageSourceHandler,
   LetterFormulaTaskSystemRunner,
 } from './events/letter-formula-system-source.handler.js';
+import { LetterFormulaRecalcQueue } from './events/letter-formula-recalc.queue.js';
+import { LetterFormulaRecalcWorker } from './events/letter-formula-recalc.worker.js';
 import {
   LetterFormulaRegistryCreatedHandler,
   LetterFormulaRegistryDeletedHandler,
+  LetterFormulaRegistryMetaHandler,
   LetterFormulaRegistryRunner,
   LetterFormulaRegistryUpdatedHandler,
+  LetterFormulaTypeVisibilityHandler,
 } from './events/letter-formula-registry.handler.js';
 import { LetterHistoryRepository } from './history/letter-history.repository.js';
 import { LetterHistoryService } from './history/letter-history.service.js';
@@ -199,6 +204,7 @@ import { CorrespondenceStorageUsageContributor } from './storage-usage.provider.
     // Формулы писем по событиям-источникам (#632): значения задач, проектов
     // и папок, прочитанные по атрибуту-ссылке (I3 — пишутся только письма).
     LetterFormulaTaskSourceHandler,
+    LetterFormulaTaskTypeChangedHandler,
     // Общий пересчёт писем по системным полям задачи (стадия/ответственный):
     // зависит от него каждый из системных handler'ов ниже.
     LetterFormulaTaskSystemRunner,
@@ -209,10 +215,14 @@ import { CorrespondenceStorageUsageContributor } from './storage-usage.provider.
     LetterFormulaNodeSourceHandler,
     LetterFormulaNodeDeletedSourceHandler,
     // Пересчёт формул писем по событиям строк реестров (#636): ВПР и ссылки.
+    LetterFormulaRecalcQueue,
+    LetterFormulaRecalcWorker,
     LetterFormulaRegistryRunner,
     LetterFormulaRegistryCreatedHandler,
     LetterFormulaRegistryUpdatedHandler,
     LetterFormulaRegistryDeletedHandler,
+    LetterFormulaRegistryMetaHandler,
+    LetterFormulaTypeVisibilityHandler,
     LetterFileAccess,
     LetterHistoryRepository,
     LetterDtoMapper,

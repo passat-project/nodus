@@ -150,6 +150,10 @@ export class FormulaApiService {
         error: null,
       };
     }
+    // Грамматика `bool`: хранится только `true`, а `false` материализуется в `null` без `type_mismatch`.
+    if (targetType === 'bool' && evaluation.value === false) {
+      return { value: null, error: null };
+    }
     const materialized = await this.values.materialize(
       {
         type: targetType,

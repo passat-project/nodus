@@ -101,6 +101,8 @@ export interface PrepareUpdateArgs extends RegistryScoping {
 export interface RegistryQuery extends RegistryScoping {
   /** Включать определения, привязанные только к карточке сотрудника (для проверки формул на публикации). */
   includeEmployeeOnly?: boolean;
+  /** Гидрировать сводки счётчиков (`numbering`) — нужно только при публикации маршрута. */
+  includeNumbering?: boolean;
 }
 
 export interface CustomFieldRegistry {

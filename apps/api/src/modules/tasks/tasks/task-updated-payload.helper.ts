@@ -98,13 +98,17 @@ export function buildTaskUpdatedPayload(args: {
       : {}),
     ...(patch.projectId !== undefined
       ? { projectId: after.projectId, previousProjectId: row.projectId }
-      : {}),
+      : eventFields.includes('confidential')
+        ? { projectId: after.projectId }
+        : {}),
     ...(patch.nodeId !== undefined || nodeReset
       ? { nodeId: after.nodeId, previousNodeId: row.nodeId }
-      : {}),
+      : eventFields.includes('confidential')
+        ? { nodeId: after.nodeId }
+        : {}),
     ...(patch.parentId !== undefined
       ? { parentId: after.parentId, previousParentId: row.parentId }
-      : projectChanged
+      : projectChanged || eventFields.includes('confidential')
         ? { parentId: after.parentId }
         : {}),
   };

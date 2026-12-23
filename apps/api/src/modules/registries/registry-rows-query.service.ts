@@ -205,11 +205,11 @@ export class RegistryRowsQueryService {
     return { items, nextCursor, ...(groups ? { groups } : {}), ...(totals ? { totals } : {}) };
   }
 
-  /** Получение одной строки реестра; без права или скрытый контекст → 404 без оракула. */
+  /** Получение одной строки реестра; без права или скрытый контекст → 404 (свежая проверка прав). */
   async getById(user: AuthUser, registryId: string, rowId: string): Promise<RegistryRow> {
     const { registry } = await this.requireRegistryAccess(user, registryId, 'view');
     const row = await this.rows.findById(registry.id, rowId);
-    if (!row || !(await this.access.isRowContextVisible(row, user))) {
+    if (!row || !(await this.access.isRowContextVisible(row, user, { fresh: true }))) {
       throw new DomainException(
         ErrorCode.REGISTRY_NOT_FOUND,
         'Registry row not found',

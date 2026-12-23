@@ -54,7 +54,7 @@ export class FormulaBindingsController {
     body: FormulaBody,
     @GetUser() actor: AuthUser,
   ): Promise<CustomFieldDefinition> {
-    return this.formulas.setFormula(id, targetId, body.ast, actor.id);
+    return this.formulas.setFormula(id, targetId, body.ast, actor.id, actor);
   }
 
   @Delete(':id/binding-formulas/:targetId')

@@ -78,13 +78,18 @@ import {
   ProjectFormulaTaskSystemHandler,
   TaskCreatedProjectFormulaHandler,
   TaskDeletedProjectFormulaHandler,
+  TaskTypeChangedProjectFormulaHandler,
   TaskUpdatedProjectFormulaHandler,
 } from './events/formula-task-source.handler.js';
+import { ProjectFormulaRecalcQueue } from './events/project-formula-recalc.queue.js';
+import { ProjectFormulaRecalcWorker } from './events/project-formula-recalc.worker.js';
 import {
   ProjectFormulaRegistryCreatedHandler,
   ProjectFormulaRegistryDeletedHandler,
+  ProjectFormulaRegistryMetaHandler,
   ProjectFormulaRegistryRunner,
   ProjectFormulaRegistryUpdatedHandler,
+  ProjectFormulaTypeVisibilityHandler,
 } from './events/formula-registry-source.handler.js';
 import { ProjectStructureController } from './project-structure.controller.js';
 import { ProjectFoldersController } from './project-folders.controller.js';
@@ -231,14 +236,19 @@ import {
     // Пересчёт формул проектов/папок по событиям задач (#632): задачи —
     // источник через ссылку (`v:task:*`) и состав выборки папки (I3).
     TaskUpdatedProjectFormulaHandler,
+    TaskTypeChangedProjectFormulaHandler,
     ProjectFormulaTaskSystemHandler,
     TaskCreatedProjectFormulaHandler,
     TaskDeletedProjectFormulaHandler,
     // Пересчёт формул проектов/папок по событиям строк реестров (#636): ВПР и ссылки.
+    ProjectFormulaRecalcQueue,
+    ProjectFormulaRecalcWorker,
     ProjectFormulaRegistryRunner,
     ProjectFormulaRegistryCreatedHandler,
     ProjectFormulaRegistryUpdatedHandler,
     ProjectFormulaRegistryDeletedHandler,
+    ProjectFormulaRegistryMetaHandler,
+    ProjectFormulaTypeVisibilityHandler,
     // Проекция участия «из задач» (Р2): события task.*.
     TaskParticipantsProjectionRunner,
     TaskCreatedProjectHandler,

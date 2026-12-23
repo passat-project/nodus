@@ -265,4 +265,25 @@ describe('CustomFieldRegistry.prepareUpdate (#431, Р1/Р2)', () => {
       details: { issues: [{ fieldId: 'f-other', reason: 'not_in_type' }] },
     });
   });
+
+  it('нормализует строковые значения (.trim()) при create и update и не пишет лишнее изменение', async () => {
+    const { registry, mapper } = makeRegistry([definition({ id: 'f-a', type: 'text' })]);
+    const created = await registry.prepareCreate({
+      input: { 'f-a': '  привет  ' },
+      authorId: 'author-1',
+      actor: ACTOR,
+    });
+    expect(created).toEqual({ 'f-a': 'привет' });
+    // Системный путь использует легковесный toCoreDefinitions без toDtos.
+    expect(mapper.toCoreDefinitions).toHaveBeenCalled();
+    expect(mapper.toDtos).not.toHaveBeenCalled();
+
+    const updated = await registry.prepareUpdate({
+      actor: ACTOR,
+      current: { 'f-a': 'привет' },
+      patch: { 'f-a': '   привет   ' },
+    });
+    expect(updated.next).toEqual({ 'f-a': 'привет' });
+    expect(updated.changes).toEqual([]);
+  });
 });

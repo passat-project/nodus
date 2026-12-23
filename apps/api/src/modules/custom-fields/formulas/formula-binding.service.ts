@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type { CustomFieldDefinition, FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import { ErrorCode, isMultipleCustomField } from '@nodus/contracts';
@@ -9,6 +9,11 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -19,6 +24,7 @@ import { emitDefinitionChanged } from '../definitions/definition-events.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { formulaErrorCodeOf } from './formula-api.service.js';
+import { assertFormulaRegistriesAccessible } from './formula-cells.support.js';
 import { FormulaMetaService } from './formula-meta.service.js';
 
 /**
@@ -40,6 +46,9 @@ export class FormulaBindingService {
     @Inject(FORMULA_ENGINE) private readonly engine: FormulaEngine,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {
     this.logger.setContext(FormulaBindingService.name);
   }
@@ -56,6 +65,7 @@ export class FormulaBindingService {
     row: Pick<FieldDefinitionRow, 'id' | 'isCompany' | 'type'>,
     formulas: Readonly<Record<string, FormulaNode>>,
     actorId: string,
+    actor?: ProjectActor,
   ): Promise<void> {
     if (row.isCompany) {
       throw new DomainException(
@@ -79,7 +89,7 @@ export class FormulaBindingService {
     for (const binding of fresh.bindings) {
       const ast = formulas[binding.targetId];
       if (!ast) continue;
-      const hostKind = await this.hostKindOf(binding.targetKind, binding.targetId);
+      const hostKind = await this.hostKindOf(binding.targetKind, binding.targetId, tx);
       await this.assertValid(
         ast,
         hostKind,
@@ -89,6 +99,7 @@ export class FormulaBindingService {
           settings: (fresh.settings ?? {}) as { multiple?: boolean },
         }),
         tx,
+        actor,
       );
     }
     for (const binding of fresh.bindings) {
@@ -110,8 +121,9 @@ export class FormulaBindingService {
     targetId: string,
     ast: FormulaNode,
     actorId: string,
+    actor?: ProjectActor,
   ): Promise<CustomFieldDefinition> {
-    return this.write(definitionId, targetId, ast, actorId);
+    return this.write(definitionId, targetId, ast, actorId, actor);
   }
 
   /** Снять формулу места: значения записей не трогаются (Р6). */
@@ -128,38 +140,40 @@ export class FormulaBindingService {
     targetId: string,
     ast: FormulaNode | null,
     actorId: string,
+    actor?: ProjectActor,
   ): Promise<CustomFieldDefinition> {
-    const row = await this.definitions.findById(definitionId);
-    if (!row) throw DomainException.notFound('Custom field not found', { definitionId });
-    if (row.isCompany) {
-      throw new DomainException(
-        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-        'Company variable cannot have bindings',
-        { definitionId },
-      );
-    }
-    const binding = row.bindings.find((entry) => entry.targetId === targetId);
-    if (!binding) {
-      throw DomainException.notFound('Field binding not found', { definitionId, targetId });
-    }
-    const hostKind = await this.hostKindOf(binding.targetKind, targetId);
-    if (ast !== null) {
-      await this.assertValid(
-        ast,
-        hostKind,
-        row.type,
-        isMultipleCustomField({
-          type: row.type,
-          settings: (row.settings ?? {}) as { multiple?: boolean },
-        }),
-      );
-    }
-
     return this.txRunner.run(async (tx) => {
       await this.definitions.lockRegistry(tx);
+      const lockedRow = await this.definitions.findById(definitionId, tx);
+      if (!lockedRow) throw DomainException.notFound('Custom field not found', { definitionId });
+      if (lockedRow.isCompany) {
+        throw new DomainException(
+          ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+          'Company variable cannot have bindings',
+          { definitionId },
+        );
+      }
+      const lockedBinding = lockedRow.bindings.find((entry) => entry.targetId === targetId);
+      if (!lockedBinding) {
+        throw DomainException.notFound('Field binding not found', { definitionId, targetId });
+      }
+      const hostKind = await this.hostKindOf(lockedBinding.targetKind, targetId, tx);
+      if (ast !== null) {
+        await this.assertValid(
+          ast,
+          hostKind,
+          lockedRow.type,
+          isMultipleCustomField({
+            type: lockedRow.type,
+            settings: (lockedRow.settings ?? {}) as { multiple?: boolean },
+          }),
+          tx,
+          actor,
+        );
+      }
       const updated = await this.definitions.setBindingFormula(
         definitionId,
-        binding.targetKind as BindingRowKind,
+        lockedBinding.targetKind as BindingRowKind,
         targetId,
         ast as never,
         tx,
@@ -182,7 +196,11 @@ export class FormulaBindingService {
   }
 
   /** Вид носителя по виду привязки: категория типа процесса решает (Р6). */
-  private async hostKindOf(targetKind: string, targetId: string): Promise<FormulaHostKind> {
+  private async hostKindOf(
+    targetKind: string,
+    targetId: string,
+    tx?: TransactionClient,
+  ): Promise<FormulaHostKind> {
     switch (targetKind) {
       case 'project_type':
         return 'project';
@@ -198,8 +216,10 @@ export class FormulaBindingService {
           { targetId },
         );
       case 'process_type': {
-        const type = await this.catalog.typeById(targetId);
-        return type?.category === 'letter' ? 'letter' : 'task';
+        const category = this.catalog.typeCategoryById
+          ? await this.catalog.typeCategoryById(targetId, tx)
+          : (await this.catalog.typeById(targetId))?.category;
+        return category === 'letter' ? 'letter' : 'task';
       }
       default:
         throw DomainException.notFound('Field binding not found', { targetId });
@@ -213,6 +233,7 @@ export class FormulaBindingService {
     fieldType: string,
     fieldMultiple: boolean,
     tx?: TransactionClient,
+    actor?: ProjectActor,
   ): Promise<void> {
     const snapshot = await this.meta.snapshot(tx);
     const validation = this.engine.validate(ast, {
@@ -223,9 +244,11 @@ export class FormulaBindingService {
       typeDefault: true,
     });
     const blocking = validation.issues.filter((issue) => issue.blocking);
-    if (blocking.length === 0) return;
-    throw new DomainException(formulaErrorCodeOf(blocking[0]!.code), 'Formula is invalid', {
-      issues: blocking,
-    });
+    if (blocking.length > 0) {
+      throw new DomainException(formulaErrorCodeOf(blocking[0]!.code), 'Formula is invalid', {
+        issues: blocking,
+      });
+    }
+    await assertFormulaRegistriesAccessible(this.registries, ast, actor, tx);
   }
 }

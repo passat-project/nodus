@@ -172,6 +172,18 @@ export class RegistryRowsRepository {
     registryId: string,
     tx?: TransactionClient,
   ): Promise<{ taskIds: string[]; letterIds: string[]; orphanNodeIds: string[] }> {
+    return this.distinctContextIdsMany([registryId], tx);
+  }
+
+  /** Уникальные контексты строк сразу по группе реестров одним SQL-запросом (без N+1 в BI). */
+  async distinctContextIdsMany(
+    registryIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<{ taskIds: string[]; letterIds: string[]; orphanNodeIds: string[] }> {
+    const unique = [...new Set(registryIds)];
+    if (unique.length === 0) {
+      return { taskIds: [], letterIds: [], orphanNodeIds: [] };
+    }
     const db = this.db(tx);
     const rows = await db.$queryRaw<
       { taskIds: string[] | null; letterIds: string[] | null; orphanNodeIds: string[] | null }[]
@@ -181,7 +193,7 @@ export class RegistryRowsRepository {
         COALESCE(array_agg(DISTINCT letter_id::text) FILTER (WHERE letter_id IS NOT NULL), ARRAY[]::text[]) AS "letterIds",
         COALESCE(array_agg(DISTINCT node_id::text) FILTER (WHERE node_id IS NOT NULL), ARRAY[]::text[]) AS "orphanNodeIds"
       FROM registry_rows
-      WHERE registry_id = ${registryId}::uuid`;
+      WHERE registry_id = ANY(${unique}::uuid[])`;
     const row = rows[0];
     return {
       taskIds: row?.taskIds ?? [],
@@ -250,17 +262,22 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.update({ where: { id: rowId }, data: { customFields } });
   }
 
-  /** Строки реестра, ссылающиеся на запись `refId` через любое JSONB-поле (пересчёт `ref`-формул, #557). */
+  /** Строки реестра, ссылающиеся на запись `refId` через любое JSONB-поле (keyset-пагинация, W10-01). */
   async findIdsReferencingValue(
     registryId: string,
     refId: string,
     tx?: TransactionClient,
+    opts: { afterId?: string; limit?: number } = {},
   ): Promise<string[]> {
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    const afterSql = opts.afterId ? Prisma.sql`AND id > ${opts.afterId}::uuid` : Prisma.empty;
     const rows = await this.db(tx).$queryRaw<{ id: string }[]>`
       SELECT id::text AS id FROM registry_rows
       WHERE registry_id = ${registryId}::uuid
+        ${afterSql}
         AND EXISTS (SELECT 1 FROM jsonb_each_text(custom_fields) kv WHERE kv.value = ${refId})
-      LIMIT 500`;
+      ORDER BY id ASC
+      LIMIT ${limit}`;
     return rows.map((r) => r.id);
   }
 

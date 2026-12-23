@@ -1,12 +1,13 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import type {
-  CustomFieldDefinition,
-  CustomFieldRef,
-  CustomFieldValue,
-  CustomFieldValues,
+import type { CustomFieldDefinition, CustomFieldRef, CustomFieldValues } from '@nodus/contracts';
+import {
+  CUSTOM_FIELD_LIMITS,
+  ErrorCode,
+  isDashOnlyMarker,
+  isEmployeeOnlyCard,
+  normalizeCustomFieldValues,
 } from '@nodus/contracts';
-import { ErrorCode, isDashOnlyMarker, isEmployeeOnlyCard } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -18,16 +19,19 @@ import { DefinitionMapper } from '../definitions/definition.mapper.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { CustomFieldDefaults } from '../values/defaults.js';
 import { CustomFieldRefsHydrator } from '../values/refs-hydrator.js';
-import { extractScalarIds } from '../values/reference-check.js';
 import {
   CustomFieldValueValidator,
   type ValidateValuesOptions,
 } from '../values/value-validator.js';
 import {
+  applyUpdatePatch,
+  buildUpdateValidateOpts,
+  normalizeUpdatePatch,
+  validateDefaultCandidatesChunked,
+} from './custom-field-registry-defaults.js';
+import {
   assertNoInput,
-  canonical,
   createOrBindUserField,
-  dashToNull,
   dropIssues,
   invalidValues,
   unboundIssues,
@@ -74,7 +78,7 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     opts: RegistryQuery = {},
     tx?: TransactionClient,
   ): Promise<CustomFieldDefinition[]> {
-    const all = await this.allDefinitions(tx);
+    const all = await this.allDefinitions(tx, opts.includeNumbering === true);
     // Публичный реестр без места — только атрибуты записей и глобальные:
     // employee-only не должен попадать в маршруты, формы, формулы и реестры
     // «всего портала» (Р16 #814). Атрибут с галочкой «Карточка сотрудника» И
@@ -92,9 +96,25 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     return all.filter(boundTo(opts.target));
   }
 
-  /** Весь реестр для внутренней валидации значений и ссылок (#814, Р16). */
-  private allDefinitions(tx?: TransactionClient): Promise<CustomFieldDefinition[]> {
-    return this.repository.list(tx).then((rows) => this.mapper.toDtos(rows, tx));
+  /**
+   * Весь реестр для системных и write-путей (#814, Р16).
+   * По умолчанию использует легковесный `toCoreDefinitions` (1 SQL-запрос без
+   * `COUNT(*)` по таблицам-носителям и гидрации ссылок); полная гидрация `toDtos`
+   * включается только при явном `includeNumbering = true`.
+   */
+  private allDefinitions(
+    tx?: TransactionClient,
+    includeNumbering = false,
+  ): Promise<CustomFieldDefinition[]> {
+    return this.repository
+      .list(tx)
+      .then((rows) =>
+        includeNumbering
+          ? this.mapper.toDtos(rows, tx)
+          : typeof this.mapper.toCoreDefinitions === 'function'
+            ? this.mapper.toCoreDefinitions(rows)
+            : this.mapper.toDtos(rows, tx),
+      );
   }
 
   lockRegistry(tx: TransactionClient): Promise<void> {
@@ -144,15 +164,14 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       args.authorId,
       tx,
     );
-    const defaultNeedsFilter = Object.keys(candidates).some((fieldId) => {
-      const def = definitions.find((d) => d.id === fieldId);
-      return Boolean(def?.settings.filterTree && def.settings.filterTree.items.length > 0);
-    });
-    const defaultIssues = defaultNeedsFilter
-      ? await this.validator.validate(definitions, candidates, tx, args.actor, {
-          allDefinitions: all,
-        })
-      : await this.validator.validate(definitions, candidates, tx);
+    const defaultIssues = await validateDefaultCandidatesChunked(
+      this.validator,
+      definitions,
+      all,
+      candidates,
+      tx,
+      args.actor,
+    );
     const cleanDefaults = dropIssues(candidates, defaultIssues);
     if (defaultIssues.length > 0) {
       this.logger.warn(
@@ -177,29 +196,30 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       ? await this.validator.validate(definitions, input, tx, args.actor, validateOpts)
       : await this.validator.validate(definitions, input, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
-    return { ...cleanDefaults, ...input };
+    const normalizedInput = normalizeCustomFieldValues(definitions, input);
+    return { ...cleanDefaults, ...normalizedInput };
   }
 
   async prepareUpdate(
     args: PrepareUpdateArgs,
     tx?: TransactionClient,
   ): Promise<{ next: CustomFieldValues; changes: RegistryFieldChange[] }> {
-    // Дефис-маркер «пусто» (—, –, ‐…) нормализуется в null при записи:
-    // новые маркеры не попадают в БД — фильтры и формулы видят пусто (#632).
-    const patch = Object.fromEntries(
-      Object.entries(args.patch).map(([fieldId, value]) => [fieldId, dashToNull(value)]),
-    );
-    const changed: CustomFieldValues = {};
-    for (const [fieldId, value] of Object.entries(patch)) {
-      if (value === null) continue;
-      if (canonical(args.current[fieldId]) !== canonical(value)) changed[fieldId] = value;
+    if (Object.keys(args.patch).length > CUSTOM_FIELD_LIMITS.changes) {
+      throw invalidValues([
+        {
+          fieldId: '',
+          reason: 'invalid',
+          message: `more than ${CUSTOM_FIELD_LIMITS.changes} fields`,
+        },
+      ]);
     }
-
     const all = await this.allDefinitions(tx);
+    const { patch, changed } = normalizeUpdatePatch(all, args.current, args.patch);
+
     const definitions = valueDefinitions(all, args).filter((definition) => !definition.isCompany);
     // Номер счётчика руками не пишется (#630): PATCH значения — 422
-    // NUMBER_CELL_IMMUTABLE, даже очистка (номер не переиспользуется).
-    const counters = definitions.filter(
+    // NUMBER_CELL_IMMUTABLE, даже очистка и даже для отвязанного от типа счётчика.
+    const counters = all.filter(
       (definition) => definition.type === 'counter' && definition.id in patch,
     );
     if (counters.length > 0) {
@@ -213,46 +233,12 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     // снятие привязки не должно блокировать уборку старого значения (Р8).
     const unbound = unboundIssues(all, definitions, changed);
     if (unbound.length > 0) throw invalidValues(unbound);
-    const preservedIdsByField = new Map<string, ReadonlySet<string>>();
-    for (const fieldId of Object.keys(changed)) {
-      const existing = extractScalarIds(args.current[fieldId]);
-      if (existing.length > 0) preservedIdsByField.set(fieldId, new Set(existing));
-    }
-    const needsFilterDefs = Object.keys(changed).some((fieldId) => {
-      const def = definitions.find((d) => d.id === fieldId);
-      return Boolean(def?.settings.filterTree && def.settings.filterTree.items.length > 0);
-    });
-    const hasOpts = Boolean(
-      args.trusted || args.trustedFieldIds || preservedIdsByField.size > 0 || needsFilterDefs,
-    );
-    const validateOpts: ValidateValuesOptions | undefined = hasOpts
-      ? {
-          ...(args.trusted ? { trusted: true } : {}),
-          ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
-          ...(preservedIdsByField.size > 0 ? { preservedIdsByField } : {}),
-          ...(needsFilterDefs ? { allDefinitions: all } : {}),
-        }
-      : undefined;
+    const validateOpts = buildUpdateValidateOpts(args, all, definitions, changed);
     const issues = validateOpts
       ? await this.validator.validate(definitions, changed, tx, args.actor, validateOpts)
       : await this.validator.validate(definitions, changed, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
-
-    const next: CustomFieldValues = { ...args.current };
-    const changes: RegistryFieldChange[] = [];
-    for (const [fieldId, value] of Object.entries(patch)) {
-      const before = (args.current[fieldId] ?? null) as CustomFieldValue | null;
-      if (value === null) {
-        if (before === null) continue;
-        delete next[fieldId];
-        changes.push({ fieldId, from: before, to: null });
-        continue;
-      }
-      if (canonical(before) === canonical(value)) continue;
-      next[fieldId] = value;
-      changes.push({ fieldId, from: before, to: value });
-    }
-    return { next, changes };
+    return applyUpdatePatch(args.current, patch);
   }
 
   async refs(

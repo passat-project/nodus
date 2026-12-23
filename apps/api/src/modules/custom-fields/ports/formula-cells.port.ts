@@ -50,6 +50,8 @@ export interface FormulaSaveArgs {
   ast: FormulaNode;
   /** Автор формулы — plain UUID (createdById). */
   actorId: string;
+  /** Актёр запроса для проверки прав доступа к реестрам в `registry_lookup`. */
+  actor?: ProjectActor;
 }
 
 /** Итог сохранения/пересчёта: значение материализует владелец (writer). */
@@ -109,20 +111,23 @@ export interface BindingTargetsChangeQuery {
   definitionId?: string;
   attrNumber?: number;
   registryId?: string;
-  sourceKind?: 'project' | 'folder' | 'parent' | 'ref' | 'system';
+  sourceKind?: 'project' | 'folder' | 'parent' | 'ref' | 'system' | 'registry_lookup';
 }
 
 export interface FormulaCells {
   /** Формульное состояние страницы хостов (деталь/списки, Р9): own-ячейки
    *  + формулы типа/вида (Р6). Хосты без формул в результат не попадают.
    *  `places` (hostId → typeId/kindId) — подсказка из строк листинга: хосты
-   *  без формул своего места не читаются вовсе (иначе список платит N+1). */
+   *  без формул своего места не читаются вовсе (иначе список платит N+1).
+   *  `prefetchedHosts` — уже загруженные и проверенные на видимость записи хостов,
+   *  прогревающие кэш контекста без повторных SQL-запросов на каждую строку. */
   stateFor(
     hostKind: FormulaHostKind,
     hostIds: readonly string[],
     tx?: TransactionClient,
     places?: ReadonlyMap<string, string | null>,
     actor?: ProjectActor,
+    prefetchedHosts?: ReadonlyMap<string, FormulaRecordData>,
   ): Promise<FormulaStateMap>;
 
   /** Эффективная формула ячейки для редактора (GET): своя, иначе формула
@@ -276,12 +281,14 @@ export interface FormulaCells {
     opts?: { placeId?: string | null },
   ): Promise<BindingValuesComputation>;
 
-  /**
-   * Поиск целей привязки (`process_type`/`project_type`/`node_kind`/`registry_kind`),
+  /** Поиск целей привязки (`process_type`/`project_type`/`node_kind`/`registry_kind`),
    * чьи формулы привязки зависят от изменённого определения/атрибута/источника (BIZ-08).
    */
   bindingTargetsForChange?(
     query: BindingTargetsChangeQuery,
     tx?: TransactionClient,
   ): Promise<BindingFormulaTarget[]>;
+
+  /** Номера определений атрибутов типа `registry_row`, указывающих на конкретный реестр. */
+  registryRowAttrNumbers?(registryId: string, tx?: TransactionClient): Promise<number[]>;
 }

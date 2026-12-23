@@ -177,7 +177,7 @@ describe('RegistryFormulaRecalcHandler (BIZ-08, BIZ-09, PERF-03)', () => {
     );
     expect(rows.syncContextByHost).toHaveBeenCalledWith(
       { letterId: LETTER_ID },
-      { projectId: PROJ_ID },
+      { projectId: PROJ_ID, nodeId: null },
       tx,
     );
   });

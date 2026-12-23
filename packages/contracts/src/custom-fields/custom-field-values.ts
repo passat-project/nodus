@@ -11,39 +11,6 @@ import { parseUncPath } from './unc-path.js';
  * пустое не хранится — `null` в правке удаляет ключ.
  */
 
-/** Деньги: сумма + валюта (элемент системного справочника `currency`). */
-export const moneyValueSchema = z
-  .object({
-    amount: z.number().finite().min(-1e12).max(1e12),
-    currencyId: z.uuid(),
-  })
-  .strict();
-export type MoneyValue = z.infer<typeof moneyValueSchema>;
-
-/** Общая форма значения (DTO, граница HTTP): тип поля знает валидатор. */
-export const customFieldValueSchema = z.union([
-  z.string(),
-  z.number().finite(),
-  z.boolean(),
-  z.array(z.string()),
-  moneyValueSchema,
-]);
-export type CustomFieldValue = z.infer<typeof customFieldValueSchema>;
-
-/** Значения сущности по id определения (JSONB-колонка). */
-export const customFieldValuesSchema = z.record(z.uuid(), customFieldValueSchema);
-export type CustomFieldValues = z.infer<typeof customFieldValuesSchema>;
-
-/** Ввод значений на границе HTTP: общая форма, ≤ 50 ключей (создание, окно). */
-export const customFieldValuesInputSchema = z
-  .record(z.uuid(), customFieldValueSchema)
-  .refine((v) => Object.keys(v).length <= 50, { message: 'more than 50 fields' });
-
-/** Патч значений: `null` — очистить поле (PATCH задачи, окно перехода). */
-export const customFieldValuesPatchSchema = z
-  .record(z.uuid(), customFieldValueSchema.nullable())
-  .refine((v) => Object.keys(v).length <= 50, { message: 'more than 50 fields' });
-
 /** Лимиты модуля (значения — контракт, UI берёт подсказки отсюда). */
 export const CUSTOM_FIELD_LIMITS = {
   /** Технический потолок атрибутов на портал (страховка от зацикленного
@@ -85,6 +52,40 @@ export const CUSTOM_FIELD_LIMITS = {
   /** Формулы (AUD-020): вычисленных узлов на один `evaluate` — бюджет. */
   formulaEvaluationNodes: 50_000,
 } as const;
+
+/** Деньги: сумма + валюта (элемент системного справочника `currency`). */
+export const moneyValueSchema = z
+  .object({
+    amount: z.number().finite().min(-1e12).max(1e12),
+    currencyId: z.uuid(),
+  })
+  .strict();
+export type MoneyValue = z.infer<typeof moneyValueSchema>;
+
+/** Общая форма значения (DTO, граница HTTP): тип поля знает валидатор; верхние
+ *  границы защищают от раздувания JSONB до потиповой проверки. */
+export const customFieldValueSchema = z.union([
+  z.string().max(CUSTOM_FIELD_LIMITS.longText),
+  z.number().finite(),
+  z.boolean(),
+  z.array(z.string().max(200)).max(CUSTOM_FIELD_LIMITS.multi),
+  moneyValueSchema,
+]);
+export type CustomFieldValue = z.infer<typeof customFieldValueSchema>;
+
+/** Значения сущности по id определения (JSONB-колонка). */
+export const customFieldValuesSchema = z.record(z.uuid(), customFieldValueSchema);
+export type CustomFieldValues = z.infer<typeof customFieldValuesSchema>;
+
+/** Ввод значений на границе HTTP: общая форма, ≤ 50 ключей (создание, окно). */
+export const customFieldValuesInputSchema = z
+  .record(z.uuid(), customFieldValueSchema)
+  .refine((v) => Object.keys(v).length <= 50, { message: 'more than 50 fields' });
+
+/** Патч значений: `null` — очистить поле (PATCH задачи, окно перехода). */
+export const customFieldValuesPatchSchema = z
+  .record(z.uuid(), customFieldValueSchema.nullable())
+  .refine((v) => Object.keys(v).length <= 50, { message: 'more than 50 fields' });
 
 /** Сколько знаков после запятой у числа. Сравниваем с десятичным
  *  округлением через `toFixed` и допуском на двоичный шум ОТ ВЕЛИЧИНЫ
@@ -146,9 +147,13 @@ export function customFieldValueSchemaOf(
         message: 'too many decimal places',
       });
     case 'date':
-      return z.iso.date();
+      return z.iso
+        .date()
+        .refine((v) => !v.startsWith('0000-'), { message: 'year 0000 is invalid' });
     case 'datetime':
-      return z.iso.datetime();
+      return z.iso
+        .datetime()
+        .refine((v) => !v.startsWith('0000-'), { message: 'year 0000 is invalid' });
     case 'duration':
       return z.number().int().min(1).max(CUSTOM_FIELD_LIMITS.duration);
     case 'bool':
@@ -171,6 +176,33 @@ export function customFieldValueSchemaOf(
       // нужна чтению значений и фильтру «содержит».
       return z.string().trim().min(1).max(CUSTOM_FIELD_LIMITS.text);
   }
+}
+
+/**
+ * Нормализует значение по схеме определения (в т.ч. применяет `.trim()` для
+ * `text`/`long_text`/`link`/`counter`): при успехе возвращает `parsed.data`,
+ * при несовпадении типа — исходное значение без потери ошибки валидации.
+ */
+export function normalizeCustomFieldValue(
+  definition: Pick<CustomFieldDefinition, 'type' | 'settings'>,
+  value: CustomFieldValue,
+): CustomFieldValue {
+  const parsed = customFieldValueSchemaOf(definition).safeParse(value);
+  return parsed.success ? parsed.data : value;
+}
+
+/** Нормализует словарь значений по определениям (сохраняя ключи без определений как есть). */
+export function normalizeCustomFieldValues(
+  definitions: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[],
+  values: CustomFieldValues,
+): CustomFieldValues {
+  const byId = new Map(definitions.map((definition) => [definition.id, definition]));
+  const result: CustomFieldValues = {};
+  for (const [fieldId, value] of Object.entries(values)) {
+    const definition = byId.get(fieldId);
+    result[fieldId] = definition ? normalizeCustomFieldValue(definition, value) : value;
+  }
+  return result;
 }
 
 /** Ссылочный/списковый тип, способный хранить UUID или массив UUID (#1748). */

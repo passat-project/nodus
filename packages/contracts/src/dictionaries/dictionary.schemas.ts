@@ -130,8 +130,16 @@ export const updateDictionaryItemBodySchema = z
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 export type UpdateDictionaryItemBody = z.infer<typeof updateDictionaryItemBodySchema>;
 
-/** Порядок вариантов — перетаскиванием: ids = ровно активные элементы. */
+/** Порядок вариантов — перетаскиванием: ids = ровно активные элементы без дубликатов. */
 export const reorderDictionaryItemsBodySchema = z
-  .object({ ids: z.array(z.uuid()).min(1).max(500) })
+  .object({
+    ids: z
+      .array(z.uuid())
+      .min(1)
+      .max(500)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: 'duplicate ids',
+      }),
+  })
   .strict();
 export type ReorderDictionaryItemsBody = z.infer<typeof reorderDictionaryItemsBodySchema>;

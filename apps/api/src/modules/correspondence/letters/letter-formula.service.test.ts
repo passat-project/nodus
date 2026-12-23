@@ -110,7 +110,14 @@ describe('LetterFormulaService (#632, Р10)', () => {
     expect(result).toEqual({ ast: AST, origin: 'own' });
     expect(cells.save).toHaveBeenCalledWith(
       {},
-      { hostKind: 'letter', hostId: LETTER, fieldId: FIELD, ast: AST, actorId: REGISTRAR.id },
+      {
+        hostKind: 'letter',
+        hostId: LETTER,
+        fieldId: FIELD,
+        ast: AST,
+        actorId: REGISTRAR.id,
+        actor: REGISTRAR,
+      },
     );
     expect(fields.applyFormulaValues).toHaveBeenCalledWith(
       {},

@@ -1,10 +1,14 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { FormulaHostKind, FormulaNode, FormulaResponse } from '@nodus/contracts';
 import { ErrorCode } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import type {
   BindingFormulaTarget,
   BindingTargetsChangeQuery,
@@ -22,12 +26,14 @@ import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port
 import {
   computeBindingValues,
   findBindingTargetsForChange,
+  registryRowAttrNumbersOf,
 } from './formula-binding-materialize.js';
 import { FormulaCellsRepository } from './formula-cells.repository.js';
 import { formulaPlaceRejection } from './formula-cells.policy.js';
 import { recalcCell } from './formula-cells.recalc.js';
 import {
   assertFormulaAstValid,
+  assertFormulaRegistriesAccessible,
   collectLockedFieldIds,
   collectOwnFormulaStates,
   refOf,
@@ -41,7 +47,12 @@ import {
 } from './formula-evaluate.js';
 import { previewCells } from './formula-preview.js';
 import { applyTypeFormulas } from './formula-type-formulas.js';
-import { createFormulaCache, FormulaContextService } from './formula-context.service.js';
+import type { FormulaRecordData } from '../ports/record-values.port.js';
+import {
+  createFormulaCache,
+  formulaRecordCacheKey,
+  FormulaContextService,
+} from './formula-context.service.js';
 import { FormulaMetaService } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
 
@@ -61,6 +72,9 @@ export class FormulaCellsService implements FormulaCells {
     private readonly context: FormulaContextService,
     private readonly values: FormulaValuesService,
     @Inject(FORMULA_ENGINE) private readonly engine: FormulaEngine,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   async stateFor(
@@ -69,12 +83,20 @@ export class FormulaCellsService implements FormulaCells {
     tx?: TransactionClient,
     places?: ReadonlyMap<string, string | null>,
     actor?: ProjectActor,
+    prefetchedHosts?: ReadonlyMap<string, FormulaRecordData>,
   ): Promise<FormulaStateMap> {
     if (hostIds.length === 0) return new Map();
     const cells = await this.repo.listByHosts(hostKind, hostIds, tx);
     const { result, ownByHost } = collectOwnFormulaStates(cells);
     const snapshot = await this.meta.snapshot(tx);
     const cache = createFormulaCache();
+    // Прогреваем кэш записей уже загруженными строками хоста (без N+1 на чтение хоста).
+    if (prefetchedHosts && prefetchedHosts.size > 0) {
+      for (const [hostId, record] of prefetchedHosts) {
+        const key = formulaRecordCacheKey(hostKind, hostId, actor, true);
+        cache.records.set(key, Promise.resolve(record));
+      }
+    }
     await applyTypeFormulas({
       hostKind,
       hostIds,
@@ -113,6 +135,7 @@ export class FormulaCellsService implements FormulaCells {
     const definition = snapshot.byId.get(args.fieldId);
     if (!definition) throw DomainException.notFound('Custom field not found');
     assertFormulaAstValid(this.engine, args.ast, args.hostKind, snapshot, definition);
+    await assertFormulaRegistriesAccessible(this.registries, args.ast, args.actor, tx);
 
     const context = await this.context.build(
       { hostKind: args.hostKind, hostId: args.hostId, asts: [args.ast], snapshot },
@@ -297,6 +320,11 @@ export class FormulaCellsService implements FormulaCells {
     tx?: TransactionClient,
   ): Promise<BindingFormulaTarget[]> {
     return findBindingTargetsForChange({ meta: this.meta, engine: this.engine }, query, tx);
+  }
+
+  /** Номера атрибутов типа `registry_row`, указывающих на конкретный реестр. */
+  async registryRowAttrNumbers(registryId: string, tx?: TransactionClient): Promise<number[]> {
+    return registryRowAttrNumbersOf(await this.meta.snapshot(tx), registryId);
   }
 
   async preview(

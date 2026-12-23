@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { CustomFieldValue } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
-import { withSavepoint } from '../../core/database/savepoint.js';
+import { isTransientPgError, withSavepoint } from '../../core/database/savepoint.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import {
   FORMULA_CELLS,
@@ -10,6 +11,7 @@ import {
   type FormulaRecalcOutcome,
 } from '../custom-fields/ports/formula-cells.port.js';
 import { ProjectFormulaEvents } from './project-formula-events.js';
+import { dedupeFormulaCells, writeProjectHostBucket } from './project-formula-recalc.helpers.js';
 import { materializeProjectHostBindings } from './project-binding-materialize.js';
 import { ProjectNodesRepository } from './project-nodes.repository.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
@@ -36,6 +38,13 @@ export class ProjectFormulaRecalcService {
     this.logger.setContext(ProjectFormulaRecalcService.name);
   }
 
+  /** Блокирует набор проектов в каноническом порядке `id ASC` до пересчёта проектов и папок. */
+  async lockProjects(tx: TransactionClient, projectIds: readonly string[]): Promise<void> {
+    for (const pid of [...new Set(projectIds)].sort()) {
+      await this.writer.lockProject(tx, pid);
+    }
+  }
+
   /** Ячейки проекта: зависимые от номеров значений + все свои (Р4). */
   async recalcProjectCells(
     tx: TransactionClient,
@@ -49,11 +58,24 @@ export class ProjectFormulaRecalcService {
         ? await this.cells.dependentCellsByValues('project', projectId, numbers, tx)
         : [];
     const own = await this.cells.cellsForHost('project', projectId, tx);
-    // Замок хоста ДО ячеек: тот же порядок, что у PATCH проекта (40P01).
-    if (!(await this.writer.lockProject(tx, projectId))) return;
-    for (const cell of dedupe([...dependent, ...own])) {
-      await this.recalcCell(tx, actorId, projectId, cell, depth);
+    const allCells = dedupeFormulaCells([...dependent, ...own]);
+    const nodeProjectMap = await this.loadNodeProjectMap(allCells, tx);
+    // Канонический порядок блокировок `projects (id ASC) → nodes`:
+    // блокируем все затронутые проекты (вкл. проекты зависимых папок) ДО любых записей (40P01).
+    const projectIdsToLock = [
+      ...new Set([
+        projectId,
+        ...allCells.filter((cell) => cell.hostKind === 'project').map((cell) => cell.hostId),
+        ...nodeProjectMap.values(),
+      ]),
+    ].sort();
+    let sourceLocked = false;
+    for (const pid of projectIdsToLock) {
+      const ok = await this.writer.lockProject(tx, pid);
+      if (pid === projectId) sourceLocked = Boolean(ok);
     }
+    if (!sourceLocked) return;
+    await this.recalcHostCells(tx, actorId, projectId, allCells, depth, nodeProjectMap);
     // BIZ-08: материализуем формулы привязки типа проекта в JSONB.
     await this.materializeBindings(tx, actorId, 'project', projectId, projectId);
   }
@@ -72,12 +94,40 @@ export class ProjectFormulaRecalcService {
         ? await this.cells.dependentCellsByValues('node', nodeId, numbers, tx)
         : [];
     const own = await this.cells.cellsForHost('node', nodeId, tx);
-    await this.writer.lockNode(tx, projectId, nodeId);
-    for (const cell of dedupe([...dependent, ...own])) {
-      await this.recalcCell(tx, actorId, projectId, cell, depth);
+    const allCells = dedupeFormulaCells([...dependent, ...own]);
+    const nodeProjectMap = await this.loadNodeProjectMap(allCells, tx);
+    // Канонический порядок блокировок `projects (id ASC) → structure → node`:
+    // блокируем ВСЕ затронутые проекты (свой, зависимые и проекты зависимых папок) строго ДО lockNode.
+    const projectIdsToLock = [
+      ...new Set([
+        projectId,
+        ...allCells.filter((cell) => cell.hostKind === 'project').map((cell) => cell.hostId),
+        ...nodeProjectMap.values(),
+      ]),
+    ].sort();
+    for (const pid of projectIdsToLock) {
+      await this.writer.lockProject(tx, pid);
     }
+    await this.writer.lockNode(tx, projectId, nodeId);
+    await this.recalcHostCells(tx, actorId, projectId, allCells, depth, nodeProjectMap);
     // BIZ-08: материализуем формулы привязки вида папки в JSONB.
     await this.materializeBindings(tx, actorId, 'node', projectId, nodeId);
+  }
+
+  /** Загружает карту `nodeId → projectId` для всех папок-хостов набора ячеек. */
+  private async loadNodeProjectMap(
+    cells: readonly FormulaCellRef[],
+    tx: TransactionClient,
+  ): Promise<Map<string, string>> {
+    const nodeHostIds = [
+      ...new Set(cells.filter((cell) => cell.hostKind === 'node').map((cell) => cell.hostId)),
+    ];
+    const nodeProjectMap = new Map<string, string>();
+    if (nodeHostIds.length > 0 && typeof this.nodes.listByIds === 'function') {
+      const nodeRows = await this.nodes.listByIds(nodeHostIds, tx);
+      for (const row of nodeRows) nodeProjectMap.set(row.id, row.projectId);
+    }
+    return nodeProjectMap;
   }
 
   /** Материализация формул привязки проекта или папки (BIZ-08). */
@@ -162,7 +212,7 @@ export class ProjectFormulaRecalcService {
   ): Promise<boolean> {
     const dependent = await this.cells.dependentCellsByValues(hostKind, hostId, numbers, tx);
     const own = await this.cells.cellsForHost(hostKind, hostId, tx);
-    const total = dedupe([...dependent, ...own]).length;
+    const total = dedupeFormulaCells([...dependent, ...own]).length;
     return total > 0 && total <= ProjectFormulaRecalcService.SYNC_RECALC_LIMIT;
   }
 
@@ -209,73 +259,86 @@ export class ProjectFormulaRecalcService {
     for (const nodeId of [...nodeIds].sort()) {
       await this.writer.lockNode(tx, projectId, nodeId);
       const cells = await this.cells.cellsForHost('node', nodeId, tx);
-      for (const cell of cells) await this.recalcCell(tx, actorId, projectId, cell, depth);
+      await this.recalcHostCells(tx, actorId, projectId, cells, depth);
       // BIZ-08: материализуем формулы привязки вида папки в JSONB (как в recalcNodeCells).
       await this.materializeBindings(tx, actorId, 'node', projectId, nodeId);
     }
   }
 
-  /** Одна ячейка: пересчёт → материализация → адресное событие (Р4). */
-  private async recalcCell(
+  /**
+   * Батчевый пересчёт ячеек с группировкой по хосту (W10-10): 1 UPDATE + 1 событие
+   * на хост вместо K, очистка JSONB и `FORMULA_CHANGED` при `cycle`, поштучный fallback
+   * под SAVEPOINT при сбое отдельной ячейки и проброс транзиентных ошибок PG.
+   */
+  private async recalcHostCells(
     tx: TransactionClient,
     actorId: string | null,
     projectId: string,
-    cell: FormulaCellRef,
+    cells: readonly FormulaCellRef[],
     depth: number,
+    prefetchedNodeProjects?: ReadonlyMap<string, string>,
   ): Promise<void> {
-    // Чужие хосты (task/letter) пересчитывают их собственные модули: писать
-    // их значения здесь нельзя (I3), иначе «находка» станет порчей данных.
-    if (cell.hostKind !== 'project' && cell.hostKind !== 'node') return;
-    const outcome = await this.recalcOrNull(tx, cell, depth);
-    if (!outcome) return;
-    if (outcome.silent) return;
-    if (outcome.changed) {
-      try {
-        // DATA-16: SAVEPOINT не даёт сбою БД одной ячейки перевести батч в 25P02.
-        await withSavepoint(tx, `pf_${cell.fieldId.slice(0, 8)}`, async () => {
-          // Каскадный пересчёт: актёр-триггер в аудиторию хоста не входит —
-          // он может не иметь доступа к проекту/папке (security #632).
-          if (cell.hostKind === 'project') {
-            await this.writer.writeProject(tx, actorId, projectId, cell.fieldId, outcome.value);
-          } else {
-            await this.writer.writeNode(
-              tx,
-              actorId,
-              projectId,
-              cell.hostId,
-              cell.fieldId,
-              outcome.value,
-              { includeActor: false },
-            );
-          }
-        });
-      } catch (error) {
-        // Изоляция сбоев per-cell (Р4): «ядовитая» ячейка не валит партию.
-        this.logger.debug(
-          { cell, error: error instanceof Error ? error.message : String(error) },
-          'Значение формулы не записано',
-        );
-        return;
+    type PendingHost = {
+      hostKind: 'project' | 'node';
+      hostId: string;
+      targetProjectId: string;
+      patch: Record<string, CustomFieldValue | null>;
+      changed: Array<{ fieldId: string; value: CustomFieldValue | null }>;
+      errors: Array<{ fieldId: string; hasError: boolean }>;
+    };
+    const nodeProjectMap = prefetchedNodeProjects ?? (await this.loadNodeProjectMap(cells, tx));
+    const byHost = new Map<string, PendingHost>();
+    for (const cell of cells) {
+      if (cell.hostKind !== 'project' && cell.hostKind !== 'node') continue;
+      const outcome = await this.recalcOrNull(tx, cell, depth);
+      if (!outcome) continue;
+      if (outcome.silent && outcome.error?.code !== 'cycle') continue;
+      const targetProjectId =
+        cell.hostKind === 'project' ? cell.hostId : (nodeProjectMap.get(cell.hostId) ?? projectId);
+      const key = `${cell.hostKind}:${cell.hostId}`;
+      const bucket = byHost.get(key) ?? {
+        hostKind: cell.hostKind,
+        hostId: cell.hostId,
+        targetProjectId,
+        patch: {},
+        changed: [],
+        errors: [],
+      };
+      if (outcome.changed) {
+        bucket.patch[cell.fieldId] = outcome.value;
+        bucket.changed.push({ fieldId: cell.fieldId, value: outcome.value });
       }
+      if (outcome.errorChanged) {
+        bucket.errors.push({ fieldId: cell.fieldId, hasError: outcome.error !== null });
+      }
+      byHost.set(key, bucket);
     }
-    // formula_changed — только при смене наличия ошибки (O4).
-    if (outcome.errorChanged) {
-      await this.events.emitChanged(
-        tx,
-        actorId,
-        cell.hostKind,
-        cell.hostId,
-        projectId,
-        cell.fieldId,
-        outcome.error !== null,
-      );
+    // Пишем сначала проекты (в порядке id ASC), затем папки (в порядке targetProjectId, hostId ASC).
+    const orderedBuckets = [...byHost.values()].sort((a, b) => {
+      if (a.hostKind !== b.hostKind) return a.hostKind === 'project' ? -1 : 1;
+      const cmpProj = a.targetProjectId.localeCompare(b.targetProjectId);
+      return cmpProj !== 0 ? cmpProj : a.hostId.localeCompare(b.hostId);
+    });
+    for (const bucket of orderedBuckets) {
+      const failed = await writeProjectHostBucket(this.writer, this.logger, tx, actorId, bucket);
+      for (const err of bucket.errors) {
+        if (failed.has(err.fieldId)) continue;
+        await this.events.emitChanged(
+          tx,
+          actorId,
+          bucket.hostKind,
+          bucket.hostId,
+          bucket.targetProjectId,
+          err.fieldId,
+          err.hasError,
+        );
+      }
     }
   }
 
   /**
-   * Пересчёт ячейки с изоляцией сбоя (Р4): падение чтения источника или
-   * вычисления одной ячейки не должно валить транзакцию партии и превращать
-   * событие в вечный retry диспетчера — остальные ячейки пересчитываются.
+   * Пересчёт ячейки с изоляцией сбоя внутри SAVEPOINT (W10-01): падение SQL
+   * не отравляет транзакцию (`25P02`), а `40P01`/`55P03` пробрасываются наверх.
    */
   private async recalcOrNull(
     tx: TransactionClient,
@@ -283,8 +346,11 @@ export class ProjectFormulaRecalcService {
     depth: number,
   ): Promise<FormulaRecalcOutcome | null> {
     try {
-      return await this.cells.recalc(tx, cell, depth);
+      return await withSavepoint(tx, `pfr_${cell.fieldId.slice(0, 8)}`, () =>
+        this.cells.recalc(tx, cell, depth),
+      );
     } catch (error) {
+      if (isTransientPgError(error)) throw error;
       this.logger.warn(
         { cell, error: error instanceof Error ? error.message : String(error) },
         'Ячейка формулы не пересчитана',
@@ -292,16 +358,4 @@ export class ProjectFormulaRecalcService {
       return null;
     }
   }
-}
-
-/** Уникальные ячейки (зависимые и свои могут пересечься). */
-function dedupe(refs: readonly FormulaCellRef[]): FormulaCellRef[] {
-  const seen = new Set<string>();
-  const result: FormulaCellRef[] = [];
-  for (const ref of refs) {
-    if (seen.has(ref.cellId)) continue;
-    seen.add(ref.cellId);
-    result.push(ref);
-  }
-  return result;
 }

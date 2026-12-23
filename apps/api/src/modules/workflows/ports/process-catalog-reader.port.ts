@@ -64,6 +64,9 @@ export interface ProcessCatalogReader {
   /** Тип по id (живой или архивный) — настройки, смена типа, история. */
   typeById(id: string): Promise<ProcessType | null>;
 
+  /** Категория типа процесса по id в активной транзакции (без лишних чтений мимо `tx`). */
+  typeCategoryById?(id: string, tx?: TransactionClient): Promise<ProcessCategory | null>;
+
   /** Живой тип по системному коду (`letter-incoming`) — системные приёмы
    *  (#56: поллер почты создаёт письма типом по умолчанию, без пользователя).
    *  Чужая категория или архив — null. */

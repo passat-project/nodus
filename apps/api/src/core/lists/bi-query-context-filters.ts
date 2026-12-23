@@ -8,10 +8,9 @@ import {
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { resolveWeekBounds, type PeriodBounds } from '../ports/dashboard-period.js';
+import { safeIsoDateExpr, safeIsoTimestamptzExpr } from './bi-query-date-sql.js';
 import { BI_EXCLUDED_CF_TYPES, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
 
-/** Регулярка ISO-даты `YYYY-MM-DD` (включая datetime с префиксом `YYYY-MM-DD...`). */
-const ISO_DATE_PREFIX_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
 /** Регулярка UUID для sargable-сравнений системных колонок с `::uuid` (сохраняет B-tree индексы, #1616). */
 const UUID_STR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,12 +36,12 @@ export function resolvePeriodDateField(
         const def = spec.cfDefs?.get(cfId);
         if (def?.type === 'date') {
           return {
-            expr: Prisma.sql`(CASE WHEN (${resolved.expr})::text ~ ${ISO_DATE_PREFIX_RE} THEN left((${resolved.expr})::text, 10)::date ELSE NULL END)`,
+            expr: safeIsoDateExpr(Prisma.sql`(${resolved.expr})::text`),
             isDateOnlyCf: true,
           };
         }
         return {
-          expr: Prisma.sql`(CASE WHEN (${resolved.expr})::text ~ ${ISO_DATE_PREFIX_RE} THEN ((${resolved.expr})::text)::timestamptz ELSE NULL END)`,
+          expr: safeIsoTimestamptzExpr(Prisma.sql`(${resolved.expr})::text`),
           isDateOnlyCf: false,
         };
       }

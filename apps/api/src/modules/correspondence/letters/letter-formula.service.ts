@@ -2,12 +2,13 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   CUSTOM_FIELD_EVENTS,
   type AuthUser,
+  type CustomFieldValue,
   type FormulaHostKind,
   type FormulaNode,
   type FormulaResponse,
 } from '@nodus/contracts';
 
-import { withSavepoint } from '../../../core/database/savepoint.js';
+import { isTransientPgError, withSavepoint } from '../../../core/database/savepoint.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -75,6 +76,7 @@ export class LetterFormulaService {
         fieldId,
         ast,
         actorId: user.id,
+        actor: user,
       });
       await this.fields.applyFormulaValues(tx, {
         letterId,
@@ -161,38 +163,78 @@ export class LetterFormulaService {
       return;
     }
     await this.repo.lock(tx, letterId);
+    const patch: Record<string, CustomFieldValue | null> = {};
+    const changedCells: Array<{ fieldId: string; value: CustomFieldValue | null }> = [];
+    const errorChanges: Array<{ fieldId: string; hasError: boolean }> = [];
     for (const cell of all) {
       const outcome = await this.recalcOrNull(tx, cell, depth);
       if (!outcome) continue;
-      // Гашение каскада (Р8): неизменившееся значение событий не эмитит;
-      // адресное formula_changed — только при смене наличия ошибки (O4).
-      if (outcome.silent) continue;
+      // При `cycle` очищаем JSONB и шлём `FORMULA_CHANGED`, не глотая `silent: true`.
+      if (outcome.silent && outcome.error?.code !== 'cycle') continue;
       if (outcome.changed) {
-        try {
-          // DATA-16: SAVEPOINT изолирует ошибку БД одной формулы от всей партии писем.
-          await withSavepoint(tx, `lf_${cell.fieldId.slice(0, 8)}`, () =>
-            this.fields.applyFormulaValues(tx, {
-              letterId,
-              values: { [cell.fieldId]: outcome.value },
-              actorId,
-            }),
-          );
-        } catch (error) {
-          // Одна «ядовитая» ячейка не валит партию и не зацикливает событие.
-          this.log.warn(
-            `Формула письма ${letterId}/${cell.fieldId} не записана: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-          continue;
-        }
+        patch[cell.fieldId] = outcome.value;
+        changedCells.push({ fieldId: cell.fieldId, value: outcome.value });
       }
       if (outcome.errorChanged) {
-        await this.emitChanged(tx, actorId, letterId, cell.fieldId, outcome.error !== null);
+        errorChanges.push({ fieldId: cell.fieldId, hasError: outcome.error !== null });
       }
+    }
+    const failed = await this.applyLetterBatch(tx, letterId, actorId, patch, changedCells);
+    for (const change of errorChanges) {
+      if (failed.has(change.fieldId)) continue;
+      await this.emitChanged(tx, actorId, letterId, change.fieldId, change.hasError);
     }
     // BIZ-08: материализуем формулы привязки типа письма в JSONB.
     await this.materializeBindings(tx, actorId, letterId);
+  }
+
+  /** Записывает изменившиеся формулы письма одним батчем (с поштучным fallback под SAVEPOINT). */
+  private async applyLetterBatch(
+    tx: TransactionClient,
+    letterId: string,
+    actorId: string | null,
+    patch: Record<string, CustomFieldValue | null>,
+    changedCells: readonly { fieldId: string; value: CustomFieldValue | null }[],
+  ): Promise<Set<string>> {
+    const failed = new Set<string>();
+    if (changedCells.length === 0) return failed;
+    try {
+      await withSavepoint(tx, `lf_b_${letterId.slice(0, 8)}`, () =>
+        this.fields.applyFormulaValues(tx, { letterId, values: patch, actorId }),
+      );
+      return failed;
+    } catch (error) {
+      if (isTransientPgError(error)) throw error;
+      if (changedCells.length === 1) {
+        failed.add(changedCells[0]!.fieldId);
+        this.log.warn(
+          `Формула письма ${letterId}/${changedCells[0]!.fieldId} не записана: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return failed;
+      }
+    }
+    for (const item of changedCells) {
+      try {
+        await withSavepoint(tx, `lf_${item.fieldId.slice(0, 8)}`, () =>
+          this.fields.applyFormulaValues(tx, {
+            letterId,
+            values: { [item.fieldId]: item.value },
+            actorId,
+          }),
+        );
+      } catch (error) {
+        if (isTransientPgError(error)) throw error;
+        failed.add(item.fieldId);
+        this.log.warn(
+          `Формула письма ${letterId}/${item.fieldId} не записана: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    return failed;
   }
 
   /** Материализация формул привязки (`default_formula`) письма внутри SAVEPOINT (BIZ-08). */
@@ -204,15 +246,29 @@ export class LetterFormulaService {
   ): Promise<void> {
     if (!this.cells.computeBindingValues) return;
     await this.repo.lock(tx, letterId);
-    const computed = await this.cells.computeBindingValues(tx, 'letter', letterId, {
-      ...(placeId !== undefined ? { placeId } : {}),
-    });
+    let computed;
+    try {
+      computed = await withSavepoint(tx, `lbc_${letterId.slice(0, 8)}`, () =>
+        this.cells.computeBindingValues!(tx, 'letter', letterId, {
+          ...(placeId !== undefined ? { placeId } : {}),
+        }),
+      );
+    } catch (error) {
+      if (isTransientPgError(error)) throw error;
+      this.log.warn(
+        `Формулы типа письма ${letterId} не вычислены: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return;
+    }
     if (computed.changedFields.length === 0) return;
     try {
       await withSavepoint(tx, `lbf_${letterId.slice(0, 8)}`, () =>
         this.fields.applyFormulaValues(tx, { letterId, values: computed.values, actorId }),
       );
     } catch (error) {
+      if (isTransientPgError(error)) throw error;
       this.log.warn(
         `Формулы типа письма ${letterId} не записаны: ${
           error instanceof Error ? error.message : String(error)
@@ -222,9 +278,8 @@ export class LetterFormulaService {
   }
 
   /**
-   * Пересчёт ячейки с изоляцией сбоя (Р4): падение чтения источника или
-   * вычисления одной ячейки не валит транзакцию и не превращает событие в
-   * вечный retry диспетчера — остальные ячейки письма пересчитываются.
+   * Пересчёт ячейки с изоляцией сбоя внутри SAVEPOINT (W10-01): падение SQL
+   * не отравляет транзакцию (`25P02`), а `40P01`/`55P03` пробрасываются наверх.
    */
   private async recalcOrNull(
     tx: TransactionClient,
@@ -232,8 +287,11 @@ export class LetterFormulaService {
     depth: number,
   ): Promise<FormulaRecalcOutcome | null> {
     try {
-      return await this.cells.recalc(tx, cell, depth);
+      return await withSavepoint(tx, `lfr_${cell.fieldId.slice(0, 8)}`, () =>
+        this.cells.recalc(tx, cell, depth),
+      );
     } catch (error) {
+      if (isTransientPgError(error)) throw error;
       this.log.warn(
         `Формула письма ${cell.hostId}/${cell.fieldId} не пересчитана: ${
           error instanceof Error ? error.message : String(error)

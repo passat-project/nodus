@@ -207,13 +207,20 @@ resume). Секреты — только `.env` владельца/песочн�
   (`LettersMutationService.update`) и окно регистрации (`LetterFormApplier`,
   только ключи, реально переданные окном). Пересчёт ячеек письма выполняется
   синхронно в tx PATCH — ответ мутации несёт свежие формульные значения.
-- **Пересчёт** (`events/letter-formula-recalc.handler.ts`, Р4): `letter_updated`
-  — значения атрибутов (`cf.<id>`) и системные поля (тема, номер, даты,
-  корреспондент: ячейки письма пересчитываются всегда); `letter_registered` —
-  окно регистрации пишет реквизиты без `letter_updated`;
+- **Пересчёт** (`events/letter-formula-recalc.handler.ts`,
+  `events/letter-formula-source.handler.ts`, `events/letter-formula-registry.handler.ts`, Р4):
+  `letter_updated` — значения атрибутов (`cf.<id>`) и системные поля (тема,
+  номер, даты, корреспондент: ячейки письма пересчитываются всегда);
+  `letter_registered` — окно регистрации пишет реквизиты без `letter_updated`;
   `custom_field.definition_changed` — `companyValue` и удаление атрибута
-  (`attr_number`). Партии ≤100 писем, глубина = глубина источника + 1, сбой
-  ячейки изолирован.
+  (`attr_number`). Запись ячеек батчится с `SAVEPOINT`-изоляцией сбоев.
+  Тяжёлые волны очистки материализованных `formula_cells` и `default_formula`
+  при смене видимости проекта (`project.updated`), смене типа/конфиденциальности
+  задачи (`task.updated`/`task.type_changed`), смене видимости типа процессов
+  (`workflow.type_updated`) и смене прав/архивации реестра (`registry.updated`/
+  `registry.archived`) выполняются в BullMQ-очереди `letter-formula-recalc`
+  (`events/letter-formula-recalc.queue.ts` + `worker.ts`, `concurrency: 1`,
+  партии по 25 писем).
 - **DTO карточки**: `customFieldFormulas` (`stateFor`, Р9) — значок fx и бейдж
   ошибки; значения формулы типа/вида считаны на чтении и наложены поверх
   хранимых ДО гидратации ссылок (Р6). В `LetterListItem` поля нет — контракт

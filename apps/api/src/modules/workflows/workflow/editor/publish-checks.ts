@@ -225,7 +225,7 @@ export async function checkDocumentForPublish(
   // с правилом серии. Без этих фактов проверка contracts — мёртвый код.
   const customFieldIds = customFields.inType ? [...customFields.inType] : undefined;
   const counterFieldIds = customFieldIds
-    ? (await deps.registry.definitions({}, ctx.tx))
+    ? (await deps.registry.definitions({ includeNumbering: true }, ctx.tx))
         .filter(
           (definition) =>
             customFieldIds.includes(definition.id) &&

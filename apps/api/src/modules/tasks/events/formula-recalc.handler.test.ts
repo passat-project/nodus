@@ -128,6 +128,7 @@ describe('TaskFormulaRecalcHandler: свежесть и смена проект�
     );
     expect(own.formulas.recalcCells).toHaveBeenCalledWith({}, null, TASK, [7], 3, {
       includeActorForOwnHost: false,
+      onlyDependentOwn: true,
     });
     own.formulas.recalcCells.mockClear();
     await handler.handle(event({ customFieldChanges: [{ fieldId: FIELD, from: null, to: 1 }] }));

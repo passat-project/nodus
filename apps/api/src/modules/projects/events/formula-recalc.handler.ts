@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   PROJECT_EVENTS,
@@ -16,6 +16,7 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
+import { ProjectFormulaRegistryRunner } from './formula-registry-source.handler.js';
 
 export { ProjectTypeFormulaHandler } from './project-type-formula.handler.js';
 export { ProjectNodeKindFormulaHandler } from './project-node-kind-formula.handler.js';
@@ -63,6 +64,7 @@ export class ProjectFormulaRecalcHandler {
     private readonly formulas: ProjectFormulaRecalcService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly registryRunner?: ProjectFormulaRegistryRunner,
   ) {
     this.logger.setContext(ProjectFormulaRecalcHandler.name);
   }
@@ -72,6 +74,7 @@ export class ProjectFormulaRecalcHandler {
     if (!parsed.success) return;
     const fieldIds = changedFieldIds(parsed.data.fields);
     const { projectId } = parsed.data;
+    const visibilityChanged = parsed.data.fields.includes('visibility');
     await AutomationContext.runWithEventVia(event.payload, () =>
       this.txRunner.run(async (tx) => {
         const { numbers, depth } =
@@ -88,18 +91,23 @@ export class ProjectFormulaRecalcHandler {
           numbers,
           depth + 1,
         );
-        const systemRefs = await this.cells.dependentCellsByDepKey(
-          `system:project:${projectId}`,
-          tx,
-        );
-        const nodes = [
-          ...new Set(systemRefs.filter((cell) => cell.hostKind === 'node').map((c) => c.hostId)),
-        ];
-        if (nodes.length > 0) {
-          await this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, nodes, depth + 1);
+        if (!visibilityChanged) {
+          const systemRefs = await this.cells.dependentCellsByDepKey(
+            `system:project:${projectId}`,
+            tx,
+          );
+          const nodes = [
+            ...new Set(systemRefs.filter((cell) => cell.hostKind === 'node').map((c) => c.hostId)),
+          ];
+          if (nodes.length > 0) {
+            await this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, nodes, depth + 1);
+          }
         }
       }),
     );
+    if (visibilityChanged) {
+      await this.registryRunner?.enqueueOrRun(event);
+    }
   }
 }
 

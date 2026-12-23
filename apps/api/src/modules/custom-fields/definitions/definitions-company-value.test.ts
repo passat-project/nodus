@@ -105,12 +105,11 @@ describe('DefinitionsService.setCompanyValue (#631, Р7)', () => {
     const { service, definitions, eventBus, validator } = makeService();
     const result = await service.setCompanyValue(ROW.id, '20%' as CustomFieldValue, ACTOR);
     expect(result).toEqual({ id: ROW.id });
-    // Ссылочные типы проверяются глазами актёра (#646): без него любая
-    // ссылка в глобальной переменной получала not_found.
+    // Ссылочные типы проверяются глазами актёра (#646) под локом внутри транзакции.
     expect(validator.validate).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ [ROW.id]: '20%' }),
-      undefined,
+      expect.anything(),
       ACTOR,
     );
     expect(definitions.putCompanyValue).toHaveBeenCalledWith(
@@ -160,6 +159,18 @@ describe('DefinitionsService.setCompanyValue (#631, Р7)', () => {
       expect.anything(),
     );
     expect(validator.validate).not.toHaveBeenCalled();
+  });
+
+  it('нормализует строковое значение (.trim()) перед записью и валидирует против fresh под локом', async () => {
+    const { service, definitions } = makeService();
+    await service.setCompanyValue(ROW.id, '  20%  ' as CustomFieldValue, ACTOR);
+    expect(definitions.lockRegistry).toHaveBeenCalledTimes(1);
+    expect(definitions.putCompanyValue).toHaveBeenCalledWith(
+      ROW.id,
+      '20%',
+      'actor-1',
+      expect.anything(),
+    );
   });
 
   it('значение мимо грамматики типа — 422 CUSTOM_FIELD_VALUE_INVALID', async () => {

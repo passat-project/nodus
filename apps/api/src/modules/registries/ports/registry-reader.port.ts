@@ -88,8 +88,12 @@ export interface RegistryReader extends FilterTreeEvalCapability {
   /** Есть ли у пользователя право на просмотр хотя бы одного активного реестра. */
   hasAccessibleRegistry(actor: ProjectActor): Promise<boolean>;
 
-  /** Проверка права просмотра конкретного реестра для актора (views/export). */
-  canViewRegistry(registryId: string, actor: ProjectActor): Promise<boolean>;
+  /** Проверка права просмотра конкретного реестра для актора (views/export/formulas). */
+  canViewRegistry(
+    registryId: string,
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<boolean>;
 
   /** Проверка права актора на операцию в неархивном реестре (настройка шагов процессов/видов). */
   canAccessRegistryAction?(

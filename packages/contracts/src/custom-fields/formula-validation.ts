@@ -77,10 +77,40 @@ export function formulaAttributeNumbers(ast: FormulaNode): number[] {
         if (node.field !== undefined) numbers.add(node.field);
         if (node.filter) visit(node.filter);
         return;
+      case 'registry_lookup':
+        visit(node.lookup);
+        numbers.add(node.matchAttr);
+        if (node.upperAttr !== undefined) numbers.add(node.upperAttr);
+        numbers.add(node.returnAttr);
+        return;
       default:
         return;
     }
   };
   visit(ast);
   return [...numbers].sort((a, b) => a - b);
+}
+
+/** Все уникальные `registryId`, упоминаемые в узлах `registry_lookup` формулы. */
+export function formulaRegistryIds(ast: FormulaNode): string[] {
+  const ids = new Set<string>();
+  const visit = (node: FormulaNode): void => {
+    switch (node.kind) {
+      case 'op':
+      case 'call':
+        node.args.forEach(visit);
+        return;
+      case 'aggregate':
+        if (node.filter) visit(node.filter);
+        return;
+      case 'registry_lookup':
+        ids.add(node.registryId);
+        visit(node.lookup);
+        return;
+      default:
+        return;
+    }
+  };
+  visit(ast);
+  return [...ids];
 }

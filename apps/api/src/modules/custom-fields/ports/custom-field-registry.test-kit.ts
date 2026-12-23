@@ -11,7 +11,7 @@ import { CustomFieldRegistryProvider } from './custom-field-registry.provider.js
 export interface RegistryKit {
   registry: CustomFieldRegistryProvider;
   repository: { list: Mock; syncTargets: Mock };
-  mapper: { toDtos: Mock; toDto: Mock };
+  mapper: { toDtos: Mock; toDto: Mock; toCoreDefinitions: Mock };
   validator: { validate: Mock };
   defaults: { resolve: Mock };
   hydrator: { hydrate: Mock; hydrateMany: Mock };
@@ -46,7 +46,11 @@ export function makeRegistry(definitions: CustomFieldDefinition[]): RegistryKit 
     list: vi.fn(async () => []),
     syncTargets: vi.fn(async () => undefined),
   };
-  const mapper = { toDtos: vi.fn(async () => definitions), toDto: vi.fn() };
+  const mapper = {
+    toDtos: vi.fn(async () => definitions),
+    toDto: vi.fn(),
+    toCoreDefinitions: vi.fn(() => definitions),
+  };
   const validator = { validate: vi.fn(async (): Promise<CustomFieldIssue[]> => []) };
   const defaults = {
     resolve: vi.fn<(defs: readonly CustomFieldDefinition[]) => Promise<Record<string, unknown>>>(

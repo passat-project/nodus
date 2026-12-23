@@ -66,8 +66,10 @@ import {
 import {
   TaskFormulaRegistryCreatedHandler,
   TaskFormulaRegistryDeletedHandler,
+  TaskFormulaRegistryMetaHandler,
   TaskFormulaRegistryRunner,
   TaskFormulaRegistryUpdatedHandler,
+  TaskFormulaTypeVisibilityHandler,
 } from './events/formula-registry-source.handler.js';
 import { OverdueScanner } from './events/overdue.scanner.js';
 import { TaskCountersRepository } from './holders/task-counters.repository.js';
@@ -266,6 +268,8 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     TaskFormulaRegistryCreatedHandler,
     TaskFormulaRegistryUpdatedHandler,
     TaskFormulaRegistryDeletedHandler,
+    TaskFormulaRegistryMetaHandler,
+    TaskFormulaTypeVisibilityHandler,
   ],
 })
 export class TasksModule {}

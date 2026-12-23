@@ -11,6 +11,7 @@ import {
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../errors/domain-exception.js';
+import { safeIsoDateExpr } from './bi-query-date-sql.js';
 
 export {
   buildBiEntitySchema,
@@ -25,8 +26,6 @@ export {
 const NUMERIC_RE = '^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$';
 /** Регулярка UUID для безопасного каста JSONB-ссылок перед подзапросами имён. */
 const UUID_PG_RE = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
-/** Регулярка ISO-даты в JSONB (`YYYY-MM-DD`). */
-const ISO_DATE_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
 /** Таймаут SQL-запроса BI-конструктора (мс): защищает БД от тяжёлых агрегатов. */
 export const BI_QUERY_TIMEOUT_MS = 5000;
 /**
@@ -174,7 +173,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     if (def.type === 'money') {
       const amountText = Prisma.sql`(${jsonVal} ->> 'amount')`;
       const num = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'object' AND ${amountText} ~ ${NUMERIC_RE} THEN (${amountText})::numeric ELSE NULL END)`;
-      const curr = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'object' THEN NULLIF(btrim(${jsonVal} ->> 'currency'), '') ELSE NULL END)`;
+      const curr = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'object' THEN NULLIF(btrim(${jsonVal} ->> 'currencyId'), '') ELSE NULL END)`;
       return {
         key: field,
         label: def.name,
@@ -284,7 +283,8 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     }
 
     if (def.type === 'date') {
-      const labelExpr = Prisma.sql`(CASE WHEN ${textVal} ~ ${ISO_DATE_RE} THEN to_char(left(${textVal}, 10)::date, 'DD.MM.YYYY') ELSE ${textVal} END)`;
+      const safeDate = safeIsoDateExpr(textVal);
+      const labelExpr = Prisma.sql`COALESCE(to_char(${safeDate}, 'DD.MM.YYYY'), ${textVal})`;
       return {
         key: field,
         label: def.name,
