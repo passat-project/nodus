@@ -3,13 +3,11 @@ import {
   STEP_LIMITS,
   isCatalogStep,
   type CatalogStep,
-  type ProjectCompositionInput,
   type RecordSelection,
   type StepFailureReason,
   type StepFieldWrite,
   type StepPeople,
   type StepText,
-  type TransitionFormInput,
   type WorkflowNestedStep,
   type WorkflowStep,
 } from '@nodus/contracts';
@@ -18,7 +16,6 @@ import { AutomationContext } from '../../../../core/automation/automation-contex
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { DomainException } from '../../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../../core/events/event-bus.js';
-import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
 import type { StepFieldValues } from '../../../../core/ports/workflow-step-target.port.js';
 import type {
   ConditionHost,
@@ -32,12 +29,16 @@ import {
   FORMULA_CELLS,
   type FormulaCells,
 } from '../../../custom-fields/ports/formula-cells.port.js';
-import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../ports/process-catalog-reader.port.js';
-import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
+import {
+  ConditionEvaluator,
+  createConditionBatchCache,
+  type ConditionBatchCache,
+  type ConditionRuntime,
+} from '../conditions/evaluator.service.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { stepWriteValues } from './step-write-values.js';
 import {
@@ -54,11 +55,7 @@ import {
   runSetParticipantsStep,
   runTransitionRecordsStep,
 } from './step-runner.mutations.js';
-import {
-  createTasksStep,
-  type CreateTasksInput,
-  type CreateTasksServices,
-} from './create-tasks-step.js';
+import { createTasksStep, type CreateTasksServices } from './create-tasks-step.js';
 import { StepPickOptions } from './step-pick-options.service.js';
 import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import { ResolveCreationService } from '../../types/resolve-creation.service.js';
@@ -72,56 +69,18 @@ import {
 } from '../../../registries/ports/registry-step-writer.port.js';
 import { runRegistryStep } from './step-runner.registries.js';
 import { runNotifyStep, runPostMessageStep } from './step-runner.notices.js';
+import type {
+  StepOwner,
+  StepReportEntry,
+  StepRunContext,
+  StepTransitionFn,
+} from './step-runner.types.js';
 
-/** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
-export type StepTransitionFn = (
-  tx: TransactionClient,
-  record: { kind: 'task' | 'letter' | 'project'; id: string },
-  choice: TransitionChoice,
-  opts: { form?: TransitionFormInput; depth: number; runSteps: boolean; chain?: number },
-) => Promise<void>;
+export type { StepOwner, StepReportEntry, StepRunContext, StepTransitionFn };
 
-/** Кнопка-хозяин шагов (или правило #448). */
-export type StepOwner =
-  | { kind: 'button'; buttonKind: 'transition' | 'action'; id: string; name: string }
-  | { kind: 'rule'; id: string; name: string };
-
-export interface StepRunContext {
-  /** Запись, у которой нажали кнопку (для вложенных — запись цикла). */
-  host: ConditionHost;
-  /** Исходная запись-триггер всей цепочки шагов (сохраняется внутри `for_each`, #557). */
-  triggerHost?: ConditionHost;
-  /** Разделяемое состояние цепочки шагов (передача созданной задачи в следующий шаг, #557). */
-  state?: { lastCreatedTask?: { id: string; name: string } };
-  /** Нажавший; у правила — его владелец. */
-  actor: WorkflowActor;
-  /** Системное чтение хоста формулами (правила #448 и вложенные шаги `for_each`). */
-  trustHost?: boolean;
-  owner: StepOwner;
-  /** Глубина каскада «перевод → шаги цели». */
-  depth: number;
-  /** Глубина цепочки правил (#448/#1108): сколько правил подряд привело к
-   *  изменению. У шагов кнопки значение приходит из automation кнопки/правила
-   *  и проносится дальше (`via.kind='step'`), чтобы мост «правило → шаги →
-   *  правило» держал `RULE_LIMITS.chain`; `depth` кнопок — отдельный каскад. */
-  chain?: number;
-  /** «Запись события» правила (#463): задача, созданная из хозяина, у
-   *  событий «созданная задача получила итог / вернулась в работу». */
-  eventRecord?: { kind: 'task'; id: string };
-  /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
-  inputs?: Readonly<Record<string, CreateTasksInput>>;
-  /** Ввод элемента формы «Состав проекта» (#468) — только у кнопок проекта. */
-  projectComposition?: ProjectCompositionInput;
-  transition: StepTransitionFn;
-}
-
-/** Что сделал шаг — журнал запусков правил (#448) и тесты. */
-export interface StepReportEntry {
-  step: string;
-  kind: string;
-  skipped: boolean;
-  records: { kind: string; id: string }[];
-}
+/** Сквозной бюджет мутирующих операций на один запуск `StepRunner` (включая `for_each` и каскады),
+ *  чтобы длинная цепочка предсказуемо останавливалась до 10-секундного таймаута транзакции. */
+const STEP_OPS_BUDGET = 300;
 
 type Host = ConditionHost;
 
@@ -174,6 +133,8 @@ export class StepRunner {
       ...ctx,
       triggerHost: ctx.triggerHost ?? ctx.host,
       state: ctx.state ?? {},
+      sharedCache: ctx.sharedCache ?? createConditionBatchCache(),
+      budget: ctx.budget ?? { opsRemaining: STEP_OPS_BUDGET },
     };
     const report: StepReportEntry[] = [];
     let index = 0;
@@ -192,11 +153,14 @@ export class StepRunner {
     path: string,
     ctx: StepRunContext,
   ): Promise<StepReportEntry[]> {
+    const runtimeOpts: { trustHost?: boolean; sharedCache?: ConditionBatchCache } = {};
+    if (ctx.trustHost) runtimeOpts.trustHost = true;
+    if (ctx.sharedCache) runtimeOpts.sharedCache = ctx.sharedCache;
     const runtime = await this.conditions.runtime(
       tx,
       ctx.host,
       ctx.actor,
-      ctx.trustHost ? { trustHost: true } : undefined,
+      Object.keys(runtimeOpts).length > 0 ? runtimeOpts : undefined,
     );
     if (step.condition && !(await runtime.conditionPasses(step.condition))) {
       return [{ step: path, kind: step.kind, skipped: true, records: [] }];
@@ -207,6 +171,7 @@ export class StepRunner {
       people: this.people.bind(this),
       text: this.text.bind(this),
       failure: this.failure.bind(this),
+      consumeOps: this.consumeOps.bind(this),
     };
     return AutomationContext.run(via, async () => {
       switch (step.kind) {
@@ -231,7 +196,7 @@ export class StepRunner {
           return [created];
         }
         case 'create_folders_from_tree':
-          return [await runCreateFoldersFromTreeStep(this.targets, tx, step.kind, path, ctx)];
+          return [await runCreateFoldersFromTreeStep(this.targets, tx, step.kind, path, ctx, this)];
         case 'add_registry_row':
         case 'update_registry_row':
         case 'delete_registry_row':
@@ -273,6 +238,22 @@ export class StepRunner {
     return selection.excludeHost ? records.filter((record) => record.id !== ctx.host.id) : records;
   }
 
+  /** Списывает операции из сквозного бюджета запуска; при исчерпании — доменный отказ.
+   *  @internal — общая обвязка шагов (`step-runner.mutations.ts`, `step-runner.registries.ts`). */
+  async consumeOps(
+    tx: TransactionClient,
+    ctx: Pick<StepRunContext, 'host' | 'actor' | 'budget'>,
+    path: string,
+    kind: string,
+    count: number,
+  ): Promise<void> {
+    if (!ctx.budget || count <= 0) return;
+    ctx.budget.opsRemaining -= count;
+    if (ctx.budget.opsRemaining < 0) {
+      throw await this.failure(tx, ctx, path, kind, 'too_many_records', null);
+    }
+  }
+
   /** Значения полей шага: формулы считаются по записи-хозяину шага. */
   /** @internal — общая обвязка шагов (create-tasks-step.ts): `stepWriteValues`. */
   values(
@@ -280,7 +261,10 @@ export class StepRunner {
     writes: readonly StepFieldWrite[],
     path: string,
     kind: string,
-    ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost'>,
+    ctx: Pick<
+      StepRunContext,
+      'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost' | 'sharedCache'
+    >,
   ): Promise<StepFieldValues> {
     return stepWriteValues(
       {

@@ -127,6 +127,7 @@ export class LetterFieldsWriter {
           from: eventSafeValue(change.from),
           to: eventSafeValue(change.to),
         })),
+        formulaWrite: true,
         ...routing,
       },
       {

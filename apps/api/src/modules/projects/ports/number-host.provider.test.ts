@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { ProjectNumberHostProvider } from './number-host.provider.js';
 
-const TX = {} as TransactionClient;
+const TX = { $queryRaw: vi.fn(async () => []) } as unknown as TransactionClient;
 const ACTOR = { id: 'actor', permissions: [] };
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const NODE = '22222222-2222-4222-8222-222222222222';
@@ -158,5 +158,24 @@ describe('ProjectNumberHostProvider (#630): проекты и папки', () =>
     const { service } = setup();
     await expect(service.countWithoutNumber(tx, [TYPE, KIND], 'f-1')).resolves.toBe(6);
     await expect(service.countWithoutNumber(tx, [], 'f-1')).resolves.toBe(0);
+  });
+
+  it('lockAndCheckNumberEmpty: блокирует папку и проект и проверяет пустоту поля', async () => {
+    const { service, nodes, projects } = setup();
+    await expect(service.lockAndCheckNumberEmpty(TX, 'task', PROJECT, 'f-1')).resolves.toBe(false);
+    await expect(service.lockAndCheckNumberEmpty(TX, 'node', NODE, 'f-1')).resolves.toBe(true);
+    await expect(service.lockAndCheckNumberEmpty(TX, 'project', PROJECT, 'f-1')).resolves.toBe(
+      true,
+    );
+    nodes.findById.mockResolvedValueOnce({
+      id: NODE,
+      projectId: PROJECT,
+      customFields: { 'f-1': '1' },
+    } as never);
+    projects.findById.mockResolvedValueOnce({ id: PROJECT, customFields: { 'f-1': '2' } } as never);
+    await expect(service.lockAndCheckNumberEmpty(TX, 'node', NODE, 'f-1')).resolves.toBe(false);
+    await expect(service.lockAndCheckNumberEmpty(TX, 'project', PROJECT, 'f-1')).resolves.toBe(
+      false,
+    );
   });
 });

@@ -104,4 +104,7 @@ export interface RegistryReader extends FilterTreeEvalCapability {
     registryId: string,
     tx?: TransactionClient,
   ): Promise<{ id: string; name: string; form: AttributeForm } | null>;
+
+  /** Блокирует строку реестра (`FOR UPDATE`) перед оценкой правил автоматизации. */
+  lockRow?(tx: TransactionClient, rowId: string): Promise<void>;
 }

@@ -74,13 +74,23 @@ export interface ProcessCatalogReader {
   typeRefs(ids: readonly string[], opts?: { live?: boolean }): Promise<ProcessTypeRef[]>;
 
   /** Живые стадии маршрута по порядку (выбор стадии при создании/смене типа). */
-  liveStages(workflowId: string): Promise<CatalogStage[]>;
+  liveStages(workflowId: string, tx?: TransactionClient): Promise<CatalogStage[]>;
 
   /** Стадии по id пачкой, включая архивные (гидратация DTO: история живёт). */
   stagesByIds(ids: readonly string[]): Promise<CatalogStage[]>;
 
   /** Живая стадия по id (цель переноса, смена типа); архивная — null. */
-  findLiveStage(stageId: string): Promise<CatalogStage | null>;
+  findLiveStage(stageId: string, tx?: TransactionClient): Promise<CatalogStage | null>;
+
+  /** Берёт `FOR SHARE` на маршруте в активной транзакции и возвращает живую стадию
+   *  `preferredStageId` (или актуальную начальную `isInitial`, если `fallbackToInitial === true`).
+   *  Сериализует создание/смену типа сущности с параллельной публикацией маршрута. */
+  lockWorkflowAndStage?(
+    tx: TransactionClient,
+    workflowId: string,
+    preferredStageId: string,
+    fallbackToInitial?: boolean,
+  ): Promise<CatalogStage | null>;
 
   /** Стадии одного типа (с typeId/typeName) или всех живых типов категории —
    *  межтиповой фильтр «Тип · Статус»; счётчики считает модуль-владелец.

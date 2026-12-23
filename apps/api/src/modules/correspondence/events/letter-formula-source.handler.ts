@@ -9,6 +9,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -91,40 +92,41 @@ export class LetterFormulaTaskSourceHandler {
     const parsed = taskUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId, customFieldChanges: changes = [] } = parsed.data;
-    await this.txRunner.run(async (tx) => {
-      const { numbers, depth } =
-        changes.length > 0
-          ? await sourceNumbers(
-              this.cells,
-              'task',
-              taskId,
-              changes.map((change) => change.fieldId),
-              tx,
-            )
-          : { numbers: [], depth: 0 };
-      const hosts = [
-        ...new Set([
-          ...(await letterHostsBySystem(this.cells, 'task', taskId, tx)),
-          ...(await letterHosts(this.cells, 'task', taskId, numbers, tx)),
-          // Смена проекта меняет видимость ref-источника (Р7 «своё дерево»).
-          ...(parsed.data.projectId !== undefined &&
-          parsed.data.previousProjectId !== undefined &&
-          parsed.data.projectId !== parsed.data.previousProjectId
-            ? (await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx))
-                .filter((cell) => cell.hostKind === 'letter')
-                .map((cell) => cell.hostId)
-            : []),
-        ]),
-      ];
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { taskId, hosts: hosts.length },
-        'Пересчёт формул писем по значениям задачи',
-      );
-      for (const letterId of hosts) {
-        await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-      }
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const { numbers, depth } =
+          changes.length > 0
+            ? await sourceNumbers(
+                this.cells,
+                'task',
+                taskId,
+                changes.map((change) => change.fieldId),
+                tx,
+              )
+            : { numbers: [], depth: 0 };
+        const hosts = [
+          ...new Set([
+            ...(await letterHostsBySystem(this.cells, 'task', taskId, tx)),
+            ...(await letterHosts(this.cells, 'task', taskId, numbers, tx)),
+            ...(parsed.data.projectId !== undefined &&
+            parsed.data.previousProjectId !== undefined &&
+            parsed.data.projectId !== parsed.data.previousProjectId
+              ? (await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx))
+                  .filter((cell) => cell.hostKind === 'letter')
+                  .map((cell) => cell.hostId)
+              : []),
+          ]),
+        ];
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { taskId, hosts: hosts.length },
+          'Пересчёт формул писем по значениям задачи',
+        );
+        for (const letterId of hosts) {
+          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
+        }
+      }),
+    );
   }
 }
 
@@ -147,26 +149,28 @@ export class LetterFormulaProjectSourceHandler {
     if (!parsed.success) return;
     const { projectId } = parsed.data;
     const fieldIds = changedFieldIds(parsed.data.fields);
-    await this.txRunner.run(async (tx) => {
-      const { numbers, depth } =
-        fieldIds.length > 0
-          ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
-          : { numbers: [], depth: 0 };
-      const hosts = [
-        ...new Set([
-          ...(await letterHostsBySystem(this.cells, 'project', projectId, tx)),
-          ...(await letterHosts(this.cells, 'project', projectId, numbers, tx)),
-        ]),
-      ];
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { projectId, hosts: hosts.length },
-        'Пересчёт формул писем по значениям проекта',
-      );
-      for (const letterId of hosts) {
-        await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-      }
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const { numbers, depth } =
+          fieldIds.length > 0
+            ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
+            : { numbers: [], depth: 0 };
+        const hosts = [
+          ...new Set([
+            ...(await letterHostsBySystem(this.cells, 'project', projectId, tx)),
+            ...(await letterHosts(this.cells, 'project', projectId, numbers, tx)),
+          ]),
+        ];
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { projectId, hosts: hosts.length },
+          'Пересчёт формул писем по значениям проекта',
+        );
+        for (const letterId of hosts) {
+          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
+        }
+      }),
+    );
   }
 }
 
@@ -189,25 +193,27 @@ export class LetterFormulaNodeSourceHandler {
     if (!parsed.success) return;
     const { projectId, nodeId } = parsed.data;
     const fieldIds = changedFieldIds(parsed.data.fields);
-    await this.txRunner.run(async (tx) => {
-      const { numbers, depth } =
-        fieldIds.length > 0
-          ? await sourceNumbers(this.cells, 'node', nodeId, fieldIds, tx)
-          : { numbers: [], depth: 0 };
-      const hosts = [
-        ...new Set([
-          ...(await letterHostsBySystem(this.cells, 'node', nodeId, tx)),
-          ...(await letterHosts(this.cells, 'node', nodeId, numbers, tx)),
-        ]),
-      ];
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { projectId, nodeId, hosts: hosts.length },
-        'Пересчёт формул писем по значениям папки',
-      );
-      for (const letterId of hosts) {
-        await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-      }
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const { numbers, depth } =
+          fieldIds.length > 0
+            ? await sourceNumbers(this.cells, 'node', nodeId, fieldIds, tx)
+            : { numbers: [], depth: 0 };
+        const hosts = [
+          ...new Set([
+            ...(await letterHostsBySystem(this.cells, 'node', nodeId, tx)),
+            ...(await letterHosts(this.cells, 'node', nodeId, numbers, tx)),
+          ]),
+        ];
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { projectId, nodeId, hosts: hosts.length },
+          'Пересчёт формул писем по значениям папки',
+        );
+        for (const letterId of hosts) {
+          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
+        }
+      }),
+    );
   }
 }

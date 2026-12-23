@@ -22,13 +22,19 @@ import {
   type NumberIssue,
 } from '../../custom-fields/ports/number-issue.port.js';
 import type { ProjectActor, ProjectReader } from '../../projects/ports/project-reader.port.js';
-import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.port.js';
+import type {
+  CatalogStage,
+  ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
 import type { TaskHoldersService } from '../holders/task-holders.service.js';
 import type { TaskDeciders } from '../access/task-deciders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { resolvePhaseBStartBranch } from './task-create-branch.helper.js';
+import {
+  resolvePhaseBStartBranch,
+  resolveStartStageTimestamps,
+} from './task-create-branch.helper.js';
 import {
   finalizeCreatedNumbersAndTitle,
   resolveStartStageDeciders,
@@ -97,6 +103,8 @@ export interface TaskCreateDeps {
   press: WorkflowPress;
   projects: ProjectReader;
   policy: TaskCreatePolicy;
+  /** Каталог маршрутов для `FOR SHARE` блокировки маршрута и чтения живых стадий при создании задачи. */
+  catalog?: Partial<Pick<ProcessCatalogReader, 'lockWorkflowAndStage' | 'liveStages'>>;
   /**
    * Движок нужен только запрошенной цели перехода (дверь создания с канбана).
    * Шаг «Создать задачи по шаблону» его не передаёт — и не должен: движок
@@ -153,6 +161,7 @@ export async function createTaskInTx(
     projectId: body.projectId ?? null,
     parentId: body.parentId ?? null,
     customFields,
+    actor: plan.actor,
   });
   const numberPlan = await deps.numbers.planOnCreate(tx, numberTarget, {
     source: 'create',
@@ -200,16 +209,17 @@ export async function createTaskInTx(
   if (body.parentId && typeof deps.repo.lock === 'function') {
     if (typeof deps.repo.lockTree === 'function') await deps.repo.lockTree(tx);
     await deps.repo.lock(tx, body.parentId);
-    if (typeof deps.repo.findWithParticipants === 'function') {
-      const parent = await deps.repo.findWithParticipants(body.parentId, tx);
-      if (parent.systemState === 'closed') {
-        throw new DomainException(
-          ErrorCode.TASK_PARENT_CLOSED,
-          'Parent task is closed',
-          { parentId: body.parentId },
-          409,
-        );
-      }
+    const parent =
+      typeof deps.repo.findWithParticipants === 'function'
+        ? await deps.repo.findWithParticipants(body.parentId, tx)
+        : null;
+    if (parent?.systemState === 'closed') {
+      throw new DomainException(
+        ErrorCode.TASK_PARENT_CLOSED,
+        'Parent task is closed',
+        { parentId: body.parentId },
+        409,
+      );
     }
   }
   // Фаза B выбора ветки старта (#1808 Р8): если у маршрута есть ветки с
@@ -248,12 +258,32 @@ export async function createTaskInTx(
       Boolean(activeForm.titleFormula) ||
       body.title.trim().length === 0);
   const createBody = needsAutoTitle ? { ...body, title: type.name.slice(0, 200) } : body;
-  const stageOrder = await deps.repo.stageKeyAt(tx, startStage.id, 0);
+  // Сериализуем создание задачи с параллельной публикацией маршрута (`FOR SHARE`).
+  const lockedStartStage =
+    (await deps.catalog?.lockWorkflowAndStage?.(tx, type.workflowId, startStage.id, true)) ??
+    startStage;
+  const stageDrifted =
+    lockedStartStage.id !== startStage.id ||
+    lockedStartStage.systemState !== startStage.systemState ||
+    lockedStartStage.outcome !== startStage.outcome ||
+    lockedStartStage.sortOrder !== startStage.sortOrder ||
+    Boolean(lockedStartStage.resultIssued) !== Boolean(startStage.resultIssued);
+  const effectiveStages = stageDrifted
+    ? ((await deps.catalog?.liveStages?.(type.workflowId, tx)) ??
+      plan.workflowStages
+        ?.filter((stage) => stage.id !== startStage.id || lockedStartStage.id === startStage.id)
+        .map((stage) => (stage.id === lockedStartStage.id ? lockedStartStage : stage)))
+    : undefined;
+  const { completedAt: effectiveCompletedAt, resultIssuedAt: effectiveResultIssuedAt } =
+    stageDrifted
+      ? resolveStartStageTimestamps(lockedStartStage, type.workflowId, effectiveStages, new Date())
+      : { completedAt, resultIssuedAt };
+  const stageOrder = await deps.repo.stageKeyAt(tx, lockedStartStage.id, 0);
   const created = await deps.repo.create(
     taskCreateData(createBody, {
       typeId,
       workflowId: type.workflowId,
-      initial: startStage,
+      initial: lockedStartStage,
       stageOrder,
       creatorId: plan.authorId,
       assigneeId: plan.assigneeId,
@@ -262,8 +292,8 @@ export async function createTaskInTx(
       fieldLocks: plan.fieldLocks,
       confidential: plan.confidential,
       creationBranchId,
-      completedAt,
-      resultIssuedAt,
+      completedAt: effectiveCompletedAt,
+      resultIssuedAt: effectiveResultIssuedAt,
     }),
     tx,
   );
@@ -279,12 +309,12 @@ export async function createTaskInTx(
     issueNumbers: (t, id) => numberPlan.issue(t, id),
     needsAutoTitle,
     activeForm,
-    startStageName: startStage.name,
+    startStageName: lockedStartStage.name,
     assigneeId: plan.assigneeId,
     authorId: plan.authorId,
     actor: plan.actor,
   });
-  let finalStage: { id: string; systemState: string; outcome: string | null } = startStage;
+  let finalStage: { id: string; systemState: string; outcome: string | null } = lockedStartStage;
   if (!targetIsInitial && requested) {
     if (!deps.engine) {
       throw new Error('Task creation requests a stage, but the workflow engine is not provided');
@@ -297,7 +327,7 @@ export async function createTaskInTx(
   const wrongStage = requested && 'stageId' in requested && finalStage.id !== requested.stageId;
   if (wrongStage) {
     throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Transition not allowed', {
-      fromStageName: startStage.name,
+      fromStageName: lockedStartStage.name,
     });
   }
   // Для закрытого стартового статуса (`closed`, #1808 Р8) раунд сбора не стартуем и решающих нет.
@@ -317,7 +347,7 @@ export async function createTaskInTx(
     tx,
     targetIsInitial,
     finalSystemState: finalStage.systemState,
-    startStage,
+    startStage: lockedStartStage,
     task,
     authorId: plan.authorId,
     assigneeId: plan.assigneeId,

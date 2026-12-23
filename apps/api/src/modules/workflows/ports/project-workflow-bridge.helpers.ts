@@ -78,7 +78,7 @@ export function remapBridgeJsonIds(
   if (!raw || typeof raw !== 'object') return raw;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (key === 'stageId' && typeof value === 'string') {
+    if ((key === 'stageId' || key === 'toStageId') && typeof value === 'string') {
       out[key] = stageIdMap.get(value) ?? value;
     } else if (key === 'transitionId' && typeof value === 'string') {
       out[key] = transitionIdMap.get(value) ?? value;

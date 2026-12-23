@@ -80,6 +80,20 @@ export function migrationGaps(error: unknown): Record<string, number> {
   if (!(error instanceof ApiError) || error.code !== ErrorCode.WORKFLOW_MIGRATION_REQUIRED) {
     return {};
   }
-  const stages = (error.details?.stages ?? []) as { stageId: string; count: number }[];
-  return Object.fromEntries(stages.map((s) => [s.stageId, s.count]));
+  const stages = (error.details?.stages ?? []) as { stageId: string; count?: number }[];
+  return Object.fromEntries(stages.map((s) => [s.stageId, s.count ?? 0]));
+}
+
+/** Идентификаторы удаляемых стадий, для которых сервер обязательно требует перенос
+ *  (даже если видимый счётчик равен 0). */
+export function migrationRequiredIds(error: unknown): string[] {
+  if (!(error instanceof ApiError) || error.code !== ErrorCode.WORKFLOW_MIGRATION_REQUIRED) {
+    return [];
+  }
+  const explicit = error.details?.requiredMigrationIds;
+  if (Array.isArray(explicit)) {
+    return explicit.filter((id): id is string => typeof id === 'string');
+  }
+  const stages = (error.details?.stages ?? []) as { stageId?: string }[];
+  return stages.map((s) => s.stageId).filter((id): id is string => typeof id === 'string');
 }

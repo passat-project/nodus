@@ -8,6 +8,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
@@ -46,12 +47,10 @@ export class TaskRelationFormulaHandler {
     if (!parsed.success) return;
     const { taskId } = parsed.data;
     this.logger.debug({ taskId }, 'Пересчёт формул задачи после смены связей');
-    await this.txRunner.run((tx) =>
-      // Связь эмитится по ОБЕИМ сторонам с одним актёром: вторая может быть
-      // ему невидима (конфиденциальная) — каскадный вход без актёра в
-      // аудитории (security #632); свежесть своей стороны закрывает прямое
-      // relation_changed своей аудитории и ответ мутации.
-      this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1),
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run((tx) =>
+        this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1),
+      ),
     );
   }
 }
@@ -75,11 +74,16 @@ export class TaskCreatedFormulaSourceHandler {
     if (!parsed.success) return;
     const { taskId, parentId, nodeId } = parsed.data;
     this.logger.debug({ taskId, parentId, nodeId }, 'Пересчёт формул после создания задачи');
-    await this.txRunner.run(async (tx) => {
-      await recalcSubtaskParents(this.formulas, this.cells, tx, event.actorId ?? null, [parentId]);
-      // Задача вошла в выборку «задачи папки»: агрегаты соседей изменились.
-      await recalcNodeTaskConsumers(this.formulas, this.cells, tx, event.actorId ?? null, [nodeId]);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        await recalcSubtaskParents(this.formulas, this.cells, tx, event.actorId ?? null, [
+          parentId,
+        ]);
+        await recalcNodeTaskConsumers(this.formulas, this.cells, tx, event.actorId ?? null, [
+          nodeId,
+        ]);
+      }),
+    );
   }
 }
 
@@ -102,28 +106,29 @@ export class TaskDeletedFormulaSourceHandler {
     if (!parsed.success) return;
     const { taskId, parentId, nodeId } = parsed.data;
     this.logger.debug({ taskId, parentId, nodeId }, 'Формулы после удаления задачи');
-    await this.txRunner.run(async (tx) => {
-      // «Смерть связей» (Р4): ячейки удалённой задачи живыми не остаются.
-      await this.cells.cleanupHost(tx, 'task', taskId);
-      // Потребители значений/системных полей удалённой задачи: источник
-      // стал недоступен — их ячейки пересчитываются, а не висят протухшими
-      // (префикс `v:task:<id>:` находит все номера одним запросом).
-      const refs = [
-        ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
-        ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
-        ...(await this.cells.dependentCellsByDepKey(`parent:task:${taskId}`, tx)),
-      ];
-      await recalcTaskHosts(
-        this.formulas,
-        tx,
-        event.actorId ?? null,
-        taskHosts(refs).filter((hostId) => hostId !== taskId),
-        1,
-      );
-      await recalcSubtaskParents(this.formulas, this.cells, tx, event.actorId ?? null, [parentId]);
-      // Задача вышла из выборки «задачи папки»: агрегаты соседей изменились.
-      await recalcNodeTaskConsumers(this.formulas, this.cells, tx, event.actorId ?? null, [nodeId]);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        await this.cells.cleanupHost(tx, 'task', taskId);
+        const refs = [
+          ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`parent:task:${taskId}`, tx)),
+        ];
+        await recalcTaskHosts(
+          this.formulas,
+          tx,
+          event.actorId ?? null,
+          taskHosts(refs).filter((hostId) => hostId !== taskId),
+          1,
+        );
+        await recalcSubtaskParents(this.formulas, this.cells, tx, event.actorId ?? null, [
+          parentId,
+        ]);
+        await recalcNodeTaskConsumers(this.formulas, this.cells, tx, event.actorId ?? null, [
+          nodeId,
+        ]);
+      }),
+    );
   }
 }
 
@@ -146,12 +151,14 @@ class TaskSystemFieldRunner {
   async run(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const taskId = event.payload.taskId;
     if (typeof taskId !== 'string') return;
-    await this.txRunner.run(async (tx) => {
-      await this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1);
-      const refs = await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx);
-      const hosts = taskHosts(refs).filter((hostId) => hostId !== taskId);
-      await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        await this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1);
+        const refs = await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx);
+        const hosts = taskHosts(refs).filter((hostId) => hostId !== taskId);
+        await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, 1);
+      }),
+    );
   }
 }
 
@@ -194,8 +201,10 @@ export class TaskTypeFormulaHandler {
     const parsed = taskEventBaseSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId } = parsed.data;
-    await this.txRunner.run((tx) =>
-      this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1),
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run((tx) =>
+        this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1),
+      ),
     );
   }
 }

@@ -169,6 +169,8 @@ export const letterUpdatedPayloadSchema = z.object({
     .array(z.uuid())
     .max(Math.max(LETTER_LIMITS.files, LETTER_LIMITS.mailFiles) + 3)
     .optional(),
+  /** Запись выполнена фоновым пересчётом формулы (игнорируется правилами с `onAutomation: false`). */
+  formulaWrite: z.boolean().optional(),
   audience: z.array(z.uuid()).optional(),
   realtimeBroadcast: z.boolean().optional(),
 });

@@ -9,6 +9,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -49,17 +50,19 @@ export class LetterFormulaTaskSystemRunner {
     const parsed = taskEventBaseSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId } = parsed.data;
-    await this.txRunner.run(async (tx) => {
-      const hosts = await letterHostsOfSource(this.cells, 'task', taskId, tx);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { taskId, hosts: hosts.length },
-        'Пересчёт формул писем по системным полям',
-      );
-      for (const letterId of hosts) {
-        await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], 1);
-      }
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const hosts = await letterHostsOfSource(this.cells, 'task', taskId, tx);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { taskId, hosts: hosts.length },
+          'Пересчёт формул писем по системным полям',
+        );
+        for (const letterId of hosts) {
+          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], 1);
+        }
+      }),
+    );
   }
 }
 
@@ -100,17 +103,19 @@ export class LetterFormulaDeletedSourceHandler {
     const parsed = taskDeletedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId } = parsed.data;
-    await this.txRunner.run(async (tx) => {
-      const hosts = await letterHostsOfSource(this.cells, 'task', taskId, tx, true);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { taskId, hosts: hosts.length },
-        'Пересчёт формул писем после удаления задачи',
-      );
-      for (const letterId of hosts) {
-        await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], 1);
-      }
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const hosts = await letterHostsOfSource(this.cells, 'task', taskId, tx, true);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { taskId, hosts: hosts.length },
+          'Пересчёт формул писем после удаления задачи',
+        );
+        for (const letterId of hosts) {
+          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], 1);
+        }
+      }),
+    );
   }
 }
 
@@ -133,16 +138,18 @@ export class LetterFormulaNodeDeletedSourceHandler {
     const parsed = projectNodeDeletedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { nodeId } = parsed.data;
-    await this.txRunner.run(async (tx) => {
-      const hosts = await letterHostsOfSource(this.cells, 'node', nodeId, tx, true);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { nodeId, hosts: hosts.length },
-        'Пересчёт формул писем после удаления папки',
-      );
-      for (const letterId of hosts) {
-        await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], 1);
-      }
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const hosts = await letterHostsOfSource(this.cells, 'node', nodeId, tx, true);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { nodeId, hosts: hosts.length },
+          'Пересчёт формул писем после удаления папки',
+        );
+        for (const letterId of hosts) {
+          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], 1);
+        }
+      }),
+    );
   }
 }

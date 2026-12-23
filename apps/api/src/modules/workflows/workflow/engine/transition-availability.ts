@@ -15,7 +15,9 @@ import {
   effectiveTargetId,
   evaluateValidators,
   outgoingTransitions,
+  passesActorConditions,
   passesConditions,
+  passesDataConditions,
   type AsyncConditionPass,
   type AsyncValidatorReason,
   type TargetContext,
@@ -78,7 +80,7 @@ export function transitionOptions(
       const target = stageOf(effectiveTargetId(t, subject.facts, workflow.stages, ctx));
       const blockedBy = [
         ...evaluateValidators(t.rules, subject.facts, gates?.validatorReason),
-        ...vacancyReasons(t, subject, gates?.conditionsPass),
+        ...vacancyReasons(t, subject),
       ];
       return {
         id: t.id,
@@ -132,7 +134,7 @@ export function actionOptions(
       // оговорка: условия, прошедшие асинхронно, вакансию снимают.
       const blockedBy = [
         ...evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
-        ...vacancyReasons(action, subject, gates?.conditionsPass),
+        ...vacancyReasons(action, subject),
       ];
       return {
         id: action.id,
@@ -163,19 +165,23 @@ export function canShow(
   // обычные условия «кто»; кнопка видна, пока отметка не сдана.
   if (subject.pressTransitionIds?.has(transition.id)) return true;
   if (conditionsWithoutBypass(transition.rules, subject, conditionsPass)) return true;
-  if (subject.vacantDeciderTransitionIds?.has(transition.id)) return subject.canOverrideGates;
+  if (
+    subject.vacantDeciderTransitionIds?.has(transition.id) &&
+    passesDataConditions(transition.rules, conditionsPass)
+  ) {
+    return subject.canOverrideGates;
+  }
   return subject.bypassConditions;
 }
 
-/** Причины вакансии: только если условия не прошли иначе (актор не решающий
- *  по роли/праву). */
+/** Причины вакансии: только если условия актора не прошли иначе (условия данных
+ *  `records`/`formula` не снимают блокировку вакансии решающего). */
 export function vacancyReasons(
   transition: { id: string; rules: WorkflowTransitionRules },
   subject: AvailabilitySubject,
-  conditionsPass?: AsyncConditionPass,
 ): { kind: 'decider_vacant' }[] {
   if (!subject.vacantDeciderTransitionIds?.has(transition.id)) return [];
-  return conditionsWithoutBypass(transition.rules, subject, conditionsPass)
+  return passesActorConditions(transition.rules, { ...subject, bypassConditions: false })
     ? []
     : [{ kind: 'decider_vacant' }];
 }

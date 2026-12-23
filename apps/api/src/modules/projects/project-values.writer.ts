@@ -203,6 +203,7 @@ export class ProjectValuesWriter {
           from: eventValue(change.from),
           to: eventValue(change.to),
         })),
+        ...(opts.trusted !== false ? { formulaWrite: true } : {}),
         // Адресная рассылка участникам проекта (#632): без аудитории gateway
         // молча выбрасывает событие — правка атрибутов папки и пересчёт её
         // формул не видны никому (дерево и формулы наследников до F5).

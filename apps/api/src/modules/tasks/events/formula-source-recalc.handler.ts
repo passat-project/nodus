@@ -8,6 +8,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
@@ -44,26 +45,29 @@ export class TaskFormulaProjectSourceHandler {
     if (!parsed.success) return;
     const { projectId } = parsed.data;
     const fieldIds = changedFieldIds(parsed.data.fields);
-    await this.txRunner.run(async (tx) => {
-      // Системные поля проекта (название/статус/даты/руководитель) меняются
-      // и без атрибутов — ключ `system:project` покрывает их (Р4).
-      const systemRefs = await this.cells.dependentCellsByDepKey(`system:project:${projectId}`, tx);
-      const { numbers, depth } =
-        fieldIds.length > 0
-          ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
-          : { numbers: [], depth: 0 };
-      const valueRefs =
-        numbers.length > 0
-          ? await this.cells.dependentCellsByValues('project', projectId, numbers, tx)
-          : [];
-      const hosts = taskHosts([...systemRefs, ...valueRefs]);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { projectId, hosts: hosts.length },
-        'Пересчёт формул задач по значениям проекта',
-      );
-      await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, depth + 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const systemRefs = await this.cells.dependentCellsByDepKey(
+          `system:project:${projectId}`,
+          tx,
+        );
+        const { numbers, depth } =
+          fieldIds.length > 0
+            ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
+            : { numbers: [], depth: 0 };
+        const valueRefs =
+          numbers.length > 0
+            ? await this.cells.dependentCellsByValues('project', projectId, numbers, tx)
+            : [];
+        const hosts = taskHosts([...systemRefs, ...valueRefs]);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { projectId, hosts: hosts.length },
+          'Пересчёт формул задач по значениям проекта',
+        );
+        await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, depth + 1);
+      }),
+    );
   }
 }
 
@@ -86,24 +90,26 @@ export class TaskFormulaNodeSourceHandler {
     if (!parsed.success) return;
     const { projectId, nodeId } = parsed.data;
     const fieldIds = changedFieldIds(parsed.data.fields);
-    await this.txRunner.run(async (tx) => {
-      const systemRefs = await this.cells.dependentCellsByDepKey(`system:node:${nodeId}`, tx);
-      const { numbers, depth } =
-        fieldIds.length > 0
-          ? await sourceNumbers(this.cells, 'node', nodeId, fieldIds, tx)
-          : { numbers: [], depth: 0 };
-      const valueRefs =
-        numbers.length > 0
-          ? await this.cells.dependentCellsByValues('node', nodeId, numbers, tx)
-          : [];
-      const hosts = taskHosts([...systemRefs, ...valueRefs]);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { projectId, nodeId, hosts: hosts.length },
-        'Пересчёт формул задач по значениям папки',
-      );
-      await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, depth + 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const systemRefs = await this.cells.dependentCellsByDepKey(`system:node:${nodeId}`, tx);
+        const { numbers, depth } =
+          fieldIds.length > 0
+            ? await sourceNumbers(this.cells, 'node', nodeId, fieldIds, tx)
+            : { numbers: [], depth: 0 };
+        const valueRefs =
+          numbers.length > 0
+            ? await this.cells.dependentCellsByValues('node', nodeId, numbers, tx)
+            : [];
+        const hosts = taskHosts([...systemRefs, ...valueRefs]);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { projectId, nodeId, hosts: hosts.length },
+          'Пересчёт формул задач по значениям папки',
+        );
+        await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, depth + 1);
+      }),
+    );
   }
 }
 
@@ -127,16 +133,18 @@ class TaskFormulaTreeRunner {
   async run(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const projectId = event.payload.projectId;
     if (typeof projectId !== 'string') return;
-    await this.txRunner.run(async (tx) => {
-      const refs = await this.cells.dependentCellsByDepKey(`tree:project:${projectId}`, tx);
-      const hosts = taskHosts(refs);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { projectId, hosts: hosts.length },
-        'Пересчёт формул задач по структуре проекта',
-      );
-      await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const refs = await this.cells.dependentCellsByDepKey(`tree:project:${projectId}`, tx);
+        const hosts = taskHosts(refs);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { projectId, hosts: hosts.length },
+          'Пересчёт формул задач по структуре проекта',
+        );
+        await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, 1);
+      }),
+    );
   }
 }
 
@@ -191,18 +199,20 @@ export class TaskFormulaNodeDeletedSourceHandler {
     const parsed = projectNodeDeletedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { projectId, nodeId } = parsed.data;
-    await this.txRunner.run(async (tx) => {
-      const refs = [
-        ...(await this.cells.dependentCellsByDepPrefix(`v:node:${nodeId}:`, tx)),
-        ...(await this.cells.dependentCellsByDepKey(`system:node:${nodeId}`, tx)),
-      ];
-      const hosts = taskHosts(refs);
-      if (hosts.length === 0) return;
-      this.logger.debug(
-        { projectId, nodeId, hosts: hosts.length },
-        'Формулы задач после удаления папки',
-      );
-      await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const refs = [
+          ...(await this.cells.dependentCellsByDepPrefix(`v:node:${nodeId}:`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`system:node:${nodeId}`, tx)),
+        ];
+        const hosts = taskHosts(refs);
+        if (hosts.length === 0) return;
+        this.logger.debug(
+          { projectId, nodeId, hosts: hosts.length },
+          'Формулы задач после удаления папки',
+        );
+        await recalcTaskHosts(this.formulas, tx, event.actorId ?? null, hosts, 1);
+      }),
+    );
   }
 }

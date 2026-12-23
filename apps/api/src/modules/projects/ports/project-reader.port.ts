@@ -68,8 +68,9 @@ export interface ProjectReader extends FilterTreeEvalCapability {
   /** Служебные ссылки проектов с эффективным шифром (без фильтра видимости — для индексации, #1774). */
   refs?(ids: readonly string[]): Promise<ProjectRef[]>;
 
-  /** Множества видимости задач актёра; флаг выключен — оба пусты. */
-  viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope>;
+  /** Множества видимости задач актёра; флаг выключен — оба пусты. При передаче `tx`
+   *  промах кэша читается в этой же транзакции, без захвата лишнего соединения пула. */
+  viewScopeFor(actor: ProjectActor, tx?: TransactionClient): Promise<ProjectViewScope>;
 
   /** То же без TTL-кэша (#646): путь ЗАПИСИ значения-ссылки не должен
    *  принимать узел проекта, только что ушедшего в секретные, из-за
@@ -154,6 +155,9 @@ export interface ProjectReader extends FilterTreeEvalCapability {
    *  удаление пустого узла и параллельное назначение задачи дают висячий
    *  `tasks.node_id` — задача исчезает из дерева. */
   lockNodeStructure(tx: TransactionClient, projectId: string): Promise<void>;
+
+  /** Блокирует строку узла структуры (`FOR UPDATE`) для сериализации правил автоматизации. */
+  lockNode?(tx: TransactionClient, nodeId: string): Promise<void>;
 
   /** Лок строки проекта на время транзакции задачи (#541): смена видимости
    *  open→secret ждёт коммита, а задача не рождается/не меняет исполнителя

@@ -166,6 +166,8 @@ export class WorkflowEditorService {
     const refs = workflow.publishedById
       ? await this.profiles.findRefs([workflow.publishedById], undefined)
       : [];
+    const requireAllRemovedStageMigrations =
+      category === 'project' && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
     return {
       id: workflowId,
       typeIds,
@@ -184,6 +186,7 @@ export class WorkflowEditorService {
         workflow.startBranches,
       ),
       stageEntityCounts,
+      ...(requireAllRemovedStageMigrations ? { requireAllRemovedStageMigrations: true } : {}),
     };
   }
 
@@ -217,7 +220,7 @@ export class WorkflowEditorService {
       // Форма создания и привязки атрибутов проверяются против типов маршрута (#432, #856).
       const typeIds = await this.typeIdsFor(workflowId, category, tx);
       const typeRows =
-        category !== 'project' && typeIds.length > 0 ? await this.types.findByIds(typeIds) : [];
+        category !== 'project' && typeIds.length > 0 ? await this.types.findByIds(typeIds, tx) : [];
       // Маршрут может обслуживать несколько типов: привязки проверяются по
       // всем (пересечение), нумерация нужна каждому типу, который реально
       // пойдёт по маршруту (#646).
@@ -276,14 +279,13 @@ export class WorkflowEditorService {
         tx,
       );
       // Для маршрута проекта без `project.view_secret` требуем указать целевую стадию
-      // переноса для ЛЮБОЙ удаляемой стадии (без оракула числа/наличия секретных проектов)
-      // и возвращаем в ошибке только видимый счётчик (`visibleCounts`).
+      // переноса для ЛЮБОЙ удаляемой стадии и отдаём единый контракт `count` + `requiredMigrationIds`.
       const hideSecretProjectCounts =
         category === 'project' && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
       const gaps = hideSecretProjectCounts
         ? plan.stageArchives
             .filter((a) => !body.migrations.some((m) => m.fromStageId === a.stageId))
-            .map((a) => ({ stageId: a.stageId, taskCount: 0 }))
+            .map((a) => ({ stageId: a.stageId, count: 0 }))
         : missingMigrations(plan);
       if (gaps.length > 0) {
         const stages = hideSecretProjectCounts
@@ -295,19 +297,22 @@ export class WorkflowEditorService {
               );
               return gaps.map((g) => ({
                 stageId: g.stageId,
-                taskCount: visibleCounts[g.stageId] ?? 0,
+                count: visibleCounts[g.stageId] ?? 0,
               }));
             })()
           : gaps;
         throw new DomainException(
           ErrorCode.WORKFLOW_MIGRATION_REQUIRED,
           'Archived stages still have tasks',
-          { stages },
+          {
+            stages,
+            requiredMigrationIds: stages.map((s) => s.stageId),
+          },
         );
       }
 
       const now = new Date();
-      const created = await this.apply(tx, workflowId, body.document, plan, now);
+      const created = await this.apply(tx, workflowId, body.document, plan, loaded, now);
       // Резолв `new:*` веток старта и слияние раскладки холста (#378, #1808 Р5).
       const { startBranchIds, resolvedBranches, layout } = resolveBranchesAndLayout({
         document: body.document,
@@ -334,10 +339,9 @@ export class WorkflowEditorService {
               rules: resolveRuleRefs(body.document.rules, created.resolve) as Prisma.InputJsonValue,
             }),
       });
-      const moves = plan.moves.map((m) => ({
-        fromStageId: m.fromStageId,
-        toStageId: created.resolve(m.toDocId)!,
-      }));
+      // Включаем в `moves` все архивируемые стадии (с явной или fallback-целью из `apply`),
+      // чтобы фоновый перенос подобрал сущности, успевшие попасть в стадию в окне гонки.
+      const moves = created.archiveMoves;
       await this.eventBus.emit(
         tx,
         WORKFLOW_EVENTS.PUBLISHED,
@@ -449,12 +453,13 @@ export class WorkflowEditorService {
     return publishSnapshot(tx, loaded, category, this.adapters);
   }
 
-  /** Применение плана: создание (new:* → uuid), правки, архив. */
+  /** Применение плана: создание (new:* → uuid), правки, архив с записью цели переноса. */
   private async apply(
     tx: TransactionClient,
     workflowId: string,
     document: WorkflowDocument,
     plan: WorkflowPublishPlan,
+    loaded: LoadedWorkflow,
     now: Date,
   ) {
     const stages = new Map<string, string>();
@@ -490,7 +495,26 @@ export class WorkflowEditorService {
     for (const { transitionId } of plan.transitionArchives) {
       await this.writes.archiveTransition(tx, transitionId, now);
     }
-    for (const { stageId } of plan.stageArchives) await this.writes.archiveStage(tx, stageId, now);
+    // Для каждой архивируемой стадии вычисляем живую цель переноса (из явной миграции
+    // либо fallback того же этапа / начальной стадии) и сохраняем в `migratedToStageId`.
+    const explicitMoveMap = new Map(
+      plan.moves.map((m) => [m.fromStageId, resolve(m.toDocId) ?? null]),
+    );
+    const loadedStageById = new Map(loaded.stages.map((s) => [s.id, s]));
+    const fallbackTargetFor = (stageId: string): string | null => {
+      const archived = loadedStageById.get(stageId);
+      const sameState = archived
+        ? document.stages.find((s) => s.systemState === archived.systemState)
+        : undefined;
+      const pickedDoc = sameState ?? document.stages.find((s) => s.isInitial) ?? document.stages[0];
+      return pickedDoc ? (resolve(pickedDoc.id) ?? null) : null;
+    };
+    const archiveMoves: Array<{ fromStageId: string; toStageId: string }> = [];
+    for (const { stageId } of plan.stageArchives) {
+      const targetStageId = explicitMoveMap.get(stageId) ?? fallbackTargetFor(stageId);
+      await this.writes.archiveStage(tx, stageId, now, targetStageId);
+      if (targetStageId) archiveMoves.push({ fromStageId: stageId, toStageId: targetStageId });
+    }
 
     // Действия (#633) — вынесено в publish-actions.ts (лимит размера файла).
     const actions = await applyActionPlan({
@@ -502,7 +526,7 @@ export class WorkflowEditorService {
       stages,
       now,
     });
-    return { stages, transitions, actions, resolve };
+    return { stages, transitions, actions, resolve, archiveMoves };
   }
 
   /** Типы-владельцы маршрута: для проектов читаем `projectTypes()` через порт (I3),
@@ -513,7 +537,7 @@ export class WorkflowEditorService {
     tx?: TransactionClient,
   ): Promise<string[]> {
     if (category === 'project') {
-      const projectTypes = await this.nodeKinds.projectTypes();
+      const projectTypes = await this.nodeKinds.projectTypes(tx);
       return projectTypes.filter((type) => type.workflowId === workflowId).map((type) => type.id);
     }
     return this.workflows.typeIdsOf(workflowId, tx);

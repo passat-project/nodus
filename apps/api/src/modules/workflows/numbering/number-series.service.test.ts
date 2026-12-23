@@ -241,21 +241,45 @@ describe('NumberSeriesService (#55 → #630, модель v3)', () => {
     expect(sqlOf(tx).values).toContain(10);
   });
 
-  it('следующий номер: счёт создаётся/двигается на next − шаг', async () => {
-    const tx = txOf({ series: IZM_SERIES, rows: [{ last_value: 1040 }] });
+  it('следующий номер: счёт создаётся/двигается на next − шаг и защищает maxIssuedSeq при step > 1', async () => {
+    const tx = txOf({ series: IZM_SERIES });
+    tx.$queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ max_seq: 0 }])
+      .mockResolvedValueOnce([{ last_value: 1040 }]);
     const result = await new NumberSeriesService().setNext(tx, SERIES_ID, {
       hits: [],
       nextValue: 1041,
     });
     expect(result).toEqual({ lastValue: 1040 });
-    expect(sqlOf(tx).values).toContain(1040);
-    const stepped = txOf({ series: { ...IZM_SERIES, step: 10 }, rows: [{ last_value: 45 }] });
+    expect(sqlOf(tx, 2).values).toContain(1040);
+
+    const stepped = txOf({ series: { ...IZM_SERIES, step: 10 } });
+    stepped.$queryRaw
+      .mockResolvedValueOnce([{ last_value: 50 }])
+      .mockResolvedValueOnce([{ max_seq: 50 }])
+      .mockResolvedValueOnce([{ last_value: 45 }]);
     await new NumberSeriesService().setNext(stepped, SERIES_ID, { hits: [], nextValue: 55 });
-    expect(sqlOf(stepped).values).toContain(45);
+    expect(sqlOf(stepped, 2).values).toContain(45);
+
+    // Повторный setNext(50) после setNext(55) (где last_value стал 45, но max_seq=50) -> 409!
+    const rollback = txOf({ series: { ...IZM_SERIES, step: 10 } });
+    rollback.$queryRaw
+      .mockResolvedValueOnce([{ last_value: 45 }])
+      .mockResolvedValueOnce([{ max_seq: 50 }]);
+    await expect(
+      new NumberSeriesService().setNext(rollback, SERIES_ID, { hits: [], nextValue: 50 }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.NUMBER_NEXT_BACKWARDS,
+      details: { lastValue: 50, nextValue: 50 },
+    });
   });
 
   it('следующий номер назад — 409 NUMBER_NEXT_BACKWARDS с текущим значением', async () => {
-    const tx = txOf({ series: IZM_SERIES, rows: [], current: { lastValue: 12 } });
+    const tx = txOf({ series: IZM_SERIES, rows: [{ last_value: 12 }], current: { lastValue: 12 } });
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ last_value: 12 }])
+      .mockResolvedValueOnce([{ max_seq: 12 }]);
     await expect(
       new NumberSeriesService().setNext(tx, SERIES_ID, { hits: inFolder, nextValue: 3 }),
     ).rejects.toMatchObject({

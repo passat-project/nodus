@@ -248,6 +248,8 @@ export class LettersMutationService {
       if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
       assertDeletable(fresh);
       const ids = await this.repo.fileIds(id, tx);
+      // Закрываем открытый раунд сбора отметок, чтобы он не остался осиротевшим после удаления письма.
+      await this.press?.cancelForRecord(tx, 'letter', id);
       await this.repo.tombstone(tx, id);
       const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
       const payload = { letterId: id, fileIds: ids, ...routing };

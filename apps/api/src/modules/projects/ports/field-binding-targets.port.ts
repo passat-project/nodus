@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Порт целей привязки атрибутов в проектах (Р3 #631): модуль custom-fields
  * валидирует привязки «Где используется» к типам проектов и видам папок,
@@ -23,8 +25,8 @@ export interface FieldBindingTarget {
 
 export interface FieldBindingTargetReader {
   /** Типы проектов (включая архивные: их формы и проекты живут). */
-  projectTypes(): Promise<FieldBindingTarget[]>;
+  projectTypes(tx?: TransactionClient): Promise<FieldBindingTarget[]>;
 
   /** Виды папок (архивные включаются: их формы живут у существующих папок). */
-  nodeKinds(): Promise<FieldBindingTarget[]>;
+  nodeKinds(tx?: TransactionClient): Promise<FieldBindingTarget[]>;
 }

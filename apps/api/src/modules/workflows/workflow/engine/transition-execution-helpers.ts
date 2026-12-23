@@ -107,13 +107,14 @@ export function assertFormAllowed(
   form: TransitionFormInput | undefined,
   automation = false,
   extraAllowedStepIds?: ReadonlySet<string>,
+  allowPressReturn = false,
 ): void {
   const { sections } = windowOf(t.form, t.rules);
   const allowed = interactiveWorkflowStepIds(t.rules.steps);
   if (extraAllowedStepIds) {
     for (const id of extraAllowedStepIds) allowed.add(id);
   }
-  const checked = checkFormInput(sections, form ?? {}, allowed);
+  const checked = checkFormInput(sections, form ?? {}, allowed, { allowPressReturn });
   const missing = checked.missing;
   // Автоматический шаг перевода (#557) может записывать системный итог (`result`)
   // и комментарий (`comment`) даже на служебном переходе без включённого окна.
@@ -137,10 +138,17 @@ export function pickTransition(
   form: TransitionFormInput | undefined,
   automation = false,
   extraAllowedStepIds?: ReadonlySet<string>,
+  allowPressReturn?: (t: TransitionDef) => boolean,
 ): TransitionDef {
   if ('transitionId' in choice) {
     const picked = candidates[0]!;
-    assertFormAllowed(picked, form, automation, extraAllowedStepIds);
+    assertFormAllowed(
+      picked,
+      form,
+      automation,
+      extraAllowedStepIds,
+      allowPressReturn ? allowPressReturn(picked) : false,
+    );
     return picked;
   }
   const ordered = [...candidates].sort(
@@ -157,7 +165,13 @@ export function pickTransition(
     );
   }
   if (form && Object.keys(form).length > 0) {
-    assertFormAllowed(picked, form, automation, extraAllowedStepIds);
+    assertFormAllowed(
+      picked,
+      form,
+      automation,
+      extraAllowedStepIds,
+      allowPressReturn ? allowPressReturn(picked) : false,
+    );
   }
   return picked;
 }
@@ -175,9 +189,10 @@ export async function applyWindowForm(
   facts: WorkflowGateFacts,
   pressCompletion = false,
   automation = false,
+  lastPressedUserId?: string,
 ): Promise<WorkflowFormApplied> {
   if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
-  const meta = formMetaOf(t, facts, pressCompletion, automation);
+  const meta = formMetaOf(t, facts, pressCompletion, automation, lastPressedUserId);
   // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по уже
   // прочитанным под lock фактам `facts`, без лишнего повторного чтения (#1440).
   if (form.time && t.form?.enabled) {
@@ -200,11 +215,13 @@ export function formMetaOf(
   facts: WorkflowGateFacts,
   pressCompletion = false,
   automation = false,
+  lastPressedUserId?: string,
 ): WorkflowFormMeta {
   const { sections } = windowOf(t.form, t.rules);
   return {
     writableKeys: windowWritableKeys(sections, (key) => lockFieldFilled(key, facts)),
     ...(pressCompletion ? { pressCompletion: true } : {}),
+    ...(lastPressedUserId ? { lastPressedUserId } : {}),
     ...(automation ? { automation: true } : {}),
   };
 }

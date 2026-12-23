@@ -211,7 +211,12 @@ describe('StepRunner — шаги кнопки (#634)', () => {
       TX,
       { kind: 'task', id: 'mine' },
       { transitionId: TRANSITION },
-      { depth: 1, runSteps: false },
+      expect.objectContaining({
+        depth: 1,
+        runSteps: false,
+        budget: expect.objectContaining({ opsRemaining: expect.any(Number) }),
+        sharedCache: expect.objectContaining({ typeStages: expect.any(Map) }),
+      }),
     );
   });
 

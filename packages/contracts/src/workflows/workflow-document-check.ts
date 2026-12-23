@@ -181,7 +181,11 @@ export function checkWorkflowDocument(
     if (t.fromStageId !== null && t.fromStageId === t.toStageId) {
       problems.push(error('self_loop', { transitionId: t.id }));
     }
-    if (t.rules.conditions.length === 0) {
+    // Условия «кто видит» проверяются отдельно от условий показа по данным (`records`/`formula`).
+    const actorConditions = t.rules.conditions.filter(
+      (c) => c.kind !== 'records' && c.kind !== 'formula',
+    );
+    if (actorConditions.length === 0) {
       problems.push(error('no_roles', { transitionId: t.id }));
     }
     // Кнопка-действие, у которой «кто видит» задан только правом (#430):
@@ -190,8 +194,8 @@ export function checkWorkflowDocument(
     if (
       (opts.category === undefined || opts.category === 'task') &&
       t.intent === 'action' &&
-      t.rules.conditions.length > 0 &&
-      t.rules.conditions.every((c) => c.kind === 'permission')
+      actorConditions.length > 0 &&
+      actorConditions.every((c) => c.kind === 'permission')
     ) {
       problems.push(warning('action_without_visibility', { transitionId: t.id }));
     }

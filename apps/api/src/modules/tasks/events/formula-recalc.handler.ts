@@ -8,6 +8,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
@@ -50,61 +51,63 @@ export class TaskFormulaRecalcHandler {
     if (!parsed.success) return;
     const payload = parsed.data;
     const changes = payload.customFieldChanges ?? [];
-    await this.txRunner.run(async (tx) => {
-      const numbers: number[] = [];
-      let sourceDepth = 0;
-      for (const change of changes) {
-        const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
-        if (number === null) continue;
-        numbers.push(number);
-        const depth = await this.cells.depthOf('task', payload.taskId, change.fieldId, tx);
-        if (depth !== null) sourceDepth = Math.max(sourceDepth, depth);
-      }
-      this.logger.debug({ taskId: payload.taskId, numbers }, 'Пересчёт формул задачи');
-      await this.formulas.recalcCells(
-        tx,
-        event.actorId ?? null,
-        payload.taskId,
-        numbers,
-        sourceDepth + 1,
-        // Человеческая правка — актёр в аудитории своей записи; каскадная
-        // запись (formulaWrite) могла прийти для ЧУЖОГО хоста с исходным
-        // актёром в meta — второй хоп не «отмывает» его в аудиторию
-        // (security #632); своя запись пересчитана синхронно в tx PATCH.
-        { includeActorForOwnHost: parsed.data.formulaWrite !== true },
-      );
-      // Перепривязка (#632): состав подзадач сменился у старого и нового
-      // родителя — их формулы-агрегаты пересчитываются (ручная правка — 1).
-      // Место задачи (проект/узел) закрывает модуль проектов своими хостами.
-      await recalcSubtaskParents(this.formulas, this.cells, tx, event.actorId ?? null, [
-        payload.parentId,
-        payload.previousParentId,
-      ]);
-      // Задача вошла/вышла из папки: агрегаты «задачи папки» у соседей.
-      await recalcNodeTaskConsumers(this.formulas, this.cells, tx, event.actorId ?? null, [
-        payload.nodeId,
-        payload.previousNodeId,
-      ]);
-      // Смена проекта меняет видимость ref-источника (Р7 «своё дерево»):
-      // потребители значений задачи пересчитываются, иначе держат старое.
-      if (
-        payload.projectId !== undefined &&
-        payload.previousProjectId !== undefined &&
-        payload.projectId !== payload.previousProjectId
-      ) {
-        const refs = [
-          ...(await this.cells.dependentCellsByDepPrefix(`v:task:${payload.taskId}:`, tx)),
-          ...(await this.cells.dependentCellsByDepKey(`system:task:${payload.taskId}`, tx)),
-        ];
-        await recalcTaskHosts(
-          this.formulas,
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const numbers: number[] = [];
+        let sourceDepth = 0;
+        for (const change of changes) {
+          const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
+          if (number === null) continue;
+          numbers.push(number);
+          const depth = await this.cells.depthOf('task', payload.taskId, change.fieldId, tx);
+          if (depth !== null) sourceDepth = Math.max(sourceDepth, depth);
+        }
+        this.logger.debug({ taskId: payload.taskId, numbers }, 'Пересчёт формул задачи');
+        await this.formulas.recalcCells(
           tx,
           event.actorId ?? null,
-          taskHosts(refs).filter((hostId) => hostId !== payload.taskId),
-          1,
+          payload.taskId,
+          numbers,
+          sourceDepth + 1,
+          // Человеческая правка — актёр в аудитории своей записи; каскадная
+          // запись (formulaWrite) могла прийти для ЧУЖОГО хоста с исходным
+          // актёром в meta — второй хоп не «отмывает» его в аудиторию
+          // (security #632); своя запись пересчитана синхронно в tx PATCH.
+          { includeActorForOwnHost: parsed.data.formulaWrite !== true },
         );
-      }
-    });
+        // Перепривязка (#632): состав подзадач сменился у старого и нового
+        // родителя — их формулы-агрегаты пересчитываются (ручная правка — 1).
+        // Место задачи (проект/узел) закрывает модуль проектов своими хостами.
+        await recalcSubtaskParents(this.formulas, this.cells, tx, event.actorId ?? null, [
+          payload.parentId,
+          payload.previousParentId,
+        ]);
+        // Задача вошла/вышла из папки: агрегаты «задачи папки» у соседей.
+        await recalcNodeTaskConsumers(this.formulas, this.cells, tx, event.actorId ?? null, [
+          payload.nodeId,
+          payload.previousNodeId,
+        ]);
+        // Смена проекта меняет видимость ref-источника (Р7 «своё дерево»):
+        // потребители значений задачи пересчитываются, иначе держат старое.
+        if (
+          payload.projectId !== undefined &&
+          payload.previousProjectId !== undefined &&
+          payload.projectId !== payload.previousProjectId
+        ) {
+          const refs = [
+            ...(await this.cells.dependentCellsByDepPrefix(`v:task:${payload.taskId}:`, tx)),
+            ...(await this.cells.dependentCellsByDepKey(`system:task:${payload.taskId}`, tx)),
+          ];
+          await recalcTaskHosts(
+            this.formulas,
+            tx,
+            event.actorId ?? null,
+            taskHosts(refs).filter((hostId) => hostId !== payload.taskId),
+            1,
+          );
+        }
+      }),
+    );
   }
 }
 

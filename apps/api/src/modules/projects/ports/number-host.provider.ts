@@ -138,6 +138,29 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
     return null;
   }
 
+  async lockAndCheckNumberEmpty(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean> {
+    if (kind === 'node') {
+      await tx.$queryRaw`SELECT id FROM project_nodes WHERE id = ${id}::uuid FOR UPDATE`;
+      const node = await this.nodes.findById(id, tx);
+      if (!node) return false;
+      const existing = asValues(node.customFields)[fieldId];
+      return typeof existing !== 'string' || existing.length === 0;
+    }
+    if (kind === 'project') {
+      await tx.$queryRaw`SELECT id FROM projects WHERE id = ${id}::uuid FOR UPDATE`;
+      const project = await this.projects.findById(id, tx);
+      if (!project) return false;
+      const existing = asValues(project.customFields)[fieldId];
+      return typeof existing !== 'string' || existing.length === 0;
+    }
+    return false;
+  }
+
   async writeNumber(
     tx: TransactionClient,
     kind: NumberHostKind,
@@ -146,6 +169,7 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
     display: string,
   ): Promise<void> {
     if (kind === 'node') {
+      await tx.$queryRaw`SELECT id FROM project_nodes WHERE id = ${id}::uuid FOR UPDATE`;
       const node = await this.nodes.findById(id, tx);
       if (!node) return;
       const next = { ...asValues(node.customFields), [fieldId]: display };
@@ -168,6 +192,7 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
       return;
     }
     if (kind === 'project') {
+      await tx.$queryRaw`SELECT id FROM projects WHERE id = ${id}::uuid FOR UPDATE`;
       const project = await this.projects.findById(id, tx);
       if (!project) return;
       const next = { ...asValues(project.customFields), [fieldId]: display };

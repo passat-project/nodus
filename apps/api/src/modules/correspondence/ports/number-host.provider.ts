@@ -63,6 +63,23 @@ export class LetterNumberHostProvider implements NumberHostProvider {
     return record?.visible ? record : null;
   }
 
+  async lockAndCheckNumberEmpty(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean> {
+    if (kind !== 'letter') return false;
+    await tx.$queryRaw`SELECT id FROM letters WHERE id = ${id}::uuid FOR UPDATE`;
+    const letter = await tx.letter.findFirst({
+      where: { id, deletedAt: null },
+      select: { customFields: true },
+    });
+    if (!letter) return false;
+    const existing = asValues(letter.customFields)[fieldId];
+    return typeof existing !== 'string' || existing.length === 0;
+  }
+
   async writeNumber(
     tx: TransactionClient,
     kind: NumberHostKind,
@@ -71,6 +88,7 @@ export class LetterNumberHostProvider implements NumberHostProvider {
     display: string,
   ): Promise<void> {
     if (kind !== 'letter') return;
+    await tx.$queryRaw`SELECT id FROM letters WHERE id = ${id}::uuid FOR UPDATE`;
     const letter = await tx.letter.findUnique({
       where: { id },
       select: {

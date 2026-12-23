@@ -70,6 +70,7 @@ function setup() {
   const host = {
     record: vi.fn(async () => RECORD),
     lockForPress: vi.fn(async () => RECORD),
+    visibleOnly: vi.fn(async (_tx: unknown, _rec: unknown, ids: readonly string[]) => [...ids]),
     reasons: { excluded: 'Снят', returned: 'Возврат' },
     events: { started: vi.fn(async () => void 0) },
   };
@@ -79,7 +80,10 @@ function setup() {
       { id: 'tr1', name: 'Завершить', sortOrder: 0, press: ROUND.config, form: ROUND.form },
     ]),
   };
-  const users = { findRefs: vi.fn(async () => [{ id: 'u1', displayName: 'Иван' }]) };
+  const users = {
+    findRefs: vi.fn(async () => [{ id: 'u1', displayName: 'Иван' }]),
+    filterActiveUserIds: vi.fn(async (ids: readonly string[]) => [...ids]),
+  };
   const service = new PressRoundsService(
     repo as never,
     sources as never,

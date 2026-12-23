@@ -2,6 +2,8 @@ import { Module, forwardRef } from '@nestjs/common';
 
 import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
@@ -25,6 +27,7 @@ import { DefinitionsUsageService } from './definitions/definitions-usage.service
 import { CounterRuleService } from './definitions/counter-rule.service.js';
 import { FilterPreviewController } from './definitions/filter-preview.controller.js';
 import { FilterPreviewService } from './definitions/filter-preview.service.js';
+import { NumberBackfillJob } from './numbering/number-backfill.job.js';
 import { NumberingApiService } from './numbering/numbering-api.service.js';
 import { NumberingController } from './numbering/numbering.controller.js';
 import { FormulaApiService } from './formulas/formula-api.service.js';
@@ -67,6 +70,8 @@ import { CustomFieldValueValidator } from './values/value-validator.js';
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     OrgStructureProvider,
     { provide: ORG_STRUCTURE_READER, useClass: OrgStructureProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     DefinitionsRepository,
     DefinitionMapper,
     DefinitionsQueryService,
@@ -78,6 +83,7 @@ import { CustomFieldValueValidator } from './values/value-validator.js';
     DefinitionsBindingService,
     CounterRuleService,
     FilterPreviewService,
+    NumberBackfillJob,
     NumberingApiService,
     FormulaApiService,
     FormulaBindingService,

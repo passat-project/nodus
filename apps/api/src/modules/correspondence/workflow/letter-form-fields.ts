@@ -1,11 +1,14 @@
 import type { CustomFieldValues, TransitionFormInput } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import type {
+  WorkflowActor,
   WorkflowFormApplied,
   WorkflowGateFacts,
 } from '../../../core/ports/workflow-entity.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import type { LetterResolutionChange } from '../letters/letter-resolution.writer.js';
 
@@ -130,6 +133,27 @@ export function recordResolutionDiff(
   scalarDiff(formFields, 'addresseeId', fresh.addresseeId, change.addresseeId);
   scalarDiff(formFields, 'projectId', fresh.projectId, change.projectId);
   deadlineDiff(formFields, fresh.responseDeadline, change.deadline);
+}
+
+/** Собирает цель нумерации (`NumberTarget`) для письма с учётом видимости
+ *  секретного проекта актору (#630, W6-22). */
+export async function resolveLetterNumberTarget(
+  projects: ProjectReader,
+  letter: LetterDetailRow,
+  tx: TransactionClient,
+  actor?: WorkflowActor,
+): Promise<NumberTarget> {
+  const contexts = letter.projectId
+    ? await projects.numberContext([letter.projectId], [], tx)
+    : { projects: [] };
+  let project = contexts.projects[0];
+  if (project && actor && typeof projects.viewScopeFor === 'function') {
+    const scope = await projects.viewScopeFor(actor, tx);
+    if (scope.hiddenProjectIds.includes(project.id)) {
+      project = { ...project, values: {} };
+    }
+  }
+  return buildLetterNumberTarget(letter, project);
 }
 
 /** Собирает цель нумерации (`NumberTarget`) для письма и его проекта (#630). */

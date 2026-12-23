@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { AutomationVia } from '@nodus/contracts';
+import { automationViaSchema, type AutomationVia } from '@nodus/contracts';
 
 /**
  * Отметка источника изменений, сделанных системой за человека (#634/#448,
@@ -19,6 +19,18 @@ const storage = new AsyncLocalStorage<AutomationVia>();
 export const AutomationContext = {
   run<T>(via: AutomationVia, fn: () => Promise<T>): Promise<T> {
     return storage.run(via, fn);
+  },
+  /** Восстанавливает `AutomationContext` из `payload.via` входящего outbox-события,
+   *  чтобы асинхронный пересчёт формул сохранял цепочку автоматизации и `chain`. */
+  runWithEventVia<T>(
+    payload: Record<string, unknown> | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const rawVia = payload?.['via'];
+    if (rawVia === undefined || rawVia === null) return fn();
+    const parsed = automationViaSchema.safeParse(rawVia);
+    if (!parsed.success) return fn();
+    return storage.run(parsed.data, fn);
   },
   current(): AutomationVia | undefined {
     return storage.getStore();

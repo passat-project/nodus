@@ -3,6 +3,7 @@ import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js'
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { taskNumberTarget, type TaskNumberContext } from '../ports/number-host.provider.js';
+import { isParentTaskVisibleForNumbering } from '../tasks/task-number-target.js';
 import type { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import type { TasksRepository } from '../tasks/tasks.repository.js';
 
@@ -28,17 +29,27 @@ export async function numberTaskTarget(
     task.parentId ? deps.query.customFieldsOf([task.parentId], tx) : Promise.resolve(new Map()),
     task.parentId ? deps.tasks.findWithParticipants(task.parentId, tx) : Promise.resolve(null),
   ]);
-  // Конфиденциальный родитель вне участия актора не раскрывается вставками
-  // номера (#630, security-ревью): источник «родительская задача» пуст.
-  const parentVisible =
-    !parent ||
-    !parent.confidential ||
-    parent.creatorId === actor.id ||
-    parent.assigneeId === actor.id ||
-    parent.participants.some((person) => person.userId === actor.id);
+  // Скрытый от актора секретный проект и конфиденциальный родитель не раскрывают
+  // свои атрибуты вставками номера и в `details.example` (#630, #1794).
+  const scope =
+    typeof deps.projects.viewScopeFor === 'function'
+      ? await deps.projects.viewScopeFor(actor, tx)
+      : null;
+  const hiddenProjects = new Set(scope?.hiddenProjectIds ?? []);
+  const parentVisible = isParentTaskVisibleForNumbering(parent, actor, hiddenProjects);
   const context: TaskNumberContext = {
-    projects: new Map(contexts.projects.map((project) => [project.id, project])),
-    nodes: new Map(contexts.nodes.map((node) => [node.id, node])),
+    projects: new Map(
+      contexts.projects.map((project) => [
+        project.id,
+        hiddenProjects.has(project.id) ? { ...project, values: {} } : project,
+      ]),
+    ),
+    nodes: new Map(
+      contexts.nodes.map((node) => [
+        node.id,
+        hiddenProjects.has(node.projectId) ? { ...node, values: {} } : node,
+      ]),
+    ),
     parents: parentVisible
       ? new Map(
           [...parentValues].map(([id, values]) => [

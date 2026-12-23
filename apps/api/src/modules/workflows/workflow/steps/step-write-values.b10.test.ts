@@ -42,7 +42,8 @@ describe('stepWriteValues: today, self_ref, previous_step_record (#557)', () => 
     expect(out.customFields?.[F_DATE]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(out.customFields?.[F_SELF]).toBe(NODE_ID);
     expect(out.customFields?.[F_PREV]).toBe(TASK_ID);
-    expect(formulaFieldIds(writes)).toEqual([F_DATE, F_SELF, F_PREV]);
+    // В trustedFieldIds попадают только системно-гарантированные ссылки (`self_ref`, `previous_step_record`).
+    expect(formulaFieldIds(writes)).toEqual([F_SELF, F_PREV]);
   });
 
   it('отклоняет previous_step_record, если предыдущий шаг не создал задачу', async () => {

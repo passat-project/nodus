@@ -92,7 +92,9 @@ export class PressRepository {
     });
   }
 
-  /** Открытые раунды с отметкой сотрудника — реакция на деактивацию (#434). */
+  /** Открытые раунды с отметкой сотрудника — реакция на деактивацию (#434).
+   *  Выбирает только идентификаторы раунда и хоста без тяжёлых `entries`:
+   *  актуальные отметки перечитываются под блокировкой хоста в `excludeInTx`. */
   findOpenRoundsForUser(userId: string, tx?: TransactionClient) {
     return (tx ?? this.prisma).pressRound.findMany({
       where: {
@@ -100,7 +102,7 @@ export class PressRepository {
         cancelledAt: null,
         entries: { some: { userId, state: { in: ['waiting', 'returned', 'pressed'] } } },
       },
-      include: { entries: { orderBy: [{ order: 'asc' }, { id: 'asc' }] } },
+      select: { id: true, entityKind: true, entityId: true },
     });
   }
 

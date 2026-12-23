@@ -180,20 +180,12 @@ export async function resolvePhaseBStartBranch(params: {
   // чтобы последующие `PATCH` держали правила той же формы.
   const creationBranchId =
     preBranch?.formMode === 'custom' ? preBranch.id : (finalBranch?.id ?? null);
-  const completedAt = startStage.systemState === 'closed' ? now : null;
-  // Канон «результат выдан» (#557, #635, #1808): отметка на стадии и все последующие
-  // (кроме cancelled/rejected), а при отсутствии отметок — закрытый успешный итог.
-  const stageFlags = (workflowStages?.length ? workflowStages : [startStage]).map((stage) => ({
-    id: stage.id,
-    workflowId: type.workflowId,
-    sortOrder: stage.sortOrder,
-    systemState: stage.systemState,
-    outcome: stage.outcome,
-    resultIssued: Boolean(stage.resultIssued),
-  }));
-  const resultIssuedAt = buildStageFlagIndex(stageFlags).issuedStageIds.has(startStage.id)
-    ? now
-    : null;
+  const { completedAt, resultIssuedAt } = resolveStartStageTimestamps(
+    startStage,
+    type.workflowId,
+    workflowStages,
+    now,
+  );
   return {
     startStage,
     targetIsInitial,
@@ -202,4 +194,33 @@ export async function resolvePhaseBStartBranch(params: {
     completedAt,
     resultIssuedAt,
   };
+}
+
+/** Вычисляет `completedAt` и `resultIssuedAt` для стартовой стадии создания задачи
+ *  по канону «результат выдан» (#557, #635, #1808). Используется в Фазе B и при
+ *  пересчёте после `FOR SHARE` fallback в `createTaskInTx`. */
+export function resolveStartStageTimestamps(
+  stage: CatalogStage,
+  workflowId: string,
+  workflowStages: readonly CatalogStage[] | undefined,
+  now: Date,
+): { completedAt: Date | null; resultIssuedAt: Date | null } {
+  const completedAt = stage.systemState === 'closed' ? now : null;
+  // Гарантируем присутствие самой `stage` в наборе стадий (например, при fallback
+  // на новую начальную стадию, отсутствующую в до-локовом снимке `workflowStages`).
+  const stagesWithTarget = workflowStages?.length
+    ? workflowStages.some((item) => item.id === stage.id)
+      ? workflowStages
+      : [...workflowStages, stage]
+    : [stage];
+  const stageFlags = stagesWithTarget.map((item) => ({
+    id: item.id,
+    workflowId,
+    sortOrder: item.sortOrder,
+    systemState: item.systemState,
+    outcome: item.outcome,
+    resultIssued: Boolean(item.resultIssued),
+  }));
+  const resultIssuedAt = buildStageFlagIndex(stageFlags).issuedStageIds.has(stage.id) ? now : null;
+  return { completedAt, resultIssuedAt };
 }

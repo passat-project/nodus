@@ -1,16 +1,16 @@
 /* eslint-disable nodus-internal/max-lines-warn -- API счетов (#630): шесть операций окна правила в одном сервисе */
-import { Inject, Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   filterWithLayoutFallback,
   numberEmptySegments,
   numberPeriodKey,
+  Permission,
   type NumberContainerMissingReason,
   numberCountKey,
   resolveNumberContainers,
   type NumberBackfillGroup,
   type NumberBackfillPreview,
-  type NumberContainer,
   type NumberContainerHit,
   type NumberCount,
   type NumberCountsResponse,
@@ -24,6 +24,14 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import {
   DICTIONARY_READER,
   type DictionaryReader,
 } from '../../dictionaries/ports/dictionary-reader.port.js';
@@ -35,12 +43,14 @@ import {
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import type { FieldDefinitionRow } from '../definitions/definition.mapper.js';
 import {
+  companyValuesOf,
   momentNow,
   nameOfSegment,
   participantsOf,
   placeOf,
   readerOf,
   render,
+  resolveContainerHitsForSetNext,
   sampleOf,
 } from './numbering-api.helpers.js';
 import { insertionCodeCache, loadInsertionCodes } from './number-insertion.js';
@@ -48,6 +58,12 @@ import type { NumberActor, NumberHostRecord } from '../ports/number-host.port.js
 import { NUMBER_HOST_REGISTRY, type NumberHostRegistry } from '../ports/number-host.port.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../ports/number-issue.port.js';
 import { NumberRefService } from './number-ref.service.js';
+import {
+  BACKFILL_SYNC_LIMIT,
+  executeBackfillChunks,
+  NumberBackfillJob,
+  type NumberBackfillJobData,
+} from './number-backfill.job.js';
 
 /** Счётчик атрибута с правилом — то, что нужно API счетов. */
 interface Counter {
@@ -71,6 +87,15 @@ export class NumberingApiService {
     @Inject(NUMBER_HOST_REGISTRY) private readonly hosts: NumberHostRegistry,
     private readonly refs: NumberRefService,
     @Inject(DICTIONARY_READER) private readonly dictionaries: DictionaryReader,
+    @Optional()
+    @Inject(forwardRef(() => NumberBackfillJob))
+    private readonly backfillJob?: NumberBackfillJob,
+    @Optional()
+    @Inject(USER_PROFILE_READER)
+    private readonly profiles?: UserProfileReader,
+    @Optional()
+    @Inject(ROLE_MEMBERSHIP_READER)
+    private readonly roles?: RoleMembershipReader,
   ) {}
 
   async coverage(
@@ -112,10 +137,10 @@ export class NumberingApiService {
     if (!body.participantTypeIds.includes(record.typeId)) {
       return { ok: false, hostName: record.name, reason: 'not_participant' };
     }
-    const place = await this.placeOfRecord(tx, record);
+    const definitions = await this.definitions.list(tx);
+    const place = placeOf(record, definitions);
     const resolved = resolveNumberContainers(body.rule.containers, place);
     if (!resolved.ok) return { ok: false, hostName: record.name, reason: resolved.reason };
-    const definitions = await this.definitions.list(tx);
     const company = companyValuesOf(definitions);
     const codes = insertionCodeCache();
     await loadInsertionCodes(this.dictionaries, definitions, body.rule.template, tx, codes);
@@ -178,7 +203,13 @@ export class NumberingApiService {
     body: { containerIds: readonly string[]; nextValue: number },
   ): Promise<NumberCountsResponse> {
     const counter = await this.counterOrThrow(tx, definitionId);
-    const hits = await this.hitsOfIds(tx, counter.rule, body.containerIds, actor);
+    const hits = await resolveContainerHitsForSetNext(
+      { hosts: this.hosts, refs: this.refs },
+      tx,
+      counter.rule,
+      body.containerIds,
+      actor,
+    );
     if (!hits) {
       throw new DomainException(
         ErrorCode.VALIDATION_FAILED,
@@ -260,62 +291,108 @@ export class NumberingApiService {
   }
 
   async backfill(
-    txRunner: { run<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T> },
+    txRunner: {
+      run<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T>;
+      read?<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T>;
+      runRetryable?<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T>;
+    },
     definitionId: string,
     actor: NumberActor,
     body: { expectedTotal: number; confirmEmptyNumberParts?: true },
-  ): Promise<{ issued: number }> {
-    const counter = await txRunner.run((tx) => this.counterOrThrow(tx, definitionId));
-    // Печатные значения вставок — те же, что у выдачи и превью (AUD-010).
-    const definitions = await txRunner.run((tx) => this.definitions.list(tx));
-    const codes = insertionCodeCache();
-    await txRunner.run((tx) =>
-      loadInsertionCodes(this.dictionaries, definitions, counter.rule.template, tx, codes),
-    );
-    const plan = await txRunner.run((tx) => this.backfillPlan(tx, actor, counter, codes.codes));
+  ): Promise<{ issued: number; queued?: number }> {
+    const at = new Date();
+    const runRead =
+      typeof txRunner.read === 'function'
+        ? txRunner.read.bind(txRunner)
+        : txRunner.run.bind(txRunner);
+    const { counter, definitions, codes, plan } = await runRead(async (tx) => {
+      const counterRow = await this.counterOrThrow(tx, definitionId);
+      const defs = await this.definitions.list(tx);
+      const codeCache = insertionCodeCache();
+      await loadInsertionCodes(this.dictionaries, defs, counterRow.rule.template, tx, codeCache);
+      const planned = await this.backfillPlan(tx, actor, counterRow, codeCache.codes, defs, at);
+      return { counter: counterRow, definitions: defs, codes: codeCache, plan: planned };
+    });
     if (plan.items.length !== body.expectedTotal) {
       throw new DomainException(ErrorCode.NUMBER_BACKFILL_STALE, 'Records changed since preview', {
         total: plan.items.length,
       });
     }
-    const groups = new Map<string, typeof plan.items>();
-    for (const item of plan.items) {
-      const key = numberCountKey(
-        item.hits.map((hit) => hit.id),
-        numberPeriodKey(counter.rule.period, momentNow()),
-      );
-      groups.set(key, [...(groups.get(key) ?? []), item]);
-    }
-    let issued = 0;
-    for (const items of groups.values()) {
-      issued += await txRunner.run(async (tx) => {
-        let count = 0;
-        for (const item of items) {
-          if (item.empty && !body.confirmEmptyNumberParts) continue;
-          const assigned = await this.series.next(tx, counter.series.id, {
-            hits: item.hits,
-            field: readerOf(item.host, definitions, companyValuesOf(definitions), codes.codes),
-            host: {
-              kind: item.host.kind,
-              id: item.host.id,
-              fieldId: definitionId,
-              actorId: actor.id,
-              source: 'backfill',
-            },
-          });
-          await this.hosts.writeNumber(
-            tx,
-            item.host.kind,
-            item.host.id,
-            definitionId,
-            assigned.display,
-          );
-          count += 1;
-        }
-        return count;
+    const eligible = plan.items.filter(
+      (item) => !item.empty || body.confirmEmptyNumberParts === true,
+    );
+    if (eligible.length === 0) return { issued: 0 };
+    // Большие пачки выносим в BullMQ-воркер чанками, передавая только `actorId` (без PII и снимка прав).
+    if (eligible.length > BACKFILL_SYNC_LIMIT && this.backfillJob?.isReady) {
+      await this.backfillJob.enqueue({
+        definitionId,
+        actorId: actor.id,
+        confirmEmptyNumberParts: body.confirmEmptyNumberParts === true,
+        atIso: at.toISOString(),
       });
+      return { issued: 0, queued: eligible.length };
     }
+    const issued = await executeBackfillChunks({
+      txRunner,
+      series: this.series,
+      hosts: this.hosts,
+      seriesId: counter.series.id,
+      definitionId,
+      actorId: actor.id,
+      definitions,
+      companyValues: companyValuesOf(definitions),
+      codes: codes.codes,
+      items: eligible,
+      at,
+    });
     return { issued };
+  }
+
+  /** Исполнение фоновой задачи массовой выдачи (вызывается из `NumberBackfillJob`):
+   *  перепроверяет активность и актуальные права актёра до чтения хостов. */
+  async runBackfillJob(
+    txRunner: {
+      run<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T>;
+      read?<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T>;
+      runRetryable?<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T>;
+    },
+    data: NumberBackfillJobData,
+  ): Promise<number> {
+    // Активность и права проверяются заново на момент исполнения воркером (fail-closed).
+    if (!this.profiles || !this.roles) return 0;
+    const active = await this.profiles.filterActiveUserIds([data.actorId]);
+    if (!active.includes(data.actorId)) return 0;
+    const permissions = await this.roles.effectivePermissions(data.actorId);
+    if (!permissions.includes(Permission.CUSTOM_FIELD_MANAGE)) return 0;
+    const actor: NumberActor = { id: data.actorId, permissions };
+    const at = new Date(data.atIso);
+    const runRead =
+      typeof txRunner.read === 'function'
+        ? txRunner.read.bind(txRunner)
+        : txRunner.run.bind(txRunner);
+    const { counter, definitions, codes, plan } = await runRead(async (tx) => {
+      const counterRow = await this.counterOrThrow(tx, data.definitionId);
+      const defs = await this.definitions.list(tx);
+      const codeCache = insertionCodeCache();
+      await loadInsertionCodes(this.dictionaries, defs, counterRow.rule.template, tx, codeCache);
+      const planned = await this.backfillPlan(tx, actor, counterRow, codeCache.codes, defs, at);
+      return { counter: counterRow, definitions: defs, codes: codeCache, plan: planned };
+    });
+    const eligible = plan.items.filter((item) => !item.empty || data.confirmEmptyNumberParts);
+    if (eligible.length === 0) return 0;
+    return executeBackfillChunks({
+      txRunner,
+      series: this.series,
+      hosts: this.hosts,
+      seriesId: counter.series.id,
+      definitionId: data.definitionId,
+      actorId: actor.id,
+      definitions,
+      companyValues: companyValuesOf(definitions),
+      codes: codes.codes,
+      items: eligible,
+      at,
+    });
   }
 
   async hostAssignments(
@@ -368,13 +445,16 @@ export class NumberingApiService {
     actor: NumberActor,
     counter: Counter,
     codes: ReadonlyMap<string, string>,
+    preloadedDefinitions?: readonly FieldDefinitionRow[],
+    at?: Date,
   ): Promise<{
     items: { host: NumberHostRecord; hits: NumberContainerHit[]; seq: number; empty: boolean }[];
     blocked: { host: NumberHostRecord; reason: NumberContainerMissingReason }[];
   }> {
     const participants = participantsOf(counter.definition);
     const hosts = await this.hosts.list(tx, actor, participants);
-    const definitions = await this.definitions.list(tx);
+    const definitions = preloadedDefinitions ?? (await this.definitions.list(tx));
+    const company = companyValuesOf(definitions);
     const counters = await this.series.counters(tx, counter.series.id);
     const lastByKey = new Map(
       counters.map((row) => [
@@ -394,16 +474,19 @@ export class NumberingApiService {
     }[] = [];
     const blocked: { host: NumberHostRecord; reason: NumberContainerMissingReason }[] = [];
     const ordered = [...hosts].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    const periodKey = numberPeriodKey(counter.rule.period, momentNow(at));
     for (const host of ordered) {
+      // Не выдаём номера невидимым актору записям (секретные проекты / закрытые реестры):
+      // их контекстные поля обнулены ради изоляции и не должны записываться в реальный номер.
+      if (!host.visible) continue;
       const value = host.target.sources.self[counter.definition.id];
       if (typeof value === 'string' && value.length > 0) continue;
-      const place = await this.placeOfRecord(tx, host);
+      const place = placeOf(host, definitions);
       const resolved = resolveNumberContainers(counter.rule.containers, place);
       if (!resolved.ok) {
         blocked.push({ host, reason: resolved.reason });
         continue;
       }
-      const periodKey = numberPeriodKey(counter.rule.period, momentNow());
       const key = numberCountKey(
         resolved.hits.map((hit) => hit.id),
         periodKey,
@@ -417,90 +500,10 @@ export class NumberingApiService {
         hits: resolved.hits,
         seq,
         empty:
-          numberEmptySegments(
-            counter.rule.template,
-            readerOf(host, definitions, companyValuesOf(definitions), codes),
-          ).length > 0,
+          numberEmptySegments(counter.rule.template, readerOf(host, definitions, company, codes))
+            .length > 0,
       });
     }
     return { items, blocked };
   }
-
-  private async placeOfRecord(tx: TransactionClient, host: NumberHostRecord) {
-    const definitions = await this.definitions.list(tx);
-    return placeOf(host, definitions);
-  }
-
-  private async hitsOfIds(
-    tx: TransactionClient,
-    rule: NumberSeriesRule,
-    ids: readonly string[],
-    actor: NumberActor,
-  ): Promise<NumberContainerHit[] | null> {
-    if (ids.length !== rule.containers.length) return null;
-    const out: NumberContainerHit[] = [];
-    for (const [index, container] of rule.containers.entries()) {
-      const id = ids[index]!;
-      out.push(await this.hitOf(tx, container, id, actor));
-    }
-    return out;
-  }
-
-  /** Значение условия по id: существование и видимость проверяются реальным актёром
-   *  (#630, security-ревью, аудит SEC-09) — мусорный uuid и скрытый секретный
-   *  проект/папка дают один и тот же отказ без оракула и висячего счёта. */
-  private async hitOf(
-    tx: TransactionClient,
-    container: NumberContainer,
-    id: string,
-    actor: NumberActor,
-  ): Promise<NumberContainerHit> {
-    const hit = (entity: NumberContainerHit['entity']): NumberContainerHit => ({ entity, id });
-    const ensure = async (entity: NumberContainerHit['entity']) => {
-      const ref = await this.hosts.resolveRef(tx, hit(entity), actor);
-      if (!ref || ref.hidden) {
-        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Container does not exist', {
-          container: container.kind,
-          id,
-        });
-      }
-      return hit(entity);
-    };
-    switch (container.kind) {
-      case 'folder':
-        return ensure('node');
-      case 'parent_folder': {
-        const node = await this.hosts.resolveRef(tx, hit('node'), actor);
-        if (node && !node.hidden) return hit('node');
-        const project = await this.hosts.resolveRef(tx, hit('project'), actor);
-        if (project && !project.hidden) return hit('project');
-        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Container does not exist', {
-          container: container.kind,
-          id,
-        });
-      }
-      case 'project':
-        return ensure('project');
-      case 'project_type':
-        return ensure('project_type');
-      case 'portfolio':
-        return ensure('portfolio');
-      case 'parent_task':
-        return ensure('task');
-      case 'field':
-        return hit('value');
-      case 'record_type':
-        return hit('type');
-    }
-  }
-}
-
-/** Сырые значения глобальных переменных по внутреннему номеру (#630):
- *  печатный вид выбирает общая функция по типу поля (AUD-010). */
-function companyValuesOf(definitions: readonly FieldDefinitionRow[]): Map<number, unknown> {
-  return new Map(
-    definitions
-      .filter((row) => row.isCompany && row.companyValue !== null)
-      .map((row) => [row.number, row.companyValue!.value] as const),
-  );
 }

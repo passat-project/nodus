@@ -8,6 +8,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { LetterFormulaService } from '../letters/letter-formula.service.js';
@@ -72,7 +73,9 @@ export class LetterFormulaRegistryCreatedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowCreatedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await this.runner.run(parsed.data.registryId, parsed.data.rowId, false, event.actorId ?? null);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.runner.run(parsed.data.registryId, parsed.data.rowId, false, event.actorId ?? null),
+    );
   }
 }
 
@@ -85,7 +88,9 @@ export class LetterFormulaRegistryUpdatedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowUpdatedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null),
+    );
   }
 }
 
@@ -98,6 +103,8 @@ export class LetterFormulaRegistryDeletedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null),
+    );
   }
 }

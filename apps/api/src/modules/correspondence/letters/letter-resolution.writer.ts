@@ -100,6 +100,7 @@ export class LetterResolutionWriter {
     change: LetterResolutionChange,
     actorId: string | null,
     actor?: { id: string; permissions: readonly string[] },
+    opts?: { skipPressAutoComplete?: boolean },
   ): Promise<void> {
     await this.assertPeople(tx, change);
     await this.assertProject(tx, letter, change, actor);
@@ -182,13 +183,14 @@ export class LetterResolutionWriter {
       await this.press.syncAdded(tx, 'letter', letter.id, userId);
     }
     if (removed.length > 0) {
-      await this.press.syncRemoved(
-        tx,
-        'letter',
-        letter.id,
-        removed,
-        actor ?? { id: actorId ?? letter.createdBy, permissions: [] },
-      );
+      const syncActor = actor ?? { id: actorId ?? letter.createdBy, permissions: [] };
+      if (opts?.skipPressAutoComplete) {
+        await this.press.syncRemoved(tx, 'letter', letter.id, removed, syncActor, undefined, {
+          skipAutoComplete: true,
+        });
+      } else {
+        await this.press.syncRemoved(tx, 'letter', letter.id, removed, syncActor);
+      }
     }
     if (Object.keys(data).length > 0) {
       await this.letters.update(tx, letter.id, data);

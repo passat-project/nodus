@@ -9,6 +9,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { LetterFormulaService } from '../letters/letter-formula.service.js';
@@ -52,28 +53,30 @@ export class LetterFormulaRecalcHandler {
     const parsed = letterUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const payload = parsed.data;
-    await this.txRunner.run(async (tx) => {
-      const numbers: number[] = [];
-      let sourceDepth = 0;
-      for (const change of payload.changes) {
-        if (!change.field.startsWith(CF_PREFIX)) continue;
-        const fieldId = change.field.slice(CF_PREFIX.length);
-        if (!UUID.test(fieldId)) continue;
-        const number = await this.cells.numberByDefinitionId(fieldId, tx);
-        if (number === null) continue;
-        numbers.push(number);
-        const depth = await this.cells.depthOf('letter', payload.letterId, fieldId, tx);
-        if (depth !== null) sourceDepth = Math.max(sourceDepth, depth);
-      }
-      this.logger.debug({ letterId: payload.letterId, numbers }, 'Пересчёт формул письма');
-      await this.formulas.recalcCells(
-        tx,
-        event.actorId ?? null,
-        payload.letterId,
-        numbers,
-        sourceDepth + 1,
-      );
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const numbers: number[] = [];
+        let sourceDepth = 0;
+        for (const change of payload.changes) {
+          if (!change.field.startsWith(CF_PREFIX)) continue;
+          const fieldId = change.field.slice(CF_PREFIX.length);
+          if (!UUID.test(fieldId)) continue;
+          const number = await this.cells.numberByDefinitionId(fieldId, tx);
+          if (number === null) continue;
+          numbers.push(number);
+          const depth = await this.cells.depthOf('letter', payload.letterId, fieldId, tx);
+          if (depth !== null) sourceDepth = Math.max(sourceDepth, depth);
+        }
+        this.logger.debug({ letterId: payload.letterId, numbers }, 'Пересчёт формул письма');
+        await this.formulas.recalcCells(
+          tx,
+          event.actorId ?? null,
+          payload.letterId,
+          numbers,
+          sourceDepth + 1,
+        );
+      }),
+    );
   }
 }
 
@@ -96,8 +99,10 @@ export class LetterFormulaRegisteredHandler {
     const parsed = letterRegisteredPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     this.logger.debug({ letterId: parsed.data.letterId }, 'Пересчёт формул после регистрации');
-    await this.txRunner.run((tx) =>
-      this.formulas.recalcCells(tx, event.actorId ?? null, parsed.data.letterId, [], 1),
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run((tx) =>
+        this.formulas.recalcCells(tx, event.actorId ?? null, parsed.data.letterId, [], 1),
+      ),
     );
   }
 }

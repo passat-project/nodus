@@ -298,4 +298,10 @@ export class RegistryReaderProvider implements RegistryReader {
     if (rowIds.length === 0 || !this.prisma || !(await this.isModuleEnabled())) return new Set();
     return filterMatchingRegistryRowIds(this.prisma, this.registries, this.access, rowIds, ctx);
   }
+
+  /** Блокирует строку реестра (`FOR UPDATE`) перед оценкой правил автоматизации. */
+  async lockRow(tx: TransactionClient, rowId: string): Promise<void> {
+    if (!(await this.isModuleEnabled())) return;
+    await this.rows.lockManyForUpdate(tx, [rowId]);
+  }
 }

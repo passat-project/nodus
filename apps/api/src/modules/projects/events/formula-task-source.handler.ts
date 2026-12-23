@@ -8,6 +8,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -94,55 +95,51 @@ export class TaskUpdatedProjectFormulaHandler {
     const moved = [payload.nodeId, payload.previousNodeId].filter(
       (id): id is string => typeof id === 'string',
     );
-    await this.txRunner.run(async (tx) => {
-      const actorId = event.actorId ?? null;
-      // Место задачи сменилось: выборка «задачи папки» изменилась у старого
-      // и нового узла — формулы обоих пересчитываются.
-      for (const [projectId, nodeIds] of await nodesByProject(this.nodes, moved, tx)) {
-        await this.formulas.recalcNodes(tx, actorId, projectId, nodeIds, 1);
-      }
-      // Системные поля задачи (название/срок/стадия) — источник `ref_field`
-      // у формул проектов и папок (`system:task:<id>`), даже без атрибутов.
-      const systemRefs = (
-        await this.cells.dependentCellsByDepKey(`system:task:${payload.taskId}`, tx)
-      ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
-      // Смена проекта: ref-источник стал недоступен в старом проекте и
-      // появился в новом — пересчитываем оба проекта и потребителей значений.
-      if (
-        payload.projectId !== undefined &&
-        payload.previousProjectId !== undefined &&
-        payload.projectId !== payload.previousProjectId
-      ) {
-        for (const projectId of new Set([payload.projectId, payload.previousProjectId])) {
-          if (projectId) await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const actorId = event.actorId ?? null;
+        for (const [projectId, nodeIds] of await nodesByProject(this.nodes, moved, tx)) {
+          await this.formulas.recalcNodes(tx, actorId, projectId, nodeIds, 1);
         }
-        const refs = (
-          await this.cells.dependentCellsByDepPrefix(`v:task:${payload.taskId}:`, tx)
+        const systemRefs = (
+          await this.cells.dependentCellsByDepKey(`system:task:${payload.taskId}`, tx)
         ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
-        await this.recalcHosts(tx, actorId, refs, 1);
-      }
-      if (changes.length === 0) {
-        await this.recalcHosts(tx, actorId, systemRefs, 1);
-        return;
-      }
-      const numbers: number[] = [];
-      let depth = 0;
-      for (const change of changes) {
-        const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
-        if (number === null) continue;
-        numbers.push(number);
-        const cellDepth = await this.cells.depthOf('task', payload.taskId, change.fieldId, tx);
-        if (cellDepth !== null) depth = Math.max(depth, cellDepth);
-      }
-      if (numbers.length > 0) {
-        const refs = (
-          await this.cells.dependentCellsByValues('task', payload.taskId, numbers, tx)
-        ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
-        await this.recalcHosts(tx, actorId, [...refs, ...systemRefs], depth + 1);
-      } else {
-        await this.recalcHosts(tx, actorId, systemRefs, 1);
-      }
-    });
+        if (
+          payload.projectId !== undefined &&
+          payload.previousProjectId !== undefined &&
+          payload.projectId !== payload.previousProjectId
+        ) {
+          for (const projectId of new Set([payload.projectId, payload.previousProjectId])) {
+            if (projectId) await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
+          }
+          const refs = (
+            await this.cells.dependentCellsByDepPrefix(`v:task:${payload.taskId}:`, tx)
+          ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
+          await this.recalcHosts(tx, actorId, refs, 1);
+        }
+        if (changes.length === 0) {
+          await this.recalcHosts(tx, actorId, systemRefs, 1);
+          return;
+        }
+        const numbers: number[] = [];
+        let depth = 0;
+        for (const change of changes) {
+          const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
+          if (number === null) continue;
+          numbers.push(number);
+          const cellDepth = await this.cells.depthOf('task', payload.taskId, change.fieldId, tx);
+          if (cellDepth !== null) depth = Math.max(depth, cellDepth);
+        }
+        if (numbers.length > 0) {
+          const refs = (
+            await this.cells.dependentCellsByValues('task', payload.taskId, numbers, tx)
+          ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
+          await this.recalcHosts(tx, actorId, [...refs, ...systemRefs], depth + 1);
+        } else {
+          await this.recalcHosts(tx, actorId, systemRefs, 1);
+        }
+      }),
+    );
   }
 
   /** Проекты и папки: их ячейки пишет их модуль (I3). */
@@ -175,13 +172,13 @@ export class TaskCreatedProjectFormulaHandler {
     const { taskId, projectId, nodeId } = parsed.data;
     if (!projectId) return;
     this.logger.debug({ taskId, projectId, nodeId }, 'Пересчёт формул после создания задачи');
-    await this.txRunner.run(async (tx) => {
-      const actorId = event.actorId ?? null;
-      // Задача в папке меняет только её выборку: проектные формулы задач не
-      // агрегируют (ключей `nodetasks`/`subtasks` у проекта нет).
-      if (nodeId) await this.formulas.recalcNodes(tx, actorId, projectId, [nodeId], 1);
-      else await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const actorId = event.actorId ?? null;
+        if (nodeId) await this.formulas.recalcNodes(tx, actorId, projectId, [nodeId], 1);
+        else await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
+      }),
+    );
   }
 }
 
@@ -211,26 +208,23 @@ export class TaskDeletedProjectFormulaHandler {
     const { taskId, projectId, nodeId } = parsed.data;
     if (!projectId) return;
     this.logger.debug({ taskId, projectId, nodeId }, 'Пересчёт формул после удаления задачи');
-    await this.txRunner.run(async (tx) => {
-      const actorId = event.actorId ?? null;
-      // Потребители значений и системных полей удалённой задачи по ссылке:
-      // `v:task:<id>:*` и `system:task:<id>` — формулы получают
-      // `source_unavailable` (Р13), а не держат последнее значение.
-      const refs = [
-        ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
-        ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
-      ].filter(
-        (cell) =>
-          (cell.hostKind === 'project' || cell.hostKind === 'node') &&
-          // Хосты задачи ниже пересчитываются явно — второй проход не нужен.
-          !(cell.hostKind === 'project' && cell.hostId === projectId) &&
-          !(cell.hostKind === 'node' && cell.hostId === nodeId),
-      );
-      await recalcHostRefs({ formulas: this.formulas, nodes: this.nodes }, tx, actorId, refs, 1);
-      // Ячейки удалённой задачи чистит её модуль (I3): здесь только свои хосты.
-      if (nodeId) await this.formulas.recalcNodes(tx, actorId, projectId, [nodeId], 1);
-      await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const actorId = event.actorId ?? null;
+        const refs = [
+          ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
+        ].filter(
+          (cell) =>
+            (cell.hostKind === 'project' || cell.hostKind === 'node') &&
+            !(cell.hostKind === 'project' && cell.hostId === projectId) &&
+            !(cell.hostKind === 'node' && cell.hostId === nodeId),
+        );
+        await recalcHostRefs({ formulas: this.formulas, nodes: this.nodes }, tx, actorId, refs, 1);
+        if (nodeId) await this.formulas.recalcNodes(tx, actorId, projectId, [nodeId], 1);
+        await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
+      }),
+    );
   }
 }
 
@@ -257,18 +251,20 @@ class ProjectFormulaTaskSystemHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const taskId = event.payload.taskId;
     if (typeof taskId !== 'string') return;
-    await this.txRunner.run(async (tx) => {
-      const refs = (await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)).filter(
-        (cell) => cell.hostKind === 'project' || cell.hostKind === 'node',
-      );
-      await recalcHostRefs(
-        { formulas: this.formulas, nodes: this.nodes },
-        tx,
-        event.actorId ?? null,
-        refs,
-        1,
-      );
-    });
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const refs = (await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)).filter(
+          (cell) => cell.hostKind === 'project' || cell.hostKind === 'node',
+        );
+        await recalcHostRefs(
+          { formulas: this.formulas, nodes: this.nodes },
+          tx,
+          event.actorId ?? null,
+          refs,
+          1,
+        );
+      }),
+    );
   }
 }
 

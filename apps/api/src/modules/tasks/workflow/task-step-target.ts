@@ -158,10 +158,10 @@ export class TaskStepTarget implements WorkflowStepTarget {
         ['assigneeId'],
         {},
       );
-      // Живой состав раунда (#965): прежний ответственный уходит из сбора,
-      // новый входит отметкой «ждём», если источник его включает.
-      await this.press.syncRemoved(tx, 'task', recordId, [previousAssigneeId], systemActor(by));
+      // Живой состав раунда (#965): сначала добавляем нового ответственного, затем
+      // снимаем прежнего — иначе при единственном участнике `syncRemoved` отменит раунд.
       await this.press.syncAdded(tx, 'task', recordId, change.assigneeId);
+      await this.press.syncRemoved(tx, 'task', recordId, [previousAssigneeId], systemActor(by));
       task = await this.tasks.findWithParticipants(recordId, tx);
     }
     const wanted: { userId: string; role: ParticipantRole }[] = [
@@ -199,10 +199,10 @@ export class TaskStepTarget implements WorkflowStepTarget {
         await this.participants.assertParticipantLocked(tx, task, current.role, systemActor(by));
       }
       await this.participantsRepo.assignRole(tx, recordId, userId, role);
-      // Живой состав раунда (#965): при смене роли убираем из старого источника
-      // и добираем в новый, если он его включает.
-      if (current) await this.press.syncRemoved(tx, 'task', recordId, [userId], systemActor(by));
+      // Живой состав раунда (#965): при смене роли сначала добираем в новый источник,
+      // затем снимаем из старого — чтобы не закрыть/не отменить раунд раньше добавления.
       await this.press.syncAdded(tx, 'task', recordId, userId);
+      if (current) await this.press.syncRemoved(tx, 'task', recordId, [userId], systemActor(by));
       added.push({ userId, role });
     }
     if (added.length === 0) return;
@@ -329,28 +329,22 @@ export class TaskStepTarget implements WorkflowStepTarget {
     if (role === 'creator') return [task.creatorId];
     if (role === 'assignee') return [task.assigneeId];
     const wanted = role === 'coexecutors' ? 'coexecutor' : 'observer';
-    return task.participants
-      .filter((person) => person.role === wanted)
-      .map((person) => person.userId);
+    return task.participants.filter((p) => p.role === wanted).map((p) => p.userId);
   }
 
-  /** Неактивный/неизвестный сотрудник — 422, как `TasksService.assertActiveUsers`
-   *  в обычном добавлении; чтение — по соединению транзакции (второе
-   *  соединение пула внутри tx голодает его, user-profile.port). */
+  /** Неактивный/неизвестный сотрудник — 422, чтение в текущей транзакции. */
   private async assertActiveUsers(ids: readonly string[], tx: TransactionClient): Promise<void> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return;
     const active = new Set(await this.profiles.filterActiveUserIds(unique, tx));
     const missing = unique.filter((id) => !active.has(id));
-    if (missing.length > 0) {
+    if (missing.length > 0)
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown or inactive user', {
         userIds: missing,
       });
-    }
   }
 
-  /** Только живые сотрудники, в порядке источника и без дублей: порт отдаёт
-   *  активных без гарантий порядка (уволенный шагом не назначается). */
+  /** Только живые сотрудники, в порядке источника и без дублей. */
   private async activeInOrder(ids: readonly string[], tx: TransactionClient): Promise<string[]> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return [];

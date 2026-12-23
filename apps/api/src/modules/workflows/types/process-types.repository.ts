@@ -34,10 +34,11 @@ export class ProcessTypesRepository {
     });
   }
 
-  /** Типы по id пачкой (гидратация DTO сущностей). */
-  findByIds(ids: readonly string[]) {
+  /** Типы по id пачкой (гидратация DTO сущностей; поддерживает активную tx). */
+  findByIds(ids: readonly string[], tx?: TransactionClient) {
     if (ids.length === 0) return Promise.resolve([]);
-    return this.prisma.processType.findMany({ where: { id: { in: [...ids] } } });
+    const client = tx ?? this.prisma;
+    return client.processType.findMany({ where: { id: { in: [...ids] } } });
   }
 
   /** Серии нумерации пачкой (#55): префикс для DTO типа. */

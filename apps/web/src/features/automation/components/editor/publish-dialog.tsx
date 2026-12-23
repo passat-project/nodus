@@ -22,7 +22,12 @@ import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useProcessTypes, type usePublishWorkflow } from '../../api/automation-api.js';
 import { flushLayoutAutosave } from '../../model/use-layout-autosave.js';
 import { PublishAffected } from './publish-affected.js';
-import { defaultTargetOf, migrationGaps, publishSummary } from './publish-summary.js';
+import {
+  defaultTargetOf,
+  migrationGaps,
+  migrationRequiredIds,
+  publishSummary,
+} from './publish-summary.js';
 import { PublishWarnings } from './publish-warnings.js';
 
 export { publishSummary };
@@ -62,8 +67,9 @@ export function PublishDialog({
   /** 409: загрузить свежую версию (локальные правки сбрасываются). */
   onConflictLoad: () => void;
 }) {
-  // Счётчики, присланные сервером в отказе, переживают повторную попытку.
+  // Счётчики и обязательные к переносу стадии, присланные сервером в отказе, переживают повторную попытку.
   const [serverCounts, setServerCounts] = useState<Record<string, number>>({});
+  const [serverRequiredIds, setServerRequiredIds] = useState<string[]>([]);
   const countOf = (stageId: string) =>
     serverCounts[stageId] ?? workflow.stageEntityCounts[stageId] ?? 0;
   const { data: types = [] } = useProcessTypes('include');
@@ -82,7 +88,13 @@ export function PublishDialog({
   }, 0);
   const liveWarnings = problems.filter((p) => p.severity === 'warning');
   const removed = baseline.stages.filter((s) => !doc.stages.some((n) => n.id === s.id));
-  const removedWithTasks = removed.filter((s) => countOf(s.id) > 0);
+  const requiredSet = new Set(serverRequiredIds);
+  const removedWithTasks = removed.filter(
+    (s) =>
+      countOf(s.id) > 0 ||
+      requiredSet.has(s.id) ||
+      workflow.requireAllRemovedStageMigrations === true,
+  );
   const restates = baseline.stages
     .map((before) => ({
       before,
@@ -112,7 +124,7 @@ export function PublishDialog({
   const otherError =
     publish.isError &&
     !conflict &&
-    error?.code !== ErrorCode.WORKFLOW_INVALID &&
+    !(error?.code === ErrorCode.WORKFLOW_INVALID && serverProblems.length > 0) &&
     error?.code !== ErrorCode.WORKFLOW_MIGRATION_REQUIRED;
 
   // Сначала — несохранённая расстановка (места стоящих элементов сервер
@@ -131,7 +143,11 @@ export function PublishDialog({
         },
         onError: (failure) => {
           const gaps = migrationGaps(failure);
+          const reqIds = migrationRequiredIds(failure);
           if (Object.keys(gaps).length > 0) setServerCounts((prev) => ({ ...prev, ...gaps }));
+          if (reqIds.length > 0) {
+            setServerRequiredIds((prev) => [...new Set([...prev, ...reqIds])]);
+          }
         },
       },
     );
@@ -174,7 +190,7 @@ export function PublishDialog({
           <PublishWarnings problems={liveWarnings} document={doc} />
         ) : null}
 
-        {Object.keys(serverCounts).length > 0 ? (
+        {Object.keys(serverCounts).length > 0 || serverRequiredIds.length > 0 ? (
           <p role="alert" className="text-sm text-warning">
             {ui.automation.publishMigrationsAppeared}
           </p>

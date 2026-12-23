@@ -1,7 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { pressConfigSchema, type PressRoundView } from '@nodus/contracts';
+import { ErrorCode, pressConfigSchema, type PressRoundView } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -97,58 +98,110 @@ export class PressRoundsService {
       : null;
     // Возврат в тот же статус после полного сбора: выбранные снова видят
     // кнопку, остальные сохраняют отметки прошлого цикла (В2, 16.11).
-    const seeded =
-      previous &&
-      previous.stageId === stageId &&
-      previous.transitionId === transition.id &&
-      previous.entries.length > 0
-        ? previous.entries.map((entry) => {
-            const selected = options.returnUserIds!.includes(entry.userId);
-            if (entry.state === 'excluded') {
-              return {
-                userId: entry.userId,
-                order: entry.order,
-                state: 'excluded',
-                returnReason: entry.returnReason ?? host.reasons.excluded,
-              };
-            }
-            // Выбранный начинает заново; невыбранный сохраняет отметку только
-            // если реально сдавал. Остальные снова ждут — иначе «сдал» без
-            // нажатия закрыл бы кворум нового цикла (security-аудит #707).
-            if (selected) {
-              return {
-                userId: entry.userId,
-                order: entry.order,
-                state: 'returned',
-                input: null,
-                result: null,
-                timeEntryId: null,
-                returnReason: host.reasons.returned,
-              };
-            }
-            if (entry.state === 'pressed') {
-              return {
-                userId: entry.userId,
-                order: entry.order,
-                state: 'pressed',
-                pressedAt: entry.pressedAt,
-                input: entry.input,
-                result: entry.result,
-                timeEntryId: entry.timeEntryId,
-              };
-            }
-            // Невыбранный и не сдававший в прошлом цикле не должен снова
-            // видеть кнопку: он вне нового состава (В2, «только выбранные»).
-            return {
-              userId: entry.userId,
-              order: entry.order,
-              state: 'excluded',
-              returnReason: host.reasons.excluded,
-              input: null,
-              result: null,
-            };
-          })
-        : null;
+    // Предварительно фильтруем участников через активных и видимость записи,
+    // и гарантируем минимум одного возвращённого и недостигнутый кворум.
+    let seeded: Array<{
+      userId: string;
+      order: number;
+      state: string;
+      pressedAt?: Date | null;
+      input?: unknown;
+      result?: unknown;
+      timeEntryId?: string | null;
+      returnReason?: string | null;
+    }> | null = null;
+    if (options.returnUserIds?.length) {
+      if (
+        !previous ||
+        previous.stageId !== stageId ||
+        previous.transitionId !== transition.id ||
+        previous.entries.length === 0
+      ) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Previous completed press round is required for selective return',
+          { field: 'pressReturnUserIds' },
+        );
+      }
+      const prevUserIds = previous.entries.map((entry) => entry.userId);
+      const activeIds = new Set(await this.users.filterActiveUserIds(prevUserIds, tx));
+      const visibleIds = new Set(await host.visibleOnly(tx, record, [...activeIds]));
+      const prevEligibleIds = new Set(
+        previous.entries
+          .filter((entry) => entry.state !== 'excluded' && visibleIds.has(entry.userId))
+          .map((entry) => entry.userId),
+      );
+      const invalidReturnIds = options.returnUserIds.filter((id) => !prevEligibleIds.has(id));
+      if (invalidReturnIds.length > 0) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Return users must be active visible participants of previous press round',
+          { field: 'pressReturnUserIds', invalidUserIds: invalidReturnIds },
+        );
+      }
+      const returnSet = new Set(options.returnUserIds);
+      seeded = previous.entries.map((entry) => {
+        const isEligible = entry.state !== 'excluded' && visibleIds.has(entry.userId);
+        if (!isEligible) {
+          return {
+            userId: entry.userId,
+            order: entry.order,
+            state: 'excluded',
+            returnReason: entry.returnReason ?? host.reasons.excluded,
+            input: null,
+            result: null,
+          };
+        }
+        if (returnSet.has(entry.userId)) {
+          return {
+            userId: entry.userId,
+            order: entry.order,
+            state: 'returned',
+            input: null,
+            result: null,
+            timeEntryId: null,
+            returnReason: host.reasons.returned,
+          };
+        }
+        if (entry.state === 'pressed') {
+          return {
+            userId: entry.userId,
+            order: entry.order,
+            state: 'pressed',
+            pressedAt: entry.pressedAt,
+            input: entry.input,
+            result: entry.result,
+            timeEntryId: entry.timeEntryId,
+          };
+        }
+        // Невыбранный и не сдававший в прошлом цикле не входит в новый состав.
+        return {
+          userId: entry.userId,
+          order: entry.order,
+          state: 'excluded',
+          returnReason: host.reasons.excluded,
+          input: null,
+          result: null,
+        };
+      });
+      const seededActive = seeded.filter((entry) => entry.state !== 'excluded');
+      const returnedCount = seededActive.filter((entry) => entry.state === 'returned').length;
+      const pressedCount = seededActive.filter((entry) => entry.state === 'pressed').length;
+      const total = seededActive.length;
+      const required =
+        transition.press.quorum.kind === 'all'
+          ? total
+          : transition.press.quorum.kind === 'any'
+            ? 1
+            : Math.min(transition.press.quorum.count, total);
+      if (returnedCount < 1 || pressedCount >= required) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Selective return must leave pending participants below quorum',
+          { field: 'pressReturnUserIds', returnedCount, pressedCount, required },
+        );
+      }
+    }
     const entries =
       seeded ??
       sourceEntries.map((entry) => ({ ...entry, state: 'waiting' as string, input: null }));
@@ -220,23 +273,14 @@ export class PressRoundsService {
     stageId?: string,
   ): Promise<boolean> {
     const open = await this.repo.findOpenRound(tx, category, recordId);
-    const round =
-      open ??
-      (stageId
-        ? await this.repo
-            .findLatestCompletedRound(tx, category, recordId)
-            .then((latest) => (latest && latest.stageId === stageId ? latest : null))
-        : null);
-    if (!round) return false;
-    return round.entries.some(
-      (entry) =>
-        entry.userId === actorId &&
-        (entry.state === 'waiting' || entry.state === 'pressed' || entry.state === 'returned'),
-    );
+    const latest =
+      !open && stageId ? await this.repo.findLatestCompletedRound(tx, category, recordId) : null;
+    const round = open ?? (latest?.stageId === stageId ? latest : null);
+    const activeStates = new Set(['waiting', 'pressed', 'returned']);
+    return Boolean(round?.entries.some((e) => e.userId === actorId && activeStates.has(e.state)));
   }
 
-  /** Коллективная кнопка, которую актор вправе нажать сейчас (для движка):
-   *  участвует, ждёт/возвращён и его очередь по порядку. */
+  /** Коллективная кнопка, которую актор вправе нажать сейчас (для движка). */
   async submittableTransitionIds(
     tx: TransactionClient,
     category: PressCategory,
@@ -246,19 +290,19 @@ export class PressRoundsService {
     const round = await this.repo.findOpenRound(tx, category, recordId);
     if (!round) return new Set();
     const config = pressConfigSchema.parse(round.config);
+    const isPending = (s: string) => s === 'waiting' || s === 'returned';
     const entry = round.entries.find((item) => item.userId === actorId);
-    if (!entry || (entry.state !== 'waiting' && entry.state !== 'returned')) return new Set();
+    if (!entry || !isPending(entry.state)) return new Set();
     if (config.order === 'sequential') {
-      const firstWaiting = round.entries
-        .filter((item) => item.state === 'waiting' || item.state === 'returned')
+      const first = round.entries
+        .filter((i) => isPending(i.state))
         .sort((a, b) => a.order - b.order)[0];
-      if (firstWaiting?.userId !== actorId) return new Set();
+      if (first?.userId !== actorId) return new Set();
     }
     return new Set([round.transitionId]);
   }
 
-  /** Раунд текущей стадии для карточки; после кворума — последний завершённый
-   *  (read-only: аналитика/CSV остаются доступны, решение владельца 4A). */
+  /** Раунд текущей стадии для карточки; после кворума — последний завершённый. */
   async viewForRecord(
     category: PressCategory,
     recordId: string,
@@ -268,17 +312,12 @@ export class PressRoundsService {
     tx?: TransactionClient,
   ): Promise<PressRoundView | null> {
     const open = await this.repo.findOpenRound(tx, category, recordId);
-    if (open) {
-      if (open.stageId !== stageId) return null;
-      return this.viewOf(open, viewerId, canManage, tx);
-    }
+    if (open) return open.stageId === stageId ? this.viewOf(open, viewerId, canManage, tx) : null;
     const latest = await this.repo.findLatestCompletedRound(tx, category, recordId);
-    if (!latest) return null;
-    return this.viewOf(latest, viewerId, canManage, tx);
+    return latest ? this.viewOf(latest, viewerId, canManage, tx) : null;
   }
 
-  /** Последний раунд без привязки к стадии — для ответа нажавшему, который
-   *  после кворума потерял видимость записи (#434, решение 2). */
+  /** Последний раунд без привязки к стадии — только раунд своей отметки. */
   async viewLatestForRecord(
     category: PressCategory,
     recordId: string,
@@ -286,11 +325,8 @@ export class PressRoundsService {
     canManage = false,
     tx?: TransactionClient,
   ): Promise<PressRoundView | null> {
-    // Только раунд СВОЕЙ отметки: иначе внешний нажавший получает чужой
-    // раунд следующей стадии (состав/результаты) — security-аудит #434.
     const round = await this.repo.findLatestRoundForUser(tx, category, recordId, viewerId);
-    if (!round) return null;
-    return this.viewOf(round, viewerId, canManage, tx);
+    return round ? this.viewOf(round, viewerId, canManage, tx) : null;
   }
 
   private async viewOf(
@@ -299,17 +335,14 @@ export class PressRoundsService {
     canManage: boolean,
     tx?: TransactionClient,
   ): Promise<PressRoundView> {
-    const refs = await this.users.findRefs(
-      [...new Set(round.entries.map((entry) => entry.userId))],
-      tx,
-    );
+    const refs = await this.users.findRefs([...new Set(round.entries.map((e) => e.userId))], tx);
     const byId = new Map(refs.map((ref) => [ref.id, ref]));
     return pressRoundViewOf(
       round,
       viewerId,
-      (userId) => byId.get(userId)?.displayName ?? '—',
+      (id) => byId.get(id)?.displayName ?? '—',
       canManage,
-      (userId) => byId.get(userId)?.avatarUrl ?? null,
+      (id) => byId.get(id)?.avatarUrl ?? null,
     );
   }
 }
