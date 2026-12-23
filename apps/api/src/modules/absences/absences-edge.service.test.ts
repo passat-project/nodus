@@ -281,4 +281,47 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
       code: ErrorCode.ABSENCE_APPROVAL_REQUIRED,
     });
   });
+
+  it('PATCH planned -> confirmed non-restricted требует absence.approve, пишет action=approve и шлёт APPROVED (W9-09)', async () => {
+    const planned = record({ userId: ANNA, status: 'planned', type: 'vacation' });
+    const reqErr = { code: ErrorCode.ABSENCE_APPROVAL_REQUIRED };
+    access.scopeOf.mockResolvedValue(scope({ all: true, canApprove: false }));
+    repo.findById.mockResolvedValue(planned);
+    await expect(service.update(ID, { status: 'confirmed' }, ACTOR)).rejects.toMatchObject(reqErr);
+    // Даже подмена причины на absenteeism в том же PATCH не обходит требование absence.approve.
+    await expect(
+      service.update(ID, { type: 'absenteeism', status: 'confirmed' }, ACTOR),
+    ).rejects.toMatchObject(reqErr);
+
+    access.scopeOf.mockResolvedValue(scope({ all: true, canApprove: true }));
+    repo.update.mockResolvedValue(record({ userId: ANNA, status: 'confirmed', type: 'vacation' }));
+    await service.update(ID, { status: 'confirmed' }, ACTOR);
+    expect(history.append).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'approve', absenceId: ID, userId: ANNA }),
+      {},
+    );
+    expect(eventBus.emit.mock.calls.map((c) => c[1])).toEqual([
+      ABSENCE_EVENTS.UPDATED,
+      ABSENCE_EVENTS.APPROVED,
+    ]);
+  });
+
+  it('PATCH planned -> confirmed в absenteeism с absence.approve ставит autoSeen и не шлёт APPROVED (W9-09)', async () => {
+    const now = new Date('2026-11-01T09:00:00.000Z');
+    access.scopeOf.mockResolvedValue(scope({ all: true, canApprove: true }));
+    repo.findById.mockResolvedValue(record({ userId: ANNA, status: 'planned', type: 'vacation' }));
+    repo.update.mockResolvedValue(
+      record({ userId: ANNA, status: 'confirmed', type: 'absenteeism' }),
+    );
+    await service.update(ID, { type: 'absenteeism', status: 'confirmed' }, ACTOR);
+    const patchArg = repo.update.mock.calls[0]?.[1];
+    expect(patchArg).toMatchObject({
+      type: 'absenteeism',
+      status: 'confirmed',
+      employeeSeenAt: now,
+      employeeSeenTier: 'confirmed',
+    });
+    expect(history.append.mock.calls[0]?.[0]).toMatchObject({ action: 'update', absenceId: ID });
+    expect(eventBus.emit.mock.calls.map((c) => c[1])).toEqual([ABSENCE_EVENTS.UPDATED]);
+  });
 });

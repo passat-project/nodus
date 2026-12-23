@@ -1,7 +1,18 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import { isFieldFormSlot, type CustomFieldValue, type RegistryRef } from '@nodus/contracts';
+import {
+  isFieldFormSlot,
+  type CustomFieldValue,
+  type FilterGroup,
+  type RegistryRef,
+} from '@nodus/contracts';
 
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
+import {
+  countMatchingRegistryRows,
+  filterMatchingRegistryRowIds,
+} from './registry-filter-match.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -34,6 +45,7 @@ export class RegistryReaderProvider implements RegistryReader {
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   private async isModuleEnabled(): Promise<boolean> {
@@ -69,6 +81,16 @@ export class RegistryReaderProvider implements RegistryReader {
   async countRowsWithField(fieldId: string, tx?: TransactionClient): Promise<number> {
     if (!(await this.isModuleEnabled())) return 0;
     return this.rows.countWithField(fieldId, tx);
+  }
+
+  /** Число строк реестров с > 1 значением в массиве атрибута (#1748). */
+  async countRowsWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    return this.rows.countWithMultiField(fieldId, tx);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в строках реестров при сужении `multiple` (#1748). */
+  async normalizeRowsSingleField(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await this.rows.normalizeSingleField(fieldId, tx);
   }
 
   async listFormsUsingField(
@@ -114,6 +136,27 @@ export class RegistryReaderProvider implements RegistryReader {
     return this.access.isRowContextVisible(row, actor, { fresh: true });
   }
 
+  /** Батч-проверка видимости строк в указанном реестре для актора (без N+1, #1748). */
+  async rowsVisibleFor(
+    rowIds: readonly string[],
+    registryId: string,
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<ReadonlySet<string>> {
+    if (rowIds.length === 0 || !(await this.isModuleEnabled())) return new Set();
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return new Set();
+    const accessActor = await this.access.resolveActor(actor, tx);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
+    if (!viewer.canView) return new Set();
+    const found = await this.rows.findManyByIds([...new Set(rowIds)], tx);
+    const matched = found.filter((row) => row.registryId === registryId);
+    const visible = await this.access.filterVisibleRows(matched, actor, { fresh: true });
+    return new Set(visible.map((row) => row.id));
+  }
+
   /** Проверка существования строки в активном реестре (trusted-запись шага/формулы). */
   async rowExistsInRegistry(
     rowId: string,
@@ -125,6 +168,19 @@ export class RegistryReaderProvider implements RegistryReader {
     if (!reg || reg.archivedAt) return false;
     const row = await this.rows.findById(registryId, rowId, tx);
     return row !== null;
+  }
+
+  /** Батч-проверка существования строк в неархивном реестре (trusted, без N+1, #1748). */
+  async rowsExistInRegistry(
+    rowIds: readonly string[],
+    registryId: string,
+    tx?: TransactionClient,
+  ): Promise<ReadonlySet<string>> {
+    if (rowIds.length === 0 || !(await this.isModuleEnabled())) return new Set();
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return new Set();
+    const found = await this.rows.findManyByIds([...new Set(rowIds)], tx);
+    return new Set(found.filter((row) => row.registryId === registryId).map((row) => row.id));
   }
 
   async rowRefsFor(
@@ -226,5 +282,20 @@ export class RegistryReaderProvider implements RegistryReader {
     if (action === 'create') return viewer.canView && viewer.canCreate;
     if (action === 'edit') return viewer.canView && viewer.canEdit;
     return viewer.canView && viewer.canDelete;
+  }
+
+  /** Число видимых актёру строк реестра, подходящих под `filterTree` (#1749). */
+  async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
+    if (!this.prisma || !(await this.isModuleEnabled())) return 0;
+    return countMatchingRegistryRows(this.prisma, this.registries, this.access, ctx);
+  }
+
+  /** Подмножество `rowIds`, видимых актёру и удовлетворяющих `filterTree` (#1749). */
+  async filterMatchingIds(
+    rowIds: readonly string[],
+    ctx: FilterTreeEvalContext & { filterTree: FilterGroup },
+  ): Promise<ReadonlySet<string>> {
+    if (rowIds.length === 0 || !this.prisma || !(await this.isModuleEnabled())) return new Set();
+    return filterMatchingRegistryRowIds(this.prisma, this.registries, this.access, rowIds, ctx);
   }
 }

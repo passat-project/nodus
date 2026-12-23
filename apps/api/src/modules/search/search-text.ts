@@ -1,4 +1,5 @@
 import { escapeLikePattern } from '../../core/database/like-pattern.js';
+import { buildPrefixTsQueryParts } from './search-compound-tokens.js';
 
 /**
  * Подготовка текста поисковой проекции (#952, Р8/Р15).
@@ -69,20 +70,20 @@ export function digitsOf(query: string): string | null {
 }
 
 /**
- * Безопасный префиксный `tsquery` для частичного поиска по шифрам, кодам и кастомным
- * атрибутам (`205` → `205:*` находит `2053-АР` через существующий GIN-индекс `search_tsv`, #1395).
+ * Безопасный префиксный `tsquery` для частичного поиска по шифрам, кодам, кастомным
+ * атрибутам и составным токенам с точкой/`@` (`205` → `205:*`, `a.puz` → `'a.puz':*`, #1395, #1801).
  * При наличии операторов websearch (`"`, `OR`, ведущий `-`) возвращает `null`, сохраняя
  * точную семантику `websearch_to_tsquery`.
+ *
+ * `minPrefixLength` позволяет для постраничного OCR-индекса `file_text_pages` отключить
+ * префиксное расширение коротких 2-буквенных токенов (`"Ша"` → `null`), сохраняя их как
+ * точные термины в `AND`-цепочке смешанных запросов (`"АС договор"` → `"АС & договор:*"`, #1774).
  */
-export function buildPrefixTsQuery(query: string): string | null {
-  const trimmed = query.trim();
-  if (trimmed.length < 2) return null;
-  if (trimmed.includes('"') || /\bOR\b/u.test(trimmed) || /(?:^|\s)-/u.test(trimmed)) {
-    return null;
-  }
-  const tokens = trimmed.match(/[\p{L}\p{N}]+/gu)?.filter((t) => t.length >= 2) ?? [];
-  if (tokens.length === 0 || tokens.length > 4) return null;
-  return tokens.map((token) => `${token}:*`).join(' & ');
+export function buildPrefixTsQuery(query: string, minPrefixLength = 2): string | null {
+  const parts = buildPrefixTsQueryParts(query, minPrefixLength);
+  if (!parts) return null;
+  if (parts.words && parts.literals) return `${parts.words} & ${parts.literals}`;
+  return parts.words ?? parts.literals;
 }
 
 /**

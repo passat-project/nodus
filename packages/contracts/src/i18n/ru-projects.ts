@@ -135,6 +135,9 @@ export const projectsStrings = {
   statusArchive: 'В архив',
   statusUnarchive: 'Вернуть из архива',
   statusReactivate: 'Вернуть в работу',
+  pinProject: 'Закрепить проект',
+  unpinProject: 'Открепить проект',
+  pinnedLabel: 'Закреплён',
   archiveConfirmTitle: 'Архивировать проект?',
   archiveConfirmBody:
     'Проект замораживается: кнопки маршрута и создание задач блокируются, статус, состав и канал сохраняются. Вернуть из архива может руководитель.',

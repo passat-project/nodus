@@ -40,6 +40,16 @@ description = "Показать файл с разрешённого файло�
 commands.allow = ["reveal_unc_path"]
 
 [[permission]]
+identifier = "allow-sync-file-servers-policy"
+description = "Синхронизировать подписанный сервером снимок разрешённых файловых серверов (Ed25519)."
+commands.allow = ["sync_file_servers_policy"]
+
+[[permission]]
+identifier = "allow-clear-session-ui"
+description = "Очистить нативный UI и реестр загрузок при выходе из учётной записи или смене аккаунта."
+commands.allow = ["clear_session_ui"]
+
+[[permission]]
 identifier = "allow-dismiss-popups"
 description = "Погасить попапы беседы (портал открыл беседу — уведомления гаснут)."
 commands.allow = ["dismiss_popups"]

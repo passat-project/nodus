@@ -13,23 +13,47 @@ declare global {
   }
 }
 
+/** Таймаут загрузки скрипта `api.js` DocumentServer (защита от вечного спиннера, #1709). */
+const DOCS_API_LOAD_TIMEOUT_MS = 18_000;
+
 /** Единственная загрузка api.js на приложение (тот же origin — DS проксируется
  *  корневыми путями: nginx в проде, vite-прокси в dev/песочнице, #138). */
 let docsApiPromise: Promise<void> | null = null;
 
 export function loadDocsApi(): Promise<void> {
-  if (typeof window !== 'undefined' && window.DocsAPI) return Promise.resolve();
+  if (typeof window !== 'undefined' && window.DocsAPI?.DocEditor) return Promise.resolve();
   if (docsApiPromise) return docsApiPromise;
   docsApiPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = '/web-apps/apps/api/documents/api.js';
     script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      // Ретрай следующей попытки после неудачи (DS перезапускают).
+
+    let settled = false;
+    const fail = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      script.onload = null;
+      script.onerror = null;
+      script.remove();
+      // Сбрасываем кэш, чтобы следующая попытка могла загрузить скрипт после рестарта DS (#1709).
       docsApiPromise = null;
-      reject(new Error('DocsAPI failed to load'));
+      reject(new Error(reason));
     };
+
+    const timer = window.setTimeout(() => fail('DocsAPI load timeout'), DOCS_API_LOAD_TIMEOUT_MS);
+
+    script.onload = () => {
+      if (settled) return;
+      if (window.DocsAPI?.DocEditor) {
+        settled = true;
+        window.clearTimeout(timer);
+        resolve();
+        return;
+      }
+      fail('DocsAPI missing after script load');
+    };
+    script.onerror = () => fail('DocsAPI failed to load');
     document.head.appendChild(script);
   });
   return docsApiPromise;
@@ -100,8 +124,12 @@ export function OfficeViewer({
           editorConfig: initial.editorConfig as unknown as Config['editorConfig'],
           token: initial.token,
           events: {
-            onDocumentReady: () => setReady(true),
+            onDocumentReady: () => {
+              if (cancelled) return;
+              setReady(true);
+            },
             onError: (event) => {
+              if (cancelled) return;
               console.error(
                 '[office-viewer] onError',
                 JSON.stringify(event?.data ?? event).slice(0, 300),
@@ -109,11 +137,15 @@ export function OfficeViewer({
               handlers.current.onEngineError();
             },
             // Легаси (DS < 9.4): документ пересохранён — перемонтируем сессию.
-            onOutdatedVersion: () => handlers.current.onOutdated(),
+            onOutdatedVersion: () => {
+              if (cancelled) return;
+              handlers.current.onOutdated();
+            },
             // DS 9.4: ключ сессии уже использовался для сохранения → движок
             // сам просит свежий конфиг; refreshFile обновляет документ без
             // тоста «Версия файла была изменена» и без перезагрузки.
             onRequestRefreshFile: () => {
+              if (cancelled) return;
               void handlers.current
                 .onRequestRefresh()
                 .then((fresh) => {
@@ -143,8 +175,12 @@ export function OfficeViewer({
       });
     return () => {
       cancelled = true;
-      // destroyEditor гасит iframe и каналы ко-эдитинга (утечки WS иначе).
-      editorRef.current?.destroyEditor();
+      // destroyEditor гасит iframe и каналы ко-эдитинга; try/catch защищает unmount React (#1709).
+      try {
+        editorRef.current?.destroyEditor();
+      } catch {
+        // Игнорируем сбой внутреннего скрипта при размонтировании.
+      }
       editorRef.current = null;
     };
     // Реакт-ключ над компонентом управляет перемонтированием; сам эффект —

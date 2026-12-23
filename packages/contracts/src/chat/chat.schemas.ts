@@ -10,7 +10,11 @@ import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachment.schemas.js';
 import { messageMentionInviteSchema } from './mention-invite.schema.js';
 import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
-import { hasMessageContent, isPollStandaloneRoot } from './message-body-rules.js';
+import {
+  hasMessageContent,
+  hasValidAttachmentRenames,
+  isPollStandaloneRoot,
+} from './message-body-rules.js';
 import { projectNodeChatRefSchema } from './project-space.schemas.js';
 import { unreadBucketsSchema } from './unread-buckets.schemas.js';
 
@@ -42,28 +46,15 @@ export type ConversationType = z.infer<typeof conversationTypeSchema>;
 export const companySystemChatKeySchema = z.enum(['company_general', 'company_news']);
 export type CompanySystemChatKey = z.infer<typeof companySystemChatKeySchema>;
 
-export const messageReactionSchema = z.object({
-  emoji: z.string().min(1),
-  count: z.number().int().min(1),
-  mine: z.boolean(),
-  /** Поставившие реакцию (в порядке постановки): тултип чипа — аватар+ФИО
-   *  (вердикт владельца 27.09, реф Битрикс24). Инвариант: count === users.length. */
-  users: z.array(userRefSchema),
-});
+import { messageReactionSchema } from './chat-reactions.schema.js';
 
-export type MessageReaction = z.infer<typeof messageReactionSchema>;
-
-/** Задел ЛИНИИ РЕАКЦИЙ (вердикт 24.09: реакции в компании — необходимость;
- *  контракт отображения уже выше: message.reactions c mine): toggle своей
- *  реакции. Эндпоинт и пикер придут со своей линией — схема готова заранее,
- *  чтобы без сюрпризов и переименований. */
-export const messageReactionToggleBodySchema = z.object({
-  emoji: z.string().min(1),
-  /** true — снять свою реакцию; по умолчанию поставить. */
-  remove: z.boolean().optional(),
-});
-
-export type MessageReactionToggleBody = z.infer<typeof messageReactionToggleBodySchema>;
+export {
+  MESSAGE_REACTION_EMOJI_MAX_LENGTH,
+  messageReactionSchema,
+  messageReactionToggleBodySchema,
+  type MessageReaction,
+  type MessageReactionToggleBody,
+} from './chat-reactions.schema.js';
 
 /** Данные цитаты-ответа — ЗАМОРОЖЕННЫЙ снапшот на момент отправки (вердикт
  *  владельца 24.09: «нужно видеть то, на что отвечал сотрудник»; правка
@@ -337,10 +328,10 @@ export const conversationListItemSchema = z.object({
    *  внутренние сотрудники (обсуждение наружу не уходит). */
   letter: letterRefSchema.nullable(),
   membersPreview: z.array(userRefSchema),
-  /** Всего участников беседы, СЧИТЯ зрителя (кнопка «N участников» в
-   *  топбаре и счётчик подзаголовка, #186; membersPreview — урезанный
-   *  превью-набор, его длина счётчиком не является). */
+  /** Всего активных участников, считая зрителя (#186, #1686). */
   membersCount: z.number().int().min(0),
+  /** Скрытые уволенные (только owner/admin/core.admin, #1686). */
+  deactivatedMembersCount: z.number().int().min(0).optional(),
   lastMessage: messageSchema.nullable(),
   /** Момент активности для сортировки списка (ISO): сообщения ИЛИ новая
    *  звезда в «Избранном» (GREATEST(last_message_at, последняя закладка) —
@@ -410,6 +401,7 @@ export type ConversationMember = z.infer<typeof conversationMemberSchema>;
 
 export const listConversationMembersQuerySchema = cursorQuerySchema.extend({
   search: z.string().trim().min(1).max(128).optional(),
+  deactivatedOnly: z.stringbool().optional().default(false),
 });
 export type ListConversationMembersQuery = z.infer<typeof listConversationMembersQuerySchema>;
 
@@ -448,7 +440,11 @@ export const createConversationBodySchema = z.object({
   visibility: z.enum(['closed', 'open']).optional(),
   /** Без создателя: сервер добавляет владельца первым участником (role=owner). */
   memberIds: z.array(z.uuid()).max(200).optional(),
-  permissions: conversationPermissionsSchema.partial().optional(),
+  permissions: conversationPermissionsSchema
+    .omit({ manageSettings: true })
+    .extend({ manageSettings: z.literal('owner') })
+    .partial()
+    .optional(),
 });
 export type CreateConversationBody = z.infer<typeof createConversationBodySchema>;
 
@@ -512,21 +508,10 @@ export const sendMessageBodySchema = z
   })
   // Переименование целится только в отправляемые вложения: иначе имя
   // «повисало» бы на чужой/непривязанной строке (граница прав #146).
-  .refine(
-    (v) => {
-      const renames = v.attachmentRenames ?? [];
-      if (renames.length === 0) return true;
-      return (
-        v.attachmentIds !== undefined &&
-        new Set(renames.map((r) => r.id)).size === renames.length &&
-        renames.every((r) => v.attachmentIds!.includes(r.id))
-      );
-    },
-    {
-      message: 'attachmentRenames must reference unique attachmentIds',
-      path: ['attachmentRenames'],
-    },
-  );
+  .refine(hasValidAttachmentRenames, {
+    message: 'attachmentRenames must reference unique attachmentIds',
+    path: ['attachmentRenames'],
+  });
 
 export type SendMessageBody = z.infer<typeof sendMessageBodySchema>;
 

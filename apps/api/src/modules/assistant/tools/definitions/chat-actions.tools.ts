@@ -118,7 +118,7 @@ export const chatCreateConversationTool = defineTool({
         field('Тип', TYPE_LABEL[input.type] ?? input.type),
         field('Видимость', input.visibility ? VISIBILITY_LABEL[input.visibility] : null),
         field('Участники', await names(ctx, input.memberIds)),
-        field('Описание', input.description ? clip(input.description, 400) : null),
+        field('Описание', input.description),
       ]),
     consequences:
       'Беседа появится в мессенджере у всех участников; вы станете владельцем. Удаления беседы через ассистента нет — отмена невозможна.',
@@ -268,7 +268,7 @@ export const chatSaveDraftTool = defineTool({
     fields: async (input, ctx) =>
       fieldsOf([
         field('Беседа', await conversationTitle(ctx, input.conversationId)),
-        field('Текст', clip(input.text, 500)),
+        field('Текст', input.text),
       ]),
     consequences:
       'Черновик увидите только вы на своих устройствах; сообщение не отправляется. Отправка — отдельным действием.',

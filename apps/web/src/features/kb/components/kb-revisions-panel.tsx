@@ -32,12 +32,22 @@ export function KbRevisionsPanel({
   canEdit: boolean;
 }) {
   const [previewVersion, setPreviewVersion] = useState<number | null>(null);
-  const { data: revisions } = useKbRevisions(page.id, active);
-  const { data: previewRevision } = useKbRevision(page.id, previewVersion);
+  const {
+    data: revisions,
+    isLoading: revisionsLoading,
+    isError: revisionsError,
+    refetch: refetchRevisions,
+  } = useKbRevisions(page.id, active);
+  const {
+    data: previewRevision,
+    isLoading: previewLoading,
+    isError: previewError,
+    refetch: refetchPreview,
+  } = useKbRevision(page.id, previewVersion);
   const restoreRevision = useRestoreKbRevision(page.id);
 
   const handleRestore = async (version: number) => {
-    await restoreRevision.mutateAsync(version);
+    await restoreRevision.mutateAsync({ version, expectedVersion: page.version });
     setPreviewVersion(null);
     toast.success(t.revisionRestored);
   };
@@ -46,7 +56,21 @@ export function KbRevisionsPanel({
     <>
       <div className="space-y-2">
         <NodeLabel label={t.revisionsTitle} />
-        {!revisions || revisions.items.length === 0 ? (
+        {revisionsLoading ? (
+          <p className="text-xs text-muted-foreground">{t.revisionsLoading}</p>
+        ) : revisionsError ? (
+          <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
+            <p>{t.revisionsLoadError}</p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void refetchRevisions()}
+            >
+              {t.retryLoad}
+            </Button>
+          </div>
+        ) : !revisions || revisions.items.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t.revisionsEmpty}</p>
         ) : (
           revisions.items.map((rev) => (
@@ -90,7 +114,21 @@ export function KbRevisionsPanel({
             </DialogTitle>
           </DialogHeader>
           <div className="max-h-[55vh] overflow-y-auto rounded-lg border border-border bg-card p-4">
-            {previewRevision ? (
+            {previewLoading ? (
+              <p className="text-xs text-muted-foreground">{t.revisionsLoading}</p>
+            ) : previewError ? (
+              <div className="space-y-2 text-xs text-muted-foreground">
+                <p>{t.revisionPreviewError}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetchPreview()}
+                >
+                  {t.retryLoad}
+                </Button>
+              </div>
+            ) : previewRevision ? (
               <KbMarkdownView
                 markdown={previewRevision.contentMarkdown}
                 attachments={page.attachments}
@@ -102,7 +140,12 @@ export function KbRevisionsPanel({
             <Button type="button" variant="ghost" onClick={() => setPreviewVersion(null)}>
               {ui.common.close}
             </Button>
-            {canEdit && previewVersion !== null && previewVersion !== page.version ? (
+            {canEdit &&
+            previewVersion !== null &&
+            previewVersion !== page.version &&
+            Boolean(previewRevision) &&
+            !previewError &&
+            !previewLoading ? (
               <Button
                 type="button"
                 disabled={restoreRevision.isPending}

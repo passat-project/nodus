@@ -26,7 +26,9 @@ pub fn last_input_ms() -> u64 {
 }
 
 fn now_ms() -> u64 {
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    // 0 зарезервировано строго под «ввода ещё не было» (W15-15):
+    // монотонные метки времени всегда >= 1, чтобы исключить коллизию `0 < 0`.
+    (START.get_or_init(Instant::now).elapsed().as_millis() as u64).saturating_add(1)
 }
 
 /// Мс от старта процесса (единая база с `last_input_ms` — для сравнений).
@@ -40,6 +42,8 @@ fn note_input() {
 
 /// Поднять хуки в выделенном потоке (один раз при старте приложения).
 pub fn start() {
+    // Инициализируем базу отсчёта сразу при старте, а не лениво на первом попапе (W15-15).
+    let _ = START.get_or_init(Instant::now);
     std::thread::Builder::new()
         .name("activity-hooks".into())
         .spawn(run_hook_thread)
@@ -108,6 +112,7 @@ mod tests {
     #[test]
     fn монотонная_база_не_убывает() {
         let a = monotonic_ms();
+        assert!(a >= 1, "ноль зарезервирован под отсутствие ввода");
         std::thread::sleep(std::time::Duration::from_millis(2));
         assert!(monotonic_ms() >= a);
         // Без хуков метка ввода нулевая — «ввода не было» с самого старта.

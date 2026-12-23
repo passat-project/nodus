@@ -291,36 +291,40 @@ describe('OfficeCallbackService (#138)', () => {
 
     it('нет токена вовсе — 401', async () => {
       const h = makeHarness(makeFile());
-      await expect(h.service.verifySender(body, undefined)).rejects.toMatchObject({
+      await expect(h.service.verifySender(FILE_ID, undefined)).rejects.toMatchObject({
         code: 'UNAUTHENTICATED',
       });
     });
 
     it('мусорный Bearer — 401', async () => {
       const h = makeHarness(makeFile());
-      await expect(h.service.verifySender(body, 'Bearer garbage')).rejects.toMatchObject({
+      await expect(h.service.verifySender(FILE_ID, 'Bearer garbage')).rejects.toMatchObject({
         code: 'UNAUTHENTICATED',
       });
     });
 
-    it('payload.key чужого документа — 401 (токен не привязан к телу)', async () => {
+    it('payload.key чужого документа — 401 (токен не привязан к fileId маршрута)', async () => {
       const h = makeHarness(makeFile());
-      const token = await h.tokens.sign({ payload: { key: 'another-file.v1' } });
-      await expect(h.service.verifySender(body, `Bearer ${token}`)).rejects.toMatchObject({
+      const token = await h.tokens.sign({ payload: { status: 2, key: 'another-file.v1' } });
+      await expect(h.service.verifySender(FILE_ID, `Bearer ${token}`)).rejects.toMatchObject({
         code: 'UNAUTHENTICATED',
       });
     });
 
-    it('валидный Bearer с тем же ключом — пропускает', async () => {
+    it('валидный Bearer с payload документа — возвращает верифицированный payload', async () => {
       const h = makeHarness(makeFile());
       const token = await h.tokens.sign({ payload: { ...body } });
-      await expect(h.service.verifySender(body, `Bearer ${token}`)).resolves.toBeUndefined();
+      await expect(h.service.verifySender(FILE_ID, `Bearer ${token}`)).resolves.toMatchObject({
+        status: 2,
+        key: `${FILE_ID}.v1`,
+      });
     });
 
-    it('токен в теле (body.token) без заголовка — пропускает', async () => {
+    it('отсутствие Authorization заголовка всегда отклоняется (body.token не принимается, #1709)', async () => {
       const h = makeHarness(makeFile());
-      const token = await h.tokens.sign({ payload: { ...body } });
-      await expect(h.service.verifySender({ ...body, token }, undefined)).resolves.toBeUndefined();
+      await expect(h.service.verifySender(FILE_ID, undefined)).rejects.toMatchObject({
+        code: 'UNAUTHENTICATED',
+      });
     });
   });
 });

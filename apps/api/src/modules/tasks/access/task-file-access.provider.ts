@@ -92,9 +92,41 @@ export class TaskFileAccess implements FileAccessContributor {
 
   /** Фоновая проверка приватности для OCR и кэша текста (ADR-0050, fail-closed, включая откреплённые и удалённые задачи). */
   async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
-    const links = await this.attachments.findAllByFileIdsForStorage([fileId], tx);
-    if (links.length === 0) return false;
-    return this.computeTextDenied(links, tx);
+    const denied = await this.textDeniedFileIds([fileId], tx);
+    return denied.has(fileId);
+  }
+
+  /** Батчевая проверка приватности пачки файлов задач без N+1 (W11-08, ADR-0050, #1709). */
+  async textDeniedFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return new Set();
+    const links = await this.attachments.findAllByFileIdsForStorage(unique, tx);
+    if (links.length === 0) return new Set();
+    const denied = new Set<string>();
+    const projectIdsToCheck: string[] = [];
+    for (const link of links) {
+      if (link.detachedAt !== null || link.task.deletedAt !== null || link.task.confidential) {
+        denied.add(link.fileId);
+      } else if (link.task.projectId !== null) {
+        projectIdsToCheck.push(link.task.projectId);
+      }
+    }
+    if (projectIdsToCheck.length > 0) {
+      const secretProjectIds = await loadSecretProjectIdsFailClosed(
+        this.projects,
+        projectIdsToCheck,
+        tx,
+      );
+      for (const link of links) {
+        if (link.task.projectId !== null && secretProjectIds.has(link.task.projectId)) {
+          denied.add(link.fileId);
+        }
+      }
+    }
+    return denied;
   }
 
   private async computeTextDenied(

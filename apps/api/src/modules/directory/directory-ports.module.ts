@@ -1,5 +1,6 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
+import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { EmployeeFieldValuesProvider } from './ports/employee-field-values.provider.js';
 import { EMPLOYEE_FIELD_VALUES_READER } from './ports/employee-field-values.port.js';
 import { UsersRepository } from './users.repository.js';
@@ -11,6 +12,7 @@ import { UsersRepository } from './users.repository.js';
  * приватной для directory (I3).
  */
 @Module({
+  imports: [forwardRef(() => ProjectsPortsModule)],
   providers: [
     UsersRepository,
     EmployeeFieldValuesProvider,

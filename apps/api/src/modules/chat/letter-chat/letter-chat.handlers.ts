@@ -54,7 +54,8 @@ export class LetterParticipantsChatHandler extends handlerFor(
 @Injectable()
 export class LetterDeletedChatHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_DELETED) {}
 
-/** Смена стадии письма (#456): обновляет `entity_closed` и `project_id`. */
+/** Смена стадии письма (#456, #1711): синхронизирует состав (вкл. отзыв `signedById`
+ *  при возврате исходящего в черновик), `entity_closed`, `project_id` и `stageName`. */
 @Injectable()
 export class LetterStageChangedChatHandler {
   static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED;
@@ -66,8 +67,9 @@ export class LetterStageChangedChatHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
     const letterId = event.payload.letterId;
-    if (typeof letterId === 'string')
-      await this.chat.syncEntityState(letterId, event.actorId, true);
+    if (typeof letterId === 'string') {
+      await this.chat.sync(letterId, event.actorId, { touchIfUnchanged: true });
+    }
   }
 }
 

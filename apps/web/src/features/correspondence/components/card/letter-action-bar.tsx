@@ -19,6 +19,7 @@ import { lettersKeys } from '../../../../shared/api/letters-keys.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
 import { stageTone } from '../../../../shared/ui/board/stage-tone.js';
+import { useActionBarCompact } from '../../../../shared/ui/entity-card/action-bar-compact.js';
 import {
   processSlotLabels,
   ProcessButtonSlot,
@@ -44,7 +45,7 @@ import { letterExternalBlockers, LetterTransitionButton } from './letter-transit
 /* Кнопки бара — одной высоты h-8 (канон панели процесса задачи); важность —
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
 const btn =
-  'inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-40';
+  'inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-40';
 
 /** 422 прямой регистрации — молча уходим в окно: оно и есть контроль
  * пропусков, сырую ошибку не показываем. */
@@ -66,15 +67,13 @@ export function LetterActionBar({
   letter,
   onInvite,
   onDeleteSpam,
-  autoFitWidth = false,
 }: {
   letter: LetterDetail;
   onInvite: () => void;
   onDeleteSpam: () => void;
-  /** Когда true (ширина не задана пользователем вручную), все кнопки видны для автоподбора ширины панели. */
-  autoFitWidth?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const compact = useActionBarCompact();
   const { data: transitions } = useLetterTransitions(letter.id);
   const runner = useLetterTransitionRunner(letter);
   const actionRunner = useLetterActionRunner(letter);
@@ -194,6 +193,7 @@ export function LetterActionBar({
           transition={t}
           round={round}
           main={main}
+          isMobile={isMobile}
           pending={submitPress.isPending}
           baseClassName={btn}
           onPressImmediate={() => submitPress.mutate({ letterId: letter.id })}
@@ -209,7 +209,6 @@ export function LetterActionBar({
         main={main}
         running={running}
         isMobile={isMobile}
-        autoFitWidth={autoFitWidth}
         baseClassName={btn}
         onClick={() => (isRegistration(t) ? runRegistration(t) : runner.run(t))}
       />
@@ -246,7 +245,7 @@ export function LetterActionBar({
         <ProcessButtonSlot items={[actionItem(mainAction)]} main slotLabel={mainAction.name} />
       ) : null}
       {slotActions.length > 0 ? (
-        <span className={cn('inline-flex shrink-0', !autoFitWidth && '@max-[580px]:hidden')}>
+        <span className={cn('inline-flex shrink-0', isMobile && '@max-[580px]:hidden')}>
           <ProcessButtonSlot
             items={slotActions.map(actionItem)}
             slotLabel={processSlotLabels.actions}
@@ -259,7 +258,6 @@ export function LetterActionBar({
         menu={menu}
         canInvite={canInvite}
         canDeleteSpam={letter.access.canDeleteSpam}
-        autoFitWidth={autoFitWidth}
         baseClassName={btn}
         iconOf={transitionIcon}
         onSelectTransition={selectTransition}
@@ -272,23 +270,18 @@ export function LetterActionBar({
         <button
           type="button"
           onClick={() => setReplyOpen(true)}
+          aria-label={ui.letters.outgoing.replyButton}
           title={ui.letters.outgoing.replyButton}
           className={cn(
             btn,
+            'shrink-0',
             isMobile
               ? 'size-11 justify-center rounded-xl border border-border px-0 text-foreground active:bg-accent'
-              : cn(
-                  'border border-border text-foreground hover:bg-accent',
-                  !autoFitWidth && '@max-[580px]:px-2',
-                ),
+              : cn('border border-border text-foreground hover:bg-accent', compact && 'px-2'),
           )}
         >
           <Reply className="size-4 shrink-0" strokeWidth={1.75} />
-          {!isMobile ? (
-            <span className={!autoFitWidth ? '@max-[640px]:hidden' : undefined}>
-              {ui.letters.outgoing.replyButton}
-            </span>
-          ) : null}
+          {!isMobile && !compact ? <span>{ui.letters.outgoing.replyButton}</span> : null}
         </button>
       ) : null}
       <LetterActionModals

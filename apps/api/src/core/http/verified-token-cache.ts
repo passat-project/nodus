@@ -10,6 +10,7 @@ export interface VerifiedAccessTokenPayload {
   email: string;
   displayName: string;
   permissions: readonly string[];
+  sid?: string;
   iat?: number;
 }
 

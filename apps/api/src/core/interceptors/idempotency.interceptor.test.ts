@@ -1,4 +1,4 @@
-import type { CallHandler, ExecutionContext } from '@nestjs/common';
+import { StreamableFile, type CallHandler, type ExecutionContext } from '@nestjs/common';
 import { lastValueFrom, of, Subject, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
@@ -280,5 +280,61 @@ describe('IdempotencyInterceptor', () => {
   it('голосовая расшифровка ассистента не кэшируется в Redis (#1300)', () => {
     expect(isIdempotencyExcluded('/api/v1/assistant/transcribe')).toBe(true);
     expect(isIdempotencyExcluded('/api/v1/assistant/sessions')).toBe(false);
+  });
+
+  it('percent-encoding, регистр, // и routeOptions не обходят исключения и scopedKey (W1-10)', async () => {
+    expect(isIdempotencyExcluded('/api/v1/%61uth/login')).toBe(true);
+    expect(isIdempotencyExcluded('/api/v1/directory/%69nvitations')).toBe(true);
+    expect(isIdempotencyExcluded('/api/v1/%70assword-resets/tok/accept')).toBe(true);
+    expect(isIdempotencyExcluded('/api/v1/assistant/%74ranscribe')).toBe(true);
+    expect(isIdempotencyExcluded('/api/v1/home/dashboard/export.xlsx')).toBe(true);
+    expect(isIdempotencyExcluded('/api/v1/reports/r1/export.xlsx')).toBe(true);
+
+    // Percent-encoded путь на обычном маршруте использует канонический scopedKey.
+    const { context } = createContext({ url: '/api/v1/%74asks', key: KEY, body: BODY });
+    const result$ = await interceptor.intercept(context, createNext({ id: 't1' }));
+    expect(await lastValueFrom(result$)).toEqual({ id: 't1' });
+    expect(redis.set).toHaveBeenCalledWith(`${SCOPED}:lock`, expect.any(String), 'PX', 5000, 'NX');
+  });
+
+  it('бинарный ответ StreamableFile/Buffer не сериализуется в Redis, замок снимается (W1-09)', async () => {
+    const file = new StreamableFile(Buffer.from('xlsx-bytes'));
+    const { context } = createContext({ url: '/api/v1/custom/binary', key: KEY, body: BODY });
+    const result$ = await interceptor.intercept(context, createNext(file));
+    expect(await lastValueFrom(result$)).toBe(file);
+    expect(redis.pipeline).not.toHaveBeenCalled();
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining("'del'"),
+      1,
+      expect.stringContaining(':lock'),
+      expect.any(String),
+    );
+  });
+
+  it('ответ > 256 КБ пишет компактный sentinel и блокирует повторное исполнение мутации (W1-09)', async () => {
+    const huge = { payload: 'x'.repeat(270 * 1024) };
+    const { context } = createContext({ key: KEY, body: BODY });
+    const result$ = await interceptor.intercept(context, createNext(huge));
+    expect(await lastValueFrom(result$)).toEqual(huge);
+
+    // В Redis ушёл sentinel { bodyHash, uncached: true }, а не 270 КБ JSON.
+    const stored = redis._pipeline.set.mock.calls[0]![1] as string;
+    expect(Buffer.byteLength(stored, 'utf8')).toBeLessThan(256);
+    expect(JSON.parse(stored)).toEqual({
+      bodyHash: sha256Hex(stableStringify(BODY)),
+      uncached: true,
+    });
+
+    // Повторный запрос с тем же ключом и телом получает CONFLICT response_too_large, хендлер не вызывается.
+    redis.get.mockResolvedValue(stored);
+    const handle = vi.fn(() => of({ id: 'dup' }));
+    const retry = createContext({ key: KEY, body: BODY });
+    await expect(interceptor.intercept(retry.context, { handle })).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof DomainException &&
+        error.code === ErrorCode.CONFLICT &&
+        error.details?.reason === 'response_too_large',
+    );
+    expect(handle).not.toHaveBeenCalled();
   });
 });

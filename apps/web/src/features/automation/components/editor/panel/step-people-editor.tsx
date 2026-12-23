@@ -81,7 +81,7 @@ export function StepPeopleEditor({
 }) {
   const s = ui.automation.steps;
   const userFields = (useCustomFieldDefinitions().data ?? []).filter(
-    (definition) => definition.type === 'user' || definition.type === 'users',
+    (definition) => definition.type === 'user',
   );
   const firstField = userFields[0] ? (`cf.${userFields[0].id}` as CustomFieldKey) : null;
   const kinds = kindsOf(category);

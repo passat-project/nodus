@@ -17,6 +17,8 @@ interface UserDeactivatedPayload {
 @Injectable()
 export class UserDeactivatedHandler implements DomainEventHandler<UserDeactivatedPayload> {
   static readonly eventType = DIRECTORY_EVENTS.USER_DEACTIVATED;
+  /** Критичный обработчик отзыва доступа: не уходит в poison-pill и завершается до fanout (W1-07, W1-17). */
+  static readonly critical = true;
 
   constructor(
     private readonly authRepository: AuthRepository,

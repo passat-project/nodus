@@ -119,6 +119,14 @@ const IMPORTANT_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
 )`;
 
 /**
+ * Условие включения `unread_quiet` в агрегированные счётчики (рейка, вкладки, проекты,
+ * сводки вкладок «Задачи»/«Письма»): у закрытых задач и писем (`entity_closed = true`)
+ * тихие непрочитанные (например, переходы статусов) скрыты из основных списков (#1511),
+ * поэтому не должны зажигать фантомную серую точку, которую нельзя найти и прочитать.
+ */
+export const NOT_CLOSED_ENTITY_QUIET_SQL = Prisma.sql`NOT (c.type IN ('task', 'letter') AND c.entity_closed = true)`;
+
+/**
  * Единый `LATERAL` для 4 бакетов непрочитанных (#456, Р4) одним range-сканом
  * `(conversation_id, seq)`:
  * - `unread_urgent`: срочные с молнией (`um.urgent = true`, пробивают Mute и `following=false`);
@@ -235,12 +243,36 @@ const LAST_MESSAGE_JOIN = Prisma.sql`
   ) lm ON true
 `;
 
-/** SQL-фрагменты поиска бесед (#956, #1196): разделение на прямые совпадения и по участию. */
+/**
+ * Исключает из обычного списка (и сводки непрочитанных) личные чаты 1-на-1
+ * с уволенными сотрудниками (#1686, модель Mattermost/Битрикс24).
+ * «Избранное» (`user_min = user_max`) и поиск по имени не затрагиваются.
+ */
+export function buildExcludeDirectDeactivatedSql(
+  userId: string,
+  deactivatedUserIds: readonly string[],
+): Prisma.Sql | null {
+  if (deactivatedUserIds.length === 0) return null;
+  const ids = [...deactivatedUserIds];
+  return Prisma.sql`NOT (
+    c.type = 'direct'
+    AND c.user_min <> c.user_max
+    AND (
+      (c.user_min = ${userId}::uuid AND c.user_max = ANY(${ids}::uuid[]))
+      OR (c.user_max = ${userId}::uuid AND c.user_min = ANY(${ids}::uuid[]))
+    )
+  )`;
+}
+
+/** SQL-фрагменты поиска бесед (#956, #1196, #1686): разделение на прямые совпадения и по участию. */
 export function buildConversationSearchSql(
   userId: string,
   opts: {
     searchTitle: string;
+    /** Только активные сотрудники (для поиска групповых бесед по участию). */
     searchUserIds?: string[];
+    /** Все сотрудники включая уволенных (для поиска существующих `direct`-чатов). */
+    searchDirectUserIds?: string[];
     searchTaskIds?: string[];
     searchLetterIds?: string[];
   },
@@ -251,16 +283,17 @@ export function buildConversationSearchSql(
 } {
   const like = `%${opts.searchTitle}%`;
   const searchUserIds = opts.searchUserIds ?? [];
+  const searchDirectUserIds = opts.searchDirectUserIds ?? searchUserIds;
   const searchTaskIds = opts.searchTaskIds ?? [];
   const searchLetterIds = opts.searchLetterIds ?? [];
   const directParts: Prisma.Sql[] = [Prisma.sql`c.title ILIKE ${like}`];
-  if (searchUserIds.length > 0) {
+  if (searchDirectUserIds.length > 0) {
     directParts.push(Prisma.sql`(
       c.type = 'direct'
       AND EXISTS (
         SELECT 1 FROM conversation_members sm
         WHERE sm.conversation_id = c.id
-          AND sm.user_id = ANY(${searchUserIds}::uuid[])
+          AND sm.user_id = ANY(${searchDirectUserIds}::uuid[])
           AND (sm.user_id <> ${userId}::uuid OR c.user_min = c.user_max)
       )
     )`);

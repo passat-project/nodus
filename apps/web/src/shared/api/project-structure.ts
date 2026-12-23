@@ -1,5 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ProjectNode, ProjectStructureResponse } from '@nodus/contracts';
+import {
+  PAGINATION_MAX_LIMIT,
+  type FilterGroup,
+  type FolderListItem,
+  type ListResult,
+  type ProjectNode,
+  type ProjectStructureResponse,
+} from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { projectsKeys } from './projects-list.js';
@@ -12,6 +19,29 @@ export function useProjectStructure(projectId: string | null | undefined) {
     queryKey: projectsKeys.structure(projectId ?? ''),
     queryFn: () => api<ProjectStructureResponse>(`/projects/${projectId}/structure`),
     enabled: Boolean(projectId),
+  });
+}
+
+/**
+ * Список папок проекта с серверным `filterTree` определения атрибута (#1749).
+ * Вызывается пикером `NodeEditor`, когда у атрибута задан встроенный фильтр.
+ */
+export function useFilteredProjectFolders(
+  projectId: string | null | undefined,
+  filterTree: FilterGroup | null | undefined,
+  options: { enabled?: boolean } = {},
+) {
+  const serialized = filterTree && filterTree.items.length > 0 ? JSON.stringify(filterTree) : '';
+  return useQuery({
+    queryKey: [...projectsKeys.folders(projectId ?? ''), 'filtered', serialized] as const,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: String(PAGINATION_MAX_LIMIT) });
+      if (serialized) params.set('filterTree', serialized);
+      return api<ListResult<FolderListItem>>(`/projects/${projectId}/folders?${params}`, {
+        signal,
+      });
+    },
+    enabled: Boolean(projectId) && serialized.length > 0 && (options.enabled ?? true),
   });
 }
 

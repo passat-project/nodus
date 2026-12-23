@@ -68,6 +68,22 @@ describe('storage-chart-options (#1238)', () => {
     expect(series.label.formatter({ value: 1024 * 1024 })).toContain(ui.common.sizeMb);
   });
 
+  it('сетки декартовых графиков используют outerBoundsContain вместо deprecated containLabel (#1647)', () => {
+    const bars = buildCategoryBarsOption(
+      [{ category: 'video', bytes: 1, count: 1 }],
+      undefined,
+      PALETTE,
+    ) as {
+      grid: { outerBoundsMode?: string; outerBoundsContain?: string; containLabel?: boolean };
+    };
+    const growth = buildMonthlyGrowthOption([], PALETTE) as typeof bars;
+    for (const option of [bars, growth]) {
+      expect(option.grid.outerBoundsMode).toBe('same');
+      expect(option.grid.outerBoundsContain).toBe('axisLabel');
+      expect(option.grid.containLabel).toBeUndefined();
+    }
+  });
+
   it('buildMonthlyGrowthOption автоматически выбирает шкалу МБ для объёмов < 1 ГБ и ГБ для ≥ 1 ГБ', () => {
     const smallOpt = buildMonthlyGrowthOption(
       [

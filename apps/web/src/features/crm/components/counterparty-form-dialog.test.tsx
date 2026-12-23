@@ -85,4 +85,49 @@ describe('CounterpartyFormDialog: точный УНП блокирует соз�
     );
     expect(screen.queryByText(ui.counterparties.unpTaken)).toBeNull();
   });
+
+  it('сбрасывает draft при смене target?.id в открытом окне (W14-01)', () => {
+    const targetA = {
+      id: 'cp-a',
+      fullName: 'ООО «Альфа»',
+      shortName: 'Альфа',
+      unp: '111222333',
+      address: null,
+      email: null,
+      phone: null,
+    };
+    const targetB = {
+      id: 'cp-b',
+      fullName: 'ООО «Бета»',
+      shortName: 'Бета',
+      unp: '444555666',
+      address: null,
+      email: null,
+      phone: null,
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <CounterpartyFormDialog open onOpenChange={() => {}} target={targetA} />
+      </QueryClientProvider>,
+    );
+
+    const shortInput = screen.getByPlaceholderText(
+      ui.counterparties.shortNamePlaceholder,
+    ) as HTMLInputElement;
+    expect(shortInput.value).toBe('Альфа');
+    fireEvent.change(shortInput, { target: { value: 'Несохранённая правка' } });
+    expect(shortInput.value).toBe('Несохранённая правка');
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <CounterpartyFormDialog open onOpenChange={() => {}} target={targetB} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      (screen.getByPlaceholderText(ui.counterparties.shortNamePlaceholder) as HTMLInputElement)
+        .value,
+    ).toBe('Бета');
+  });
 });

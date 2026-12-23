@@ -33,6 +33,7 @@ describe('InvitationAcceptService (#101)', () => {
     markUsed: vi.fn(),
     lockUser: vi.fn(),
     grantEmployeeRoleIfNone: vi.fn(),
+    revokeActive: vi.fn(),
   };
   const users = { update: vi.fn() };
   const passwords = { hash: vi.fn(async () => 'argon2-hash') };
@@ -205,6 +206,7 @@ describe('InvitationAcceptService (#101)', () => {
     const types = eventBus.emit.mock.calls.map((call) => call[1]);
     expect(types).toContain(DIRECTORY_EVENTS.USER_PASSWORD_CHANGED);
     expect(types).not.toContain(DIRECTORY_EVENTS.USER_ACTIVATED);
+    expect(invitations.revokeActive).toHaveBeenCalledWith('user-1', 'reset', expect.anything());
     // По вердикту В1 после смены пароля в фоне уходит письмо-подтверждение.
     await service.flushPendingDeliveries();
     expect(systemMailer.send).toHaveBeenCalledWith(
@@ -213,5 +215,33 @@ describe('InvitationAcceptService (#101)', () => {
         to: 'new.hire@nodus.by',
       }),
     );
+  });
+
+  it('W9-04: GET invitationInfo не сбрасывает счётчик троттлинга, а промах пишет неудачу', async () => {
+    invitations.findByHash.mockResolvedValueOnce(tokenEntry());
+    const info = await service.invitationInfo('valid-token');
+    expect(info.email).toBe('new.hire@nodus.by');
+    expect(throttle.reset).not.toHaveBeenCalled();
+
+    invitations.findByHash.mockResolvedValueOnce(null);
+    await expect(service.invitationInfo('bad-token')).rejects.toMatchObject({
+      code: ErrorCode.INVITATION_INVALID,
+    });
+    expect(throttle.recordFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it('W9-04: GET passwordResetInfo не сбрасывает троттлинг и пишет неудачу при невалидном токене', async () => {
+    invitations.findByHash.mockResolvedValueOnce(
+      tokenEntry({ kind: 'reset', user: { ...tokenEntry().user, status: 'active' } }),
+    );
+    const info = await service.passwordResetInfo('valid-reset');
+    expect(info.email).toBe('new.hire@nodus.by');
+    expect(throttle.reset).not.toHaveBeenCalled();
+
+    invitations.findByHash.mockResolvedValueOnce(null);
+    await expect(service.passwordResetInfo('bad-reset')).rejects.toMatchObject({
+      code: ErrorCode.PASSWORD_RESET_INVALID,
+    });
+    expect(throttle.recordFailure).toHaveBeenCalledTimes(1);
   });
 });

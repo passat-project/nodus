@@ -22,6 +22,7 @@ import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { TaskLockBadge } from '../../../shared/forms/field-lock-ui.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { EntityFields, type EntityFieldDef } from '../../../shared/ui/entity-fields.js';
 import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
 import { TaskDeadlineField, TaskPlannedField, TaskPriorityField } from './task-field-editors.js';
@@ -172,9 +173,10 @@ export const TaskFields = memo(function TaskFields({
           <PersonAvatar
             name={task.creator.displayName}
             avatarUrl={task.creator.avatarUrl}
-            className="size-6"
+            className="size-6 shrink-0"
           />
-          <span>{task.creator.displayName}</span>
+          <span className="min-w-0 break-words whitespace-normal">{task.creator.displayName}</span>
+          <UserDeactivatedBadge user={task.creator} />
         </>
       ),
     },

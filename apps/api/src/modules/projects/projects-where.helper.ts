@@ -2,6 +2,7 @@ import { NO_PORTFOLIO_FILTER, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 
 import { escapeLikePattern as escapeLike } from '../../core/database/like-pattern.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import type { ProjectListFilter } from './projects.repository.types.js';
 
 /**
@@ -11,7 +12,9 @@ import type { ProjectListFilter } from './projects.repository.types.js';
  */
 export function buildProjectVisibleWhere(filter: ProjectListFilter): Prisma.ProjectWhereInput {
   const and: Prisma.ProjectWhereInput[] = [];
-  if (!filter.seeAll) {
+  if (AiPrivacyContext.shouldExcludeConfidential()) {
+    and.push({ visibility: 'open' });
+  } else if (!filter.seeAll) {
     const openOrMine: Prisma.ProjectWhereInput[] = [{ visibility: 'open' }];
     if (filter.myProjectIds.length > 0) openOrMine.push({ id: { in: filter.myProjectIds } });
     and.push({ OR: openOrMine });
@@ -78,7 +81,9 @@ export function buildProjectVisibleWhere(filter: ProjectListFilter): Prisma.Proj
  */
 export function buildProjectVisibleSql(filter: ProjectListFilter): Prisma.Sql {
   const parts: Prisma.Sql[] = [];
-  if (!filter.seeAll) {
+  if (AiPrivacyContext.shouldExcludeConfidential()) {
+    parts.push(Prisma.sql`p.visibility = 'open'`);
+  } else if (!filter.seeAll) {
     parts.push(
       filter.myProjectIds.length > 0
         ? Prisma.sql`(p.visibility = 'open' OR p.id = ANY(${filter.myProjectIds}::uuid[]))`

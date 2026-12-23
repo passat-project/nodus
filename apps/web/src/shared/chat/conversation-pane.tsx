@@ -16,6 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
+import { canPostFeed, isDeactivatedDirect } from './conversations.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
@@ -60,7 +61,7 @@ import { useConversationHost } from './use-conversation-host.js';
  * MessageScroller + композер. Серии одного автора (message-groups), дата-чипы,
  * контекстное меню по правому клику (MessageMenu). Обвязка линии A (#87):
  * сверху — полоса селекта (активен) или лента закрепов (пин-бар); drop-зона
- * файлов на ленте; jump-резидент (цитаты/закрепы); черновики
+ * файлов на ленте; jump-резидент (цитаты/закрепы/«Переслано от»); черновики
  * и вложения композера — в drafts-сторе per scope.
  *
  * Раунд 3: тело КЕИТСЯ по conversationId (свежий MessageScroller на каждую
@@ -120,9 +121,6 @@ export function ConversationPane({
         showWallpaper && 'chat-wallpaper bg-chat-zone',
       )}
     >
-      {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
-          островке композера (вердикт 24.09 — верх ленты не двигается). */}
-      <PinBar conversationId={conversationId} />
       <ChatGalleryScopeContext.Provider value={galleryScope}>
         <ConversationBody
           key={conversationId}
@@ -158,6 +156,7 @@ function ConversationBody({
   fallback?: ConversationListItem;
   composerClassName?: string;
 }) {
+  const meId = useAuthStore((s) => s.user?.id);
   const listQuery = useConversations();
   const fromList = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
   const needsById = !fallback && !fromList;
@@ -178,35 +177,47 @@ function ConversationBody({
     return () => window.clearTimeout(t);
   }, [gatePending]);
 
-  if (gatePending) return <FeedSkeleton />;
+  const canCompose = !(
+    (conversation?.readOnly && !conversation.canJoin) ||
+    (conversation && isDeactivatedDirect(conversation, meId))
+  );
 
   return (
-    <EmployeeCardNavProvider conversationType={conversation?.type}>
-      {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
-          композер (disabledPlaceholder=null, canAutoJoin :309) — таргет жив;
-          readOnly без canJoin — заглушка, реестр не регистрируется → span. */}
-      <MentionTargetProvider
-        focusId={
-          conversation?.readOnly && !conversation.canJoin ? null : `conversation:${conversationId}`
-        }
-      >
-        <ConversationOpen
-          conversationId={conversationId}
-          conversation={conversation}
-          feed={(open) => (
-            <ConversationFeed
-              open={open}
+    <>
+      {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
+          островке композера (вердикт 24.09 — верх ленты не двигается), и
+          реактивно получает `canUnpin` из загруженной беседы (#1711). */}
+      <PinBar
+        conversationId={conversationId}
+        canUnpin={conversation ? canPostFeed(conversation, meId) : false}
+      />
+      {gatePending ? (
+        <FeedSkeleton />
+      ) : (
+        <EmployeeCardNavProvider conversationType={conversation?.type}>
+          {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
+              композер — таргет жив; readOnly без canJoin или личка с уволенным —
+              заглушка, реестр не регистрируется → span (#1560). */}
+          <MentionTargetProvider focusId={canCompose ? `conversation:${conversationId}` : null}>
+            <ConversationOpen
               conversationId={conversationId}
               conversation={conversation}
-              showAuthor={showAuthor}
-              composerPlaceholder={composerPlaceholder}
-              emptyLabel={emptyLabel}
-              composerClassName={composerClassName}
+              feed={(open) => (
+                <ConversationFeed
+                  open={open}
+                  conversationId={conversationId}
+                  conversation={conversation}
+                  showAuthor={showAuthor}
+                  composerPlaceholder={composerPlaceholder}
+                  emptyLabel={emptyLabel}
+                  composerClassName={composerClassName}
+                />
+              )}
             />
-          )}
-        />
-      </MentionTargetProvider>
-    </EmployeeCardNavProvider>
+          </MentionTargetProvider>
+        </EmployeeCardNavProvider>
+      )}
+    </>
   );
 }
 
@@ -359,6 +370,7 @@ function ConversationFeed({
     firstUnreadId,
   });
 
+  const canPin = conversation ? canPostFeed(conversation, me?.id) : true;
   // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
   const blocks = useConversationBlocks({
     segments,
@@ -369,6 +381,7 @@ function ConversationFeed({
     conversationId,
     scope,
     hasMore,
+    canPin,
   });
   // Плавный подъём ленты при добавлении своего/входящего сообщения у низа (#1525):
   // СТРОГО ДО `useFeedWindow`, чтобы успеть подавить `pinBottom` до прохода геометрии.
@@ -454,6 +467,7 @@ function ConversationFeed({
     <>
       <FeedDropzone
         className="relative flex min-h-0 flex-1 flex-col"
+        disabled={Boolean(conversation && isDeactivatedDirect(conversation, me?.id))}
         onFiles={(files) => addFiles(scope, files)}
       >
         {/* Штатный прыжок примитива «в конец» при первых данных не выключается
@@ -557,6 +571,7 @@ function ConversationFeed({
               firstUnreadId={firstUnreadId}
               viewportRef={viewportRef}
               unreadCount={conversation?.unreadCount ?? 0}
+              unread={conversation?.unread ?? null}
               feedWindow={windowApi}
             />
           </MessageScroller>
@@ -580,7 +595,13 @@ function ConversationFeed({
         attachmentsEnabled
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}
-        disabledPlaceholder={conversation?.readOnly && !canAutoJoin ? ui.chat.readOnlyChat : null}
+        disabledPlaceholder={
+          conversation && isDeactivatedDirect(conversation, me?.id)
+            ? ui.chat.directUnavailable
+            : conversation?.readOnly && !canAutoJoin
+              ? ui.chat.readOnlyChat
+              : null
+        }
         onSubmit={handleSubmit}
         className={composerClassName}
       />

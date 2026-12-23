@@ -5,12 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type PressSource } from '@nodus/contracts';
 
 vi.mock('../../../../../shared/api/users-list.js', () => ({
-  useUsersList: () => ({ data: { items: [{ id: 'u1', displayName: 'Иванов' }] } }),
-  useActiveUsersList: () => ({ data: { items: [{ id: 'u1', displayName: 'Иванов' }] } }),
+  useUsersList: () => ({
+    data: { items: [{ id: 'u1', displayName: 'Иванов', status: 'active' }] },
+  }),
+  useActiveUsersList: () => ({
+    data: { items: [{ id: 'u1', displayName: 'Иванов', status: 'active' }] },
+  }),
 }));
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({
-    data: [{ id: 'f1', name: 'Сотрудники', type: 'users' }],
+    data: [{ id: 'f1', name: 'Сотрудники', type: 'user', settings: { multiple: true } }],
   }),
 }));
 vi.mock('../../../../../shared/ui/people-picker.js', () => ({

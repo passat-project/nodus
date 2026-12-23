@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { errorMessages } from '@nodus/contracts';
 
 import { AI_SEARCH_PRIORITY_HEADER } from '../../../core/ports/ai-search-priority-gate.port.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { asRecord, finalize, str } from './projections.js';
 import {
   ToolExecutionError,
@@ -12,6 +13,16 @@ import {
   type ToolEntity,
   type ToolRequest,
 } from './tool-definition.js';
+import {
+  aborted,
+  abortedExecution,
+  neverAborted,
+  parseBody,
+  parseToolInput,
+  toUrl,
+} from './tool-executor.helpers.js';
+
+export { parseToolInput };
 
 /** Ошибка вызова (ok: false) — сужение для карточки и исполнителя. */
 export type ToolFailure = { ok: false; errorCode: string; message: string };
@@ -91,7 +102,9 @@ export class ToolExecutorService {
     if (!tool.api || !tool.build || !tool.project) return UNREADABLE;
 
     const request = tool.build(input);
-    const response = await this.inject(toUrl(request), ctx.authorization, ctx.signal);
+    const response = await this.inject(toUrl(request), ctx.authorization, ctx.signal, {
+      excludeConfidential: ctx.excludeConfidential,
+    });
     if ('error' in response) return response.error;
 
     const data = parseBody(response.body);
@@ -111,6 +124,7 @@ export class ToolExecutorService {
     authorization: string,
     idempotencyKey: string,
     signal?: AbortSignal,
+    excludeConfidential?: boolean,
   ): Promise<ToolExecution> {
     if (tool.kind !== 'write' || !tool.api || !tool.build || !tool.project || !tool.card) {
       return UNREADABLE;
@@ -124,6 +138,7 @@ export class ToolExecutorService {
       method: request.method ?? 'POST',
       body: request.body,
       idempotencyKey,
+      excludeConfidential,
     });
     if ('error' in response) return response.error;
     const steps: unknown[] = [parseBody(response.body)];
@@ -138,6 +153,7 @@ export class ToolExecutorService {
         method: next.method ?? 'POST',
         body: next.body,
         idempotencyKey: `${idempotencyKey}:${steps.length + 1}`,
+        excludeConfidential,
       });
       if ('error' in followResponse) return followResponse.error;
       const step = parseBody(followResponse.body);
@@ -154,6 +170,36 @@ export class ToolExecutorService {
       // Карточке (и «Отменить») нужны все шаги: чат — первый, сообщение — второй.
       data: steps.length > 1 ? { steps, result: data } : data,
     };
+  }
+
+  /**
+   * Выполнение подтверждённого действия через `tool.handler` (внешние MCP-инструменты,
+   * блокнот памяти или защищённый вызов после чтения внутренних данных).
+   */
+  async executeHandlerWrite(
+    tool: AssistantToolDefinition,
+    rawInput: unknown,
+    ctx: ToolContext,
+  ): Promise<ToolExecution> {
+    if (!tool.handler || !tool.card) return UNREADABLE;
+    if (ctx.signal.aborted) return aborted();
+    const parsed = parseToolInput(tool, rawInput);
+    if (!parsed.ok) return parsed.error;
+    try {
+      const result = await tool.handler(parsed.input, ctx);
+      if (ctx.signal.aborted) return aborted();
+      return { ok: true, text: finalize(result.text), entity: result.entity };
+    } catch (error) {
+      if (ctx.signal.aborted) return aborted();
+      if (error instanceof ToolExecutionError) {
+        return { ok: false, errorCode: error.errorCode, message: error.message };
+      }
+      return {
+        ok: false,
+        errorCode: 'ASSISTANT_TOOL_FAILED',
+        message: error instanceof Error && error.message ? error.message : 'Действие не выполнено',
+      };
+    }
   }
 
   /** Запрос отмены выполненного действия (DELETE созданного): 204 — успех. */
@@ -173,8 +219,15 @@ export class ToolExecutorService {
   }
 
   /** GET портала от имени сотрудника — дочитывание имён для карточки. */
-  async readJson(authorization: string, path: string, signal: AbortSignal): Promise<unknown> {
-    const response = await this.inject(`/api/v1${path}`, authorization, signal);
+  async readJson(
+    authorization: string,
+    path: string,
+    signal: AbortSignal,
+    excludeConfidential?: boolean,
+  ): Promise<unknown> {
+    const response = await this.inject(`/api/v1${path}`, authorization, signal, {
+      excludeConfidential,
+    });
     if ('error' in response || response.status >= 400) return null;
     return parseBody(response.body);
   }
@@ -188,20 +241,28 @@ export class ToolExecutorService {
     authorization: string,
     request: ToolRequest,
     signal: AbortSignal,
+    excludeConfidential?: boolean,
   ): Promise<{ ok: true; data: unknown } | ToolFailure> {
-    const response = await this.inject(toUrl(request), authorization, signal);
+    const response = await this.inject(toUrl(request), authorization, signal, {
+      excludeConfidential,
+    });
     if ('error' in response) return response.error as ToolFailure;
     const data = parseBody(response.body);
     if (response.status >= 400) return this.errorOf(response.status, data) as ToolFailure;
     return { ok: true, data };
   }
 
-  /** Запрос через Fastify inject: полный конвейер Nest + guard-ы. */
+  /** Запрос через Fastify inject: полный конвейер Nest + guard-ы + контекст приватности. */
   private async inject(
     url: string,
     authorization: string,
     signal: AbortSignal,
-    options: { method?: string; body?: unknown; idempotencyKey?: string } = {},
+    options: {
+      method?: string;
+      body?: unknown;
+      idempotencyKey?: string;
+      excludeConfidential?: boolean;
+    } = {},
   ): Promise<{ status: number; body: string } | { error: ToolExecution }> {
     const fastify = this.adapterHost.httpAdapter?.getInstance<FastifyInstance>();
     if (!fastify) {
@@ -213,33 +274,46 @@ export class ToolExecutorService {
         },
       };
     }
-    const call = fastify.inject({
-      method: (options.method ?? 'GET') as 'GET',
-      url,
-      headers: {
-        authorization,
-        accept: 'application/json',
-        // Вызовы поиска из ИИ-ассистента идут со средним приоритетом GPU (уступают Ctrl+K, обгоняют фон, #1386).
-        [AI_SEARCH_PRIORITY_HEADER]: 'assistant',
-        ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
-      },
-      ...(options.body !== undefined ? { payload: options.body as object } : {}),
-      // Отмена прогона рвёт и запрос в API, а не только поток провайдера.
-      signal,
-    });
-    const timeout = new Promise<'timeout'>((resolve) =>
-      setTimeout(() => resolve('timeout'), TOOL_TIMEOUT_MS).unref?.(),
+    const excludeConfidential =
+      options.excludeConfidential ?? AiPrivacyContext.shouldExcludeConfidential();
+    const call = AiPrivacyContext.run(excludeConfidential, () =>
+      fastify.inject({
+        method: (options.method ?? 'GET') as 'GET',
+        url,
+        headers: {
+          authorization,
+          accept: 'application/json',
+          // Вызовы поиска из ИИ-ассистента идут со средним приоритетом GPU (уступают Ctrl+K, обгоняют фон, #1386).
+          [AI_SEARCH_PRIORITY_HEADER]: 'assistant',
+          ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
+        },
+        ...(options.body !== undefined ? { payload: options.body as object } : {}),
+        // Отмена прогона рвёт и запрос в API, а не только поток провайдера.
+        signal,
+      }),
     );
-    // Отмена — отдельный исход: не «ошибка инструмента», а остановка прогона.
-    const abortedPromise = new Promise<'aborted'>((resolve) => {
-      if (signal.aborted) resolve('aborted');
-      signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), TOOL_TIMEOUT_MS);
+      timer.unref?.();
     });
-    const settled = await Promise.race([
-      call.catch(() => 'aborted' as const),
-      timeout,
-      abortedPromise,
-    ]);
+    // Отмена — отдельный исход: не «ошибка инструмента», а остановка прогона.
+    let onAbort: (() => void) | undefined;
+    const abortedPromise = new Promise<'aborted'>((resolve) => {
+      if (signal.aborted) {
+        resolve('aborted');
+        return;
+      }
+      onAbort = () => resolve('aborted');
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    let settled: { statusCode: number; body: string } | 'timeout' | 'aborted';
+    try {
+      settled = await Promise.race([call.catch(() => 'aborted' as const), timeout, abortedPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
     if (settled === 'timeout') {
       return {
         error: {
@@ -249,7 +323,7 @@ export class ToolExecutorService {
         },
       };
     }
-    if (settled === 'aborted' || signal.aborted) return { error: aborted() };
+    if (settled === 'aborted' || signal.aborted) return { error: abortedExecution() };
     return { status: settled.statusCode, body: settled.body };
   }
 
@@ -266,57 +340,5 @@ export class ToolExecutorService {
           ? 'Недостаточно прав для этого действия (портал отклонил запрос)'
           : (human ?? `Ошибка API портала: ${fallback}`),
     };
-  }
-}
-
-/** Общая проверка аргументов: карточка и вызов валидируются одинаково. */
-export function parseToolInput(
-  tool: AssistantToolDefinition,
-  rawInput: unknown,
-): { ok: true; input: Record<string, unknown> } | { ok: false; error: ToolFailure } {
-  const parsed = tool.input.safeParse(rawInput ?? {});
-  if (!parsed.success) {
-    const issues = parsed.error.issues
-      .slice(0, 5)
-      .map((issue) => `${issue.path.join('.') || 'аргументы'}: ${issue.message}`)
-      .join('; ');
-    return {
-      ok: false,
-      error: {
-        ok: false,
-        errorCode: 'VALIDATION_FAILED',
-        message: `Аргументы инструмента неверны (${issues})`,
-      },
-    };
-  }
-  return { ok: true, input: parsed.data as Record<string, unknown> };
-}
-
-function aborted(): ToolExecution {
-  return { ok: false, errorCode: 'ASSISTANT_TOOL_ABORTED', message: 'Прогон остановлен' };
-}
-
-/** Сигнал для действий вне прогона: карточку можно исполнить в любой момент. */
-function neverAborted(): AbortSignal {
-  return new AbortController().signal;
-}
-
-/** Путь + query → URL внутри API (`/api/v1…`): глобальный префикс приложения. */
-function toUrl(request: ToolRequest): string {
-  const query = request.query
-    ? Object.entries(request.query)
-        .filter(([, value]) => value !== undefined && value !== '')
-        .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
-        .join('&')
-    : '';
-  return `/api/v1${request.path}${query ? `?${query}` : ''}`;
-}
-
-function parseBody(raw: string): unknown {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return null;
   }
 }

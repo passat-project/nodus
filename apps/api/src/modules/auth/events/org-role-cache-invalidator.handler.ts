@@ -40,6 +40,9 @@ export class OrgRoleCacheInvalidatorHandler
   private destroyed = false;
   private hasConnectedOnce = false;
 
+  /** Критичный сброс кэша ролей: завершается до fanout при смене прав (W1-07). */
+  static readonly critical = true;
+
   static readonly eventTypes = [
     DIRECTORY_EVENTS.USER_CREATED,
     DIRECTORY_EVENTS.USER_UPDATED,

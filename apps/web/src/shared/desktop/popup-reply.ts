@@ -7,49 +7,62 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { applyReadReceipt } from '../chat/read-receipt-cache.js';
 import { enqueueSend } from '../chat/send-queue.js';
 import { isEntityId } from '../lib/entity-id.js';
+import { currentSessionEpoch } from '../lib/session-epoch.js';
 import { syncOwnRead } from '../socket/read-sync.js';
 import { takePopupTarget, type PopupTarget } from './popup-targets.js';
 
 /** Префикс id попапа правки (journal-popup): дедуп стека отдельно от оригинала. */
 const EDIT_PREFIX = 'edit:';
 
+/** Проверяет, что за время асинхронных шагов сессия и пользователь не сменились (W15-10). */
+function isSameSession(epoch: number, userId: string): boolean {
+  return currentSessionEpoch() === epoch && useAuthStore.getState().user?.id === userId;
+}
+
 /**
- * Быстрый ответ из попапа оболочки (#1077): ответ уходит туда же, куда
+ * Быстрый ответ из попапа оболочки (#1077, W15-10): ответ уходит туда же, куда
  * ответ из интерфейса — в тред сообщения, на пост канала — в его обсуждение
  * (в канале «Ответить» всегда ведёт в тред), в личной и групповой беседе —
  * в ленту. Отправка — через очередь беседы (сериализация #243,
- * идемпотентность #48); сбой — `onFailure` открывает место ответа, чтобы
- * пользователь повторил в композере. Отправленный ответ гасит
- * непрочитанность отвеченного сообщения (#1078).
+ * идемпотентность #48); при выходе или смене сессии ответ и квитанция отменяются.
  */
 export async function sendPopupReply(
   queryClient: QueryClient,
   event: PopupReplyEvent,
   onFailure: (conversationId: string, threadRootId: string | null) => void,
 ): Promise<void> {
+  const userId = useAuthStore.getState().user?.id ?? null;
+  if (!userId) return;
+  const epoch = currentSessionEpoch();
   const target = await resolvePopupTarget(event);
+  if (!isSameSession(epoch, userId)) return;
   const threadRootId = replyThreadRootId(queryClient, target);
   let sent: ChatMessage;
   try {
-    sent = await enqueueSend(event.conversationId, () =>
-      api<ChatMessage>(`/chat/conversations/${event.conversationId}/messages`, {
+    sent = await enqueueSend(event.conversationId, () => {
+      if (!isSameSession(epoch, userId)) {
+        return Promise.reject(new Error('session_changed'));
+      }
+      return api<ChatMessage>(`/chat/conversations/${event.conversationId}/messages`, {
         method: 'POST',
         idempotencyKey: crypto.randomUUID(),
         // Optional-поля не шлём вовсе: серверная zod-схема ждёт отсутствующий
         // ключ (undefined), а не null (400, как у хука отправки).
         body: { text: event.text, urgent: false, ...(threadRootId ? { threadRootId } : {}) },
-      }),
-    );
+      });
+    });
   } catch {
-    onFailure(event.conversationId, threadRootId);
+    if (isSameSession(epoch, userId)) onFailure(event.conversationId, threadRootId);
     return;
   }
-  markRepliedRead(queryClient, target, threadRootId, sent.seq);
+  if (!isSameSession(epoch, userId)) return;
+  markRepliedRead(queryClient, target, threadRootId, sent.seq, epoch, userId);
 }
 
 /**
@@ -67,6 +80,8 @@ function markRepliedRead(
   target: PopupTarget,
   effectiveThreadRootId: string | null,
   replySeq: number,
+  epoch: number,
+  userId: string,
 ): void {
   const upToSeq = target.seq ?? replySeq;
   const { conversationId } = target;
@@ -81,6 +96,7 @@ function markRepliedRead(
   })
     // Число непрочитанного — из ответа сервера (#1127), не слепой ноль.
     .then((receipt) => {
+      if (!isSameSession(epoch, userId)) return;
       // Не двигаем общий watermark всей беседы по квитанции треда канала (#1677).
       if (!isChannelThreadRead) {
         const readAtMs = receipt.readAt ? Date.parse(receipt.readAt) : undefined;
@@ -95,6 +111,7 @@ function markRepliedRead(
       });
     })
     .then(() => {
+      if (!isSameSession(epoch, userId)) return;
       if (effectiveThreadRootId || readThreadRootId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       }

@@ -1,211 +1,152 @@
 import { ArrowLeft } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import type { CustomFieldRefKind } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { useMemo, useState } from 'react';
+import { ui, type FilterGroup, type ProjectListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { useLettersInfinite, letterRows } from '../../api/letters-list.js';
 import { projectsAvailable } from '../../api/projects-available.js';
-import { useProjectStructure } from '../../api/project-structure.js';
+import { useFilteredProjectFolders, useProjectStructure } from '../../api/project-structure.js';
 import { useProjectsList } from '../../api/projects-list.js';
 import { useTasksSearch } from '../../api/tasks-search.js';
-import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
+import { useSanitizedFilterTree } from '../filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
+import { RefPopover } from './ref-popover.js';
 
 /**
- * Редакторы ссылок на записи (#631, Р5): задача, письмо, папка. Значение —
- * id записи, показ — именем из refs; выбранная запись сразу несёт ref для
- * оптимистичного показа. Пикеры: задачи/письма — серверный поиск (как
- * палитра и журналы), папка — двухшаговый выбор (проект → узел структуры).
- * Видимость записи актёру проверяет сервер (значение — только на
- * существующую и доступную запись, недоступная цель — 422 not_found).
+ * Редакторы ссылок на записи (#631 Р5, #1748 множественность, #1749 filterTree):
+ * задача, письмо, папка.
  */
 
-interface RefOption {
-  id: string;
-  label: string;
-  hint?: string;
-}
-
-function commitRef(
-  onCommit: EditorProps['onCommit'],
-  kind: CustomFieldRefKind,
-  option: RefOption,
-  close: () => void,
-  current?: unknown,
-): void {
-  // Повторный выбор той же записи — не ручная запись (Р5 #632): формулу
-  // ячейки он снимать не должен.
-  if (current === option.id) {
-    close();
-    return;
+/** Отфильтровывает список проектов на 1-м шаге `NodeEditor`, если в `filterTree` задано правило `project`. */
+function filterProjectsForNodeTree(
+  projects: readonly ProjectListItem[],
+  filterTree: FilterGroup | null,
+): ProjectListItem[] {
+  if (!filterTree || filterTree.logic !== 'and') return [...projects];
+  const allowedSets: Set<string>[] = [];
+  const excluded = new Set<string>();
+  for (const item of filterTree.items) {
+    if (item.kind !== 'rule' || item.field !== 'project') continue;
+    if (item.op === 'eq' && typeof item.value === 'string') {
+      allowedSets.push(new Set([item.value]));
+    } else if (item.op === 'in' && Array.isArray(item.value)) {
+      const ids = item.value.filter((v): v is string => typeof v === 'string');
+      allowedSets.push(new Set(ids));
+    } else if (item.op === 'ne' && typeof item.value === 'string') {
+      excluded.add(item.value);
+    } else if (item.op === 'not_in' && Array.isArray(item.value)) {
+      for (const v of item.value) if (typeof v === 'string') excluded.add(v);
+    }
   }
-  onCommit(option.id, [
-    { kind, id: option.id, name: option.label, avatarUrl: null, archived: false, color: null },
-  ]);
-  close();
+  return projects.filter((p) => allowedSets.every((set) => set.has(p.id)) && !excluded.has(p.id));
 }
 
-function OptionRow({
-  option,
-  on,
-  onClick,
-}: {
-  option: RefOption;
-  on: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <EntityPickerOption selected={on} onSelect={onClick}>
-      <span className="min-w-0 flex-1 truncate">{option.label}</span>
-      {option.hint ? (
-        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-          {option.hint}
-        </span>
-      ) : null}
-    </EntityPickerOption>
-  );
-}
-
-/** Пиковый поповер: клиентский фильтр по готовым опциям + шапка-дополнение
- *  (шаг «проект» у папки). Текст поиска контролирует вызывающий — он же
- *  кормит серверный запрос; options === null — «ничего не найдено/не готово». */
-function RefPopover({
-  props,
-  kind,
-  options,
-  text,
-  onTextChange,
-  header,
-  onPick,
-  onClosed,
-}: {
-  props: EditorProps;
-  kind: CustomFieldRefKind;
-  options: RefOption[];
-  text: string;
-  onTextChange: (next: string) => void;
-  header?: ReactNode;
-  /** Перехват выбора (двухшаговый пикер папки): без него опция коммитится
-   *  как значение ссылки. */
-  onPick?: (option: RefOption) => void;
-  /** Закрытие поповера (в т.ч. программное после выбора) — сброс шага пикера. */
-  onClosed?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const q = text.trim().toLowerCase();
-  const visible = q ? options.filter((option) => option.label.toLowerCase().includes(q)) : options;
-
-  // Выбор закрывает поповер программно — onOpenChange при этом не срабатывает;
-  // поиск и шаг пикера чистим здесь, иначе следующий показ открывается старым.
-  const close = () => {
-    setOpen(false);
-    onTextChange('');
-    onClosed?.();
-  };
-
-  return (
-    <EntityPickerPopover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) {
-          onTextChange('');
-          onClosed?.();
-        }
-      }}
-      width={props.variant === 'inline' ? 'inline' : 'field'}
-      header={header}
-      searchValue={text}
-      onSearchChange={onTextChange}
-      searchPlaceholder={ui.common.searchPlaceholder}
-      isEmpty={visible.length === 0}
-      emptyText={ui.filters.notFound}
-      trigger={
-        <EditorTrigger
-          variant={props.variant}
-          disabled={props.disabled}
-          ariaLabel={props.definition.name}
-          open={open}
-        >
-          <CustomFieldValueView
-            definition={props.definition}
-            value={props.value}
-            refs={refsById(props.refs)}
-          />
-        </EditorTrigger>
-      }
-    >
-      {visible.map((option) => (
-        <OptionRow
-          key={option.id}
-          option={option}
-          on={props.value === option.id}
-          onClick={() =>
-            onPick ? onPick(option) : commitRef(props.onCommit, kind, option, close, props.value)
-          }
-        />
-      ))}
-    </EntityPickerPopover>
-  );
-}
-
-/** Задача: серверный поиск по титулу/номеру (как палитра Ctrl+K). */
+/** Задача: серверный поиск по титулу/номеру + `filterTree` определения (#1749). */
 export function TaskEditor(props: EditorProps) {
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const query = useDebouncedValue(text.trim(), 250);
-  const { data } = useTasksSearch(query);
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
+  const { data, isError, refetch } = useTasksSearch(query, { enabled: open, filterTree });
   const options = (data?.items ?? []).map((task) => ({
     id: task.id,
     label: task.title,
     hint: `№ ${task.number}`,
   }));
   return (
-    <RefPopover props={props} kind="task" options={options} text={text} onTextChange={setText} />
+    <RefPopover
+      props={props}
+      kind="task"
+      options={options}
+      text={text}
+      onTextChange={setText}
+      open={open}
+      onOpenChange={setOpen}
+      isError={isError}
+      onRetry={() => void refetch()}
+    />
   );
 }
 
-/** Письмо: серверный поиск по журналам (тема + корреспондент). */
+/** Письмо: серверный поиск по журналам + `filterTree` определения (#1749). */
 export function LetterEditor(props: EditorProps) {
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const query = useDebouncedValue(text.trim(), 250);
-  const { data } = useLettersInfinite(null, query ? { search: query } : {});
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
+  const { data, isError, refetch } = useLettersInfinite(null, query ? { search: query } : {}, {
+    enabled: open,
+    ...(filterTree && filterTree.items.length > 0
+      ? { ext: { filter: [], sort: [], totals: [], filterTree } }
+      : {}),
+  });
   const options = letterRows(data).map((letter) => ({
     id: letter.id,
     label: letter.subject ?? ui.letters.noSubject,
     hint: letter.regNumber ?? undefined,
   }));
   return (
-    <RefPopover props={props} kind="letter" options={options} text={text} onTextChange={setText} />
+    <RefPopover
+      props={props}
+      kind="letter"
+      options={options}
+      text={text}
+      onTextChange={setText}
+      open={open}
+      onOpenChange={setOpen}
+      isError={isError}
+      onRetry={() => void refetch()}
+    />
   );
 }
 
-/** Папка: двухшаговый выбор — проект, затем узел его структуры. */
+/** Папка: двухшаговый выбор — проект, затем узел его структуры с поддержкой `multiple` (#1748) и `filterTree` (#1749). */
 export function NodeEditor(props: EditorProps) {
   const available = projectsAvailable();
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [projectId, setProjectId] = useState<string | null>(null);
-  const { data: projects } = useProjectsList({ enabled: available });
-  const { data: structure } = useProjectStructure(available ? projectId : null);
+  const filterTree = useSanitizedFilterTree(props.definition.settings?.filterTree ?? null);
+  const hasFilter = Boolean(filterTree && filterTree.items.length > 0);
+  const projectsQuery = useProjectsList({ enabled: available && open });
+  const structureQuery = useProjectStructure(available && open && !hasFilter ? projectId : null);
+  const filteredFoldersQuery = useFilteredProjectFolders(
+    available && open && hasFilter ? projectId : null,
+    filterTree,
+    { enabled: available && open && hasFilter },
+  );
+  const filteredProjects = useMemo(
+    () => filterProjectsForNodeTree(projectsQuery.data?.items ?? [], filterTree),
+    [projectsQuery.data?.items, filterTree],
+  );
   const options =
     projectId === null
-      ? (projects?.items ?? []).map((project) => ({
+      ? filteredProjects.map((project) => ({
           id: project.id,
           label: project.name,
           hint: project.code ?? undefined,
         }))
-      : (structure?.nodes ?? []).map((node) => ({ id: node.id, label: node.name }));
-  const projectName = (projects?.items ?? []).find((project) => project.id === projectId)?.name;
+      : hasFilter
+        ? (filteredFoldersQuery.data?.items ?? []).map((folder) => ({
+            id: folder.id,
+            label: folder.name,
+          }))
+        : (structureQuery.data?.nodes ?? []).map((node) => ({ id: node.id, label: node.name }));
+  const projectName = (projectsQuery.data?.items ?? []).find(
+    (project) => project.id === projectId,
+  )?.name;
+  const activeQuery =
+    projectId === null ? projectsQuery : hasFilter ? filteredFoldersQuery : structureQuery;
+
   if (!available) {
-    // Модуль проектов выключен — папок нет: показываем значение, не ходим
-    // в несуществующий контур (зеркало ProjectEditor, #646).
     return (
       <EditorTrigger variant={props.variant} disabled ariaLabel={props.definition.name}>
         <CustomFieldValueView
           definition={props.definition}
           value={props.value}
           refs={refsById(props.refs)}
+          interactive={false}
         />
       </EditorTrigger>
     );
@@ -217,9 +158,10 @@ export function NodeEditor(props: EditorProps) {
       options={options}
       text={text}
       onTextChange={setText}
-      // Шаг «проект»: клик по проекту открывает его структуру, а не
-      // коммитит projectId как значение папки (иначе сервер отвечает
-      // not_found и тип «Папка» нельзя поставить нигде — #646).
+      open={open}
+      onOpenChange={setOpen}
+      isError={activeQuery.isError}
+      onRetry={() => void activeQuery.refetch()}
       onPick={
         projectId === null
           ? (option) => {
@@ -231,14 +173,14 @@ export function NodeEditor(props: EditorProps) {
       onClosed={() => setProjectId(null)}
       header={
         projectId !== null ? (
-          <div className="mb-1 flex items-center gap-1 border-b pb-1">
+          <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
               className="h-7 gap-1 px-1.5 text-xs"
               onClick={() => setProjectId(null)}
             >
-              <ArrowLeft data-icon="inline-start" className="size-3.5" strokeWidth={1.75} />
+              <ArrowLeft data-icon="inline-start" className="size-[0.8rem]" strokeWidth={1.75} />
               <span className="max-w-56 truncate">{projectName}</span>
             </Button>
           </div>

@@ -46,6 +46,12 @@ describe('WebPushPrivacyService (fail-closed приватность push, #1283)
       confidentialTaskIds: vi.fn(
         async (ids: readonly string[]) => new Set(ids.filter((id) => id === 'task-conf-no-proj')),
       ),
+      isPublicToProject: vi.fn(
+        async (id: string) =>
+          id !== 'task-conf-no-proj' &&
+          id !== 'task-restricted-type' &&
+          id !== 'task-restricted-no-proj',
+      ),
     };
     const chatReader = {
       conversationRefs: vi.fn(async (ids: string[]) => [
@@ -122,6 +128,14 @@ describe('WebPushPrivacyService (fail-closed приватность push, #1283)
       await service.shouldMask({
         source_type: 'task',
         source_id: 'task-restricted-type',
+        conversation_id: null,
+      }),
+    ).toBe(true);
+    // Задача ограниченного типа БЕЗ проекта (projectId=null) также обязана маскироваться (W14-02).
+    expect(
+      await service.shouldMask({
+        source_type: 'task',
+        source_id: 'task-restricted-no-proj',
         conversation_id: null,
       }),
     ).toBe(true);

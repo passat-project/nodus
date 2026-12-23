@@ -4,6 +4,7 @@ import { CORRESPONDENCE_EVENTS, Permission, type RealtimeEnvelope } from '@nodus
 
 import { lettersKeys } from '../api/letters-keys.js';
 import { useAuthStore } from '../auth-store.js';
+import { counterpartiesKeys } from '../counterparties/keys.js';
 import type { InvalidationTier, KeyBatcher } from './invalidation-batcher.js';
 import { pushLetterKeys } from './letter-invalidation.js';
 
@@ -79,9 +80,14 @@ describe('pushLetterKeys (#463, #465, PERF-13): батчинг и защита �
       updated.client,
       event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, { letterId: LETTER }),
     );
-    expect(updated.calls.at(-1)).toEqual({
+    expect(updated.calls).toContainEqual({
       kind: 'batch',
       key: JSON.stringify(lettersKeys.lists()),
+      tier: 'list',
+    });
+    expect(updated.calls).toContainEqual({
+      kind: 'batch',
+      key: JSON.stringify(counterpartiesKeys.all),
       tier: 'list',
     });
 
@@ -91,11 +97,42 @@ describe('pushLetterKeys (#463, #465, PERF-13): батчинг и защита �
       service.client,
       event(CORRESPONDENCE_EVENTS.LETTER_SEND_REQUESTED, { letterId: LETTER }),
     );
-    expect(service.calls.at(-1)).toEqual({
+    expect(service.calls).toContainEqual({
       kind: 'invalidate',
       key: JSON.stringify(lettersKeys.lists()),
       refetchType: 'none',
     });
+    expect(service.calls.some((call) => call.key === JSON.stringify(counterpartiesKeys.all))).toBe(
+      false,
+    );
+  });
+
+  it('инвалидация контрагентов триггерится только на события состава/участников писем, но не на вложения, press или держателей', () => {
+    for (const eventType of [
+      CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
+      CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
+      CORRESPONDENCE_EVENTS.LETTER_CLOSED_UNREGISTERED,
+    ]) {
+      const env = fakeEnv();
+      pushLetterKeys(env.batcher, env.client, event(eventType, { letterId: LETTER }));
+      expect(env.calls).toContainEqual({
+        kind: 'batch',
+        key: JSON.stringify(counterpartiesKeys.all),
+        tier: 'list',
+      });
+    }
+
+    for (const eventType of [
+      CORRESPONDENCE_EVENTS.LETTER_ATTACHMENT_UPLOADED,
+      CORRESPONDENCE_EVENTS.LETTER_PRESS_SUBMITTED,
+      CORRESPONDENCE_EVENTS.LETTER_HOLDERS_CHANGED,
+    ]) {
+      const env = fakeEnv();
+      pushLetterKeys(env.batcher, env.client, event(eventType, { letterId: LETTER }));
+      expect(env.calls.some((call) => call.key === JSON.stringify(counterpartiesKeys.all))).toBe(
+        false,
+      );
+    }
   });
 
   it('broadcast-регистрация письма не штормит GET /letters/counters у обычного сотрудника, но обновляет у регистратора', () => {
@@ -168,6 +205,7 @@ describe('pushLetterKeys (#463, #465, PERF-13): батчинг и защита �
       { kind: 'remove', key: JSON.stringify(lettersKeys.detail(LETTER)) },
       { kind: 'batch', key: JSON.stringify(lettersKeys.counters()), tier: 'list' },
       { kind: 'batch', key: JSON.stringify(lettersKeys.lists()), tier: 'list' },
+      { kind: 'batch', key: JSON.stringify(counterpartiesKeys.all), tier: 'list' },
     ]);
   });
 

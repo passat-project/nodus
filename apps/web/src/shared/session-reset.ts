@@ -31,7 +31,16 @@ export function resetSessionState(previousUserId: string | null = null): void {
   // Новая эпоха — ДО чистки: мутации прежней сессии, ещё в полёте, по ответе
   // не пишут в чистый кэш (колбэки привязаны к эпохе старта).
   nextSessionEpoch();
-  queryClient.clear();
+  // Удаляем запросы целиком, как `queryClient.clear()`, но активные публичные
+  // запросы (страницы сброса/приглашения, возможности входа) не трогаем: они не
+  // содержат данных пользователя, а их уничтожение навсегда вешает смонтированную
+  // публичную страницу в `isLoading` (#1789). `resetQueries()` не подходит: он
+  // возвращает `initialData` прошлого пользователя (кэш воркспейса фильтров) —
+  // утечка данных между сессиями (AUD-005).
+  queryClient.getMutationCache().clear();
+  queryClient.removeQueries({
+    predicate: (query) => !(query.meta?.publicSession === true && query.isActive()),
+  });
   clearSavedListFilters(previousUserId);
   for (const handler of handlers) handler(previousUserId);
 }

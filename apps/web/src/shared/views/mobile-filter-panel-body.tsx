@@ -273,7 +273,8 @@ export function MobileFilterFieldsBody<T>({
               </Button>
             ) : null}
           </div>
-          {workspace.canManageCompanyDefaults && onOpenApplyForAll ? (
+          {(workspace.canCreateCompanyFilter ?? workspace.canManageCompanyDefaults) &&
+          onOpenApplyForAll ? (
             <button
               type="button"
               onClick={() => {

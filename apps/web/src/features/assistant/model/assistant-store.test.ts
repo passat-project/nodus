@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
+import { resetSessionState } from '../../../shared/session-reset.js';
 import {
   ASSISTANT_W_DEFAULT,
   ASSISTANT_W_MAX,
@@ -146,9 +147,10 @@ describe('буфер прогона', () => {
   it('карточки действий живого прогона: добавление и обновление по id (Ф2)', () => {
     const store = useAssistantStore.getState();
     store.startLive({ runId: 'run-5', sessionId: 's-4', userText: 'создай', userMessageId: null });
+    store.patchLive({ messageId: 'm-1' }, 'run-5');
     const base = {
       id: 'a-1',
-      messageId: null,
+      messageId: 'm-1',
       toolId: 'tasks.create',
       title: 'Создать задачу',
       summary: 'Задача «Смета»',
@@ -165,11 +167,128 @@ describe('буфер прогона', () => {
       executedAt: null,
       undoneAt: null,
     };
-    store.upsertAction(base);
-    store.upsertAction({ ...base, state: 'executed', resultPreview: 'Готово' });
+    store.upsertAction(base, 's-4');
+    store.upsertAction({ ...base, state: 'executed', resultPreview: 'Готово' }, 's-4');
     const actions = useAssistantStore.getState().live?.actions ?? [];
     expect(actions).toHaveLength(1);
     expect(actions[0]).toMatchObject({ state: 'executed', resultPreview: 'Готово' });
+  });
+
+  it('upsertAction игнорирует карточки чужого сообщения, другой сессии и пустого messageId (W8-23)', () => {
+    const store = useAssistantStore.getState();
+    store.startLive({ runId: 'run-7', sessionId: 's-a', userText: 'создай', userMessageId: null });
+    const base = {
+      id: 'a-other',
+      messageId: 'm-1',
+      toolId: 'tasks.create',
+      title: 'Создать задачу',
+      summary: 'Задача',
+      fields: [],
+      consequences: 'Появится в портале',
+      undoable: true,
+      automatic: false,
+      state: 'proposed' as const,
+      resultPreview: null,
+      href: null,
+      hrefLabel: null,
+      errorCode: null,
+      createdAt: '2026-11-27T10:00:00.000Z',
+      executedAt: null,
+      undoneAt: null,
+    };
+    // Пока messageId у live не назначен — карточка не добавляется.
+    store.upsertAction(base, 's-a');
+    expect(useAssistantStore.getState().live?.actions).toEqual([]);
+
+    // Назначаем messageId = 'm-2': карточка от сообщения 'm-1' или сессии 's-b' не попадает.
+    store.patchLive({ messageId: 'm-2' }, 'run-7');
+    store.upsertAction(base, 's-a');
+    store.upsertAction({ ...base, id: 'a-foreign', messageId: 'm-2' }, 's-b');
+    expect(useAssistantStore.getState().live?.actions).toEqual([]);
+
+    // Карточка своего сообщения попадает, а её обновление проходит даже без messageId.
+    store.upsertAction({ ...base, id: 'a-own', messageId: 'm-2' }, 's-a');
+    store.upsertAction({ ...base, id: 'a-own', messageId: null, state: 'executed' }, 's-a');
+    expect(useAssistantStore.getState().live?.actions).toHaveLength(1);
+    expect(useAssistantStore.getState().live?.actions[0]?.state).toBe('executed');
+  });
+
+  it('операции живого буфера с чужим runId или после завершения игнорируются (W8-22)', () => {
+    const store = useAssistantStore.getState();
+    store.startLive({
+      runId: 'run-cur',
+      sessionId: 's-1',
+      userText: 'вопрос',
+      userMessageId: null,
+    });
+    store.appendDelta('text', 'Актуальный', 'run-cur');
+
+    store.appendDelta('text', ' чужой', 'run-old');
+    store.patchLive({ text: 'Переписано' }, 'run-old');
+    store.commitNote({ step: 1, text: 'Чужая реплика' }, 'run-old');
+    store.upsertTool(
+      {
+        id: 't-old',
+        toolId: 'tasks.list',
+        title: 'Задачи',
+        step: 1,
+        status: 'running',
+        args: null,
+        resultPreview: null,
+        durationMs: null,
+        errorCode: null,
+        href: null,
+        hrefLabel: null,
+      },
+      'run-old',
+    );
+    store.finishLive('error', { code: 'err', message: 'fail' }, 'run-old');
+
+    expect(useAssistantStore.getState().live).toMatchObject({
+      runId: 'run-cur',
+      status: 'running',
+      text: 'Актуальный',
+      notes: [],
+      tools: [],
+    });
+
+    store.finishLive('cancelled', undefined, 'run-cur');
+    store.patchLive({ text: 'После отмены' }, 'run-cur');
+    store.commitNote({ step: 2, text: 'После отмены' }, 'run-cur');
+    expect(useAssistantStore.getState().live).toMatchObject({
+      status: 'cancelled',
+      text: 'Актуальный',
+      notes: [],
+    });
+  });
+});
+
+describe('сброс сессии стора (W8-24)', () => {
+  it('resetSessionState сбрасывает dragging, open, activeId, pending, live и bypass', () => {
+    useAssistantStore.setState({
+      open: true,
+      dragging: true,
+      activeId: 's-1',
+      pending: { text: 'черновик', at: 1 },
+      bypass: true,
+    });
+    useAssistantStore.getState().startLive({
+      runId: 'r-1',
+      sessionId: 's-1',
+      userText: 'вопрос',
+      userMessageId: null,
+    });
+
+    resetSessionState('user-1');
+
+    expect(useAssistantStore.getState()).toMatchObject({
+      open: false,
+      dragging: false,
+      activeId: null,
+      pending: null,
+      live: null,
+      bypass: false,
+    });
   });
 });
 

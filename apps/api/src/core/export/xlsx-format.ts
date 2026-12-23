@@ -136,14 +136,48 @@ export function formatXlsxDateTime(at: Date): string {
 }
 
 /**
- * Excel Formula Injection (SEC-13): текст, начинающийся с = + - @ | (в т.ч. после
- * пробелов/табов/переводов строк и полноширинных форм), исполняется Excel как формула.
+ * Удаляет символы, недопустимые или вырезаемые `write-excel-file` (`removeInvalidXmlCharacters.js`):
+ * C0 кроме `\t`/`\n`/`\r`, C1 (`0x7F..0x9F`), непарные суррогаты (`0xD800..0xDFFF`),
+ * noncharacters (`0xFDD0..0xFDEF`, `0xFFFD`, `(cp & 0xFFFF) >= 0xFFFE`) и zero-width/BOM/bidi
+ * ДО проверки формул, чтобы префикс не вырезался сериализатором с оставлением чистой формулы.
  */
-const FORMULA_START = /^[\t\r\n ]*[=+\-@|＝＋－＠]/u;
+function stripUnsafeXlsxChars(value: string): string {
+  let out = '';
+  for (const ch of value) {
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) continue;
+    const isRemovedByXml =
+      cp <= 0x08 ||
+      cp === 0x0b ||
+      cp === 0x0c ||
+      (cp >= 0x0e && cp <= 0x1f) ||
+      (cp >= 0x7f && cp <= 0x9f) ||
+      (cp >= 0xd800 && cp <= 0xdfff) ||
+      (cp >= 0xfdd0 && cp <= 0xfdef) ||
+      cp === 0xfffd ||
+      (cp & 0xffff) >= 0xfffe;
+    const isInvisiblePrefix =
+      (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2060 && cp <= 0x206f) ||
+      cp === 0xfeff;
+    if (!isRemovedByXml && !isInvisiblePrefix) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * Excel Formula Injection (SEC-13): текст, начинающийся с = + - @ | (в т.ч. после
+ * любых пробельных символов и полноширинных форм), исполняется Excel как формула.
+ */
+const FORMULA_START = /^\s*[=+\-@|＝＋－＠｜]/u;
 
 /** Нейтрализует пользовательский текст от исполнения как Excel-формулы. */
 export function excelSafeText(value: string): string {
-  return FORMULA_START.test(value) ? `'${value}` : value;
+  const cleaned = stripUnsafeXlsxChars(value);
+  return FORMULA_START.test(cleaned) ? `'${cleaned}` : cleaned;
 }
 
 /** Заголовок листа отчёта или опроса. */

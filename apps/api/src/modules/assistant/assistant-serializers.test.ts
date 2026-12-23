@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { toMessageDto, toRunDto, toSessionDto, toToolCallDto } from './assistant.serializers.js';
-import type { MessageRow, RunRow, SessionRow, ToolCallRow } from './assistant.repository.js';
+import {
+  toActionDto,
+  toMessageDto,
+  toRunDto,
+  toSessionDto,
+  toToolCallDto,
+} from './assistant.serializers.js';
+import type {
+  ActionRow,
+  MessageRow,
+  RunRow,
+  SessionRow,
+  ToolCallRow,
+} from './assistant.repository.js';
 
 /**
  * DTO-сериализаторы ассистента (#893): строки БД → контракты. Форма ответа
@@ -141,6 +153,63 @@ describe('сериализаторы: строки БД → контракты (
     expect(
       toMessageDto(messageRow({ role: 'user', runStartedAt: NOW, runFinishedAt: NOW })).workMs,
     ).toBeNull();
+  });
+
+  it('карточка действия: fullValue остаётся только у реально усечённого поля (#1701)', () => {
+    const row: ActionRow = {
+      id: 'a-1',
+      runId: RUN_ID,
+      messageId: MESSAGE_ID,
+      userId: USER_ID,
+      toolId: 'chat.send',
+      title: 'Отправить сообщение',
+      summary: 'Сообщение',
+      fields: [
+        { label: 'Текст', value: 'Коротко' },
+        { label: 'Текст', value: 'а'.repeat(600), fullValue: 'а'.repeat(700) },
+        { label: 'Текст', value: 'а'.repeat(600), fullValue: 'а'.repeat(600) },
+        { label: 'Текст', value: 'а'.repeat(600), fullValue: 'б'.repeat(601) },
+        {
+          label: 'Текст',
+          value: 'а'.repeat(600),
+          fullValue: 'в'.repeat(16_000),
+          fullLength: 20_000,
+        },
+      ],
+      consequences: '',
+      undoable: false,
+      automatic: false,
+      state: 'proposed',
+      args: {},
+      resultData: null,
+      resultPreview: null,
+      href: null,
+      hrefLabel: null,
+      errorCode: null,
+      executedAt: null,
+      undoneAt: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    expect(toActionDto(row).fields).toEqual([
+      { label: 'Текст', value: 'Коротко' },
+      { label: 'Текст', value: 'а'.repeat(600), fullValue: 'а'.repeat(700) },
+      { label: 'Текст', value: 'а'.repeat(600) },
+      { label: 'Текст', value: 'а'.repeat(600), fullValue: 'б'.repeat(601) },
+      { label: 'Текст', value: 'а'.repeat(600), fullValue: 'в'.repeat(16_000), fullLength: 20_000 },
+    ]);
+
+    const manyFields = Array.from({ length: 30 }, (_, i) => ({
+      label: `Поле ${i}`,
+      value: `${'а'.repeat(599)}😀хвост`,
+      fullValue: `${'а'.repeat(15_999)}😀`,
+      fullLength: 100, // невалидное меньше fullValue.length — должно отброситься
+    }));
+    const serialized = toActionDto({ ...row, fields: manyFields }).fields;
+    expect(serialized).toHaveLength(24);
+    expect(serialized[0]?.value).toBe('а'.repeat(599));
+    expect(serialized[0]?.fullValue).toBe('а'.repeat(15_999));
+    expect(serialized[0]).not.toHaveProperty('fullLength');
   });
 
   it('прогон: неизвестный статус — queued, даты в ISO', () => {

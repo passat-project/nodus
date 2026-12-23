@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PORTAL_SETTINGS_EVENTS } from '@nodus/contracts';
 
 import { PortalSettingsService } from './portal-settings.service.js';
 
@@ -15,12 +16,15 @@ describe('PortalSettingsService: файловые серверы', () => {
     vi.clearAllMocks();
   });
 
-  it('нет строки — пустой список и метка «никогда»', async () => {
+  it('нет строки — пустой список, метка «никогда» и подписанный снимок политики', async () => {
     repo.get.mockResolvedValue(null);
-    await expect(service.getFileServers()).resolves.toEqual({
+    const result = await service.getFileServers();
+    expect(result).toMatchObject({
       servers: [],
       updatedAt: new Date(0).toISOString(),
     });
+    expect(result.policySnapshot?.payload).toBeTruthy();
+    expect(result.policySnapshot?.signature).toBeTruthy();
   });
 
   it('читает валидные значения, отбрасывает мусор и дубли', async () => {
@@ -35,10 +39,12 @@ describe('PortalSettingsService: файловые серверы', () => {
       },
       updatedAt: new Date('2026-11-16T10:00:00.000Z'),
     });
-    await expect(service.getFileServers()).resolves.toEqual({
+    const result = await service.getFileServers();
+    expect(result).toMatchObject({
       servers: ['\\\\FS01\\Projects', '\\\\FS02\\Docs'],
       updatedAt: '2026-11-16T10:00:00.000Z',
     });
+    expect(result.policySnapshot?.payload).toBeTruthy();
   });
 
   it('битая форма в БД — пустой список, не исключение', async () => {
@@ -68,5 +74,37 @@ describe('PortalSettingsService: файловые серверы', () => {
       });
     }
     expect(repo.put).not.toHaveBeenCalled();
+  });
+
+  it('публикует PORTAL_SETTINGS_EVENTS.FILE_SERVERS_UPDATED в транзакции при сохранении (W14-18)', async () => {
+    const fakeTx = { marker: 'tx' };
+    const txRunner = { run: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(fakeTx)) };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const transactionalService = new PortalSettingsService(
+      repo as never,
+      txRunner as never,
+      eventBus as never,
+    );
+    repo.put.mockResolvedValue({
+      value: { servers: ['\\\\FS01\\Projects'] },
+      updatedAt: new Date('2026-12-22T10:00:00.000Z'),
+    });
+
+    await transactionalService.putFileServers(['\\\\FS01\\Projects'], 'admin-1');
+
+    expect(repo.put).toHaveBeenCalledWith(
+      'desktop.fileServers',
+      { servers: ['\\\\FS01\\Projects'] },
+      fakeTx,
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      fakeTx,
+      PORTAL_SETTINGS_EVENTS.FILE_SERVERS_UPDATED,
+      { count: 1 },
+      {
+        actorId: 'admin-1',
+        aggregateType: 'portal_settings',
+      },
+    );
   });
 });

@@ -23,6 +23,7 @@ import {
 } from '@nodus/contracts';
 
 import { Audit } from '../../core/decorators/audit.decorator.js';
+import { GetSessionId } from '../../core/decorators/get-session-id.decorator.js';
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../core/decorators/require-feature.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
@@ -69,13 +70,14 @@ export class WebPushController {
   @Audit({ action: 'notification.push_subscribe', entity: 'notification' })
   upsert(
     @GetUser() user: AuthUser,
+    @GetSessionId() sessionId: string | undefined,
     @Body({
       schema: upsertPushSubscriptionBodySchema,
       pipes: [new ZodValidationPipe(upsertPushSubscriptionBodySchema)],
     })
     body: UpsertPushSubscriptionBody,
   ): Promise<PushSubscriptionSummary> {
-    return this.service.upsertSubscription(user.id, body);
+    return this.service.upsertSubscription(user.id, body, sessionId);
   }
 
   @Delete('subscriptions')

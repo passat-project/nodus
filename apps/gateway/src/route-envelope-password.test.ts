@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
+import { LocalRevocationCache } from './revoked.js';
 import {
   routeEnvelope,
   USER_PASSWORD_CHANGED_EVENT,
   USER_PASSWORD_RESET_ISSUED_EVENT,
+  USER_SESSION_REVOKED_EVENT,
 } from './route-envelope.js';
 import type { MembershipStore } from './membership.js';
 
@@ -33,5 +35,25 @@ describe('routeEnvelope: парольные события (#101)', () => {
 
     expect(inRoom).toHaveBeenCalledTimes(2);
     expect(disconnectSockets).toHaveBeenCalledTimes(2);
+  });
+
+  it('W1-04/W1-07: session_revoked рвёт только комнату session:<sid> и ставит watermark', async () => {
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    const io = { in: inRoom } as unknown as Server;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const localRevocations = new LocalRevocationCache();
+    const sid = '00000000-0000-4000-8000-0000000000S1';
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_SESSION_REVOKED_EVENT, { userId: USER, sessionId: sid }),
+      localRevocations,
+    );
+
+    expect(inRoom).toHaveBeenCalledWith(`session:${sid.toLowerCase()}`);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    expect(localRevocations.isRevoked(USER, 9999, sid)).toBe(true);
   });
 });

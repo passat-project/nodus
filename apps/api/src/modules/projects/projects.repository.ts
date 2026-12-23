@@ -6,7 +6,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
-import { findProjectsPage } from './projects-page.repository.js';
+import { findProjectsPage, findProjectsPageWithPins } from './projects-page.repository.js';
 import { buildProjectVisibleWhere } from './projects-where.helper.js';
 import {
   projectSelect,
@@ -42,6 +42,15 @@ export class ProjectsRepository {
     return findProjectsPage(this.prisma, this.visibleWhere(filter), filter, cursor, limit);
   }
 
+  /** Страница журнала вместе с картой `projectId → pinnedAt` из того же SQL-снимка (без TOCTOU-гонок). */
+  async findPageWithPins(
+    filter: ProjectListFilter,
+    cursor: ProjectListCursor | null,
+    limit: number,
+  ): Promise<{ rows: ProjectListRow[]; pinnedAtMap: Map<string, string> }> {
+    return findProjectsPageWithPins(this.prisma, this.visibleWhere(filter), filter, cursor, limit);
+  }
+
   /** Счётчики журнала по папкам-портфелям (#559): видимый срез, разложенный по статусам. */
   async portfolioCounts(
     filter: ProjectListFilter,
@@ -61,6 +70,15 @@ export class ProjectsRepository {
   findById(id: string, tx?: TransactionClient): Promise<ProjectRow | null> {
     const client = tx ?? this.prisma;
     return client.project.findUnique({ select: projectSelect, where: { id } });
+  }
+
+  /** Узкая проверка существования и видимости проекта без тяжёлых JSON-полей и JOIN. */
+  findVisibilityById(
+    id: string,
+    tx?: TransactionClient,
+  ): Promise<{ id: string; visibility: string } | null> {
+    const client = tx ?? this.prisma;
+    return client.project.findUnique({ select: { id: true, visibility: true }, where: { id } });
   }
 
   findByIdForUpdate(tx: TransactionClient, id: string): Promise<ProjectRow | null> {

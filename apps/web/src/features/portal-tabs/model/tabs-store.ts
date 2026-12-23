@@ -1,9 +1,42 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { z } from 'zod';
 
+import { getCurrentUserId } from '../../../shared/lib/current-user-id.js';
 import { zodPersistMerge } from '../../../shared/lib/persist-zod.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
+import {
+  clearLegacyPortalTabsStorage,
+  createScopedPortalTabsStorage,
+  PORTAL_TABS_STORE_NAME,
+  portalTabsEnvelopeSchema,
+  portalTabsStorageKey,
+  readScopedPortalTabs,
+  withSuppressedPortalTabsPersist,
+} from './tabs-persist.js';
+import {
+  clearPendingNavigation,
+  pendingBefore,
+  rememberPendingNavigation,
+  snapshotTabs,
+  takePendingAfter,
+  takePendingBefore,
+} from './tabs-pending.js';
 import { computeSanitizedTabs } from './tabs-sanitize.js';
+import {
+  activeTabOf,
+  historyOf,
+  makeTabId,
+  unpinnedRange,
+  withCurrentUrl,
+} from './tabs-store-utils.js';
+
+export {
+  clearLegacyPortalTabsStorage,
+  PORTAL_TABS_STORE_NAME,
+  portalTabsEnvelopeSchema,
+  portalTabsStorageKey,
+  readScopedPortalTabs,
+};
 
 /**
  * Вкладки браузерного типа (#1038 фаза C, ADR-0055): полоса живёт в панели
@@ -62,63 +95,15 @@ export interface TabsState {
   replaceActiveUrl(url: string): void;
   back(): void;
   forward(): void;
+  /** Показан блокер ухода: временно вернуть полосу к состоянию до намерения (#1544). */
+  rollbackPendingNavigation(): void;
+  /** Уход подтверждён: применить отложенное состояние намерения (#1544). */
+  applyPendingNavigation(): void;
+  /** Уход отменён: вернуть состояние до намерения и забыть его (#1544). */
+  discardPendingNavigation(): void;
+  /** Навигация дошла до адреса: намерение исполнено, снимок больше не нужен. */
+  settlePendingNavigation(): void;
 }
-
-function makeTabId(): string {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function activeTabOf(state: Pick<TabsState, 'tabs' | 'activeId'>): PortalTab | undefined {
-  return state.tabs.find((t) => t.id === state.activeId);
-}
-
-/** История вкладки; у восстановленной после рестарта — её текущий адрес. */
-function historyOf(
-  state: Pick<TabsState, 'tabs' | 'histories'>,
-  id: string | null | undefined,
-): TabHistory | undefined {
-  if (!id) return undefined;
-  const existing = state.histories[id];
-  if (existing) return existing;
-  const tab = state.tabs.find((t) => t.id === id);
-  return tab ? { entries: [tab.url], index: 0 } : undefined;
-}
-
-/** Крайние позиции перетаскивания/вставки: незакреплённые живут после закреплённых. */
-function unpinnedRange(tabs: readonly PortalTab[]): { from: number; to: number } {
-  return { from: tabs.filter((t) => t.pinned).length, to: tabs.length };
-}
-
-/** url зеркалит текущую запись истории (инвариант стора — опора контроллера). */
-function withCurrentUrl(tabs: PortalTab[], id: string, url: string): PortalTab[] {
-  return tabs.map((t) => (t.id === id ? { ...t, url } : t));
-}
-
-/**
- * Envelope персиста (I7 «zod на границах», канон persist-zod.ts): битая
- * вкладка или activeId вне состава вкладок отбрасывают хранилище целиком —
- * контроллер на старте засеет одну вкладку текущим адресом.
- */
-export const portalTabsEnvelopeSchema = z
-  .object({
-    tabs: z
-      .array(
-        z.object({
-          id: z.string().min(1),
-          url: z.string().min(1),
-          pinned: z.boolean().catch(false),
-        }),
-      )
-      .catch([]),
-    activeId: z.string().nullable().catch(null),
-  })
-  .superRefine((value, ctx) => {
-    if (value.activeId && !value.tabs.some((t) => t.id === value.activeId)) {
-      ctx.addIssue({ code: 'custom', message: 'activeId вне состава вкладок' });
-    }
-  });
 
 export const usePortalTabsStore = create<TabsState>()(
   persist(
@@ -128,8 +113,29 @@ export const usePortalTabsStore = create<TabsState>()(
       histories: {},
       navSeq: 0,
 
+      rollbackPendingNavigation() {
+        const before = pendingBefore();
+        if (before) set(before);
+      },
+
+      applyPendingNavigation() {
+        const after = takePendingAfter();
+        if (after) set(after);
+      },
+
+      discardPendingNavigation() {
+        const before = takePendingBefore();
+        if (before) set(before);
+      },
+
+      settlePendingNavigation() {
+        clearPendingNavigation();
+      },
+
       seedFromLocation(url) {
-        if (get().tabs.length > 0) return;
+        const state = get();
+        if (state.tabs.length > 0) return;
+        clearPendingNavigation();
         const id = makeTabId();
         set({
           tabs: [{ id, url, pinned: false }],
@@ -140,19 +146,37 @@ export const usePortalTabsStore = create<TabsState>()(
       },
 
       activate(id) {
-        if (!get().tabs.some((t) => t.id === id) || get().activeId === id) return;
+        const state = get();
+        const target = state.tabs.find((t) => t.id === id);
+        if (!target) return;
+        if (state.activeId === id) {
+          clearPendingNavigation();
+          return;
+        }
+        const active = activeTabOf(state);
+        // Низкоуровневая активация без смены URL: роутер не даст onResolved,
+        // поэтому снимок намерения не создаём и старый не оставляем висеть.
+        if (active && target.url === active.url) {
+          set({ activeId: id });
+          clearPendingNavigation();
+          return;
+        }
+        const before = snapshotTabs(state);
         set({ activeId: id });
+        rememberPendingNavigation(before, get());
       },
 
       switchTab(id) {
-        const { activate } = get();
-        const before = get().activeId;
-        activate(id);
-        if (get().activeId === before) return;
-        set((s) => ({ navSeq: s.navSeq + 1 }));
+        const state = get();
+        const target = state.tabs.find((t) => t.id === id);
+        if (!target || state.activeId === id) return;
+        const before = snapshotTabs(state);
+        set({ activeId: id, navSeq: state.navSeq + 1 });
+        rememberPendingNavigation(before, get());
       },
 
       recordNavigation(url) {
+        clearPendingNavigation();
         const state = get();
         const tab = activeTabOf(state);
         if (!tab) return;
@@ -176,11 +200,13 @@ export const usePortalTabsStore = create<TabsState>()(
         // Новая вкладка — СПРАВА, в конец полосы (закреплённые — всегда
         // ведущая группа, новая идёт после них); фокус решает активацию.
         const tabs = [...state.tabs, { id, url, pinned: false }];
+        const before = focus ? snapshotTabs(state) : null;
         set({
           tabs,
           histories: { ...state.histories, [id]: { entries: [url], index: 0 } },
           ...(focus ? { activeId: id, navSeq: state.navSeq + 1 } : {}),
         });
+        if (before) rememberPendingNavigation(before, get());
         return id;
       },
 
@@ -195,15 +221,23 @@ export const usePortalTabsStore = create<TabsState>()(
           set({ tabs, histories });
           return;
         }
+        const before = snapshotTabs(state);
         // Активную закрываем: сосед слева, нет — сосед справа; вкладок нет —
         // новая вкладка с дефолтным адресом.
         const neighbor = tabs[index - 1] ?? tabs[index];
         if (neighbor) {
           set({ tabs, histories, activeId: neighbor.id, navSeq: state.navSeq + 1 });
+          rememberPendingNavigation(before, get());
           return;
         }
-        set({ tabs, histories, activeId: null });
-        get().openTab('/home', { focus: true });
+        const nextId = makeTabId();
+        set({
+          tabs: [{ id: nextId, url: '/home', pinned: false }],
+          histories: { [nextId]: { entries: ['/home'], index: 0 } },
+          activeId: nextId,
+          navSeq: state.navSeq + 1,
+        });
+        rememberPendingNavigation(before, get());
       },
 
       togglePin(id) {
@@ -241,7 +275,10 @@ export const usePortalTabsStore = create<TabsState>()(
 
       sanitizeTabs(isValidUrl, fallbackUrl) {
         const sanitized = computeSanitizedTabs(get(), isValidUrl, fallbackUrl, makeTabId);
-        if (sanitized) set(sanitized);
+        if (sanitized) {
+          clearPendingNavigation();
+          set(sanitized);
+        }
       },
 
       replaceActiveUrl(url) {
@@ -249,6 +286,7 @@ export const usePortalTabsStore = create<TabsState>()(
         const tab = activeTabOf(state);
         if (!tab) return;
         // Снимаем сессионный title (например «Чат·Имя» при выходе из 404/ошибки).
+        clearPendingNavigation();
         set({
           tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, url, title: undefined } : t)),
           histories: { ...state.histories, [tab.id]: { entries: [url], index: 0 } },
@@ -262,11 +300,13 @@ export const usePortalTabsStore = create<TabsState>()(
         if (!tab || !history || history.index <= 0) return;
         const url = history.entries[history.index - 1];
         if (url === undefined) return;
+        const before = snapshotTabs(state);
         set({
           tabs: withCurrentUrl(state.tabs, tab.id, url),
           histories: { ...state.histories, [tab.id]: { ...history, index: history.index - 1 } },
           navSeq: state.navSeq + 1,
         });
+        rememberPendingNavigation(before, get());
       },
 
       forward() {
@@ -276,16 +316,19 @@ export const usePortalTabsStore = create<TabsState>()(
         if (!tab || !history || history.index >= history.entries.length - 1) return;
         const url = history.entries[history.index + 1];
         if (url === undefined) return;
+        const before = snapshotTabs(state);
         set({
           tabs: withCurrentUrl(state.tabs, tab.id, url),
           histories: { ...state.histories, [tab.id]: { ...history, index: history.index + 1 } },
           navSeq: state.navSeq + 1,
         });
+        rememberPendingNavigation(before, get());
       },
     }),
     {
-      name: 'nodus-portal-tabs-v1',
+      name: PORTAL_TABS_STORE_NAME,
       version: 1,
+      storage: createScopedPortalTabsStorage<Pick<TabsState, 'tabs' | 'activeId'>>(),
       // Персистится только состав вкладок (без сессионных заголовков) и
       // активная; истории сессионные — после рестарта история вкладки =
       // её текущий адрес (фабрика historyOf).
@@ -297,6 +340,21 @@ export const usePortalTabsStore = create<TabsState>()(
     },
   ),
 );
+
+/**
+ * Перечитывает вкладки указанного пользователя из его scoped-ключа localStorage,
+ * сбрасывая сессионную историю и не затирая чужой/прежний кэш в хранилище.
+ */
+export function rehydrateForUser(userId: string | null = getCurrentUserId()): void {
+  const { tabs, activeId } = readScopedPortalTabs(userId);
+  clearPendingNavigation();
+  withSuppressedPortalTabsPersist(() => {
+    usePortalTabsStore.setState({ tabs, activeId, histories: {}, navSeq: 0 });
+  });
+}
+
+// Сброс сессии: очищаем память вкладок (без перезаписи per-user localStorage) и legacy-ключ.
+registerSessionReset(() => rehydrateForUser(null));
 
 /** Селекторы ◀▶ (подписка на выведенный boolean — лишних перерисовок нет). */
 export function canBack(

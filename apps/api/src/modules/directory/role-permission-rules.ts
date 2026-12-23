@@ -24,10 +24,14 @@ export function isAdminExclusivePermission(permission: Permission): boolean {
 /**
  * Операционные права, исключённые из дефолта «Администратора» не из соображений
  * секретности (как `project.view_secret` / `correspondence.view_confidential`),
- * а чтобы не шуметь чужой очередью и счётчиками (#1485). Владелец `core.admin`
- * вправе делегировать их (выдавать в матрице и назначать системную роль `hr`).
+ * а чтобы не шуметь чужой очередью и счётчиками (#1485, #1757). Владелец
+ * `core.admin` вправе делегировать их (выдавать в матрице и назначать системные
+ * роли `hr` и `office`).
  */
-const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([Permission.ABSENCE_APPROVE]);
+const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([
+  Permission.ABSENCE_APPROVE,
+  Permission.CORRESPONDENCE_REGISTER,
+]);
 
 /** Права из набора, которых у актора нет (порядок — входной). */
 export function notHeld(

@@ -6,10 +6,11 @@ import { PinoLogger } from 'nestjs-pino';
 import { runRedisCommand } from '../../core/redis/redis-command.js';
 import { REDIS_CLIENT } from '../../core/redis/redis.module.js';
 
-/** Окно и порог попыток по токену (#101, OWASP brute-force protection). */
+/** Окно, порог попыток и потолок локальной карты при отказе Redis (#101, W9-04). */
 const WINDOW_SECONDS = 10 * 60;
 const MAX_FAILURES = 10;
 const ERROR_EVERY_MS = 60_000;
+export const MAX_LOCAL_INVITATION_THROTTLE_ENTRIES = 10_000;
 
 interface LocalFailureState {
   count: number;
@@ -96,10 +97,28 @@ export class InvitationThrottleService {
   private recordLocalFailure(key: string, now: number): void {
     const entry = this.localFailures.get(key);
     if (!entry || entry.expiresAt <= now) {
+      if (entry) this.localFailures.delete(key);
+      this.evictIfNeeded(now);
       this.localFailures.set(key, { count: 1, expiresAt: now + WINDOW_SECONDS * 1_000 });
       return;
     }
     entry.count += 1;
+  }
+
+  /** Вычищает просроченные записи и ограничивает размер карты FIFO-вытеснением (W9-04). */
+  private evictIfNeeded(now: number): void {
+    for (const [entryKey, state] of this.localFailures) {
+      if (state.expiresAt <= now) {
+        this.localFailures.delete(entryKey);
+      } else {
+        break;
+      }
+    }
+    while (this.localFailures.size >= MAX_LOCAL_INVITATION_THROTTLE_ENTRIES) {
+      const oldestKey = this.localFailures.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.localFailures.delete(oldestKey);
+    }
   }
 
   private errorThrottled(error: unknown): void {

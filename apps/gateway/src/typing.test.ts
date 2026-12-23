@@ -115,4 +115,29 @@ describe('TypingThrottler', () => {
     throttler.forget('user-1');
     await expect(throttler.handle(socket, { conversationId: CONV })).resolves.toBe(true);
   });
+
+  it('W1-13: случайные threadRootId не обходят троттлинг 3 с по (userId, convId)', async () => {
+    const { io, store } = fakeHarness(['user-1', 'user-2']);
+    const throttler = new TypingThrottler(io, store);
+    const { socket, emit } = fakeSocket('user-1');
+    socketConvRooms(socket).add(convRoom(CONV));
+    const t0 = new Date('2026-12-21T10:00:00.000Z');
+
+    await expect(
+      throttler.handle(
+        socket,
+        { conversationId: CONV, threadRootId: '00000000-0000-4000-8000-000000000001' },
+        t0,
+      ),
+    ).resolves.toBe(true);
+    // Другой случайный threadRootId через 100 мс в той же беседе отбрасывается троттлом!
+    await expect(
+      throttler.handle(
+        socket,
+        { conversationId: CONV, threadRootId: '00000000-0000-4000-8000-000000000002' },
+        new Date(t0.getTime() + 100),
+      ),
+    ).resolves.toBe(false);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
 });

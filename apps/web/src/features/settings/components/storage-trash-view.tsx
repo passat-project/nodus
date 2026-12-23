@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { ui, type StorageTrashRow } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -27,6 +27,7 @@ export { buildStorageTrashColumns };
 export function StorageTrashView({
   rows,
   totalBytes,
+  filterResetKey,
   isLoading,
   isError,
   onRetry,
@@ -38,6 +39,8 @@ export function StorageTrashView({
 }: {
   rows: StorageTrashRow[];
   totalBytes: number;
+  /** Ключ активных фильтров/поиска корзины: при изменении сбрасывает выделение (#1709). */
+  filterResetKey?: string;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
@@ -55,13 +58,28 @@ export function StorageTrashView({
   const columns = useMemo(() => buildStorageTrashColumns(), []);
   const rowKeys = useMemo(() => rows.map((r) => r.id), [rows]);
   const selection = useRowSelection(rowKeys);
+  const { clear: clearSelection } = selection;
   const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+
+  // Сбрасываем выделение при смене фильтров/поиска, чтобы исключить необратимое удаление скрытых строк (#1709).
+  const prevFilterKeyRef = useRef(filterResetKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterResetKey) {
+      prevFilterKeyRef.current = filterResetKey;
+      clearSelection();
+    }
+  }, [filterResetKey, clearSelection]);
+
+  const visibleSelectedIds = useMemo(
+    () => [...selection.selected].filter((id) => rowById.has(id)),
+    [selection.selected, rowById],
+  );
 
   const selectedBytes = useMemo(() => {
     let sum = 0;
-    for (const id of selection.selected) sum += rowById.get(id)?.totalBytes ?? 0;
+    for (const id of visibleSelectedIds) sum += rowById.get(id)?.totalBytes ?? 0;
     return sum;
-  }, [selection.selected, rowById]);
+  }, [visibleSelectedIds, rowById]);
 
   const purgeBytes = useMemo(() => {
     if (!purgeIds) return 0;
@@ -142,11 +160,11 @@ export function StorageTrashView({
       />
 
       <BulkIsland
-        visible={selection.selected.size > 0}
-        count={selection.selected.size}
+        visible={visibleSelectedIds.length > 0}
+        count={visibleSelectedIds.length}
         ariaLabel={strings.sections.trash}
         pending={busy}
-        onClear={selection.clear}
+        onClear={clearSelection}
       >
         <span className="px-2 font-mono text-label-sm text-muted-foreground tabular-nums">
           {formatStorageBytes(selectedBytes)}
@@ -154,7 +172,7 @@ export function StorageTrashView({
         <button
           type="button"
           className={bulkActionClass}
-          onClick={() => void handleRestore([...selection.selected])}
+          onClick={() => visibleSelectedIds.length > 0 && void handleRestore(visibleSelectedIds)}
         >
           <RotateCcw className="size-4" strokeWidth={1.75} />
           {strings.actions.restore}
@@ -162,7 +180,7 @@ export function StorageTrashView({
         <button
           type="button"
           className={`${bulkActionClass} text-danger hover:text-danger`}
-          onClick={() => setPurgeIds([...selection.selected])}
+          onClick={() => visibleSelectedIds.length > 0 && setPurgeIds(visibleSelectedIds)}
         >
           <Trash2 className="size-4" strokeWidth={1.75} />
           {strings.actions.purgeForever}

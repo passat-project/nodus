@@ -12,13 +12,14 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
+import { filterTreeHasCustomField } from '../../core/ports/filter-tree-eval.port.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   type FilterActorResolver,
 } from '../../core/ports/filter-actor-resolver.port.js';
 import type { OrgStructureReader } from '../../core/ports/org-structure.port.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
-import type { ProjectActor } from '../projects/ports/project-reader.port.js';
+import type { ProjectActor, ProjectReader } from '../projects/ports/project-reader.port.js';
 import type { SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import type { DepartmentsRepository } from './departments.repository.js';
 import { toListItem, toUserCard } from './user-dto.js';
@@ -43,6 +44,8 @@ export interface OrganizationDeps {
   /** Порт сохранённых фильтров и резолвер субъектов (#1319). */
   savedViews?: SavedViewReader;
   actorResolver?: FilterActorResolver;
+  /** Порт видимости проектов для маскирования `cf.*` типа `project` в `filterTree` (#1749). */
+  projects?: ProjectReader;
 }
 
 /** Сборка зависимостей read-сценариев (users.service → users-organization, I5). */
@@ -54,8 +57,9 @@ export function organizationDepsOf(
   registry: CustomFieldRegistry,
   savedViews?: SavedViewReader,
   actorResolver?: FilterActorResolver,
+  projects?: ProjectReader,
 ): OrganizationDeps {
-  return { users, org, departments, avatarUrlOf, registry, savedViews, actorResolver };
+  return { users, org, departments, avatarUrlOf, registry, savedViews, actorResolver, projects };
 }
 
 /** Страница сотрудников с фильтрами: поиск, подразделение, статус, filterTree/viewId. */
@@ -77,7 +81,13 @@ export async function listUsersOf(
         ? await deps.actorResolver.resolveTokens(actor, tokens)
         : EMPTY_RESOLVED_ACTORS;
     const defs = await deps.registry.definitions({ target: { kind: 'employee' } });
-    const spec = userFilterSqlSpec(new Map(defs.map((d) => [d.id, d])));
+    const needsHidden =
+      Boolean(deps.projects && actor) &&
+      (filterTreeHasCustomField(viewTree) || filterTreeHasCustomField(query.filterTree));
+    const hiddenProjectIds = needsHidden
+      ? (await deps.projects!.viewScopeFor(actor!)).hiddenProjectIds
+      : [];
+    const spec = userFilterSqlSpec(new Map(defs.map((d) => [d.id, d])), hiddenProjectIds);
     const parts: Prisma.Sql[] = [];
     if (viewTree) {
       parts.push(

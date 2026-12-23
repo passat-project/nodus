@@ -5,9 +5,15 @@ import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useAuthStore } from '../../shared/auth-store.js';
 import { bindDesktopShellEvents } from '../../shared/desktop/desktop-bridge.js';
+import { resetSessionState } from '../../shared/session-reset.js';
 import { DownloadsPanelHost, DownloadsPopoverButton } from './downloads-popover.js';
-import { DOWNLOAD_TOAST_HIDE_MS, resetDownloadsStoreForTests } from './downloads-store.js';
+import {
+  DOWNLOAD_TOAST_HIDE_MS,
+  resetDownloadsStoreForTests,
+  useDownloadsStore,
+} from './downloads-store.js';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
@@ -25,7 +31,6 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 const OK = {
   id: '00000000-0000-4000-8000-0000000000d1',
   fileName: 'смета.pdf',
-  path: 'C:\\Users\\k\\Downloads\\смета.pdf',
   success: true,
   finishedAtMs: Date.now(),
   sizeBytes: 151_552,
@@ -33,7 +38,6 @@ const OK = {
 const FAILED = {
   id: '00000000-0000-4000-8000-0000000000d2',
   fileName: 'чертёж.dwg',
-  path: '',
   success: false,
   finishedAtMs: Date.now() - 86_400_000,
 };
@@ -55,6 +59,7 @@ function installBridge(list: unknown) {
     downloadReveal: vi.fn(async () => undefined),
     downloadOpen: vi.fn(async () => undefined),
     downloadsClear: vi.fn(async () => undefined),
+    clearSessionUi: vi.fn(async () => undefined),
     shellReady: vi.fn(async () => undefined),
     onEvent: vi.fn((type: string, fn: (payload: unknown) => void) => {
       const arr = listeners.get(type) ?? [];
@@ -86,6 +91,7 @@ async function openList() {
 
 beforeEach(() => {
   resetDownloadsStoreForTests();
+  useAuthStore.setState({ status: 'authenticated' });
   delete window.nodusDesktop;
   vi.clearAllMocks();
 });
@@ -93,9 +99,27 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetDownloadsStoreForTests();
+  useAuthStore.setState({ status: 'anonymous' });
   delete window.nodusDesktop;
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('при сбросе сессии очищает историю и скрывает кнопку на экране входа (#1709)', async () => {
+  const { bridge } = installBridge([OK]);
+  renderStandalone();
+  await openList();
+  expect(useDownloadsStore.getState().entries).toHaveLength(1);
+
+  act(() => {
+    resetSessionState('00000000-0000-4000-8000-000000000001');
+    useAuthStore.setState({ status: 'anonymous' });
+  });
+
+  expect(useDownloadsStore.getState().entries).toHaveLength(0);
+  expect(useDownloadsStore.getState().panelMode).toBe('closed');
+  expect(bridge.downloadsClear).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Загрузки' })).toBeNull();
 });
 
 describe('единая панель «Загрузки» — список (#1358)', () => {
@@ -112,11 +136,25 @@ describe('единая панель «Загрузки» — список (#1358
     expect(screen.getByText('Не удалось скачать')).toBeTruthy();
 
     fireEvent.click(screen.getByTitle('смета.pdf'));
-    await waitFor(() => expect(bridge.downloadOpen).toHaveBeenCalledWith(OK.path));
+    await waitFor(() => expect(bridge.downloadOpen).toHaveBeenCalledWith(OK.id));
 
     fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
-    await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.path));
+    await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.id));
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('старая оболочка без clearSessionUi передаёт entry.path в downloadOpen/downloadReveal', async () => {
+    const legacy = { ...OK, path: 'C:\\Users\\k\\Downloads\\смета.pdf' };
+    const { bridge } = installBridge([legacy]);
+    delete (window.nodusDesktop as unknown as Record<string, unknown>).clearSessionUi;
+    renderStandalone();
+    await openList();
+
+    fireEvent.click(screen.getByTitle('смета.pdf'));
+    await waitFor(() => expect(bridge.downloadOpen).toHaveBeenCalledWith(legacy.path));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
+    await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(legacy.path));
   });
 
   it('заблокированный формат (.exe) и пропавший файл показывают понятные тосты', async () => {

@@ -5,26 +5,29 @@ import { useAuthStore } from '../auth-store.js';
 import { presentNotification } from '../notifications/format-notification.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { resolveAvatarUrl } from './desktop-notify.js';
+import {
+  redactedPopupPreview,
+  redactedPopupTitle,
+  shouldMaskDesktopPopup,
+} from './popup-privacy.js';
 
 /**
- * Попап оболочки о почте (#618, В4: «по каждому новому письму… не хуже
- * аутлука»): событие журнала `letter.arrived` в десктоп-оболочке поднимает
- * попап с темой письма; клик открывает карточку (open-letter), ответа из
- * попапа нет (canReply=false — письмо не чат). Правила тишины чата не
- * применяются: «смотрю в источник» для почты нет, каждое письмо звенит.
- * Мягкое мигание таскбара (не urgent — критичный режим не нужен).
+ * Попап оболочки о почте (#618, В4, W15-12): событие журнала `letter.arrived`
+ * в десктоп-оболочке поднимает попап с темой письма (конфиденциальные письма
+ * обезличиваются по политике ADR-0064); клик открывает карточку (`open-letter`).
  */
 export function notifyDesktopLetter(snapshot: NotificationSnapshot): void {
   if (!isDesktopShell()) return;
   if (snapshot.kind !== 'letter.arrived') return;
   const meId = useAuthStore.getState().user?.id ?? null;
   if (meId === null || snapshot.userId !== meId) return; // чужие будила
-  const view = presentNotification(snapshot);
+  const masked = shouldMaskDesktopPopup(snapshot.masked);
+  const view = masked ? null : presentNotification(snapshot);
   void desktopShowPopup({
     id: snapshot.notificationId,
     letterId: snapshot.sourceId,
-    title: view.title.slice(0, 200),
-    preview: view.reason.slice(0, 500),
+    title: masked ? redactedPopupTitle(false) : view!.title.slice(0, 200),
+    preview: masked ? redactedPopupPreview('letter') : view!.reason.slice(0, 500),
     urgent: false,
     priority: 'medium',
     canReply: false,
@@ -32,23 +35,27 @@ export function notifyDesktopLetter(snapshot: NotificationSnapshot): void {
   void desktopFlashTaskbar(false);
 }
 
-/** Попап шага «Уведомить» по письму (#463): при наличии `subjectTitle` сверху
- *  показывается тема письма и причина снизу; иначе legacy-текст шага заголовком. */
+/** Попап шага «Уведомить» по письму (#463, W15-12): при `masked` скрывает тему и автора. */
 export function notifyDesktopLetterNotice(snapshot: NotificationSnapshot): void {
   if (!isDesktopShell()) return;
   if (snapshot.kind !== 'step_notice' || snapshot.sourceType !== 'letter') return;
   const meId = useAuthStore.getState().user?.id ?? null;
   if (meId === null || snapshot.userId !== meId) return;
-  const view = snapshot.subjectTitle ? presentNotification(snapshot) : null;
+  const masked = shouldMaskDesktopPopup(snapshot.masked);
+  const view = !masked && snapshot.subjectTitle ? presentNotification(snapshot) : null;
   void desktopShowPopup({
     id: snapshot.notificationId,
     letterId: snapshot.sourceId,
-    title: (view ? view.title : snapshot.preview || ui.notifications.kindTitles.step_notice).slice(
-      0,
-      200,
-    ),
-    preview: (view ? view.reason : (snapshot.actorName ?? '')).slice(0, 500),
-    avatarUrl: resolveAvatarUrl(snapshot.actorAvatarUrl),
+    title: masked
+      ? redactedPopupTitle(false)
+      : (view ? view.title : snapshot.preview || ui.notifications.kindTitles.step_notice).slice(
+          0,
+          200,
+        ),
+    preview: masked
+      ? redactedPopupPreview('letter')
+      : (view ? view.reason : (snapshot.actorName ?? '')).slice(0, 500),
+    avatarUrl: masked ? undefined : resolveAvatarUrl(snapshot.actorAvatarUrl),
     urgent: false,
     priority: 'medium',
     canReply: false,

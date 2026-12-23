@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { SendMessageBody } from '@nodus/contracts';
+import { type SendMessageBody } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
 import type { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
@@ -11,12 +12,14 @@ import type {
   ConversationsRepository,
   MemberRow,
 } from '../conversations/conversations.repository.js';
+import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import type { PollsRepository } from '../polls/polls.repository.js';
 import type { StickersRepository } from '../stickers/stickers.repository.js';
 import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import type { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
+import { assertDirectPeerActive } from './direct-peer-guard.js';
 import { addMentionWatchers } from './mentions.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
 import type { MessageRow } from './message-row.js';
@@ -58,6 +61,7 @@ export interface SendInTxDeps {
   projectChat: ProjectChatReader;
   polls?: PollsRepository;
   voiceTranscribe?: VoiceTranscribeService;
+  userProfiles?: UserProfileReader;
 }
 
 /** Входные параметры транзакционной отправки одного сообщения. */
@@ -69,6 +73,8 @@ export interface SendInTxParams {
   mentionMatches: string[];
   everMentioned: string[];
   confidential: boolean;
+  /** Маскировать ли содержимое десктоп-попапа по политике ADR-0064 (W15-12). */
+  masked?: boolean;
   skipOcr: boolean;
   /** Можно ли рассылать `chat.project_activity` на весь состав проекта (false для restricted задач / черновиков писем). */
   broadcastProjectActivity?: boolean;
@@ -120,6 +126,8 @@ export async function executeSendInTx(
 
   const conversation = await deps.conversations.findTypeAndPermissions(conversationId, tx);
   if (!conversation) throw DomainException.notFound('Conversation not found');
+  // В личном чате с уволенным сотрудником отправка новых сообщений заблокирована (#1686).
+  await assertDirectPeerActive(deps, conversationId, conversation.type, userId, tx);
   const entityRef = resolveConversationEntityRef(conversation);
   const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
   const threadRootId = pollDraft === null ? (body.threadRootId ?? null) : null;
@@ -128,14 +136,24 @@ export async function executeSendInTx(
     await deps.writes.lockUrgentLimit(userId, tx);
     await assertUrgentSendAllowedBy({
       conversationType: conversation.type,
-      countMembers: () => deps.conversations.countMembers(conversationId, tx),
+      countMembers: async () => {
+        if (!deps.userProfiles?.filterActiveUserIds) {
+          return deps.conversations.countMembers(conversationId, tx);
+        }
+        const allMembers = await deps.conversations.listMembers([conversationId], tx);
+        const activeIds = await deps.userProfiles.filterActiveUserIds(
+          allMembers.map((m) => m.userId),
+          tx,
+        );
+        return activeIds.length;
+      },
       countUrgentSent: () =>
         deps.writes.countUrgentSentSince(userId, new Date(Date.now() - 24 * 3600 * 1000), tx),
     });
   }
 
   if (threadRootId === null) {
-    await assertCanPostRoot(deps.projectChat, actor, membership, conversation);
+    await assertCanPostRoot(deps.projectChat, actor, membership, conversation, tx);
   }
 
   const threadRoot = await loadValidatedThreadRoot(deps.repo, conversationId, threadRootId, tx);
@@ -191,7 +209,14 @@ export async function executeSendInTx(
       voiceTranscribe: deps.voiceTranscribe,
       eventBus: deps.eventBus,
     },
-    { messageId: inserted.id, userId, body, isPoll: pollDraft !== null, stickerHit, skipOcr },
+    {
+      messageId: inserted.id,
+      userId,
+      body,
+      isPoll: pollDraft !== null,
+      stickerHit,
+      skipOcr: skipOcr || confidential,
+    },
     tx,
   );
   await deps.vault.applyMessageSent(
@@ -256,6 +281,7 @@ export async function executeSendInTx(
     urgent,
     mentionMatches,
     payloadMessage,
+    masked: params.masked ?? confidential,
   });
   if (conversation.projectId && !confidential) {
     let audience: string[] | null = null;
@@ -264,7 +290,7 @@ export async function executeSendInTx(
       typeof deps.projectChat?.roster === 'function'
     ) {
       const roster = await deps.projectChat.roster(conversation.projectId, tx);
-      if (roster) audience = [roster.managerId, ...roster.memberIds];
+      if (roster) audience = activeProjectRosterIds(roster);
     } else if (params.broadcastProjectActivity === false) {
       // Незарегистрированное письмо или задача ограниченного типа: уведомляем
       // только фактических участников беседы без раскрытия факта активности посторонним (#456).

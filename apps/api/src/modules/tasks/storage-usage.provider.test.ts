@@ -194,6 +194,7 @@ describe('TasksStorageUsageContributor (#495)', () => {
         contextLabel: 'ПП-1 · Обычная',
         locked: false,
         confidential: true,
+        privacyDomains: ['secret_project'],
       },
       {
         fileId: FILE_2,

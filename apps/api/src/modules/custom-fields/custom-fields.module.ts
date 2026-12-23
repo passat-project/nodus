@@ -12,6 +12,7 @@ import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { CustomFieldsPortsModule } from './custom-fields-ports.module.js';
 import { DefinitionsController } from './definitions/definitions.controller.js';
@@ -22,6 +23,8 @@ import { DefinitionsService } from './definitions/definitions.service.js';
 import { DefinitionsQueryService } from './definitions/definitions-query.service.js';
 import { DefinitionsUsageService } from './definitions/definitions-usage.service.js';
 import { CounterRuleService } from './definitions/counter-rule.service.js';
+import { FilterPreviewController } from './definitions/filter-preview.controller.js';
+import { FilterPreviewService } from './definitions/filter-preview.service.js';
 import { NumberingApiService } from './numbering/numbering-api.service.js';
 import { NumberingController } from './numbering/numbering.controller.js';
 import { FormulaApiService } from './formulas/formula-api.service.js';
@@ -48,11 +51,13 @@ import { CustomFieldValueValidator } from './values/value-validator.js';
     ProjectsPortsModule,
     RegistriesPortsModule,
     forwardRef(() => CalendarPortsModule),
+    forwardRef(() => ViewsPortsModule),
     CustomFieldsPortsModule,
     DirectoryPortsModule,
   ],
   controllers: [
     DefinitionsController,
+    FilterPreviewController,
     FormulasController,
     FormulaBindingsController,
     NumberingController,
@@ -72,6 +77,7 @@ import { CustomFieldValueValidator } from './values/value-validator.js';
     DefinitionsService,
     DefinitionsBindingService,
     CounterRuleService,
+    FilterPreviewService,
     NumberingApiService,
     FormulaApiService,
     FormulaBindingService,

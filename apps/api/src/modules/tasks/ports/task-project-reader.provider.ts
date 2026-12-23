@@ -236,4 +236,26 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     `;
     return rows.map((row) => row.id);
   }
+
+  /** Идентификаторы всех живых задач проекта для синхронизации очистки уведомлений. */
+  async taskIdsOfProject(projectId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM tasks
+      WHERE project_id = ${projectId}::uuid
+        AND deleted_at IS NULL
+    `;
+    return rows.map((row) => row.id);
+  }
+
+  /** Карта `taskId -> projectId` для батча задач без фильтра `deleted_at`, чтобы закрыть и уведомления по удалённым задачам. */
+  async projectIdsOf(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<{ id: string; project_id: string }[]>`
+      SELECT id, project_id FROM tasks
+      WHERE id = ANY(${unique}::uuid[])
+        AND project_id IS NOT NULL
+    `;
+    return new Map(rows.map((row) => [row.id, row.project_id]));
+  }
 }

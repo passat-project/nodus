@@ -9,6 +9,7 @@ import {
 } from './redis-connection.js';
 
 class FakeRedis extends EventEmitter {
+  status = 'ready';
   ping = vi.fn().mockResolvedValue('PONG');
 }
 
@@ -69,6 +70,15 @@ describe('watchRedisClient: heartbeat и нешумный лог (#507)', () => 
     watchRedisClient(client as never, 'blocking', { heartbeat: false });
 
     vi.advanceTimersByTime(REDIS_HEARTBEAT_MS * 3);
+    expect(client.ping).not.toHaveBeenCalled();
+  });
+
+  it('PING не отправляется, когда Redis не в статусе ready (W1-18)', () => {
+    vi.useFakeTimers();
+    const { client } = fake();
+    client.status = 'reconnecting';
+
+    vi.advanceTimersByTime(REDIS_HEARTBEAT_MS * 2);
     expect(client.ping).not.toHaveBeenCalled();
   });
 });

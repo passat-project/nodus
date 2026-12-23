@@ -9,6 +9,7 @@ import type { TaskChatService } from '../task-chat/task-chat.service.js';
 import type { ConversationMembersRepository } from './conversation-members.repository.js';
 import type { ConversationListRow } from './conversations-list.select.js';
 import type { ConversationsRepository } from './conversations.repository.js';
+import { isActiveProjectRosterMember } from './roster-active.helper.js';
 
 /** Актор-пользователь для проверки read-only доступа к ветке из «Ленты» проекта. */
 export interface ProjectFeedViewerActor {
@@ -20,6 +21,7 @@ export interface ProjectFeedViewerActor {
 export interface ProjectFeedAccessResult {
   allowed: boolean;
   canJoin: boolean;
+  projectId?: string;
   entityType?: 'task' | 'letter';
   entityId?: string;
 }
@@ -28,10 +30,17 @@ export interface ProjectFeedAccessResult {
 export interface ProjectFeedAccessDeps {
   conversations: Pick<ConversationsRepository, 'findTypeAndPermissions'>;
   projects?: Pick<ProjectChatReader, 'canView' | 'roster'>;
-  taskChat?: Pick<TaskChatReader, 'confidentialTaskIds' | 'canView' | 'projectIdAndClosed'>;
+  taskChat?: Pick<
+    TaskChatReader,
+    'confidentialTaskIds' | 'canView' | 'projectIdAndClosed' | 'isPublicToProject'
+  >;
   letterChat?: Pick<
     LetterChatReader,
-    'textDeniedLetterIds' | 'canView' | 'projectIdAndClosed' | 'letterFeedMeta'
+    | 'textDeniedLetterIds'
+    | 'canView'
+    | 'projectIdAndClosed'
+    | 'letterFeedMeta'
+    | 'isPublicToProject'
   >;
 }
 
@@ -57,7 +66,7 @@ export async function checkProjectFeedAccess(
     return { allowed: false, canJoin: false };
   }
   const roster = await deps.projects.roster(conv.projectId);
-  if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+  if (!isActiveProjectRosterMember(roster, actor.id)) {
     return { allowed: false, canJoin: false };
   }
 
@@ -65,6 +74,10 @@ export async function checkProjectFeedAccess(
     if (!deps.taskChat?.confidentialTaskIds) return { allowed: false, canJoin: false };
     const denied = await deps.taskChat.confidentialTaskIds([conv.taskId]);
     if (denied.has(conv.taskId)) return { allowed: false, canJoin: false };
+    // Изоляция задач ограниченных типов (`restricted`, #1711): не-участникам через «Ленту» закрыто.
+    if (!deps.taskChat.isPublicToProject || !(await deps.taskChat.isPublicToProject(conv.taskId))) {
+      return { allowed: false, canJoin: false };
+    }
     if (!(await deps.taskChat.canView(conv.taskId, actor))) {
       return { allowed: false, canJoin: false };
     }
@@ -73,6 +86,7 @@ export async function checkProjectFeedAccess(
     return {
       allowed: true,
       canJoin: !entity.closed,
+      projectId: conv.projectId,
       entityType: 'task',
       entityId: conv.taskId,
     };
@@ -88,9 +102,18 @@ export async function checkProjectFeedAccess(
     const entity = await deps.letterChat.projectIdAndClosed?.(conv.letterId);
     if (!entity || entity.projectId !== conv.projectId) return { allowed: false, canJoin: false };
     const [meta] = (await deps.letterChat.letterFeedMeta?.([conv.letterId])) ?? [];
+    // Незарегистрированные письма не открываются не-участникам через «Ленту» (#1711).
+    if (!meta || !meta.registered) return { allowed: false, canJoin: false };
+    if (
+      deps.letterChat.isPublicToProject &&
+      !(await deps.letterChat.isPublicToProject(conv.letterId))
+    ) {
+      return { allowed: false, canJoin: false };
+    }
     return {
       allowed: true,
-      canJoin: Boolean(meta && !entity.closed && !meta.closed && meta.registered),
+      canJoin: Boolean(!entity.closed && !meta.closed && meta.registered),
+      projectId: conv.projectId,
       entityType: 'letter',
       entityId: conv.letterId,
     };
@@ -140,7 +163,7 @@ export async function executeJoinFromFeed(
   if (!access.allowed) throw DomainException.notFound('Conversation not found');
   if (!access.canJoin) throw DomainException.forbidden('Cannot join this conversation');
   if (access.entityType === 'task' && access.entityId) {
-    const outcome = await deps.taskChat?.joinAsObserver?.(access.entityId, actor);
+    const outcome = await deps.taskChat?.joinAsObserver?.(access.entityId, actor, access.projectId);
     if (!outcome || outcome === 'forbidden') {
       throw DomainException.forbidden('Cannot join this task conversation');
     }
@@ -148,7 +171,11 @@ export async function executeJoinFromFeed(
     return;
   }
   if (access.entityType === 'letter' && access.entityId) {
-    const outcome = await deps.letterChat?.joinAsObserver?.(access.entityId, actor);
+    const outcome = await deps.letterChat?.joinAsObserver?.(
+      access.entityId,
+      actor,
+      access.projectId,
+    );
     if (!outcome || outcome === 'forbidden') {
       throw DomainException.forbidden('Cannot join this letter conversation');
     }

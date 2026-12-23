@@ -105,6 +105,16 @@ export function validateRelease({ manifest, files, sigs, pubkeyB64, currentVersi
   }
 
   const errors = [];
+  if (manifest.notes !== undefined && typeof manifest.notes !== 'string') {
+    errors.push(`манифест: notes должен быть строкой, получено ${typeof manifest.notes}`);
+  }
+  if (
+    typeof manifest.pub_date !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(manifest.pub_date) ||
+    Number.isNaN(Date.parse(manifest.pub_date))
+  ) {
+    errors.push(`манифест: pub_date «${String(manifest.pub_date ?? '')}» не валидная ISO-дата`);
+  }
   let keyId = null;
   try {
     keyId = pubkeyId(pubkeyB64);

@@ -1,6 +1,7 @@
 import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import type { TaskProjectReader } from '../tasks/ports/task-project-reader.port.js';
 import type {
   ParticipantRow,
@@ -24,6 +25,9 @@ export async function assertProjectVisible(
 ) {
   const project = await projects.findById(projectId);
   if (!project) throw DomainException.notFound('Project not found');
+  if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
+    throw DomainException.notFound('Project not found');
+  }
   if (project.visibility === 'secret') {
     const participant = await participants.hasRow(projectId, user.id);
     const supervisor = participant || user.permissions.includes(Permission.PROJECT_VIEW_SECRET);

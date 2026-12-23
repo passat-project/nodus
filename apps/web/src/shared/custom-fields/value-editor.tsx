@@ -68,7 +68,7 @@ export function CustomFieldEditor(props: CustomFieldEditorProps) {
         className={cn(
           'flex min-h-7 min-w-0 items-center text-sm',
           props.variant === 'form' &&
-            'h-8 w-full rounded-lg border border-input bg-muted/40 px-2.5',
+            'min-h-8 w-full rounded-lg border border-input bg-muted/40 px-2.5 py-1',
         )}
       >
         <CustomFieldValueView
@@ -106,10 +106,8 @@ export function CustomFieldEditor(props: CustomFieldEditorProps) {
     case 'bool':
       return <BoolEditor {...editorProps} />;
     case 'enum':
-    case 'multienum':
       return <ListEditor {...editorProps} />;
     case 'user':
-    case 'users':
       return <PeopleEditor {...editorProps} />;
     case 'department':
       return <DepartmentEditor {...editorProps} />;

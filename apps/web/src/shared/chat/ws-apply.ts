@@ -103,8 +103,11 @@ export function applySentMessage(
     }
     applied = true;
     added = true;
-    // Новое входящее сообщение в открытую беседу: помечаем для мягкого выезда снизу (#1525).
-    markIncomingMessage(stableMessageKey(message));
+    // Новое чужое сообщение в открытую беседу: помечаем для мягкого выезда снизу (#1525).
+    // Свои сообщения (пересылка, другая вкладка) не помечаем как incoming.
+    if (message.author.id !== meId) {
+      markIncomingMessage(stableMessageKey(message));
+    }
     const at = old.items.findIndex((m) => m.seq === 0);
     const items = [...old.items];
     items.splice(at === -1 ? items.length : at, 0, message);
@@ -118,6 +121,7 @@ export function applySentMessage(
       threadRootId,
       message,
       pendingReplaced,
+      meId,
     );
     // Счётчик корня — ровно один раз на сообщение: ТОЛЬКО когда эта доставка
     // реально ВСТАВИЛА запись в кэш ленты. Gateway дублирует message_sent в
@@ -139,6 +143,7 @@ function applyToThreadCache(
   threadRootId: string,
   message: ChatMessage,
   pendingReplaced: boolean,
+  meId: string | null,
 ): boolean {
   const threadKey = chatKeys.thread(conversationId, threadRootId);
   const threadData = queryClient.getQueryData<Paginated<ChatMessage>>(threadKey);
@@ -171,7 +176,9 @@ function applyToThreadCache(
   const at = threadData.items.findIndex((m) => m.seq === 0);
   const items = [...threadData.items];
   items.splice(at === -1 ? items.length : at, 0, message);
-  markIncomingMessage(stableMessageKey(message));
+  if (message.author.id !== meId) {
+    markIncomingMessage(stableMessageKey(message));
+  }
   queryClient.setQueryData<Paginated<ChatMessage>>(threadKey, { ...threadData, items });
   return true;
 }

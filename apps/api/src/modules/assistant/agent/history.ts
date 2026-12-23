@@ -74,6 +74,7 @@ function stateText(action: ActionSummaryRow): string {
     case 'undone':
       return 'ВЫПОЛНЕНО, затем ОТМЕНЕНО сотрудником (созданное удалено)';
     case 'executing':
+    case 'undoing':
       return 'ВЫПОЛНЯЕТСЯ';
     default:
       return 'ЖДЁТ РЕШЕНИЯ сотрудника';

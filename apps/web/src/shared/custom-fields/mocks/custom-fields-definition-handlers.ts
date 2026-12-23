@@ -13,8 +13,11 @@ import {
 import { counterUpdateResponse } from './numbering-responses.js';
 
 import { demoCustomFieldDefinitions, demoFieldById } from '../../mocks/data/custom-fields.js';
-import { demoUserCards } from '../../mocks/data/users.js';
 import { employeeCardIssue, requiredOnInviteIssue } from './custom-fields-employee-mock.js';
+import {
+  clearMockFieldValues,
+  multipleNarrowingMockError,
+} from './custom-fields-multiple-guard.js';
 import { demoNodeKinds } from '../../mocks/data/project-nodes.js';
 import { demoProjectTypes } from '../../mocks/data/projects.js';
 import {
@@ -28,7 +31,6 @@ import {
   canManageFields,
   definitionValueIssue,
   dto,
-  entitiesWithValue,
   error,
   forbidden,
   nameTaken,
@@ -227,6 +229,9 @@ export const definitionHandlers = [
     // (сервер делает это в транзакции).
     const nextType = body.type ?? definition.type;
     const nextSettings = { ...definition.settings, ...(body.settings ?? {}) };
+    // Сужение `multiple: true → false` разрешено, только если нет записей с >1 значением (#1748).
+    const multipleBlocked = multipleNarrowingMockError(definition, nextSettings.multiple);
+    if (multipleBlocked) return multipleBlocked;
     const nextDefault =
       body.defaultValue !== undefined ? body.defaultValue : definition.defaultValue;
     const shape = checkDefinitionShape(nextType, nextSettings, nextDefault);
@@ -296,18 +301,7 @@ export const definitionHandlers = [
     if (!canManageFields()) return forbidden();
     const definition = demoFieldById(String(params.id));
     if (!definition) return error(ErrorCode.NOT_FOUND, 'Field not found', 404);
-    const values = entitiesWithValue(definition.id);
-    for (const item of [
-      ...values.task,
-      ...values.letter,
-      ...values.project,
-      ...values.node,
-      ...demoUserCards.filter((c) => c.customFields[definition.id] !== undefined),
-    ]) {
-      const next = { ...item.customFields };
-      delete next[definition.id];
-      item.customFields = next;
-    }
+    clearMockFieldValues(definition.id);
     for (const kind of demoNodeKinds) {
       kind.form = {
         ...kind.form,

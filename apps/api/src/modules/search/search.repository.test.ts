@@ -213,4 +213,128 @@ describe('репозиторий поиска: счётчики и таймау�
     expect(kbSql.sql).toContain("fo.scan_status <> 'infected'");
     expect(kbSql.sql).toContain('ORDER BY b.distance + 0 ASC');
   });
+
+  it('деградация SAVEPOINT: таймаут attachmentTrgmCandidatesSql не роняет основной поиск в 504 (#1774)', async () => {
+    const { repo, tx } = repositoryWith();
+    tx.$queryRaw
+      // Фаза 1: FTS дал 1 совпадение (att_fts = 0)
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 1, fts_cnt: 1, att_fts_cnt: 0 }])
+      // Мягкий pg_trgm fallback падает по своему короткому statement_timeout (57014)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }),
+      )
+      // Фаза 2: пересчёт счётчиков с title-триграммами продолжается штатно
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 1, fts_cnt: 1, att_fts_cnt: 0 }])
+      // Страница выдачи
+      .mockResolvedValueOnce([]);
+
+    const result = await repo.search({
+      ...params(),
+      q: 'подарок',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+
+    expect(result.counts).toEqual([{ source_type: 'message', cnt: 1, fts_cnt: 1, att_fts_cnt: 0 }]);
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith("SET LOCAL statement_timeout = '700ms'");
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT att_trgm_sp');
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('RELEASE SAVEPOINT att_trgm_sp');
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
+  });
+
+  it('глобальный запрос из 3–4 слов не запускает тяжёлый attachmentTrgm fallback, а узкий скоуп беседы допускает до 4 слов (#1774)', async () => {
+    const { repo: globalRepo, tx: globalTx } = repositoryWith();
+    globalTx.$queryRaw
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      // Без attachmentTrgm: сразу фаза 2 счётчиков + страница
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([]);
+
+    await globalRepo.search({
+      ...params(),
+      q: 'спасибо огромное за подарок',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+    expect(globalTx.$executeRawUnsafe).not.toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
+    expect(globalTx.$queryRaw).toHaveBeenCalledTimes(3);
+
+    // В узком скоупе conversationId с 1 вложением: 1) сбор file_ids, 2) counts1, 3) trgm, 4) counts2, 5) page.
+    const { repo: scopedRepo, tx: scopedTx } = repositoryWith();
+    scopedTx.$queryRaw
+      .mockResolvedValueOnce([{ file_id: '44444444-4444-4444-8444-444444444444' }])
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([]);
+
+    await scopedRepo.search({
+      ...params(),
+      q: 'спасибо огромное за подарок',
+      conversationId: '55555555-5555-4555-8555-555555555555',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+    expect(scopedTx.$executeRawUnsafe).toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
+    expect(scopedTx.$queryRaw).toHaveBeenCalledTimes(5);
+  });
+
+  it('узкий скоуп без вложений полностью пропускает attachmentTrgm fallback (#1774)', async () => {
+    const { repo, tx } = repositoryWith();
+    tx.$queryRaw
+      // scopedAttachmentFileIdsSql вернул 0 вложений
+      .mockResolvedValueOnce([])
+      // counts1, counts2, page (без attachmentTrgm)
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([]);
+
+    await repo.search({
+      ...params(),
+      q: 'a.ivanov',
+      conversationId: '55555555-5555-4555-8555-555555555555',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+    expect(tx.$executeRawUnsafe).not.toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(4);
+  });
+
+  it('при переполнении порога > 5000 вложений в скоупе применяется глобальный лимит ≤ 2 слов для OCR-триграмм (#1774)', async () => {
+    const { repo, tx } = repositoryWith();
+    const overflowRows = Array.from({ length: 5_001 }, (_, i) => ({
+      file_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    }));
+    tx.$queryRaw
+      .mockResolvedValueOnce(overflowRows)
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      .mockResolvedValueOnce([]);
+
+    await repo.search({
+      ...params(),
+      q: 'спасибо огромное за подарок',
+      conversationId: '55555555-5555-4555-8555-555555555555',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+    expect(tx.$executeRawUnsafe).not.toHaveBeenCalledWith('SAVEPOINT att_trgm_sp');
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(4);
+  });
+
+  it('hasSearchTerms проверяет numnode поверх buildTsqExpr, включая составные токены с @ и точкой (#1801)', async () => {
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ n: 1 }])
+      .mockResolvedValueOnce([{ n: 0 }]);
+    const repo = new SearchRepository({ $queryRaw: queryRaw } as never);
+
+    expect(await repo.hasSearchTerms('a@in')).toBe(true);
+    expect(await repo.hasSearchTerms('и в')).toBe(false);
+
+    const firstSql = queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
+    expect(firstSql.sql).toContain('CAST(');
+    expect(firstSql.values).toContain("'a@in':*");
+  });
 });

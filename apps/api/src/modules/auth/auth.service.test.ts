@@ -64,6 +64,10 @@ describe('AuthService', () => {
   const signedUrls = {
     fileContentUrl: vi.fn((id: string) => `/api/v1/files/${id}/content?sig=ok`),
   };
+  const refreshGraceCache = {
+    get: vi.fn().mockResolvedValue('cached-winner-refresh'),
+    set: vi.fn().mockResolvedValue(undefined),
+  };
 
   let service: AuthService;
 
@@ -77,6 +81,7 @@ describe('AuthService', () => {
     loginThrottle.isLocked.mockResolvedValue(false);
     authRepository.rotateSessionIfCurrent.mockResolvedValue(true);
     authRepository.findStatusByEmail.mockResolvedValue(null);
+    refreshGraceCache.get.mockResolvedValue('cached-winner-refresh');
     service = new AuthService(
       authProvider as never,
       authRepository as never,
@@ -87,6 +92,10 @@ describe('AuthService', () => {
       loginThrottle as never,
       featureFlags as never,
       signedUrls as never,
+      undefined,
+      undefined,
+      undefined,
+      refreshGraceCache as never,
     );
   });
 
@@ -183,8 +192,10 @@ describe('AuthService', () => {
       );
     });
 
-    it('предыдущий токен В ПРЕДЕЛАХ leeway (гонка мультитаб) → штатная ротация', async () => {
+    it('предыдущий токен В ПРЕДЕЛАХ leeway (гонка мультитаб) → идемпотентный ответ из grace-кэша БЕЗ повторной ротации (W1-06)', async () => {
+      const winnerHash = 'c'.repeat(64);
       const session = makeSession({
+        refreshTokenHash: winnerHash,
         previousRefreshTokenHash: 'a'.repeat(64),
         updatedAt: new Date(), // ротация только что
       });
@@ -194,7 +205,9 @@ describe('AuthService', () => {
       const result = await service.refresh('cookie', '1.1.1.1', 'ua');
 
       expect(result.accessToken).toBe('access-jwt');
-      expect(authRepository.rotateSessionIfCurrent).toHaveBeenCalled();
+      expect(result.refreshToken).toBe('cached-winner-refresh');
+      expect(refreshGraceCache.get).toHaveBeenCalledWith('session-1', 'a'.repeat(64), winnerHash);
+      expect(authRepository.rotateSessionIfCurrent).not.toHaveBeenCalled();
       expect(authRepository.revokeSession).not.toHaveBeenCalled();
     });
 
@@ -223,7 +236,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('гонка двух вкладок: проигрыш CAS → перечитали, предъявленный стал предыдущим в leeway → ротация поверх выигравшей', async () => {
+    it('гонка двух вкладок: проигрыш CAS → перечитали, предъявленный стал предыдущим в leeway → возврат из grace-кэша без второй ротации (W1-06)', async () => {
       const winnerHash = 'c'.repeat(64);
       authRepository.findSessionById
         .mockResolvedValueOnce(makeSession()) // до ротации соседней вкладки
@@ -235,20 +248,12 @@ describe('AuthService', () => {
           }),
         );
       identityLoader.load.mockResolvedValue(IDENTITY);
-      authRepository.rotateSessionIfCurrent
-        .mockResolvedValueOnce(false) // соседняя вкладка успела раньше
-        .mockResolvedValueOnce(true);
+      authRepository.rotateSessionIfCurrent.mockResolvedValueOnce(false); // соседняя вкладка успела раньше
 
       const result = await service.refresh('cookie', '1.1.1.1', 'ua');
 
-      expect(result.refreshToken).toBe('raw-token');
-      expect(authRepository.rotateSessionIfCurrent).toHaveBeenCalledTimes(2);
-      expect(authRepository.rotateSessionIfCurrent).toHaveBeenLastCalledWith(
-        'session-1',
-        winnerHash,
-        'b'.repeat(64),
-        expect.any(Date),
-      );
+      expect(result.refreshToken).toBe('cached-winner-refresh');
+      expect(authRepository.rotateSessionIfCurrent).toHaveBeenCalledTimes(1);
       expect(authRepository.revokeSession).not.toHaveBeenCalled();
       expect(audit.append).not.toHaveBeenCalled();
     });

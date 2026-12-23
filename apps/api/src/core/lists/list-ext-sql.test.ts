@@ -5,6 +5,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import {
   assertListField,
   buildStageFlagIndex,
+  cursorSelectSql,
   filterSql,
   keysetAfterSql,
   orderSql,
@@ -24,12 +25,14 @@ const UUID = '00000000-0000-4000-8000-0000000000ff';
 const field = (id: string) => customFieldKey(id);
 
 function ctxOf(
-  defs: Record<string, string>,
+  defs: Record<string, string | { type: string; multiple?: boolean }>,
   entity: ListSqlContext['entity'] = 'task',
 ): ListSqlContext {
   const map = new Map<string, ListCfDef>(
-    Object.entries(defs).map(([id, type]) => {
-      const def: ListCfDef = { id, type: type as ListCfDef['type'], settings: {} };
+    Object.entries(defs).map(([id, spec]) => {
+      const type = typeof spec === 'string' ? spec : spec.type;
+      const settings = typeof spec === 'string' || !spec.multiple ? {} : { multiple: true };
+      const def: ListCfDef = { id, type: type as ListCfDef['type'], settings };
       return [id, def] as const;
     }),
   );
@@ -102,8 +105,8 @@ describe('list-ext-sql (#435): предикаты атрибутов', () => {
     expect(textOf(lt)).toContain('<=');
   });
 
-  it('multienum in_any: containment @> под GIN jsonb_path_ops для массива и скаляра (Р3, PERF-05)', () => {
-    const ctx = ctxOf({ [UUID]: 'multienum' });
+  it('enum (multiple: true) in_any: containment @> под GIN jsonb_path_ops для массива и скаляра (Р3, PERF-05, #1748)', () => {
+    const ctx = ctxOf({ [UUID]: { type: 'enum', multiple: true } });
     const inAny = predicateSql(
       { kind: 'field', field: field(UUID), op: 'in_any', value: ['a', 'b'] },
       ctx,
@@ -249,6 +252,34 @@ describe('list-ext-sql: сортировка и курсор', () => {
       { field: 'title', dir: 'asc' },
     ];
     expect(() => keysetAfterSql({ o: [1], id: UUID }, sorts, ctx)).toThrowError(/cursor/i);
+  });
+
+  it('UUID-поля используют ::uuid в keysetAfterSql и (expr)::text в min/max (W1-15)', () => {
+    const base = ctxOf({});
+    const uuidCtx: ListSqlContext = {
+      ...base,
+      systemExpr: {
+        ...base.systemExpr,
+        assignee: { expr: Prisma.sql`t.assignee_id`, cast: 'uuid' },
+      },
+    };
+    const after = keysetAfterSql(
+      { o: [UUID], id: UUID },
+      [{ field: 'assignee', dir: 'asc' }],
+      uuidCtx,
+    );
+    expect(textOf(after)).toContain('> ?::uuid');
+    expect(textOf(after)).toContain('= ?::uuid AND');
+    expect(textOf(totalSelectSql({ fn: 'min', field: 'assignee' }, uuidCtx))).toContain(
+      'min((t.assignee_id)::text)',
+    );
+  });
+
+  it('cursorSelectSql форматирует timestamptz с микросекундами .US"Z" (W1-16)', () => {
+    const tsSql = textOf(cursorSelectSql({ expr: Prisma.sql`t.created_at`, cast: 'timestamptz' }));
+    expect(tsSql).toContain('YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
+    const txtSql = textOf(cursorSelectSql({ expr: Prisma.sql`t.title`, cast: 'text' }));
+    expect(txtSql).toBe('t.title');
   });
 });
 

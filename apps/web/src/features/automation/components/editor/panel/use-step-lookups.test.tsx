@@ -17,7 +17,12 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
   },
 }));
 vi.mock('../../../../../shared/api/users-list.js', () => ({
-  useActiveUsersList: () => ({ data: { items: [{ id: 'u1', displayName: 'Иванов' }] } }),
+  useUsersList: () => ({
+    data: { items: [{ id: 'u1', displayName: 'Иванов', status: 'active' }] },
+  }),
+  useActiveUsersList: () => ({
+    data: { items: [{ id: 'u1', displayName: 'Иванов', status: 'active' }] },
+  }),
 }));
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({

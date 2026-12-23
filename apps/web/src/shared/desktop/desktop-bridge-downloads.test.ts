@@ -19,11 +19,9 @@ import {
  */
 
 const DOWNLOAD_ID = '00000000-0000-4000-8000-0000000000d1';
-const DOWNLOAD_PATH = 'C:\\Users\\k\\Downloads\\смета.pdf';
 const DOWNLOAD_ENTRY = {
   id: DOWNLOAD_ID,
   fileName: 'смета.pdf',
-  path: DOWNLOAD_PATH,
   success: true,
   finishedAtMs: 1_700_000_000_000,
   sizeBytes: 151_552,
@@ -69,8 +67,8 @@ afterEach(() => {
 describe('команды реестра (#1038, #1358)', () => {
   it('браузер и старая оболочка без команд: список — null, действия — false/unavailable', async () => {
     expect(await desktopDownloadsList()).toBeNull();
-    expect(await desktopDownloadReveal(DOWNLOAD_PATH)).toBe(false);
-    expect(await desktopDownloadOpen(DOWNLOAD_PATH)).toEqual({ status: 'unavailable' });
+    expect(await desktopDownloadReveal(DOWNLOAD_ID)).toBe(false);
+    expect(await desktopDownloadOpen(DOWNLOAD_ID)).toEqual({ status: 'unavailable' });
     expect(await desktopDownloadsClear()).toBe(false);
 
     installBridge();
@@ -80,8 +78,8 @@ describe('команды реестра (#1038, #1358)', () => {
     delete bridge.downloadOpen;
     delete bridge.downloadsClear;
     expect(await desktopDownloadsList()).toBeNull();
-    expect(await desktopDownloadReveal(DOWNLOAD_PATH)).toBe(false);
-    expect(await desktopDownloadOpen(DOWNLOAD_PATH)).toEqual({ status: 'unavailable' });
+    expect(await desktopDownloadReveal(DOWNLOAD_ID)).toBe(false);
+    expect(await desktopDownloadOpen(DOWNLOAD_ID)).toEqual({ status: 'unavailable' });
     expect(await desktopDownloadsClear()).toBe(false);
   });
 
@@ -98,20 +96,20 @@ describe('команды реестра (#1038, #1358)', () => {
 
   it('reveal/open/clear: успех, reveal_only и отказ Rust', async () => {
     const { bridge } = installBridge();
-    expect(await desktopDownloadReveal(DOWNLOAD_PATH)).toBe(true);
-    expect(bridge.downloadReveal).toHaveBeenCalledWith(DOWNLOAD_PATH);
+    expect(await desktopDownloadReveal(DOWNLOAD_ID)).toBe(true);
+    expect(bridge.downloadReveal).toHaveBeenCalledWith(DOWNLOAD_ID);
 
     bridge.downloadReveal.mockRejectedValue('not_found');
-    expect(await desktopDownloadReveal(DOWNLOAD_PATH)).toBe(false);
+    expect(await desktopDownloadReveal(DOWNLOAD_ID)).toBe(false);
 
-    expect(await desktopDownloadOpen(DOWNLOAD_PATH)).toEqual({ status: 'done' });
-    expect(bridge.downloadOpen).toHaveBeenCalledWith(DOWNLOAD_PATH);
+    expect(await desktopDownloadOpen(DOWNLOAD_ID)).toEqual({ status: 'done' });
+    expect(bridge.downloadOpen).toHaveBeenCalledWith(DOWNLOAD_ID);
 
     bridge.downloadOpen.mockRejectedValueOnce('reveal_only');
-    expect(await desktopDownloadOpen(DOWNLOAD_PATH)).toEqual({ status: 'reveal_only' });
+    expect(await desktopDownloadOpen(DOWNLOAD_ID)).toEqual({ status: 'reveal_only' });
 
     bridge.downloadOpen.mockRejectedValueOnce('open_failed');
-    expect(await desktopDownloadOpen(DOWNLOAD_PATH)).toEqual({ status: 'error' });
+    expect(await desktopDownloadOpen(DOWNLOAD_ID)).toEqual({ status: 'error' });
 
     expect(await desktopDownloadsClear()).toBe(true);
     expect(bridge.downloadsClear).toHaveBeenCalledTimes(1);

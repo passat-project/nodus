@@ -5,11 +5,12 @@ import type {
   CustomFieldRefKind,
   CustomFieldValue,
 } from '@nodus/contracts';
-import { linkKindOf, ui } from '@nodus/contracts';
+import { isMultipleCustomField, linkKindOf, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { isDashOnly } from './formula/formula-preview.js';
 import { openCardViaBridge } from '../lib/card-bridge.js';
+import { MultiRefChips } from './multi-ref-chips.js';
 import { PathValue } from './path-value.js';
 import { stageTone } from '../ui/board/stage-tone.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
@@ -173,6 +174,26 @@ export function CustomFieldValueView({
   // используется плотный кегль 13px.
   const mono = cn(line, 'font-mono tabular-nums', compact && 'text-[13px]');
 
+  // Единый рендер всех 9 множественных списковых/ссылочных типов (#1748):
+  // стабильная высота без растягивания макета (1 чип + `+N` в таблице, до 2 + `+N` в карточке).
+  if (isMultipleCustomField(definition)) {
+    const ids = Array.isArray(value)
+      ? value.filter((x): x is string => typeof x === 'string')
+      : typeof value === 'string' && value.length > 0
+        ? [value]
+        : [];
+    return (
+      <MultiRefChips
+        type={definition.type}
+        label={definition.name}
+        ids={ids}
+        refs={refs}
+        compact={compact}
+        interactive={interactive}
+      />
+    );
+  }
+
   switch (definition.type) {
     case 'text':
     case 'long_text':
@@ -206,7 +227,8 @@ export function CustomFieldValueView({
     case 'bool':
       return <span className={line}>{ui.customFields.value.yes}</span>;
     case 'enum': {
-      const item = refs.get(String(value));
+      const id = Array.isArray(value) ? String(value[0] ?? '') : String(value);
+      const item = refs.get(id);
       return (
         <span className={cn(line, 'inline-flex max-w-full')}>
           {item?.name ? (
@@ -224,37 +246,17 @@ export function CustomFieldValueView({
     case 'task':
     case 'letter':
     case 'node':
-    case 'registry_row':
+    case 'registry_row': {
+      const id = Array.isArray(value) ? String(value[0] ?? '') : String(value);
       return (
         <span className={cn(line, 'inline-flex max-w-full')}>
           <RefName
             refs={refs}
-            id={String(value)}
+            id={id}
             withAvatar={definition.type === 'user'}
             wrap={wrap}
             interactive={interactive}
           />
-        </span>
-      );
-    case 'multienum':
-    case 'users': {
-      const ids = Array.isArray(value) ? value : [];
-      return (
-        <span className={cn(line, 'inline-flex max-w-full flex-wrap items-center gap-x-3 gap-y-1')}>
-          {ids.map((id) =>
-            definition.type === 'multienum' && refs.get(id)?.name ? (
-              <EnumChip key={id} ref={refs.get(id)!} wrap={wrap} />
-            ) : (
-              <RefName
-                key={id}
-                refs={refs}
-                id={id}
-                withAvatar={definition.type === 'users'}
-                wrap={wrap}
-                interactive={interactive}
-              />
-            ),
-          )}
         </span>
       );
     }

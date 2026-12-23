@@ -65,7 +65,7 @@ export function checkDeciderRules(
         if (fieldId === null) continue;
         if (definitions.size > 0) {
           const type = definitions.get(fieldId);
-          if (type !== 'user' && type !== 'users') {
+          if (type !== 'user') {
             problems.push(error('decider_field_not_user', owner.ref));
           }
         }

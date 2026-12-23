@@ -51,6 +51,33 @@ export function isoValueToCompanyDay(
 }
 
 /**
+ * Возвращает количество минут от начала суток (0..1439) в часовом поясе компании.
+ * При некорректном идентификаторе IANA безопасно откатывается на `DEFAULT_COMPANY_TIMEZONE`.
+ */
+export function companyMinutesOfDay(
+  at: Date = new Date(),
+  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
+): number {
+  const resolveParts = (tz: string): Intl.DateTimeFormatPart[] =>
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(at);
+
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = resolveParts(timeZone);
+  } catch {
+    parts = resolveParts(DEFAULT_COMPANY_TIMEZONE);
+  }
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0) % 24;
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0) % 60;
+  return hour * 60 + minute;
+}
+
+/**
  * Проверяет, лежит ли дата/дата-время строго раньше «сегодня компании» (#437).
  * Невалидные строки возвращают `false` (формат проверяют отдельные схемы).
  */

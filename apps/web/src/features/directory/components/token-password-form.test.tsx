@@ -16,8 +16,13 @@ const auth = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => auth.navigate }));
 vi.mock('../../../shared/auth-store.js', () => ({
-  useAuthStore: (selector: (state: unknown) => unknown) =>
-    selector({ login: auth.login, logout: auth.logout, user: auth.user }),
+  useAuthStore: Object.assign(
+    (selector: (state: unknown) => unknown) =>
+      selector({ login: auth.login, logout: auth.logout, user: auth.user }),
+    {
+      getState: () => ({ login: auth.login, logout: auth.logout, user: auth.user }),
+    },
+  ),
 }));
 
 const INFO: InvitationInfo = {
@@ -187,5 +192,87 @@ describe('TokenPasswordForm (#101)', () => {
     fireEvent.click(toggles[0]!);
     expect(passwordInput.type).toBe('password');
     expect(repeatInput.type).toBe('text');
+  });
+
+  it('сначала вызывает onAccept, затем logout активной сессии (ошибка logout не ломает login) (W9-16)', async () => {
+    auth.user = {
+      id: 'admin-1',
+      email: 'admin@nodus.by',
+      displayName: 'Админ',
+      permissions: [],
+    };
+    const order: string[] = [];
+    const onAccept = vi.fn(async () => {
+      order.push('accept');
+      return { id: 'user-1', email: 'new@nodus.by' };
+    });
+    auth.logout.mockImplementationOnce(async () => {
+      order.push('logout');
+      throw new Error('network error');
+    });
+    auth.login.mockImplementationOnce(async () => {
+      order.push('login');
+    });
+
+    render(<TokenPasswordForm info={INFO} mode="invite" onAccept={onAccept} />);
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.invitePageContinue }));
+    fireEvent.change(screen.getByLabelText(ui.employees.invitePagePassword), {
+      target: { value: 'Strong#Pass123' },
+    });
+    fireEvent.change(screen.getByLabelText(ui.employees.invitePagePasswordRepeat), {
+      target: { value: 'Strong#Pass123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.invitePageSubmit }));
+
+    await waitFor(() => expect(auth.navigate).toHaveBeenCalledWith({ to: '/' }));
+    expect(order).toEqual(['accept', 'logout', 'login']);
+  });
+
+  it('при ошибке login после успешного onAccept показывает экран успеха и повторяет только login (W9-16)', async () => {
+    const onAccept = vi.fn(async () => ({ id: 'user-1', email: 'a.voronich@nodus.by' }));
+    auth.login.mockRejectedValueOnce(new ApiError(ErrorCode.INTERNAL_ERROR, 'boom', 500));
+
+    render(<TokenPasswordForm info={RESET} mode="reset" onAccept={onAccept} />);
+    fireEvent.change(screen.getByLabelText(ui.employees.invitePagePassword), {
+      target: { value: 'Strong#Pass123' },
+    });
+    fireEvent.change(screen.getByLabelText(ui.employees.invitePagePasswordRepeat), {
+      target: { value: 'Strong#Pass123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.resetPageSubmit }));
+
+    expect(await screen.findByText(ui.employees.resetPageSavedTitle)).toBeTruthy();
+    expect(screen.getByText(ui.employees.tokenLoginFailedHint)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.tokenRetryLogin }));
+    await waitFor(() => expect(auth.navigate).toHaveBeenCalledWith({ to: '/' }));
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    expect(auth.login).toHaveBeenCalledTimes(2);
+  });
+
+  it('защищает от двойного сабмита синхронным submittingRef (W9-16)', async () => {
+    let resolveAccept!: (value: unknown) => void;
+    const onAccept = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveAccept = resolve;
+        }),
+    );
+    const { container } = render(
+      <TokenPasswordForm info={INFO} mode="invite" onAccept={onAccept} />,
+    );
+    fireEvent.change(screen.getByLabelText(ui.employees.invitePagePassword), {
+      target: { value: 'Strong#Pass123' },
+    });
+    fireEvent.change(screen.getByLabelText(ui.employees.invitePagePasswordRepeat), {
+      target: { value: 'Strong#Pass123' },
+    });
+    const form = container.querySelector('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onAccept).toHaveBeenCalledTimes(1);
+
+    resolveAccept({ id: 'user-1', email: 'new@nodus.by' });
+    await waitFor(() => expect(auth.navigate).toHaveBeenCalledWith({ to: '/' }));
   });
 });

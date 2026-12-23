@@ -3,6 +3,7 @@ import {
   companyDayRangeToUtc,
   customFieldIdOfKey,
   indicatorIdOfKey,
+  isMultipleCustomField,
   resolveRelativeDateRange,
   type BetweenValue,
   type FilterRule,
@@ -41,6 +42,8 @@ export interface CfFilterSqlContext {
   indicatorDefs?: ReadonlyMap<string, ListIndicatorDef>;
   ancestorColumn?: Prisma.Sql;
   ancestorKindIds?: ReadonlySet<string>;
+  /** Скрытые секретные проекты актёра для маскировки ссылочных `cf.*` типа `project` (#1749, I8). */
+  hiddenProjectIds?: readonly string[];
 }
 
 /** Определяет, относится ли ключ к `cf.*`, `ind.*` или `ancestor.*`, и строит SQL-условие. */
@@ -79,8 +82,18 @@ export function dynamicFieldRuleSql(
     invalidFilterField(rule.field, 'unknown_custom_field');
   }
 
-  return customFieldRuleSql(ctx.cfColumn, def, rule, resolvedActors, now);
+  return customFieldRuleSql(
+    ctx.cfColumn,
+    def,
+    rule,
+    resolvedActors,
+    now,
+    ctx.hiddenProjectIds ?? [],
+  );
 }
+
+/** Ссылочные UUID-типы, для которых текстовый `contains`/`not_contains` запрещён (защита от перебора UUID, I8). */
+const UUID_REF_FIELD_TYPES = new Set(['project', 'task', 'letter', 'node', 'registry_row']);
 
 /** SQL для кастомного атрибута `cf.<uuid>` всех типов (вкл. 5 ссылочных и пользователей/отделы). */
 function customFieldRuleSql(
@@ -89,17 +102,33 @@ function customFieldRuleSql(
   rule: FilterRule,
   resolvedActors: ResolvedActorResult,
   now: Date,
+  hiddenProjectIds: readonly string[],
 ): Prisma.Sql {
-  const filled = cfFilledSql(cfCol, def.id);
+  const isMulti = isMultipleCustomField(def);
+  const rawFilled = cfFilledSql(cfCol, def.id);
   const v = Prisma.sql`(${cfCol} -> ${def.id})`;
   const raw = Prisma.sql`(${v} #>> '{}')`;
   const tz = companyTimeZone();
+  const hasHiddenProjects = def.type === 'project' && hiddenProjectIds.length > 0;
+  const hiddenSet = hasHiddenProjects ? new Set(hiddenProjectIds) : null;
+  // Если в ссылочном поле `project` лежат только скрытые секретные проекты, для актёра поле пусто (fail-closed, I8).
+  const filled = hasHiddenProjects
+    ? isMulti
+      ? Prisma.sql`(${rawFilled} AND CASE
+          WHEN jsonb_typeof(${v}) = 'array' THEN EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem
+            WHERE NOT (elem = ANY(${[...hiddenProjectIds]}::text[]))
+          )
+          WHEN jsonb_typeof(${v}) = 'string' THEN NOT ((${cfCol} ->> ${def.id}) = ANY(${[...hiddenProjectIds]}::text[]))
+          ELSE false
+        END)`
+      : Prisma.sql`(${rawFilled} AND NOT ((${cfCol} ->> ${def.id}) = ANY(${[...hiddenProjectIds]}::text[])))`
+    : rawFilled;
 
   if (rule.op === 'empty') return Prisma.sql`(NOT ${filled})`;
   if (rule.op === 'not_empty') return filled;
 
-  const isMulti = def.type === 'multienum' || def.type === 'users';
-  const isActorField = def.type === 'user' || def.type === 'users';
+  const isActorField = def.type === 'user';
   const isDeptField = def.type === 'department';
   const isNumeric = def.type === 'number' || def.type === 'duration';
   const isMoneyField = def.type === 'money';
@@ -116,6 +145,7 @@ function customFieldRuleSql(
   }
 
   if (rule.op === 'between') {
+    if (UUID_REF_FIELD_TYPES.has(def.type)) invalidFilterField(rule.field, 'op_not_supported');
     return betweenJsonSql(
       v,
       raw,
@@ -129,10 +159,15 @@ function customFieldRuleSql(
   }
 
   if (rule.op === 'contains' || rule.op === 'not_contains') {
+    if (UUID_REF_FIELD_TYPES.has(def.type)) invalidFilterField(rule.field, 'op_not_supported');
     if (typeof rule.value !== 'string') invalidFilterField(rule.field, 'value_type_mismatch');
     const hit = Prisma.sql`${raw} ILIKE ${`%${escapeLikePattern(rule.value)}%`}`;
     return rule.op === 'contains' ? hit : Prisma.sql`(NOT ${filled} OR NOT ${hit})`;
   }
+
+  /** Отсекает скрытые секретные проекты из списка искомых ID (без оракула, I8). */
+  const filterVisibleIds = (ids: readonly string[]): string[] =>
+    hiddenSet ? ids.filter((id) => !hiddenSet.has(id)) : [...ids];
 
   /** Собирает условие совпадения скалярного JSONB-поля со списком `ids` без взрыва числа OR-веток (perf). */
   const scalarIdsHitSql = (ids: readonly string[]): Prisma.Sql =>
@@ -143,17 +178,38 @@ function customFieldRuleSql(
           ' OR ',
         )})`;
 
+  /**
+   * Собирает условие пересечения множественного JSONB-поля (массив или толерантный скаляр)
+   * со списком `ids` (#1748): для ≤ 16 значений использует GIN-дружественный `@>`,
+   * для > 16 — безопасный `CASE WHEN jsonb_typeof(...)` без риска ошибки PG 22023.
+   */
+  const multiIdsHitSql = (ids: readonly string[]): Prisma.Sql =>
+    ids.length <= 16
+      ? Prisma.sql`(${Prisma.join(
+          ids.flatMap((id) => [
+            Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: [id] })}::jsonb`,
+            Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: id })}::jsonb`,
+          ]),
+          ' OR ',
+        )})`
+      : Prisma.sql`(${filled} AND CASE
+          WHEN jsonb_typeof(${v}) = 'array' THEN EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])
+          )
+          WHEN jsonb_typeof(${v}) = 'string' THEN (${cfCol} ->> ${def.id}) = ANY(${ids}::text[])
+          ELSE false
+        END)`;
+
   if (rule.op === 'in' || rule.op === 'not_in') {
-    const ids =
+    const rawIds =
       isActorField || isDeptField
         ? expandDynamicIds(rule.value, resolvedActors, isDeptField)
         : Array.isArray(rule.value)
           ? rule.value.filter((x): x is string => typeof x === 'string')
           : [];
+    const ids = filterVisibleIds(rawIds);
     if (ids.length === 0) return rule.op === 'in' ? SQL_FALSE : SQL_TRUE;
-    const hit = isMulti
-      ? Prisma.sql`(${filled} AND jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])))`
-      : scalarIdsHitSql(ids);
+    const hit = isMulti ? multiIdsHitSql(ids) : scalarIdsHitSql(ids);
     return rule.op === 'in' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
   }
 
@@ -161,9 +217,7 @@ function customFieldRuleSql(
     if (isActorField || isDeptField) {
       const ids = expandDynamicIds(rule.value, resolvedActors, isDeptField);
       if (ids.length === 0) return rule.op === 'eq' ? SQL_FALSE : SQL_TRUE;
-      const hit = isMulti
-        ? Prisma.sql`(${filled} AND jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])))`
-        : scalarIdsHitSql(ids);
+      const hit = isMulti ? multiIdsHitSql(ids) : scalarIdsHitSql(ids);
       return rule.op === 'eq' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
     }
     if (isDatetime && typeof rule.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rule.value)) {
@@ -177,6 +231,13 @@ function customFieldRuleSql(
       return rule.op === 'eq' ? eq : Prisma.sql`(NOT (${filled} AND ${eq}))`;
     }
     if (!isNumeric && !isMoneyField && typeof rule.value === 'string') {
+      if (hiddenSet?.has(rule.value)) {
+        return rule.op === 'eq' ? SQL_FALSE : SQL_TRUE;
+      }
+      if (isMulti) {
+        const hit = multiIdsHitSql([rule.value]);
+        return rule.op === 'eq' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
+      }
       const eq =
         rule.op === 'eq'
           ? Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: rule.value })}::jsonb`
@@ -193,5 +254,6 @@ function customFieldRuleSql(
     return rule.op === 'eq' ? eq : Prisma.sql`(NOT (${filled} AND ${eq}))`;
   }
 
+  if (UUID_REF_FIELD_TYPES.has(def.type)) invalidFilterField(rule.field, 'op_not_supported');
   return compareJsonSql(v, raw, isMoneyField, isNumeric, rule.op, rule.value, rule.field);
 }

@@ -47,9 +47,9 @@ const D_KZH = '00000000-0000-4000-8000-0000000000d2';
 const D_OLD = '00000000-0000-4000-8000-0000000000d3';
 
 const DEFINITIONS = [
-  { id: F_USERS, name: 'Сотрудники', type: 'users' },
-  { id: F_NODE, name: 'Папка', type: 'node' },
-  { id: F_TEXT, name: 'Текст', type: 'text' },
+  { id: F_USERS, name: 'Сотрудники', type: 'user', settings: { multiple: true } },
+  { id: F_NODE, name: 'Папка', type: 'node', settings: {} },
+  { id: F_TEXT, name: 'Текст', type: 'text', settings: {} },
 ] as unknown as CustomFieldDefinition[];
 
 const department = (id: string, name: string, isActive = true): DepartmentOption => ({

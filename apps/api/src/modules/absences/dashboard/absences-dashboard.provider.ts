@@ -28,6 +28,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { companyDate } from '../../../core/time/company-time.js';
 import { AbsenceAccessService, type AbsenceScope } from '../absence-access.service.js';
 import { AbsencesQueryService } from '../absences-query.service.js';
 
@@ -62,6 +63,7 @@ function buildAbsencesBiSpec(scope?: AbsenceScope): BiEntitySqlSpec {
       LEFT JOIN "departments" d ON d."id" = u."department_id"
     `,
     idExpr: Prisma.sql`a."id"`,
+    drilldownIdExpr: Prisma.sql`a."user_id"`,
     titleExpr: Prisma.sql`COALESCE(u."display_name", 'Сотрудник')`,
     subtitleExpr: typeExpr,
     dateExpr: Prisma.sql`a."start_date"`,
@@ -277,16 +279,42 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
     }
     const scope = await this.resolveScope(actor);
     const spec = buildAbsencesBiSpec(scope);
+    const { query } = body;
+    const bq =
+      query.kind === 'pivot' || query.kind === 'table'
+        ? query.builderQuery
+        : 'builderQuery' in query
+          ? query.builderQuery
+          : undefined;
+    const hasBuilderQuery = query.kind === 'pivot' || query.kind === 'table' || Boolean(bq);
     const extra: Prisma.Sql[] = [];
-    if (body.dimension === 'absenceType' && body.bucketKey) {
-      extra.push(Prisma.sql`(${buildPublicTypeSql(scope)}) = ${body.bucketKey}`);
+    let bounds: ReturnType<typeof resolvePeriodBounds> | null = null;
+    if (hasBuilderQuery) {
+      const period = 'period' in query ? query.period : '30d';
+      const customRange = 'customRange' in query ? query.customRange : undefined;
+      bounds = resolvePeriodBounds(period, new Date(), customRange);
+      // При наличии bq.groupBy ось бакета уже применит executeBiDrilldown — не дублируем.
+      if (!bq?.groupBy && body.dimension === 'absenceType' && body.bucketKey) {
+        extra.push(Prisma.sql`(${buildPublicTypeSql(scope)}) = ${body.bucketKey}`);
+      }
+    } else {
+      // Preset-виджеты Главной (`absences_by_type`, `absences_today_count`): активные сегодня сотрудники.
+      const today = companyDate(new Date());
+      extra.push(
+        Prisma.sql`a."start_date" <= ${today}::date`,
+        Prisma.sql`(a."end_date" IS NULL OR a."end_date" >= ${today}::date)`,
+        Prisma.sql`u."status" = 'active'`,
+      );
+      if (body.dimension === 'absenceType' && body.bucketKey) {
+        extra.push(Prisma.sql`(${buildPublicTypeSql(scope)}) = ${body.bucketKey}`);
+      }
     }
     return executeBiDrilldown(
       this.prisma,
       body,
       spec,
       [Prisma.sql`a."status" = 'confirmed'`],
-      null,
+      bounds,
       extra,
     );
   }

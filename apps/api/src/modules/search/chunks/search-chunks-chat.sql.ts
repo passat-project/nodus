@@ -1,6 +1,13 @@
-import { toPgVectorLiteral } from '../../../core/ai-search/vector-math.js';
 import { Prisma } from '../../../generated/prisma/client.js';
-import type { SearchChunkSignature, SearchChunkUpsertItem } from './search-chunks.repository.js';
+import type { SearchChunkSignature } from './search-chunks.types.js';
+
+export {
+  buildDeleteStaleAttachmentChunksBatchSql,
+  buildInspectDocsStatusSql,
+  buildLockNonConfidentialDocsSql,
+  buildUpsertChunksBatchSql,
+  classifySkippedChunkBatch,
+} from './search-chunks-upsert.sql.js';
 
 /** Сырая строка сигнатуры чанка источника из `search_chunks`. */
 export interface RawSourceSignatureRow {
@@ -49,188 +56,6 @@ export function mapChatTextSignatureRows(
     embeddingModel: row.embedding_model,
     clusterMessageIds: row.cluster_message_ids ?? [],
   }));
-}
-
-/** Возвращает детерминированно отсортированный список уникальных ключей `(sourceType, sourceId)`. */
-function collectUniqueSourceKeys(
-  items: readonly SearchChunkUpsertItem[],
-): Array<{ sourceType: string; sourceId: string }> {
-  const uniqueKeys = new Map<string, { sourceType: string; sourceId: string }>();
-  for (const item of items) {
-    const key = `${item.sourceType}:${item.sourceId}`;
-    if (!uniqueKeys.has(key)) {
-      uniqueKeys.set(key, { sourceType: item.sourceType, sourceId: item.sourceId });
-    }
-  }
-  return [...uniqueKeys.values()].sort(
-    (a, b) =>
-      (a.sourceType < b.sourceType ? -1 : a.sourceType > b.sourceType ? 1 : 0) ||
-      (a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0),
-  );
-}
-
-/**
- * Строит детерминированную блокировку `FOR SHARE OF d` на строках `search_documents`
- * перед записью чанков (ADR-0050, #1269): именно `FOR SHARE` (а не `FOR KEY SHARE`, который не
- * конфликтует с `FOR NO KEY UPDATE` при `UPDATE confidential = true`, PG Table 13.3) физически
- * сериализует вставку в `search_chunks` с параллельным переводом источника в `confidential = true`.
- * Фильтр `WHERE d.confidential = false` намеренно убран: возвращаем `d.confidential` для всех
- * найденных ключей, чтобы `syncSourceChunks` проверил 100% покрытие замком ДО `DELETE`/`INSERT`
- * и исключил MVCC-гонку под `READ COMMITTED` при лаге outbox или смене конфиденциальности.
- */
-export function buildLockNonConfidentialDocsSql(
-  upserts: readonly SearchChunkUpsertItem[],
-): Prisma.Sql | null {
-  const sorted = collectUniqueSourceKeys(upserts);
-  if (sorted.length === 0) return null;
-
-  const tuples = sorted.map((k) => Prisma.sql`(${k.sourceType}::text, ${k.sourceId}::uuid)`);
-  return Prisma.sql`
-    SELECT d.source_type, d.source_id, d.confidential, d.attachment_file_ids
-    FROM search_documents d
-    JOIN (VALUES ${Prisma.join(tuples)}) AS k(source_type, source_id)
-      ON d.source_type = k.source_type
-     AND d.source_id = k.source_id
-    ORDER BY d.source_type ASC, d.source_id ASC
-    FOR SHARE OF d
-  `;
-}
-
-/**
- * Строит запрос диагностики статуса ключей в `search_documents` при неполном `INSERT ... WHERE EXISTS`:
- * отличает ADR-0050 (`confidential = true` / отвязанный `file_id`) от лага outbox-проекции (#1269).
- */
-export function buildInspectDocsStatusSql(
-  batch: readonly SearchChunkUpsertItem[],
-): Prisma.Sql | null {
-  const sorted = collectUniqueSourceKeys(batch);
-  if (sorted.length === 0) return null;
-
-  const tuples = sorted.map((k) => Prisma.sql`(${k.sourceType}::text, ${k.sourceId}::uuid)`);
-  return Prisma.sql`
-    SELECT d.source_type, d.source_id, d.confidential, d.attachment_file_ids
-    FROM search_documents d
-    JOIN (VALUES ${Prisma.join(tuples)}) AS k(source_type, source_id)
-      ON d.source_type = k.source_type
-     AND d.source_id = k.source_id
-  `;
-}
-
-/**
- * Классифицирует пропущенные/заблокированные чанки на 3 несмешиваемых исхода (#1269):
- * - `confidential`: строго `d.confidential === true` (ADR-0050 — сносим источник/беседу);
- * - `staleAttachments`: `d.confidential === false`, но `item.fileId` отсутствует в `d.attachment_file_ids`
- *   (отвязанный/purged файл либо лаг outbox — откатываем запись, НЕ снося всю беседу/документ);
- * - `missing`: родителя вообще нет в `search_documents` (лаг outbox → ретрай).
- */
-export function classifySkippedChunkBatch(
-  slice: readonly SearchChunkUpsertItem[],
-  docs: ReadonlyArray<{
-    source_type: string;
-    source_id: string;
-    confidential: boolean;
-    attachment_file_ids?: string[] | null;
-  }>,
-): { confidential: number; staleAttachments: number; missing: number } {
-  const byKey = new Map(
-    docs.map((d) => [
-      `${d.source_type}:${d.source_id}`,
-      { confidential: d.confidential, attachmentIds: new Set(d.attachment_file_ids ?? []) },
-    ]),
-  );
-  let confidential = 0;
-  let staleAttachments = 0;
-  let missing = 0;
-  for (const item of slice) {
-    const status = byKey.get(`${item.sourceType}:${item.sourceId}`);
-    if (status === undefined) {
-      missing += 1;
-    } else if (status.confidential) {
-      confidential += 1;
-    } else if (item.fileId !== null && !status.attachmentIds.has(item.fileId)) {
-      staleAttachments += 1;
-    }
-  }
-  return { confidential, staleAttachments, missing };
-}
-
-/**
- * Строит батчевый `INSERT ... SELECT ... WHERE EXISTS (search_documents.confidential = false) ON CONFLICT DO UPDATE`.
- * В паре с `buildLockNonConfidentialDocsSql` даёт физически атомарный DB-level замок ADR-0050 (#1269).
- */
-export function buildUpsertChunksBatchSql(batch: readonly SearchChunkUpsertItem[]): Prisma.Sql {
-  const rowsSql = batch.map((item) => {
-    const vectorLiteral = toPgVectorLiteral(item.embedding);
-    const clusterIds = item.clusterMessageIds ? [...item.clusterMessageIds] : [];
-    const convId = item.conversationId ?? null;
-    const threadRootId = item.threadRootId ?? null;
-    const hasRootContext = Boolean(item.hasRootContext);
-    return Prisma.sql`(
-      ${item.sourceType}::text,
-      ${item.sourceId}::uuid,
-      ${item.fileId}::uuid,
-      ${item.chunkIndex}::int,
-      ${item.page}::int,
-      ${item.headingSlug}::text,
-      ${item.headingPath}::text,
-      ${item.contextPrefix}::text,
-      ${item.content}::text,
-      ${item.contentSha256}::char(64),
-      ${item.embeddingModel}::text,
-      ${vectorLiteral}::halfvec,
-      ${clusterIds}::uuid[],
-      ${convId}::uuid,
-      ${threadRootId}::uuid,
-      ${hasRootContext}::boolean
-    )`;
-  });
-  return Prisma.sql`
-    INSERT INTO search_chunks (
-      source_type, source_id, file_id, chunk_index, page,
-      heading_slug, heading_path, context_prefix, content,
-      content_sha256, embedding_model, embedding, cluster_message_ids,
-      conversation_id, thread_root_id, has_root_context, updated_at
-    )
-    SELECT v.source_type, v.source_id, v.file_id, v.chunk_index, v.page,
-           v.heading_slug, v.heading_path, v.context_prefix, v.content,
-           v.content_sha256, v.embedding_model, v.embedding, v.cluster_message_ids,
-           v.conversation_id, v.thread_root_id, v.has_root_context, now()
-    FROM (
-      VALUES ${Prisma.join(rowsSql)}
-    ) AS v (
-      source_type, source_id, file_id, chunk_index, page,
-      heading_slug, heading_path, context_prefix, content,
-      content_sha256, embedding_model, embedding, cluster_message_ids,
-      conversation_id, thread_root_id, has_root_context
-    )
-    WHERE EXISTS (
-      SELECT 1 FROM search_documents d
-      WHERE d.source_type = v.source_type
-        AND d.source_id = v.source_id
-        AND d.confidential = false
-        AND (v.file_id IS NULL OR v.file_id = ANY(d.attachment_file_ids))
-    )
-    ON CONFLICT (
-      source_type,
-      source_id,
-      COALESCE(file_id, '00000000-0000-0000-0000-000000000000'::uuid),
-      chunk_index
-    )
-    DO UPDATE SET
-      page = EXCLUDED.page,
-      heading_slug = EXCLUDED.heading_slug,
-      heading_path = EXCLUDED.heading_path,
-      context_prefix = EXCLUDED.context_prefix,
-      content = EXCLUDED.content,
-      content_sha256 = EXCLUDED.content_sha256,
-      embedding_model = EXCLUDED.embedding_model,
-      embedding = EXCLUDED.embedding,
-      cluster_message_ids = EXCLUDED.cluster_message_ids,
-      conversation_id = EXCLUDED.conversation_id,
-      thread_root_id = EXCLUDED.thread_root_id,
-      has_root_context = EXCLUDED.has_root_context,
-      updated_at = now()
-  `;
 }
 
 /**
@@ -302,12 +127,7 @@ export function buildFindExistingThreadRootsSql(conversationId: string): Prisma.
   `;
 }
 
-/**
- * SQL синхронного удаления текстовых чанков удалённых сообщений (#1269):
- * все три ветки поддержаны индексами (`source_idx`, `thread_root_idx`, `cluster_message_ids_gin_idx`).
- * Для корня треда с живыми ответами (`#163` надгробие) сносит строго 0-й чанк с `has_root_context = true`,
- * не уничтожая живые окна `1..N` и историю > 400 ответов (для `confidential = true` беседы всегда вызывается `deleteByConversation`).
- */
+/** SQL синхронного удаления текстовых чанков удалённых сообщений (#1269). */
 export function buildDeleteMessageTextByIdsSql(uniqueIds: readonly string[]): Prisma.Sql {
   return Prisma.sql`
     DELETE FROM search_chunks
@@ -321,12 +141,7 @@ export function buildDeleteMessageTextByIdsSql(uniqueIds: readonly string[]): Pr
   `;
 }
 
-/**
- * SQL синхронной зачистки устаревшего текста при редактировании сообщения (`MESSAGE_EDITED`, #1269):
- * удаляет чанки основной ленты (`source_id`/`cluster_message_ids`) и строго единственный 0-й чанк треда
- * с `has_root_context = true` (использует partial B-tree `search_chunks_thread_root_idx`), не затрагивая
- * остальные 1..N окон треда и не оставляя старый текст корня навсегда в тредах > 400 ответов.
- */
+/** SQL синхронной зачистки устаревшего текста при редактировании сообщения (`MESSAGE_EDITED`, #1269). */
 export function buildDeleteEditedMessageTextByIdSql(messageId: string): Prisma.Sql {
   return Prisma.sql`
     DELETE FROM search_chunks

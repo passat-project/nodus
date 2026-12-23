@@ -50,6 +50,7 @@ describe('DepartmentsService.reorder и сброс layoutColumn (#1483)', () => 
     update: vi.fn(),
     findParentChain: vi.fn(),
     findSubtreeIds: vi.fn(),
+    findSubtreeHeight: vi.fn(),
   };
   const users = {
     findActiveIdsByDepartmentIds: vi.fn(),
@@ -72,6 +73,7 @@ describe('DepartmentsService.reorder и сброс layoutColumn (#1483)', () => 
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
+    departments.findSubtreeHeight.mockResolvedValue(1);
     const guard = new RoleAssignmentGuard(roles as never, membership as never);
     const references = new ReferenceGuard(users as never, departments as never, positions as never);
     service = new DepartmentsService(

@@ -39,4 +39,19 @@ describe('requestSerializer (#952, приватность поиска)', () => 
       requestSerializer(req('/api/v1/tasks?cursor=abc&search=секрет&token=raw-jwt&sig=hmac')).url,
     ).toBe('/api/v1/tasks?cursor=abc&search=[redacted]&token=[redacted]&sig=[redacted]');
   });
+
+  it('закрывает percent-encoding и absolute-form для поиска, файлов и одноразовых токенов (W1-10)', () => {
+    expect(requestSerializer(req('/api/v1/%73earch?filter=secret&limit=10')).url).toBe(
+      '/api/v1/search',
+    );
+    expect(requestSerializer(req('http://nodus.local/api/v1/search?filter=secret')).url).toBe(
+      '/api/v1/search',
+    );
+    expect(requestSerializer(req('/api/v1/%66iles/abc/content?exp=1&sig=deadbeef&v=2')).url).toBe(
+      '/api/v1/files/abc/content',
+    );
+    expect(requestSerializer(req('/api/v1/%69nvitations/raw-tok/accept')).url).toBe(
+      '/api/v1/invitations/[redacted]/accept',
+    );
+  });
 });

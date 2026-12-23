@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   ListNotificationsQuery,
   Notification,
@@ -29,9 +29,11 @@ import {
   type MessageEditedInsertEvent,
   type MessageSentInsertEvent,
 } from './notification-builders.js';
+import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsRepository, type NotificationInsert } from './notifications.repository.js';
 import { isDndActive } from './dnd.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
+import { WebPushPrivacyService } from './web-push-privacy.service.js';
 
 const CURSOR_PATTERN = /^[0-9]+$/;
 /** Подписанный аватар в Web Push живёт столько же, сколько push на провайдере
@@ -70,6 +72,8 @@ export class NotificationsService {
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chatMembership: ChatMembershipReader,
+    @Optional() private readonly accessRepo?: NotificationsAccessRepository,
+    @Optional() private readonly privacy?: WebPushPrivacyService,
   ) {}
 
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
@@ -197,9 +201,7 @@ export class NotificationsService {
     return this.txRunner.run(async (tx) => {
       const read = await this.repo.markReadBySource(userId, sourceId, upToSeq, tx, threadRootId);
       await this.repo.stopRepeats(userId, { conversationId: sourceId, upToSeq, threadRootId }, tx);
-      if (read > 0) {
-        await this.emitRead(tx, userId, sourceId, null, 'conversation');
-      }
+      if (read > 0) await this.emitRead(tx, userId, sourceId, null, 'conversation');
       return read;
     });
   }
@@ -223,9 +225,8 @@ export class NotificationsService {
   async purgeByMessage(conversationId: string, messageId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
       const affected = [...new Set(await this.repo.deleteByMessage(messageId, tx))];
-      for (const userId of affected) {
+      for (const userId of affected)
         await this.emitRead(tx, userId, conversationId, null, 'conversation');
-      }
       return affected.length;
     });
   }
@@ -252,6 +253,54 @@ export class NotificationsService {
       ];
       for (const userId of affected) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return affected.length;
+    });
+  }
+
+  /**
+   * Пакетная чистка множества источников у набора пользователей в одной транзакции:
+   * эмитит не более ОДНОГО `notification.read` (`sourceId: null`) на затронутого пользователя,
+   * предотвращая шторм outbox/WS при смене видимости крупных проектов.
+   */
+  async purgeBySourcesForUsers(
+    sourceType: string,
+    sourceIds: readonly string[],
+    userIds: readonly string[],
+  ): Promise<number> {
+    if (sourceIds.length === 0 || userIds.length === 0) return 0;
+    if (!this.accessRepo) {
+      let total = 0;
+      for (const sourceId of sourceIds) {
+        total += await this.purgeBySourceForUsers(sourceType, sourceId, [...userIds]);
+      }
+      return total;
+    }
+    const accessRepo = this.accessRepo;
+    return this.txRunner.run(async (tx) => {
+      const affected = await accessRepo.deleteBySourcesForUsers(sourceType, sourceIds, userIds, tx);
+      for (const userId of affected) await this.emitRead(tx, userId, null, null, sourceType);
+      return affected.length;
+    });
+  }
+
+  /** Пакетная чистка множества источников у одного пользователя с одним `notification.read`. */
+  async purgeByUserSources(
+    sourceType: string,
+    userId: string,
+    sourceIds: readonly string[],
+  ): Promise<boolean> {
+    if (sourceIds.length === 0) return false;
+    if (!this.accessRepo) {
+      let removed = false;
+      for (const sourceId of sourceIds) {
+        if ((await this.purgeBySourceForUsers(sourceType, sourceId, [userId])) > 0) removed = true;
+      }
+      return removed;
+    }
+    const accessRepo = this.accessRepo;
+    return this.txRunner.run(async (tx) => {
+      const removed = await accessRepo.deleteByUserAndSources(sourceType, userId, sourceIds, tx);
+      if (removed) await this.emitRead(tx, userId, null, null, sourceType);
+      return removed;
     });
   }
 
@@ -325,5 +374,11 @@ export class NotificationsService {
       avatarTtlSeconds: PUSH_AVATAR_URL_TTL_SECONDS,
     });
     return ref ?? null;
+  }
+
+  /** Проверяет, нужно ли скрывать содержимое уведомления во всплывающих попапах (ADR-0064).
+   *  Fail-closed: при невнедрённом `WebPushPrivacyService` возвращает `true` (как `WebPushService`). */
+  shouldMask(row: Parameters<WebPushPrivacyService['shouldMask']>[0]): Promise<boolean> {
+    return this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(true);
   }
 }

@@ -117,7 +117,7 @@ export class MessagesController {
   @Audit({ action: 'chat.message_send', entity: 'message' })
   @ApiOperation({ summary: 'Отправка: seq+идемпотентность+outbox в одной транзакции' })
   @ApiCreatedResponse({ standardSchema: messageSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   async send(
     @GetUser() user: { id: string; permissions: readonly string[] },
@@ -134,6 +134,7 @@ export class MessagesController {
     const messageDto = await this.mapper.toDto(result.message, {
       viewerId: user.id,
       members: result.members,
+      skipPreviewWarmup: true,
     });
     return result.mentionInvite
       ? { ...messageDto, mentionInvite: result.mentionInvite }
@@ -160,7 +161,11 @@ export class MessagesController {
     dto: EditMessageBody,
   ): Promise<ChatMessage> {
     const result = await this.messages.edit(user.id, conversationId, messageId, dto);
-    return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+    return this.mapper.toDto(result.message, {
+      viewerId: user.id,
+      members: result.members,
+      skipPreviewWarmup: true,
+    });
   }
 
   @Delete(':messageId')

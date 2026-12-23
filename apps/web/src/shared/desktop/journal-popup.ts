@@ -14,6 +14,11 @@ import { resolveAvatarUrl } from './desktop-notify.js';
 import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
 import { popupHeading } from './popup-heading.js';
+import {
+  redactedPopupPreview,
+  redactedPopupTitle,
+  shouldMaskDesktopPopup,
+} from './popup-privacy.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
 /**
@@ -73,20 +78,22 @@ export function notifyDesktopJournal(
   ) {
     const priority: PopupPriority =
       snapshot.priority === 'urgent' ? 'urgent' : snapshot.priority === 'high' ? 'high' : 'medium';
-    const view = presentNotification(snapshot);
+    const urgent = snapshot.priority === 'urgent';
+    const masked = shouldMaskDesktopPopup(snapshot.masked);
+    const view = masked ? null : presentNotification(snapshot);
     void desktopShowPopup({
       id: snapshot.notificationId,
       ...(snapshot.sourceType === 'task'
         ? { taskId: snapshot.sourceId }
         : { projectId: snapshot.sourceId }),
-      title: view.title.slice(0, 200),
-      preview: view.reason.slice(0, 500),
-      avatarUrl: resolveAvatarUrl(snapshot.actorAvatarUrl),
-      urgent: snapshot.priority === 'urgent',
+      title: masked ? redactedPopupTitle(urgent) : view!.title.slice(0, 200),
+      preview: masked ? redactedPopupPreview('generic') : view!.reason.slice(0, 500),
+      avatarUrl: masked ? undefined : resolveAvatarUrl(snapshot.actorAvatarUrl),
+      urgent,
       priority,
       canReply: false,
     });
-    void desktopFlashTaskbar(snapshot.priority === 'urgent');
+    void desktopFlashTaskbar(urgent);
   }
 }
 
@@ -133,8 +140,25 @@ function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClie
     return;
   }
   const id = snapshot.messageId ?? snapshot.notificationId;
+  const masked = shouldMaskDesktopPopup(snapshot.masked);
+  if (masked) {
+    void desktopShowPopup({
+      id,
+      conversationId: conversationId ?? undefined,
+      threadRootId: snapshot.threadRootId ?? undefined,
+      messageSeq: snapshot.messageSeq,
+      title: redactedPopupTitle(true),
+      preview: redactedPopupPreview('generic'),
+      urgent: true,
+      priority: 'urgent',
+      canReply: false,
+    });
+    void desktopFlashTaskbar(true);
+    return;
+  }
   if (conversationId) {
     rememberPopupTarget(id, {
+      userId: snapshot.userId,
       conversationId,
       conversationType: cachedConversation(queryClient, conversationId)?.type ?? null,
       threadRootId: snapshot.threadRootId,

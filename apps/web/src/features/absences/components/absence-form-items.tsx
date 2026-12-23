@@ -51,6 +51,7 @@ export function absenceFormItems({
   dayCount,
   canCreateConfirmed,
   isEditing,
+  isEditingPlanned,
   onPickEmployee,
 }: {
   form: AbsenceFormState;
@@ -65,11 +66,13 @@ export function absenceFormItems({
   canCreateConfirmed: boolean;
   /** Режим редактирования существующей записи. */
   isEditing: boolean;
+  /** Редактируется существующая заявка в статусе `planned`: перевод в `confirmed` — только через согласование. */
+  isEditingPlanned?: boolean;
   onPickEmployee: (userId: string) => void;
 }): FormGridItem[] {
   const meta = ABSENCE_TYPES[form.type];
   /** Показывать ли переключатель статуса «Запланировано / Оформлено». */
-  const showStatusPicker = canCreateConfirmed && !meta.restricted;
+  const showStatusPicker = canCreateConfirmed && !meta.restricted && !isEditingPlanned;
   /** Один день — можно задать время внутри пикера даты. */
   const singleDay = form.startDate === form.endDate && !form.openEnd;
   const patch = (next: Partial<AbsenceFormState>) => setForm((prev) => ({ ...prev, ...next }));
@@ -96,7 +99,9 @@ export function absenceFormItems({
           <TypeField
             value={form.type}
             types={types}
-            onChange={(type) => setForm((prev) => withType(prev, type, canCreateConfirmed))}
+            onChange={(type) =>
+              setForm((prev) => withType(prev, type, canCreateConfirmed && !isEditingPlanned))
+            }
           />
         </FormFieldShell>
       ),

@@ -25,16 +25,23 @@ describe('role-permission-rules', () => {
     expect(notHeld([], [])).toEqual([]);
   });
 
-  it('core.admin может делегировать absence.approve (роль Кадровик), но не секретные права (#1485)', () => {
+  it('core.admin может делегировать absence.approve и correspondence.register, но не секретные права (#1485, #1757)', () => {
     expect(
       notHeld(
         [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
-        [Permission.ABSENCE_APPROVE, Permission.PROJECT_VIEW_SECRET],
+        [
+          Permission.ABSENCE_APPROVE,
+          Permission.CORRESPONDENCE_REGISTER,
+          Permission.PROJECT_VIEW_SECRET,
+        ],
       ),
     ).toEqual([Permission.PROJECT_VIEW_SECRET]);
-    expect(notHeld([Permission.ROLE_MANAGE], [Permission.ABSENCE_APPROVE])).toEqual([
-      Permission.ABSENCE_APPROVE,
-    ]);
+    expect(
+      notHeld(
+        [Permission.ROLE_MANAGE],
+        [Permission.ABSENCE_APPROVE, Permission.CORRESPONDENCE_REGISTER],
+      ),
+    ).toEqual([Permission.ABSENCE_APPROVE, Permission.CORRESPONDENCE_REGISTER]);
   });
 
   it('permissionsDiff: добавленные и снятые', () => {

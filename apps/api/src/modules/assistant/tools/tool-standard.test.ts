@@ -89,18 +89,22 @@ function lengthViolations(tool: AssistantToolDefinition): string[] {
 
 function effectViolations(tool: AssistantToolDefinition): string[] {
   const problems: string[] = [];
-  const expected =
-    tool.module === 'ext'
-      ? 'external'
-      : tool.kind === 'write'
-        ? tool.card?.undo
-          ? 'write'
-          : 'irreversible'
-        : MEMORY_WRITES.has(tool.id)
-          ? 'write'
-          : 'read';
-  if (tool.effect !== expected) {
-    problems.push(`${tool.id}: effect «${tool.effect}», ожидается «${expected}»`);
+  if (tool.module === 'ext') {
+    if (tool.effect !== 'external') {
+      problems.push(`${tool.id}: effect «${tool.effect}», ожидается «external»`);
+    }
+  } else if (tool.kind === 'write') {
+    // Отправка сообщений и другие действия с необратимым эффектом для коллег
+    // могут иметь `effect: 'irreversible'` даже при наличии `card.undo` (удаление сообщения).
+    const allowed = tool.card?.undo ? ['write', 'irreversible'] : ['irreversible'];
+    if (!tool.effect || !allowed.includes(tool.effect)) {
+      problems.push(`${tool.id}: effect «${tool.effect}», ожидается «${allowed.join(' | ')}»`);
+    }
+  } else {
+    const expected = MEMORY_WRITES.has(tool.id) ? 'write' : 'read';
+    if (tool.effect !== expected) {
+      problems.push(`${tool.id}: effect «${tool.effect}», ожидается «${expected}»`);
+    }
   }
   if (tool.kind === 'write' && !tool.card) {
     problems.push(`${tool.id}: запись без карточки подтверждения`);

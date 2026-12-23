@@ -190,17 +190,27 @@ describe('openCardFromHref: разбор внутреннего адреса', (
     [`https://evil.example/company/kb/pages/${task}`], // внешний URL — не статья БЗ
     ['/company/kb/pages/not-a-uuid'], // не UUID
     [`/company/kb/pages/${task}#../evil`], // path traversal в якоре
+    ['/kb/pages/not-a-uuid'], // легаси-путь с не-UUID (#1561)
+    [`/kb/pages/${task}#../evil`], // легаси-путь с path traversal в якоре (#1561)
+    [`/kb/spaces/${task}`], // пространство БЗ — не статья-чип
   ])('%s — мост не вызывается', (href) => {
     openCardFromHref(href);
     expect(bridge.openCardViaBridge).not.toHaveBeenCalled();
     expect(bridge.openKbPageViaBridge).not.toHaveBeenCalled();
   });
 
-  it('открывает статью БЗ с опциональным #headingSlug через openKbPageViaBridge (#1209)', () => {
+  it('открывает статью БЗ с опциональным #headingSlug через openKbPageViaBridge (#1209, #1561)', () => {
     openCardFromHref(`/company/kb/pages/${task}`);
     expect(bridge.openKbPageViaBridge).toHaveBeenCalledWith(task, undefined);
 
     openCardFromHref(`/company/kb/pages/${task}#pravka-vremeni`);
+    expect(bridge.openKbPageViaBridge).toHaveBeenCalledWith(task, 'pravka-vremeni');
+
+    bridge.openKbPageViaBridge.mockClear();
+    openCardFromHref(`/kb/pages/${task}`);
+    expect(bridge.openKbPageViaBridge).toHaveBeenCalledWith(task, undefined);
+
+    openCardFromHref(`/kb/pages/${task}#Pravka-Vremeni`);
     expect(bridge.openKbPageViaBridge).toHaveBeenCalledWith(task, 'pravka-vremeni');
     expect(bridge.openCardViaBridge).not.toHaveBeenCalled();
   });

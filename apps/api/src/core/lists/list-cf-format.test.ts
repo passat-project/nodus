@@ -37,14 +37,29 @@ describe('формат значений атрибутов CSV (#435)', () => {
     expect(formatCfValue({ id: 'f', type: 'user', settings: {} }, UUID2, REFS, LABELS)).toBeNull();
   });
 
-  it('multienum/users — имена через запятую; скаляр читается как один элемент (Р3)', () => {
+  it('множественные enum/user/project — имена через запятую; скаляр читается как один элемент (#1748)', () => {
     expect(
-      formatCfValue({ id: 'f', type: 'multienum', settings: {} }, [UUID1, UUID2], REFS, LABELS),
+      formatCfValue(
+        { id: 'f', type: 'enum', settings: { multiple: true } },
+        [UUID1, UUID2],
+        REFS,
+        LABELS,
+      ),
     ).toBe('Сметный отдел');
-    expect(formatCfValue({ id: 'f', type: 'users', settings: {} }, UUID1, REFS, LABELS)).toBe(
-      'Сметный отдел',
-    );
-    expect(formatCfValue({ id: 'f', type: 'users', settings: {} }, null, REFS, LABELS)).toBeNull();
+    expect(
+      formatCfValue({ id: 'f', type: 'user', settings: { multiple: true } }, UUID1, REFS, LABELS),
+    ).toBe('Сметный отдел');
+    expect(
+      formatCfValue({ id: 'f', type: 'user', settings: { multiple: true } }, null, REFS, LABELS),
+    ).toBeNull();
+    expect(
+      formatCfValue(
+        { id: 'f', type: 'project', settings: { multiple: true } },
+        [UUID1],
+        REFS,
+        LABELS,
+      ),
+    ).toBe('Сметный отдел');
   });
 
   it('enum/counterparty/task/letter/node — тоже имя ссылки; не-строка — null', () => {

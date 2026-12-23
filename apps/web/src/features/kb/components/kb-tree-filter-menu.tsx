@@ -1,5 +1,5 @@
-import { SlidersHorizontal } from 'lucide-react';
-import { ui, type KbSpaceSearchHit } from '@nodus/contracts';
+import { Pin, SlidersHorizontal } from 'lucide-react';
+import { ui, type KbSpaceSearchHit, type KbTreeItem } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -8,7 +8,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
+
+import {
+  KbTreeNodeContextMenu,
+  type KbTreeNodeContextMenuProps,
+} from './kb-tree-node-context-menu.js';
 
 const t = ui.kb;
 
@@ -105,11 +111,15 @@ export function KbTreeFilterMenu({
 /** Список совпадений при живом поиске внутри открытой базы знаний. */
 export function KbTreeSearchResults({
   searching,
+  error = false,
+  onRetry,
   hits,
   selectedPageId,
   onSelectPage,
 }: {
   searching: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   hits: readonly KbSpaceSearchHit[];
   selectedPageId: string | null;
   onSelectPage: (pageId: string) => void;
@@ -118,6 +128,19 @@ export function KbTreeSearchResults({
     <div className="space-y-1">
       {searching ? (
         <p className="px-2 py-3 text-xs text-muted-foreground">{t.searchSearching}</p>
+      ) : error ? (
+        <div className="space-y-2 px-2 py-3 text-xs text-muted-foreground">
+          <p>{t.searchError}</p>
+          {onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="font-medium text-primary underline-offset-2 hover:underline"
+            >
+              {t.retryLoad}
+            </button>
+          ) : null}
+        </div>
       ) : hits.length > 0 ? (
         hits.map((hit) => (
           <button
@@ -141,6 +164,47 @@ export function KbTreeSearchResults({
       ) : (
         <p className="px-2 py-3 text-xs text-muted-foreground">{t.searchEmpty}</p>
       )}
+    </div>
+  );
+}
+
+/** Секция «Закреплённое» над деревом разделов Базы знаний (вынесена по I5). */
+export function KbTreePinnedSection({
+  pinned,
+  selectedPageId,
+  onSelectPage,
+  menuActions,
+}: {
+  pinned: readonly KbTreeItem[];
+  selectedPageId: string | null;
+  onSelectPage: (pageId: string) => void;
+  menuActions: Omit<KbTreeNodeContextMenuProps, 'item' | 'children'>;
+}) {
+  if (pinned.length === 0) return null;
+  return (
+    <div className="mb-3">
+      <NodeLabel label={t.pinnedSection} className="mb-1 px-2" />
+      <div className="space-y-0.5">
+        {pinned.map((item) => (
+          <KbTreeNodeContextMenu key={`pin-${item.id}`} item={item} {...menuActions}>
+            <button
+              type="button"
+              onClick={() => onSelectPage(item.id)}
+              className={cn(
+                'flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors',
+                selectedPageId === item.id
+                  ? 'bg-accent font-medium text-foreground'
+                  : 'text-foreground/85 hover:bg-accent/50',
+              )}
+            >
+              <span className="flex h-5 shrink-0 items-center">
+                <Pin className="size-3.5 text-primary" />
+              </span>
+              <span className="min-w-0 flex-1 pt-px line-clamp-2 leading-5">{item.title}</span>
+            </button>
+          </KbTreeNodeContextMenu>
+        ))}
+      </div>
     </div>
   );
 }

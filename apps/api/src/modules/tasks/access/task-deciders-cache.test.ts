@@ -27,7 +27,7 @@ function makeEnv(task: DeciderTaskRow) {
     usersWithRoles: vi.fn(async () => []),
   };
   const customFields = {
-    definitions: vi.fn(async () => [{ id: FIELD_ID, type: 'users', settings: {} }]),
+    definitions: vi.fn(async () => [{ id: FIELD_ID, type: 'user', settings: { multiple: true } }]),
   };
   const moduleRef = { get: vi.fn(() => customFields) };
   const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };

@@ -3,6 +3,7 @@ import {
   ABSENCE_BROADCAST_EVENTS,
   ABSENCE_EVENTS,
   EMPTY_UNREAD_BUCKETS,
+  Permission,
   type AbsenceCounters,
 } from '@nodus/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,43 @@ describe('pushAbsenceKeys (#1485)', () => {
     expect(push).toHaveBeenCalledWith(absencesKeys.requestsRoot(), 'list');
   });
 
+  it('при пустом кэше counters использует фолбэк на Permission.ABSENCE_APPROVE из auth-store (W9-21)', () => {
+    const push = vi.fn();
+    const batcher = { push, dispose: vi.fn(), flush: vi.fn() };
+
+    // Без права — чужое отсутствие не трогает counters/requests.
+    useAuthStore.setState({
+      user: { id: 'me-1', email: 'me@nodus.local', displayName: 'Я', permissions: [] } as never,
+    });
+    pushAbsenceKeys(
+      batcher,
+      ABSENCE_EVENTS.CREATED,
+      { absenceId: 'a3', userId: 'other-user' },
+      mockQueryClient(undefined),
+    );
+    expect(push).not.toHaveBeenCalledWith(absencesKeys.counters(), 'list');
+    expect(push).not.toHaveBeenCalledWith(absencesKeys.requestsRoot(), 'list');
+
+    // С правом absence.approve и холодным кэшем — инвалидирует counters и requestsRoot.
+    push.mockClear();
+    useAuthStore.setState({
+      user: {
+        id: 'hr-1',
+        email: 'hr@nodus.local',
+        displayName: 'Согласующий',
+        permissions: [Permission.ABSENCE_APPROVE],
+      } as never,
+    });
+    pushAbsenceKeys(
+      batcher,
+      ABSENCE_EVENTS.CREATED,
+      { absenceId: 'a4', userId: 'other-user' },
+      mockQueryClient(undefined),
+    );
+    expect(push).toHaveBeenCalledWith(absencesKeys.counters(), 'list');
+    expect(push).toHaveBeenCalledWith(absencesKeys.requestsRoot(), 'list');
+  });
+
   it('absence.counters_changed с reason=seen гасит только counters без пересортировки requests', () => {
     const push = vi.fn();
     const batcher = { push, dispose: vi.fn(), flush: vi.fn() };
@@ -104,7 +142,7 @@ describe('pushAbsenceKeys (#1485)', () => {
     expect(push).toHaveBeenCalledWith(absencesKeys.requestsRoot(), 'list');
   });
 
-  it('absence.settings_updated обновляет settings и при canApprove обновляет counters', () => {
+  it('absence.settings_updated всегда обновляет settings, counters и requestsRoot (W9-21)', () => {
     const push = vi.fn();
     const batcher = { push, dispose: vi.fn(), flush: vi.fn() };
 
@@ -115,15 +153,11 @@ describe('pushAbsenceKeys (#1485)', () => {
       mockQueryClient(counters({ canApprove: false })),
     );
     expect(push).toHaveBeenCalledWith(absencesKeys.settings(), 'list');
-    expect(push).not.toHaveBeenCalledWith(absencesKeys.counters(), 'list');
+    expect(push).toHaveBeenCalledWith(absencesKeys.counters(), 'list');
+    expect(push).toHaveBeenCalledWith(absencesKeys.requestsRoot(), 'list');
 
     push.mockClear();
-    pushAbsenceKeys(
-      batcher,
-      ABSENCE_EVENTS.SETTINGS_UPDATED,
-      {},
-      mockQueryClient(counters({ canApprove: true })),
-    );
+    pushAbsenceKeys(batcher, ABSENCE_EVENTS.SETTINGS_UPDATED, {}, mockQueryClient(undefined));
     expect(push).toHaveBeenCalledWith(absencesKeys.settings(), 'list');
     expect(push).toHaveBeenCalledWith(absencesKeys.counters(), 'list');
     expect(push).toHaveBeenCalledWith(absencesKeys.requestsRoot(), 'list');

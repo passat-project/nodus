@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   view: undefined as string | undefined,
   navigate: vi.fn(),
   users: [] as UserListItem[],
+  usersError: false,
+  refetchUsers: vi.fn(),
   tree: { data: [] as unknown[], isLoading: false, isError: false, refetch: vi.fn() },
   dept: null as Record<string, unknown> | null,
   divisions: null as Record<string, unknown> | null,
@@ -39,7 +41,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: '/company' } }),
 }));
 vi.mock('../api/directory-api.js', () => ({
-  useUsersList: () => ({ data: { items: state.users }, isLoading: false }),
+  useUsersList: () => ({
+    data: { items: state.users },
+    isLoading: false,
+    isError: state.usersError,
+    refetch: state.refetchUsers,
+  }),
   useFilteredUsersList: () => ({ data: { items: state.users }, isLoading: false }),
   useDepartmentTree: () => state.tree,
 }));
@@ -144,6 +151,8 @@ beforeEach(() => {
   state.view = undefined;
   state.navigate = vi.fn();
   state.users = STRUCTURE_TEST_USERS;
+  state.usersError = false;
+  state.refetchUsers = vi.fn();
   state.tree = {
     data: [makeStructureNode('main', 'Компания', [makeStructureNode('bim', 'BIM-отдел')])],
     isLoading: false,
@@ -279,32 +288,27 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     await waitFor(() => expect(screen.queryByTestId('employee-settings')).toBeNull());
   });
 
-  it('недоступный view (например, absences при выключенном флаге) сбрасывается заменой с сохранением cards', async () => {
+  it('недоступный view (absences) и неизвестный view сбрасываются заменой с сохранением cards', async () => {
     state.view = 'absences';
-    render(<EmployeesPage />);
-    await waitFor(() => expect(state.navigate).toHaveBeenCalled());
-    const call = state.navigate.mock.calls[0]![0] as {
+    const { rerender } = render(<EmployeesPage />);
+    await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(1));
+    type NavCall = {
       to: string;
       replace: boolean;
       search: (prev: Record<string, unknown>) => Record<string, unknown>;
     };
-    expect(call.to).toBe('/company');
-    expect(call.replace).toBe(true);
+    const first = state.navigate.mock.calls[0]![0] as NavCall;
+    expect(first.to).toBe('/company');
+    expect(first.replace).toBe(true);
     expect(
-      call.search({ view: 'absences', scale: 'month', date: '2026-12-01', cards: 'employee:1' }),
-    ).toEqual({
-      cards: 'employee:1',
-    });
-  });
+      first.search({ view: 'absences', scale: 'month', date: '2026-12-01', cards: 'employee:1' }),
+    ).toEqual({ cards: 'employee:1' });
 
-  it('неизвестный view → список с удалением параметра', async () => {
     state.view = 'what';
-    render(<EmployeesPage />);
-    await waitFor(() => expect(state.navigate).toHaveBeenCalled());
-    const call = state.navigate.mock.calls[0]![0] as {
-      search: (prev: Record<string, unknown>) => Record<string, unknown>;
-    };
-    expect(call.search({ view: 'what', cards: 'x' })).toEqual({ cards: 'x' });
+    rerender(<EmployeesPage />);
+    await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(2));
+    const second = state.navigate.mock.calls[1]![0] as NavCall;
+    expect(second.search({ view: 'what', cards: 'x' })).toEqual({ cards: 'x' });
   });
 
   it('пустая структура — подсказка создания подразделения, панели нет', () => {
@@ -317,13 +321,23 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     expect(screen.getByTestId('department-dialog')).toBeTruthy();
   });
 
-  it('ошибка загрузки дерева — сообщение и «Повторить»', () => {
+  it('ошибка загрузки дерева или справочника людей — сообщение и адресный «Повторить» (W9-18)', () => {
     state.view = 'structure';
     state.tree.data = undefined as never;
     state.tree.isError = true;
-    render(<EmployeesPage />);
+    const { rerender } = render(<EmployeesPage />);
     expect(screen.getByText(ui.employees.departmentsLoadError)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.employees.loadErrorRetry }));
-    expect(state.tree.refetch).toHaveBeenCalled();
+    expect(state.tree.refetch).toHaveBeenCalledTimes(1);
+
+    state.tree.isError = false;
+    state.tree.data = [makeStructureNode('main', 'Компания')];
+    state.usersError = true;
+    rerender(<EmployeesPage />);
+    expect(screen.getByText(ui.employees.departmentsLoadError)).toBeTruthy();
+    expect(screen.queryByTestId('dept-panel')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.loadErrorRetry }));
+    expect(state.refetchUsers).toHaveBeenCalledTimes(1);
+    expect(state.tree.refetch).toHaveBeenCalledTimes(1);
   });
 });

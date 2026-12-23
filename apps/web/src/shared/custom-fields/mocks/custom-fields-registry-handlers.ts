@@ -5,12 +5,15 @@ import type {
   ReorderCustomFieldsBody,
 } from '@nodus/contracts';
 import {
+  customFieldFilterPreviewBodySchema,
   createCustomFieldBodySchema,
   CUSTOM_FIELD_LIMITS,
   ErrorCode,
   reorderCustomFieldsBodySchema,
   unsupportedNumberInsertions,
 } from '@nodus/contracts';
+
+import { previewMockFilterCount } from '../../mocks/data/mock-filter-tree-eval.js';
 
 import {
   demoCustomFieldDefinitions,
@@ -38,6 +41,20 @@ import { seedCreatedCounter } from './numbering-responses.js';
  *  привязок) и порядок. Общий каркас мок-сервера — custom-fields-handlers.ts
  *  (порядок массивов: буквальные пути раньше `:id`, gotcha msw-query). */
 export const registryHandlers = [
+  // Живой предпросмотр количества записей по `filterTree` (#1749).
+  http.post('/api/v1/custom-fields/filter-preview', async ({ request }) => {
+    const parsed = customFieldFilterPreviewBodySchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return error(
+        ErrorCode.VALIDATION_FAILED,
+        'Invalid filter preview body',
+        400,
+        parsed.error.issues,
+      );
+    }
+    return HttpResponse.json(previewMockFilterCount(parsed.data.type, parsed.data.filterTree));
+  }),
+
   http.get('/api/v1/custom-fields/definitions', ({ request }) => {
     const url = new URL(request.url);
     const module = url.searchParams.get('module');

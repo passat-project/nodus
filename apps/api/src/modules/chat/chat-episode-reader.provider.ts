@@ -7,6 +7,7 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import {
   buildEmptyChatScopeSnapshot,
@@ -45,6 +46,7 @@ export class ChatEpisodeReaderProvider implements ChatEpisodeReader {
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async resolveMessageTargets(messageId: string): Promise<ChatMessageEmbedTarget | null> {
@@ -85,11 +87,12 @@ export class ChatEpisodeReaderProvider implements ChatEpisodeReader {
   async loadConversationMeta(conversationId: string): Promise<ChatConversationMeta> {
     const conv = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
-      select: { type: true, title: true, taskId: true, letterId: true },
+      select: { type: true, title: true, taskId: true, letterId: true, projectId: true },
     });
     return resolveChatConversationMeta(conv, {
       taskChat: this.taskChat,
       letterChat: this.letterChat,
+      projects: this.projects,
     });
   }
 

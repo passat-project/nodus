@@ -16,7 +16,7 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 /** Максимальная длина текста превью уведомления о встрече. */
 const PREVIEW_MAX = 200;
@@ -125,6 +125,10 @@ export class CalendarNotificationsHandler {
     );
     const preview = buildCalendarReason(event.type, payload);
     const priority = KIND_PRIORITY[kind];
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: 'calendar_event',
+      sourceId: payload.eventId,
+    });
 
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
@@ -157,6 +161,7 @@ export class CalendarNotificationsHandler {
         actorId,
         actorName: null,
         sourceType: 'calendar_event',
+        masked,
         aggregateId: payload.eventId,
       });
     });

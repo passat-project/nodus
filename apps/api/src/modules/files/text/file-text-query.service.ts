@@ -170,6 +170,14 @@ export class FileTextQueryService {
   private async assertReadable(fileId: string, userId: string): Promise<FileObjectRow> {
     const { file, textDenied } = await this.office.resolveAccess(fileId, userId);
     if (textDenied) throw this.forbiddenError();
+    if (file.derivedFrom != null) {
+      throw new DomainException(
+        ErrorCode.FILE_TEXT_UNSUPPORTED,
+        'Derived files do not support text extraction',
+        undefined,
+        415,
+      );
+    }
     if (file.scanStatus === 'infected') {
       throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
     }

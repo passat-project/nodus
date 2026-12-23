@@ -1,8 +1,10 @@
+import { CHAT_SYSTEM_AUTHOR_ID } from '@nodus/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
   detectEntityMentionQuery,
   detectMentionQuery,
+  extractThreadMentionAuthors,
   mergeMentionCandidates,
 } from './composer-mentions.js';
 
@@ -144,5 +146,104 @@ describe('mergeMentionCandidates', () => {
     const list = mergeMentionCandidates([], directory, 'втор', undefined);
     expect(list.map((c) => c.id)).toEqual([UUID_B]);
     expect(list[0]?.inConversation).toBe(false);
+  });
+
+  it('в треде поднимает автора корня и свежих отвечающих выше остальных участников (#1753)', () => {
+    const UUID_C = '33333333-3333-4333-8333-333333333333';
+    const UUID_D = '44444444-4444-4444-8444-444444444444';
+    const allMembers = [
+      { id: UUID_D, displayName: 'Дмитрий Обычный', avatarUrl: null },
+      { id: UUID_B, displayName: 'Борис Отвечавший', avatarUrl: null },
+      { id: UUID_C, displayName: 'Виктор Свежий', avatarUrl: null },
+      { id: UUID_A, displayName: 'Анна Автор', avatarUrl: null },
+    ];
+    const threadAuthors = [
+      { id: UUID_A, displayName: 'Анна Автор', avatarUrl: null },
+      { id: UUID_C, displayName: 'Виктор Свежий', avatarUrl: null },
+      { id: UUID_B, displayName: 'Борис Отвечавший', avatarUrl: null },
+    ];
+
+    const list = mergeMentionCandidates(allMembers, [], '', undefined, {
+      threadAuthors,
+      membersSettled: true,
+    });
+    expect(list.map((c) => c.id)).toEqual(['all', UUID_A, UUID_C, UUID_B, UUID_D]);
+    expect(list.every((c) => c.inConversation)).toBe(true);
+  });
+
+  it('пока страницы состава не догружены, автор треда идёт сверху без ложного «не в беседе» (#1753)', () => {
+    const anna = { id: UUID_A, displayName: 'Анна Гребенщикова', avatarUrl: null };
+    const loading = mergeMentionCandidates([], directory, 'гре', undefined, {
+      threadAuthors: [anna],
+      membersSettled: false,
+    });
+    expect(loading[0]).toMatchObject({
+      id: UUID_A,
+      inConversation: false,
+      membershipPending: true,
+    });
+
+    // Справочник также не мигает ложным бейджем, пока состав ещё грузится.
+    const loadingDir = mergeMentionCandidates([], directory, 'втор', undefined, {
+      membersSettled: false,
+    });
+    expect(loadingDir[0]).toMatchObject({
+      id: UUID_B,
+      inConversation: false,
+      membershipPending: true,
+    });
+
+    // После полной загрузки состава бывший участник честно получает «не в беседе» и не поднимается как член беседы.
+    const settled = mergeMentionCandidates([], [directory[0]!], 'анн', undefined, {
+      threadAuthors: [anna],
+      membersSettled: true,
+    });
+    expect(settled[0]).toMatchObject({
+      id: UUID_A,
+      inConversation: false,
+    });
+    expect(settled[0]?.membershipPending).toBeUndefined();
+  });
+});
+
+describe('extractThreadMentionAuthors (#1753)', () => {
+  const mk = (
+    id: string,
+    authorId: string,
+    displayName: string,
+    overrides?: { kind?: 'text' | 'system'; deletedAt?: string | null },
+  ) => ({
+    id,
+    author: { id: authorId, displayName, avatarUrl: null },
+    kind: overrides?.kind ?? ('text' as const),
+    deletedAt: overrides?.deletedAt ?? null,
+  });
+
+  it('ставит автора корня первым, затем уникальных живых авторов ответов (свежие выше)', () => {
+    const UUID_C = '33333333-3333-4333-8333-333333333333';
+    const items = [
+      mk('root', UUID_A, 'Анна'),
+      mk('r1', UUID_B, 'Борис'),
+      mk('r2', UUID_A, 'Анна'),
+      mk('r3', CHAT_SYSTEM_AUTHOR_ID, 'Система', { kind: 'system' }),
+      mk('r4', UUID_C, 'Виктор', { deletedAt: '2026-12-22T10:00:00.000Z' }),
+      mk('r5', UUID_C, 'Виктор'),
+      mk('r6', UUID_B, 'Борис'),
+    ];
+    expect(extractThreadMentionAuthors(items, 'root').map((u) => u.id)).toEqual([
+      UUID_A,
+      UUID_B,
+      UUID_C,
+    ]);
+  });
+
+  it('возвращает пустой массив для пустого списка или удалённого корня без живых ответов', () => {
+    expect(extractThreadMentionAuthors(undefined, 'root')).toEqual([]);
+    expect(
+      extractThreadMentionAuthors(
+        [mk('root', UUID_A, 'Анна', { deletedAt: '2026-12-22T10:00:00Z' })],
+        'root',
+      ),
+    ).toEqual([]);
   });
 });

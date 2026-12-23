@@ -41,21 +41,11 @@ import {
   rejectAbsenceBodySchema,
   updateAbsenceBodySchema,
   updateAbsenceSettingsBodySchema,
-  type Absence,
-  type AbsenceCounters,
-  type AbsenceHistoryEntry,
   type AbsenceHistoryQuery,
-  type AbsenceList,
-  type AbsenceManageScope,
   type AbsenceRequestsQuery,
-  type AbsenceRequestsResponse,
-  type AbsenceSettings,
   type ApproveAbsenceBody,
-  type ApproveAbsenceResult,
   type AuthUser,
   type CreateAbsenceBody,
-  type CreateAbsenceResult,
-  type CurrentAbsences,
   type ListAbsencesQuery,
   type MarkAbsenceRequestsSeenBody,
   type RejectAbsenceBody,
@@ -84,9 +74,9 @@ const ABSENCE_ID_PARAM = {
 } as const;
 
 /**
- * График отсутствий (`/api/v1/absences`, #1097, ADR-0057). Смотреть могут все
- * сотрудники (право справочника `directory.read`); вести — сам сотрудник
- * (своё), руководитель (подчинённых) и отдел кадров (всех): эти правила
+ * График отсутствий (`/api/v1/absences`, #1097, ADR-0057). Базовый доступ ко
+ * всем маршрутам чтения и мутаций — право справочника `directory.read` на
+ * гуарде; область ведения (своё / подчинённые / все) и право согласования
  * зависят от записи и проверяются сервисом (I8). Модуль за флагом `absences`.
  */
 @ApiTags('absences')
@@ -114,7 +104,7 @@ export class AbsencesController {
     })
     query: ListAbsencesQuery,
     @GetUser() actor: AuthUser,
-  ): Promise<AbsenceList> {
+  ) {
     return this.queries.list(query, actor);
   }
 
@@ -134,7 +124,7 @@ export class AbsencesController {
     })
     query: AbsenceHistoryQuery,
     @GetUser() actor: AuthUser,
-  ): Promise<AbsenceHistoryEntry[]> {
+  ) {
     return this.queries.history(query, actor);
   }
 
@@ -143,7 +133,7 @@ export class AbsencesController {
   @ApiOperation({ summary: 'Кого нет сегодня и кто уходит в ближайшие дни — для значков портала' })
   @ApiOkResponse({ standardSchema: currentAbsencesSchema })
   @ApiErrors(401, 403)
-  current(@GetUser() actor: AuthUser): Promise<CurrentAbsences> {
+  current(@GetUser() actor: AuthUser) {
     return this.queries.current(actor);
   }
 
@@ -152,7 +142,7 @@ export class AbsencesController {
   @ApiOperation({ summary: 'Чьи отсутствия ведёт текущий сотрудник: всех или подчинённых' })
   @ApiOkResponse({ standardSchema: absenceManageScopeSchema })
   @ApiErrors(401, 403)
-  scope(@GetUser() actor: AuthUser): Promise<AbsenceManageScope> {
+  scope(@GetUser() actor: AuthUser) {
     return this.queries.scope(actor);
   }
 
@@ -169,7 +159,7 @@ export class AbsencesController {
     })
     query: AbsenceRequestsQuery,
     @GetUser() actor: AuthUser,
-  ): Promise<AbsenceRequestsResponse> {
+  ) {
     return this.requestsService.list(query, actor);
   }
 
@@ -179,7 +169,7 @@ export class AbsencesController {
   @ApiOperation({ summary: 'Счётчики заявок «Входящие» и «Мои» по уровням важности' })
   @ApiOkResponse({ standardSchema: absenceCountersSchema })
   @ApiErrors(401, 403)
-  counters(@GetUser() actor: AuthUser): Promise<AbsenceCounters> {
+  counters(@GetUser() actor: AuthUser) {
     return this.requestsService.counters(actor);
   }
 
@@ -207,7 +197,7 @@ export class AbsencesController {
   @ApiOperation({ summary: 'Настройки сроков согласования и напоминаний по причинам' })
   @ApiOkResponse({ standardSchema: absenceSettingsSchema })
   @ApiErrors(401, 403)
-  getSettings(): Promise<AbsenceSettings> {
+  getSettings() {
     return this.settingsService.get();
   }
 
@@ -225,11 +215,12 @@ export class AbsencesController {
     })
     dto: UpdateAbsenceSettingsBody,
     @GetUser() actor: AuthUser,
-  ): Promise<AbsenceSettings> {
+  ) {
     return this.settingsService.update(dto, actor);
   }
 
   @Post()
+  @RequirePermissions(Permission.DIRECTORY_READ)
   @Audit({ action: 'absence.create', entity: 'absence' })
   @ApiOperation({ summary: 'Добавить отсутствие (себе или сотруднику — по правам)' })
   @ApiCreatedResponse({ standardSchema: createAbsenceResultSchema })
@@ -242,11 +233,12 @@ export class AbsencesController {
     })
     dto: CreateAbsenceBody,
     @GetUser() actor: AuthUser,
-  ): Promise<CreateAbsenceResult> {
+  ) {
     return this.absences.create(dto, actor);
   }
 
   @Patch(':id')
+  @RequirePermissions(Permission.DIRECTORY_READ)
   @Audit({ action: 'absence.update', entity: 'absence' })
   @ApiOperation({ summary: 'Изменить отсутствие: даты, причину, статус, заместителя' })
   @ApiParam(ABSENCE_ID_PARAM)
@@ -262,7 +254,7 @@ export class AbsencesController {
     dto: UpdateAbsenceBody,
     @GetUser() actor: AuthUser,
     @Req() request: FastifyRequest,
-  ): Promise<Absence> {
+  ) {
     return this.absences.update(id, dto, actor, {
       onNoop: () => {
         // Семантический no-op (поля не изменились) не должен писать ложную запись аудита.
@@ -289,7 +281,7 @@ export class AbsencesController {
     })
     dto: ApproveAbsenceBody,
     @GetUser() actor: AuthUser,
-  ): Promise<ApproveAbsenceResult> {
+  ) {
     return this.approvalService.approve(id, dto, actor);
   }
 
@@ -311,12 +303,13 @@ export class AbsencesController {
     })
     dto: RejectAbsenceBody,
     @GetUser() actor: AuthUser,
-  ): Promise<Absence> {
+  ) {
     return this.approvalService.reject(id, dto, actor);
   }
 
   @Delete(':id')
   @HttpCode(204)
+  @RequirePermissions(Permission.DIRECTORY_READ)
   @Audit({ action: 'absence.delete', entity: 'absence' })
   @ApiOperation({ summary: 'Удалить отсутствие' })
   @ApiParam(ABSENCE_ID_PARAM)

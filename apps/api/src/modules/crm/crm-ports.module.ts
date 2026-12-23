@@ -1,5 +1,6 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
+import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { CounterpartiesRepository } from './counterparties/counterparties.repository.js';
 import { ContactsRepository } from './contacts/contacts.repository.js';
 import { CounterpartyFieldValuesProvider } from './ports/counterparty-field-values.provider.js';
@@ -15,6 +16,7 @@ import { COUNTERPARTY_READER } from './ports/counterparty-reader.port.js';
  * наружу не экспортируются.
  */
 @Module({
+  imports: [forwardRef(() => ProjectsPortsModule)],
   providers: [
     CounterpartiesRepository,
     ContactsRepository,

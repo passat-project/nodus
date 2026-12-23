@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CardHeaderActionsContext } from '../../../app/shell/card-header-actions.js';
+import { openProjectFolderViaBridge } from '../../../shared/lib/card-bridge.js';
 import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 
 const PROJECT = {
@@ -110,5 +111,22 @@ describe('ProjectCard: «О проекте» и системная раскла�
     fireEvent.click(screen.getByRole('tab', { name: /О проекте/ }));
     expect(screen.getByText('О проекте — содержимое')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Соединить области' })).not.toBeNull();
+  });
+
+  it('переход к папке через openProjectFolderViaBridge переключает открытую карточку на вкладку Структура', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1200);
+    render(
+      <CardHeaderActionsContext.Provider value={document.body}>
+        <ProjectCard projectId="p1" />
+      </CardHeaderActionsContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /Задачи/ }));
+    const [, right] = screen.getAllByRole('tablist');
+    expect(right?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('Задачи');
+
+    act(() => {
+      openProjectFolderViaBridge('p1', 'node-42');
+    });
+    expect(right?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('Структура');
   });
 });

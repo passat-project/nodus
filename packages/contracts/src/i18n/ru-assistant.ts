@@ -80,6 +80,12 @@ export const assistantStrings = {
   actionCancelled: 'Отменено',
   actionUndone: 'Отменено — созданное удалено',
   actionFailed: 'Не выполнено',
+  actionFieldTruncated: (shown: number, total: number): string =>
+    `Показаны первые ${shown} из ${total} символов`,
+  actionFieldStillTruncated: (shown: number, total: number): string =>
+    `Показаны первые ${shown} из ${total} символов — остальное не помещается в карточку`,
+  actionFieldExpand: 'Показать полностью',
+  actionFieldCollapse: 'Свернуть',
   actionExecuteError: 'Не удалось выполнить действие',
   actionCancelError: 'Не удалось отменить действие',
   actionUndoError: 'Не удалось отменить выполненное',

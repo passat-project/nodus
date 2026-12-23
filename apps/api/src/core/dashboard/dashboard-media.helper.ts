@@ -249,6 +249,7 @@ export async function pruneOrphanedReportFiles(
 /**
  * Копирует привязки `report_files` при дублировании отчёта или копировании Главной (C7):
  * `skipDuplicates: true` и композитный ключ исключают ошибки уникальности.
+ * Если передан `allowedFileIds`, копируются только файлы, реально присутствующие в документе.
  */
 export async function cloneReportFileBindings(
   tx: TransactionClient,
@@ -256,9 +257,15 @@ export async function cloneReportFileBindings(
   fromOwnerId: string,
   toOwnerId: string,
   actorId: string,
+  allowedFileIds?: ReadonlySet<string>,
 ): Promise<void> {
+  if (allowedFileIds && allowedFileIds.size === 0) return;
   const rows = await tx.reportFile.findMany({
-    where: { ownerScope: fromScope, ownerId: fromOwnerId },
+    where: {
+      ownerScope: fromScope,
+      ownerId: fromOwnerId,
+      ...(allowedFileIds ? { fileId: { in: [...allowedFileIds] } } : {}),
+    },
     select: { fileId: true },
   });
   if (rows.length === 0) return;

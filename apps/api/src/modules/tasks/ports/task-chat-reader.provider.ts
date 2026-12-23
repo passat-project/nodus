@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { TASK_EVENTS, type TaskRef } from '@nodus/contracts';
+import type { TaskRef } from '@nodus/contracts';
 
-import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -20,8 +19,10 @@ import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
 import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
+import { joinTaskAsObserverTx } from './task-chat-join.helper.js';
 import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
 
 /** Реализация read-порта задач для чата (таблицы задач — через репозиторий
@@ -57,6 +58,10 @@ export class TaskChatReaderProvider implements TaskChatReader {
     // не должны попадать в беседу задачи и видеть системные строки (#1676).
     if (this.projects && task.projectId) {
       userIds = await filterSecretProjectAudience(this.projects, task.projectId, userIds);
+    }
+    // Деактивированные/удалённые сотрудники не включаются в состав чата (#1711).
+    if (this.userProfiles && userIds.length > 0) {
+      userIds = await this.userProfiles.filterActiveUserIds(userIds);
     }
     return {
       creatorId: task.creatorId,
@@ -122,6 +127,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
    *  же видимость, что список задач, — конфиденциальная вне участия и
    *  скрытый секретный проект не открывают чат через поиск. */
   async deciderTaskIds(userId: string): Promise<string[]> {
+    if (this.flags && !(await this.flags.isEnabled('tasks'))) return [];
     const candidates = await this.deciders.taskIdsFor(userId);
     if (candidates.length === 0) return [];
     const viewer = await this.viewers.resolve({ id: userId, permissions: [] });
@@ -142,11 +148,33 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return taskAccess(actorRoles(task, user.id), user.permissions).canManageParticipants;
   }
 
-  /** Возвращает id конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264). */
-  confidentialTaskIds(taskIds: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
-    return tx
-      ? this.reads.findConfidentialIds(taskIds, tx)
-      : this.reads.findConfidentialIds(taskIds);
+  /**
+   * Возвращает id конфиденциальных, удалённых, отсутствующих задач ИЛИ задач секретных проектов
+   * из пачки (fail-closed, ADR-0050, #1251, #1264, #1709).
+   */
+  async confidentialTaskIds(
+    taskIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    if (typeof this.reads.findNonConfidentialWithProject !== 'function') {
+      return tx
+        ? this.reads.findConfidentialIds(unique, tx)
+        : this.reads.findConfidentialIds(unique);
+    }
+    const nonConf = await this.reads.findNonConfidentialWithProject(unique, tx);
+    const secretProjectIds = await loadSecretProjectIdsFailClosed(
+      this.projects,
+      nonConf.map((row) => row.projectId),
+      tx,
+    );
+    const allowedIds = new Set(
+      nonConf
+        .filter((row) => row.projectId === null || !secretProjectIds.has(row.projectId))
+        .map((row) => row.id),
+    );
+    return new Set(unique.filter((id) => !allowedIds.has(id)));
   }
 
   /** Возвращает id мягко удалённых или отсутствующих задач из пачки (#1264). */
@@ -236,54 +264,63 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return !restricted.includes(row.typeId);
   }
 
+  /**
+   * Батчево определяет задачи, которые нельзя показывать не-участникам в
+   * «Ленте» и «Витрине» проекта: конфиденциальные, удалённые/отсутствующие,
+   * задачи секретных проектов и задачи ограниченных типов (`restricted`, #1711).
+   */
+  async nonPublicTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const denied = await this.confidentialTaskIds(unique);
+    const remaining = unique.filter((id) => !denied.has(id));
+    if (remaining.length === 0) return denied;
+    // Fail-closed: без Prisma или каталога ограниченных типов считаем задачи непубличными.
+    if (!this.prisma || !this.catalog?.restrictedTaskTypeIds) {
+      return new Set(unique);
+    }
+    const [restricted, rows] = await Promise.all([
+      this.catalog.restrictedTaskTypeIds(),
+      this.prisma.task.findMany({
+        where: { id: { in: remaining }, deletedAt: null },
+        select: { id: true, typeId: true, confidential: true },
+      }),
+    ]);
+    const restrictedSet = new Set(restricted);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of remaining) {
+      const row = byId.get(id);
+      if (!row || row.confidential || restrictedSet.has(row.typeId)) {
+        denied.add(id);
+      }
+    }
+    return denied;
+  }
+
   async joinAsObserver(
     taskId: string,
     actor: { id: string; permissions: readonly string[] },
+    expectedProjectId?: string,
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
+    if (!this.catalog?.restrictedTaskTypeIds) return 'forbidden';
     const viewer = await this.viewers.resolve(actor);
     const visible = await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
     if (!visible) return 'forbidden';
-    // Блокируем строку задачи `FOR UPDATE`, чтобы исключить TOCTOU при параллельном
-    // включении `confidential`, закрытии или удалении задачи (#456).
-    return this.prisma.$transaction(async (tx) => {
-      const [locked] = await tx.$queryRaw<
-        {
-          creator_id: string;
-          assignee_id: string;
-          confidential: boolean;
-          system_state: string;
-          deleted_at: Date | null;
-        }[]
-      >(Prisma.sql`
-        SELECT creator_id, assignee_id, confidential, system_state, deleted_at
-        FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE
-      `);
-      if (!locked || locked.deleted_at !== null || locked.confidential) return 'forbidden';
-      const existing = await tx.taskParticipant.findUnique({
-        where: { taskId_userId: { taskId, userId: actor.id } },
-        select: { userId: true },
-      });
-      if (locked.creator_id === actor.id || locked.assignee_id === actor.id || existing) {
-        return 'already_member';
-      }
-      if (locked.system_state === 'closed') return 'forbidden';
-      await tx.taskParticipant.upsert({
-        where: { taskId_userId: { taskId, userId: actor.id } },
-        create: { taskId, userId: actor.id, role: 'observer', muted: false },
-        update: {},
-      });
-      if (this.eventBus) {
-        await this.eventBus.emit(
-          tx,
-          TASK_EVENTS.PARTICIPANTS_CHANGED,
-          { taskId, addedUserIds: [actor.id], removedUserIds: [] },
-          { actorId: actor.id, aggregateType: 'task', aggregateId: taskId },
-        );
-      }
-      return 'joined';
-    });
+    const restrictedTypeIds = new Set(await this.catalog.restrictedTaskTypeIds());
+    // Блокируем строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711).
+    return this.prisma.$transaction((tx) =>
+      joinTaskAsObserverTx(
+        tx,
+        this.eventBus,
+        taskId,
+        actor.id,
+        restrictedTypeIds,
+        expectedProjectId,
+        this.projects,
+      ),
+    );
   }
 
   /** Идентификаторы файлов с активной привязкой к живым задачам (`detached_at IS NULL`, #495). */

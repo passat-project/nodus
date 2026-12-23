@@ -8,7 +8,7 @@ import {
 
 import { defineTool } from '../tool-definition.js';
 import type { ToolActionField, ToolContext } from '../tool-definition.js';
-import { asArray, asRecord, asTyped, clip, nameOf, str } from '../projections.js';
+import { asArray, asRecord, asTyped, nameOf, str } from '../projections.js';
 import { field, fieldsOf, humanDate, shortId, userName } from './write-cards.js';
 import { projectsCreateMeta } from './meta/projects-create.meta.js';
 
@@ -177,7 +177,7 @@ export const projectsCreateTool = defineTool({
           [humanDate(input.startDate), humanDate(input.endDate)].filter(Boolean).join(' — ') ||
             null,
         ),
-        field('Описание', input.description ? clip(input.description, 400) : null),
+        field('Описание', input.description),
         field(
           'Атрибуты',
           input.customFields && Object.keys(input.customFields).length > 0

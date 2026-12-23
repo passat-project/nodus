@@ -58,14 +58,20 @@ function view(
   type: CustomFieldDefinition['type'],
   value: unknown,
   refs: CustomFieldRef[] = [],
-  props: { interactive?: boolean; wrap?: boolean; compact?: boolean } = {},
+  props: { interactive?: boolean; wrap?: boolean; compact?: boolean; multiple?: boolean } = {},
 ) {
+  const { multiple, ...rest } = props;
   return render(
     <CustomFieldValueView
-      definition={definition(type, type === 'number' ? { settings: { precision: 2 } } : {})}
+      definition={definition(type, {
+        settings: {
+          ...(type === 'number' ? { precision: 2 } : {}),
+          ...(multiple ? { multiple: true } : {}),
+        },
+      })}
       value={value as never}
       refs={refsById(refs)}
-      {...props}
+      {...rest}
     />,
   );
 }
@@ -168,9 +174,12 @@ describe('варианты списков (Р6 #631)', () => {
     expect(screen.getByText(ui.customFields.block.unavailable)).toBeTruthy();
   });
 
-  it('multienum — чипы; затёртый id — недоступная запись', () => {
-    view('multienum', [withColor.id, '55000000-0000-4000-8000-0000000000ff'], [withColor]);
+  it('enum с multiple — 1 чип + +1, в поповере — все выбранные и затёртый id', () => {
+    view('enum', [withColor.id, '55000000-0000-4000-8000-0000000000ff'], [withColor], {
+      multiple: true,
+    });
     expect(screen.getByText('Проектирование')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '+1' }));
     expect(screen.getByText(ui.customFields.block.unavailable)).toBeTruthy();
   });
 });
@@ -219,11 +228,12 @@ describe('ссылки на записи (Р5)', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('users — имена всех выбранных', () => {
+  it('user с multiple — 1 чип + +1, по клику на +1 видны все выбранные', () => {
     const first = ref('55000000-0000-4000-8000-0000000000ae');
     const second = ref('55000000-0000-4000-8000-0000000000af');
-    view('users', [first.id, second.id], [first, second]);
+    view('user', [first.id, second.id], [first, second], { multiple: true });
     expect(screen.getByText(first.name!)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '+1' }));
     expect(screen.getByText(second.name!)).toBeTruthy();
   });
 });
@@ -287,29 +297,29 @@ describe('ссылка или путь (Р11)', () => {
     const openUncPath = vi.fn(async () => undefined);
     const revealUncPath = vi.fn(async () => undefined);
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath,
       revealUncPath,
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
     const path = '\\\\FS01\\Projects\\план.pdf';
 
     view('link', path);
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.value.openPath }));
-    await vi.waitFor(() => expect(openUncPath).toHaveBeenCalledWith(path, ['\\\\FS01\\Projects']));
+    await vi.waitFor(() => expect(openUncPath).toHaveBeenCalledWith(path));
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.value.revealPath }));
-    await vi.waitFor(() =>
-      expect(revealUncPath).toHaveBeenCalledWith(path, ['\\\\FS01\\Projects']),
-    );
+    await vi.waitFor(() => expect(revealUncPath).toHaveBeenCalledWith(path));
   });
 
   it('исполняемый файл — только «Показать в папке»', () => {
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath: vi.fn(async () => undefined),
       revealUncPath: vi.fn(async () => undefined),
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
 
@@ -320,10 +330,11 @@ describe('ссылка или путь (Р11)', () => {
 
   it('чужой сервер — копирование и подсказка «Сервер не разрешён»', () => {
     window.nodusDesktop = {
-      shellVersion: '1.0.21',
+      shellVersion: '1.0.39',
       platform: 'windows',
       openUncPath: vi.fn(async () => undefined),
       revealUncPath: vi.fn(async () => undefined),
+      syncFileServersPolicy: vi.fn(async () => undefined),
     } as never;
     useFileServersStore.setState({ servers: ['\\\\FS01\\Projects'], loaded: true });
 

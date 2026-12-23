@@ -146,9 +146,16 @@ export function KbSpaceAccessSection({
                 </SelectTrigger>
                 <SelectContent position="popper">
                   <SelectItem value="restricted">{t.accessModeRestricted}</SelectItem>
-                  <SelectItem value="all">{t.accessModeAll}</SelectItem>
+                  <SelectItem value="all" disabled={readMode === 'restricted'}>
+                    {t.accessModeAll}
+                  </SelectItem>
                 </SelectContent>
               </Select>
+              {readMode === 'restricted' ? (
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  {t.restrictedEditHint}
+                </p>
+              ) : null}
             </div>
           </div>
 

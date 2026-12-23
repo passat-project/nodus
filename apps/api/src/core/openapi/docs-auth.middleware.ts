@@ -21,11 +21,28 @@ export interface DocsAuthHookOptions {
 }
 
 /**
+ * Декодирует percent-encoding посегментно: один битый `%GG` в соседнем сегменте
+ * не срывает декодирование остальных сегментов пути (защита от обходов фильтров).
+ */
+export function decodePathSegments(pathname: string): string {
+  return pathname
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join('/');
+}
+
+/**
  * Извлекает и нормализует путь URL синхронно с роутером Fastify (`find-my-way`, W17-14):
  * - извлекает `pathname` из absolute-form (`GET http://host/api/docs-json`);
  * - отрезает `?query` и `#fragment` ДО percent-декодирования (как `find-my-way`,
  *   иначе `/api/%64ocs-json#%` падал бы в `URIError` и обходил проверку);
- * - декодирует `%xx` один раз и сжимает повторяющиеся слэши.
+ * - декодирует `%xx` посегментно один раз и сжимает повторяющиеся слэши.
  */
 export function normalizeRequestPath(url: string | undefined): string {
   if (!url) return '';
@@ -38,13 +55,7 @@ export function normalizeRequestPath(url: string | undefined): string {
     }
   }
   const withoutQueryOrHash = raw.split(/[?#]/, 1)[0] ?? '';
-  let decoded = withoutQueryOrHash;
-  try {
-    decoded = decodeURIComponent(withoutQueryOrHash);
-  } catch {
-    // malformed percent-encoding — остаётся сырым
-  }
-  return decoded.replace(/\/+/g, '/');
+  return decodePathSegments(withoutQueryOrHash).replace(/\/+/g, '/');
 }
 
 /** Проверяет, относится ли запрос к маршрутам OpenAPI (`/api/docs*`). */

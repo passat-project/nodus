@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   filtersStrings,
   isActorToken,
@@ -20,6 +21,7 @@ import { DateTimePicker } from '../ui/date-time-picker.js';
 import { SubjectPicker } from '../ui/subject-picker/subject-picker-popover.js';
 import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 import { FilterCombobox } from './filter-combobox.js';
+import { FilterMultiSelect } from './filter-multi-select.js';
 import { dateToDay, dayToDate } from './filter-field-operators.js';
 import type { FilterFieldDef } from './list-filters.js';
 
@@ -30,13 +32,19 @@ import type { FilterFieldDef } from './list-filters.js';
 export function RuleValueEditor<T>({
   rule,
   def,
+  disabled = false,
   onChange,
 }: {
   rule: FilterRule;
   def?: FilterFieldDef<T>;
+  /** Блокировка интерактивности в режиме только чтения (#1749). */
+  disabled?: boolean;
   onChange: (next: FilterRule) => void;
 }) {
   const s = filtersStrings;
+  const wrapDisabled = (node: ReactNode) =>
+    disabled ? <div className="pointer-events-none opacity-60">{node}</div> : node;
+
   if (rule.op === 'empty' || rule.op === 'not_empty') {
     return <span className="px-2 text-sm text-muted-foreground">{s.operators[rule.op]}</span>;
   }
@@ -51,6 +59,7 @@ export function RuleValueEditor<T>({
       <div className="flex items-center gap-1.5">
         <Select
           value={val.preset}
+          disabled={disabled}
           onValueChange={(p) => {
             const preset = p as RelativeDatePreset;
             const withDays = preset === 'last_n_days' || preset === 'next_n_days';
@@ -76,6 +85,7 @@ export function RuleValueEditor<T>({
             type="number"
             min={1}
             max={365}
+            disabled={disabled}
             value={val.days ?? 14}
             onChange={(e) =>
               onChange({
@@ -99,12 +109,12 @@ export function RuleValueEditor<T>({
       : isActorToken(rule.value)
         ? [rule.value]
         : [];
-    return (
+    return wrapDisabled(
       <SubjectPicker
         tokens={arr as ActorToken[]}
         ariaLabel={def.label}
         onChange={(nextTokens) => onChange({ ...rule, value: nextTokens })}
-      />
+      />,
     );
   }
 
@@ -114,25 +124,41 @@ export function RuleValueEditor<T>({
       : typeof rule.value === 'string'
         ? [rule.value]
         : [];
-    return (
+    return wrapDisabled(
       <EntityRefFilterPicker
         refKind={def.refKind}
         registryId={def.refRegistryId}
         selectedIds={ids}
         ariaLabel={def.label}
         onChange={(nextIds) => onChange({ ...rule, value: nextIds })}
-      />
+      />,
     );
   }
 
   if (def?.type === 'select') {
+    if ((rule.op === 'in' || rule.op === 'not_in') && !def.booleanValue) {
+      const selectedValues = Array.isArray(rule.value)
+        ? rule.value.filter((x): x is string => typeof x === 'string')
+        : typeof rule.value === 'string' && rule.value.length > 0
+          ? [rule.value]
+          : [];
+      return (
+        <FilterMultiSelect
+          options={def.options ?? []}
+          values={selectedValues}
+          disabled={disabled}
+          onChange={(nextValues) => onChange({ ...rule, value: nextValues })}
+          ariaLabel={def.label}
+        />
+      );
+    }
     const strVal =
       typeof rule.value === 'boolean'
         ? String(rule.value)
         : typeof rule.value === 'string'
           ? rule.value
           : undefined;
-    return (
+    return wrapDisabled(
       <FilterCombobox
         options={def.options ?? []}
         value={strVal}
@@ -143,14 +169,14 @@ export function RuleValueEditor<T>({
           })
         }
         ariaLabel={def.label}
-      />
+      />,
     );
   }
 
   if (def?.type === 'dateRange') {
     if (rule.op === 'between') {
       const b = (rule.value ?? {}) as BetweenValue;
-      return (
+      return wrapDisabled(
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">
             <DateTimePicker
@@ -172,10 +198,10 @@ export function RuleValueEditor<T>({
               onChange={(d) => onChange({ ...rule, value: { ...b, to: dateToDay(d) } })}
             />
           </div>
-        </div>
+        </div>,
       );
     }
-    return (
+    return wrapDisabled(
       <DateTimePicker
         withTime={false}
         format="full"
@@ -183,7 +209,7 @@ export function RuleValueEditor<T>({
         placeholder={s.panel.exactDate}
         value={dayToDate(typeof rule.value === 'string' ? rule.value : undefined)}
         onChange={(d) => onChange({ ...rule, value: dateToDay(d) })}
-      />
+      />,
     );
   }
 
@@ -194,6 +220,7 @@ export function RuleValueEditor<T>({
         <div className="flex items-center gap-1">
           <Input
             type="number"
+            disabled={disabled}
             value={typeof b.from === 'number' ? b.from : ''}
             onChange={(e) =>
               onChange({
@@ -206,6 +233,7 @@ export function RuleValueEditor<T>({
           />
           <Input
             type="number"
+            disabled={disabled}
             value={typeof b.to === 'number' ? b.to : ''}
             onChange={(e) =>
               onChange({
@@ -222,6 +250,7 @@ export function RuleValueEditor<T>({
     return (
       <Input
         type="number"
+        disabled={disabled}
         value={typeof rule.value === 'number' ? rule.value : ''}
         onChange={(e) =>
           onChange({
@@ -237,6 +266,7 @@ export function RuleValueEditor<T>({
 
   return (
     <Input
+      disabled={disabled}
       value={typeof rule.value === 'string' ? rule.value : ''}
       onChange={(e) => onChange({ ...rule, value: e.target.value || undefined })}
       placeholder={s.advanced.enterValue}

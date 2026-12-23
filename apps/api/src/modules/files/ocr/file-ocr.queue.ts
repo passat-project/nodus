@@ -55,17 +55,31 @@ export class FileOcrQueue implements OnModuleDestroy {
     this.logger.setContext(FileOcrQueue.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
+    // Продюсер fail-fast: сбой Redis не должен подвешивать EventDispatcher или triage-воркер (#1709).
     this.connection = createRedisClient(url, 'api:bull:file-ocr', {
-      maxRetriesPerRequest: null,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
     });
     this.queue = new Queue(FILE_OCR_QUEUE, {
       connection: this.connection,
       prefix: FILE_OCR_QUEUE_PREFIX,
     });
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (err) => {
+        this.logger.warn({ err }, 'Ошибка Redis-соединения очереди OCR');
+      });
+    }
   }
 
   /** Best-effort постановка первичного анализа и маршрутизации файла. */
   async enqueueTriage(fileId: string, sourceKind: OcrSourceKind, version?: number): Promise<void> {
+    if (this.connection.status && this.connection.status !== 'ready') {
+      this.logger.warn(
+        { fileId, sourceKind, version, status: this.connection.status },
+        'Пропуск triage-задачи OCR: Redis не готов',
+      );
+      return;
+    }
     const jobId =
       version !== undefined ? `ocr-triage-${fileId}-v${version}` : `ocr-triage-${fileId}`;
     const priority = priorityForSource(this.config, sourceKind);
@@ -95,8 +109,22 @@ export class FileOcrQueue implements OnModuleDestroy {
     }
   }
 
-  /** Best-effort постановка пачки страниц на OCR с явным приоритетом (Fast-Track или хвост). */
-  async enqueueChunk(data: Omit<FileOcrChunkJobData, 'kind'>, priority: number): Promise<void> {
+  /** Постановка пачки страниц на OCR с явным приоритетом (Fast-Track или хвост).
+   *  При `throwOnError: true` пробрасывает ошибку Redis, чтобы BullMQ повторил triage (#1709). */
+  async enqueueChunk(
+    data: Omit<FileOcrChunkJobData, 'kind'>,
+    priority: number,
+    opts?: { throwOnError?: boolean },
+  ): Promise<void> {
+    if (this.connection.status && this.connection.status !== 'ready') {
+      const err = new Error(`Redis не готов для постановки OCR-чанка (${this.connection.status})`);
+      this.logger.warn(
+        { fileId: data.fileId, version: data.version, pages: data.pages, err },
+        'Пропуск пачки страниц OCR: Redis не готов',
+      );
+      if (opts?.throwOnError) throw err;
+      return;
+    }
     const first = data.pages[0] ?? 1;
     const last = data.pages[data.pages.length - 1] ?? first;
     const jobId = `ocr-chunk-${data.fileId}-v${data.version}-p${first}-${last}`;
@@ -123,6 +151,7 @@ export class FileOcrQueue implements OnModuleDestroy {
         { fileId: data.fileId, version: data.version, pages: data.pages, err: error },
         'Постановка пачки страниц OCR в очередь не удалась',
       );
+      if (opts?.throwOnError) throw error;
     }
   }
 

@@ -5,6 +5,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 import { formatTime, shortPersonName } from '../lib/format.js';
 import { useAuthStore } from '../auth-store.js';
 import { cachedConversation, useConversations } from './chat-queries.js';
@@ -136,7 +137,10 @@ function ViewsPopupBody({ viewers }: { viewers: UserRef[] }) {
               decorative
               className="size-6 shrink-0"
             />
-            <span className="min-w-0 truncate text-sm">{shortPersonName(viewer.displayName)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {shortPersonName(viewer.displayName)}
+            </span>
+            <UserDeactivatedBadge user={viewer} />
           </span>
         ))}
       </div>

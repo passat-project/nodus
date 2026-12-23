@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { counterpartyRelationsKeys } from '../api/counterparty-relations.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { counterpartiesKeys } from '../counterparties/keys.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 import { pushProjectKeys } from './project-invalidation.js';
 
@@ -75,5 +77,12 @@ describe('pushProjectKeys — адресные события проекта (#6
     const roster = batcherOf();
     pushProjectKeys(roster.batcher, 'project.roster_synced', { projectId: 'p1' });
     expect(roster.keys).toContain(typesKey);
+  });
+
+  it('инвалидирует проекты заказчика и счётчики контрагентов (W14-15)', () => {
+    const { batcher, keys } = batcherOf();
+    pushProjectKeys(batcher, 'project.created', { projectId: 'p1' });
+    expect(keys).toContain(JSON.stringify(counterpartyRelationsKeys.projectsByClientAll()));
+    expect(keys).toContain(JSON.stringify(counterpartiesKeys.all));
   });
 });

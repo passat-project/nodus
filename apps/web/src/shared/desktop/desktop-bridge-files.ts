@@ -1,44 +1,47 @@
 import {
   downloadEntrySchema,
+  fileServersPolicySnapshotSchema,
   type DownloadEntry,
   type DownloadProgressEvent,
   type DownloadStartedEvent,
+  type FileServersPolicySnapshot,
 } from '@nodus/contracts';
 
 import { getDesktopBridge } from './desktop-bridge-global.js';
 
 /**
- * Файлы и пути через мост: UNC-команды файлового сервера (#558) и реестр
- * загрузок оболочки (#1038, #1358). Секция вынесена из desktop-bridge (лимит
+ * Файлы и пути через мост: UNC-команды файлового сервера (#558, W15-01) и реестр
+ * загрузок оболочки (#1038, #1358, W15-09). Секция вынесена из desktop-bridge (лимит
  * строк, I5); фан-аут живых событий старта/прогресса/финиша — здесь, мост
  * дёргает их из `bindDesktopShellEvents`.
  */
 
 /**
  * Итог команды пути (#558): `done` — оболочка открыла/показала; `unavailable`
- * — браузер или старая оболочка без команды (веб оставляет «Скопировать
- * путь»); `error` — стабильный код отказа Rust (`not_found`,
+ * — браузер или старая оболочка без актуального протокола команд (веб оставляет
+ * «Скопировать путь»); `error` — стабильный код отказа Rust (`not_found`,
  * `server_not_allowed`, `reveal_only`, …) для понятного сообщения.
  */
 export type DesktopUncPathResult =
   { status: 'done' } | { status: 'unavailable' } | { status: 'error'; code: string };
 
 /**
- * Итог открытия скачанного файла (#1358): `done` — системное приложение
- * открыло файл; `reveal_only` — расширение в списке запрещённых к запуску;
- * `error` — файл удалён/перемещён/не открылся; `unavailable` — браузер или
- * старая оболочка без команды `downloadOpen`.
+ * Итог открытия скачанного файла (#1358, W15-07): `done` — системное приложение
+ * открыло файл; `reveal_only` — формат не входит в разрешённый перечень прямого
+ * открытия; `error` — файл удалён/перемещён/не открылся; `unavailable` — браузер
+ * или старая оболочка без команды `downloadOpen`.
  */
 export type DesktopDownloadOpenResult =
   { status: 'done' } | { status: 'reveal_only' } | { status: 'error' } | { status: 'unavailable' };
 
-/** Есть ли в установленной оболочке команды пути (старая — нет). */
+/** Есть ли в установленной оболочке актуальные команды пути (с доверенной политикой серверов). */
 export function desktopPathCommandsAvailable(): boolean {
   const bridge = getDesktopBridge();
   return (
     bridge !== null &&
     typeof bridge.openUncPath === 'function' &&
-    typeof bridge.revealUncPath === 'function'
+    typeof bridge.revealUncPath === 'function' &&
+    typeof bridge.syncFileServersPolicy === 'function'
   );
 }
 
@@ -49,33 +52,47 @@ function errorCodeFrom(error: unknown): string {
 }
 
 /**
- * Открыть файл с сетевого сервера системным приложением (#558). Список
- * разрешённых папок приходит из «Настроек портала»; Rust независимо
- * проверяет путь и принадлежность списку — мост не доверяет веб-контенту.
+ * Передать в оболочку подписанный снимок разрешённых файловых серверов (W15-01).
+ * Оболочка проверяет криптографическую подпись и срок действия самостоятельно.
  */
-export async function desktopOpenUncPath(
-  path: string,
-  servers: readonly string[],
-): Promise<DesktopUncPathResult> {
+export async function desktopSyncFileServersPolicy(
+  snapshot: FileServersPolicySnapshot,
+): Promise<boolean> {
   const bridge = getDesktopBridge();
-  if (!bridge || typeof bridge.openUncPath !== 'function') return { status: 'unavailable' };
+  if (!bridge || typeof bridge.syncFileServersPolicy !== 'function') return false;
+  const parsed = fileServersPolicySnapshotSchema.safeParse(snapshot);
+  if (!parsed.success) return false;
   try {
-    await bridge.openUncPath(path, [...servers]);
+    await bridge.syncFileServersPolicy(parsed.data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Открыть файл с сетевого сервера системным приложением (#558, W15-01).
+ * Оболочка сверяет путь с доверенной политикой серверов и разрешённым перечнем форматов.
+ */
+export async function desktopOpenUncPath(path: string): Promise<DesktopUncPathResult> {
+  if (!desktopPathCommandsAvailable()) return { status: 'unavailable' };
+  const bridge = getDesktopBridge();
+  if (!bridge?.openUncPath) return { status: 'unavailable' };
+  try {
+    await bridge.openUncPath(path);
     return { status: 'done' };
   } catch (error) {
     return { status: 'error', code: errorCodeFrom(error) };
   }
 }
 
-/** Показать файл в проводнике с выделением (#558). */
-export async function desktopRevealUncPath(
-  path: string,
-  servers: readonly string[],
-): Promise<DesktopUncPathResult> {
+/** Показать файл в проводнике с выделением (#558, W15-01). */
+export async function desktopRevealUncPath(path: string): Promise<DesktopUncPathResult> {
+  if (!desktopPathCommandsAvailable()) return { status: 'unavailable' };
   const bridge = getDesktopBridge();
-  if (!bridge || typeof bridge.revealUncPath !== 'function') return { status: 'unavailable' };
+  if (!bridge?.revealUncPath) return { status: 'unavailable' };
   try {
-    await bridge.revealUncPath(path, [...servers]);
+    await bridge.revealUncPath(path);
     return { status: 'done' };
   } catch (error) {
     return { status: 'error', code: errorCodeFrom(error) };
@@ -99,15 +116,24 @@ export async function desktopDownloadsList(): Promise<DownloadEntry[] | null> {
 }
 
 /**
- * «Показать в папке» для записи реестра (#1038): оболочка сама прогоняет
- * путь через гвард каталога «Загрузки». Ложь — браузер, старая оболочка или
- * отказ Rust (путь чужой/файл пропал).
+ * Признак нового протокола реестра загрузок (W15-09): команды `downloadOpen` /
+ * `downloadReveal` принимают UUID `id`, а не абсолютный путь ОС. Установленные
+ * старые оболочки без `clearSessionUi` ожидают `entry.path` — веб мягко сохраняет
+ * совместимость до принудительного обновления оболочки.
  */
-export async function desktopDownloadReveal(path: string): Promise<boolean> {
+export function usesDownloadIdProtocol(): boolean {
+  return typeof getDesktopBridge()?.clearSessionUi === 'function';
+}
+
+/**
+ * «Показать в папке» для записи реестра (#1038, W15-09): новая оболочка получает
+ * идентификатор записи `id`, старая — путь (внутри Rust гвард каталога «Загрузки»).
+ */
+export async function desktopDownloadReveal(target: string): Promise<boolean> {
   const bridge = getDesktopBridge();
   if (!bridge || typeof bridge.downloadReveal !== 'function') return false;
   try {
-    await bridge.downloadReveal(path);
+    await bridge.downloadReveal(target);
     return true;
   } catch {
     return false;
@@ -115,15 +141,15 @@ export async function desktopDownloadReveal(path: string): Promise<boolean> {
 }
 
 /**
- * Открыть скачанный файл системным приложением (#1358): Rust проверяет
- * каталог «Загрузки» и запрещает запуск исполняемых/скриптовых форматов
- * (`reveal_only`).
+ * Открыть скачанный файл системным приложением (#1358, W15-07, W15-09): новая
+ * оболочка резолвит путь по `id`, проверяет каталог «Загрузки» и строгий allowlist
+ * безопасных форматов (остальное — `reveal_only`).
  */
-export async function desktopDownloadOpen(path: string): Promise<DesktopDownloadOpenResult> {
+export async function desktopDownloadOpen(target: string): Promise<DesktopDownloadOpenResult> {
   const bridge = getDesktopBridge();
   if (!bridge || typeof bridge.downloadOpen !== 'function') return { status: 'unavailable' };
   try {
-    await bridge.downloadOpen(path);
+    await bridge.downloadOpen(target);
     return { status: 'done' };
   } catch (error) {
     if (errorCodeFrom(error) === 'reveal_only') return { status: 'reveal_only' };

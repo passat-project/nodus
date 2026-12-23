@@ -6,6 +6,7 @@ import {
   FILE_EVENTS,
   KB_EVENTS,
   PROJECT_EVENTS,
+  SYSTEM_FIELD_IDS,
   TASK_EVENTS,
   type DomainEvent,
 } from '@nodus/contracts';
@@ -42,6 +43,9 @@ const runnerWith = () => {
     removeBySpace: vi.fn().mockResolvedValue(undefined),
     indexMessagesByLetter: vi.fn().mockResolvedValue(undefined),
     indexMessagesByTask: vi.fn().mockResolvedValue(undefined),
+    indexByProject: vi.fn().mockResolvedValue(undefined),
+    indexNodesByProject: vi.fn().mockResolvedValue(undefined),
+    reindexProjectVisibilityCascade: vi.fn().mockResolvedValue(undefined),
   };
   return { index, runner: new SearchIndexRunner(index as never) };
 };
@@ -128,10 +132,10 @@ describe('обработчики outbox → проекция поиска (#952)
     await runner.run(event(KB_EVENTS.SPACE_ARCHIVED, { spaceId: 's1' }));
     await runner.run(event(KB_EVENTS.SPACE_RESTORED, { spaceId: 's1' }));
 
-    expect(index.indexIds).toHaveBeenCalledWith('kb_page', ['p1', 'p2']);
+    expect(index.indexIds).toHaveBeenCalledWith('kb_page', ['p1', 'p2'], { clearTombstones: true });
     expect(index.removeIds).toHaveBeenCalledWith('kb_page', ['p3']);
     expect(index.removeBySpace).toHaveBeenCalledWith('s1');
-    expect(index.indexBySpace).toHaveBeenCalledWith('s1');
+    expect(index.indexBySpace).toHaveBeenCalledWith('s1', { clearTombstones: true });
   });
 
   it('chat.voice_transcribed (#1241): переиндексирует сообщение только при ready', async () => {
@@ -193,5 +197,31 @@ describe('обработчики outbox → проекция поиска (#952)
     await runner.run(event(FILE_EVENTS.TEXT_PURGED, { fileIds: ['f-a', 'f-b'] }));
     expect(index.removeByFileIds).toHaveBeenCalledWith(['f-a', 'f-b']);
     expect(index.indexByFile.mock.calls).toEqual([['f-a'], ['f-b']]);
+  });
+
+  it('смена системного атрибута «Шифр» проекта каскадно переиндексирует задачи проекта (#1774)', async () => {
+    const { index, runner } = runnerWith();
+    await runner.run(
+      event(PROJECT_EVENTS.UPDATED, {
+        projectId: 'p-1',
+        fields: [`cf.${SYSTEM_FIELD_IDS.projectCode}`],
+      }),
+    );
+    expect(index.indexIds).toHaveBeenCalledWith('project', ['p-1']);
+    expect(index.indexByProject).toHaveBeenCalledWith('task', 'p-1');
+
+    index.indexByProject.mockClear();
+    await runner.run(event(PROJECT_EVENTS.UPDATED, { projectId: 'p-2', fields: ['name'] }));
+    expect(index.indexByProject).not.toHaveBeenCalled();
+
+    // При смене visibility каскад уже покрывает задачи — отдельный indexByProject('task') не дублируется.
+    await runner.run(
+      event(PROJECT_EVENTS.UPDATED, {
+        projectId: 'p-3',
+        fields: ['visibility', `cf.${SYSTEM_FIELD_IDS.projectCode}`],
+      }),
+    );
+    expect(index.reindexProjectVisibilityCascade).toHaveBeenCalledWith('p-3');
+    expect(index.indexByProject).not.toHaveBeenCalled();
   });
 });

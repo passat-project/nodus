@@ -31,7 +31,7 @@ function patchLists(
   patch: (definition: CustomFieldDefinition) => CustomFieldDefinition,
 ): void {
   for (const [key, data] of definitionLists(queryClient)) {
-    if (!data) continue;
+    if (!Array.isArray(data)) continue;
     queryClient.setQueryData(
       key,
       data.map((definition) => patch(definition)),

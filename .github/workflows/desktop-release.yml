@@ -47,23 +47,17 @@ jobs:
       # Версия pnpm — из packageManager в package.json (как ci.yml и desktop.yml).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # В signing-job не восстанавливаем общий кэш ветки main (W15-21):
+      # изолируем среду подписи от сторонних/не-signing сборок.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-          cache: pnpm
 
-      # В ЭТОЙ job живёт ключ подписи, поэтому оба действия запинены на коммит
-      # (в desktop.yml они на тегах: смысл rust-toolchain@stable — движущийся
-      # указатель, но там ключа нет). Угон тега или отравленный action здесь =
-      # утечка приватного ключа и подписанные вредоносные обновления на весь
-      # парк. Обновлять пины — Dependabot'ом вместе с остальными actions.
+      # В ЭТОЙ job живёт ключ подписи, поэтому действие запинено на коммит
+      # и собирается без восстановления общего rust-кэша ветки main (W15-21).
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable @ 2026-10-16
         with:
           toolchain: stable
-
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: apps/desktop/src-tauri
 
       # Ставим зависимости только дерева десктопа (@nodus/desktop + contracts/ui):
       # серверные нативные пакеты (argon2 из apps/api) оболочке не нужны и
@@ -112,7 +106,7 @@ jobs:
           # приезжает в скрипт искажённым и валит проверку формата.
           MSYS_NO_PATHCONV: '1'
         run: |
-          node scripts/desktop-manifest.mjs --notes "$NOTES" --url-prefix "/desktop/releases/$VERSION/" --out "$OUT/latest.json"
+          node scripts/desktop-manifest.mjs --notes="$NOTES" --url-prefix="/desktop/releases/$VERSION/" --out="$OUT/latest.json"
           B=apps/desktop/src-tauri/target/release/bundle
           cp "$B/nsis/Nodus_${VERSION}_x64-setup.exe" "$B/nsis/Nodus_${VERSION}_x64-setup.exe.sig" "$OUT/"
           if compgen -G "$B/msi/Nodus_${VERSION}_x64*.msi" > /dev/null; then

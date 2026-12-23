@@ -12,12 +12,14 @@ import { AuthService } from './auth.service.js';
 import { OrgRoleCacheInvalidatorHandler } from './events/org-role-cache-invalidator.handler.js';
 import { RoleAccessChangedHandler } from './events/role-access-changed.handler.js';
 import { PasswordCredentialEventsHandler } from './events/password-credential-events.handler.js';
+import { SessionRevocationEventsHandler } from './events/session-revocation-events.handler.js';
 import { UserDeactivatedHandler } from './events/user-deactivated.handler.js';
 import { UserRolesChangedHandler } from './events/user-roles-changed.handler.js';
 import { IdentityLoader } from './identity.loader.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { LocalAuthProvider } from './local-auth.provider.js';
 import { LoginThrottleService } from './login-throttle.service.js';
+import { RefreshGraceCacheService } from './refresh-grace-cache.service.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService } from './token.service.js';
 
@@ -35,7 +37,8 @@ import { TokenService } from './token.service.js';
     FeatureFlagsModule,
     JwtModule.register({
       secret: getAuthConfig().jwtSecret,
-      signOptions: { expiresIn: getAuthConfig().accessTtlSeconds },
+      signOptions: { algorithm: 'HS256', expiresIn: getAuthConfig().accessTtlSeconds },
+      verifyOptions: { algorithms: ['HS256'] },
     }),
   ],
   controllers: [AuthController],
@@ -52,7 +55,9 @@ import { TokenService } from './token.service.js';
     UserRolesChangedHandler,
     RoleAccessChangedHandler,
     PasswordCredentialEventsHandler,
+    SessionRevocationEventsHandler,
     LoginThrottleService,
+    RefreshGraceCacheService,
     RevokedUsersStore,
     { provide: AUTH_PROVIDER, useClass: LocalAuthProvider },
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },

@@ -15,6 +15,11 @@ import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
+import {
+  activeLetterRosterIds,
+  activeProjectRosterIds,
+  isActiveLetterRosterMember,
+} from '../conversations/roster-active.helper.js';
 import { LetterChatRepository } from './letter-chat.repository.js';
 
 /**
@@ -44,7 +49,7 @@ export class LetterChatService {
   async sync(
     letterId: string,
     actorId: string | null,
-    opts?: { unmuteUserId?: string },
+    opts?: { unmuteUserId?: string; touchIfUnchanged?: boolean },
   ): Promise<string | null> {
     const [preRoster, preEntity] = await Promise.all([
       this.letters.roster(letterId),
@@ -88,7 +93,8 @@ export class LetterChatService {
       const previousProjectId =
         syncRes && typeof syncRes === 'object' ? syncRes.previousProjectId : null;
       const currentSet = new Set(current);
-      const desired = new Set([roster.ownerId, ...roster.members.map((member) => member.userId)]);
+      // Деактивированный владелец (`ownerActive === false`) не возвращается в `desired` (#1711).
+      const desired = new Set(activeLetterRosterIds(roster));
       const added = await this.repo.addMembers(
         tx,
         id,
@@ -128,14 +134,14 @@ export class LetterChatService {
           meta,
         );
       }
-      if (!created && entityChanged) {
+      if (!created && (entityChanged || opts?.touchIfUnchanged)) {
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.CONVERSATION_UPDATED,
           { conversationId: id, letterChanged: true },
           meta,
         );
-        if (entity && previousProjectId !== entity.projectId) {
+        if (entityChanged && entity && previousProjectId !== entity.projectId) {
           await this.emitTransferProjectActivity(
             tx,
             id,
@@ -216,7 +222,7 @@ export class LetterChatService {
     for (const pid of affected) {
       const roster = await this.projects.roster(pid, tx);
       if (!roster) continue;
-      const projectMembers = new Set([roster.managerId, ...roster.memberIds]);
+      const projectMembers = new Set(activeProjectRosterIds(roster));
       const audience = members.filter((uid) => projectMembers.has(uid));
       if (audience.length === 0) continue;
       await this.eventBus.emit(
@@ -263,9 +269,7 @@ export class LetterChatService {
     const roster = (await this.letters.canView(letterId, user))
       ? await this.letters.roster(letterId)
       : null;
-    const member =
-      roster !== null &&
-      (roster.ownerId === user.id || roster.members.some((item) => item.userId === user.id));
+    const member = isActiveLetterRosterMember(roster, user.id);
     const id = member ? await this.sync(letterId, user.id) : null;
     if (!id) throw DomainException.notFound('Letter not found');
     return id;

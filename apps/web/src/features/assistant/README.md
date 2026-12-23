@@ -153,19 +153,22 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 ## Файлы
 
 - `api/assistant-queries.ts` — ключи кэша, сессии и история диалога.
-- `api/assistant-api.ts` — отправка, SSE-подписка, подхват незавершённого
-  прогона, обработчик сброса сессии (AUD-005).
+- `api/assistant-api.ts` — отправка (с проверкой `currentSessionEpoch`), подхват незавершённого
+  прогона, координация с `assistant-run-stream.ts`.
+- `api/assistant-run-stream.ts` + `api/assistant-run-events.ts` — SSE-подписка с проверкой `runId`/эпохи и лимитом пустых переподключений, разбор событий прогона.
 - `api/assistant-actions-api.ts` — решения по карточкам (выполнить/отмена/
   отменить), решения по пачке (`execute-all`/`cancel-all`/`continue`) и
   блокнот агента (#900).
-- `components/assistant-action-card.tsx` — карточка подтверждения записи.
+- `components/assistant-action-card.tsx` — карточка подтверждения записи;
+  усечённые поля показывают «Показаны первые N из M символов» (без учёта
+  многоточия) и раскрываются целиком до подтверждения (#1701).
 - `components/assistant-action-batch.tsx` — полоса пачки над карточками
   («Решено N из M», «Выполнить все», «Отменить все»).
 - `components/assistant-batch-strip.tsx` — липкая строка над композером
   («К карточкам», «Продолжить сейчас»), скрыта пока агент отвечает.
 - `components/assistant-bypass-button.tsx` — байпас: только долгое нажатие.
 - `components/assistant-memory-picker.tsx` — блокнот: список и удаление.
-- `model/assistant-store.ts` — open/width/dragging, activeId, живой буфер прогона.
+- `model/assistant-store.ts` — open/width/dragging, activeId, живой буфер прогона, саморегистрация `registerSessionReset` и изоляция `upsertAction` по `sessionId`/`messageId`.
 - `model/assistant-merge.ts` — слияние серверной истории и живого буфера.
 - `model/assistant-stream.ts` — разбор SSE-кадров и событий прогона.
 - `model/assistant-messages.ts` — маппинг сообщений в канон `ChatMessage`.
@@ -179,7 +182,8 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 - `components/assistant-markdown.tsx` — Markdown ответа (ADR-0045): GFM,
   санитайзер, без изображений, кнопка «Копировать».
 - `components/assistant-card-link.ts` — разбор внутреннего `?cards=kind:<uuid>`
-  для ссылок ответа и строк инструментов (внешний URL и не-UUID отсекаются).
+  и статьи БЗ (канон `/company/kb/pages/<uuid>` или легаси `/kb/pages/<uuid>` —
+  общий разбор `shared/lib/kb-page-link.ts`, #1561); внешний URL и не-UUID отсекаются.
 - `components/assistant-work-log.tsx` — ход работы: раскрыт вживую, одна
   строка-свёртка у готового ответа.
 - `components/assistant-compaction-chip.tsx` — живой чип «Сжатие контекста…» и

@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { NotificationKindGlyph, NotificationKindIcon } from './notification-kind-icon.js';
 import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { presentFeedNotification } from '../model/format-notification.js';
@@ -113,6 +114,7 @@ export function NotificationRow({
                 {view.title}
               </span>
               <span className="ml-auto flex h-[22px] shrink-0 items-center gap-2">
+                {item.actor ? <UserDeactivatedBadge user={item.actor} /> : null}
                 {group.count > 1 ? (
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
                     +{formatCount(group.count - 1)}

@@ -60,6 +60,7 @@ describe('UsersService: деактивация сотрудника', () => {
   const managers = { recomputeUsers: vi.fn(), recomputeDepartments: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
+  const invitations = { revokeActive: vi.fn() };
 
   let service: UsersService;
 
@@ -90,6 +91,10 @@ describe('UsersService: деактивация сотрудника', () => {
       { process: vi.fn() } as never,
       { subordinateIds: vi.fn(), managerChainOf: vi.fn() } as never,
       { refs: vi.fn(), lockRegistry: vi.fn(), prepareUpdate: vi.fn() } as never,
+      undefined,
+      undefined,
+      undefined,
+      invitations as never,
     );
   });
 
@@ -133,6 +138,7 @@ describe('UsersService: деактивация сотрудника', () => {
     await service.deactivateUser('user-1', actor());
 
     expect(users.update).toHaveBeenCalledWith('user-1', { status: 'deactivated' }, 'tx-handle');
+    expect(invitations.revokeActive).toHaveBeenCalledWith('user-1', 'reset', 'tx-handle');
     expect(eventBus.emit).toHaveBeenCalledWith(
       'tx-handle',
       'directory.user.deactivated',

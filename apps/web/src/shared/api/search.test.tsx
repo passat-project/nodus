@@ -5,9 +5,12 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SearchRequest, SearchResponse } from '@nodus/contracts';
 
-vi.mock('../api-client.js', () => ({ api: vi.fn() }));
+vi.mock('../api-client.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api-client.js')>();
+  return { ...actual, api: vi.fn() };
+});
 
-import { api } from '../api-client.js';
+import { ApiError, api } from '../api-client.js';
 import { searchFacets, useSearchHits } from './search.js';
 
 const apiMock = vi.mocked(api);
@@ -111,5 +114,76 @@ describe('useSearchHits — условный placeholderData (#1264)', () => {
     rerender({ req: reqOtherConv });
     expect(result.current.data).toBeUndefined();
     expect(result.current.isPlaceholderData).toBe(false);
+  });
+
+  it('при смене cycle не показывает данные прошлого цикла во время pending, но удерживает внутри текущего cycle', async () => {
+    let resolveNext!: (value: SearchResponse) => void;
+    let resolveCycle2!: (value: SearchResponse) => void;
+    apiMock
+      .mockResolvedValueOnce(makeResponse({ total: 10, facets: { types: { task: 10 } } }) as never)
+      .mockImplementationOnce(
+        () =>
+          new Promise<SearchResponse>((r) => {
+            resolveNext = r;
+          }) as never,
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<SearchResponse>((r) => {
+            resolveCycle2 = r;
+          }) as never,
+      );
+
+    const req1: SearchRequest = { q: 'договор', mode: 'instant', sort: 'relevance', limit: 20 };
+    const req2: SearchRequest = { ...req1, q: 'договор 2' };
+    const req3: SearchRequest = { ...req1, q: 'смета' };
+
+    const { result, rerender } = renderHook(
+      ({ req, enabled, cycle }) => useSearchHits(req, { enabled, cycle }),
+      {
+        initialProps: { req: req1, enabled: true, cycle: 0 },
+        wrapper: createWrapper(),
+      },
+    );
+
+    await waitFor(() => expect(result.current.data?.pages[0]?.total).toBe(10));
+
+    // В рамках того же cycle=0 данные удерживаются как placeholderData при продолжении ввода.
+    rerender({ req: req2, enabled: true, cycle: 0 });
+    expect(result.current.isPlaceholderData).toBe(true);
+    expect(result.current.data?.pages[0]?.total).toBe(10);
+    resolveNext(makeResponse({ total: 4 }));
+    await waitFor(() => expect(result.current.isPlaceholderData).toBe(false));
+
+    // При переходе к cycle=1 старая выдача из cycle=0 НЕ показывается на время pending.
+    rerender({ req: req3, enabled: true, cycle: 1 });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isPlaceholderData).toBe(false);
+
+    resolveCycle2(makeResponse({ total: 7 }));
+    await waitFor(() => expect(result.current.data?.pages[0]?.total).toBe(7));
+  });
+
+  it('не повторяет запрос при 4xx и SEARCH_TIMEOUT', async () => {
+    apiMock.mockRejectedValueOnce(new ApiError('SEARCH_TIMEOUT', 'timeout', 504));
+    const req: SearchRequest = { q: 'таймаут', mode: 'semantic', sort: 'relevance', limit: 25 };
+
+    const { result } = renderHook(() => useSearchHits(req, { enabled: true }), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(apiMock).toHaveBeenCalledTimes(1);
+
+    apiMock.mockClear();
+    apiMock.mockRejectedValueOnce(new ApiError('VALIDATION_FAILED', 'bad query', 400));
+    const reqBad: SearchRequest = { q: 'ошибка', mode: 'instant', sort: 'relevance', limit: 20 };
+
+    const { result: badResult } = renderHook(() => useSearchHits(reqBad, { enabled: true }), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(badResult.current.isError).toBe(true));
+    expect(apiMock).toHaveBeenCalledTimes(1);
   });
 });

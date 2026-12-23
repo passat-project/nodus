@@ -13,12 +13,20 @@ import {
   splitViewFilter,
 } from './list-ext-predicates.js';
 
-/** Минимальное определение атрибута для перевода (тип + валюта). */
-function def(id: string, type: CustomFieldDefinition['type'], currencyId?: string | null) {
+/** Минимальное определение атрибута для перевода (тип + валюта + multiple). */
+function def(
+  id: string,
+  type: CustomFieldDefinition['type'],
+  currencyId?: string | null,
+  multiple?: boolean,
+) {
   return {
     id,
     type,
-    settings: currencyId ? { currencyId } : {},
+    settings: {
+      ...(currencyId ? { currencyId } : {}),
+      ...(multiple ? { multiple: true } : {}),
+    },
     name: id,
   } as CustomFieldDefinition;
 }
@@ -27,8 +35,8 @@ const TEXT = def('11111111-1111-4111-8111-111111111111', 'text');
 const NUMBER = def('22222222-2222-4222-8222-222222222222', 'number');
 const DATE = def('33333333-3333-4333-8333-333333333333', 'date');
 const ENUM = def('44444444-4444-4444-8444-444444444444', 'enum');
-const MULTIENUM = def('55555555-5555-4555-8555-555555555555', 'multienum');
-const USER = def('66666666-6666-4666-8666-666666666666', 'users');
+const MULTIENUM = def('55555555-5555-4555-8555-555555555555', 'enum', null, true);
+const USER = def('66666666-6666-4666-8666-666666666666', 'user', null, true);
 const BOOL = def('77777777-7777-4777-8777-777777777777', 'bool');
 const MONEY_NO_CURRENCY = def('88888888-8888-4888-8888-888888888888', 'money');
 const DEFS = [TEXT, NUMBER, DATE, ENUM, MULTIENUM, USER, BOOL, MONEY_NO_CURRENCY];

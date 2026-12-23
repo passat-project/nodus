@@ -32,8 +32,9 @@ describe('AgentRunnerService: cache-safe сжатие (#1489)', () => {
     expect(types.indexOf('message.completed')).toBeLessThan(types.indexOf('compaction.started'));
     expect(types.indexOf('compaction.started')).toBeLessThan(types.indexOf('compaction.completed'));
     expect(types.indexOf('compaction.completed')).toBeLessThan(types.indexOf('run.completed'));
+    // В поток событий уходят метаданные чекпоинта без полного текста дайджеста.
     expect(events.find((event) => event.type === 'compaction.completed')?.data).toMatchObject({
-      compaction: COMPACTION,
+      compaction: { ...COMPACTION, digest: '' },
     });
     expect(compaction.compactAfterRun).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -148,7 +149,7 @@ describe('AgentRunnerService: cache-safe сжатие (#1489)', () => {
     expect(types.at(-1)).toBe('run.completed');
   });
 
-  it('pre-run safeguard с checkpoint: пустой sourceRows берёт anchor из текущего вопроса', async () => {
+  it('pre-run safeguard с checkpoint: пустой sourceRows не якорится на текущем вопросе', async () => {
     const { runner, bus, compaction } = build([
       [
         { type: 'text.delta', text: 'Ответ.' },
@@ -178,34 +179,19 @@ describe('AgentRunnerService: cache-safe сжатие (#1489)', () => {
       modelId: 'fake-model',
       createdAt: new Date('2026-12-13T09:00:00.000Z'),
     };
-    vi.mocked(compaction.buildHistory)
-      .mockResolvedValueOnce({
-        prior: [
-          { role: 'user', content: 'а'.repeat(320_000) },
-          { role: 'user', content: 'новый вопрос' },
-        ],
-        rows: [currentQuestion],
-        checkpoint: cp,
-      })
-      .mockResolvedValueOnce({ prior: [], rows: [], checkpoint: cp });
-    vi.mocked(compaction.compactBeforeRun).mockResolvedValueOnce({
-      ...COMPACTION,
-      afterMessageId: 'u-current',
-      tokensBefore: 110_000,
+    vi.mocked(compaction.buildHistory).mockResolvedValueOnce({
+      prior: [
+        { role: 'user', content: 'а'.repeat(320_000) },
+        { role: 'user', content: 'новый вопрос' },
+      ],
+      rows: [currentQuestion],
+      checkpoint: cp,
     });
     const eventsDone = drain(bus);
     runner.start(params);
     const events = await eventsDone;
-    expect(events.find((event) => event.type === 'compaction.started')?.data).toMatchObject({
-      afterMessageId: 'u-current',
-    });
-    expect(events.map((event) => event.type)).toContain('compaction.completed');
-    expect(compaction.compactBeforeRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceRows: [],
-        currentQuestion,
-        anchorMessageId: 'u-current',
-      }),
-    );
+    expect(compaction.compactBeforeRun).not.toHaveBeenCalled();
+    expect(events.map((event) => event.type)).not.toContain('compaction.started');
+    expect(events.at(-1)?.type).toBe('run.completed');
   });
 });

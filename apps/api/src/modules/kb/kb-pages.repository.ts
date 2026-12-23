@@ -25,6 +25,16 @@ export type {
   KbTreeNodeRow,
 } from './kb-pages.repository.types.js';
 
+/** Элемент цепочки предков узла дерева БЗ. */
+type KbAncestorRow = {
+  id: string;
+  parentId: string | null;
+  kind: string;
+  title: string;
+  status: string;
+  authorId: string;
+};
+
 /**
  * Единственная точка доступа к таблицам `kb_pages`, `kb_page_revisions` и `kb_page_files` (#1208).
  */
@@ -43,19 +53,23 @@ export class KbPagesRepository {
   async lockPage(
     tx: TransactionClient,
     pageId: string,
-  ): Promise<{ id: string; version: number; updatedById: string; updatedAt: Date } | null> {
+  ): Promise<{
+    id: string;
+    status: string;
+    version: number;
+    updatedById: string;
+    updatedAt: Date;
+  } | null> {
     const rows = await tx.$queryRaw<
-      { id: string; version: number; updated_by_id: string; updated_at: Date }[]
-    >(Prisma.sql`
-      SELECT id, version, updated_by_id, updated_at
-      FROM kb_pages
-      WHERE id = ${pageId}::uuid
-      FOR UPDATE
-    `);
+      { id: string; status: string; version: number; updated_by_id: string; updated_at: Date }[]
+    >(
+      Prisma.sql`SELECT id, status, version, updated_by_id, updated_at FROM kb_pages WHERE id = ${pageId}::uuid FOR UPDATE`,
+    );
     const row = rows[0];
     return row
       ? {
           id: row.id,
+          status: row.status,
           version: row.version,
           updatedById: row.updated_by_id,
           updatedAt: row.updated_at,
@@ -161,29 +175,8 @@ export class KbPagesRepository {
    * Рекурсивным CTE поднимается от `nodeId` вверх к корню базы знаний (включая сам `nodeId`).
    * Используется для проверки циклов, глубины вставки, видимости предков и построения крошек.
    */
-  async ancestorChain(
-    nodeId: string,
-    tx?: TransactionClient,
-  ): Promise<
-    {
-      id: string;
-      parentId: string | null;
-      kind: string;
-      title: string;
-      status: string;
-      authorId: string;
-    }[]
-  > {
-    return (tx ?? this.prisma).$queryRaw<
-      {
-        id: string;
-        parentId: string | null;
-        kind: string;
-        title: string;
-        status: string;
-        authorId: string;
-      }[]
-    >(Prisma.sql`
+  async ancestorChain(nodeId: string, tx?: TransactionClient): Promise<KbAncestorRow[]> {
+    return (tx ?? this.prisma).$queryRaw<KbAncestorRow[]>(Prisma.sql`
       WITH RECURSIVE chain(id, parent_id, kind, title, status, author_id, depth, visited) AS (
         SELECT p.id, p.parent_id, p.kind, p.title, p.status, p.author_id, 0, ARRAY[p.id]
         FROM kb_pages p
@@ -319,6 +312,18 @@ export class KbPagesRepository {
     return rows.map((row) => row.fileId);
   }
 
+  /** Возвращает ID файлов страницы, которые не привязаны ни к одной другой странице БЗ (#1709). */
+  async listExclusivePageFileIds(pageId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT f.file_id AS "fileId" FROM kb_page_files f
+      WHERE f.page_id = ${pageId}::uuid
+        AND NOT EXISTS (
+          SELECT 1 FROM kb_page_files o WHERE o.file_id = f.file_id AND o.page_id <> ${pageId}::uuid
+        )
+    `);
+    return rows.map((row) => row.fileId);
+  }
+
   /** Возвращает множество `fileId` из `fileIds`, у которых остались привязки к другим страницам БЗ. */
   async findBoundFileIds(tx: TransactionClient, fileIds: readonly string[]): Promise<Set<string>> {
     if (fileIds.length === 0) return new Set();
@@ -329,10 +334,7 @@ export class KbPagesRepository {
     return new Set(rows.map((row) => row.fileId));
   }
 
-  /**
-   * Ищет статьи (`kind = 'page'`) внутри одной базы знаний с ранжированием:
-   * совпадение в заголовке идёт выше совпадения в теле. Спецсимволы LIKE экранированы (`ESCAPE '\\'`).
-   */
+  /** Ищет статьи (`kind = 'page'`) внутри одной базы знаний с ранжированием по заголовку. */
   async searchInSpace(
     spaceId: string,
     query: string,
@@ -344,18 +346,12 @@ export class KbPagesRepository {
     const statusFilter = includeDrafts
       ? Prisma.sql`status IN ('published', 'draft')`
       : Prisma.sql`(status = 'published' OR (status = 'draft' AND author_id = ${actorId}::uuid))`;
-
     return this.prisma.$queryRaw<KbSpaceSearchRow[]>(Prisma.sql`
       SELECT id, title, content_markdown AS "contentMarkdown", status, updated_at AS "updatedAt"
       FROM kb_pages
-      WHERE space_id = ${spaceId}::uuid
-        AND kind = 'page'
-        AND ${statusFilter}
+      WHERE space_id = ${spaceId}::uuid AND kind = 'page' AND ${statusFilter}
         AND (title ILIKE ${pattern} ESCAPE '\\' OR content_markdown ILIKE ${pattern} ESCAPE '\\')
-      ORDER BY
-        CASE WHEN title ILIKE ${pattern} ESCAPE '\\' THEN 0 ELSE 1 END,
-        updated_at DESC,
-        id DESC
+      ORDER BY CASE WHEN title ILIKE ${pattern} ESCAPE '\\' THEN 0 ELSE 1 END, updated_at DESC, id DESC
       LIMIT ${limit}
     `);
   }

@@ -26,6 +26,7 @@ import {
   resolveContextWindow,
 } from './context-budget.js';
 import { toLlmHistory } from './history.js';
+import { redactPrivateToolMessages } from './tool-privacy.policy.js';
 
 /**
  * Cache-safe сжатие контекста ассистента (#1489): checkpoint-эпоха после
@@ -97,12 +98,16 @@ export class AssistantCompactionService {
     contextRows: readonly HistoryMessageRow[];
     contextTokens: number;
     signal: AbortSignal;
+    userSignal?: AbortSignal;
   }): Promise<AssistantCompaction> {
     const prev = await this.contextRepo.latestContextCheckpoint(params.sessionId);
     const threshold = this.threshold(params.resolved);
     const keepBudget = keepTailBudget(threshold);
+    // Вычищаем ответы приватных инструментов (`files.*`, письма, задачи, переписка)
+    // перед передачей в суммаризатор и сохранением дайджеста в БД (ADR-0050).
+    const sanitizedPrefix = redactPrivateToolMessages(params.prefixMessages);
     const full: LlmMessage[] = [
-      ...params.prefixMessages,
+      ...sanitizedPrefix,
       { role: 'assistant', content: params.finalText },
     ];
     const prompt: LlmMessage = { role: 'user', content: COMPACTION_PROMPT };
@@ -113,6 +118,7 @@ export class AssistantCompactionService {
       forkMessages: [...full, prompt],
       tools: params.tools,
       signal: params.signal,
+      userSignal: params.userSignal,
       logger: this.logger,
     });
     const { digest, modelId } = summary;
@@ -162,7 +168,11 @@ export class AssistantCompactionService {
     anchorMessageId: string;
     resolved: ResolvedProvider;
     signal: AbortSignal;
+    userSignal?: AbortSignal;
   }): Promise<AssistantCompaction | null> {
+    // Если предшествующей истории нет (только текущий вопрос), сжимать нечего:
+    // якорь на текущем вопросе скрыл бы его при пересборке контекста.
+    if (params.sourceRows.length === 0) return null;
     const prev = await this.contextRepo.latestContextCheckpoint(params.sessionId);
     const threshold = this.threshold(params.resolved);
     const source = prev
@@ -179,17 +189,22 @@ export class AssistantCompactionService {
       });
     }
     llmMessages.push(...toLlmHistory(params.sourceRows));
-    if (params.sourceRows.length === 0 && params.currentQuestion) {
-      llmMessages.push(...toLlmHistory([params.currentQuestion]));
-    }
     const summary = await summarizeTranscriptWithProvider({
       resolved: params.resolved,
       sessionId: params.sessionId,
       history: llmMessages,
       signal: params.signal,
+      userSignal: params.userSignal,
     });
     const tailFrom = selectTailFromMessageId(source, keepTailBudget(threshold));
-    const tailRows = tailFrom ? source.slice(source.findIndex((row) => row.id === tailFrom)) : [];
+    const tailRows = tailFrom
+      ? source.slice(
+          Math.max(
+            0,
+            source.findIndex((row) => row.id === tailFrom),
+          ),
+        )
+      : [];
     const created = await this.contextRepo.createContextCheckpoint({
       sessionId: params.sessionId,
       seq: (prev?.seq ?? 0) + 1,

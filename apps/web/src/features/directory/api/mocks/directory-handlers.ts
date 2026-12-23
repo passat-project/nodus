@@ -25,6 +25,7 @@ import { demoRoles } from '../../../../shared/mocks/data/roles.js';
 import { demoRefsForValues } from '../../../../shared/mocks/data/custom-fields-refs.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { departmentHandlers } from './department-handlers.js';
+import { filterMockUsersByTree } from './directory-filter-mock.js';
 import {
   applyEmployeeFieldsPatch,
   invalidCustomFieldResponse,
@@ -182,6 +183,7 @@ export const directoryHandlers = [
       const needle = query.data.search.toLowerCase();
       items = items.filter((u) => `${u.displayName} ${u.email}`.toLowerCase().includes(needle));
     }
+    items = filterMockUsersByTree(items, url.searchParams.get('filterTree'), getMockActor().id);
     return HttpResponse.json({ items, nextCursor: null });
   }),
   // Подразделения (#84, #946): дерево и CRUD — отдельный модуль моков,

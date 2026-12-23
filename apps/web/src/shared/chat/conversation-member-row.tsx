@@ -13,6 +13,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { withoutPatronymic } from '../lib/format.js';
 import { UserPresenceDot } from '../socket/presence-dot.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { isDeactivatedUser, UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 import { canManageSettings, canRemoveMembers } from './conversations.js';
 import { employeeCardTabForConversation, openEmployeeCardFromChat } from './employee-card-nav.js';
 import { useRemoveMember, useUpdateMemberRole } from './manage-api.js';
@@ -44,9 +45,11 @@ export function memberRowActions(params: {
 }): { makeAdmin: boolean; demoteAdmin: boolean; remove: boolean } {
   const { conversation, member, meId } = params;
   // Чат задачи/письма: состав и роли ведёт сущность (#252) — без команд.
+  // Для уволенного участника в скрытой секции роли и исключение не показываются (#1686).
   if (
     member.user.id === meId ||
     member.role === 'owner' ||
+    isDeactivatedUser(member.user) ||
     conversation.type === 'task' ||
     conversation.type === 'letter'
   ) {
@@ -77,6 +80,7 @@ export function MemberRow({
   const hasMenu = actions.makeAdmin || actions.demoteAdmin || actions.remove;
   const self = member.user.id === meId;
   const role = roleLabel(member.role);
+  const deactivated = isDeactivatedUser(member.user);
   // Единая геометрия строки: пилюля-переход с полями px-2 py-2 внутри
   // строки px-2 pr-4 — высота (48px) и отступы (16px слева/справа) прежние,
   // но пилюля получила свою подложку и фокус-рамку.
@@ -88,20 +92,27 @@ export function MemberRow({
           name={member.user.displayName}
           avatarUrl={member.user.avatarUrl}
           decorative
-          className="size-8 shrink-0"
+          className={cn('size-8 shrink-0', deactivated && 'opacity-60')}
           // Подсказку несёт кнопка строки — второй title не нужен.
           title=""
         />
-        <UserPresenceDot userId={member.user.id} size="md" ring="card" />
+        {!deactivated ? <UserPresenceDot userId={member.user.id} size="md" ring="card" /> : null}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">
-          {withoutPatronymic(member.user.displayName)}
-          {self ? (
-            <span className="font-normal text-muted-foreground"> ({ui.common.you})</span>
-          ) : null}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={cn('truncate text-sm font-medium', deactivated && 'text-muted-foreground')}
+          >
+            {withoutPatronymic(member.user.displayName)}
+            {self ? (
+              <span className="font-normal text-muted-foreground"> ({ui.common.you})</span>
+            ) : null}
+          </span>
+          <UserDeactivatedBadge user={member.user} />
         </div>
-        {role ? <div className="truncate text-xs text-muted-foreground">{role}</div> : null}
+        {role && !deactivated ? (
+          <div className="truncate text-xs text-muted-foreground">{role}</div>
+        ) : null}
       </div>
     </>
   );

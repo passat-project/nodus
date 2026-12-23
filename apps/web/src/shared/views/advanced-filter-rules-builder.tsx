@@ -25,6 +25,10 @@ export function AdvancedFilterRulesBuilder<T>({
   excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
+  disabled = false,
+  compact = false,
+  emptyHint,
+  hideHeader = false,
   makeBlankRule,
   onChange,
 }: {
@@ -33,6 +37,14 @@ export function AdvancedFilterRulesBuilder<T>({
   excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
+  /** Режим только чтения (#1749). */
+  disabled?: boolean;
+  /** Компактная ширина контролов (для встраивания в диалог атрибута, #1749). */
+  compact?: boolean;
+  /** Свой текст при пустом списке правил. */
+  emptyHint?: string;
+  /** Скрыть верхнюю полосу «Условия · И/ИЛИ» (когда родитель рисует свой заголовок). */
+  hideHeader?: boolean;
   makeBlankRule: () => FilterRule;
   onChange: (updater: (prev: FilterGroup) => FilterGroup) => void;
 }) {
@@ -41,12 +53,12 @@ export function AdvancedFilterRulesBuilder<T>({
   const atLimit = totalRules >= FILTER_LIMITS.maxRules;
 
   const addRootRule = () => {
-    if (atLimit) return;
+    if (disabled || atLimit) return;
     onChange((prev) => ({ ...prev, items: [...prev.items, makeBlankRule()] }));
   };
 
   const addSubGroup = () => {
-    if (atLimit) return;
+    if (disabled || atLimit) return;
     const sub: FilterSubGroup = {
       kind: 'group',
       logic: tree.logic === 'and' ? 'or' : 'and',
@@ -57,17 +69,28 @@ export function AdvancedFilterRulesBuilder<T>({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <NodeLabel label={s.conditionsSection} />
-        <LogicToggle
-          value={tree.logic}
-          onChange={(logic) => onChange((prev) => ({ ...prev, logic }))}
-        />
-      </div>
+      {!hideHeader ? (
+        <div className="flex items-center justify-between gap-2">
+          <NodeLabel label={s.conditionsSection} />
+          <LogicToggle
+            value={tree.logic}
+            disabled={disabled}
+            onChange={(logic) => onChange((prev) => ({ ...prev, logic }))}
+          />
+        </div>
+      ) : tree.items.length > 1 ? (
+        <div className="flex items-center justify-end">
+          <LogicToggle
+            value={tree.logic}
+            disabled={disabled}
+            onChange={(logic) => onChange((prev) => ({ ...prev, logic }))}
+          />
+        </div>
+      ) : null}
 
       {tree.items.length === 0 ? (
-        <p className="rounded-md bg-muted/40 px-3 py-3 text-xs text-muted-foreground">
-          {s.emptyRulesHint}
+        <p className="rounded-md bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
+          {emptyHint ?? s.emptyRulesHint}
         </p>
       ) : (
         <div className="flex flex-col gap-2">
@@ -80,6 +103,8 @@ export function AdvancedFilterRulesBuilder<T>({
                 excludeFieldIds={excludeFieldIds}
                 fieldKeyMap={fieldKeyMap}
                 reverseKeyMap={reverseKeyMap}
+                disabled={disabled}
+                compact={compact}
                 onChange={(next) =>
                   onChange((prev) => ({
                     ...prev,
@@ -101,6 +126,7 @@ export function AdvancedFilterRulesBuilder<T>({
                 <div className="flex items-center justify-between gap-2">
                   <LogicToggle
                     value={item.logic}
+                    disabled={disabled}
                     onChange={(logic) =>
                       onChange((prev) => ({
                         ...prev,
@@ -110,40 +136,42 @@ export function AdvancedFilterRulesBuilder<T>({
                       }))
                     }
                   />
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={atLimit}
-                      className="h-7 gap-1 px-2 text-xs"
-                      onClick={() =>
-                        onChange((prev) => ({
-                          ...prev,
-                          items: prev.items.map((it, i) =>
-                            i === idx && it.kind === 'group'
-                              ? { ...it, items: [...it.items, makeBlankRule()] }
-                              : it,
-                          ),
-                        }))
-                      }
-                    >
-                      <Plus className="size-3" />
-                      {s.addRule}
-                    </Button>
-                    <button
-                      type="button"
-                      aria-label={s.removeGroup}
-                      onClick={() =>
-                        onChange((prev) => ({
-                          ...prev,
-                          items: prev.items.filter((_, i) => i !== idx),
-                        }))
-                      }
-                      className="rounded p-1 text-muted-foreground hover:text-danger"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
+                  {!disabled ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={atLimit}
+                        className="h-7 gap-1 px-2 text-xs"
+                        onClick={() =>
+                          onChange((prev) => ({
+                            ...prev,
+                            items: prev.items.map((it, i) =>
+                              i === idx && it.kind === 'group'
+                                ? { ...it, items: [...it.items, makeBlankRule()] }
+                                : it,
+                            ),
+                          }))
+                        }
+                      >
+                        <Plus className="size-3" />
+                        {s.addRule}
+                      </Button>
+                      <button
+                        type="button"
+                        aria-label={s.removeGroup}
+                        onClick={() =>
+                          onChange((prev) => ({
+                            ...prev,
+                            items: prev.items.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="rounded p-1 text-muted-foreground hover:text-danger"
+                      >
+                        <Trash2 className="size-[0.8rem]" />
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
                 {item.items.map((subRule, subIdx) => (
                   <AdvancedFilterRuleRow
@@ -153,6 +181,8 @@ export function AdvancedFilterRulesBuilder<T>({
                     excludeFieldIds={excludeFieldIds}
                     fieldKeyMap={fieldKeyMap}
                     reverseKeyMap={reverseKeyMap}
+                    disabled={disabled}
+                    compact={compact}
                     onChange={(nextRule) =>
                       onChange((prev) => ({
                         ...prev,
@@ -184,29 +214,31 @@ export function AdvancedFilterRulesBuilder<T>({
         </div>
       )}
 
-      <div className="flex items-center gap-2 pt-1">
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={atLimit}
-          className="h-8 gap-1.5 px-2.5 text-xs"
-          onClick={addRootRule}
-        >
-          <Plus className="size-3.5" />
-          {s.addRule}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={atLimit}
-          className="h-8 gap-1.5 px-2.5 text-xs"
-          onClick={addSubGroup}
-        >
-          <FolderPlus className="size-3.5" />
-          {s.addGroup}
-        </Button>
-        {atLimit ? <span className="text-xs text-muted-foreground">{s.limitReached}</span> : null}
-      </div>
+      {!disabled ? (
+        <div className="flex items-center gap-2 pt-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={atLimit}
+            className="h-8 gap-1.5 px-2.5 text-xs"
+            onClick={addRootRule}
+          >
+            <Plus className="size-[0.8rem]" />
+            {s.addRule}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={atLimit}
+            className="h-8 gap-1.5 px-2.5 text-xs"
+            onClick={addSubGroup}
+          >
+            <FolderPlus className="size-[0.8rem]" />
+            {s.addGroup}
+          </Button>
+          {atLimit ? <span className="text-xs text-muted-foreground">{s.limitReached}</span> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -214,9 +246,11 @@ export function AdvancedFilterRulesBuilder<T>({
 /** Переключатель логической связки группы `И / ИЛИ`. */
 function LogicToggle({
   value,
+  disabled = false,
   onChange,
 }: {
   value: FilterLogic;
+  disabled?: boolean;
   onChange: (next: FilterLogic) => void;
 }) {
   const s = filtersStrings.advanced;
@@ -224,9 +258,10 @@ function LogicToggle({
     <div className="inline-flex rounded-md bg-muted p-0.5 text-xs">
       <button
         type="button"
+        disabled={disabled}
         onClick={() => onChange('and')}
         className={cn(
-          'rounded px-2 py-0.5 font-medium transition-colors',
+          'rounded px-2 py-0.5 font-medium transition-colors disabled:opacity-60',
           value === 'and'
             ? 'bg-card text-foreground'
             : 'text-muted-foreground hover:text-foreground',
@@ -236,9 +271,10 @@ function LogicToggle({
       </button>
       <button
         type="button"
+        disabled={disabled}
         onClick={() => onChange('or')}
         className={cn(
-          'rounded px-2 py-0.5 font-medium transition-colors',
+          'rounded px-2 py-0.5 font-medium transition-colors disabled:opacity-60',
           value === 'or'
             ? 'bg-card text-foreground'
             : 'text-muted-foreground hover:text-foreground',

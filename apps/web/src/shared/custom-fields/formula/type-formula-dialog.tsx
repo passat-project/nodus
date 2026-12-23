@@ -4,7 +4,7 @@ import type {
   FormulaHostKind,
   FormulaNode,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { isMultipleCustomField, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -31,6 +31,7 @@ export function TypeFormulaDialog({
   hostKind,
   definition,
   targetType,
+  targetMultiple,
   label,
   ownDefinitions,
   initial,
@@ -44,6 +45,8 @@ export function TypeFormulaDialog({
   definition?: CustomFieldDefinition;
   /** Тип результата, если слота-атрибута нет (системное поле окна). */
   targetType?: CustomFieldType;
+  /** Множественный режим системного слота, если `definition` не задан (#1748). */
+  targetMultiple?: boolean;
   /** Подпись слота в заголовке (когда нет определения). */
   label?: string;
   ownDefinitions: readonly CustomFieldDefinition[];
@@ -53,6 +56,7 @@ export function TypeFormulaDialog({
   onClose: () => void;
 }) {
   const resultType = (definition?.type ?? targetType)!;
+  const resultMultiple = definition ? isMultipleCustomField(definition) : Boolean(targetMultiple);
   const {
     rootRef,
     definitions,
@@ -82,6 +86,7 @@ export function TypeFormulaDialog({
     open,
     hostKind,
     targetType: resultType,
+    targetMultiple: resultMultiple,
     ownDefinitions,
     initial,
     allowRelated,

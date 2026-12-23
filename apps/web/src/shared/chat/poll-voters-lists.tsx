@@ -3,6 +3,7 @@ import { ui } from '@nodus/contracts';
 
 import { formatDateTimeShort } from '../lib/format.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 
 /** Начальный лимит показанных голосов под каждым вариантом до «Показать ещё». */
 const INITIAL_OPTION_VOTERS = 5;
@@ -63,7 +64,10 @@ export function PollByOptionList({
                       className="size-6 shrink-0"
                       decorative
                     />
-                    <span className="min-w-0 flex-1 truncate">{item.user.displayName}</span>
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span className="truncate">{item.user.displayName}</span>
+                      <UserDeactivatedBadge user={item.user} />
+                    </span>
                     <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                       {formatDateTimeShort(item.votedAt)}
                     </span>
@@ -107,7 +111,10 @@ export function PollAllVotersList({
             decorative
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{item.user.displayName}</span>
+            <span className="flex items-center gap-1.5 text-sm font-medium">
+              <span className="truncate">{item.user.displayName}</span>
+              <UserDeactivatedBadge user={item.user} />
+            </span>
             <span className="block text-xs text-muted-foreground">
               {item.optionIds
                 .map((id) => optionById.get(id)?.text)

@@ -213,3 +213,25 @@ export function filterVisibleLetterIds(
   }
   return visible;
 }
+
+/** Исключает конфиденциальные письма и письма секретных проектов в облачном контуре ИИ (fail-closed). */
+export async function filterCloudLetterRows<
+  T extends { confidential: boolean; projectId: string | null },
+>(rows: readonly T[], allSecretProjectIds?: () => Promise<string[]>): Promise<T[]> {
+  const hasProject = rows.some((row) => row.projectId !== null);
+  const secretIds = hasProject && allSecretProjectIds ? new Set(await allSecretProjectIds()) : null;
+  return rows.filter(
+    (row) =>
+      !row.confidential &&
+      (row.projectId === null || (secretIds !== null && !secretIds.has(row.projectId))),
+  );
+}
+
+/** Prisma-условие исключения писем секретных проектов (fail-closed при отсутствии порта). */
+export async function secretProjectsExclusionWhere(allSecretProjectIds?: () => Promise<string[]>) {
+  if (!allSecretProjectIds) return [{ projectId: null }];
+  const secretIds = await allSecretProjectIds();
+  return secretIds.length === 0
+    ? []
+    : [{ OR: [{ projectId: null }, { projectId: { notIn: secretIds } }] }];
+}

@@ -19,6 +19,10 @@ import {
   EMPTY_RESOLVED_ACTORS,
   type FilterActorResolver,
 } from '../../core/ports/filter-actor-resolver.port.js';
+import {
+  filterTreeHasCustomField,
+  filterTreeHasField,
+} from '../../core/ports/filter-tree-eval.port.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import type { ProjectWorkflowBridge } from '../workflows/ports/project-workflow-bridge.port.js';
@@ -71,7 +75,7 @@ export function collectStageIdsFromTrees(
 }
 
 /** Собирает уникальные батчи валидных UUID стадий по правилам (один вызов `expand` на правило `in` вместо поштучного цикла). */
-function collectStageBatchesFromTrees(
+export function collectStageBatchesFromTrees(
   trees: ReadonlyArray<FilterGroup | null | undefined>,
 ): Map<string, string[]> {
   const batches = new Map<string, string[]>();
@@ -187,10 +191,12 @@ function projectParticipantSql(
 export function projectFilterSqlSpec(
   defs: ReadonlyMap<string, ListCfDef>,
   expandedStages?: ReadonlyMap<string, readonly string[]>,
+  hiddenProjectIds: readonly string[] = [],
 ): FilterSqlSpec {
   return {
     cfColumn: Prisma.sql`p.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     fields: {
       code: {
         kind: 'text',
@@ -222,10 +228,12 @@ export function folderFilterSqlSpec(
   defs: ReadonlyMap<string, ListCfDef>,
   indicatorDefs?: ReadonlyMap<string, ListIndicatorDef>,
   ancestorKindIds?: ReadonlySet<string>,
+  hiddenProjectIds: readonly string[] = [],
 ): FilterSqlSpec {
   return {
     cfColumn: Prisma.sql`n.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     indicatorColumn: Prisma.sql`n.indicator_values`,
     ...(indicatorDefs ? { indicatorDefs } : {}),
     ancestorColumn: Prisma.sql`t.ancestor_map`,
@@ -233,24 +241,18 @@ export function folderFilterSqlSpec(
     fields: {
       name: { kind: 'text', expr: Prisma.sql`n.name` },
       kind: { kind: 'uuid', expr: Prisma.sql`n.kind_id` },
+      project: { kind: 'uuid', expr: Prisma.sql`n.project_id` },
       createdAt: { kind: 'timestamptz', expr: Prisma.sql`n.created_at` },
     },
   };
 }
 
-/** Проверяет, содержит ли хотя бы одно дерево правило по указанному полю (`archived`). */
-function treesHaveField(
-  trees: readonly (FilterGroup | null | undefined)[],
-  field: string,
-): boolean {
-  for (const tree of trees) {
-    if (!tree) continue;
-    for (const item of tree.items) {
-      if (item.kind === 'rule' && item.field === field) return true;
-      if (item.kind === 'group' && item.items.some((r) => r.field === field)) return true;
-    }
-  }
-  return false;
+/** Проверяет наличие `expandStageIdsBySource` у моста, не отрывая метод от объекта (#1763). */
+export function hasStageExpander(
+  bridge: ProjectWorkflowBridge | undefined,
+): bridge is ProjectWorkflowBridge &
+  Required<Pick<ProjectWorkflowBridge, 'expandStageIdsBySource'>> {
+  return typeof bridge?.expandStageIdsBySource === 'function';
 }
 
 /** Резолвит `viewId` + `filterTree` в параметризованное SQL-условие `WHERE` для списка проектов (#1319). */
@@ -262,6 +264,10 @@ export async function buildProjectTreeWhereSql(
     customFields?: CustomFieldRegistry;
     actorResolver?: FilterActorResolver;
     workflowBridge?: ProjectWorkflowBridge;
+    /** Скрытые секретные проекты актёра для маскирования `cf.*` типа `project` (#1749). */
+    hiddenProjectIds?: readonly string[];
+    /** Ленивый загрузчик скрытых секретных проектов — вызывается только при наличии правил `cf.*`. */
+    loadHiddenProjectIds?: () => Promise<readonly string[]>;
   },
 ): Promise<{ sql?: Prisma.Sql; hasArchivedRule: boolean }> {
   const now = new Date();
@@ -270,24 +276,34 @@ export async function buildProjectTreeWhereSql(
       ? await deps.savedViews.resolveFilterTree(query.viewId, 'project', user)
       : null;
   const trees = [viewTree, query.filterTree];
-  const hasArchivedRule = treesHaveField(trees, 'archived');
+  const hasArchivedRule = trees.some((tree) => filterTreeHasField(tree, 'archived'));
+  const needsHidden = trees.some((tree) => filterTreeHasCustomField(tree));
   const tokens = extractActorTokens(trees);
   const stageBatches = collectStageBatchesFromTrees(trees);
-  const expand = deps.workflowBridge?.expandStageIdsBySource;
-  const [defsList, resolvedActors, expandedEntries] = await Promise.all([
+  const workflowBridge = deps.workflowBridge;
+  const [defsList, resolvedActors, expandedEntries, hiddenProjectIds] = await Promise.all([
     deps.customFields ? deps.customFields.definitions() : Promise.resolve([]),
     tokens.length > 0 && deps.actorResolver
       ? deps.actorResolver.resolveTokens(user, tokens)
       : Promise.resolve(EMPTY_RESOLVED_ACTORS),
-    stageBatches.size > 0 && expand
+    // Вызываем строго как метод `workflowBridge`, чтобы сохранить контекст `this` у провайдера (#1763).
+    stageBatches.size > 0 && hasStageExpander(workflowBridge)
       ? Promise.all(
-          [...stageBatches.entries()].map(async ([key, ids]) => [key, await expand(ids)] as const),
+          [...stageBatches.entries()].map(
+            async ([key, ids]) => [key, await workflowBridge.expandStageIdsBySource(ids)] as const,
+          ),
         )
       : Promise.resolve([]),
+    deps.hiddenProjectIds
+      ? Promise.resolve(deps.hiddenProjectIds)
+      : needsHidden && deps.loadHiddenProjectIds
+        ? deps.loadHiddenProjectIds()
+        : Promise.resolve([]),
   ]);
   const spec = projectFilterSqlSpec(
     new Map(defsList.map((d) => [d.id, d])),
     new Map(expandedEntries),
+    hiddenProjectIds,
   );
   const parts: Prisma.Sql[] = [];
   if (viewTree) {

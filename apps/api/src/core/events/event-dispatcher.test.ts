@@ -32,11 +32,18 @@ class ThirdHandler extends BaseHandler {
 }
 class DeactivatedHandler extends BaseHandler {
   static readonly eventType = DIRECTORY_EVENTS.USER_DEACTIVATED;
+  static readonly critical = true;
 }
 class RoleAccessHandler extends BaseHandler {
   static readonly eventType = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
+  static readonly critical = true;
 }
 class UserUpdatedHandler extends BaseHandler {
+  static readonly eventType = DIRECTORY_EVENTS.USER_UPDATED;
+  static readonly critical = true;
+}
+/** Вторичный не-критичный обработчик на широком USER_UPDATED (W1-17). */
+class SecondaryUserUpdatedHandler extends BaseHandler {
   static readonly eventType = DIRECTORY_EVENTS.USER_UPDATED;
 }
 /** Группа типов одним классом (#952, O1): дедуп слияния `eventType` и `eventTypes`. */
@@ -80,7 +87,7 @@ function createDispatcher(handlers: object[], prisma = createPrisma()) {
     logger as never,
   );
   dispatcher.onModuleInit();
-  dispatcher.onModuleDestroy();
+  void dispatcher.onModuleDestroy();
   return { dispatcher, prisma, logger };
 }
 
@@ -293,5 +300,34 @@ describe('EventDispatcher', () => {
 
     await dispatcher.dispatchPending();
     expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS + 1);
+  });
+
+  it('W1-02: доменная P2003 из handler.handle идёт в retry и poison-pill, не останавливая соседей', async () => {
+    const failing = new TestHandler();
+    failing.handle.mockRejectedValue(
+      Object.assign(new Error('FK task missing'), { code: 'P2003' }),
+    );
+    const healthy = new SecondHandler();
+    const { dispatcher, prisma, logger } = createDispatcher([failing, healthy]);
+
+    await dispatchTimes(dispatcher, DISPATCHER_POISON_ATTEMPTS);
+    expect(healthy.handle).toHaveBeenCalledTimes(1);
+    expect(failing.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS);
+    expect(logger.error).toHaveBeenCalled();
+    expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('W1-17: падение вторичного обработчика на USER_UPDATED уходит в poison-pill, не блокируя critical', async () => {
+    const secondary = new SecondaryUserUpdatedHandler();
+    secondary.handle.mockRejectedValue(new Error('search index bug'));
+    const events = [{ ...EVENT, id: 'e3', type: DIRECTORY_EVENTS.USER_UPDATED }];
+    const { dispatcher, prisma } = createDispatcher(
+      [secondary],
+      createPrisma({ events: () => events }),
+    );
+
+    await dispatchTimes(dispatcher, DISPATCHER_POISON_ATTEMPTS);
+    expect(secondary.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS);
+    expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
   });
 });

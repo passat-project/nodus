@@ -12,7 +12,7 @@ describe('startNotificationsSession: сброс на смену пользова
     startNotificationsSession();
   });
 
-  it('очищает личные тосты, сводную и открытую карточку уведомления', () => {
+  it('очищает личные тосты, сводную, фильтры бесед, dnd и открытую карточку уведомления', () => {
     useNotificationsToastStore.setState({
       personal: [
         {
@@ -24,6 +24,9 @@ describe('startNotificationsSession: сброс на смену пользова
         },
       ],
       actions: { count: 3, latest: { notificationId: 'n2' } as never },
+      mutedConversations: new Set(['conv-1']),
+      snoozedConversations: new Set(['conv-2']),
+      dnd: { enabled: false, start: '23:00', end: '06:00' },
     });
     useNotificationDetailStore.setState({ centerOpen: true, notificationId: 'n1' });
 
@@ -32,6 +35,9 @@ describe('startNotificationsSession: сброс на смену пользова
     const toast = useNotificationsToastStore.getState();
     expect(toast.personal).toEqual([]);
     expect(toast.actions).toEqual({ count: 0, latest: null });
+    expect(toast.mutedConversations.size).toBe(0);
+    expect(toast.snoozedConversations.size).toBe(0);
+    expect(toast.dnd).toEqual({ enabled: true, start: '22:00', end: '08:00' });
     expect(useNotificationDetailStore.getState().centerOpen).toBe(false);
     expect(useNotificationDetailStore.getState().notificationId).toBeNull();
   });

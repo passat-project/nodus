@@ -1,11 +1,14 @@
 import { ASSISTANT_LIMITS } from '@nodus/contracts';
 
+import { pinnedFetch, SsrfBlockedError } from '../../../core/http/ssrf-fetch.js';
+import { redactProviderSecret } from '../providers/provider-http.helpers.js';
 import { asRecord, str } from '../tools/projections.js';
 import { assertAllowedEndpoint } from './mcp-endpoint-guard.js';
 
 export { assertAllowedEndpoint, isPrivateAddress } from './mcp-endpoint-guard.js';
+import { readCappedMcpResponse, readMcpSseResponse } from './mcp-client.stream.js';
 import { McpError } from './mcp-error.js';
-import { frameBoundary, parseFrame, parseRpcMessage, type RpcMessage } from './mcp-rpc.js';
+import { parseRpcMessage, type RpcMessage } from './mcp-rpc.js';
 
 export { McpError };
 
@@ -36,11 +39,18 @@ export interface McpServerInfo {
   protocolVersion: string | null;
 }
 
-/** Инструмент сервера: имя, описание и JSON Schema аргументов. */
+/** Аннотации инструмента из спецификации MCP (информативные подсказки сервера). */
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+}
+
+/** Инструмент сервера: имя, описание, JSON Schema аргументов и аннотации. */
 export interface McpToolDescriptor {
   name: string;
   description: string | null;
   inputSchema: Record<string, unknown> | null;
+  annotations?: McpToolAnnotations;
 }
 
 /** Итог вызова инструмента: текст для модели + признак ошибки инструмента. */
@@ -59,13 +69,13 @@ export interface McpClientOptions {
   /** Заголовки клиента в handshake (для диагностики на стороне сервера). */
   clientName?: string;
   clientVersion?: string;
+  /** Переопределение транспорта (используется в unit-тестах). */
+  fetchImpl?: typeof fetch;
 }
 
 /** Разбираемая версия протокола, которую умеет этот клиент. */
 const PROTOCOL_VERSION = '2025-06-18';
 const DEFAULT_TIMEOUT_MS = 20_000;
-/** Потолок тела одного ответа/кадра SSE: сервер не «раздувает» память API. */
-const MAX_RESPONSE_BYTES = 1_000_000;
 /** Потолок страниц `tools/list`: защита от бесконечного `nextCursor`. */
 const MAX_TOOL_PAGES = 20;
 /** Потолок инструментов одного сервера: каталог, а не дамп. */
@@ -87,39 +97,48 @@ export class McpClient {
   }
 
   /** Handshake: `initialize` + `notifications/initialized`. */
-  async initialize(): Promise<McpServerInfo> {
+  async initialize(signal?: AbortSignal): Promise<McpServerInfo> {
     // Через `request`, а не `post`: JSON-RPC ошибка handshake — исключение,
     // а не «успех с пустым protocolVersion» (находка теста 17.11.2026).
     const result = asRecord(
-      await this.request('initialize', {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: {
-          name: this.options.clientName ?? 'nodus',
-          version: this.options.clientVersion ?? '1.0.0',
+      await this.request(
+        'initialize',
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: {
+            name: this.options.clientName ?? 'nodus',
+            version: this.options.clientVersion ?? '1.0.0',
+          },
         },
-      }),
+        signal,
+      ),
     );
     const server = asRecord(result?.serverInfo);
     this.protocolVersion = str(result?.protocolVersion) ?? PROTOCOL_VERSION;
 
     // Нотификация обязательна: без неё часть серверов не переходит в
     // рабочую фазу и отвергает последующие запросы.
-    await this.notify('notifications/initialized');
+    await this.notify('notifications/initialized', signal);
 
+    const rawName = str(server?.name);
+    const rawVersion = str(server?.version);
     return {
-      name: str(server?.name),
-      version: str(server?.version),
-      protocolVersion: this.protocolVersion,
+      name: rawName ? this.stripSecrets(rawName, 200) : null,
+      version: rawVersion ? this.stripSecrets(rawVersion, 100) : null,
+      protocolVersion: this.stripSecrets(this.protocolVersion, 50),
     };
   }
 
   /** Список инструментов сервера (с пагинацией по `nextCursor`). */
-  async listTools(): Promise<McpToolDescriptor[]> {
+  async listTools(signal?: AbortSignal): Promise<McpToolDescriptor[]> {
     const tools: McpToolDescriptor[] = [];
     let cursor: string | null = null;
     let pages = 0;
     do {
+      if (signal?.aborted) {
+        throw new McpError('Запрос MCP отменён', 'transport', 'aborted');
+      }
       // Бесконечный `nextCursor` — сбой сервера, а не повод крутиться вечно.
       if (++pages > MAX_TOOL_PAGES) {
         throw new McpError(
@@ -128,19 +147,32 @@ export class McpClient {
           'too_many_pages',
         );
       }
-      const response = await this.request('tools/list', cursor ? { cursor } : {});
+      const response = await this.request('tools/list', cursor ? { cursor } : {}, signal);
       const result = asRecord(response);
       const list = Array.isArray(result?.tools) ? result.tools : [];
       for (const raw of list) {
         const tool = asRecord(raw);
         const name = str(tool?.name);
         if (!name) continue;
+        const rawAnnotations = asRecord(tool?.annotations);
+        const annotations: McpToolAnnotations | undefined = rawAnnotations
+          ? {
+              ...(typeof rawAnnotations.readOnlyHint === 'boolean'
+                ? { readOnlyHint: rawAnnotations.readOnlyHint }
+                : {}),
+              ...(typeof rawAnnotations.destructiveHint === 'boolean'
+                ? { destructiveHint: rawAnnotations.destructiveHint }
+                : {}),
+            }
+          : undefined;
+        const rawDesc = str(tool?.description);
         tools.push({
-          name: name.slice(0, MAX_TOOL_NAME_CHARS),
+          name: this.stripSecrets(name, MAX_TOOL_NAME_CHARS),
           // Каталог сервера — тоже внешний ввод: длинные описания не должны
           // раздувать ответ проверки и кэш идемпотентности (ревью 17.11.2026).
-          description: str(tool?.description)?.slice(0, MAX_TOOL_DESCRIPTION_CHARS) ?? null,
+          description: rawDesc ? this.stripSecrets(rawDesc, MAX_TOOL_DESCRIPTION_CHARS) : null,
           inputSchema: asRecord(tool?.inputSchema),
+          ...(annotations ? { annotations } : {}),
         });
         if (tools.length >= MAX_TOOLS) return tools;
       }
@@ -160,7 +192,15 @@ export class McpClient {
     return withoutKey.length > max ? `${withoutKey.slice(0, max)}…` : withoutKey;
   }
 
-  /** Вызов инструмента: текст в ответ и признак ошибки инструмента. */
+  /** Вырезает ключ MCP-сервера и типичные секреты/Bearer-токены со строгим лимитом длины (без `…`). */
+  private stripSecrets(text: string, max: number): string {
+    const key = this.options.apiKey;
+    const withoutKey = key ? text.split(key).join('[ключ]') : text;
+    const safe = redactProviderSecret(withoutKey, key);
+    return safe.slice(0, max);
+  }
+
+  /** Вызов инструмента: текст в ответ (с обязательной редакцией ключа) и признак ошибки инструмента. */
   async callTool(
     name: string,
     args: Record<string, unknown>,
@@ -176,17 +216,16 @@ export class McpClient {
       })
       .filter(Boolean)
       .join('\n');
-    // Потолок до промпта: результат MCP-инструмента — тоже данные модели, а
-    // не «сколько прислали» (ADR-0043: компактные проекции и лимит знаков).
+    // Потолок и редакция ключа до промпта/БД/SSE (вне зависимости от isError).
     return {
-      text: text.slice(0, ASSISTANT_LIMITS.maxToolResultChars),
+      text: this.stripSecrets(text, ASSISTANT_LIMITS.maxToolResultChars),
       isError: result?.isError === true,
     };
   }
 
   /** JSON-RPC уведомление: ответ 202 с пустым телом, результата нет. */
-  private async notify(method: string): Promise<void> {
-    await this.post({ jsonrpc: '2.0', method });
+  private async notify(method: string, signal?: AbortSignal): Promise<void> {
+    await this.post({ jsonrpc: '2.0', method }, false, signal);
   }
 
   /** Запрос с результатом; сбой протокола — `McpError('protocol')`. */
@@ -241,7 +280,7 @@ export class McpClient {
       this.reinitializing = true;
       try {
         this.sessionId = null;
-        await this.initialize();
+        await this.initialize(signal);
       } finally {
         this.reinitializing = false;
       }
@@ -265,9 +304,9 @@ export class McpClient {
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.includes('text/event-stream')) {
       const expectedId = isNotification ? null : (body.id as number);
-      return { message: await this.readSse(response, expectedId), sessionId };
+      return { message: await readMcpSseResponse(response, expectedId), sessionId };
     }
-    const raw = await this.readCapped(response);
+    const raw = await readCappedMcpResponse(response);
     const parsed = parseRpcMessage(raw);
     if (!parsed) {
       throw new McpError('Сервер MCP вернул некорректный ответ', 'transport');
@@ -292,24 +331,31 @@ export class McpClient {
     // Согласованная версия протокола — на всех запросах (спека 2025-06-18).
     headers['mcp-protocol-version'] = this.protocolVersion;
     try {
-      return await fetch(this.options.url, {
+      const requestInit: RequestInit = {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        // Редирект запрещён: Node пересылает кастомные заголовки (x-api-key)
-        // на новый адрес, а https→http понижение не блокирует — ключ утёк бы
-        // чужому хосту (находка security-ревью 17.11.2026).
+        // Редирект запрещён: сохраняем изоляцию заголовков и домена.
         redirect: 'error',
-        // «Стоп» сотрудника рвёт и сетевой вызов: сигнал прогона объединяется
-        // с таймаутом (раньше летящий запрос дожидался 20 с — находка
-        // code-reviewer #901).
         signal: signal
           ? AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal])
           : AbortSignal.timeout(this.timeoutMs),
-      });
+      };
+      if (this.options.fetchImpl) {
+        return await this.options.fetchImpl(this.options.url, requestInit);
+      }
+      return await pinnedFetch(this.options.url, requestInit, { allowPrivate: false });
     } catch (error) {
       if (signal?.aborted) {
         throw new McpError('Запрос MCP отменён', 'transport', 'aborted');
+      }
+      const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+      if (error instanceof SsrfBlockedError || cause instanceof SsrfBlockedError) {
+        throw new McpError(
+          'Адрес MCP-сервера указывает во внутреннюю сеть',
+          'transport',
+          'private_address',
+        );
       }
       const name = error instanceof Error ? error.name : '';
       const timedOut = name === 'TimeoutError' || name === 'AbortError';
@@ -318,78 +364,6 @@ export class McpClient {
         'transport',
         timedOut ? 'timeout' : 'network',
       );
-    }
-  }
-
-  /** Тело ответа с потолком байт: гигантский ответ — сбой сервера, не память. */
-  private async readCapped(response: Response): Promise<string> {
-    if (!response.body) return '';
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let text = '';
-    let bytes = 0;
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        bytes += value.byteLength;
-        if (bytes > MAX_RESPONSE_BYTES) {
-          throw new McpError('Ответ MCP-сервера слишком большой', 'transport', 'too_large');
-        }
-        text += decoder.decode(value, { stream: true });
-      }
-      return text + decoder.decode();
-    } finally {
-      await reader.cancel().catch(() => undefined);
-    }
-  }
-
-  /**
-   * Чтение SSE до кадра с нашим `id`: сервер вправе держать поток открытым
-   * (progress-уведомления), а `res.text()` здесь повис бы до закрытия.
-   */
-  private async readSse(response: Response, expectedId: number | null): Promise<RpcMessage> {
-    if (!response.body) throw new McpError('Пустой поток SSE', 'transport');
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        // stream: true — иначе рвутся многобайтные символы (кириллица).
-        buffer += decoder.decode(value, { stream: true });
-        if (buffer.length > MAX_RESPONSE_BYTES) {
-          throw new McpError('Ответ MCP-сервера слишком большой', 'transport', 'too_large');
-        }
-        let boundary = frameBoundary(buffer);
-        while (boundary) {
-          const frame = buffer.slice(0, boundary.index);
-          buffer = buffer.slice(boundary.index + boundary.length);
-          const message = parseFrame(frame);
-          if (message && (expectedId === null || message.id === expectedId)) {
-            return message;
-          }
-          boundary = frameBoundary(buffer);
-        }
-      }
-      buffer += decoder.decode();
-      const tail = buffer.trim() ? parseFrame(buffer) : null;
-      if (tail && (expectedId === null || tail.id === expectedId)) return tail;
-      throw new McpError('Поток SSE закрылся без ответа', 'transport');
-    } catch (error) {
-      if (error instanceof McpError) throw error;
-      // Таймаут, сработавший во время чтения тела, приходит сюда как
-      // AbortError/TimeoutError — это «не ответил», а не «оборвался поток».
-      const name = error instanceof Error ? error.name : '';
-      const timedOut = name === 'TimeoutError' || name === 'AbortError';
-      throw new McpError(
-        timedOut ? 'Сервер MCP не ответил вовремя' : 'Обрыв потока MCP',
-        'transport',
-        timedOut ? 'timeout' : 'stream',
-      );
-    } finally {
-      await reader.cancel().catch(() => undefined);
     }
   }
 }

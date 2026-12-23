@@ -14,6 +14,10 @@ import type {
   WorkflowEntityStage,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
+import {
+  COUNTERPARTY_READER,
+  type CounterpartyReader,
+} from '../../crm/ports/counterparty-reader.port.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
@@ -32,6 +36,7 @@ export class LetterStageMover {
     private readonly eventBus: EventBus,
     @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(COUNTERPARTY_READER) private readonly counterparties?: CounterpartyReader,
   ) {}
 
   async apply(
@@ -50,6 +55,30 @@ export class LetterStageMover {
         'Letter is already registered',
         { regNumber: letter.regNumber },
       );
+    }
+
+    // Перед регистрацией перепроверяем, что указанные контрагент и подписант не были удалены (в той же `tx`).
+    if (numbering && this.counterparties) {
+      if (letter.counterpartyId) {
+        const refs = await this.counterparties.refs([letter.counterpartyId], tx);
+        if (refs.length === 0) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Указанный контрагент не найден в справочнике',
+            { counterpartyId: letter.counterpartyId },
+          );
+        }
+      }
+      if (letter.signerId) {
+        const contacts = await this.counterparties.contactRefs([letter.signerId], tx);
+        if (contacts.length === 0) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Указанный подписант не найден в справочнике',
+            { signerId: letter.signerId },
+          );
+        }
+      }
     }
 
     // Выход исходящего из черновика (`backlog` → `active`, #464): требуем
@@ -158,24 +187,41 @@ export class LetterStageMover {
       aggregateId: letter.id,
     });
 
-    // Окно регистрации/перехода могло включить или снять «Конфиденциально» (#461, #1275):
-    // PATCH-путь эмитит letter_updated сам, а смена стадии — нет. При включении files чистит
-    // кэш текста вложений (ADR-0050), при снятии — возвращает вложения в OCR и переиндексирует чат.
+    // Окно регистрации/перехода могло включить/снять «Конфиденциально» или привязать письмо к проекту
+    // (#461, #1275, #1709): PATCH-путь эмитит `letter_updated` сам, а смена стадии — нет.
     const confidential = meta.fieldChanges?.confidential;
-    if (
+    const confidentialChanged = Boolean(
       confidential &&
       typeof confidential.to === 'boolean' &&
-      confidential.to !== Boolean(confidential.from)
-    ) {
+      confidential.to !== Boolean(confidential.from),
+    );
+    const projectChange = meta.fieldChanges?.projectId;
+    const projectChanged = Boolean(
+      projectChange && String(projectChange.from ?? '') !== String(projectChange.to ?? ''),
+    );
+    if (confidentialChanged || projectChanged) {
+      const changes: Array<{ field: string; from: unknown; to: unknown }> = [];
+      if (confidentialChanged && confidential) {
+        changes.push({
+          field: 'confidential',
+          from: Boolean(confidential.from),
+          to: confidential.to,
+        });
+      }
+      if (projectChanged && projectChange) {
+        changes.push({
+          field: 'projectId',
+          from: projectChange.from ?? null,
+          to: projectChange.to ?? null,
+        });
+      }
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
         {
           letterId: letter.id,
-          changes: [
-            { field: 'confidential', from: Boolean(confidential.from), to: confidential.to },
-          ],
-          confidential: confidential.to,
+          changes,
+          ...(confidentialChanged && confidential ? { confidential: confidential.to } : {}),
           fileIds: await this.letters.fileIds(letter.id, tx),
           ...routing,
         },
@@ -215,6 +261,8 @@ export class LetterStageMover {
           }
         }
       }
+      const regAttachments = await this.letters.attachments(letter.id, tx);
+      const regFileIds = [...new Set(regAttachments.map((a) => a.fileId))];
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
@@ -229,6 +277,7 @@ export class LetterStageMover {
           addresseeId: letter.addresseeId,
           registrarId: actorId,
           projectId: letter.projectId,
+          fileIds: regFileIds,
           ...(replyToLetterId ? { replyToLetterId } : {}),
           ...(replyToResolverId ? { replyToResolverId } : {}),
           ...routing,

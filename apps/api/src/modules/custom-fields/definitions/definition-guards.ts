@@ -1,9 +1,4 @@
-import type {
-  CreateCustomFieldBody,
-  CustomFieldBindings,
-  CustomFieldDefinition,
-  UpdateCustomFieldBody,
-} from '@nodus/contracts';
+import type { CustomFieldDefinition, UpdateCustomFieldBody } from '@nodus/contracts';
 import {
   checkDefinitionShape,
   ErrorCode,
@@ -12,17 +7,22 @@ import {
   SystemDictionary,
 } from '@nodus/contracts';
 
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
-import { assertNoCounterResourceBindings, assertTargetsBindable } from './binding-targets.js';
-export { assertNoCounterResourceBindings };
+import { assertNoCounterResourceBindings } from './binding-targets.js';
+import {
+  assertBindingsUsable,
+  createBindings,
+  replaceBindings,
+} from './definition-bindings-guard.js';
+export { assertBindingsUsable, assertNoCounterResourceBindings, createBindings, replaceBindings };
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -43,114 +43,48 @@ export async function requireDefinition(
   return row;
 }
 
-/** Привязки тела создания/правки: цели существуют и живые (Р3). */
-export async function assertBindingsUsable(
-  catalog: ProcessCatalogReader,
-  targets: FieldBindingTargetReader,
-  bindings: {
-    processTypeIds: readonly string[];
-    projectTypeIds: readonly string[];
-    nodeKindIds: readonly string[];
-    registryIds?: readonly string[];
-    resourceTypeIds?: readonly string[];
-  },
-  opts: {
-    allowArchivedProcessTypeIds?: ReadonlySet<string>;
-    allowArchivedResourceTypeIds?: ReadonlySet<string>;
-    registries?: RegistryReader;
-    resourceTypes?: ResourceTypeReader;
-    tx?: TransactionClient;
-  } = {},
-): Promise<void> {
-  await assertTargetsBindable(catalog, targets, 'process-type', bindings.processTypeIds, {
-    ...(opts.allowArchivedProcessTypeIds
-      ? { allowArchived: opts.allowArchivedProcessTypeIds }
-      : {}),
-  });
-  await assertTargetsBindable(catalog, targets, 'project-type', bindings.projectTypeIds);
-  await assertTargetsBindable(catalog, targets, 'node-kind', bindings.nodeKindIds);
-  if (bindings.registryIds && bindings.registryIds.length > 0) {
-    await assertTargetsBindable(catalog, targets, 'registry-kind', bindings.registryIds, {
-      registries: opts.registries,
-    });
+/** Адаптирует статическое умолчание при переключении `settings.multiple` (`x ↔ [x]`, #1748). */
+export function adaptDefaultForMultiple(
+  currentDefault: CustomFieldDefinition['defaultValue'],
+  wasMultiple: boolean,
+  nextMultiple: boolean,
+): CustomFieldDefinition['defaultValue'] {
+  if (currentDefault?.kind !== 'static' || wasMultiple === nextMultiple) return currentDefault;
+  if (nextMultiple && typeof currentDefault.value === 'string') {
+    return { kind: 'static', value: [currentDefault.value] };
   }
-  if (bindings.resourceTypeIds && bindings.resourceTypeIds.length > 0) {
-    await assertTargetsBindable(catalog, targets, 'resource-type', bindings.resourceTypeIds, {
-      ...(opts.allowArchivedResourceTypeIds
-        ? { allowArchived: opts.allowArchivedResourceTypeIds }
-        : {}),
-      resourceTypes: opts.resourceTypes,
-      tx: opts.tx,
-    });
+  if (!nextMultiple && Array.isArray(currentDefault.value) && currentDefault.value.length === 1) {
+    return { kind: 'static', value: currentDefault.value[0]! };
   }
-}
-
-const EMPTY_BINDINGS: CustomFieldBindings = {
-  processTypeIds: [],
-  projectTypeIds: [],
-  nodeKindIds: [],
-  registryIds: [],
-  resourceTypeIds: [],
-  employeeCard: false,
-};
-
-/** Привязки создания (#631): глобальная переменная привязок не имеет —
- *  запрос с ними отвергается 422 (семантика, а не форма запроса). */
-export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings {
-  if (!dto.isCompany) return dto.bindings ?? EMPTY_BINDINGS;
-  const requested = dto.bindings;
-  const bound =
-    requested !== undefined &&
-    (requested.processTypeIds.length > 0 ||
-      requested.projectTypeIds.length > 0 ||
-      requested.nodeKindIds.length > 0 ||
-      (requested.registryIds?.length ?? 0) > 0 ||
-      (requested.resourceTypeIds?.length ?? 0) > 0 ||
-      requested.employeeCard);
-  if (bound) {
-    throw new DomainException(
-      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      'Company variable cannot have bindings',
-      { reason: 'company' },
-    );
-  }
-  return EMPTY_BINDINGS;
-}
-
-/** Замена всех наборов привязок (тело с `bindings`). */
-export async function replaceBindings(
-  definitions: DefinitionsRepository,
-  id: string,
-  bindings: {
-    processTypeIds: readonly string[];
-    projectTypeIds: readonly string[];
-    nodeKindIds: readonly string[];
-    registryIds?: readonly string[];
-    resourceTypeIds?: readonly string[];
-  },
-  tx: Parameters<DefinitionsRepository['replaceTargets']>[3],
-): Promise<void> {
-  await definitions.replaceTargets(id, 'process_type', bindings.processTypeIds, tx);
-  await definitions.replaceTargets(id, 'project_type', bindings.projectTypeIds, tx);
-  await definitions.replaceTargets(id, 'node_kind', bindings.nodeKindIds, tx);
-  await definitions.replaceTargets(id, 'registry_kind', bindings.registryIds ?? [], tx);
-  await definitions.replaceTargets(id, 'resource_type', bindings.resourceTypeIds ?? [], tx);
+  return currentDefault;
 }
 
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
- *  грамматика типа + существование/видимость ссылок. На создании это
- *  отдельный вызов — id определения ещё нет (#646). */
+ *  грамматика типа + существование/видимость ссылок + `filterTree`. На создании это
+ *  отдельный вызов — id определения ещё нет (#646, #1749). */
 export async function assertDefaultUsable(
   validator: CustomFieldValueValidator,
   definitionId: string,
   type: CustomFieldDefinition['type'],
   settings: CustomFieldDefinition['settings'],
   defaultValue: CustomFieldDefinition['defaultValue'],
+  opts?: {
+    actor?: ProjectActor;
+    allDefinitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
+  },
 ): Promise<void> {
   if (defaultValue?.kind !== 'static') return;
-  const issues = await validator.validate([{ id: definitionId, type, settings }], {
-    [definitionId]: defaultValue.value,
-  });
+  const target = [{ id: definitionId, type, settings }];
+  const issues =
+    opts?.actor || opts?.allDefinitions
+      ? await validator.validate(
+          target,
+          { [definitionId]: defaultValue.value },
+          undefined,
+          opts.actor,
+          opts.allDefinitions ? { allDefinitions: opts.allDefinitions } : undefined,
+        )
+      : await validator.validate(target, { [definitionId]: defaultValue.value });
   if (issues.length > 0) {
     throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Default value is invalid', {
       issues,
@@ -170,7 +104,7 @@ export async function assertSettingsUsable(
   registries?: RegistryReader,
   allowUnchanged?: { currencyId?: string | null; registryId?: string },
 ): Promise<void> {
-  if ((type === 'enum' || type === 'multienum') && dictionaryId) {
+  if (type === 'enum' && dictionaryId) {
     const [dictionary] = await dictionaries.dictionaryRefs([dictionaryId]);
     if (!dictionary) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Dictionary not found', {
@@ -224,8 +158,8 @@ export function assertDictionaryManage(
   if (permissions.includes(Permission.DICTIONARY_MANAGE)) return;
   const nextDictionaryId = dictionaryIdOf(nextSettings);
   const currentDictionaryId = dictionaryIdOf(current?.settings);
-  const becomesList = nextType === 'enum' || nextType === 'multienum';
-  const wasList = current?.type === 'enum' || current?.type === 'multienum';
+  const becomesList = nextType === 'enum';
+  const wasList = current?.type === 'enum';
   if (nextDictionaryId !== currentDictionaryId || (becomesList && !wasList)) {
     throw DomainException.forbidden('Dictionary management permission required', {
       permission: Permission.DICTIONARY_MANAGE,
@@ -247,6 +181,8 @@ export async function assertUpdateAllowed(
     targets: FieldBindingTargetReader;
     registries?: RegistryReader;
     resourceTypes?: ResourceTypeReader;
+    actor?: ProjectActor;
+    allDefinitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
   },
   id: string,
   current: FieldDefinitionRow,
@@ -264,14 +200,22 @@ export async function assertUpdateAllowed(
       { from: current.type, to: nextType },
     );
   }
+  const currentSettings = (current.settings ?? {}) as CustomFieldDefinition['settings'];
   const nextSettings = {
-    ...(current.settings as CustomFieldDefinition['settings']),
+    ...currentSettings,
     ...(dto.settings ?? {}),
   };
-  const nextDefault =
+  let nextDefault =
     dto.defaultValue === undefined
       ? (current.defaultValue as CustomFieldDefinition['defaultValue'])
       : dto.defaultValue;
+  if (dto.defaultValue === undefined) {
+    nextDefault = adaptDefaultForMultiple(
+      nextDefault,
+      Boolean(currentSettings.multiple),
+      Boolean(nextSettings.multiple),
+    );
+  }
 
   const shape = checkDefinitionShape(nextType, nextSettings, nextDefault);
   if (shape.length > 0) {
@@ -279,7 +223,6 @@ export async function assertUpdateAllowed(
       issues: shape,
     });
   }
-  const currentSettings = (current.settings ?? {}) as CustomFieldDefinition['settings'];
   await assertSettingsUsable(
     ctx.dictionaries,
     nextType,
@@ -325,17 +268,10 @@ export async function assertUpdateAllowed(
     });
   }
   if (nextDefault?.kind === 'static') {
-    // Факты — из строки, без полной гидратации DTO (#646): нужны только
-    // id/type/settings, а mapper.toDto тянет справочники и ссылки.
-    const issues = await ctx.validator.validate(
-      [{ id: current.id, type: nextType, settings: nextSettings }],
-      { [id]: nextDefault.value },
-    );
-    if (issues.length > 0) {
-      throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Default value is invalid', {
-        issues,
-      });
-    }
+    await assertDefaultUsable(ctx.validator, current.id, nextType, nextSettings, nextDefault, {
+      actor: ctx.actor,
+      allDefinitions: ctx.allDefinitions,
+    });
   }
   return { nextType, nextSettings, nextDefault };
 }

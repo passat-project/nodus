@@ -3,15 +3,18 @@ import type { Redis } from 'ioredis';
 import { ErrorCode, type StorageS3ScanResult } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { runRedisCommand } from '../../../core/redis/redis-command.js';
 import { REDIS_CLIENT } from '../../../core/redis/redis.module.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
-import { acquireRedisLock, releaseRedisLock } from './redis-lock.util.js';
+import { acquireRedisLock, releaseRedisLock, startRedisLockHeartbeat } from './redis-lock.util.js';
 import { StorageIndexRepository } from './storage-index.repository.js';
 
 const S3_SCAN_CACHE_KEY = 'nodus:storage:s3-scan-result';
 const S3_SCAN_LOCK_KEY = 'nodus:storage:s3-scan-lock';
 const S3_SCAN_CACHE_TTL_SEC = 24 * 3600;
-const S3_SCAN_LOCK_TTL_MS = 300_000;
+const S3_SCAN_LOCK_TTL_MS = 120_000;
+/** Максимум ключей сирот в одном кэше сканирования (защита RAM/Redis, #1709). */
+const MAX_CACHED_ORPHAN_KEYS = 20_000;
 /** Все ключи объектов Nodus в SILO живут строго под префиксом `files/` (#1238). */
 const S3_MANAGED_PREFIX = 'files/';
 /** Безопасное окно защиты активных загрузок: объекты младше 1 часа не считаются сиротами (#1238). */
@@ -57,11 +60,21 @@ export class StorageS3OrphansService {
       const orphanKeys: Array<{ key: string; size: number }> = [];
       let batch: Array<{ key: string; size: number }> = [];
 
+      let orphanCount = 0;
+      let orphanBytes = 0;
+
       const flushBatch = async () => {
         if (batch.length === 0) return;
         const known = await this.repo.findKnownS3Keys(batch.map((b) => b.key));
         for (const item of batch) {
-          if (!known.has(item.key)) orphanKeys.push(item);
+          if (!known.has(item.key)) {
+            orphanCount += 1;
+            orphanBytes += item.size;
+            // Ограничиваем размер кэша в Redis/RAM; при превышении админ повторит скан после уборки пачки (#1709).
+            if (orphanKeys.length < MAX_CACHED_ORPHAN_KEYS) {
+              orphanKeys.push(item);
+            }
+          }
         }
         batch = [];
       };
@@ -76,11 +89,10 @@ export class StorageS3OrphansService {
       }
       await flushBatch();
 
-      const orphanBytes = orphanKeys.reduce((acc, item) => acc + item.size, 0);
       const cached: CachedS3Scan = {
         scannedAt: new Date().toISOString(),
         scannedObjects,
-        orphanCount: orphanKeys.length,
+        orphanCount,
         orphanBytes,
         orphanKeys,
       };
@@ -103,55 +115,65 @@ export class StorageS3OrphansService {
 
       let affectedCount = 0;
       let freedBytes = 0;
+      const remainingKeys = [...cached.orphanKeys];
+      let remainingCount = cached.orphanCount;
+      let remainingBytes = cached.orphanBytes;
 
-      for (let i = 0; i < cached.orphanKeys.length; i += DB_CHECK_BATCH) {
-        const chunk = cached.orphanKeys.slice(i, i + DB_CHECK_BATCH);
+      // Инкрементально обновляем кэш после каждого чанка, чтобы при сбое не повторять удалённое (#1709).
+      while (remainingKeys.length > 0) {
+        const chunk = remainingKeys.splice(0, DB_CHECK_BATCH);
         const known = await this.repo.findKnownS3Keys(chunk.map((c) => c.key));
         const confirmed = chunk.filter((c) => !known.has(c.key));
-        if (confirmed.length === 0) continue;
-        await this.driver.remove(confirmed.map((c) => c.key));
-        affectedCount += confirmed.length;
-        freedBytes += confirmed.reduce((acc, c) => acc + c.size, 0);
+        const chunkBytes = chunk.reduce((acc, c) => acc + c.size, 0);
+        if (confirmed.length > 0) {
+          await this.driver.remove(confirmed.map((c) => c.key));
+          affectedCount += confirmed.length;
+          freedBytes += confirmed.reduce((acc, c) => acc + c.size, 0);
+        }
+        remainingCount = Math.max(0, remainingCount - chunk.length);
+        remainingBytes = Math.max(0, remainingBytes - chunkBytes);
+        await this.writeCache({
+          scannedAt: cached.scannedAt,
+          scannedObjects: Math.max(0, cached.scannedObjects - affectedCount),
+          orphanCount: remainingCount,
+          orphanBytes: remainingBytes,
+          orphanKeys: remainingKeys,
+        });
       }
 
-      await this.writeCache({
-        scannedAt: cached.scannedAt,
-        scannedObjects: Math.max(0, cached.scannedObjects - affectedCount),
-        orphanCount: 0,
-        orphanBytes: 0,
-        orphanKeys: [],
-      });
       return { affectedCount, freedBytes };
     });
   }
 
   private async withScanLock<T>(fn: () => Promise<T>): Promise<T> {
-    let lockToken: string | null = null;
-    if (this.redis) {
-      lockToken = await acquireRedisLock(this.redis, S3_SCAN_LOCK_KEY, S3_SCAN_LOCK_TTL_MS);
-      if (!lockToken) {
-        throw new DomainException(
-          ErrorCode.STORAGE_REINDEX_IN_PROGRESS,
-          'SILO bucket scan or purge is already in progress',
-          undefined,
-          409,
-        );
-      }
+    const lockToken = await acquireRedisLock(this.redis, S3_SCAN_LOCK_KEY, S3_SCAN_LOCK_TTL_MS);
+    if (!lockToken) {
+      throw new DomainException(
+        ErrorCode.STORAGE_REINDEX_IN_PROGRESS,
+        'SILO bucket scan or purge is already in progress',
+        undefined,
+        409,
+      );
     }
+    const stopHeartbeat = startRedisLockHeartbeat(
+      this.redis,
+      S3_SCAN_LOCK_KEY,
+      lockToken,
+      S3_SCAN_LOCK_TTL_MS,
+    );
     try {
       return await fn();
     } finally {
-      if (this.redis && lockToken) {
-        await releaseRedisLock(this.redis, S3_SCAN_LOCK_KEY, lockToken);
-      }
+      stopHeartbeat();
+      await releaseRedisLock(this.redis, S3_SCAN_LOCK_KEY, lockToken);
     }
   }
 
   private async readCache(): Promise<CachedS3Scan | null> {
     if (!this.redis) return this.memoryFallback;
-    const raw = await this.redis.get(S3_SCAN_CACHE_KEY);
-    if (!raw) return null;
     try {
+      const raw = await runRedisCommand(this.redis, () => this.redis!.get(S3_SCAN_CACHE_KEY));
+      if (!raw) return null;
       return JSON.parse(raw) as CachedS3Scan;
     } catch {
       return null;
@@ -163,6 +185,8 @@ export class StorageS3OrphansService {
       this.memoryFallback = data;
       return;
     }
-    await this.redis.set(S3_SCAN_CACHE_KEY, JSON.stringify(data), 'EX', S3_SCAN_CACHE_TTL_SEC);
+    await runRedisCommand(this.redis, () =>
+      this.redis!.set(S3_SCAN_CACHE_KEY, JSON.stringify(data), 'EX', S3_SCAN_CACHE_TTL_SEC),
+    );
   }
 }

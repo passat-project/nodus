@@ -49,6 +49,7 @@ import {
 } from '../../workflows/ports/process-type-form-cleaner.port.js';
 import { DefinitionMapper, bindingsOf, type FieldDefinitionRow } from './definition.mapper.js';
 import { DefinitionsQueryService } from './definitions-query.service.js';
+import { DefinitionsUsageService } from './definitions-usage.service.js';
 import { emitDefinitionChanged } from './definition-events.js';
 import { CounterRuleService } from './counter-rule.service.js';
 import {
@@ -64,9 +65,14 @@ import {
   replaceBindings,
   requireDefinition,
 } from './definition-guards.js';
+import {
+  loadAllDefinitionsMeta,
+  mergeAndNarrowMultipleInTx,
+} from './definition-multiple-narrow.js';
 import { assertEmployeeCardShape, assertRequiredOnInviteShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
+import { extractScalarIds } from '../values/reference-check.js';
 import { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -101,6 +107,7 @@ export class DefinitionsService {
     @Optional()
     @Inject(forwardRef(() => RESOURCE_TYPE_READER))
     private readonly resourceTypes?: ResourceTypeReader,
+    @Optional() private readonly usageService?: DefinitionsUsageService,
   ) {
     this.logger.setContext(DefinitionsService.name);
   }
@@ -134,12 +141,20 @@ export class DefinitionsService {
       dto.settings?.registryId,
       this.registries,
     );
+    const createAllDefs =
+      dto.defaultValue?.kind === 'static' && dto.settings?.filterTree?.items.length
+        ? await loadAllDefinitionsMeta(this.definitions)
+        : undefined;
     await assertDefaultUsable(
       this.validator,
       'new',
       dto.type,
       dto.settings ?? {},
       dto.defaultValue ?? null,
+      {
+        actor: { id: actorId, permissions },
+        ...(createAllDefs ? { allDefinitions: createAllDefs } : {}),
+      },
     );
     const bindings = createBindings(dto);
     assertNoCounterResourceBindings(dto.type, bindings.resourceTypeIds);
@@ -237,7 +252,14 @@ export class DefinitionsService {
       ...(current.settings as Record<string, unknown>),
       ...(dto.settings ?? {}),
     });
-    const { nextType, nextSettings, nextDefault } = await assertUpdateAllowed(
+    const effectiveFilterTree =
+      dto.settings && 'filterTree' in dto.settings
+        ? dto.settings.filterTree
+        : (current.settings as CustomFieldDefinition['settings'] | null)?.filterTree;
+    const updateAllDefs = effectiveFilterTree?.items.length
+      ? await loadAllDefinitionsMeta(this.definitions)
+      : undefined;
+    const { nextType } = await assertUpdateAllowed(
       {
         validator: this.validator,
         dictionaries: this.dictionaries,
@@ -245,6 +267,8 @@ export class DefinitionsService {
         targets: this.targets,
         registries: this.registries,
         resourceTypes: this.resourceTypes,
+        actor: { id: actorId, permissions },
+        ...(updateAllDefs ? { allDefinitions: updateAllDefs } : {}),
       },
       id,
       current,
@@ -322,6 +346,15 @@ export class DefinitionsService {
         }
         await this.counterRules.assertTriggers(nextRule, nextOnCreate, nextBindings);
       }
+      const { mergedSettings, mergedDefault, freshDefault } = await mergeAndNarrowMultipleInTx({
+        tx,
+        fresh,
+        nextType,
+        dto,
+        actorId,
+        definitions: this.definitions,
+        usageService: this.usageService,
+      });
       if (dto.name !== undefined && dto.name !== fresh.name) {
         const taken = await this.definitions.findByName(dto.name, id, tx);
         if (taken) throw nameTaken(taken.id, taken.name);
@@ -331,9 +364,9 @@ export class DefinitionsService {
       if (dto.hint !== undefined) data.hint = dto.hint;
       if (dto.type !== undefined) data.type = dto.type;
       if (dto.settings !== undefined)
-        data.settings = nextSettings as FieldDefinitionWriteData['settings'];
-      if (dto.defaultValue !== undefined) {
-        data.defaultValue = nextDefault as FieldDefinitionWriteData['defaultValue'];
+        data.settings = mergedSettings as FieldDefinitionWriteData['settings'];
+      if (dto.defaultValue !== undefined || mergedDefault !== freshDefault) {
+        data.defaultValue = mergedDefault as FieldDefinitionWriteData['defaultValue'];
       }
       if (dto.reportIndexed !== undefined) data.reportIndexed = dto.reportIndexed;
       if (dto.requiredOnInvite !== undefined) data.requiredOnInvite = dto.requiredOnInvite;
@@ -484,10 +517,19 @@ export class DefinitionsService {
     }
     if (value !== null) {
       const dto = await this.mapper.toDto(definition);
-      // Актёр нужен ссылочным типам (project/task/letter/node): глобальную
-      // переменную-ссылку админ задаёт из реестра, видимость проверяется
-      // его глазами (#646). Без актёра любая ссылка получала not_found.
-      const issues = await this.validator.validate([dto], { [id]: value }, undefined, actor);
+      const existing = extractScalarIds(definition.companyValue?.value as CustomFieldValue | null);
+      const preservedIdsByField =
+        existing.length > 0 ? new Map([[id, new Set(existing)]]) : undefined;
+      const allDefinitions = dto?.settings?.filterTree?.items.length
+        ? await loadAllDefinitionsMeta(this.definitions)
+        : undefined;
+      const issues =
+        preservedIdsByField || allDefinitions
+          ? await this.validator.validate([dto], { [id]: value }, undefined, actor, {
+              ...(preservedIdsByField ? { preservedIdsByField } : {}),
+              ...(allDefinitions ? { allDefinitions } : {}),
+            })
+          : await this.validator.validate([dto], { [id]: value }, undefined, actor);
       if (issues.length > 0) {
         throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Value is invalid', {
           issues,

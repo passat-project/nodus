@@ -61,15 +61,16 @@ describe('состав беседы письма (#55, Р10; редизайн #5
   });
 
   it('незарегистрированное без участников и без письма — null', async () => {
-    const empty = setup({ addresseeId: null, registeredAt: null });
-    expect(await empty.provider.roster(LETTER)).toBeNull();
-    const missing = setup(null);
-    expect(await missing.provider.roster(LETTER)).toBeNull();
+    expect(
+      await setup({ addresseeId: null, registeredAt: null }).provider.roster(LETTER),
+    ).toBeNull();
+    expect(await setup(null).provider.roster(LETTER)).toBeNull();
   });
 
   it('зарегистрированное без адресата — null', async () => {
-    const { provider } = setup({ addresseeId: null, registeredAt: new Date() });
-    expect(await provider.roster(LETTER)).toBeNull();
+    expect(
+      await setup({ addresseeId: null, registeredAt: new Date() }).provider.roster(LETTER),
+    ).toBeNull();
   });
 });
 
@@ -208,8 +209,7 @@ describe('наблюдатели беседы письма и право при�
       participant(EXECUTOR, 'observer'),
     ]);
 
-    const roster = await provider.roster(LETTER);
-    expect(roster?.members).toEqual([
+    expect((await provider.roster(LETTER))?.members).toEqual([
       { userId: EXECUTOR, muted: false },
       { userId: OBSERVER, muted: true },
       { userId: COLLEAGUE, muted: false },
@@ -218,30 +218,8 @@ describe('наблюдатели беседы письма и право при�
   });
 
   it('canInviteObservers: обычное, конфиденциальное, черновик и удалённое письмо', async () => {
-    // Отсутствующее и удалённое письмо — false.
-    expect(
-      await setup(null).provider.canInviteObservers(LETTER, { id: ADDRESSEE, permissions: [] }),
-    ).toBe(false);
-    const deleted = setup(
-      null,
-      {
-        direction: 'incoming',
-        systemState: 'active',
-        registeredAt: new Date('2026-10-01T08:00:00Z'),
-        confidential: false,
-        registrarId: REGISTRAR,
-        addresseeId: ADDRESSEE,
-        executorId: EXECUTOR,
-        resolverId: RESOLVER,
-      },
-      new Date('2026-10-02T08:00:00Z'),
-    );
-    expect(
-      await deleted.provider.canInviteObservers(LETTER, { id: ADDRESSEE, permissions: [] }),
-    ).toBe(false);
-
-    // Обычное зарегистрированное: ответственные и канцелярия могут, посторонний — нет.
-    const regular = setup(null, {
+    const u = (id: string, permissions: Permission[] = []) => ({ id, permissions });
+    const base = {
       direction: 'incoming',
       systemState: 'active',
       registeredAt: new Date('2026-10-01T08:00:00Z'),
@@ -250,54 +228,43 @@ describe('наблюдатели беседы письма и право при�
       addresseeId: ADDRESSEE,
       executorId: EXECUTOR,
       resolverId: RESOLVER,
-    });
+    };
+
+    // Отсутствующее и удалённое письмо — false.
+    expect(await setup(null).provider.canInviteObservers(LETTER, u(ADDRESSEE))).toBe(false);
+    const deleted = setup(null, base, new Date('2026-10-02T08:00:00Z'));
+    expect(await deleted.provider.canInviteObservers(LETTER, u(ADDRESSEE))).toBe(false);
+
+    // Обычное зарегистрированное: ответственные и канцелярия могут, посторонний — нет.
+    const regular = setup(null, base);
+    expect(await regular.provider.canInviteObservers(LETTER, u(ADDRESSEE))).toBe(true);
+    expect(await regular.provider.canInviteObservers(LETTER, u(EXECUTOR))).toBe(true);
     expect(
-      await regular.provider.canInviteObservers(LETTER, { id: ADDRESSEE, permissions: [] }),
+      await regular.provider.canInviteObservers(
+        LETTER,
+        u(REGISTRAR, [Permission.CORRESPONDENCE_REGISTER]),
+      ),
     ).toBe(true);
-    expect(
-      await regular.provider.canInviteObservers(LETTER, { id: EXECUTOR, permissions: [] }),
-    ).toBe(true);
-    expect(
-      await regular.provider.canInviteObservers(LETTER, {
-        id: REGISTRAR,
-        permissions: [Permission.CORRESPONDENCE_REGISTER],
-      }),
-    ).toBe(true);
-    expect(
-      await regular.provider.canInviteObservers(LETTER, { id: COLLEAGUE, permissions: [] }),
-    ).toBe(false);
+    expect(await regular.provider.canInviteObservers(LETTER, u(COLLEAGUE))).toBe(false);
 
     // Конфиденциальное: участник обсуждения видит письмо, но не приглашает;
     // канцелярия без view_confidential не видит и не приглашает.
-    const secret = setup(null, {
-      direction: 'incoming',
-      systemState: 'active',
-      registeredAt: new Date('2026-10-01T08:00:00Z'),
-      confidential: true,
-      registrarId: REGISTRAR,
-      addresseeId: ADDRESSEE,
-      executorId: EXECUTOR,
-      resolverId: RESOLVER,
-    });
+    const secret = setup(null, { ...base, confidential: true });
     secret.letters.participants.mockResolvedValue([participant(COLLEAGUE, 'participant')]);
+    expect(await secret.provider.canInviteObservers(LETTER, u(COLLEAGUE))).toBe(false);
     expect(
-      await secret.provider.canInviteObservers(LETTER, { id: COLLEAGUE, permissions: [] }),
+      await secret.provider.canInviteObservers(
+        LETTER,
+        u(REGISTRAR, [Permission.CORRESPONDENCE_REGISTER]),
+      ),
     ).toBe(false);
     expect(
-      await secret.provider.canInviteObservers(LETTER, {
-        id: REGISTRAR,
-        permissions: [Permission.CORRESPONDENCE_REGISTER],
-      }),
-    ).toBe(false);
-    expect(
-      await secret.provider.canInviteObservers(LETTER, {
-        id: 'u-conf',
-        permissions: [Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
-      }),
+      await secret.provider.canInviteObservers(
+        LETTER,
+        u('u-conf', [Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL]),
+      ),
     ).toBe(true);
-    expect(
-      await secret.provider.canInviteObservers(LETTER, { id: RESOLVER, permissions: [] }),
-    ).toBe(true);
+    expect(await secret.provider.canInviteObservers(LETTER, u(RESOLVER))).toBe(true);
 
     // Черновик исходящего: автор может, приглашённый participant и канцелярия — нет.
     const draft = setup(null, {
@@ -313,17 +280,44 @@ describe('наблюдатели беседы письма и право при�
       signedById: null,
     });
     draft.letters.participants.mockResolvedValue([participant(COLLEAGUE, 'participant')]);
-    expect(await draft.provider.canInviteObservers(LETTER, { id: AUTHOR, permissions: [] })).toBe(
-      true,
-    );
+    expect(await draft.provider.canInviteObservers(LETTER, u(AUTHOR))).toBe(true);
+    expect(await draft.provider.canInviteObservers(LETTER, u(COLLEAGUE))).toBe(false);
     expect(
-      await draft.provider.canInviteObservers(LETTER, { id: COLLEAGUE, permissions: [] }),
+      await draft.provider.canInviteObservers(
+        LETTER,
+        u(REGISTRAR, [Permission.CORRESPONDENCE_REGISTER]),
+      ),
     ).toBe(false);
-    expect(
-      await draft.provider.canInviteObservers(LETTER, {
-        id: REGISTRAR,
-        permissions: [Permission.CORRESPONDENCE_REGISTER],
-      }),
-    ).toBe(false);
+  });
+});
+
+describe('батчи приватности писем для хранилища (#1709)', () => {
+  it('letterPrivacyStates дедуплицирует id и возвращает карту состояний', async () => {
+    const regAt = new Date('2026-12-01T08:00:00Z');
+    const letters = {
+      visibilityRows: vi.fn(async () => [
+        {
+          id: LETTER,
+          confidential: false,
+          registeredAt: regAt,
+          deletedAt: null,
+          projectId: PROJECT,
+        },
+      ]),
+    };
+    const provider = new LetterChatReaderProvider(letters as never);
+    const tx = { marker: 'tx' } as never;
+
+    expect(await provider.letterPrivacyStates([], tx)).toEqual(new Map());
+    expect(letters.visibilityRows).not.toHaveBeenCalled();
+
+    const states = await provider.letterPrivacyStates([LETTER, LETTER], tx);
+    expect(letters.visibilityRows).toHaveBeenCalledWith([LETTER], tx);
+    expect(states.get(LETTER)).toEqual({
+      confidential: false,
+      registeredAt: regAt,
+      deletedAt: null,
+      projectId: PROJECT,
+    });
   });
 });

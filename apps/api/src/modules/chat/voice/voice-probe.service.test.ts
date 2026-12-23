@@ -3,17 +3,28 @@ import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 
 import { VoiceProbeService } from './voice-probe.service.js';
-import type { VideoTools } from '../messages/video-thumbnail.js';
+import { ToolBinaryNotFoundError, type VideoTools } from '../messages/video-thumbnail.js';
 
-function makeService(hasGet = true) {
+/** Минимальный валидный заголовок WebM (EBML) для прохождения проверки magic bytes. */
+const WEBM_SAMPLE = Buffer.from([
+  0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81,
+]);
+
+function makeService(opts: { hasGet?: boolean; sample?: Buffer | null } = {}) {
+  const hasGet = opts.hasGet ?? true;
+  const sample = opts.sample === undefined ? WEBM_SAMPLE : opts.sample;
   const storage = hasGet
     ? {
-        get: vi.fn(async () => ({
-          stream: Readable.from([Buffer.from('fake-audio')]),
-          mime: 'audio/webm',
-          name: 'voice.webm',
-          size: 10,
-        })),
+        get: vi.fn(async () =>
+          sample === null
+            ? null
+            : {
+                stream: Readable.from([sample]),
+                mime: 'audio/webm',
+                name: 'voice.webm',
+                size: sample.length,
+              },
+        ),
       }
     : {};
   const logger = {
@@ -24,13 +35,13 @@ function makeService(hasGet = true) {
   return new VoiceProbeService(storage as never, logger as never);
 }
 
-describe('VoiceProbeService (#1172)', () => {
-  it('возвращает ok и длительность при валидном аудиопотоке с -protocol_whitelist file', async () => {
+describe('VoiceProbeService (#1172, #1711)', () => {
+  it('возвращает ok и длительность при валидном аудиопотоке с -protocol_whitelist file и -format_whitelist', async () => {
     const service = makeService();
     const run = vi.fn(async () => ({
       stdout: JSON.stringify({
         streams: [{ codec_type: 'audio', codec_name: 'opus', duration: '15.2' }],
-        format: { duration: '15.25' },
+        format: { duration: '15.25', format_name: 'matroska,webm' },
       }),
       stderr: '',
     }));
@@ -47,6 +58,8 @@ describe('VoiceProbeService (#1172)', () => {
       expect.arrayContaining([
         '-protocol_whitelist',
         'file',
+        '-format_whitelist',
+        expect.stringContaining('webm'),
         '-probesize',
         '1000000',
         '-analyzeduration',
@@ -58,13 +71,38 @@ describe('VoiceProbeService (#1172)', () => {
     );
   });
 
+  it('отклоняет файл с неподходящими magic bytes до вызова ffprobe', async () => {
+    const service = makeService({ sample: Buffer.from('not-an-audio-container-payload') });
+    const run = vi.fn();
+    const tools: VideoTools = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', run };
+    expect(await service.probeStoredFile('file-bad-magic', tools)).toEqual({
+      status: 'invalid',
+      reason: 'no_audio_stream',
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('возвращает invalid при отсутствии объекта в хранилище (storage.get === null)', async () => {
+    const service = makeService({ sample: null });
+    const run = vi.fn();
+    const tools: VideoTools = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', run };
+    expect(await service.probeStoredFile('file-missing', tools)).toEqual({
+      status: 'invalid',
+      reason: 'no_audio_stream',
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('возвращает invalid no_audio_stream, если в контейнере нет аудио', async () => {
     const service = makeService();
     const tools: VideoTools = {
       ffmpeg: 'ffmpeg',
       ffprobe: 'ffprobe',
       run: vi.fn(async () => ({
-        stdout: JSON.stringify({ streams: [{ codec_type: 'video' }] }),
+        stdout: JSON.stringify({
+          streams: [{ codec_type: 'video' }],
+          format: { format_name: 'matroska,webm' },
+        }),
         stderr: '',
       })),
     };
@@ -82,7 +120,7 @@ describe('VoiceProbeService (#1172)', () => {
       run: vi.fn(async () => ({
         stdout: JSON.stringify({
           streams: [{ codec_type: 'audio', codec_name: 'opus' }],
-          format: { duration: '720' },
+          format: { duration: '720', format_name: 'matroska,webm' },
         }),
         stderr: '',
       })),
@@ -93,17 +131,30 @@ describe('VoiceProbeService (#1172)', () => {
     });
   });
 
-  it('возвращает unavailable, если бинарь ffprobe отсутствует на хосте (ENOENT)', async () => {
+  it('возвращает unavailable только при ToolBinaryNotFoundError, а stderr со словом ENOENT трактует как invalid', async () => {
     const service = makeService();
-    const enoent = Object.assign(new Error('spawn ffprobe ENOENT'), { code: 'ENOENT' });
-    const tools: VideoTools = {
+    const missingBinTools: VideoTools = {
       ffmpeg: 'ffmpeg',
       ffprobe: 'ffprobe',
       run: vi.fn(async () => {
-        throw enoent;
+        throw new ToolBinaryNotFoundError('ffprobe');
       }),
     };
-    expect(await service.probeStoredFile('file-4', tools)).toEqual({ status: 'unavailable' });
+    expect(await service.probeStoredFile('file-4', missingBinTools)).toEqual({
+      status: 'unavailable',
+    });
+
+    const stderrEnoentTools: VideoTools = {
+      ffmpeg: 'ffmpeg',
+      ffprobe: 'ffprobe',
+      run: vi.fn(async () => {
+        throw new Error('ffprobe exited 1: ENOENT while reading referenced segment');
+      }),
+    };
+    expect(await service.probeStoredFile('file-5', stderrEnoentTools)).toEqual({
+      status: 'invalid',
+      reason: 'no_audio_stream',
+    });
   });
 
   it('вычисляет серверные пики волны через ffmpeg при needWaveform=true', async () => {
@@ -113,7 +164,7 @@ describe('VoiceProbeService (#1172)', () => {
         return {
           stdout: JSON.stringify({
             streams: [{ codec_type: 'audio', codec_name: 'opus' }],
-            format: { duration: '4.0' },
+            format: { duration: '4.0', format_name: 'matroska,webm' },
           }),
           stderr: '',
         };
@@ -157,7 +208,7 @@ describe('VoiceProbeService (#1172)', () => {
         return {
           stdout: JSON.stringify({
             streams: [{ codec_type: 'audio', codec_name: 'opus' }],
-            format: { duration: '2.0' },
+            format: { duration: '2.0', format_name: 'matroska,webm' },
           }),
           stderr: '',
         };

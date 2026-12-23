@@ -2,7 +2,6 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import {
   FILE_EVENTS,
-  Permission,
   type AuthUser,
   type StorageCleanupSummary,
   type StorageFilesQuery,
@@ -39,17 +38,24 @@ import { StorageOverviewRepository } from './storage-overview.repository.js';
 import {
   assertCanMutateStorageFiles,
   assertStorageNotifyThrottle,
-  findConfidentialRootIds,
+  findHiddenRootIds,
+  inspectRootIdsWithDerived,
 } from './storage-owners.util.js';
+import {
+  isUsageHiddenFromScope,
+  storageVisibilityScopeFor,
+  type StorageVisibilityScope,
+} from './storage-privacy.util.js';
 import { StorageQueryRepository } from './storage-query.repository.js';
 import { buildStorageSiloStats } from './storage-silo-stats.repository.js';
 import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
 
 /**
- * Основной сервис вкладки «Настройки портала → Хранилище» (#1238):
+ * Основной сервис вкладки «Настройки портала → Хранилище» (#1238, #1709):
  * - официальные письма (`LetterAttachment`) никогда не удаляются (`409 STORAGE_FILE_PROTECTED`),
  *   проверка выполняется внутри той же `FOR UPDATE`-транзакции (0% TOCTOU);
- * - конфиденциальные файлы скрыты во всех срезах и защищены от мутаций без `correspondence.view_confidential`;
+ * - домены приватности (`letter_confidential`, `secret_project`, `private_task`,
+ *   `personal_report`, `restricted_kb`) разделены и проверяются строго fail-closed;
  * - уведомления сотруднику троттлятся (1 раз в 24 ч → `429 STORAGE_NOTIFY_RATE_LIMITED`).
  */
 @Injectable()
@@ -71,23 +77,23 @@ export class StorageAdminService {
     @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
   ) {}
 
-  private canViewConfidential(actor: AuthUser): boolean {
-    return actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
+  private visibilityScope(actor: AuthUser): StorageVisibilityScope {
+    return storageVisibilityScopeFor(actor);
   }
 
-  /** Сводка диска, SILO, БД PostgreSQL, бэкапа и 3 графиков (с учётом `correspondence.view_confidential`). */
+  /** Сводка диска, SILO, БД PostgreSQL, бэкапа и 3 графиков с раздельными доменами приватности. */
   async overview(actor: AuthUser): Promise<StorageOverviewResponse> {
     await this.indexService.ensureIndexPopulated();
-    const canViewConf = this.canViewConfidential(actor);
+    const scope = this.visibilityScope(actor);
     // Ограничиваем пиковый параллелизм SQL против пула PG (max = 20): 2 последовательных этапа.
     const [disk, diskHealth, database, backup, agg] = await Promise.all([
       this.metrics.readDiskStats(),
       this.metrics.readDiskHealth(),
       this.metrics.readDatabaseStats(),
       this.metrics.readBackupStatus(),
-      this.overviewRepo.readOverviewAggregates(canViewConf),
+      this.overviewRepo.readOverviewAggregates(scope),
     ]);
-    const cleanup = await this.cleanupService.summary(canViewConf);
+    const cleanup = await this.cleanupService.summary(scope);
 
     const unusedBytes =
       cleanup.oldVersions.bytes +
@@ -111,27 +117,24 @@ export class StorageAdminService {
 
   async listUsers(query: StorageUsersQuery, actor: AuthUser): Promise<StorageUsersResponse> {
     await this.indexService.ensureIndexPopulated();
-    return this.overviewRepo.listUsers(query, this.canViewConfidential(actor));
+    return this.overviewRepo.listUsers(query, this.visibilityScope(actor));
   }
 
   async listFiles(query: StorageFilesQuery, actor: AuthUser): Promise<StorageFilesResponse> {
     await this.indexService.ensureIndexPopulated();
-    return this.queryRepo.listFiles(query, this.canViewConfidential(actor));
+    return this.queryRepo.listFiles(query, this.visibilityScope(actor));
   }
 
   /** Список всех видимых активных мест использования физического файла (#1504). */
   async listFileUsages(fileId: string, actor: AuthUser): Promise<StorageFileUsagesResponse> {
     await this.indexService.ensureIndexPopulated();
-    return this.queryRepo.listFileUsages(fileId, this.canViewConfidential(actor));
+    return this.queryRepo.listFileUsages(fileId, this.visibilityScope(actor));
   }
 
   async listTrash(query: StorageTrashQuery, actor: AuthUser): Promise<StorageTrashResponse> {
-    const canView = this.canViewConfidential(actor);
-    if (!canView) {
-      // Доиндексируем свежие файлы корзины до fail-closed фильтрации.
-      await this.indexService.indexUnindexedTrashFiles();
-    }
-    return this.queryRepo.listTrash(query, canView);
+    // Всегда доиндексируем свежие файлы корзины до fail-closed фильтрации по доменам приватности (#1709).
+    await this.indexService.indexUnindexedTrashFiles();
+    return this.queryRepo.listTrash(query, this.visibilityScope(actor));
   }
 
   /** Перемещение файлов в 30-дневную корзину с must-be-fresh проверкой под `FOR UPDATE`. */
@@ -140,33 +143,31 @@ export class StorageAdminService {
     actor: AuthUser,
     includeAllCopies = false,
   ): Promise<StorageMutationResult> {
+    const scope = this.visibilityScope(actor);
     const targetIds = includeAllCopies
-      ? await this.queryRepo.expandGroupFileIds(fileIds, false, this.canViewConfidential(actor))
+      ? await this.queryRepo.expandGroupFileIds(fileIds, false, scope)
       : fileIds;
     const res = await this.storage.trash(targetIds, {
       deletedBy: actor.id,
       reason: 'admin_cleanup',
-      beforeMutate: (tx, lockedIds) => this.assertCanMutateFiles(lockedIds, actor, tx),
+      beforeMutate: (tx, lockedIds) => this.assertCanMutateFiles(tx, lockedIds, scope),
     });
     return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
   }
 
-  /** Восстановление файлов из 30-дневной корзины с проверкой конфиденциальности под `FOR UPDATE`. */
+  /** Восстановление файлов из 30-дневной корзины с проверкой доменов приватности под `FOR UPDATE`. */
   async restoreFiles(
     fileIds: string[],
     actor: AuthUser,
     includeAllCopies = false,
   ): Promise<StorageMutationResult> {
-    const canViewConf = this.canViewConfidential(actor);
+    const scope = this.visibilityScope(actor);
     const targetIds = includeAllCopies
-      ? await this.queryRepo.expandGroupFileIds(fileIds, true, canViewConf)
+      ? await this.queryRepo.expandGroupFileIds(fileIds, true, scope)
       : fileIds;
     const res = await this.storage.restore(targetIds, actor.id, {
       beforeMutate: async (tx, lockedIds) => {
-        if (
-          !canViewConf &&
-          (await findConfidentialRootIds(this.usageRegistry, lockedIds, tx)).size > 0
-        ) {
+        if ((await findHiddenRootIds(tx, this.usageRegistry, lockedIds, scope, tx)).size > 0) {
           throw DomainException.forbidden('Confidential files cannot be modified');
         }
       },
@@ -180,18 +181,16 @@ export class StorageAdminService {
     actor: AuthUser,
     includeAllCopies = false,
   ): Promise<StorageMutationResult> {
-    const canViewConf = this.canViewConfidential(actor);
+    const scope = this.visibilityScope(actor);
     const targetIds = includeAllCopies
-      ? await this.queryRepo.expandGroupFileIds(fileIds, true, canViewConf)
+      ? await this.queryRepo.expandGroupFileIds(fileIds, true, scope)
       : fileIds;
     const res = await this.storage.purgePermanently(targetIds, actor.id, {
       onlyTrashed: true,
-      reportExcludeConfidential: !canViewConf,
-      isConfidentialRootIds: !canViewConf
-        ? (tx, ids) => findConfidentialRootIds(this.usageRegistry, ids, tx)
-        : undefined,
+      reportExcludeConfidential: true,
+      isConfidentialRootIds: (tx, ids) => findHiddenRootIds(tx, this.usageRegistry, ids, scope, tx),
       beforeMutate: async (tx, lockedIds) => {
-        await this.assertCanMutateFiles(lockedIds, actor, tx);
+        await this.assertCanMutateFiles(tx, lockedIds, scope);
         return lockedIds;
       },
     });
@@ -201,10 +200,10 @@ export class StorageAdminService {
   /**
    * Полная очистка всей 30-дневной корзины пачками в единой транзакции на батч:
    * держит `FOR UPDATE SKIP LOCKED` до удаления (исключает гонку с `restore`),
-   * пропускает официальные письма и недоступные конфиденциальные файлы через `skippedIds`.
+   * разворачивает `derivedFrom` и пропускает официальные письма и скрытые домены.
    */
   async emptyTrash(actor: AuthUser): Promise<StorageMutationResult> {
-    const canViewConf = this.canViewConfidential(actor);
+    const scope = this.visibilityScope(actor);
     let affectedCount = 0;
     let freedBytes = 0;
     const skippedIds: string[] = [];
@@ -214,11 +213,11 @@ export class StorageAdminService {
         const batch = await this.trashRepo.lockAllTrashBatch(tx, 200, skippedIds);
         if (batch.length === 0) return null;
 
-        const usages = await this.usageRegistry.inspectFileIds(batch, tx);
+        const usages = await inspectRootIdsWithDerived(tx, this.usageRegistry, batch, tx);
         const safeIds: string[] = [];
         for (const id of batch) {
           const rec = usages.get(id);
-          if (rec?.locked || (rec?.confidential && !canViewConf)) {
+          if (rec?.locked || isUsageHiddenFromScope(rec, scope)) {
             skippedIds.push(id);
           } else {
             safeIds.push(id);
@@ -238,10 +237,9 @@ export class StorageAdminService {
         const collected = await this.trashRepo.collectAndDeleteInTx(tx, safeIds, {
           onlyTrashed: true,
           onlyRoots: true,
-          reportExcludeConfidential: !canViewConf,
-          isConfidentialRootIds: !canViewConf
-            ? (rootIds) => findConfidentialRootIds(this.usageRegistry, rootIds, tx)
-            : undefined,
+          reportExcludeConfidential: true,
+          isConfidentialRootIds: (rootIds) =>
+            findHiddenRootIds(tx, this.usageRegistry, rootIds, scope, tx),
         });
         if (collected.deletedIds.length > 0) {
           await this.eventBus.emit(
@@ -273,10 +271,10 @@ export class StorageAdminService {
   }
 
   cleanupSummary(actor: AuthUser): Promise<StorageCleanupSummary> {
-    return this.cleanupService.summary(this.canViewConfidential(actor));
+    return this.cleanupService.summary(this.visibilityScope(actor));
   }
   pruneOldVersions(actor: AuthUser): Promise<StorageMutationResult> {
-    return this.cleanupService.pruneOldVersions(this.canViewConfidential(actor));
+    return this.cleanupService.pruneOldVersions(this.visibilityScope(actor));
   }
   cleanupUnclaimedAndExports(actor: AuthUser): Promise<StorageMutationResult> {
     return this.cleanupService.cleanupUnclaimedAndExports(actor);
@@ -305,7 +303,7 @@ export class StorageAdminService {
 
     await assertStorageNotifyThrottle(userId, actor.id, this.redis, this.notifyMemoryThrottle);
 
-    const totals = await this.overviewRepo.readUserTotals(userId);
+    const totals = await this.overviewRepo.readUserTotals(userId, this.visibilityScope(actor));
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,
@@ -323,17 +321,12 @@ export class StorageAdminService {
     return { sent: true };
   }
 
-  /** Must-be-fresh проверка защиты официальных писем (409) и конфиденциальности (403) внутри `tx`. */
+  /** Must-be-fresh проверка защиты официальных писем (409) и доменов приватности (403) внутри `tx`. */
   private assertCanMutateFiles(
+    tx: TransactionClient,
     fileIds: readonly string[],
-    actor: AuthUser,
-    tx?: TransactionClient,
+    scope: StorageVisibilityScope,
   ): Promise<void> {
-    return assertCanMutateStorageFiles(
-      this.usageRegistry,
-      fileIds,
-      this.canViewConfidential(actor),
-      tx,
-    );
+    return assertCanMutateStorageFiles(tx, this.usageRegistry, fileIds, scope, tx);
   }
 }

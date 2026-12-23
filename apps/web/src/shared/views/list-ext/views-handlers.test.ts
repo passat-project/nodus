@@ -180,4 +180,48 @@ describe('мок /views/export: CSV синхронно и фоном (#435)', ()
       vi.useRealTimers();
     }
   });
+
+  it('PATCH /views/:id поддерживает переход personal ↔ company для админа в journal-рамке', async () => {
+    rememberMockLogin('admin@nodus.by');
+    const created = await json<{ id: string; level: string }>(
+      '/views',
+      viewBody({
+        name: 'Переход уровня',
+        entity: 'employee',
+        scope: { kind: 'journal', viewKey: 'directory.employees' },
+        level: 'personal',
+      }),
+    );
+    expect(created.status).toBe(201);
+    const promoted = await json<{ id: string; level: string }>(`/views/${created.body.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ level: 'company' }),
+    });
+    expect(promoted.status).toBe(200);
+    expect(promoted.body.level).toBe('company');
+    const applied = await json<{ effectivePin: { kind: string; viewId?: string } | null }>(
+      '/views/company-defaults/apply',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          viewKey: 'directory.employees',
+          entity: 'employee',
+          applyDefaultFilter: true,
+          defaultViewId: created.body.id,
+          applyVisibleFields: false,
+        }),
+      },
+    );
+    expect(applied.status).toBe(200);
+    expect(applied.body.effectivePin).toEqual({ kind: 'view', viewId: created.body.id });
+    const demoted = await json<{ id: string; level: string }>(`/views/${created.body.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ level: 'personal' }),
+    });
+    expect(demoted.status).toBe(200);
+    expect(demoted.body.level).toBe('personal');
+  });
 });

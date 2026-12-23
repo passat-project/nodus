@@ -8,6 +8,7 @@ import { CustomFieldValueView, refsById } from '../../../../shared/custom-fields
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { formatDateTimeShort, withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 
 /** Панель согласования/отклонения для заявки в статусе `pending`. */
 export function BookingDecisionBar({
@@ -133,6 +134,7 @@ export function BookingCardDetails({
               <span className="truncate font-medium">
                 {withoutPatronymic(booking.holder.displayName)}
               </span>
+              <UserDeactivatedBadge user={booking.holder} />
             </button>
           </dd>
         </div>

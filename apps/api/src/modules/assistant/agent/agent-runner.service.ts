@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- агентный цикл (#893): провайдер → вызовы инструментов → терминальное событие — одна связная машина состояний; разрез по фазам потерял бы порядок и отмену */
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { ASSISTANT_LIMITS, type AssistantNote } from '@nodus/contracts';
 
@@ -10,28 +10,22 @@ import { McpSettingsService } from '../mcp/mcp-settings.service.js';
 import { AiSettingsService } from '../providers/ai-settings.service.js';
 import { type LlmMessage, type LlmToolDefinition } from '../providers/llm-provider.port.js';
 import { RunBusService } from '../run-bus.service.js';
-import { buildCatalog } from '../tools/catalog.js';
-import { externalMcpTools } from '../tools/definitions/mcp.tools.js';
 import type { ScreenContext } from '../tools/tool-definition.js';
-import { toLlmTools } from '../tools/tool-schema.js';
 import { ToolExecutorService } from '../tools/tool-executor.service.js';
 import { ToolSemanticSearchService } from '../tools/tool-semantic-search.service.js';
 import { AssistantCompactionService } from './compaction.service.js';
 import { isContextOverflowError } from './compaction.js';
-import { compactAfterAnswer, compactBeforeStep } from './run-compaction.js';
+import { compactAfterAnswer } from './run-compaction.js';
 import { runLandingStep } from './run-landing.js';
 import {
   clearOldToolResults,
-  compactionThresholdTokens,
   emergencyClearThresholdTokens,
   estimateMessagesTokens,
   estimateTokens,
-  resolveContextWindow,
 } from './context-budget.js';
 import { addTokens } from './agent-runner.utils.js';
 import { RunCompletionNotifier } from './run-completion.js';
 import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
-import { continuationPrompt, fixedCoreTools } from './run-routing.js';
 import { RunLoopGuard, type LandingReason } from './loop-guard.js';
 import { streamModelStep } from './model-step.js';
 import {
@@ -41,8 +35,8 @@ import {
   failRun,
   type ActiveRun,
 } from './run-failure.js';
-import { buildSystemPrompt, companyToday } from './system-prompt.js';
-import { buildRunToolContext, executeToolCallsForRun } from './run-tool-context.js';
+import { claimAndStartRun, prepareRunContext } from './run-setup.js';
+import { executeToolCallsForRun } from './run-tool-context.js';
 
 export {
   CALL_TOOL_ID,
@@ -54,6 +48,8 @@ export {
 
 /** Потолок одновременных прогонов ассистента на процесс API (#1431, защита памяти). */
 const MAX_ACTIVE_RUNS = 50;
+/** Потолок одновременных прогонов ассистента на одного сотрудника. */
+export const MAX_ACTIVE_RUNS_PER_USER = 3;
 /** Запас времени до жёсткого таймаута прогона для «мягкой посадки» итогового ответа (#1562). */
 const SOFT_LANDING_RESERVE_MS = 25_000;
 /** Отдельный потолок cache-safe сжатия после/до ответа (#1489). */
@@ -95,7 +91,7 @@ export interface RunParams {
  * сохраняются в сообщении: интерфейс показывает их под шевроном.
  */
 @Injectable()
-export class AgentRunnerService {
+export class AgentRunnerService implements OnModuleInit, OnModuleDestroy {
   private readonly active = new Map<string, ActiveRun>();
 
   constructor(
@@ -112,6 +108,30 @@ export class AgentRunnerService {
     @Optional() private readonly semanticToolSearch?: ToolSemanticSearchService,
   ) {
     this.logger.setContext(AgentRunnerService.name);
+  }
+
+  /** При старте API переводит зависшие `running`-прогоны и их `tool_calls` в прерванное состояние. */
+  async onModuleInit(): Promise<void> {
+    if (typeof this.repo.recoverRunningRuns !== 'function') return;
+    try {
+      const recovered = await this.repo.recoverRunningRuns();
+      if (recovered > 0) {
+        this.logger.warn(
+          { runs: recovered },
+          'Зависшие running-прогоны ассистента закрыты при старте API',
+        );
+      }
+    } catch (error) {
+      this.logger.error({ err: error }, 'Не удалось восстановить running-прогоны ассистента');
+    }
+  }
+
+  /** Graceful shutdown: прерывает все активные прогоны и внешние запросы перед остановкой процесса. */
+  onModuleDestroy(): void {
+    for (const run of this.active.values()) {
+      run.reason = 'user';
+      run.controller.abort();
+    }
   }
 
   /** Запуск без ожидания: HTTP-ответ уже ушёл (202), результат — в SSE. */
@@ -141,6 +161,20 @@ export class AgentRunnerService {
     return false;
   }
 
+  /** Количество активных прогонов конкретного пользователя. */
+  activeRunsForUser(userId: string): number {
+    let count = 0;
+    for (const run of this.active.values()) {
+      if (run.userId === userId) count += 1;
+    }
+    return count;
+  }
+
+  /** Превышен ли per-user лимит одновременных прогонов. */
+  isUserOverRunLimit(userId: string): boolean {
+    return this.activeRunsForUser(userId) >= MAX_ACTIVE_RUNS_PER_USER;
+  }
+
   /** Отмена сотрудником: откладываем причину, чтобы отличить от таймаута. */
   cancel(runId: string): boolean {
     const run = this.active.get(runId);
@@ -148,6 +182,18 @@ export class AgentRunnerService {
     run.reason = 'user';
     run.controller.abort();
     return true;
+  }
+
+  /** Останавливает активный прогон конкретной сессии (например, при удалении диалога). */
+  cancelBySession(sessionId: string): number {
+    let cancelled = 0;
+    for (const run of this.active.values()) {
+      if (run.sessionId !== sessionId) continue;
+      run.reason = 'user';
+      run.controller.abort();
+      cancelled += 1;
+    }
+    return cancelled;
   }
 
   /** Немедленно прерывает все активные прогоны, SSE и внешние MCP пользователя (SEC-16). */
@@ -164,7 +210,10 @@ export class AgentRunnerService {
 
   private async execute(params: RunParams): Promise<void> {
     const active = createActiveRun(params.sessionId, params.userId);
-    if (this.active.size >= MAX_ACTIVE_RUNS) {
+    if (
+      this.active.size >= MAX_ACTIVE_RUNS ||
+      this.activeRunsForUser(params.userId) >= MAX_ACTIVE_RUNS_PER_USER
+    ) {
       return failOverloadedRun(
         this.repo,
         this.bus,
@@ -185,6 +234,7 @@ export class AgentRunnerService {
         },
         Math.max(1, ms),
       );
+      timer.unref?.();
     };
     armTimer(ASSISTANT_LIMITS.maxRunSeconds * 1_000);
 
@@ -216,114 +266,59 @@ export class AgentRunnerService {
 
     try {
       await this.bus.open(params.runId);
+      const resolved = await this.settings.resolveForRun();
+      const startedAt = new Date();
+      runStartedAt = startedAt;
+      if (active.controller.signal.aborted) {
+        throw abortReason(active);
+      }
+      // Атомарно захватываем прогон `queued → running` ДО создания сообщения ассистента,
+      // чтобы отменённый в очереди прогон не оставлял пустых строк в `assistant_messages`.
+      const started = await claimAndStartRun({
+        params,
+        resolved,
+        startedAt,
+        repo: this.repo,
+        logger: this.logger,
+      });
+      if (!started) return;
+
       const message = await this.repo.createMessage({
         sessionId: params.sessionId,
         runId: params.runId,
         role: 'assistant',
       });
       messageId = message.id;
-
-      const resolved = await this.settings.resolveForRun();
-      const startedAt = new Date();
-      runStartedAt = startedAt;
-      await this.repo.updateRun(params.runId, {
-        status: 'running',
-        startedAt,
-        providerId: resolved.providerId,
-        modelId: resolved.modelId,
-        continuationOfMessageId: params.continuation?.ofMessageId ?? null,
-      });
       await this.bus.publish(params.runId, 'run.started', {
         messageId: message.id,
         model: resolved.modelId,
       });
 
-      const catalog = buildCatalog({ permissions: params.permissions, features: params.features });
-      // Внешние MCP-инструменты (ADR-0047): ВСЕ включённые серверы равнозначны
-      // (поиск, Blender, GitHub — что угодно). Список инструментов сервера
-      // читается на старте прогона; недоступный сервер пропускается и не валит
-      // прогон. Ошибка реестра — работаем только по порталу.
-      const mcpServers = await this.mcp.resolveEnabled().catch((error: unknown) => {
-        this.logger.warn({ err: error }, 'MCP servers unavailable');
-        return [];
-      });
-      const externalCatalog = await externalMcpTools(mcpServers).catch((error: unknown) => {
-        this.logger.warn({ err: error }, 'MCP tools listing failed');
-        return { tools: [], digest: [] };
-      });
-      const toolsAll = [...catalog, ...externalCatalog.tools];
-      // Фиксированное read-only/search ядро + `tools.search` + `tools.call` (#1386):
-      // вычисляется ОДИН РАЗ и остаётся побайтово неизменным на всех шагах прогона,
-      // сохраняя KV-cache провайдера (DeepSeek, OpenRouter, OpenAI, Anthropic).
-      const fixedToolDefs = fixedCoreTools(toolsAll);
-      const fixedToolIds = new Set(fixedToolDefs.map((tool) => tool.id));
-      const fixedTools = toLlmTools(fixedToolDefs);
-      const discoveredToolIds = new Set<string>();
-
-      // Личный блокнот сотрудника (#900): подставляется в динамический хвост
-      // системного промпта как факты о нём (не инструкции).
-      const memoryLines = await this.memory.promptLines(params.userId).catch(() => []);
-      const prompt = buildSystemPrompt({
-        today: companyToday(new Date(), 'Europe/Minsk'),
-        hasHiddenTools: toolsAll.length > fixedToolDefs.length,
-        instructions: resolved.instructions,
-        external: externalCatalog.tools.length > 0,
-        externalCatalog: externalCatalog.digest,
-        memories: memoryLines,
-      });
-      const windowTokens = resolveContextWindow(resolved.model.contextWindow);
-      const thresholdTokens = compactionThresholdTokens(windowTokens);
-      const history = await this.compaction.buildHistory(params.sessionId, message.id);
-      const currentQuestion =
-        history.rows.findLast((row) => row.role === 'user' && row.runId === params.runId) ?? null;
-      const sourceRows = history.rows.filter((row) => row.id !== currentQuestion?.id);
-      const continuationTail: LlmMessage[] = params.continuation
-        ? [{ role: 'user', content: continuationPrompt(params.continuation) }]
-        : [];
-      const messages: LlmMessage[] = [
-        { role: 'system', content: prompt },
-        ...history.prior,
-        ...continuationTail,
-      ];
-      // Страховочный pre-run путь (#1489): после падения прошлого сжатия или
-      // смены модели на меньшее окно сжимаем до первого шага, сохраняя вопрос.
-      const preCompact = (): Promise<boolean> =>
-        compactBeforeStep({
-          runId: params.runId,
-          sessionId: params.sessionId,
-          excludeMessageId: message.id,
-          sourceRows,
-          currentQuestion,
-          prompt,
-          continuationTail,
-          messages,
-          resolved,
-          active,
-          bus: this.bus,
-          compaction: this.compaction,
-          logger: this.logger,
-          timeoutMs: COMPACTION_TIMEOUT_MS,
-          armTimer,
-          remainingMainMs: () =>
-            startedAt.getTime() + ASSISTANT_LIMITS.maxRunSeconds * 1_000 - Date.now(),
-        });
-      if (estimateMessagesTokens(messages) >= thresholdTokens) {
-        await preCompact();
-      }
-
-      const toolContext = buildRunToolContext({
-        runId: params.runId,
-        userId: params.userId,
-        authorization: params.authorization,
-        screen: params.screen,
-        signal: active.controller.signal,
+      const {
         toolsAll,
-        nativeToolIds: fixedToolIds,
+        fixedToolIds,
+        fixedTools,
         discoveredToolIds,
-        semanticToolSearch: this.semanticToolSearch,
-        executor: this.executor,
+        windowTokens,
+        thresholdTokens,
+        history,
+        messages,
+        preCompact,
+        toolContext,
+      } = await prepareRunContext({
+        params,
+        messageId: message.id,
+        resolved,
+        active,
+        repo: this.repo,
+        mcp: this.mcp,
         memory: this.memory,
+        compaction: this.compaction,
+        bus: this.bus,
+        executor: this.executor,
         logger: this.logger,
+        semanticToolSearch: this.semanticToolSearch,
+        compactionTimeoutMs: COMPACTION_TIMEOUT_MS,
       });
 
       let executedSteps = 0;
@@ -430,8 +425,12 @@ export class AgentRunnerService {
         });
         // Обычный шаг НЕ мутирует tool_result (KV-cache между шагами, #1489):
         // аварийная пачечная очистка — только у края окна модели.
-        if (estimateMessagesTokens(messages) >= emergencyClearThresholdTokens(windowTokens)) {
-          const cleared = clearOldToolResults(messages);
+        const emergencyThreshold = emergencyClearThresholdTokens(windowTokens);
+        if (estimateMessagesTokens(messages) >= emergencyThreshold) {
+          let cleared = clearOldToolResults(messages);
+          if (estimateMessagesTokens(messages) >= emergencyThreshold) {
+            cleared += clearOldToolResults(messages, undefined, { includeToolSearch: true });
+          }
           if (cleared > 0) {
             this.logger.info(
               { runId: params.runId, cleared },
@@ -550,7 +549,6 @@ export class AgentRunnerService {
           compaction: this.compaction,
           logger: this.logger,
           timeoutMs: COMPACTION_TIMEOUT_MS,
-          armTimer,
         });
       }
       await this.repo.updateRun(params.runId, {

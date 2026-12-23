@@ -129,7 +129,7 @@ const definitions = [
   { id: USER_FIELD, type: 'user', settings: {} },
   { id: NODE_FIELD, type: 'node', settings: {} },
   { id: NUMBER_FIELD, type: 'number', settings: {} },
-  { id: SELECT_FIELD, type: 'multienum', settings: {} },
+  { id: SELECT_FIELD, type: 'enum', settings: { multiple: true } },
 ] as unknown as NonNullable<WorkflowCheckOptions['definitions']>;
 
 /** Шаг «Создать задачи по шаблону» с настройками по умолчанию. */

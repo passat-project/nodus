@@ -7,6 +7,8 @@ import {
   CUSTOM_FIELD_EVENTS,
   DICTIONARY_CATALOG_EVENTS,
   DICTIONARY_EVENTS,
+  DIRECTORY_BROADCAST_EVENTS,
+  DIRECTORY_EVENTS,
   PROJECT_CATALOG_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
@@ -126,6 +128,13 @@ describe('DOMAIN_EVENTS: подписка клиента (gotcha #311, #318)', (
       [...Object.values(CORRESPONDENCE_EVENTS)].filter((type) => !subscribed.has(type)),
     ).toEqual([]);
   });
+
+  // Справочник людей, оргструктуры и ролей (W9-13): без подписки события
+  // presence-рассылки не доходят до `pushDirectoryKeys` и молча теряются.
+  it('каждое broadcast-событие каталога directory.* подписано', () => {
+    const subscribed = new Set<string>(DOMAIN_EVENTS);
+    expect(DIRECTORY_BROADCAST_EVENTS.filter((type) => !subscribed.has(type))).toEqual([]);
+  });
 });
 
 /**
@@ -147,6 +156,7 @@ describe('DOMAIN_EVENTS: ловушка «событие роутера без �
     ...Object.values(WORKFLOW_EVENTS),
     ...Object.values(PROJECT_EVENTS),
     ...Object.values(CORRESPONDENCE_EVENTS),
+    ...Object.values(DIRECTORY_EVENTS),
     // Литеральные типы роутера (не каталоги contracts).
     'notification.dispatch_requested',
     'notification.read',

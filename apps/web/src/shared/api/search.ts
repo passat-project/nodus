@@ -1,7 +1,8 @@
+import { useRef } from 'react';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import type { SearchFacets, SearchHit, SearchRequest, SearchResponse } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { ApiError, api } from '../api-client.js';
 
 /** Размер страницы выдачи: 20; «Показать ещё» листает по курсору — до капа
  *  выдачи на сервере (total ≤ 1000), а не до отдельного клиентского окна. */
@@ -38,29 +39,50 @@ export const searchKeys = {
 
 /**
  * Выдача поиска: бесконечный запрос по курсору.
- * Предыдущие данные удерживаются только пока запрос включён (`enabled`) и
- * относится к той же области (`conversationId`): выдача не мелькает при вводе,
+ * Предыдущие данные удерживаются только пока запрос включён (`enabled`),
+ * относится к той же области (`conversationId`) и (если передан `cycle`)
+ * в текущем цикле уже получены реальные данные: выдача не мелькает при вводе,
  * но при очистке поля, закрытии окна или смене беседы старые строки, фасеты и
  * `hasNextPage` сбрасываются сразу (#1264).
  * Общий для окна поиска (`features/search`) и панели сообщений открытого чата.
  */
-export function useSearchHits(request: SearchRequest, options: { enabled?: boolean } = {}) {
+export function useSearchHits(
+  request: SearchRequest,
+  options: { enabled?: boolean; cycle?: number } = {},
+) {
   const enabled = options.enabled ?? true;
-  return useInfiniteQuery({
+  const cycle = options.cycle;
+  /** Номер цикла поиска, в котором уже получены актуальные (не placeholder) данные. */
+  const settledCycleRef = useRef<number | null>(null);
+
+  const query = useInfiniteQuery({
     queryKey: searchKeys.results(request),
     queryFn: ({ pageParam, signal }) =>
       api<SearchResponse>(searchPath({ ...request, cursor: pageParam ?? undefined }), { signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && (error.status < 500 || error.code === 'SEARCH_TIMEOUT')) {
+        return false;
+      }
+      return failureCount < 1;
+    },
     placeholderData: (previousData, previousQuery) => {
       if (!enabled) return undefined;
       const prevReq = previousQuery?.queryKey[2] as SearchRequest | undefined;
       if (prevReq?.conversationId !== request.conversationId) return undefined;
+      if (cycle !== undefined && settledCycleRef.current !== cycle) return undefined;
       return previousData;
     },
     staleTime: 30_000,
   });
+
+  if (enabled && cycle !== undefined && !query.isPlaceholderData && query.data !== undefined) {
+    settledCycleRef.current = cycle;
+  }
+
+  return query;
 }
 
 /** Строки всех загруженных страниц без повторов `type:id`: граница страниц

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { VIEW_FIELD_MAX_WIDTH } from '@nodus/contracts';
 
 import { COLUMN_BREATHING, measureColumnContents } from './column-content.js';
 import { fitColumnWidths } from './fit-columns.js';
@@ -150,14 +151,20 @@ export function useFittedColumnWidths<T extends FieldDef>({
 
   const columns = useMemo(
     () =>
-      fields.map((field) => ({
-        id: field.id,
-        locked: widthSet.has(field.id),
-        flex: field.flex ?? false,
-        base: field.width ?? uiPx(field.defaultWidth ?? 120),
-        min: uiPx(field.minWidth ?? 48),
-        max: uiPx(field.maxWidth ?? 640),
-      })),
+      fields.map((field) => {
+        const autoMax = uiPx(field.maxWidth ?? 640);
+        return {
+          id: field.id,
+          locked: widthSet.has(field.id),
+          flex: field.flex ?? false,
+          base: field.width ?? uiPx(field.defaultWidth ?? 120),
+          min: uiPx(field.minWidth ?? 48),
+          max: autoMax,
+          // Ручной ресайз и автоподбор двойным кликом не ограничены авто-пределом
+          // `maxWidth`: таблица уходит в штатный горизонтальный скролл (#1764).
+          manualMax: VIEW_FIELD_MAX_WIDTH,
+        };
+      }),
     [fields, widthSet],
   );
 
@@ -290,7 +297,7 @@ export function useFittedColumnWidths<T extends FieldDef>({
           snapshot.lockedBases[column.id] === undefined ||
           snapshot.lockedBases[column.id] !== column.base);
       if (manuallyEdited) {
-        const clamped = Math.round(Math.min(column.max, Math.max(column.min, column.base)));
+        const clamped = Math.round(Math.min(column.manualMax, Math.max(column.min, column.base)));
         next[column.id] = clamped;
         if (clamped !== fitted) changed = true;
       } else if (fitted !== undefined) {

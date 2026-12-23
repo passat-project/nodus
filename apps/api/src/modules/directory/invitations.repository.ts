@@ -96,6 +96,21 @@ export class InvitationsRepository {
     return result.count;
   }
 
+  /** Отзыв активных ссылок, созданных не позже `beforeOrAt` (идемпотентный outbox-подписчик, W9-03). */
+  async revokeActiveBefore(
+    userId: string,
+    kind: UserTokenKind,
+    beforeOrAt: Date,
+    tx?: TransactionClient,
+  ): Promise<number> {
+    const client = tx ?? this.prisma;
+    const result = await client.userToken.updateMany({
+      where: { userId, kind, usedAt: null, revokedAt: null, createdAt: { lte: beforeOrAt } },
+      data: { revokedAt: new Date() },
+    });
+    return result.count;
+  }
+
   /**
    * Одноразовость: израсходовать токен может ровно один запрос — CAS одним
    * UPDATE. Проигравший (0 строк) видит `INVITATION_ALREADY_USED`.

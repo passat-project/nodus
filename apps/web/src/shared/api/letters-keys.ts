@@ -65,6 +65,8 @@ export const lettersKeys = {
   /** Письма контрагента (вкладка «Письма» карточки CRM). */
   byCounterparty: (counterpartyId: string) => lettersKeys.list(null, { counterpartyId }),
   detail: (id: string) => [...lettersKeys.all, 'detail', id] as const,
+  /** Префикс всех карточек писем (инвалидация при изменении связанного контрагента). */
+  detailsAll: () => [...lettersKeys.all, 'detail'] as const,
   transitions: (id: string) => [...lettersKeys.all, 'transitions', id] as const,
   /** Действия письма без смены статуса (#633, аудит В1). */
   actions: (id: string) => [...lettersKeys.all, 'actions', id] as const,

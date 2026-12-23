@@ -16,6 +16,7 @@ import {
 } from '../../../../shared/tasks/time-entry-fields.js';
 import { PauseGlyph } from '../../../../shared/ui/pause-glyph.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 import { formatWorkDateFull } from './time-history-view.js';
 
 /** Открытая запись таймера стоит на паузе? (#1049) */
@@ -152,6 +153,7 @@ export function TimeEntryRow({
           >
             {entry.user.displayName}
           </span>
+          <UserDeactivatedBadge user={entry.user} />
           {entry.method === 'timer' ? (
             <span
               className="inline-flex shrink-0 items-center text-muted-foreground"

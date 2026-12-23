@@ -53,7 +53,7 @@ export class FilesTrashRepository {
     opts: {
       deletedBy: string | null;
       reason: StorageDeleteReason;
-      beforeMutate?: (lockedIds: string[]) => Promise<void>;
+      beforeMutate?: (lockedIds: string[]) => Promise<string[] | void>;
     },
   ): Promise<{
     affectedIds: string[];
@@ -78,8 +78,19 @@ export class FilesTrashRepository {
       return { affectedIds: [], derivedIds: [], allIds: [], freedBytes: 0 };
     }
 
-    const affectedIds = locked.map((r) => r.id);
-    if (opts.beforeMutate) await opts.beforeMutate(affectedIds);
+    const lockedIds = locked.map((r) => r.id);
+    let affectedIds = lockedIds;
+    if (opts.beforeMutate) {
+      const selected = await opts.beforeMutate(lockedIds);
+      if (Array.isArray(selected)) {
+        const lockedSet = new Set(lockedIds);
+        affectedIds = [...new Set(selected.filter((id) => lockedSet.has(id)))];
+      }
+    }
+    if (affectedIds.length === 0) {
+      return { affectedIds: [], derivedIds: [], allIds: [], freedBytes: 0 };
+    }
+    const affectedSet = new Set(affectedIds);
 
     const derived = await tx.fileObject.findMany({
       where: { derivedFrom: { in: affectedIds }, deletedAt: null },
@@ -112,7 +123,10 @@ export class FilesTrashRepository {
     const versionsBytes = Number(versionsAgg._sum.size ?? 0);
     const derivBytes =
       Number(derivativesAgg._sum.size ?? 0) + derived.reduce((acc, d) => acc + d.size, 0);
-    const originalsBytes = locked.reduce((acc, r) => acc + r.size, 0);
+    const originalsBytes = locked.reduce(
+      (acc, r) => (affectedSet.has(r.id) ? acc + r.size : acc),
+      0,
+    );
     const freedBytes = Math.max(originalsBytes, versionsBytes) + derivBytes;
 
     return { affectedIds, derivedIds, allIds, freedBytes };

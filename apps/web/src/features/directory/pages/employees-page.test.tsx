@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ui } from '@nodus/contracts';
 
 import { EmployeesPage } from './employees-page.js';
@@ -30,6 +30,14 @@ const demo = vi.hoisted(() => {
       item('b-active', 'active'),
       item('c-dismissed', 'deactivated'),
     ],
+    isMobile: false,
+    usersError: false,
+    filteredError: false,
+    filterTree: null as unknown,
+    refetchUsers: vi.fn(),
+    refetchFiltered: vi.fn(),
+    lastTableProps: null as Record<string, unknown> | null,
+    lastMobileProps: null as Record<string, unknown> | null,
   };
 });
 
@@ -39,9 +47,22 @@ vi.mock('@tanstack/react-router', () => ({
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
     select({ location: { pathname: '/directory' } }),
 }));
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => demo.isMobile,
+}));
 vi.mock('../api/directory-api.js', () => ({
-  useUsersList: () => ({ data: { items: demo.items }, isLoading: false }),
-  useFilteredUsersList: () => ({ data: { items: demo.items }, isLoading: false }),
+  useUsersList: () => ({
+    data: { items: demo.items },
+    isLoading: false,
+    isError: demo.usersError,
+    refetch: demo.refetchUsers,
+  }),
+  useFilteredUsersList: () => ({
+    data: { items: demo.items },
+    isLoading: false,
+    isError: demo.filteredError,
+    refetch: demo.refetchFiltered,
+  }),
   useDepartmentTree: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock('../api/department-actions-api.js', () => ({
@@ -74,7 +95,7 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
     advancedTree: null,
     hasComplexTree: false,
     serverFilter: {
-      filterTree: null,
+      filterTree: demo.filterTree,
       fullTree: null,
       viewId: undefined,
       closedSliceDays: null,
@@ -104,7 +125,26 @@ vi.mock('../lib/use-header-geometry.js', () => ({
 vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => vi.fn() }));
 // Страница по умолчанию открывает «Список»: таблица не участвует в проверке
 // счётчика, а её движок требует ResizeObserver в jsdom.
-vi.mock('../../../shared/views/data-table.js', () => ({ DataTable: () => null }));
+vi.mock('../../../shared/views/data-table.js', () => ({
+  DataTable: (props: Record<string, unknown>) => {
+    demo.lastTableProps = props;
+    return props.isError ? (
+      <button type="button" onClick={props.onRetry as () => void}>
+        table-retry
+      </button>
+    ) : null;
+  },
+}));
+vi.mock('../components/mobile-employee-card-list.js', () => ({
+  MobileEmployeeCardList: (props: Record<string, unknown>) => {
+    demo.lastMobileProps = props;
+    return props.isError ? (
+      <button type="button" onClick={props.onRetry as () => void}>
+        mobile-retry
+      </button>
+    ) : null;
+  },
+}));
 vi.mock('../../../shared/auth-store.js', () => ({
   useAuthStore: (selector: (state: { user: null }) => unknown) => selector({ user: null }),
 }));
@@ -115,6 +155,17 @@ vi.mock('../components/invite-dialog.js', () => ({ InviteDialog: () => null }));
 vi.mock('../components/employee-settings-dialog.js', () => ({
   EmployeeSettingsDialog: () => null,
 }));
+
+beforeEach(() => {
+  demo.isMobile = false;
+  demo.usersError = false;
+  demo.filteredError = false;
+  demo.filterTree = null;
+  demo.refetchUsers = vi.fn();
+  demo.refetchFiltered = vi.fn();
+  demo.lastTableProps = null;
+  demo.lastMobileProps = null;
+});
 
 afterEach(() => {
   cleanup();
@@ -130,5 +181,20 @@ describe('EmployeesPage: счётчик шапки (#723)', () => {
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.textContent).toBe(`${ui.employees.title}${active}`);
     expect(heading.textContent).not.toBe(`${ui.employees.title}${demo.items.length}`);
+  });
+
+  it('пробрасывает isError и onRetry активного запроса в DataTable и MobileEmployeeCardList (W9-18)', () => {
+    demo.usersError = true;
+    const { rerender } = render(<EmployeesPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'table-retry' }));
+    expect(demo.refetchUsers).toHaveBeenCalledTimes(1);
+
+    demo.isMobile = true;
+    demo.usersError = false;
+    demo.filterTree = { kind: 'group', op: 'and', items: [] };
+    demo.filteredError = true;
+    rerender(<EmployeesPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'mobile-retry' }));
+    expect(demo.refetchFiltered).toHaveBeenCalledTimes(1);
   });
 });

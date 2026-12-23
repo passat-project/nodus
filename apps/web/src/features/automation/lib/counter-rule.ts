@@ -56,10 +56,14 @@ export function fill(text: string, values: Record<string, string>): string {
  * сервером и моками — интерфейс не предлагает то, что сервер отвергнет.
  */
 export function insertableNumberField(
-  entry: { id: string; type: string },
+  entry: { id: string; type: string; settings?: { multiple?: boolean } },
   selfId: string | undefined,
 ): boolean {
-  return entry.id !== selfId && entry.type !== 'counter' && isNumberInsertionType(entry.type);
+  return (
+    entry.id !== selfId &&
+    entry.type !== 'counter' &&
+    isNumberInsertionType(entry.type, entry.settings?.multiple === true)
+  );
 }
 
 /** Пример номера: следующий номер нового счёта (или заданный следующий). */

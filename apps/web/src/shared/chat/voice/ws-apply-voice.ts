@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import {
   ui,
   type ChatMessage,
+  type MessageLookupResult,
   type Paginated,
   type VoiceTranscribeRetryResult,
   type VoiceTranscriptStatus,
@@ -10,6 +11,8 @@ import {
 
 import { api } from '../../api-client.js';
 import { useAuthStore } from '../../auth-store.js';
+import { currentSessionEpoch } from '../../lib/session-epoch.js';
+import { registerSessionReset } from '../../session-reset.js';
 import { chatKeys } from '../chat-keys.js';
 
 /**
@@ -156,4 +159,64 @@ export function retryVoiceTranscript(
       });
       toast.error(ui.chat.voiceTranscript.retryError);
     });
+}
+
+/** Очередь отложенных lookup-запросов расшифровки голосовых для дедупликации и отмены при logout (#1711). */
+const voiceLookupTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Отменяет все запланированные lookup-таймеры расшифровок при выходе/смене аккаунта. */
+export function resetVoiceTranscriptLookups(): void {
+  for (const timer of voiceLookupTimers.values()) clearTimeout(timer);
+  voiceLookupTimers.clear();
+}
+
+registerSessionReset(() => {
+  resetVoiceTranscriptLookups();
+});
+
+/**
+ * Точечно дотягивает текст расшифровки одного голосового сообщения через
+ * `/messages/lookup` со случайным джиттером (150–650 мс) без перезапроса 100
+ * сообщений ленты и без потери текста в старой истории или тредах (#1711).
+ */
+export function scheduleVoiceTranscriptLookup(
+  queryClient: QueryClient,
+  target: {
+    conversationId: string;
+    messageId: string;
+    attachmentId: string;
+  },
+  onFallback: () => void,
+): void {
+  const key = `${target.conversationId}:${target.messageId}:${target.attachmentId}`;
+  if (voiceLookupTimers.has(key)) return;
+  const epoch = currentSessionEpoch();
+  const delayMs = 150 + Math.floor(Math.random() * 500);
+  const timer = setTimeout(() => {
+    voiceLookupTimers.delete(key);
+    if (epoch !== currentSessionEpoch()) return;
+    void api<MessageLookupResult>(
+      `/chat/conversations/${target.conversationId}/messages/lookup?ids=${encodeURIComponent(target.messageId)}`,
+    )
+      .then((res) => {
+        if (epoch !== currentSessionEpoch()) return;
+        const msg = res.items.find((item) => item.id === target.messageId);
+        const att = msg?.attachments.find((item) => item.id === target.attachmentId);
+        if (att && att.transcriptStatus) {
+          applyVoiceTranscribedEvent(queryClient, {
+            conversationId: target.conversationId,
+            messageId: target.messageId,
+            attachmentId: target.attachmentId,
+            transcriptStatus: att.transcriptStatus,
+            transcriptText: att.transcriptText ?? null,
+          });
+        } else {
+          onFallback();
+        }
+      })
+      .catch(() => {
+        if (epoch === currentSessionEpoch()) onFallback();
+      });
+  }, delayMs);
+  voiceLookupTimers.set(key, timer);
 }

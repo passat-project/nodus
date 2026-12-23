@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   KeyRound,
   MoreHorizontal,
@@ -129,8 +129,26 @@ export function EmployeeActionsMenu({
   const grant = useUpdateUser(card.id, { successMessage: ui.employees.grantAdminDone });
   const revoke = useUpdateUser(card.id, { successMessage: ui.employees.revokeAdminDone });
   const [confirm, setConfirm] = useState<EmployeeConfirmAction | null>(null);
+  /** Текущий id карточки для отбрасывания устаревших ответов после подмены/размонтирования (W9-17). */
+  const activeCardIdRef = useRef<string | null>(card.id);
+  /** Синхронный замок против повторного запуска асинхронного действия до перерисовки `pending` (W9-17). */
+  const inFlightRef = useRef(false);
+  const [prevCardId, setPrevCardId] = useState(card.id);
+  if (prevCardId !== card.id) {
+    setPrevCardId(card.id);
+    setConfirm(null);
+    setLink(null);
+    setSheetOpen(false);
+  }
+  useEffect(() => {
+    activeCardIdRef.current = card.id;
+    return () => {
+      activeCardIdRef.current = null;
+    };
+  }, [card.id]);
   const pending =
     deactivate.isPending ||
+    activate.isPending ||
     grant.isPending ||
     revoke.isPending ||
     reset.isPending ||
@@ -142,29 +160,58 @@ export function EmployeeActionsMenu({
     return add ? [...ids, roleId] : ids;
   }
 
+  /** Общая обёртка асинхронных мутаций с замком от гонок и проверкой актуальности карточки (W9-17). */
+  function runAsync<T>(
+    task: () => Promise<T>,
+    onSuccess: (result: T) => void,
+    closeConfirm = false,
+  ) {
+    if (pending || inFlightRef.current) return;
+    const targetId = card.id;
+    inFlightRef.current = true;
+    void task()
+      .then((result) => {
+        if (activeCardIdRef.current !== targetId) return;
+        if (closeConfirm) setConfirm(null);
+        onSuccess(result);
+      })
+      .catch(() => {
+        if (closeConfirm && activeCardIdRef.current === targetId) setConfirm(null);
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+      });
+  }
+
+  /** Перевыпуск приглашения с защитой от двойного клика и смены карточки (W9-17). */
+  const handleReissue = () => runAsync(() => reissue.mutateAsync(), setLink);
+
+  /** Возврат уволенного сотрудника в работу с защитой от гонок (W9-17). */
+  const handleActivate = () => {
+    if (!pending && !inFlightRef.current) activate.mutate();
+  };
+
+  /** Выполнение подтверждённого административного действия с защитой от гонок (W9-17). */
   function run(action: EmployeeConfirmAction) {
+    if (pending || inFlightRef.current) return;
+    if (action === 'reset') {
+      // Ссылка выпускается ТОЛЬКО после подтверждения (#101): до него сессии не гасятся.
+      runAsync(() => reset.mutateAsync(), setLink, true);
+      return;
+    }
+    if (action === 'cancel-invitation') {
+      runAsync(
+        () => cancel.mutateAsync(),
+        () => onCloseCard?.(),
+        true,
+      );
+      return;
+    }
     if (action === 'deactivate') deactivate.mutate();
     if (action === 'grant' && adminRole)
       grant.mutate({ body: { roleIds: roleIds(true, adminRole.id) } });
     if (action === 'revoke' && adminRole)
       revoke.mutate({ body: { roleIds: roleIds(false, adminRole.id) } });
-    if (action === 'reset') {
-      // Ссылка выпускается ТОЛЬКО после подтверждения (#101): до него сессии
-      // сотрудника не гасятся — случайный клик не выкидывает его из портала.
-      void reset
-        .mutateAsync()
-        .then((result) => setLink(result))
-        .catch(() => undefined);
-    }
-    if (action === 'cancel-invitation') {
-      void cancel
-        .mutateAsync()
-        .then(() => {
-          setConfirm(null);
-          onCloseCard?.();
-        })
-        .catch(() => undefined);
-    }
     setConfirm(null);
   }
 
@@ -179,17 +226,12 @@ export function EmployeeActionsMenu({
           hasAdminRole={showAdminToggle}
           isAdmin={isAdmin}
           canReset={canReset}
-          reissuePending={reissue.isPending}
+          pending={pending}
           onEdit={onEdit}
-          onReissue={() => {
-            void reissue
-              .mutateAsync()
-              .then((result) => setLink(result))
-              .catch(() => undefined);
-          }}
+          onReissue={handleReissue}
           onCancelInvitation={() => setConfirm('cancel-invitation')}
           onDeactivate={() => setConfirm('deactivate')}
-          onActivate={() => activate.mutate()}
+          onActivate={handleActivate}
           onGrantAdmin={() => setConfirm('grant')}
           onRevokeAdmin={() => setConfirm('revoke')}
           onResetPassword={() => setConfirm('reset')}
@@ -212,21 +254,14 @@ export function EmployeeActionsMenu({
           <DropdownMenuContent side="top" align="start" className="w-60">
             {card.status === 'invited' ? (
               <>
-                <DropdownMenuItem
-                  disabled={reissue.isPending}
-                  onSelect={() => {
-                    void reissue
-                      .mutateAsync()
-                      .then((result) => setLink(result))
-                      .catch(() => undefined);
-                  }}
-                >
+                <DropdownMenuItem disabled={pending} onSelect={handleReissue}>
                   <RotateCcw />
                   {ui.employees.inviteReissue}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
+                  disabled={pending}
                   onSelect={() => setConfirm('cancel-invitation')}
                 >
                   <UserMinus />
@@ -237,7 +272,7 @@ export function EmployeeActionsMenu({
               <>
                 <DropdownMenuItem
                   variant="destructive"
-                  disabled={isSelf}
+                  disabled={isSelf || pending}
                   title={isSelf ? ui.employees.selfDeactivateHint : undefined}
                   onSelect={() => setConfirm('deactivate')}
                 >
@@ -248,12 +283,12 @@ export function EmployeeActionsMenu({
                   <>
                     <DropdownMenuSeparator />
                     {isAdmin ? (
-                      <DropdownMenuItem onSelect={() => setConfirm('revoke')}>
+                      <DropdownMenuItem disabled={pending} onSelect={() => setConfirm('revoke')}>
                         <ShieldMinus />
                         {ui.employees.revokeAdmin}
                       </DropdownMenuItem>
                     ) : (
-                      <DropdownMenuItem onSelect={() => setConfirm('grant')}>
+                      <DropdownMenuItem disabled={pending} onSelect={() => setConfirm('grant')}>
                         <ShieldPlus />
                         {ui.employees.grantAdmin}
                       </DropdownMenuItem>
@@ -263,7 +298,7 @@ export function EmployeeActionsMenu({
                 {canReset && !isSelf ? (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setConfirm('reset')}>
+                    <DropdownMenuItem disabled={pending} onSelect={() => setConfirm('reset')}>
                       <KeyRound />
                       {ui.employees.resetLink}
                     </DropdownMenuItem>
@@ -271,7 +306,7 @@ export function EmployeeActionsMenu({
                 ) : null}
               </>
             ) : (
-              <DropdownMenuItem onSelect={() => activate.mutate()}>
+              <DropdownMenuItem disabled={pending} onSelect={handleActivate}>
                 <UserCheck />
                 {ui.employees.activateEmployee}
               </DropdownMenuItem>

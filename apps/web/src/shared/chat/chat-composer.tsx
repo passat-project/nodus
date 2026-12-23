@@ -194,6 +194,8 @@ export function ChatComposer({
   const [editToken, setEditToken] = useState<MentionHit | null>(null);
   const mentions = useComposerMentions({
     conversationId,
+    threadRootId: typingThreadRootId,
+    enabled: !formattingEnabled,
     text,
     inputRef,
     insertMention: (atStart, atEnd, id, label) =>

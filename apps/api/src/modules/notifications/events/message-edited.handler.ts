@@ -8,7 +8,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 interface MessageEditedPayload {
   conversationId?: string;
@@ -103,7 +103,14 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
       threadCursors,
     );
     if (inserts.length === 0) return;
-    const actorName = await this.service.actorName(payload.authorId);
+    const [actorName, masked] = await Promise.all([
+      this.service.actorName(payload.authorId),
+      resolveBatchMasked(this.service, {
+        sourceType: 'conversation',
+        sourceId: payload.conversationId,
+        conversationId: payload.conversationId,
+      }),
+    ]);
 
     const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(inserts, tx);
@@ -119,6 +126,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
         eventBus: this.eventBus,
         actorId: payload.authorId!,
         actorName,
+        masked,
         sourceUpdatedAt: payload.editedAt,
         aggregateId: payload.messageId!,
       });

@@ -2,7 +2,15 @@ import type { StorageSource } from '@nodus/contracts';
 
 import type { TransactionClient } from '../database/transaction-runner.js';
 
-/** Запись о принадлежности файла модулю-потребителю (#1238). */
+/**
+ * Домены приватности файлов в админке «Хранилище» (#1709):
+ * разделяют права видимости, чтобы `correspondence.view_confidential` не открывал
+ * секретные проекты, конфиденциальные задачи, чужие личные отчёты и закрытые БЗ.
+ */
+export type StoragePrivacyDomain =
+  'letter_confidential' | 'secret_project' | 'private_task' | 'personal_report' | 'restricted_kb';
+
+/** Запись о принадлежности файла модулю-потребителю (#1238, #1709). */
 export interface StorageFileUsageRecord {
   fileId: string;
   source: StorageSource;
@@ -11,8 +19,13 @@ export interface StorageFileUsageRecord {
   /** true для официальных зарегистрированных писем (`LetterAttachment`) —
    *  полностью запрещены к удалению из «Хранилища». */
   locked: boolean;
-  /** true для конфиденциальных сущностей — скрыты без `correspondence.view_confidential`. */
+  /** Суммарный признак чувствительности файла (`privacyDomains.length > 0`). */
   confidential: boolean;
+  /** Точный набор доменов приватности файла (#1709). */
+  privacyDomains?: readonly StoragePrivacyDomain[];
+  /** true, если запись существует только для сохранения приватности удалённого
+   *  вложения в корзине (не считается живой привязкой при уборке, #1709). */
+  deletedContextOnly?: boolean;
 }
 
 /** Группа кандидатов безопасной уборки от модуля-контрибьютора. */

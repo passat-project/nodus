@@ -1,5 +1,8 @@
 import type { ContactRef, CounterpartyRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
+
 /**
  * Read-порт контрагентов для чужих модулей (ADR-0012, дополнение #460):
  * корреспонденция (#55) читает корреспондента и подписанта, проекты (#52) —
@@ -11,10 +14,10 @@ import type { ContactRef, CounterpartyRef } from '@nodus/contracts';
  */
 export const COUNTERPARTY_READER = Symbol('COUNTERPARTY_READER');
 
-export interface CounterpartyReader {
+export interface CounterpartyReader extends FilterTreeEvalCapability {
   /** Ссылки пачкой для DTO писем/проектов, включая архивных (история
    *  рендерится). Пустой вход — без запроса к БД. */
-  refs(ids: readonly string[]): Promise<CounterpartyRef[]>;
+  refs(ids: readonly string[], tx?: TransactionClient): Promise<CounterpartyRef[]>;
 
   /** Действующий контрагент для записи ссылки (корреспондент, заказчик);
    *  null — записи нет или она в архиве. */
@@ -26,7 +29,7 @@ export interface CounterpartyReader {
 
   /** Подписанты пачкой для DTO и истории (#55), включая архивных: подпись
    *  под письмом не исчезает вместе с карточкой контакта. */
-  contactRefs(ids: readonly string[]): Promise<ContactRef[]>;
+  contactRefs(ids: readonly string[], tx?: TransactionClient): Promise<ContactRef[]>;
 
   /** Действующий контакт СТРОГО этого контрагента — для записи подписанта;
    *  null — контакта нет, он архивный или принадлежит другому. */

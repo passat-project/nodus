@@ -1,23 +1,23 @@
 import type { Server, Socket } from 'socket.io';
 import { REALTIME_EVENTS, chatTypingEmitSchema } from '@nodus/contracts';
 
-import { convRoom, socketConvRooms, userRoom } from './rooms.ts';
+import { convRoom, MAX_ROOMS_PER_SOCKET, socketConvRooms, userRoom } from './rooms.ts';
 import type { MembershipStore } from './membership.ts';
 
-/** Троттл на пользователя-беседу: чаще ~3 с не рассылаем (спека #104). */
+/** Троттл на пару (пользователь, беседа): чаще ~3 с не рассылаем (спека #104, W1-13). */
 const TYPING_THROTTLE_MS = 3_000;
+/** Общий per-user rate-limit на `chat.typing` в скользящем окне (защита от амплификации, W1-13). */
+const TYPING_USER_WINDOW_MS = 10_000;
+const TYPING_USER_MAX_EVENTS = 20;
 
 /**
- * «Печатает…» (#104 + раунд 2): клиент → `chat.typing {conversationId}`;
- * gateway пропускает событие не чаще раза в THROTTLE_MS и рассылает в комнату
- * беседы (кроме сокетов автора) ПЛЮС в user-комнаты остальных участников
- * (список бесед: Telegram-модель «печатает…» и в шапке, и в списке чатов;
- * SELECT members — тот же механизм, что у message_sent, раунд 2 #104).
- * Автора из user-комнат исключаем: свои вкладки свою печать не видят.
- * Эфемерно: не доменное событие, в БД/стрим не попадает.
+ * «Печатает…» (#104, W1-13): троттлинг ведётся строго по `(userId, conversationId)`
+ * (произвольный `threadRootId` НЕ входит в ключ, чтобы нельзя было обойти троттл и
+ * раздуть память OOM), плюс общий per-user rate-limit и `O(1)` очистка в `forget`.
  */
 export class TypingThrottler {
-  private readonly lastSentAt = new Map<string, number>();
+  private readonly lastSentAt = new Map<string, Map<string, number>>();
+  private readonly userWindows = new Map<string, number[]>();
   private readonly io: Server;
   private readonly store: MembershipStore;
 
@@ -32,25 +32,37 @@ export class TypingThrottler {
     if (typeof userId !== 'string') {
       return false;
     }
+    const nowMs = now.getTime();
+    if (!this.consumeUserBudget(userId, nowMs)) {
+      return false;
+    }
     const parsed = chatTypingEmitSchema.safeParse(payload);
     if (!parsed.success) {
       return false;
     }
-    const room = convRoom(parsed.data.conversationId);
+    const conversationId = parsed.data.conversationId.toLowerCase();
+    const room = convRoom(conversationId);
     if (!socketConvRooms(socket).has(room)) {
       return false; // только в присоединённых беседах — членство уже проверено
     }
     const threadRootId = parsed.data.threadRootId ?? null;
-    // Печать В ТРЕДЕ (раунд 3) — только комната беседы: индикатор живёт в
-    // шапке окна треда; в список бесед и шапки каналов не попадает.
-    const key = `${userId}:${parsed.data.conversationId}:${threadRootId ?? ''}`;
-    const last = this.lastSentAt.get(key) ?? 0;
-    if (now.getTime() - last < TYPING_THROTTLE_MS) {
+    let perUser = this.lastSentAt.get(userId);
+    if (!perUser) {
+      perUser = new Map<string, number>();
+      this.lastSentAt.set(userId, perUser);
+    }
+    const last = perUser.get(conversationId) ?? 0;
+    if (nowMs - last < TYPING_THROTTLE_MS) {
       return false;
     }
-    this.lastSentAt.set(key, now.getTime());
+    if (!perUser.has(conversationId) && perUser.size >= MAX_ROOMS_PER_SOCKET) {
+      const oldestConv = perUser.keys().next().value;
+      if (oldestConv !== undefined) perUser.delete(oldestConv);
+    }
+    perUser.set(conversationId, nowMs);
+
     const event = {
-      conversationId: parsed.data.conversationId,
+      conversationId,
       userId,
       ...(threadRootId !== null ? { threadRootId } : {}),
     };
@@ -58,14 +70,10 @@ export class TypingThrottler {
     if (threadRootId !== null) {
       return true;
     }
-    // Список бесед остальных участников (не в комнате беседы): user-комнаты.
-    // Ошибка PG здесь не должна ронять процесс (unhandledRejection): conv-
-    // рассылка уже ушла, user-хвост догонит следующее событие после троттла.
-    const members = await this.store.memberIds(parsed.data.conversationId).catch(() => null);
+    const members = await this.store.memberIds(conversationId).catch(() => null);
     if (members === null) return true;
     const targets = new Set(members.filter((member) => member !== userId).map(userRoom));
     if (targets.size > 0) {
-      // PERF-14: исключаем сокеты в открытой комнате беседы — они уже получили событие выше.
       const target = this.io.to([...targets]);
       const emitter = typeof target.except === 'function' ? target.except(room) : target;
       emitter.emit(REALTIME_EVENTS.TYPING, event);
@@ -73,13 +81,26 @@ export class TypingThrottler {
     return true;
   }
 
-  /** Чистка карты при disconnect пользователя (иначе карта растёт неограниченно). */
+  /** Чистка карты при disconnect пользователя за `O(1)` (W1-13). */
   forget(userId: string): void {
-    const prefix = `${userId}:`;
-    for (const key of this.lastSentAt.keys()) {
-      if (key.startsWith(prefix)) {
-        this.lastSentAt.delete(key);
-      }
+    this.lastSentAt.delete(userId);
+    this.userWindows.delete(userId);
+  }
+
+  /** Проверяет общий per-user лимит `chat.typing` за окно 10 с. */
+  private consumeUserBudget(userId: string, nowMs: number): boolean {
+    let timestamps = this.userWindows.get(userId);
+    if (!timestamps) {
+      timestamps = [];
+      this.userWindows.set(userId, timestamps);
     }
+    while (timestamps.length > 0 && nowMs - timestamps[0]! >= TYPING_USER_WINDOW_MS) {
+      timestamps.shift();
+    }
+    if (timestamps.length >= TYPING_USER_MAX_EVENTS) {
+      return false;
+    }
+    timestamps.push(nowMs);
+    return true;
   }
 }

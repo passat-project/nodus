@@ -26,6 +26,5 @@ export function useAbsenceCounters() {
     queryFn: () => api<AbsenceCounters>('/absences/counters'),
     enabled,
     staleTime: 30_000,
-    retry: false,
   });
 }

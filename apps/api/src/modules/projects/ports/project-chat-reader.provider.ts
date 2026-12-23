@@ -1,10 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ProjectNodeChatRef, ProjectRef } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import type {
@@ -41,6 +45,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
     private readonly projects: ProjectsRepository,
     private readonly nodes: ProjectNodesRepository,
     private readonly flags: FeatureFlagService,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   private enabled(): Promise<boolean> {
@@ -50,7 +55,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
   roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null> {
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null> {
     return this.base.roster(projectId, tx);
   }
 
@@ -58,8 +63,8 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
     return this.base.canView(projectId, actor);
   }
 
-  canPost(projectId: string, actor: ProjectActor): Promise<boolean> {
-    return this.base.canPost(projectId, actor);
+  canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean> {
+    return this.base.canPost(projectId, actor, tx);
   }
 
   refs(ids: readonly string[]): Promise<ProjectRef[]> {
@@ -89,13 +94,23 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
         where: { projectId: { in: ids } },
         _count: { _all: true },
       }),
-      // Считаем уникальных участников на стороне PostgreSQL, не выгружая пары (project_id, user_id) в Node.js.
-      this.prisma.$queryRaw<{ project_id: string; cnt: number }[]>(Prisma.sql`
-        SELECT project_id, COUNT(DISTINCT user_id)::int AS cnt
-        FROM project_participants
-        WHERE project_id = ANY(${ids}::uuid[])
-        GROUP BY project_id
-      `),
+      // Считаем уникальных активных участников без прямого JOIN users (I3/I6, #1686).
+      this.profiles?.listDeactivatedIds
+        ? this.profiles.listDeactivatedIds().then((deactivatedIds) =>
+            this.prisma.$queryRaw<{ project_id: string; cnt: number }[]>(Prisma.sql`
+              SELECT project_id, COUNT(DISTINCT user_id)::int AS cnt
+              FROM project_participants
+              WHERE project_id = ANY(${ids}::uuid[])
+                ${deactivatedIds.length > 0 ? Prisma.sql`AND user_id <> ALL(${deactivatedIds}::uuid[])` : Prisma.empty}
+              GROUP BY project_id
+            `),
+          )
+        : this.prisma.$queryRaw<{ project_id: string; cnt: number }[]>(Prisma.sql`
+            SELECT project_id, COUNT(DISTINCT user_id)::int AS cnt
+            FROM project_participants
+            WHERE project_id = ANY(${ids}::uuid[])
+            GROUP BY project_id
+          `),
     ]);
     const refMap = new Map(refs.map((r) => [r.id, r]));
     const withFolders = new Set(

@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 
 import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  countJsonbMultiValuesSql,
+  normalizeJsonbSingleValuesSql,
+} from '../../../core/database/jsonb-multi.sql.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
   ProjectFieldScope,
   ProjectFieldUsageReader,
@@ -25,6 +30,29 @@ export class ProjectFieldUsageProvider implements ProjectFieldUsageReader {
       WHERE custom_fields ? ${fieldId}
     `);
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Число проектов/папок с > 1 значением в массиве атрибута (#1748). */
+  async countMultiValues(
+    scope: ProjectFieldScope,
+    fieldId: string,
+    tx?: TransactionClient,
+  ): Promise<number> {
+    const table = scope === 'project' ? 'projects' : 'project_nodes';
+    const rows = await (tx ?? this.prisma).$queryRaw<{ count: bigint }[]>(
+      countJsonbMultiValuesSql(table, fieldId),
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в проектах/папках при сужении `multiple` (#1748). */
+  async normalizeSingleValues(
+    scope: ProjectFieldScope,
+    fieldId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    const table = scope === 'project' ? 'projects' : 'project_nodes';
+    await (tx ?? this.prisma).$executeRaw(normalizeJsonbSingleValuesSql(table, fieldId));
   }
 
   async formsUsingField(fieldId: string): Promise<ProjectFormUsage[]> {

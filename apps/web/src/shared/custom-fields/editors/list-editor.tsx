@@ -1,67 +1,79 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import { ui } from '@nodus/contracts';
+import { isMultipleCustomField, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { stageTone } from '../../ui/board/stage-tone.js';
-
 import { useDictionaryItems } from '../../dictionaries/queries.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
+import { MultiEditorTrigger } from './multi-editor-trigger.js';
+import {
+  MultiCheckBox,
+  MultiPickerFooter,
+  selectedIdsOf,
+  type MultiPickerTab,
+} from './multi-picker-sections.js';
 
 /**
- * Список и «Список (несколько)»: варианты — элементы справочника (I15),
- * выбираются по id, подписи обновляются вместе со справочником. Один —
- * закрывается после выбора, несколько — остаётся открытым (модель
- * Битрикс24); выбранные отмечены галочкой. Высота зоны списка фиксирована:
- * поиск и фильтрация не меняют габарит поповера (канон оверлеев).
+ * Список (одиночный и множественный по `settings.multiple`, #1748):
+ * варианты — элементы справочника (I15). В множественном режиме список
+ * стабилен (чекбоксы на месте), а вкладка «Выбрано» показывает отмеченные.
  */
 export function ListEditor(props: EditorProps) {
-  const multiple = props.definition.type === 'multienum';
+  const multiple = isMultipleCustomField(props.definition);
   const code = props.definition.dictionary?.code ?? null;
   const { data: items = [] } = useDictionaryItems(code);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const selected = new Set<string>(
-    multiple
-      ? Array.isArray(props.value)
-        ? props.value
-        : []
-      : typeof props.value === 'string'
-        ? [props.value]
-        : [],
-  );
+  const [tab, setTab] = useState<MultiPickerTab>('all');
+  const ids = selectedIdsOf(props.value);
+  const selected = new Set<string>(ids);
+  const effectiveTab: MultiPickerTab =
+    multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
+
   const q = query.trim().toLowerCase();
-  const visible = q ? items.filter((item) => item.name.toLowerCase().includes(q)) : items;
+  const baseItems =
+    effectiveTab === 'selected' ? items.filter((item) => selected.has(item.id)) : items;
+  const visible = q ? baseItems.filter((item) => item.name.toLowerCase().includes(q)) : baseItems;
 
-  function toggle(id: string) {
-    if (multiple) {
-      const next = new Set(selected);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      const ids = [...next];
-      props.onCommit(ids.length > 0 ? ids : null, refsFor(ids));
-      return;
-    }
-    // Повторный выбор того же варианта — не ручная запись (Р5 #632).
-    if (props.value !== id) props.onCommit(id, refsFor([id]));
-    // Программное закрытие не идёт через onOpenChange — чистим поиск здесь,
-    // иначе поповер откроется со старым фильтром.
-    setOpen(false);
-    setQuery('');
-  }
-
-  function refsFor(ids: readonly string[]) {
+  function refsFor(targetIds: readonly string[]) {
     return items
-      .filter((item) => ids.includes(item.id))
+      .filter((item) => targetIds.includes(item.id))
       .map((item) => ({
         kind: 'dictionary_item' as const,
         id: item.id,
         name: item.name,
         avatarUrl: null,
         archived: !item.isActive,
+        color: item.color ?? null,
       }));
+  }
+
+  function toggle(id: string) {
+    if (multiple) {
+      const next = selected.has(id) ? ids.filter((entry) => entry !== id) : [...ids, id];
+      props.onCommit(next.length > 0 ? next : null, refsFor(next));
+      return;
+    }
+    if (props.value !== id) props.onCommit(id, refsFor([id]));
+    setOpen(false);
+    setQuery('');
+  }
+
+  const refsMap = new Map(refsById(props.refs));
+  for (const item of items) {
+    if (selected.has(item.id) && !refsMap.has(item.id)) {
+      refsMap.set(item.id, {
+        kind: 'dictionary_item',
+        id: item.id,
+        name: item.name,
+        avatarUrl: null,
+        archived: !item.isActive,
+        color: item.color ?? null,
+      });
+    }
   }
 
   return (
@@ -69,7 +81,10 @@ export function ListEditor(props: EditorProps) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setQuery('');
+        if (!next) {
+          setQuery('');
+          setTab('all');
+        }
       }}
       width={props.variant === 'inline' ? 'inline' : 'field'}
       searchValue={query}
@@ -77,30 +92,67 @@ export function ListEditor(props: EditorProps) {
       searchPlaceholder={ui.common.searchPlaceholder}
       isEmpty={visible.length === 0}
       emptyText={ui.filters.notFound}
-      trigger={
-        <EditorTrigger
-          variant={props.variant}
-          disabled={props.disabled}
-          ariaLabel={props.definition.name}
-          open={open}
-          // Правка по месту — без обрезки значения: длинное имя варианта
-          // («ОВ — Отопление, вентиляция и кондиционирование воздуха»)
-          // переносится строкой ниже, а не уезжает под край узкой панели.
-          multiline={props.variant === 'inline' && !multiple}
-        >
-          <CustomFieldValueView
-            definition={props.definition}
-            value={props.value}
-            refs={refsById(props.refs)}
-            wrap={props.variant === 'inline' && !multiple}
+      footer={
+        multiple ? (
+          <MultiPickerFooter
+            count={ids.length}
+            tab={effectiveTab}
+            onTabChange={setTab}
+            onClear={() => {
+              props.onCommit(null, []);
+              setTab('all');
+            }}
+            onDone={() => {
+              setOpen(false);
+              setQuery('');
+              setTab('all');
+            }}
           />
-        </EditorTrigger>
+        ) : undefined
+      }
+      trigger={
+        multiple ? (
+          <MultiEditorTrigger
+            definition={props.definition}
+            ids={ids}
+            refs={refsMap}
+            variant={props.variant}
+            disabled={props.disabled}
+            open={open}
+            onOpen={() => {
+              setTab('all');
+              setOpen((prev) => !prev);
+            }}
+            onOpenSelected={() => {
+              setTab('selected');
+              setOpen(true);
+            }}
+            onRemove={toggle}
+          />
+        ) : (
+          <EditorTrigger
+            variant={props.variant}
+            disabled={props.disabled}
+            ariaLabel={props.definition.name}
+            open={open}
+            multiline={props.variant === 'inline'}
+          >
+            <CustomFieldValueView
+              definition={props.definition}
+              value={props.value}
+              refs={refsMap}
+              wrap={props.variant === 'inline'}
+              interactive={false}
+            />
+          </EditorTrigger>
+        )
       }
     >
       {visible.map((item) => {
         const on = selected.has(item.id);
         return (
           <EntityPickerOption key={item.id} selected={on} onSelect={() => toggle(item.id)}>
+            {multiple ? <MultiCheckBox checked={on} /> : null}
             {item.color ? (
               <span
                 className={cn('size-[0.3rem] shrink-0 rounded-full', stageTone[item.color].dot)}
@@ -108,7 +160,9 @@ export function ListEditor(props: EditorProps) {
               />
             ) : null}
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
-            {on ? <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} /> : null}
+            {!multiple && on ? (
+              <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} />
+            ) : null}
           </EntityPickerOption>
         );
       })}

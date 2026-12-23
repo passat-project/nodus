@@ -11,6 +11,7 @@ import {
   customFieldKey,
   indicatorFieldKey,
   indicatorIdOfKey,
+  isMultipleCustomField,
 } from '@nodus/contracts';
 
 import { indicatorFilterKind, indicatorMoneyCurrencyId } from '../folder-indicator-filter-defs.js';
@@ -113,23 +114,13 @@ function predicatesOf(
           [{ kind: 'field', field, op: 'eq', value: value === 'true' ? true : null }]
         : [];
     case 'enum':
+    case 'user':
     case 'department':
     case 'project':
-      return typeof value === 'string' && value !== ''
-        ? [{ kind: 'field', field, op: 'eq', value }]
-        : [];
-    case 'multienum':
-      return typeof value === 'string' && value !== ''
+      if (typeof value !== 'string' || value === '') return [];
+      return isMultipleCustomField(definition)
         ? [{ kind: 'field', field, op: 'in_any', value: [value] }]
-        : [];
-    case 'user':
-      return typeof value === 'string' && value !== ''
-        ? [{ kind: 'field', field, op: 'eq', value }]
-        : [];
-    case 'users':
-      return typeof value === 'string' && value !== ''
-        ? [{ kind: 'field', field, op: 'in_any', value: [value] }]
-        : [];
+        : [{ kind: 'field', field, op: 'eq', value }];
     // Ссылки на записи и контрагент: фильтра в панели нет (filter-defs).
     case 'counterparty':
     case 'task':

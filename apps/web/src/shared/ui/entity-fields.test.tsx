@@ -6,10 +6,10 @@ import { setCurrentUserId } from '../lib/current-user-id.js';
 import { EntityFields, FieldRow, useFieldVisibility } from './entity-fields.js';
 
 /**
- * Лестница строки поля (#814): базовая грамматика карточек задач/писем
- * (flex-wrap + правило 21rem) не меняется; employee-профиль включает явную
- * ступень stacked ниже 22rem контейнера — без случайного переноса между
- * колонками и без раннего min-w-0.
+ * Лестница строки поля (#814, #1539): базовая грамматика карточек задач/писем
+ * на узком контейнере (< 21rem) переводит метку над значением (full-width),
+ * чтобы значение не сжималось до нескольких пикселей; employee-профиль включает
+ * свою явную ступень ниже 22rem контейнера.
  */
 
 afterEach(() => {
@@ -25,7 +25,7 @@ function rowOf(container: HTMLElement): HTMLElement {
 }
 
 describe('FieldRow — лестница employee-профиля (#814)', () => {
-  it('без stackBelow: прежний flex-wrap и правило 21rem', () => {
+  it('без stackBelow: на узком контейнере 21rem строка становится колонкой (метка над значением)', () => {
     const { container } = render(
       <FieldRow icon={null} label="Метка">
         значение
@@ -33,9 +33,14 @@ describe('FieldRow — лестница employee-профиля (#814)', () => {
     );
     const row = rowOf(container);
     expect(row.className).toContain('flex-wrap');
+    expect(row.className).toContain('@max-[21rem]:flex-col');
+    expect(row.className).toContain('@max-[21rem]:items-stretch');
     expect(row.className).not.toContain('@max-[22rem]:flex-col');
+    const label = row.children[0] as HTMLElement;
+    expect(label.className).toContain('@max-[21rem]:w-full');
     const value = row.lastElementChild as HTMLElement;
     expect(value.className).toContain('@max-[21rem]:min-w-0');
+    expect(value.className).toContain('@max-[21rem]:w-full');
     expect(value.className).not.toContain('@max-[22rem]:min-w-0');
   });
 

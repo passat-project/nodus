@@ -44,6 +44,7 @@ describe('DepartmentsService: отзыв доступа при изменени�
     update: vi.fn(),
     findParentChain: vi.fn(),
     findSubtreeIds: vi.fn(),
+    findSubtreeHeight: vi.fn(),
     findRef: vi.fn(),
   };
   const users = {
@@ -68,6 +69,7 @@ describe('DepartmentsService: отзыв доступа при изменени�
     audience.roleIdsOfDepartments.mockResolvedValue([]);
     audience.departmentUserIds.mockResolvedValue([]);
     departments.lockForUpdate.mockResolvedValue(true);
+    departments.findSubtreeHeight.mockResolvedValue(1);
     const guard = new RoleAssignmentGuard(roles as never, membership as never);
     const references = new ReferenceGuard(users as never, departments as never, positions as never);
     service = new DepartmentsService(

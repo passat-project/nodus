@@ -10,6 +10,7 @@ import {
   FILE_EVENTS,
   KB_EVENTS,
   PROJECT_EVENTS,
+  SYSTEM_FIELD_IDS,
   TASK_EVENTS,
   type DomainEvent,
   type SearchSourceType,
@@ -49,12 +50,13 @@ export class SearchIndexRunner {
         if (!taskId) return;
         await this.index.indexIds('task', [taskId]);
         const changedFields = stringArray(payload['fields']);
-        // ADR-0050 (#1251, #1264): смена конфиденциальности (в обе стороны!) или удаление задачи
+        // ADR-0050 (#1251, #1264, #1709): смена конфиденциальности, проекта или удаление задачи
         // переиндексирует сообщения её беседы (сносит или восстанавливает чанки).
         if (
           event.type === TASK_EVENTS.DELETED ||
           typeof payload['confidential'] === 'boolean' ||
-          changedFields.includes('confidential')
+          changedFields.includes('confidential') ||
+          changedFields.includes('projectId')
         ) {
           await this.index.indexMessagesByTask(taskId);
         }
@@ -130,14 +132,30 @@ export class SearchIndexRunner {
             (c as { field?: unknown }).field === 'confidential',
         );
         const letterFields = stringArray(payload['fields']);
+        const projectChanged = rawChanges
+          ? rawChanges.some(
+              (c) =>
+                typeof c === 'object' &&
+                c !== null &&
+                (c as { field?: unknown }).field === 'projectId',
+            )
+          : letterFields.includes('projectId');
         const confidentialToggled = rawChanges
           ? confidentialChange !== undefined
           : typeof payload['confidential'] === 'boolean' || letterFields.includes('confidential');
         const markedConfidential = rawChanges
           ? confidentialChange?.to === true || confidentialChange?.to === 'true'
           : payload['confidential'] === true;
-        if (event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED || confidentialToggled) {
-          if (event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED || markedConfidential) {
+        if (
+          event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
+          confidentialToggled ||
+          projectChanged
+        ) {
+          if (
+            event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
+            markedConfidential ||
+            projectChanged
+          ) {
             const fileIds = stringArray(payload['fileIds']);
             if (fileIds.length > 0) await this.index.removeByFileIds(fileIds);
           }
@@ -176,15 +194,28 @@ export class SearchIndexRunner {
         if (!projectId) return;
         await this.index.indexIds('project', [projectId]);
         const projectFields = stringArray(payload['fields']);
-        // При архивации/разархивации или смене видимости (`open` ↔ `secret`) проекта его папки синхронно
-        // получают tombstone / возвращаются в индекс или обновляют флаг `confidential` (удаляя чанки, #1395).
+        // При смене видимости (`open` ↔ `secret`) проекта каскадно обновляем все дочерние сущности
+        // (`project_node`, `task`, `letter`, `kb_page`, `message`), синхронно очищая чанки (W11-01, #1709).
+        if (projectFields.includes('visibility') || typeof payload['visibility'] === 'string') {
+          await this.index.reindexProjectVisibilityCascade(projectId);
+          return;
+        }
         if (
           typeof payload['archived'] === 'boolean' ||
           projectFields.includes('status') ||
-          projectFields.includes('archivedAt') ||
-          projectFields.includes('visibility')
+          projectFields.includes('archivedAt')
         ) {
-          await this.index.indexNodesByProject(projectId);
+          await (payload['archived'] === true
+            ? this.index.indexNodesByProject(projectId)
+            : this.index.indexNodesByProject(projectId, { clearTombstones: true }));
+        }
+        // Смена системного атрибута «Шифр» проекта обновляет `payload.code`/`keywords` у его задач (#1774).
+        if (
+          projectFields.includes(`cf.${SYSTEM_FIELD_IDS.projectCode}`) ||
+          projectFields.includes('code') ||
+          'code' in payload
+        ) {
+          await this.index.indexByProject('task', projectId);
         }
         return;
       }
@@ -263,11 +294,23 @@ export class SearchIndexRunner {
       case KB_EVENTS.PAGE_MOVED:
       case KB_EVENTS.PAGE_ARCHIVED:
       case KB_EVENTS.PAGE_RESTORED: {
+        const clearTombstones = event.type !== KB_EVENTS.PAGE_ARCHIVED;
         const ids = stringArray(payload['affectedPageIds']);
         if (ids.length > 0) {
-          await this.index.indexIds('kb_page', ids);
+          await this.index.indexIds(
+            'kb_page',
+            ids,
+            clearTombstones ? { clearTombstones: true } : undefined,
+          );
         } else {
-          await this.one('kb_page', text(payload['pageId']));
+          const pageId = text(payload['pageId']);
+          if (pageId) {
+            await this.index.indexIds(
+              'kb_page',
+              [pageId],
+              clearTombstones ? { clearTombstones: true } : undefined,
+            );
+          }
         }
         return;
       }
@@ -286,10 +329,24 @@ export class SearchIndexRunner {
         return;
       }
 
-      case KB_EVENTS.SPACE_RESTORED:
+      case KB_EVENTS.SPACE_RESTORED: {
+        const spaceId = text(payload['spaceId']);
+        if (spaceId) await this.index.indexBySpace(spaceId, { clearTombstones: true });
+        return;
+      }
+
       case KB_EVENTS.SPACE_UPDATED: {
         const spaceId = text(payload['spaceId']);
-        if (spaceId) await this.index.indexBySpace(spaceId);
+        if (!spaceId) return;
+        const spaceFields = stringArray(payload['fields']);
+        // Не переиндексируем всю базу знаний при смене оформления/описания (W11-08, #1709):
+        // переиндексация нужна только при изменении видимости/архива/привязки или при отсутствии `fields`.
+        const indexRelevant =
+          spaceFields.length === 0 ||
+          spaceFields.some(
+            (f) => f === 'archivedAt' || f === 'projectId' || f === 'kind' || f === 'readMode',
+          );
+        if (indexRelevant) await this.index.indexBySpace(spaceId);
         return;
       }
 

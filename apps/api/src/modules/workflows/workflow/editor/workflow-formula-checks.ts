@@ -45,16 +45,19 @@ const WINDOW_SLOT_TYPES: Readonly<Partial<Record<TransitionWindowField, CustomFi
   endDate: 'date',
 };
 
-/** Тип стандартного поля формы создания (#432, Р2). */
+/** Тип стандартного поля формы создания (#432, Р2, #1748). */
 const CREATION_SLOT_TYPES: Readonly<Partial<Record<TaskCreationSystemKey, CustomFieldType>>> = {
   description: 'long_text',
   deadline: 'datetime',
   assignee: 'user',
-  coexecutors: 'users',
-  observers: 'users',
+  coexecutors: 'user',
+  observers: 'user',
   priority: 'enum',
   project: 'project',
 };
+
+/** Множественные системные слоты формы создания (#1748). */
+const CREATION_MULTI_SLOTS = new Set<string>(['coexecutors', 'observers']);
 
 /** Есть ли в документе формулы слотов: без них реестр атрибутов не читается. */
 export function hasSlotFormulas(doc: WorkflowDraftDocument): boolean {
@@ -81,6 +84,8 @@ interface SlotTarget {
   label: string;
   /** Тип слота; null — не выводится (удалённый атрибут уже отмечен отдельно). */
   type: CustomFieldType | null;
+  /** Множественный ли слот (#1748). */
+  multiple?: boolean;
   /** Формула типа/вида: без related и цепочки папок (у создания записи нет). */
   typeDefault: boolean;
 }
@@ -112,6 +117,7 @@ export function checkWorkflowFormulas(
       meta,
       typeDefault: target.typeDefault,
       ...(target.type ? { targetFieldType: target.type } : {}),
+      ...(target.multiple ? { targetFieldMultiple: true } : {}),
     });
     const blocking = validation.issues.filter((issue) => issue.blocking);
     if (blocking.length === 0) return;
@@ -136,6 +142,7 @@ export function checkWorkflowFormulas(
           {
             label: windowSlotLabel(key, definitions),
             type: slotFieldType(key, definitions, WINDOW_SLOT_TYPES),
+            multiple: slotFieldMultiple(key, definitions),
             typeDefault: false,
           },
           { transitionId: t.id },
@@ -153,6 +160,7 @@ export function checkWorkflowFormulas(
       {
         label: slotLabel(slot, { definitions }),
         type: slotFieldType(slot.key, definitions, CREATION_SLOT_TYPES),
+        multiple: slotFieldMultiple(slot.key, definitions, true),
         typeDefault: true,
       },
       { creationField: slot.key },
@@ -232,7 +240,20 @@ function slotFieldType(
   return systemTypes[key] ?? null;
 }
 
-/** Мета реестра для тайпинга: номер → тип и справочник (как `metaOf`). */
+/** Множественный ли слот: атрибут (`settings.multiple`) или `coexecutors`/`observers` (#1748). */
+function slotFieldMultiple(
+  key: string,
+  definitions: readonly CustomFieldDefinition[],
+  isCreation = false,
+): boolean {
+  const id = customFieldIdOfKey(key);
+  if (id !== null) {
+    return definitions.find((definition) => definition.id === id)?.settings.multiple === true;
+  }
+  return isCreation && CREATION_MULTI_SLOTS.has(key);
+}
+
+/** Мета реестра для тайпинга: номер → тип, справочник и множественность (как `metaOf`). */
 function registryMetaOf(definitions: readonly CustomFieldDefinition[]): FormulaRegistryMeta {
   const byNumber = new Map<number, FormulaFieldMeta>();
   for (const definition of definitions) {
@@ -240,6 +261,7 @@ function registryMetaOf(definitions: readonly CustomFieldDefinition[]): FormulaR
       number: definition.number,
       type: definition.type,
       dictionaryId: definition.dictionary?.id ?? definition.settings.dictionaryId ?? null,
+      ...(definition.settings.multiple ? { multiple: true } : {}),
     });
   }
   return { byNumber };

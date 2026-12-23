@@ -93,6 +93,7 @@ export function buildVectorCandidatesSql(
       WHERE ${baseFilter(params, selectedTypes)}
         ${typeFilterSql}
         AND doc.confidential = false
+        AND doc.ai_excluded = false
         AND sc.embedding_model = ${opts.embeddingModel}
         AND (
           sc.file_id IS NULL
@@ -191,6 +192,7 @@ export function buildSemanticDocsByKeysSql(
     FROM search_documents doc
     WHERE ${baseFilter(params)}
       AND doc.confidential = false
+      AND doc.ai_excluded = false
       AND (doc.source_type, doc.source_id) IN (${Prisma.join(pairs)})
   `;
 }

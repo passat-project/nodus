@@ -24,6 +24,8 @@ beforeAll(() => {
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+const editorCleanups: Array<() => void> = [];
+
 function makeChatEditor(content = '') {
   const el = document.createElement('div');
   document.body.appendChild(el);
@@ -33,20 +35,21 @@ function makeChatEditor(content = '') {
     content,
     contentType: 'markdown',
   });
-  return {
-    editor,
-    destroy: () => {
-      editor.destroy();
-      el.remove();
-    },
-  };
+  editorCleanups.push(() => {
+    editor.destroy();
+    el.remove();
+  });
+  return { editor };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  while (editorCleanups.length > 0) editorCleanups.pop()?.();
+  cleanup();
+});
 
 describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
   it('вставляет чип nodusMention в документ по клику-реестру', () => {
-    const { editor, destroy } = makeChatEditor('текст');
+    const { editor } = makeChatEditor('текст');
     function Harness(): null {
       useRichChatEntityMentions({ editor, focusId: 'conversation:test-1' });
       return null;
@@ -82,11 +85,10 @@ describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
       node.type.name === 'nodusMention' ? `@${String(node.attrs.label ?? '')}` : '',
     );
     expect(full).toContain('текст @Анна Ночная');
-    destroy();
   });
 
   it('после пробела ведущий пробел не дублируется (#1560, ревью #1656 п.7)', () => {
-    const { editor, destroy } = makeChatEditor('текст ');
+    const { editor } = makeChatEditor('текст ');
     function Harness(): null {
       useRichChatEntityMentions({ editor, focusId: 'conversation:test-1' });
       return null;
@@ -115,11 +117,10 @@ describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
     );
     expect(full).toContain('текст @Анна Ночная');
     expect(full).not.toContain('текст  @Анна Ночная');
-    destroy();
   });
 
   it('NodeSelection на чипе сводится в каретку — чип сохраняется (#1560, ревью #1656)', async () => {
-    const { editor, destroy } = makeChatEditor('');
+    const { editor } = makeChatEditor('');
     function Harness(): null {
       useRichChatEntityMentions({ editor, focusId: 'conversation:test-1' });
       return null;
@@ -161,11 +162,10 @@ describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
     });
     expect(anna).toBe(1);
     expect(boris).toBe(1);
-    destroy();
   });
 
   it('пустой редактор — упоминание без ведущего пробела (#1560, ревью #1656 волна 2)', () => {
-    const { editor, destroy } = makeChatEditor('');
+    const { editor } = makeChatEditor('');
     function Harness(): null {
       useRichChatEntityMentions({ editor, focusId: 'conversation:test-1' });
       return null;
@@ -194,6 +194,5 @@ describe('useRichChatEntityMentions: insertMention target (#1560)', () => {
     const firstInline = paragraph?.content.firstChild;
     expect(firstInline?.type.name).toBe('nodusMention');
     expect(String(firstInline?.attrs.label ?? '')).toBe('Анна Ночная');
-    destroy();
   });
 });

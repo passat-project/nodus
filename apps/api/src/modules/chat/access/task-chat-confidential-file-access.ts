@@ -44,4 +44,32 @@ export class TaskChatConfidentialFileAccess implements FileAccessContributor {
       : await this.tasks.confidentialTaskIds(taskIds);
     return denied.size > 0;
   }
+
+  /** Батчевая проверка приватности пачки файлов вложений бесед задач без N+1 (W11-08, #1709). */
+  async textDeniedFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return new Set();
+    if (typeof this.repository.taskIdsByFileIds !== 'function') {
+      const denied = new Set<string>();
+      for (const id of unique) {
+        if (await this.isTextDenied(id, tx)) denied.add(id);
+      }
+      return denied;
+    }
+    const byFile = await this.repository.taskIdsByFileIds(unique, tx);
+    if (byFile.size === 0) return new Set();
+    if (!this.tasks.confidentialTaskIds) return new Set(byFile.keys());
+    const allTaskIds = [...new Set([...byFile.values()].flat())];
+    const deniedTasks = tx
+      ? await this.tasks.confidentialTaskIds(allTaskIds, tx)
+      : await this.tasks.confidentialTaskIds(allTaskIds);
+    const result = new Set<string>();
+    for (const [fileId, taskIds] of byFile) {
+      if (taskIds.some((id) => deniedTasks.has(id))) result.add(fileId);
+    }
+    return result;
+  }
 }

@@ -7,6 +7,8 @@
  * (браузер без панели вкладок и юнит-тесты shared).
  */
 
+export type NavigationGuardDecision = 'blocked' | 'cancel' | 'proceed';
+
 export interface TabBridgePort {
   /**
    * Открыть новую вкладку с адресом (pathname+search). focus — активировать
@@ -23,6 +25,13 @@ export interface TabBridgePort {
   openOrFocusTab(url: string, prefix: string): void;
   /** Сессионный заголовок АКТИВНОЙ вкладки (undefined — вернуть метку модуля). */
   setActiveTabTitle(title: string | undefined): void;
+  /**
+   * Решение блокера навигации (#1544): `blocked` — показан вопрос «Уйти?»,
+   * `cancel` — остались, `proceed` — ушли. Контроллер вкладок откатывает или
+   * применяет отложенное намерение переключения, чтобы полоса не опережала
+   * подтверждённый переход.
+   */
+  onNavigationGuardDecision?(decision: NavigationGuardDecision): void;
 }
 
 let port: TabBridgePort | null = null;
@@ -44,4 +53,8 @@ export function openOrFocusTab(url: string, prefix: string): void {
 
 export function setPortalTabTitle(title: string | undefined): void {
   port?.setActiveTabTitle(title);
+}
+
+export function notifyNavigationGuardDecision(decision: NavigationGuardDecision): void {
+  port?.onNavigationGuardDecision?.(decision);
 }

@@ -17,9 +17,14 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
-import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
+import {
+  buildBiEntitySchema,
+  runWithBiTimeout,
+  type BiEntitySqlSpec,
+} from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import { sqlUsageVisible, storageVisibilityScopeFor } from '../admin/storage-privacy.util.js';
 
 const FILES_BI_SPEC: BiEntitySqlSpec = {
   entity: 'files',
@@ -83,10 +88,11 @@ const FILES_BI_SPEC: BiEntitySqlSpec = {
 };
 
 /**
- * BI-провайдер модуля `files` (#1466, ADR-0058): объём хранилища (`files_storage_bytes_total`),
+ * BI-провайдер модуля `files` (#1466, #1709, ADR-0058): объём хранилища (`files_storage_bytes_total`),
  * разбивка по типам файлов (`files_by_mime_group`) и No-Code конструктор по `file_objects`.
- * Строгий RLS: корпоративные агрегаты видны только держателям `portal_settings.manage`
- * или `role.manage`; обычный сотрудник видит только собственные файлы (`owner_id = actor.id`).
+ * Строгий RLS: глобальные агрегаты видны только держателям `portal_settings.manage` с фильтрацией
+ * по разрешённым доменам приватности `file_usage_index`; конструктор и drill-down — всегда только
+ * собственные файлы (`owner_id = actor.id`).
  */
 @Injectable()
 export class FilesDashboardProvider implements DashboardSourceProvider {
@@ -99,10 +105,11 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
   }
 
   /**
-   * SQL-RLS для `file_objects` (I8):
-   * - `allowGlobalAggregate = true`: обезличенные метрики объёма хранилища для `portal_settings.manage` / `role.manage`;
+   * SQL-RLS для `file_objects` (I8, #1709):
+   * - `allowGlobalAggregate = true`: агрегаты объёма хранилища для `portal_settings.manage`
+   *   с fail-closed проверкой доменов приватности в `file_usage_index`;
    * - `allowGlobalAggregate = false` (конструктор и drill-down): ВСЕГДА только собственные файлы `owner_id = actor.id`,
-   *   чтобы даже администратор не мог видеть имена и метаданные чужих личных/конфиденциальных вложений.
+   *   чтобы даже администратор не мог видеть имена и метаданные чужих личных/приватных вложений.
    */
   private rbacSql(actor: AuthUser, allowGlobalAggregate: boolean): Prisma.Sql[] {
     const base: Prisma.Sql[] = [
@@ -110,12 +117,15 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
       Prisma.sql`f."derived_from" IS NULL`,
     ];
     const isAdmin =
-      allowGlobalAggregate &&
-      (actor.permissions.includes(Permission.PORTAL_SETTINGS_MANAGE) ||
-        actor.permissions.includes(Permission.ROLE_MANAGE));
+      allowGlobalAggregate && actor.permissions.includes(Permission.PORTAL_SETTINGS_MANAGE);
     if (!isAdmin) {
       base.push(Prisma.sql`f."owner_id" = ${actor.id}::uuid`);
+      return base;
     }
+    const vis = sqlUsageVisible('fui', storageVisibilityScopeFor(actor));
+    base.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM "file_usage_index" fui WHERE fui."file_id" = f."id" AND ${vis})`,
+    );
     return base;
   }
 
@@ -132,14 +142,25 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const whereSql = Prisma.join(this.rbacSql(actor, true), ' AND ');
+    const clauses = this.rbacSql(actor, true);
+    const period = 'period' in query ? query.period : 'all';
+    const customRange = 'customRange' in query ? query.customRange : undefined;
+    const bounds = resolvePeriodBounds(period, new Date(), customRange);
+    if (bounds) {
+      clauses.push(Prisma.sql`f."created_at" >= ${bounds.from} AND f."created_at" < ${bounds.to}`);
+    }
+    const whereSql = Prisma.join(clauses, ' AND ');
 
     if (query.kind === 'kpi' && query.metric === 'files_storage_bytes_total') {
-      const rows = await this.prisma.$queryRaw<{ bytes: number }[]>`
-        SELECT COALESCE(SUM(f."size"), 0)::float8 AS bytes
-        FROM "file_objects" f
-        WHERE ${whereSql}
-      `;
+      const rows = await runWithBiTimeout(
+        this.prisma,
+        (tx) =>
+          tx.$queryRaw<{ bytes: number }[]>`
+          SELECT COALESCE(SUM(f."size"), 0)::float8 AS bytes
+          FROM "file_objects" f
+          WHERE ${whereSql}
+        `,
+      );
       const mb = Math.round(((rows[0]?.bytes ?? 0) / 1048576) * 10) / 10;
       return {
         status: 'ok',
@@ -149,21 +170,25 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
     }
 
     if (query.kind === 'chart' && query.metric === 'files_by_mime_group') {
-      const rows = await this.prisma.$queryRaw<{ grp: string; mb: number }[]>`
-        SELECT
-          CASE
-            WHEN f."mime" LIKE 'image/%' THEN 'Изображения'
-            WHEN f."mime" = 'application/pdf' THEN 'PDF'
-            WHEN f."mime" LIKE '%word%' OR f."mime" LIKE '%excel%' OR f."mime" LIKE '%spreadsheet%' OR f."mime" LIKE '%presentation%' THEN 'Офисные документы'
-            WHEN f."mime" LIKE 'video/%' OR f."mime" LIKE 'audio/%' THEN 'Аудио / Видео'
-            ELSE 'Прочие'
-          END AS grp,
-          ROUND((COALESCE(SUM(f."size"), 0) / 1048576.0)::numeric, 1)::float8 AS mb
-        FROM "file_objects" f
-        WHERE ${whereSql}
-        GROUP BY 1
-        ORDER BY 2 DESC
-      `;
+      const rows = await runWithBiTimeout(
+        this.prisma,
+        (tx) =>
+          tx.$queryRaw<{ grp: string; mb: number }[]>`
+          SELECT
+            CASE
+              WHEN f."mime" LIKE 'image/%' THEN 'Изображения'
+              WHEN f."mime" = 'application/pdf' THEN 'PDF'
+              WHEN f."mime" LIKE '%word%' OR f."mime" LIKE '%excel%' OR f."mime" LIKE '%spreadsheet%' OR f."mime" LIKE '%presentation%' THEN 'Офисные документы'
+              WHEN f."mime" LIKE 'video/%' OR f."mime" LIKE 'audio/%' THEN 'Аудио / Видео'
+              ELSE 'Прочие'
+            END AS grp,
+            ROUND((COALESCE(SUM(f."size"), 0) / 1048576.0)::numeric, 1)::float8 AS mb
+          FROM "file_objects" f
+          WHERE ${whereSql}
+          GROUP BY 1
+          ORDER BY 2 DESC
+        `,
+      );
       if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
       const points: ChartPoint[] = rows.map((r) => ({
         key: r.grp,
@@ -194,7 +219,10 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
   }
 
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
-    return executeBiDrilldown(this.prisma, body, FILES_BI_SPEC, this.rbacSql(actor, false), null);
+    const period = 'period' in body.query ? body.query.period : 'all';
+    const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
+    const bounds = resolvePeriodBounds(period, new Date(), customRange);
+    return executeBiDrilldown(this.prisma, body, FILES_BI_SPEC, this.rbacSql(actor, false), bounds);
   }
 
   async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {

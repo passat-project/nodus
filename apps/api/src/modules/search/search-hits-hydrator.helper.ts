@@ -1,4 +1,14 @@
-import type { AuthUser, SearchResponse } from '@nodus/contracts';
+import type {
+  AuthUser,
+  EntityMentionKind,
+  MentionSuggestionsResponse,
+  SearchLetterHit,
+  SearchProjectHit,
+  SearchProjectNodeHit,
+  SearchResponse,
+  SearchSourceType,
+  SearchTaskHit,
+} from '@nodus/contracts';
 
 import type { KbVisibilityReader } from '../../core/ports/kb-visibility.port.js';
 import type { UserProfileReader } from '../../core/ports/user-profile.port.js';
@@ -27,6 +37,7 @@ export async function hydrateSearchHits(
   actor: AuthUser,
   rows: readonly SearchResultRow[],
   query: string,
+  enabledTypes?: readonly SearchSourceType[],
 ): Promise<SearchResponse['items']> {
   const projectIds = new Set<string>();
   const counterpartyIds = new Set<string>();
@@ -64,11 +75,17 @@ export async function hydrateSearchHits(
   const conversationMap = new Map<string, ChatConversationRef>(
     conversations.map((ref) => [ref.id, ref]),
   );
-  const taskIds = conversations.flatMap((ref) => (ref.taskId ? [ref.taskId] : []));
-  const letterIds = conversations.flatMap((ref) => (ref.letterId ? [ref.letterId] : []));
+  const tasksEnabled = !enabledTypes || enabledTypes.includes('task');
+  const lettersEnabled = !enabledTypes || enabledTypes.includes('letter');
+  const taskIds = tasksEnabled
+    ? conversations.flatMap((ref) => (ref.taskId ? [ref.taskId] : []))
+    : [];
+  const letterIds = lettersEnabled
+    ? conversations.flatMap((ref) => (ref.letterId ? [ref.letterId] : []))
+    : [];
   const [taskRows, letterRows] = await Promise.all([
-    deps.repo.sourceRefs('task', taskIds),
-    deps.repo.sourceRefs('letter', letterIds),
+    taskIds.length > 0 ? deps.repo.sourceRefs('task', taskIds) : Promise.resolve([]),
+    letterIds.length > 0 ? deps.repo.sourceRefs('letter', letterIds) : Promise.resolve([]),
   ]);
 
   const context: SearchHitContext = {
@@ -95,6 +112,33 @@ export async function hydrateSearchHits(
     kbSpaces,
   };
   return rows.map((row) => toSearchHit(row, context));
+}
+
+/** Типы сущностей, возвращаемые в подсказках `++`/`@@` и окна «Ссылка» (#1395). */
+export const MENTION_SUGGESTION_KINDS: readonly EntityMentionKind[] = [
+  'task',
+  'letter',
+  'project',
+  'project_node',
+];
+
+/** Группирует гидрированные хиты подсказок `++`/`@@` по типу сущности (#1395). */
+export function groupMentionSuggestionHits(
+  hits: readonly SearchResponse['items'][number][],
+): MentionSuggestionsResponse['groups'] {
+  const groups: MentionSuggestionsResponse['groups'] = {
+    task: [],
+    letter: [],
+    project: [],
+    project_node: [],
+  };
+  for (const hit of hits) {
+    if (hit.type === 'task') groups.task.push(hit as SearchTaskHit);
+    else if (hit.type === 'letter') groups.letter.push(hit as SearchLetterHit);
+    else if (hit.type === 'project') groups.project.push(hit as SearchProjectHit);
+    else if (hit.type === 'project_node') groups.project_node.push(hit as SearchProjectNodeHit);
+  }
+  return groups;
 }
 
 /** Разбирает границу `from`: точный ISO-момент или начало UTC-дня `YYYY-MM-DD` (#1264). */

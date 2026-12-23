@@ -20,6 +20,7 @@ export function letterFilterSqlSpec(
   return {
     cfColumn: Prisma.sql`l.custom_fields`,
     defs,
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
     fields: {
       regNumber: { kind: 'text', expr: Prisma.sql`l.reg_number` },
       regDate: { kind: 'date', expr: Prisma.sql`l.reg_date` },

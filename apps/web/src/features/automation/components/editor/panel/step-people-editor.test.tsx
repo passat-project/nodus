@@ -42,9 +42,9 @@ import { StepPeopleEditor } from './step-people-editor.js';
 const s = ui.automation.steps;
 
 const USER_FIELDS = [
-  { id: USER_FIELD, name: 'Ответственный', type: 'user' },
-  { id: OTHER_FIELD, name: 'Согласующий', type: 'users' },
-  { id: TEXT_FIELD, name: 'Тема', type: 'text' },
+  { id: USER_FIELD, name: 'Ответственный', type: 'user', settings: {} },
+  { id: OTHER_FIELD, name: 'Согласующий', type: 'user', settings: { multiple: true } },
+  { id: TEXT_FIELD, name: 'Тема', type: 'text', settings: {} },
 ];
 
 function renderPeople(

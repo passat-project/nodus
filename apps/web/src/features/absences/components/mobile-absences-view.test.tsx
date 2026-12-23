@@ -165,4 +165,70 @@ describe('MobileAbsencesView', () => {
     );
     expect(screen.getByText(ui.mobile.absences.empty)).toBeTruthy();
   });
+
+  it('относит открытое отсутствие (endDate: null) в «Сейчас отсутствуют» и форматирует период через formatAbsencePeriod (W9-20)', () => {
+    const openEndedSick = {
+      id: 'abs-open',
+      userId: 'u-1',
+      type: 'sick',
+      startDate: '2026-12-01',
+      endDate: null,
+      startTime: null,
+      endTime: null,
+      substitute: null,
+    } as unknown as Absence;
+
+    const singleDayWithTime = {
+      id: 'abs-time',
+      userId: 'u-1',
+      type: 'day_off',
+      startDate: '2026-12-06',
+      endDate: '2026-12-06',
+      startTime: '15:00',
+      endTime: '17:00',
+      substitute: null,
+    } as unknown as Absence;
+
+    const groups: TimelineGroup[] = [
+      {
+        id: 'dep-1',
+        name: 'Проектный отдел',
+        rows: [
+          {
+            user: sampleUser,
+            laneCount: 1,
+            bars: [
+              { absence: openEndedSick, bar: {} as never, lane: 0 },
+              { absence: singleDayWithTime, bar: {} as never, lane: 0 },
+            ],
+          },
+        ],
+      },
+    ];
+
+    render(
+      <MobileAbsencesView
+        groups={groups}
+        today="2026-12-06"
+        periodLabel="Декабрь 2026"
+        query=""
+        onQueryChange={vi.fn()}
+        onShiftPeriod={vi.fn()}
+        onToday={vi.fn()}
+        onPickDate={vi.fn()}
+        onCreate={vi.fn()}
+        onOpenAbsence={vi.fn()}
+        onOpenEmployee={vi.fn()}
+        isLoading={false}
+      />,
+    );
+
+    // Открытый больничный, начавшийся раньше today, попадает в «Сейчас отсутствуют», а не в прошедшие.
+    expect(screen.getByText(ui.mobile.absences.awayNow)).toBeTruthy();
+    expect(screen.queryByText('Декабрь 2026', { selector: 'span' })).toBeNull();
+    expect(screen.getByText(ui.absences.periodFrom('1 декабря'))).toBeTruthy();
+    expect(
+      screen.getByText(ui.absences.periodWithTime('6 декабря', '15:00', '17:00')),
+    ).toBeTruthy();
+  });
 });

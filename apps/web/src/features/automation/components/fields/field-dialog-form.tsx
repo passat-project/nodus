@@ -1,48 +1,30 @@
-import type { ReactNode } from 'react';
 import type { CustomFieldDefinition } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { isFilterableRefType, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { Switch } from '@nodus/ui/components/switch';
 import { Textarea } from '@nodus/ui/components/textarea';
-import { cn } from '@nodus/ui/lib/utils';
 
 import {
   draftDefinition,
   draftType,
   isListFamily,
-  mergeDraftRefs,
   type DraftIssue,
   type FieldDraft,
 } from '../../lib/field-draft.js';
-import { familyModifier, modifierOf } from '../../lib/field-type-families.js';
-import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
 import { CounterPanel } from './counter-panel.js';
 import { FieldDefaultValue } from './field-default-value.js';
-import { FieldKindOptions } from './field-kind-picker.js';
 import { FieldOptionsSection } from './field-dialog-options-section.js';
-import { FieldSettings, SettingRow } from './field-settings.js';
+import {
+  CompanyValueSection,
+  FieldDialogLabeled,
+  FieldDialogSection,
+  FieldSettingsGrid,
+} from './field-dialog-sections.js';
+import { FieldFilterSection } from './field-filter-section.js';
+import { FieldKindOptions } from './field-kind-picker.js';
 import { FieldUsagePicker } from './field-usage-picker.js';
 
-function Section({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <NodeLabel label={label} />
-      {children}
-    </section>
-  );
-}
-
-function Labeled({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-label text-muted-foreground">{label}</span>
-      {children}
-    </label>
-  );
-}
-
+/** Основная форма создания и редактирования определения атрибута. */
 export function FieldDialogForm({
   draft,
   definition,
@@ -87,27 +69,13 @@ export function FieldDialogForm({
   const type = draftType(draft);
   const list = isListFamily(family);
   const preview = draftDefinition(draft, currencyFallback);
-  const savedModifier = definition !== null && modifierOf(definition.type) !== null;
-  const hasSettings =
-    family !== null &&
-    (familyModifier(family) !== null ||
-      family === 'number' ||
-      family === 'money' ||
-      family === 'registry_row' ||
-      family === 'project');
-  // «Карточка сотрудника» (#814) — место использования, а не вид: умолчание,
-  // отчёты и формулы относятся к местам-записям и видны всегда. Карточка их
-  // не исполняет (значение вводится вручную), но скрывать секции по галочке
-  // нельзя: окно меняло бы высоту и прыгало под курсором (решение 01.12).
-  // Вид использования фиксируется при создании: PATCH не меняет isCompany,
-  // а переключение записи в глобальную молча сняло бы привязки и не сохранило
-  // значение (#646). Для нового атрибута выбор доступен.
+  // Вид использования фиксируется при создании: PATCH не меняет isCompany (#646).
   const kindLocked = definition !== null;
 
   return (
     <div className="flex flex-col gap-5 pb-1">
-      <Section label={ui.customFields.dialog.main}>
-        <Labeled label={ui.customFields.dialog.name}>
+      <FieldDialogSection label={ui.customFields.dialog.main}>
+        <FieldDialogLabeled label={ui.customFields.dialog.name}>
           <Input
             autoFocus={definition === null}
             value={draft.name}
@@ -132,8 +100,8 @@ export function FieldDialogForm({
               </button>
             </span>
           ) : null}
-        </Labeled>
-        <Labeled label={ui.customFields.dialog.hint}>
+        </FieldDialogLabeled>
+        <FieldDialogLabeled label={ui.customFields.dialog.hint}>
           <Textarea
             value={draft.hint}
             maxLength={300}
@@ -143,10 +111,10 @@ export function FieldDialogForm({
             onChange={(e) => onChange({ hint: e.target.value })}
             className="resize-none text-sm"
           />
-        </Labeled>
-      </Section>
+        </FieldDialogLabeled>
+      </FieldDialogSection>
 
-      <Section label={ui.customFields.dialog.kind}>
+      <FieldDialogSection label={ui.customFields.dialog.kind}>
         <FieldKindOptions
           draft={draft}
           family={family}
@@ -154,51 +122,14 @@ export function FieldDialogForm({
           kindLocked={kindLocked}
           onChange={onChange}
         />
-        {draft.isCompany
-          ? preview &&
-            (definition === null && isListFamily(draft.family) ? (
-              // Варианты списка создаются вместе с атрибутом — до сохранения
-              // серверных id нет, выбирать не из чего (#646).
-              <p className="text-xs text-muted-foreground">
-                {ui.customFields.dialog.companyValueAfterSave}
-              </p>
-            ) : (
-              <Labeled label={ui.customFields.dialog.companyValue}>
-                {/* Редактор form-варианта — сам контрол с рамкой: обёртка
-                    давала двойной бордюр (рамка в рамке). У существующего
-                    атрибута берём настоящее определение (справочник и имена
-                    ссылок), но подмешиваем актуальные настройки из черновика
-                    (например, `projectTypeIds` для типа «Проект», #1616). */}
-                <CustomFieldEditor
-                  definition={
-                    definition
-                      ? {
-                          ...definition,
-                          settings: {
-                            ...definition.settings,
-                            ...preview.settings,
-                            ...(draft.family === 'project'
-                              ? { projectTypeIds: draft.settings.projectTypeIds }
-                              : {}),
-                          },
-                        }
-                      : preview
-                  }
-                  value={draft.companyValue ?? undefined}
-                  refs={draft.companyRefs}
-                  disabled={disabled}
-                  variant="form"
-                  onCommit={(value, picked) =>
-                    onChange({
-                      companyValue: value,
-                      companyRefs: mergeDraftRefs(draft.companyRefs, picked),
-                    })
-                  }
-                />
-              </Labeled>
-            ))
-          : null}
-      </Section>
+        <CompanyValueSection
+          draft={draft}
+          definition={definition}
+          preview={preview}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      </FieldDialogSection>
 
       {family === 'counter' && !draft.isCompany ? (
         <CounterPanel
@@ -211,7 +142,7 @@ export function FieldDialogForm({
       ) : null}
 
       {!draft.isCompany && family !== 'counter' ? (
-        <Section label={ui.customFields.bind.field}>
+        <FieldDialogSection label={ui.customFields.bind.field}>
           <FieldUsagePicker
             definition={preview}
             bindings={draft.bindings}
@@ -221,69 +152,35 @@ export function FieldDialogForm({
             onChange={(bindings) =>
               onChange({
                 bindings,
-                // #815: флаг имеет смысл только с «Карточкой сотрудника» —
-                // снятие галочки сбрасывает его в черновике.
+                // #815: флаг имеет смысл только с «Карточкой сотрудника».
                 ...(bindings.employeeCard ? {} : { requiredOnInvite: false }),
               })
             }
           />
-        </Section>
+        </FieldDialogSection>
       ) : null}
 
-      {family ? (
-        <div
-          className={cn('grid gap-5', !draft.isCompany && family !== 'counter' && 'grid-cols-2')}
-        >
-          {hasSettings ? (
-            <Section label={ui.customFields.dialog.settings}>
-              <FieldSettings
-                family={family}
-                settings={draft.settings}
-                modifier={draft.modifier}
-                modifierLocked={savedModifier}
-                registryLocked={definition !== null}
-                disabled={disabled}
-                onSettingsChange={(settings) => onChange({ settings })}
-                onModifierChange={(modifier) => onChange({ modifier })}
-              />
-            </Section>
-          ) : null}
-          {!draft.isCompany && family !== 'counter' ? (
-            <Section label={ui.customFields.dialog.visibility}>
-              <SettingRow
-                label={ui.customFields.dialog.reportIndexed}
-                hint={ui.customFields.dialog.reportIndexedHint}
-              >
-                <Switch
-                  checked={draft.reportIndexed}
-                  disabled={disabled}
-                  aria-label={ui.customFields.dialog.reportIndexed}
-                  onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
-                />
-              </SettingRow>
-            </Section>
-          ) : null}
-          {draft.bindings.employeeCard && !draft.isCompany ? (
-            <Section label={ui.customFields.dialog.inviteSection}>
-              <SettingRow label={ui.customFields.dialog.requiredOnInvite}>
-                <Switch
-                  checked={draft.requiredOnInvite}
-                  disabled={disabled}
-                  aria-label={ui.customFields.dialog.requiredOnInvite}
-                  onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
-                />
-              </SettingRow>
-            </Section>
-          ) : null}
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">{ui.customFields.dialog.pickType}</p>
-      )}
+      <FieldSettingsGrid
+        draft={draft}
+        definition={definition}
+        disabled={disabled}
+        onChange={onChange}
+      />
+
+      {type && isFilterableRefType(type) ? (
+        <FieldFilterSection
+          fieldType={type}
+          registryId={draft.settings.registryId}
+          value={draft.settings.filterTree}
+          disabled={disabled}
+          onChange={(filterTree) => onChange({ settings: { ...draft.settings, filterTree } })}
+        />
+      ) : null}
 
       {list ? (
         <FieldOptionsSection
           draft={draft}
-          multiple={type === 'multienum'}
+          multiple={draft.modifier}
           shared={shared}
           disabled={disabled}
           optionsReadOnly={optionsReadOnly}
@@ -295,11 +192,11 @@ export function FieldDialogForm({
       ) : null}
 
       {family && !list && family !== 'counter' && !draft.isCompany && preview ? (
-        <Section label={ui.customFields.dialog.defaultValue}>
+        <FieldDialogSection label={ui.customFields.dialog.defaultValue}>
           <FieldDefaultValue
-            // Ремоунт при смене типа: редактор прежнего типа не держит
-            // чужое значение.
-            key={type ?? ''}
+            // Ремоунт при смене типа или множественности: редактор прежнего режима
+            // не держит чужое значение.
+            key={`${type ?? ''}:${draft.modifier ? 'm' : 's'}`}
             definition={preview}
             value={draft.defaultValue}
             refs={draft.defaultRefs}
@@ -308,7 +205,7 @@ export function FieldDialogForm({
             onModeChange={(defaultMode) => onChange({ defaultMode })}
             onChange={(defaultValue, defaultRefs) => onChange({ defaultValue, defaultRefs })}
           />
-        </Section>
+        </FieldDialogSection>
       ) : null}
     </div>
   );

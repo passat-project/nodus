@@ -21,6 +21,12 @@ import { KbAccessService } from './kb-access.service.js';
     KbAccessRepository,
     KbAccessService,
   ],
-  exports: [ROLE_MEMBERSHIP_READER, ORG_STRUCTURE_READER, KbAccessRepository, KbAccessService],
+  exports: [
+    ProjectsPortsModule,
+    ROLE_MEMBERSHIP_READER,
+    ORG_STRUCTURE_READER,
+    KbAccessRepository,
+    KbAccessService,
+  ],
 })
 export class KbAccessCoreModule {}

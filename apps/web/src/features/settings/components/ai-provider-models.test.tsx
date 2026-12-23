@@ -61,11 +61,22 @@ function renderModels(provider: ProviderDraft) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   h.loadModels.mockReturnValue({ mutateAsync: h.loadAsync, isPending: false });
   h.testProvider.mockReturnValue({ mutateAsync: h.testAsync, isPending: false });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('AiProviderModels: каталог и проверка соединения', () => {
   it('пустой каталог — подсказка «Моделей нет», действия на месте', () => {
@@ -292,5 +303,48 @@ describe('AiProviderModels: ручное добавление', () => {
     const second = screen.getByRole('textbox', { name: strings.modelId });
     fireEvent.keyDown(second, { key: 'Escape' });
     expect(screen.queryByRole('textbox', { name: strings.modelId })).toBeNull();
+  });
+
+  it('удаление, ручное добавление и Enter/Escape внутри формы не вызывают onSubmit', () => {
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const onChange = vi.fn();
+    const onParentKeyDown = vi.fn();
+    render(
+      <div onKeyDown={onParentKeyDown}>
+        <form onSubmit={onSubmit}>
+          <AiProviderModels
+            provider={draft({ models: [model({ id: 'm-1' })] })}
+            onChange={onChange}
+          />
+        </form>
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: `${strings.remove}: m-1` }));
+    expect(onChange).toHaveBeenCalledWith({ models: [] });
+
+    fireEvent.click(screen.getByRole('button', { name: strings.addModelManually }));
+    const input = screen.getByRole('textbox', { name: strings.modelId });
+    fireEvent.change(input, { target: { value: 'added-by-btn' } });
+    fireEvent.click(screen.getByRole('button', { name: ui.common.add }));
+    expect(onChange).toHaveBeenCalledWith({
+      models: [
+        expect.objectContaining({ id: 'm-1' }),
+        { id: 'added-by-btn', tools: true, vision: false, enabled: true },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: strings.addModelManually }));
+    const enterInput = screen.getByRole('textbox', { name: strings.modelId });
+    fireEvent.change(enterInput, { target: { value: 'added-by-enter' } });
+    const enterNotCanceled = fireEvent.keyDown(enterInput, { key: 'Enter' });
+    expect(enterNotCanceled).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: strings.addModelManually }));
+    const escInput = screen.getByRole('textbox', { name: strings.modelId });
+    fireEvent.keyDown(escInput, { key: 'Escape' });
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onParentKeyDown.mock.calls.some(([event]) => event.key === 'Escape')).toBe(false);
   });
 });

@@ -10,6 +10,10 @@ import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PeoplePicker } from '../../../shared/ui/people-picker.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import {
+  isDeactivatedUser,
+  UserDeactivatedBadge,
+} from '../../../shared/ui/user-deactivated-badge.js';
+import {
   useAddTaskParticipant,
   useRemoveTaskParticipant,
   useSetTaskAssignee,
@@ -133,7 +137,7 @@ export function TaskAssigneeField({
       >
         <button
           type="button"
-          className="-mx-1 flex h-6 min-w-0 items-center rounded-md px-1 text-left transition-colors hover:bg-accent"
+          className="-mx-1 flex min-h-6 min-w-0 max-w-full items-center rounded-md px-1 py-0.5 text-left transition-colors hover:bg-accent"
         >
           {current}
         </button>
@@ -144,10 +148,23 @@ export function TaskAssigneeField({
 }
 
 function PersonChip({ person, onRemove }: { person: UserRef; onRemove?: () => void }) {
+  const deactivated = isDeactivatedUser(person);
   return (
-    <span className="group/chip inline-flex h-6 max-w-full items-center gap-2 rounded-md text-sm">
-      <PersonAvatar name={person.displayName} avatarUrl={person.avatarUrl} className="size-6" />
-      <span className="truncate">{withoutPatronymic(person.displayName)}</span>
+    <span className="group/chip inline-flex min-h-6 min-w-0 max-w-full items-center gap-2 rounded-md text-sm">
+      <PersonAvatar
+        name={person.displayName}
+        avatarUrl={person.avatarUrl}
+        className={cn('size-6 shrink-0', deactivated && 'opacity-60')}
+      />
+      <span
+        className={cn(
+          'min-w-0 break-words whitespace-normal',
+          deactivated && 'text-muted-foreground',
+        )}
+      >
+        {withoutPatronymic(person.displayName)}
+      </span>
+      <UserDeactivatedBadge user={person} />
       {/* Исполнителя или участника сегодня нет — значок причины (#1097). */}
       <AbsenceBadge userId={person.id} />
       {onRemove ? (

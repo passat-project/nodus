@@ -164,7 +164,7 @@ describe('AdvancedFilterRuleRow и RuleValueEditor (#1319)', () => {
     });
     cleanup();
 
-    // person и смена оператора.
+    // person и смена оператора (выбранные значения сохраняются при переключении in ↔ not_in).
     const onPersonChange = vi.fn();
     renderRow(
       { kind: 'rule', field: 'assignee', op: 'in', value: [{ kind: 'me' }] },
@@ -176,10 +176,11 @@ describe('AdvancedFilterRuleRow и RuleValueEditor (#1319)', () => {
       kind: 'rule',
       field: 'assignee',
       op: 'not_in',
+      value: [{ kind: 'me' }],
     });
     cleanup();
 
-    // entityRef рендерит EntityRefFilterPicker и сменяет оператор.
+    // entityRef рендерит EntityRefFilterPicker и сменяет оператор с сохранением массива значений.
     const onRefChange = vi.fn();
     renderRow({ kind: 'rule', field: 'counterparty', op: 'in', value: [] }, onRefChange);
     expect(screen.getByRole('button', { name: 'Контрагент' })).toBeDefined();
@@ -188,6 +189,7 @@ describe('AdvancedFilterRuleRow и RuleValueEditor (#1319)', () => {
       kind: 'rule',
       field: 'counterparty',
       op: 'not_in',
+      value: [],
     });
   });
 

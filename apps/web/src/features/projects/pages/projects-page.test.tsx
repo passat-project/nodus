@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   renameGroup: vi.fn(),
   deleteGroup: vi.fn(),
   statusMutate: vi.fn(),
+  pinMutate: vi.fn(),
   openCreate: vi.fn(),
   openCard: vi.fn(),
 }));
@@ -52,6 +53,9 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
 vi.mock('../api/project-mutations.js', () => ({
   useArchiveProject: () => ({ mutate: mocks.statusMutate }),
   useUnarchiveProject: () => ({ mutate: mocks.statusMutate }),
+}));
+vi.mock('../api/project-pin-mutations.js', () => ({
+  useTogglePinProject: () => ({ mutate: mocks.pinMutate }),
 }));
 vi.mock('../../../shared/views/project-table-fields.js', () => {
   const fields = [

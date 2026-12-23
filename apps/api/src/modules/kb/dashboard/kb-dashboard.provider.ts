@@ -145,6 +145,26 @@ export class KbDashboardProvider implements DashboardSourceProvider {
   private async rbacSql(actor: AuthUser): Promise<Prisma.Sql[]> {
     const { readAll, editIds } = await this.visibleSpaceIds(actor);
     if (readAll.length === 0) return [Prisma.sql`false`];
+    // Проверка цепочки предков (#1709): читатель без `canEdit` не должен видеть в BI
+    // опубликованные статьи, вложенные под чужой черновик или архивного предка.
+    const noHiddenAncestors = Prisma.sql`NOT EXISTS (
+      WITH RECURSIVE anc(id, parent_id, status, author_id, depth, visited) AS (
+        SELECT a.id, a.parent_id, a.status, a.author_id, 1, ARRAY[kp."id", a.id]
+        FROM "kb_pages" a
+        WHERE a.id = kp."parent_id"
+        UNION ALL
+        SELECT p.id, p.parent_id, p.status, p.author_id, anc.depth + 1, anc.visited || p.id
+        FROM "kb_pages" p
+        JOIN anc ON p.id = anc.parent_id
+        WHERE anc.depth < 32 AND NOT (p.id = ANY(anc.visited))
+      )
+      SELECT 1 FROM anc
+      WHERE anc.status <> 'published' AND anc.author_id <> ${actor.id}::uuid
+    )`;
+    const ancestorGuard =
+      editIds.length > 0
+        ? Prisma.sql`(kp."parent_id" IS NULL OR kp."space_id" = ANY(${editIds}::uuid[]) OR ${noHiddenAncestors})`
+        : Prisma.sql`(kp."parent_id" IS NULL OR ${noHiddenAncestors})`;
     return [
       Prisma.sql`kp."kind" = 'page'`,
       Prisma.sql`kp."space_id" = ANY(${readAll}::uuid[])`,
@@ -152,6 +172,7 @@ export class KbDashboardProvider implements DashboardSourceProvider {
       editIds.length > 0
         ? Prisma.sql`(kp."status" = 'published' OR kp."author_id" = ${actor.id}::uuid OR kp."space_id" = ANY(${editIds}::uuid[]))`
         : Prisma.sql`(kp."status" = 'published' OR kp."author_id" = ${actor.id}::uuid)`,
+      ancestorGuard,
     ];
   }
 

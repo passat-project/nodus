@@ -1,9 +1,15 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from '@tanstack/react-router';
 
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { registerTabBridge } from '../../../shared/lib/tab-bridge.js';
-import { activeTab, usePortalTabsStore } from './tabs-store.js';
+import {
+  activeTab,
+  clearLegacyPortalTabsStorage,
+  rehydrateForUser,
+  usePortalTabsStore,
+} from './tabs-store.js';
 
 /**
  * Контроллер вкладок (#1038 фаза C) — ЕДИНСТВЕННАЯ точка связки стора
@@ -62,6 +68,8 @@ export function isValidShellTabUrl(router: RouteMatcher, href: string): boolean 
 
 export function useTabsController(): void {
   const router = useRouter();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const prevUserIdRef = useRef<string | null | undefined>(undefined);
 
   // Мост для shared-слоя и чужих фич (chat, top-bar, мост оболочки):
   // открытие вкладок и сессионный заголовок активной — до регистрации no-op.
@@ -81,6 +89,12 @@ export function useTabsController(): void {
           state.activate(id); // активна сразу, но navigate — за вызвавшим
         },
         setActiveTabTitle: (title) => usePortalTabsStore.getState().setTabTitle(title),
+        onNavigationGuardDecision: (decision) => {
+          const state = usePortalTabsStore.getState();
+          if (decision === 'blocked') state.rollbackPendingNavigation();
+          else if (decision === 'proceed') state.applyPendingNavigation();
+          else state.discardPendingNavigation();
+        },
       }),
     [],
   );
@@ -89,19 +103,41 @@ export function useTabsController(): void {
   // (ShellPanel — потомок), санация + seeding/restore ДО краски — без вспышки
   // пустой полосы и без редиректа на удалённые маршруты (#1290).
   useLayoutEffect(() => {
-    if (!isDesktopShell()) return;
+    if (!isDesktopShell()) {
+      prevUserIdRef.current = userId;
+      return;
+    }
+    const prevUserId = prevUserIdRef.current;
+    prevUserIdRef.current = userId;
+    if (prevUserId !== undefined && prevUserId !== null && !userId) {
+      // Выход из аккаунта: сбрасываем вкладки в памяти без сидинга предыдущего URL.
+      rehydrateForUser(null);
+      return;
+    }
+    const isDirectUserSwitch =
+      prevUserId !== undefined && prevUserId !== null && userId !== null && prevUserId !== userId;
+    if (userId) {
+      // Перечитываем вкладки текущего пользователя ДО санации и сидинга (W14-19),
+      // чтобы не унаследовать вкладки или URL прежнего сотрудника.
+      rehydrateForUser(userId);
+    } else {
+      clearLegacyPortalTabsStorage();
+    }
     const isValid = (url: string) => isValidShellTabUrl(router, url);
     const current = tabHref(router.state.location);
-    const fallback = isValid(current) ? current : '/home';
+    const fallback = isDirectUserSwitch ? '/home' : isValid(current) ? current : '/home';
     usePortalTabsStore.getState().sanitizeTabs(isValid, fallback);
     const state = usePortalTabsStore.getState();
     const tab = activeTab(state);
     if (!tab) {
       state.seedFromLocation(fallback);
+      if (isDirectUserSwitch && current !== fallback) {
+        void router.navigate({ href: fallback, replace: true });
+      }
       return;
     }
     if (tab.url !== current) void router.navigate({ href: tab.url, replace: true });
-  }, [router]);
+  }, [router, userId]);
 
   useEffect(() => {
     if (!isDesktopShell()) return;
@@ -126,6 +162,7 @@ export function useTabsController(): void {
       const href = tabHref(toLocation);
       if (!isValidShellTabUrl(router, href)) return;
       const state = usePortalTabsStore.getState();
+      state.settlePendingNavigation();
       const tab = activeTab(state);
       if (!tab || href === tab.url) return; // «своя» навигация — уже учтена
       state.recordNavigation(href);

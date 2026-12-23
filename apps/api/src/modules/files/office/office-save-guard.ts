@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { ErrorCode } from '@nodus/contracts';
 import type { PinoLogger } from 'nestjs-pino';
+import { z } from 'zod';
 
 import type { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { FileAccessContributor } from '../../../core/ports/file-access.port.js';
 import type { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { OfficeSessionsStore } from './office-sessions.store.js';
@@ -14,33 +16,74 @@ import { parseHttpUrl } from './office-url.js';
  *  офисные документы (лимит загрузки вложений — 100 МБ), защищает память api. */
 const SAVE_DOWNLOAD_CAP_BYTES = 128 * 1024 * 1024;
 
+/** Валидируемая схема подписанного payload колбэка DS (строго `z.uuid()` для `users`, #1709). */
+export const officeCallbackBodySchema = z.object({
+  status: z.number().int().min(0).max(10),
+  key: z.string().min(1).max(128),
+  url: z.string().url().optional(),
+  filetype: z.string().optional(),
+  users: z.array(z.uuid()).optional(),
+  actions: z.array(z.object({ type: z.number(), userid: z.string() })).optional(),
+  lastsave: z.string().optional(),
+  forcesavetype: z.number().optional(),
+  notmodified: z.boolean().optional(),
+  token: z.string().optional(),
+});
+
 /** Тело колбэка документ-сервера (протокол DS, не наш контракт):
  *  api.onlyoffice.com/docs/docs-api/usage-api/callback-handler/. */
-export interface OfficeCallbackBody {
-  status: number;
-  key: string;
-  url?: string;
-  filetype?: string;
-  users?: string[];
-  actions?: { type: number; userid: string }[];
-  lastsave?: string;
-  forcesavetype?: number;
-  notmodified?: boolean;
-  /** JWT в теле (при JWT_IN_BODY у DS); обычно токен приходит в заголовке. */
-  token?: string;
+export type OfficeCallbackBody = z.infer<typeof officeCallbackBodySchema>;
+
+/** Единый расчёт прав доступа к файлу по контрибьюторам контекста (I8, #1709). */
+export interface EvaluatedFileAccess {
+  canView: boolean;
+  canEdit: boolean;
+  textDenied: boolean;
+}
+
+/**
+ * Единая формула расчёта прав файла для `OfficeSessionService.resolveAccess` и
+ * `OfficeCallbackService` (#1709): исключает рассинхрон между выдачей edit-сессии
+ * и проверкой прав на сохранение.
+ */
+export async function evaluateFileAccess(
+  contributors: readonly FileAccessContributor[],
+  rootFileId: string,
+  ownerId: string,
+  userId: string,
+): Promise<EvaluatedFileAccess> {
+  const isOwner = ownerId === userId;
+  let contextCanView = false;
+  let contextCanEdit = false;
+  let immutable = false;
+  let denied = false;
+  let textDenied = false;
+  for (const contributor of contributors) {
+    const decision = await contributor.check(rootFileId, userId);
+    if (decision) {
+      contextCanView ||= decision.canView;
+      contextCanEdit ||= decision.canEdit;
+      immutable ||= decision.immutable === true;
+      denied ||= decision.deny === true;
+      textDenied ||= decision.textDenied === true;
+    }
+  }
+  const canView = contextCanView || (isOwner && !denied);
+  const canEdit = (contextCanEdit || (isOwner && !denied)) && !immutable;
+  return { canView, canEdit, textDenied };
 }
 
 /** Итог проверки состава редакторов документа для колбэка сохранения. */
 export type OfficeEditorCheck =
   | { kind: 'unavailable'; error: unknown }
-  | { kind: 'ok'; editors: string[]; allDeactivated: boolean };
+  | { kind: 'ok'; editors: string[]; activeEditors: string[]; allDeactivated: boolean };
 
 /**
- * Вторая линия после drop (#356, SEC-03): проверяет, активны ли авторы правок.
- * Сначала проверяются конкретные `callbackUsers` (`body.users` из колбэка DS):
- * если все авторы текущего сохранения деактивированы — сохранение отклоняется,
- * даже если в 7-дневном реестре сессий числится другой активный редактор.
- * При отсутствии `callbackUsers` используется реестр сессий (`editorsOf`).
+ * Вторая линия после drop (#356, SEC-03, #1709): проверяет активность авторов правок.
+ * - Если DS передал `body.users`, доверяем именно подписанному списку: при наличии
+ *   активных авторов сразу возвращаем их (без ложного отказа из-за неполного Redis-сета).
+ * - Если `body.users` пуст/отсутствует, читаем редакторов из Redis (`editorsOf`);
+ *   при недоступности Redis возвращаем `unavailable` (fail-closed → 503 для повтора DS).
  */
 export async function registeredEditorsCheck(
   sessions: OfficeSessionsStore,
@@ -51,9 +94,12 @@ export async function registeredEditorsCheck(
   const explicit = (callbackUsers ?? []).filter((id): id is string => Boolean(id));
   if (explicit.length > 0) {
     const activeExplicit = await profiles.filterActiveUserIds(explicit);
-    if (activeExplicit.length === 0) {
-      return { kind: 'ok', editors: explicit, allDeactivated: true };
-    }
+    return {
+      kind: 'ok',
+      editors: explicit,
+      activeEditors: activeExplicit,
+      allDeactivated: activeExplicit.length === 0,
+    };
   }
   let editors: string[];
   try {
@@ -61,29 +107,31 @@ export async function registeredEditorsCheck(
   } catch (error) {
     return { kind: 'unavailable', error };
   }
-  if (editors.length === 0) return { kind: 'ok', editors, allDeactivated: false };
+  if (editors.length === 0) {
+    return { kind: 'ok', editors, activeEditors: [], allDeactivated: false };
+  }
   const active = await profiles.filterActiveUserIds(editors);
-  return { kind: 'ok', editors, allDeactivated: active.length === 0 };
+  return { kind: 'ok', editors, activeEditors: active, allDeactivated: active.length === 0 };
 }
 
 /**
- * Проверяет через доменные контрибьюторы прав файлов (`FileAccessRegistry`),
- * заморожен ли файл (`immutable`) или лишён ли доступа (`deny`) любой из
- * участников текущего сохранения (SEC-03, #464).
+ * Позитивная проверка права `canEdit` для всех активных редакторов сохранения (#1709):
+ * использует ту же формулу `evaluateFileAccess`, что и `OfficeSessionService.resolveAccess`.
+ * Возвращает `true`, если хотя бы один редактор не имеет права редактировать файл
+ * (или список редакторов пуст).
  */
-export async function isFileImmutable(
+export async function isFileEditDenied(
   fileAccess: FileAccessRegistry | undefined,
-  fileId: string,
-  actorIds: string | readonly string[],
+  file: { id: string; ownerId: string; derivedFrom?: string | null },
+  actorIds: readonly string[],
 ): Promise<boolean> {
-  const ids = typeof actorIds === 'string' ? [actorIds] : actorIds;
-  const contributors = fileAccess?.contributors() ?? [];
-  if (contributors.length === 0 || ids.length === 0) return false;
-  for (const actorId of ids) {
-    for (const contributor of contributors) {
-      const decision = await contributor.check(fileId, actorId);
-      if (decision?.immutable || decision?.deny) return true;
-    }
+  // Fail-closed: без реестра контрибьюторов доступа или при пустом списке редакторов правка запрещена (#1709).
+  if (!fileAccess || actorIds.length === 0) return true;
+  const contributors = fileAccess.contributors();
+  const rootId = file.derivedFrom ?? file.id;
+  for (const actorId of actorIds) {
+    const evaluated = await evaluateFileAccess(contributors, rootId, file.ownerId, actorId);
+    if (!evaluated.canEdit) return true;
   }
   return false;
 }

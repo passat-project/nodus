@@ -34,6 +34,7 @@ describe('RoleMembersService (#379)', () => {
   const roles = {
     findById: vi.fn(),
     lockForUpdate: vi.fn(),
+    lockByCodeForUpdate: vi.fn(),
     findMembers: vi.fn(),
     findActiveUser: vi.fn(),
     findAssignableDepartment: vi.fn(),
@@ -42,6 +43,13 @@ describe('RoleMembersService (#379)', () => {
     removeUser: vi.fn(),
     addDepartment: vi.fn(),
     removeDepartment: vi.fn(),
+  };
+  const departments = {
+    lockTree: vi.fn(),
+    lockForUpdate: vi.fn(),
+  };
+  const users = {
+    lockForUpdate: vi.fn(),
   };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
@@ -55,6 +63,9 @@ describe('RoleMembersService (#379)', () => {
     vi.clearAllMocks();
     currentLivePerms = [Permission.ROLE_MANAGE];
     roles.lockForUpdate.mockResolvedValue(true);
+    roles.lockByCodeForUpdate.mockResolvedValue('admin-role-id');
+    departments.lockForUpdate.mockResolvedValue(true);
+    users.lockForUpdate.mockResolvedValue(true);
     roles.findById.mockResolvedValue(record());
     roles.findActiveUser.mockResolvedValue(true);
     roles.findAssignableDepartment.mockResolvedValue(true);
@@ -67,6 +78,8 @@ describe('RoleMembersService (#379)', () => {
       signedUrls as never,
       audience as never,
       membership as never,
+      departments as never,
+      users as never,
     );
   });
 
@@ -239,5 +252,37 @@ describe('RoleMembersService (#379)', () => {
       service.setUserMember('role-1', 'user-1', false, actor([Permission.ROLE_MANAGE])),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
     expect(roles.removeUser).not.toHaveBeenCalled();
+  });
+
+  it('порядок замков DAG (W9-05/W9-06): department → tree → dept → adminRole → role; user → adminRole → user → role', async () => {
+    const order: string[] = [];
+    departments.lockTree.mockImplementation(async () => {
+      order.push('tree');
+    });
+    departments.lockForUpdate.mockImplementation(async () => {
+      order.push('department');
+      return true;
+    });
+    roles.lockByCodeForUpdate.mockImplementation(async () => {
+      order.push('adminRole');
+      return 'admin-id';
+    });
+    users.lockForUpdate.mockImplementation(async () => {
+      order.push('user');
+      return true;
+    });
+    roles.lockForUpdate.mockImplementation(async () => {
+      order.push('role');
+      return true;
+    });
+    roles.addDepartment.mockResolvedValue(true);
+    roles.addUser.mockResolvedValue(true);
+
+    await service.setDepartmentMember('role-1', 'dep-1', true, actor(Object.values(Permission)));
+    expect(order).toEqual(['tree', 'department', 'adminRole', 'role']);
+
+    order.length = 0;
+    await service.setUserMember('role-1', 'user-1', true, actor(Object.values(Permission)));
+    expect(order).toEqual(['adminRole', 'user', 'role']);
   });
 });

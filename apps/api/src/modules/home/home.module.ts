@@ -3,9 +3,12 @@ import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../../core/database/database.module.js';
 import { HomeController } from './home.controller.js';
 import { HomeWidgetCacheInvalidatorHandler } from './events/home-widget-cache-invalidator.handler.js';
+import { ReportFilesPurgedHandler } from './events/report-files-purged.handler.js';
 import { HomeDashboardRepository } from './home-dashboard.repository.js';
 import { HomeDashboardService } from './home-dashboard.service.js';
 import { HomeMediaFileAccessContributor } from './home-media-file-access.provider.js';
+import { HomeMediaMaintenanceRepository } from './home-media-maintenance.repository.js';
+import { HomeMediaOrphanSweeperJob } from './home-media-orphan-sweeper.job.js';
 import { HomeRepository } from './home.repository.js';
 import { HomeService } from './home.service.js';
 
@@ -24,6 +27,9 @@ import { HomeService } from './home.service.js';
     HomeDashboardRepository,
     HomeDashboardService,
     HomeMediaFileAccessContributor,
+    HomeMediaMaintenanceRepository,
+    ReportFilesPurgedHandler,
+    HomeMediaOrphanSweeperJob,
     HomeWidgetCacheInvalidatorHandler,
   ],
 })

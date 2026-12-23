@@ -165,28 +165,57 @@ export class AuthRepository {
     await client.session.update({ where: { id }, data: { revokedAt: new Date() } });
   }
 
-  /** Отзыв всех активных сессий пользователя (кроме exceptId — текущей). */
+  /** Отзыв всех активных сессий пользователя (кроме exceptId — текущей). Возвращает отозванные id. */
   async revokeAllSessions(
     userId: string,
     exceptId?: string,
     tx?: TransactionClient,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const client = tx ?? this.prisma;
-    await client.session.updateMany({
-      where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
-      data: { revokedAt: new Date() },
-    });
+    const now = new Date();
+    const rows = exceptId
+      ? await client.$queryRaw<{ id: string }[]>(Prisma.sql`
+          UPDATE sessions
+          SET revoked_at = ${now}
+          WHERE user_id = ${userId}::uuid AND revoked_at IS NULL AND id <> ${exceptId}::uuid
+          RETURNING id
+        `)
+      : await client.$queryRaw<{ id: string }[]>(Prisma.sql`
+          UPDATE sessions
+          SET revoked_at = ${now}
+          WHERE user_id = ${userId}::uuid AND revoked_at IS NULL
+          RETURNING id
+        `);
+    return rows.map((row) => row.id);
   }
 
-  /** Отзыв сессий, созданных ДО момента `before` (смена пароля, #101):
-   *  авто-вход после установки нового пароля создаёт сессию позже события и
-   *  не должна гаситься повторной доставкой `password_changed`. */
-  async revokeSessionsBefore(userId: string, before: Date, tx?: TransactionClient): Promise<void> {
+  /** Отзыв сессий, созданных ДО момента `before` (смена пароля, #101).
+   *  Идемпотентно возвращает также уже отозванные в окне жизни access-JWT (20 мин)
+   *  сессии, чтобы ретрай критичного outbox-обработчика после сбоя Redis не потерял их `sid`. */
+  async revokeSessionsBefore(
+    userId: string,
+    before: Date,
+    tx?: TransactionClient,
+  ): Promise<string[]> {
     const client = tx ?? this.prisma;
-    await client.session.updateMany({
-      where: { userId, revokedAt: null, createdAt: { lte: before } },
-      data: { revokedAt: new Date() },
-    });
+    const now = new Date();
+    const recentCutoff = new Date(Math.min(before.getTime(), now.getTime()) - 20 * 60_000);
+    const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
+      WITH newly_revoked AS (
+        UPDATE sessions
+        SET revoked_at = ${now}
+        WHERE user_id = ${userId}::uuid AND revoked_at IS NULL AND created_at <= ${before}
+        RETURNING id
+      )
+      SELECT id FROM newly_revoked
+      UNION
+      SELECT id FROM sessions
+      WHERE user_id = ${userId}::uuid
+        AND created_at <= ${before}
+        AND revoked_at >= ${recentCutoff}
+        AND expires_at > ${now}
+    `);
+    return rows.map((row) => row.id);
   }
 
   /** Активные сессии пользователя для списка «Мои сессии». */

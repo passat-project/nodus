@@ -447,13 +447,68 @@ pub(crate) fn reclaim(app: &AppHandle, reason: &'static str) {
     reclaim_with_pre_theft_for_epoch(app, reason, None, None);
 }
 
-/// Сторож на 2 с после создания/показа попапа: кража фокуса асинхронна
-/// (контроллер WebView2, первый кадр, навигация мини-UI) — одной проверки
-/// в момент `show()` не хватает (#709). Передача `pre_theft` не даёт сторожу
-/// активировать `main`, если пользователь в этот момент был в чужом приложении (#1516).
-/// `epoch` ОБЯЗАН захватываться одновременно со снимком `pre_theft` ДО сборки
-/// WebView2/показа окна (#1698), иначе сторож подхватит новую эпоху после клика
-/// по другому попапу и уведёт foreground обратно в чужое приложение.
+/// Параметры активного окна наблюдения единого сторожа фокуса (W15-18).
+struct GuardJob {
+    app: AppHandle,
+    reason: &'static str,
+    pre_theft: Option<isize>,
+    epoch: u64,
+    deadline: std::time::Instant,
+}
+
+/// Единый переиспользуемый сторож фокуса (W15-18): вместо спавна нового OS-потока
+/// на каждый попап обновляет дедлайн/параметры и будит единственный фоновый поток.
+fn guard_slot() -> &'static (std::sync::Mutex<Option<GuardJob>>, std::sync::Condvar) {
+    static SLOT: std::sync::OnceLock<(std::sync::Mutex<Option<GuardJob>>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| (std::sync::Mutex::new(None), std::sync::Condvar::new()))
+}
+
+fn ensure_guard_worker() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("focus-guard".into())
+            .spawn(|| {
+                let (lock, cvar) = guard_slot();
+                loop {
+                    let job = {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            let Some(current) = guard.as_ref() else {
+                                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                                continue;
+                            };
+                            if !is_guard_epoch_current(current.epoch)
+                                || std::time::Instant::now() >= current.deadline
+                            {
+                                *guard = None;
+                                continue;
+                            }
+                            break (
+                                current.app.clone(),
+                                current.reason,
+                                current.pre_theft,
+                                current.epoch,
+                            );
+                        }
+                    };
+                    std::thread::sleep(Duration::from_millis(GUARD_TICK_MS));
+                    if !is_guard_epoch_current(job.3) {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.as_ref().is_some_and(|j| j.epoch == job.3) {
+                            *guard = None;
+                        }
+                        continue;
+                    }
+                    reclaim_with_pre_theft_for_epoch(&job.0, job.1, job.2, Some(job.3));
+                }
+            });
+    });
+}
+
+/// Сторож на 2 с после создания/показа попапа: единый переиспользуемый поток (W15-18)
+/// без лавины OS-потоков при всплеске уведомлений.
 pub(crate) fn arm_guard(
     app: &AppHandle,
     reason: &'static str,
@@ -463,21 +518,18 @@ pub(crate) fn arm_guard(
     if !is_guard_epoch_current(epoch) {
         return;
     }
-    let app = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("focus-guard".into())
-        .spawn(move || {
-            for _ in 0..GUARD_TICKS {
-                std::thread::sleep(Duration::from_millis(GUARD_TICK_MS));
-                if !is_guard_epoch_current(epoch) {
-                    return;
-                }
-                reclaim_with_pre_theft_for_epoch(&app, reason, pre_theft, Some(epoch));
-            }
-        });
-    if let Err(e) = spawned {
-        log::warn!("сторож фокуса не запущен: {e}");
-    }
+    ensure_guard_worker();
+    let (lock, cvar) = guard_slot();
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let window_ms = u64::from(GUARD_TICKS) * GUARD_TICK_MS;
+    *guard = Some(GuardJob {
+        app: app.clone(),
+        reason,
+        pre_theft,
+        epoch,
+        deadline: std::time::Instant::now() + Duration::from_millis(window_ms),
+    });
+    cvar.notify_one();
 }
 
 /// Одна строка на показ попапа: отрицательное доказательство («фокус был в

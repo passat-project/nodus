@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  Permission,
   type AuthUser,
   type CreateInvitationDto,
   type InvitationCreated,
@@ -27,16 +28,13 @@ import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { UsersRepository } from './users.repository.js';
 import { buildDisplayName } from './user-dto.js';
 import { prepareCreateEmployeeFields } from './users-custom-fields.js';
+import { expireInvitationsInTx, type ExpiredInvitation } from './invitations-expiry.helper.js';
+
+export type { ExpiredInvitation };
 
 /** Сроки ссылок (#101): приглашение — 7 дней, сброс пароля — 24 часа. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const RESET_TTL_MS = 24 * 60 * 60 * 1000;
-
-/** Итог автоистечения по одной строке (аудит пишет job после коммита). */
-export interface ExpiredInvitation {
-  userId: string;
-  removed: boolean;
-}
 
 /**
  * Админская сторона приглашения по ссылке (#101, ADR-0054): создание,
@@ -84,8 +82,12 @@ export class InvitationsService {
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
+        // W9-06: замок `admin` ДО `prepareCreateEmployeeFields` (`lockRegistry`) — единый DAG,
+        // и проверка живых прав `directory.manage` актора в БД под замками транзакции.
+        await this.guard.lockAdminRole(tx);
+        await this.assertLivePermissions(actor, [Permission.DIRECTORY_MANAGE], tx);
         // Атрибуты сотрудника (#815): валидация и проверка обязательных под
-        // локом реестра (порядок локов: ссылки → реестр → user).
+        // локом реестра (порядок локов: tree → department → positions → adminRole → registry → user).
         const customFields = await prepareCreateEmployeeFields(
           this.fields,
           dto.customFields,
@@ -163,9 +165,11 @@ export class InvitationsService {
     // совпадают с `sub` токена (security-аудит #101).
     const targetId = userId.toLowerCase();
     const committed = await this.tx.run(async (tx) => {
+      // W9-06: единый DAG `tree → adminRole → user` и проверка живых прав актора в БД.
+      await this.references.lockDepartmentTree(tx);
+      await this.guard.lockAdminRole(tx);
       const user = await this.lockInvitedUser(targetId, tx);
-      // bind (#490, #1639, ADR-0034): повторная проверка ролей приглашённого (`includeInactive: true`) —
-      // если подразделению выдали роль шире прав актора, управлять приглашением и забирать токен нельзя.
+      await this.assertLivePermissions(actor, [Permission.DIRECTORY_MANAGE], tx);
       await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx, { includeInactive: true });
       await this.invitations.revokeActive(targetId, 'invite', tx);
       const issued = await this.issueToken(tx, targetId, 'invite', actor.id);
@@ -206,9 +210,11 @@ export class InvitationsService {
   async cancelInvitation(userId: string, actor: AuthUser): Promise<void> {
     const targetId = userId.toLowerCase();
     await this.tx.run(async (tx) => {
+      // W9-06: единый DAG `tree → adminRole → user` и проверка живых прав актора в БД.
+      await this.references.lockDepartmentTree(tx);
+      await this.guard.lockAdminRole(tx);
       const user = await this.lockInvitedUser(targetId, tx);
-      // bind (#490, #1639, ADR-0034): повторная проверка ролей приглашённого (`includeInactive: true`) —
-      // если подразделению выдали роль шире прав актора, управлять приглашением и забирать токен нельзя.
+      await this.assertLivePermissions(actor, [Permission.DIRECTORY_MANAGE], tx);
       await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx, { includeInactive: true });
       await this.invitations.revokeActive(targetId, 'invite', tx);
       await this.eventBus.emit(
@@ -251,8 +257,9 @@ export class InvitationsService {
       throw new DomainException(ErrorCode.DIRECTORY_SELF_RESET, 'Cannot reset your own password');
     }
     const committed = await this.tx.run(async (tx) => {
-      // Замок строки: два параллельных выпуска не оставят ДВЕ действующие
-      // ссылки (revoke предыдущей и create новой — под одним замком).
+      // W9-06: единый DAG `tree → adminRole → user` и проверка живых прав актора в БД.
+      await this.references.lockDepartmentTree(tx);
+      await this.guard.lockAdminRole(tx);
       const locked = await this.invitations.lockUser(targetId, tx);
       if (!locked) throw DomainException.notFound('User not found');
       if (locked.status !== 'active') {
@@ -263,8 +270,11 @@ export class InvitationsService {
       }
       const user = await this.invitations.findUserById(targetId, tx);
       if (!user) throw DomainException.notFound('User not found');
-      // bind (#490, ADR-0034): нельзя сбросить пароль и получить сырой токен
-      // сотрудника с правами шире собственных (защита от захвата Администратора).
+      await this.assertLivePermissions(
+        actor,
+        [Permission.DIRECTORY_MANAGE, Permission.USER_MANAGE],
+        tx,
+      );
       await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx);
       await this.invitations.revokeActive(targetId, 'reset', tx);
       const issued = await this.issueToken(tx, targetId, 'reset', actor.id);
@@ -296,44 +306,29 @@ export class InvitationsService {
     return { ...committed.response, mailDelivery };
   }
 
-  /**
-   * Автоистечение: кандидаты (приглашён, действующей ссылки нет) под
-   * `FOR UPDATE SKIP LOCKED`; строку, которую никогда не активировали, —
-   * удалить, бывшего сотрудника — вернуть в «Уволен». Аудит — на job.
-   */
+  /** Автоистечение просроченных приглашений под `FOR UPDATE SKIP LOCKED` (#101). */
   async expireInvitations(limit = 50): Promise<ExpiredInvitation[]> {
-    return this.tx.run(async (tx) => {
-      const candidates = await this.invitations.lockExpiryCandidates(limit, tx);
-      const expired: ExpiredInvitation[] = [];
-      for (const candidate of candidates) {
-        await this.eventBus.emit(
-          tx,
-          DIRECTORY_EVENTS.INVITATION_EXPIRED,
-          { userId: candidate.id },
-          { actorId: null, aggregateType: 'user', aggregateId: candidate.id },
-        );
-        if (candidate.activatedAt === null) {
-          await this.invitations.deleteUser(candidate.id, tx);
-          await this.eventBus.emit(
-            tx,
-            DIRECTORY_EVENTS.USER_DELETED,
-            { userId: candidate.id },
-            { actorId: null, aggregateType: 'user', aggregateId: candidate.id },
-          );
-          expired.push({ userId: candidate.id, removed: true });
-          continue;
-        }
-        await this.users.update(candidate.id, { status: 'deactivated' }, tx);
-        await this.eventBus.emit(
-          tx,
-          DIRECTORY_EVENTS.USER_DEACTIVATED,
-          { userId: candidate.id },
-          { actorId: null, aggregateType: 'user', aggregateId: candidate.id },
-        );
-        expired.push({ userId: candidate.id, removed: false });
+    return this.tx.run((tx) =>
+      expireInvitationsInTx(
+        { invitations: this.invitations, users: this.users, eventBus: this.eventBus },
+        limit,
+        tx,
+      ),
+    );
+  }
+
+  /** Проверяет живые права актора в БД под замками транзакции (W9-06). */
+  private async assertLivePermissions(
+    actor: AuthUser,
+    required: readonly Permission[],
+    tx: TransactionClient,
+  ): Promise<void> {
+    const live = await this.guard.liveActorPermissions(actor, tx);
+    for (const permission of required) {
+      if (!live.includes(permission)) {
+        throw DomainException.forbidden(`Permission ${permission} is required`);
       }
-      return expired;
-    });
+    }
   }
 
   /** Строка приглашённого под `FOR UPDATE`: перевыпуск/отмена сериализуются. */

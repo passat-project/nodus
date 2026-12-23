@@ -116,8 +116,8 @@ export class AuditInterceptor implements NestInterceptor {
               entityId,
               details: {
                 method: request.method,
-                // Токен приглашения/сброса — не в аудите (#101, O6).
-                path: maskTokenPath(request.url.split('?')[0] ?? ''),
+                // Токен приглашения/сброса и fragment — не в аудите (#101, O6).
+                path: maskTokenPath(request.url.split(/[?#]/, 1)[0] ?? ''),
                 statusCode: reply.statusCode,
                 traceId: String(request.id),
               },

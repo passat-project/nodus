@@ -6,10 +6,10 @@ import type { WorkflowProblem } from './workflow-document.schemas.js';
 import type { CatalogStep, CreateTasksPickSource } from './workflow-steps.schemas.js';
 
 /** Типы полей-сотрудников для проверки источника галочек шага `create_tasks`. */
-const USER_FIELD_TYPES = new Set(['user', 'users']);
+const USER_FIELD_TYPES = new Set(['user']);
 
 /** Атрибуты, из которых шаг «Создать задачи по шаблону» берёт галочки режима `per_value`. */
-const PICK_FIELD_TYPES = new Set(['user', 'users', 'enum', 'multienum', 'task', 'letter', 'node']);
+const PICK_FIELD_TYPES = new Set(['user', 'enum', 'project', 'task', 'letter', 'node']);
 
 /** Минимальный контекст валидации шага `create_tasks` (#436). */
 export interface CreateTasksCheckContext {

@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
   AssistantAction,
   AssistantActionDecision,
   AssistantBatchDecision,
   AssistantContinueResponse,
   AssistantMemoryList,
+  AssistantMessageList,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
@@ -18,15 +19,38 @@ import { useAssistantStore } from '../model/assistant-store.js';
  */
 
 /** Общая часть: после решения карточки история перечитывается — состояние
- *  приходит из БД; если решение закрыло пачку, сервер запустил продолжение
- *  (#916) — подписываемся на его поток сразу. */
+ *  приходит из БД; исторические карточки сразу обновляются в кэше ленты,
+ *  не попадая в живой буфер другого сообщения; если решение закрыло пачку,
+ *  подписываемся на поток продолжения (#916). */
 function applyDecision(
+  client: QueryClient,
   sessionId: string | null,
   result: { continuationRunId: string | null },
   actions: AssistantAction[],
 ): void {
   const store = useAssistantStore.getState();
-  for (const action of actions) store.upsertAction(action);
+  for (const action of actions) {
+    // Изоляцию live.actions обеспечивает сам стор по sessionId и messageId.
+    store.upsertAction(action, sessionId ?? undefined);
+  }
+  if (sessionId && actions.length > 0) {
+    // Обновляем кэш ленты для всех карточек из ответа, включая текущие live-карточки,
+    // чтобы история в TanStack Query не отставала от решения пользователя.
+    const byId = new Map(actions.map((action) => [action.id, action]));
+    client.setQueryData<AssistantMessageList>(assistantKeys.messages(sessionId), (current) => {
+      if (!current) return current;
+      let changed = false;
+      const items = current.items.map((message) => {
+        if (!message.actions.some((item) => byId.has(item.id))) return message;
+        changed = true;
+        return {
+          ...message,
+          actions: message.actions.map((item) => byId.get(item.id) ?? item),
+        };
+      });
+      return changed ? { ...current, items } : current;
+    });
+  }
   if (sessionId && result.continuationRunId) {
     attachAssistantRun(result.continuationRunId, sessionId);
   }
@@ -43,6 +67,7 @@ function useActionDecision(sessionId: string | null, decision: 'execute' | 'canc
       // Ответ-конверт (#916) для execute/cancel; undo остаётся карточкой.
       const actions = 'action' in result ? [result.action] : [result];
       applyDecision(
+        queryClient,
         sessionId,
         'continuationRunId' in result ? result : { continuationRunId: null },
         actions,
@@ -81,7 +106,7 @@ export function useAssistantBatchDecision(
         method: 'POST',
       }),
     onSuccess: (result) => {
-      applyDecision(sessionId, result, result.actions);
+      applyDecision(queryClient, sessionId, result, result.actions);
       if (sessionId) {
         void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(sessionId) });
       }

@@ -91,19 +91,20 @@ describe('TransitionPressSection (#434)', () => {
     expect(patch).toHaveBeenCalledWith('t1', { press: null });
   });
 
-  it('названия статусов и кнопки отзыва сохраняются в настройке (#965)', () => {
+  it('названия статусов и кнопки отзыва сохраняются в настройке (#965), пробел после первого слова не стирается (#1544)', () => {
     render(
       <TransitionPressSection transition={transition(press)} readOnly={false} category="task" />,
     );
-    fireEvent.change(screen.getByLabelText(ui.automation.press.waitingLabel), {
-      target: { value: 'Ожидает' },
-    });
+    const waiting = screen.getByLabelText(ui.automation.press.waitingLabel) as HTMLInputElement;
+    fireEvent.change(waiting, { target: { value: 'Ожидает ' } });
+    expect(waiting.value).toBe('Ожидает ');
+    fireEvent.blur(waiting);
     expect(patch).toHaveBeenCalledWith('t1', {
       press: { ...press, labels: { waiting: 'Ожидает' } },
     });
-    fireEvent.change(screen.getByLabelText(ui.automation.press.withdrawLabel), {
-      target: { value: 'Забрать отметку' },
-    });
+    const withdraw = screen.getByLabelText(ui.automation.press.withdrawLabel);
+    fireEvent.change(withdraw, { target: { value: 'Забрать отметку' } });
+    fireEvent.blur(withdraw);
     expect(patch).toHaveBeenCalledWith('t1', {
       press: { ...press, labels: { withdraw: 'Забрать отметку' } },
     });

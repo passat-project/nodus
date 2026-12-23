@@ -8,6 +8,7 @@ import {
   EmployeeCardNavProvider,
   employeeCardTabForConversation,
   openEmployeeCardFromChat,
+  peekEmployeeCardTab,
   stageEmployeeCardTab,
   subscribeEmployeeCardTab,
   takeEmployeeCardTab,
@@ -33,6 +34,14 @@ describe('employee-card-nav', () => {
     expect(takeEmployeeCardTab(OTHER)).toBe(null);
     expect(takeEmployeeCardTab(USER)).toBe('tasks');
     expect(takeEmployeeCardTab(USER)).toBe(null);
+  });
+
+  it('peek читает пристойку без потребления — StrictMode-инициализатор не теряет вкладку (#1792)', () => {
+    stageEmployeeCardTab(USER, 'tasks');
+    expect(peekEmployeeCardTab(USER)).toBe('tasks');
+    expect(peekEmployeeCardTab(USER)).toBe('tasks');
+    expect(takeEmployeeCardTab(USER)).toBe('tasks');
+    expect(peekEmployeeCardTab(USER)).toBe(null);
   });
 
   it('подписка срабатывает на пристойку, потребление — в колбэке', () => {

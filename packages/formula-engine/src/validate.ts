@@ -1,6 +1,6 @@
 import {
   checkFormulaShape,
-  FORMULA_FIELD_TYPE_COMPAT,
+  formulaFieldCompat,
   type CustomFieldType,
   type FormulaHostKind,
   type FormulaNode,
@@ -30,6 +30,8 @@ export function validateFormula(
     meta: FormulaRegistryMeta;
     /** Тип атрибута-ячейки: результат обязан к нему подходить. */
     targetFieldType?: CustomFieldType;
+    /** Множественный режим атрибута-ячейки (`settings.multiple`, #1748). */
+    targetFieldMultiple?: boolean;
     typeDefault?: boolean;
   },
 ): FormulaValidationResult {
@@ -49,7 +51,7 @@ export function validateFormula(
     })),
   ];
   if (opts.targetFieldType && inferred.type !== null) {
-    const allowed = FORMULA_FIELD_TYPE_COMPAT[opts.targetFieldType];
+    const allowed = formulaFieldCompat(opts.targetFieldType, opts.targetFieldMultiple);
     if (!allowed.includes(inferred.type)) {
       issues.push({
         code: 'type_mismatch',

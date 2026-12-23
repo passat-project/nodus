@@ -1,19 +1,50 @@
 import { Prisma } from '../../generated/prisma/client.js';
-import { buildPrefixTsQuery } from './search-text.js';
+import { buildPrefixTsQueryParts, type PrefixTsQueryParts } from './search-compound-tokens.js';
 
 /** Курсор пагинации выдачи единого поиска (relevance или newest). */
 export type SearchCursor =
   | { kind: 'relevance'; scoreInt: number; type: string; id: string }
   | { kind: 'newest'; createdAtIso: string; type: string; id: string };
 
+/** Минимальная длина токена для префиксного `:*` в постраничном индексе вложений `file_text_pages` (#1774). */
+const ATTACHMENT_PREFIX_MIN_TOKEN_LEN = 3;
+
+/**
+ * Собирает SQL-часть префиксного `tsquery`: обычные слова проходят через `to_tsquery('russian', ...)`,
+ * а составные ASCII-токены с точкой/`@` — через параметризованный `CAST(... AS tsquery)`, чтобы
+ * парсер `russian` не дробил частичные email и 1-буквенные TLD (#1801).
+ */
+function buildPrefixSqlExpr(parts: PrefixTsQueryParts): Prisma.Sql {
+  if (parts.words && parts.literals) {
+    return Prisma.sql`(to_tsquery('russian', ${parts.words}) && CAST(${parts.literals} AS tsquery))`;
+  }
+  if (parts.literals) {
+    return Prisma.sql`CAST(${parts.literals} AS tsquery)`;
+  }
+  return Prisma.sql`to_tsquery('russian', ${parts.words!})`;
+}
+
 /**
  * Формирует SQL-выражение `tsquery` с поддержкой префиксного поиска по шифрам,
- * кодам и кастомным атрибутам (`205` → `205:*` поверх существующего GIN-индекса, #1395).
+ * кодам, кастомным атрибутам и составным логинам/email/доменам с точкой (#1395, #1801).
  */
 export function buildTsqExpr(query: string): Prisma.Sql {
-  const prefixTs = buildPrefixTsQuery(query);
-  return prefixTs
-    ? Prisma.sql`(websearch_to_tsquery('russian', ${query}) || to_tsquery('russian', ${prefixTs}))`
+  const parts = buildPrefixTsQueryParts(query);
+  return parts
+    ? Prisma.sql`(websearch_to_tsquery('russian', ${query}) || ${buildPrefixSqlExpr(parts)})`
+    : Prisma.sql`websearch_to_tsquery('russian', ${query})`;
+}
+
+/**
+ * Формирует `tsquery` для постраничного текста вложений `file_text_pages` (#1774, #1801):
+ * префиксное расширение `:*` включается только для токенов с ≥ 3 буквенно-цифровыми символами,
+ * чтобы короткие 2-буквенные запросы («Ша») не матчили десятки тысяч страниц PDF,
+ * при этом точные короткие аббревиатуры («АС», «КЖ») сохраняются через `websearch_to_tsquery`.
+ */
+export function buildAttachmentTsqExpr(query: string): Prisma.Sql {
+  const parts = buildPrefixTsQueryParts(query, ATTACHMENT_PREFIX_MIN_TOKEN_LEN);
+  return parts
+    ? Prisma.sql`(websearch_to_tsquery('russian', ${query}) || ${buildPrefixSqlExpr(parts)})`
     : Prisma.sql`websearch_to_tsquery('russian', ${query})`;
 }
 

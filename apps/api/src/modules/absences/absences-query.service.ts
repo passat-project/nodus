@@ -91,7 +91,10 @@ export class AbsencesQueryService {
   async current(actor: AuthUser, now: Date = new Date()): Promise<CurrentAbsences> {
     const today = companyDate(now);
     const [records, scope] = await Promise.all([
-      this.absences.findWindow(today, shiftAbsenceDate(today, ABSENCE_UPCOMING_DAYS)),
+      this.absences.findWindow(today, shiftAbsenceDate(today, ABSENCE_UPCOMING_DAYS), {
+        status: 'confirmed',
+        activeUsersOnly: true,
+      }),
       this.access.scopeOf(actor),
     ]);
     // «По графику» — план, а не отсутствие: человек работает, пока отпуск не

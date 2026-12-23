@@ -4,9 +4,11 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { useChatPrefs } from '../../../shared/chat/chat-prefs.js';
 import { compressCustomWallpaper } from '../../../shared/chat/chat-wallpaper-upload.js';
 import { PHOTO_BACKDROPS } from '../../../shared/chat/chat-wallpapers.js';
+import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 
 /** Миниатюра двух пузырей поверх карточки-превью фона для наглядной оценки контраста. */
 function MiniBubbles({ lifted = false }: { lifted?: boolean }) {
@@ -80,14 +82,30 @@ export function ChatWallpaperPicker() {
     event.target.value = '';
     if (!file) return;
     const seq = ++uploadSeqRef.current;
+    // Фиксируем эпоху и пользователя до асинхронного сжатия, чтобы фон не записался в чужую сессию.
+    const epoch = currentSessionEpoch();
+    const userId = useAuthStore.getState().user?.id ?? null;
     setUploadError(null);
     setUploading(true);
     try {
       const dataUrl = await compressCustomWallpaper(file);
-      if (seq !== uploadSeqRef.current) return;
+      if (
+        seq !== uploadSeqRef.current ||
+        !userId ||
+        currentSessionEpoch() !== epoch ||
+        (useAuthStore.getState().user?.id ?? null) !== userId
+      ) {
+        return;
+      }
       setCustomPhoto(dataUrl);
     } catch {
-      if (seq !== uploadSeqRef.current) return;
+      if (
+        seq !== uploadSeqRef.current ||
+        currentSessionEpoch() !== epoch ||
+        (useAuthStore.getState().user?.id ?? null) !== userId
+      ) {
+        return;
+      }
       setUploadError(ui.chat.wallpaperCustomError);
     } finally {
       if (seq === uploadSeqRef.current) setUploading(false);

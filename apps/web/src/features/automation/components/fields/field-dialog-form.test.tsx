@@ -22,8 +22,9 @@ vi.mock('../../../../shared/custom-fields/value-editor.js', () => ({
   },
 }));
 
-// Панель счётчика в этом файле не проверяется, а ей нужен QueryClient.
+// Панель счётчика и секция встроенного фильтра здесь не проверяются, а им нужен QueryClient.
 vi.mock('./counter-panel.js', () => ({ CounterPanel: () => null }));
+vi.mock('./field-filter-section.js', () => ({ FieldFilterSection: () => null }));
 
 // Пикер «Где используется» тянет справочники: в тесте формы достаточно пустых.
 vi.mock('../../../../shared/api/node-kinds.js', () => ({

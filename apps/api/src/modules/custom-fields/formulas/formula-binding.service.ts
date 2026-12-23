@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type { CustomFieldDefinition, FormulaHostKind, FormulaNode } from '@nodus/contracts';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, isMultipleCustomField } from '@nodus/contracts';
 
 import {
   TransactionRunner,
@@ -80,7 +80,16 @@ export class FormulaBindingService {
       const ast = formulas[binding.targetId];
       if (!ast) continue;
       const hostKind = await this.hostKindOf(binding.targetKind, binding.targetId);
-      await this.assertValid(ast, hostKind, fresh.type, tx);
+      await this.assertValid(
+        ast,
+        hostKind,
+        fresh.type,
+        isMultipleCustomField({
+          type: fresh.type,
+          settings: (fresh.settings ?? {}) as { multiple?: boolean },
+        }),
+        tx,
+      );
     }
     for (const binding of fresh.bindings) {
       const ast = formulas[binding.targetId] ?? null;
@@ -134,7 +143,17 @@ export class FormulaBindingService {
       throw DomainException.notFound('Field binding not found', { definitionId, targetId });
     }
     const hostKind = await this.hostKindOf(binding.targetKind, targetId);
-    if (ast !== null) await this.assertValid(ast, hostKind, row.type);
+    if (ast !== null) {
+      await this.assertValid(
+        ast,
+        hostKind,
+        row.type,
+        isMultipleCustomField({
+          type: row.type,
+          settings: (row.settings ?? {}) as { multiple?: boolean },
+        }),
+      );
+    }
 
     return this.txRunner.run(async (tx) => {
       await this.definitions.lockRegistry(tx);
@@ -192,6 +211,7 @@ export class FormulaBindingService {
     ast: FormulaNode,
     hostKind: FormulaHostKind,
     fieldType: string,
+    fieldMultiple: boolean,
     tx?: TransactionClient,
   ): Promise<void> {
     const snapshot = await this.meta.snapshot(tx);
@@ -199,6 +219,7 @@ export class FormulaBindingService {
       hostKind,
       meta: snapshot.meta,
       targetFieldType: fieldType as never,
+      ...(fieldMultiple ? { targetFieldMultiple: true } : {}),
       typeDefault: true,
     });
     const blocking = validation.issues.filter((issue) => issue.blocking);

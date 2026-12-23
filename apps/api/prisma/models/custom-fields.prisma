@@ -12,11 +12,13 @@ model FieldDefinition {
   /// Внутренний номер (Р2 #631): адрес атрибута в формулах #632, sequence,
   /// не переиспользуется, в интерфейсе не показывается.
   number           Int     @unique
-  /// Тип из `customFieldTypeSchema` (19 значений) — домен в CHECK миграции.
+  /// Тип из `customFieldTypeSchema` (19 базовых типов) — домен в CHECK миграции.
   type             String
   name             String
   hint             String?
-  /// Настройки типа: precision (число), currencyId (деньги), dictionaryId (список).
+  /// Настройки типа: precision (число), currencyId (деньги), dictionaryId (список),
+  /// registryId (строка реестра), multiple (множественный выбор, #1748),
+  /// filterTree (универсальный фильтр выбора, #1749).
   settings         Json    @default("{}")
   /// Умолчание: {kind:'static', value} | {kind:'author_department'}.
   defaultValue     Json?   @map("default_value")

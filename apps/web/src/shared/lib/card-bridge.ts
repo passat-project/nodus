@@ -103,11 +103,38 @@ export function replaceTopMessengerCard(target: MessengerCardTarget): boolean {
 /** Отложенный фокус папки проекта при переходе из гейта или закрытой задачи (#557). */
 const pendingFolderFocus = new Map<string, string>();
 const folderFocusListeners = new Map<string, Set<(nodeId: string) => void>>();
+/** Подписчики карточек проекта на переключение на вкладку структуры при открытии папки. */
+const folderActivationListeners = new Map<string, Set<() => void>>();
 
 // Отложенный фокус папки не должен переноситься в чужую сессию после перелогина (AUD-005, W16-23).
 registerSessionReset(() => {
   pendingFolderFocus.clear();
 });
+
+/** Проверяет наличие отложенного фокуса папки проекта, не удаляя его. */
+export function hasPendingProjectFolderFocus(projectId: string): boolean {
+  return pendingFolderFocus.has(projectId);
+}
+
+/** Подписывает хост карточки проекта на переключение на вкладку «Структура» при открытии папки. */
+export function subscribeProjectFolderActivation(
+  projectId: string,
+  onActivate: () => void,
+): () => void {
+  if (pendingFolderFocus.has(projectId)) {
+    onActivate();
+  }
+  let set = folderActivationListeners.get(projectId);
+  if (!set) {
+    set = new Set();
+    folderActivationListeners.set(projectId, set);
+  }
+  set.add(onActivate);
+  return () => {
+    set?.delete(onActivate);
+    if (set && set.size === 0) folderActivationListeners.delete(projectId);
+  };
+}
 
 /** Открывает карточку проекта и передаёт фокус конкретной папке структуры (#557). */
 export function openProjectFolderViaBridge(
@@ -116,6 +143,10 @@ export function openProjectFolderViaBridge(
   sourceRect?: CardBridgeSourceRect,
 ): void {
   pendingFolderFocus.set(projectId, nodeId);
+  const activationListeners = folderActivationListeners.get(projectId);
+  if (activationListeners && activationListeners.size > 0) {
+    for (const cb of activationListeners) cb();
+  }
   const listeners = folderFocusListeners.get(projectId);
   if (listeners && listeners.size > 0) {
     pendingFolderFocus.delete(projectId);

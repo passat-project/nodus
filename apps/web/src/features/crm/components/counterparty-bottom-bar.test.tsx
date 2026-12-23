@@ -28,6 +28,7 @@ vi.mock('./counterparty-form-dialog.js', () => ({
     open ? <div data-testid="cp-form-dialog" /> : null,
 }));
 
+import { ActionBarCompactProvider } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { CounterpartyBottomBar } from './counterparty-bottom-bar.js';
 
 /** Проверка нижнего бара действий карточки контрагента (#1283). */
@@ -59,6 +60,7 @@ describe('CounterpartyBottomBar', () => {
 
     // Подтверждение архивации и отмена/подтверждение
     fireEvent.click(screen.getByRole('button', { name: ui.counterparties.archive }));
+    expect(screen.getByText('ООО Тест')).toBeTruthy();
     const cancelArchive = screen.getByRole('button', { name: ui.common.cancel });
     fireEvent.click(cancelArchive);
 
@@ -74,6 +76,7 @@ describe('CounterpartyBottomBar', () => {
 
     // Подтверждение удаления и закрытие карточки
     fireEvent.click(screen.getByRole('button', { name: ui.counterparties.delete }));
+    expect(screen.getByText('ООО Тест')).toBeTruthy();
     const cancelDelete = screen.getByRole('button', { name: ui.common.cancel });
     fireEvent.click(cancelDelete);
 
@@ -93,5 +96,24 @@ describe('CounterpartyBottomBar', () => {
     render(<CounterpartyBottomBar counterpartyId="cp-1" archived />);
     fireEvent.click(screen.getByRole('button', { name: ui.counterparties.restore }));
     expect(h.setArchived).toHaveBeenCalledWith({ id: 'cp-1', archived: false });
+  });
+
+  it('в компактном режиме вторичные кнопки — иконки с подсказками, главная остаётся полной (#1539)', () => {
+    render(
+      <ActionBarCompactProvider compact>
+        <CounterpartyBottomBar counterpartyId="cp-1" archived={false} />
+      </ActionBarCompactProvider>,
+    );
+    const edit = screen.getByRole('button', { name: ui.counterparties.edit });
+    expect(edit.textContent).toContain(ui.counterparties.edit);
+    expect(edit.getAttribute('data-action-primary')).toBe('');
+
+    const archive = screen.getByRole('button', { name: ui.counterparties.archive });
+    expect(archive.textContent).toBe('');
+    expect(archive.getAttribute('title')).toBe(ui.counterparties.archive);
+
+    const remove = screen.getByRole('button', { name: ui.counterparties.delete });
+    expect(remove.textContent).toBe('');
+    expect(remove.getAttribute('title')).toBe(ui.counterparties.delete);
   });
 });

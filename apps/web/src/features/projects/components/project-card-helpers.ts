@@ -86,3 +86,20 @@ export function solveProjectCardWidths(params: {
     panelW: 300,
   });
 }
+
+/** Активирует вкладку `tabId` в её области или возвращает `null`, если она отсутствует либо уже активна. */
+export function activateTabInState(state: CardTabsState, tabId: string): CardTabsState | null {
+  const group = state.groups.find((entry) => entry.tabs.includes(tabId));
+  if (!group) return null;
+  if (group.active === tabId && state.focusGroupId === group.id && state.visited[tabId]) {
+    return null;
+  }
+  return {
+    ...state,
+    groups: state.groups.map((entry) =>
+      entry.id === group.id ? { ...entry, active: tabId } : entry,
+    ),
+    visited: { ...state.visited, [tabId]: true },
+    focusGroupId: group.id,
+  };
+}

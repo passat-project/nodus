@@ -22,7 +22,7 @@ import {
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 /** Типы уведомлений модуля уведомлений, относящиеся к согласованию отсутствий. */
 type AbsenceNotificationKind = Extract<
@@ -107,6 +107,10 @@ export class AbsenceNotificationsHandler {
     if (!prepared || prepared.notices.length === 0) return;
 
     const { absenceId, actorId, notices } = prepared;
+    const masked = await resolveBatchMasked(this.notifications, {
+      sourceType: 'absence',
+      sourceId: absenceId,
+    });
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         notices.map((notice) => ({
@@ -138,6 +142,7 @@ export class AbsenceNotificationsHandler {
         actorId,
         actorName: null,
         sourceType: 'absence',
+        masked,
         aggregateId: absenceId,
       });
     });

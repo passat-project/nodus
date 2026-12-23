@@ -165,6 +165,14 @@ export function removeItem<X>(items: readonly BuilderItem<X>[], id: string): Bui
   return items.filter((item) => itemId(item) !== id || (isBuilderField(item) && item.fixed));
 }
 
+/** Черновик текста: пустой/пробельный → null (стандартная подпись), иначе
+ *  значение как набрано — хвостовой пробел не стирается во время ввода
+ *  (#1379, #1544); финальный trim делает сериализатор формы. */
+function draftText(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  return value.trim().length > 0 ? value : null;
+}
+
 export type FieldPatch<X> = Partial<
   Pick<BuilderField<X>, 'label' | 'hint' | 'width' | 'height'>
 > & {
@@ -181,8 +189,8 @@ export function patchField<X>(
     if (!isBuilderField(item) || item.key !== key) return item;
     const { extra, ...layout } = patch;
     const next: BuilderField<X> = { ...item, ...layout };
-    if ('label' in patch) next.label = patch.label?.trim() ? patch.label.trim() : null;
-    if ('hint' in patch) next.hint = patch.hint?.trim() ? patch.hint.trim() : null;
+    if ('label' in patch) next.label = draftText(patch.label);
+    if ('hint' in patch) next.hint = draftText(patch.hint);
     if (extra) next.extra = { ...item.extra, ...extra };
     return next;
   });
@@ -204,8 +212,8 @@ export function patchBlock<X>(
     if (itemId(item) !== blockOrId && item.block !== blockOrId) return item;
     const { extra, ...layout } = patch;
     const next: BuilderBlock<X> = { ...item, ...layout };
-    if ('label' in patch) next.label = patch.label?.trim() ? patch.label.trim() : null;
-    if ('hint' in patch) next.hint = patch.hint?.trim() ? patch.hint.trim() : null;
+    if ('label' in patch) next.label = draftText(patch.label);
+    if ('hint' in patch) next.hint = draftText(patch.hint);
     if (extra) next.extra = { ...item.extra, ...extra };
     return next;
   });

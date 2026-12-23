@@ -69,19 +69,34 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
   const [draft, setDraft] = useState<DraftRules>(() =>
     rulesToDraft(DEFAULT_ABSENCE_SETTINGS.rules),
   );
-  // Инициализируем черновик один раз за открытие диалога, чтобы фоновый refetch / WS не сбрасывал ввод.
-  const initializedRef = useRef(false);
+  // Помечаем ручной ввод пользователя, чтобы фоновый refetch / WS обновлял stale-кэш, но не затирал правки.
+  const touchedRef = useRef(false);
+  const syncedUpdatedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) {
-      initializedRef.current = false;
+      touchedRef.current = false;
+      syncedUpdatedAtRef.current = null;
       return;
     }
-    if (!settingsQuery.data || initializedRef.current) return;
-    initializedRef.current = true;
+    if (!settingsQuery.data || touchedRef.current) return;
+    if (syncedUpdatedAtRef.current === settingsQuery.dataUpdatedAt) return;
+    syncedUpdatedAtRef.current = settingsQuery.dataUpdatedAt;
     setNotifyEmployee(settingsQuery.data.notifyEmployee);
     setDraft(rulesToDraft(settingsQuery.data.rules));
-  }, [open, settingsQuery.data]);
+  }, [open, settingsQuery.data, settingsQuery.dataUpdatedAt]);
+
+  /** Обновляет одно поле правила типа отсутствия и фиксирует ручной ввод пользователя. */
+  const updateRule = (type: PlannableAbsenceType, patch: Partial<DraftRule>) => {
+    touchedRef.current = true;
+    setDraft((prev) => ({ ...prev, [type]: { ...prev[type], ...patch } }));
+  };
+
+  /** Переключает тумблер уведомлений сотрудника и фиксирует ручной ввод пользователя. */
+  const updateNotify = (next: boolean) => {
+    touchedRef.current = true;
+    setNotifyEmployee(next);
+  };
 
   const parsed = useMemo(() => {
     let invalid = false;
@@ -174,7 +189,7 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
                 </div>
                 <Switch
                   checked={notifyEmployee}
-                  onCheckedChange={setNotifyEmployee}
+                  onCheckedChange={updateNotify}
                   aria-label={t.notifyEmployeeLabel}
                 />
               </label>
@@ -211,10 +226,7 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
                               <Switch
                                 checked={row.reminderEnabled}
                                 onCheckedChange={(checked) =>
-                                  setDraft((prev) => ({
-                                    ...prev,
-                                    [type]: { ...prev[type], reminderEnabled: checked },
-                                  }))
+                                  updateRule(type, { reminderEnabled: checked })
                                 }
                                 aria-label={`${ui.absences.types[type]}: ${t.colReminder}`}
                               />
@@ -227,10 +239,7 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
                                   aria-invalid={reminderInvalid}
                                   aria-label={`${ui.absences.types[type]}: ${t.colReminder}`}
                                   onChange={(event) =>
-                                    setDraft((prev) => ({
-                                      ...prev,
-                                      [type]: { ...prev[type], reminderDays: event.target.value },
-                                    }))
+                                    updateRule(type, { reminderDays: event.target.value })
                                   }
                                   className="h-7 w-20 font-mono text-xs tabular-nums"
                                 />
@@ -250,10 +259,7 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
                               aria-invalid={urgentInvalid}
                               aria-label={`${ui.absences.types[type]}: ${t.colUrgent}`}
                               onChange={(event) =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  [type]: { ...prev[type], urgentWorkdays: event.target.value },
-                                }))
+                                updateRule(type, { urgentWorkdays: event.target.value })
                               }
                               className="h-7 w-20 font-mono text-xs tabular-nums"
                             />

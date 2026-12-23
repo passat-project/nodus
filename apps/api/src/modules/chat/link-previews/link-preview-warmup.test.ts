@@ -135,6 +135,10 @@ describe('LinkPreviewService SWR и ленивый допрогрев (#1675)', 
     expect(map.get(freshUrl)).toMatchObject({ status: 'ready', title: 'Старый заголовок' });
     expect(map.get(blockedUrl)).toMatchObject({ status: 'blocked', title: null });
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    // Новый отсутствующий URL не получает обход rate limit (isWarmup: false, #1711).
+    expect(queue.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ rawUrl: missingUrl, isWarmup: false }),
+    );
 
     // Лимит пачки WARMUP_MAX_PER_CALL = 10 на один вызов.
     const many = Array.from({ length: 15 }, (_, i) => `https://bulk-${i}.example.com/`);

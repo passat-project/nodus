@@ -141,4 +141,32 @@ describe('RevokedUsersStore', () => {
       redis.disconnect();
     }
   });
+
+  it('W1-03/W1-04: revoke(marginSeconds: -1), revokeSession и проверка sid через MGET/БД', async () => {
+    const set = vi.fn().mockResolvedValue('OK');
+    const evalFn = vi.fn().mockResolvedValue(1);
+    const mget = vi.fn().mockResolvedValue([null, '1']);
+    const { store } = makeStore({ status: 'ready', set, eval: evalFn, mget });
+
+    await store.revoke('USER-1', new Date(10_000), { marginSeconds: -1 });
+    expect(evalFn).toHaveBeenCalledWith(
+      expect.any(String),
+      1,
+      'nodus:auth:revoked-before:user-1',
+      '9',
+      expect.any(String),
+    );
+
+    await store.revokeSession('SID-1');
+    expect(set).toHaveBeenCalledWith('nodus:auth:revoked-sid:sid-1', '1', 'EX', expect.any(Number));
+    await expect(store.isRevoked('user-1', 1000, 'SID-1')).resolves.toBe(true);
+
+    // Fallback на БД при падении Redis проверяет и session.revokedAt.
+    const repo = {
+      findProfileById: vi.fn(async () => ({ status: 'active' as const })),
+      findSessionById: vi.fn(async () => ({ id: 'sid-1', revokedAt: new Date() })),
+    };
+    const { store: fallbackStore } = makeStore({ status: 'reconnecting', mget: vi.fn() }, repo);
+    await expect(fallbackStore.isRevoked('user-1', 1000, 'sid-1')).resolves.toBe(true);
+  });
 });

@@ -61,6 +61,7 @@ export class LetterAttachmentsRepository {
       registeredAt: Date | null;
       deletedAt: Date | null;
       confidential: boolean;
+      projectId: string | null;
       registrarId: string | null;
       addresseeId: string | null;
       executorId: string | null;
@@ -83,6 +84,7 @@ export class LetterAttachmentsRepository {
             registeredAt: true,
             deletedAt: true,
             confidential: true,
+            projectId: true,
             registrarId: true,
             addresseeId: true,
             executorId: true,
@@ -109,6 +111,7 @@ export class LetterAttachmentsRepository {
       registeredAt: letter.registeredAt,
       deletedAt: letter.deletedAt,
       confidential: letter.confidential,
+      projectId: letter.projectId,
       registrarId: letter.registrarId,
       addresseeId: letter.addresseeId,
       executorId: letter.executorId,
@@ -123,5 +126,60 @@ export class LetterAttachmentsRepository {
         )
         .map((participant) => participant.userId),
     }));
+  }
+
+  /** Батчево возвращает поля приватности писем по списку `fileIds` (без N+1, W11-08, #1709). */
+  async textPrivacyByFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<
+    {
+      fileId: string;
+      deletedAt: Date | null;
+      confidential: boolean;
+      projectId: string | null;
+    }[]
+  > {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return [];
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
+      where: { fileId: { in: unique } },
+      select: {
+        fileId: true,
+        letter: {
+          select: {
+            deletedAt: true,
+            confidential: true,
+            projectId: true,
+          },
+        },
+      },
+    });
+    return rows.map((row) => ({
+      fileId: row.fileId,
+      deletedAt: row.letter.deletedAt,
+      confidential: row.letter.confidential,
+      projectId: row.letter.projectId,
+    }));
+  }
+
+  /** Возвращает уникальные `fileId` вложений всех писем указанного проекта (ADR-0050, #1709). */
+  async findFileIdsByProjectId(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
+      where: { letter: { projectId } },
+      select: { fileId: true },
+      distinct: ['fileId'],
+    });
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает уникальные `fileId` вложений указанного письма (ADR-0050, #1709). */
+  async findFileIdsByLetterId(letterId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
+      where: { letterId },
+      select: { fileId: true },
+      distinct: ['fileId'],
+    });
+    return rows.map((row) => row.fileId);
   }
 }

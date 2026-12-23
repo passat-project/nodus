@@ -165,6 +165,10 @@ export const chatStrings = {
   repliesOne: 'ответ',
   repliesFew: 'ответа',
   repliesMany: 'ответов',
+  /** Подпись точного числа непрочитанных сообщений в общей полосе `ThreadStrip` (#1761). */
+  newRepliesOne: 'новое',
+  newRepliesFew: 'новых',
+  newRepliesMany: 'новых',
   toThread: 'Обсудить',
   /** Тумблер треда в открытом состоянии: полоса поста ведёт ОБРАТНО к ленте
    *  (вердикт владельца 25.11.2026, #1061). */
@@ -174,7 +178,10 @@ export const chatStrings = {
   backToFeed: 'К ленте',
   feedEmpty: 'В канале пока нет сообщений',
   directEmpty: 'Сообщений пока нет — напишите первое',
-  directUnavailable: 'Сотрудник деактивирован — новой переписки нет',
+  directUnavailable: 'Сотрудник уволен — отправка сообщений недоступна',
+  /** Секция скрытых уволенных участников в панели «О чате» (#1686). */
+  deactivatedMembersSection: 'Уволенные',
+  deactivatedMembersEmpty: 'Уволенных участников нет',
   notes: 'Избранное',
   tabSettings: 'Настройка',
   settingsAppearance: 'Оформление',

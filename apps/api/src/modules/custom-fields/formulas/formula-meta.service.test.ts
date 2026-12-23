@@ -16,8 +16,8 @@ const ROW_A = {
 const ROW_B = {
   id: '35560000-0000-4000-8000-000000000082',
   number: 2,
-  type: 'multienum',
-  settings: { dictionaryId: 'dict-1' },
+  type: 'enum',
+  settings: { dictionaryId: 'dict-1', multiple: true },
   bindings: [
     {
       targetKind: 'process_type',
@@ -67,7 +67,12 @@ describe('metaOf: мета тайпинга (#632, Р2)', () => {
   it('номер/тип/справочник; без справочника — null', () => {
     const meta = metaOf([ROW_A, ROW_B] as never);
     expect(meta.byNumber.get(1)).toEqual({ number: 1, type: 'number', dictionaryId: null });
-    expect(meta.byNumber.get(2)?.dictionaryId).toBe('dict-1');
+    expect(meta.byNumber.get(2)).toEqual({
+      number: 2,
+      type: 'enum',
+      dictionaryId: 'dict-1',
+      multiple: true,
+    });
   });
 });
 

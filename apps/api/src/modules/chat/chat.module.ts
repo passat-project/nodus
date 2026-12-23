@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { ConversationDeleteController } from './conversations/conversation-delete.controller.js';
@@ -50,12 +52,12 @@ import { VoiceTranscribeRepository } from './voice/voice-transcribe.repository.j
 import { VoiceTranscribeService } from './voice/voice-transcribe.service.js';
 import { VoiceTranscribeWorker } from './voice/voice-transcribe.worker.js';
 import { VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
-import { ChatConfidentialFilesHandler } from './events/chat-confidential-files.handler.js';
-import { FileVersionHandler } from './events/file-version.handler.js';
+import { CHAT_EVENT_HANDLERS } from './events/chat-event-handlers.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
 import { LetterChatController } from './letter-chat/letter-chat.controller.js';
 import { LETTER_CHAT_HANDLERS } from './letter-chat/letter-chat.handlers.js';
 import { LetterChatRepository } from './letter-chat/letter-chat.repository.js';
@@ -95,6 +97,8 @@ import { TaskChatService } from './task-chat/task-chat.service.js';
 import { TaskDeciderFileAccess } from './access/task-decider-file-access.js';
 import { TaskDeciderFileAccessRepository } from './file-access/task-decider-file-access.repository.js';
 import { LetterChatConfidentialFileAccess } from './access/letter-chat-confidential-file-access.js';
+import { ProjectChannelFileAccess } from './access/project-channel-file-access.js';
+import { ProjectChatConfidentialFileAccess } from './access/project-chat-confidential-file-access.js';
 import { TaskChatConfidentialFileAccess } from './access/task-chat-confidential-file-access.js';
 import { LetterChatFileAccessRepository } from './file-access/letter-chat-file-access.repository.js';
 import { TaskTransitionBlockHandler } from './task-chat/task-transition-block.handler.js';
@@ -162,6 +166,7 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     CorrespondencePortsModule,
     WorkflowsPortsModule,
     ProjectsPortsModule,
+    CalendarPortsModule,
   ],
   // Вложения (#57): порт FILE_STORAGE — @Global FilesModule (как CryptoModule),
   // без межмодульного импорта (I3/I6); здесь chat знает только интерфейс.
@@ -194,11 +199,13 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     // контекста `chat`; реестр прав файлов объединяет решения по OR.
     TaskDeciderFileAccess,
     TaskDeciderFileAccessRepository,
-    // Защита текста вложений в беседах конфиденциальных писем и задач (ADR-0050, #1250, #1264).
+    // Права правки в проектных каналах (#1711) и защита текста вложений в конфиденциальных беседах (ADR-0050).
+    ProjectChannelFileAccess,
     LetterChatConfidentialFileAccess,
     TaskChatConfidentialFileAccess,
+    ProjectChatConfidentialFileAccess,
     LetterChatFileAccessRepository,
-    ChatConfidentialFilesHandler,
+    ...CHAT_EVENT_HANDLERS,
     // Агрегат Conversation по ответственности (I5): чтение / запись беседы /
     // запись участия / черновики.
     ConversationsRepository,
@@ -247,6 +254,8 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     PollExportService,
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useExisting: RoleMembershipProvider },
     // Превью вложений (#150, ADR-0015): очередь (продюсер), генератор и
     // in-process воркер — первый потребитель BullMQ (REDIS_URL, core/redis).
     ThumbnailQueue,
@@ -278,9 +287,6 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     MessageEditedPreviewHandler,
     // Политика важных (#177): счётчик дневного лимита для попапа молнии.
     UrgentPolicyReader,
-    // Мост версий файлов в беседы (#182): file.version_created →
-    // chat.attachment_updated (маршрутизация gateway'ем в conv-комнаты).
-    FileVersionHandler,
     // Чат задачи (#252): беседа type=task, состав = участники задачи.
     TaskChatRepository,
     TaskChatService,

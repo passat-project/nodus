@@ -11,6 +11,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
   feedPages: [] as Array<{ items: ProjectFeedCard[]; nextCursor: string | null }>,
+  hasNextPage: false,
+  fetchNextPage: vi.fn().mockResolvedValue({ isError: false, data: { pages: [{}] } }),
   followMutate: vi.fn(),
   joinMutate: vi.fn(),
   patchMutate: vi.fn(),
@@ -46,9 +48,9 @@ vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
   useProjectFeed: () => ({
     data: { pages: mocks.feedPages },
     isLoading: false,
-    hasNextPage: false,
+    hasNextPage: mocks.hasNextPage,
     isFetchingNextPage: false,
-    fetchNextPage: vi.fn(),
+    fetchNextPage: mocks.fetchNextPage,
   }),
   usePatchMessengerProject: () => ({ mutate: mocks.patchMutate, isPending: false }),
   useFollowConversation: () => ({ mutate: mocks.followMutate, isPending: false }),
@@ -229,11 +231,18 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
       rootSeq: 5,
       unread: { ...EMPTY_UNREAD_BUCKETS, important: 2 },
     });
-    const letterCard = makeCard({ id: 'c-letter', kind: 'letter', entityNumber: null });
+    const letterCard = makeCard({
+      id: 'c-letter',
+      kind: 'letter',
+      entityNumber: null,
+      projectLabel: 'П-1 · Тестовый открытый проект',
+      unread: { ...EMPTY_UNREAD_BUCKETS, quiet: 5 },
+    });
     const genCard = makeCard({ id: 'c-gen', kind: 'project_chat', entityNumber: null });
     mocks.feedPages = [
       { items: [urgentNodeCard, postCard, letterCard, genCard], nextCursor: null },
     ];
+    mocks.hasNextPage = true;
     const onOpen = vi.fn();
     wrap(
       <ProjectFeed
@@ -246,10 +255,22 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
       />,
     );
 
-    expect(screen.getAllByText('Ещё 2 сообщения в обсуждении').length).toBeGreaterThan(0);
+    // Строка «Ещё N сообщений в обсуждении» убрана (#1761), полное название проекта и счётчик новых видны.
+    expect(screen.queryByText(/Ещё .* в обсуждении/)).toBeNull();
+    expect(screen.getByText('П-1 · Тестовый открытый проект')).toBeTruthy();
+    expect(screen.getByText('+5 новых')).toBeTruthy();
+    expect(screen.getByText('+2 новых')).toBeTruthy();
+    expect(screen.getByText('+1 новое')).toBeTruthy();
     const jumpBtn = screen.getByRole('button', { name: 'Есть срочное сообщение' });
+    // На кнопке перехода в «Ленте» счётчик показывается даже для urgent (в дополнение к молнии).
+    expect(jumpBtn.querySelector('[data-slot="feed-unread-badge"]')?.textContent).toBe('1');
     fireEvent.click(jumpBtn);
     expect(onOpen).toHaveBeenCalled();
+
+    // Покрытие handleLoadOlder при клике «Загрузить более ранние».
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить более ранние' }));
+    expect(mocks.fetchNextPage).toHaveBeenCalledTimes(1);
+    mocks.hasNextPage = false;
   });
 
   it('ProjectDiscussionSplit: открывает ThreadPane/ConversationPane, Следить с откатом и Закрыть по Escape', () => {
@@ -287,11 +308,11 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Открыть задачу' }));
     expect(mocks.openCard).toHaveBeenCalled();
 
+    // Проверка ProjectSpaceEmpty и закрытия на ProjectFeedCardView.
     cleanup();
     const postCard = makeCard({ kind: 'channel_post', rootMessageId: 'root-99' });
     wrap(<ProjectFeedCardView card={postCard} open onToggleDiscussion={vi.fn()} />);
     expect(screen.getByText('Свернуть')).toBeTruthy();
-
     cleanup();
     wrap(<ProjectSpaceEmpty title="Нет канала" />);
     expect(screen.getByText('Нет канала')).toBeTruthy();

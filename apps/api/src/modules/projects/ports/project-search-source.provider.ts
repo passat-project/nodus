@@ -10,6 +10,7 @@ import type {
   SearchSourceProvider,
 } from '../../../core/ports/search-source.port.js';
 import { extractSearchableAttrsViaModuleRef } from '../../custom-fields/ports/custom-field-registry.port.js';
+import { codeOf } from '../project-legacy-fields.js';
 import { ProjectReaderProvider } from './project-reader.provider.js';
 
 const projectSelect = {
@@ -110,7 +111,9 @@ export class ProjectSearchSourceProvider implements SearchSourceProvider {
       if (row.status === 'archived') {
         return { type: 'project', id: row.id, deleted: true, sourceUpdatedAt: row.updatedAt };
       }
-      const code = codes.get(row.id) ?? null;
+      // Эффективный шифр из `reader.refs` (с учётом формул типа) с fallback на системный атрибут
+      // `SYSTEM_FIELD_IDS.projectCode` из `row.customFields`, чтобы `payload.code` не оставался пустым (#1774).
+      const code = codes.has(row.id) ? (codes.get(row.id) ?? null) : codeOf(row.customFields);
       const extractedAttrs = attrsByIndex.get(index) ?? { keywords: '', attrs: [] };
       const keywords = [code, extractedAttrs.keywords].filter(Boolean).join(' ');
       return {

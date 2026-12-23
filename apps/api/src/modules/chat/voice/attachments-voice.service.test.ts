@@ -155,4 +155,23 @@ describe('AttachmentsService — голосовые сообщения (#1172)',
     ).rejects.toMatchObject({ code: 'RATE_LIMITED' });
     expect(busyCtx.storage.remove).toHaveBeenCalledWith([FILE_ID]);
   });
+
+  it('в production при недоступном ffprobe (unavailable) отклоняет загрузку fail-closed и удаляет объект (#1711)', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const ctx = makeService({ status: 'unavailable' });
+      await expect(
+        ctx.service.upload(
+          OWNER,
+          { name: 'voice.webm', mime: 'audio/webm', size: 1024, kind: 'voice' },
+          Readable.from([Buffer.from('audio')]),
+        ),
+      ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+      expect(ctx.repo.insertAttachment).not.toHaveBeenCalled();
+      expect(ctx.storage.remove).toHaveBeenCalledWith([FILE_ID]);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
 });

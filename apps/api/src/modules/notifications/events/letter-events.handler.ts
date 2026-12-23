@@ -56,6 +56,15 @@ export class LetterNotificationWriter {
         ? await this.notifications.actorRef(event.actorId)
         : null;
 
+    const masked =
+      typeof this.notifications.shouldMask === 'function'
+        ? await this.notifications.shouldMask({
+            source_type: 'letter',
+            source_id: notice.letterId,
+            conversation_id: null,
+          })
+        : false;
+
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         recipients.map((userId) => ({
@@ -102,6 +111,7 @@ export class LetterNotificationWriter {
               ...(event.actorId ? { actorId: event.actorId } : {}),
               ...(actorRef?.avatarUrl ? { actorAvatarUrl: actorRef.avatarUrl } : {}),
               silent,
+              ...(masked ? { masked: true } : {}),
             },
             attempt: 0,
             seq: Number(row.seq),

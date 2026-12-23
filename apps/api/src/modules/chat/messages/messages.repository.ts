@@ -40,6 +40,20 @@ export class MessagesRepository {
     return rows[0] ?? null;
   }
 
+  /** Блокировка строки сообщения `FOR UPDATE` внутри транзакции (pin/reactions, #1711). */
+  async findByIdInConversationForUpdate(
+    conversationId: string,
+    messageId: string,
+    tx: TransactionClient,
+  ): Promise<MessageRow | null> {
+    const rows = await tx.$queryRaw<MessageRow[]>(Prisma.sql`
+      SELECT ${MESSAGE_COLS} FROM messages
+      WHERE conversation_id = ${conversationId}::uuid AND id = ${messageId}::uuid
+      FOR UPDATE
+    `);
+    return rows[0] ?? null;
+  }
+
   /** Сообщения по id (для маппера: оригиналы цитат; надгробия включительно). */
   async findByIds(messageIds: string[]): Promise<MessageRow[]> {
     if (messageIds.length === 0) return [];

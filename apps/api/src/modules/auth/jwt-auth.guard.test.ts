@@ -43,7 +43,7 @@ describe('JwtAuthGuard', () => {
     await expect(guard.canActivate(makeContext('Bearer t').context)).rejects.toMatchObject({
       code: ErrorCode.UNAUTHENTICATED,
     });
-    expect(revokedUsers.isRevoked).toHaveBeenCalledWith('u1', 1000);
+    expect(revokedUsers.isRevoked).toHaveBeenCalledWith('u1', 1000, 's1');
   });
 
   it('не отозван → пропуск, AuthUser в request', async () => {

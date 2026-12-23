@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   Permission,
   SEARCH_LIMITS,
+  SYSTEM_FIELD_IDS,
   searchRequestSchema,
   type AuthUser,
   type SearchRequest,
@@ -13,6 +14,7 @@ import {
 } from '@nodus/contracts';
 
 import { AppModule } from '../../src/app.module.js';
+import { Prisma } from '../../src/generated/prisma/client.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
 import { SearchIndexService } from '../../src/modules/search/search-index.service.js';
@@ -29,6 +31,7 @@ import {
   assertSearchUsesTsvGinIndex,
   runSearchAttachmentsScenario,
 } from './search-attachments.integration.helper.js';
+import { runSearchDotTokensScenario } from './search-dot-tokens.integration.helper.js';
 import { runSearchEntityMentionsScenario } from './search-entity-mentions.integration.helper.js';
 
 /**
@@ -557,4 +560,73 @@ describe('Поиск по порталу (#952, P2)', () => {
       run,
       idsOf,
     }));
+
+  it('шифр проекта индексируется в payload.code для проекта и задач, используется partial-индекс (#1774)', async () => {
+    const code = `50-23/${RUN.slice(0, 4)}.1`;
+    const prefix = `50-23/${RUN.slice(0, 4)}`;
+    await prisma.project.update({
+      where: { id: ids.openProject },
+      data: { customFields: { [SYSTEM_FIELD_IDS.projectCode]: code } },
+    });
+    await index.indexIds('project', [ids.openProject]);
+    await index.indexByProject('task', ids.openProject);
+
+    const indexedRows = await prisma.$queryRaw<Array<{ source_type: string; code: string | null }>>(
+      Prisma.sql`
+        SELECT source_type, payload->>'code' AS code
+        FROM search_documents
+        WHERE (source_type = 'project' AND source_id = ${ids.openProject}::uuid)
+           OR (source_type = 'task' AND source_id = ${ids.taskOpen}::uuid)
+      `,
+    );
+    expect(indexedRows).toEqual(
+      expect.arrayContaining([
+        { source_type: 'project', code },
+        { source_type: 'task', code },
+      ]),
+    );
+
+    const exact = await run(alice, { q: code });
+    expect(idsOf(exact, 'project')).toContain(ids.openProject);
+    expect(idsOf(exact, 'task')).toContain(ids.taskOpen);
+
+    const byPrefix = await run(alice, { q: prefix });
+    expect(idsOf(byPrefix, 'project')).toContain(ids.openProject);
+    expect(idsOf(byPrefix, 'task')).toContain(ids.taskOpen);
+
+    const plan = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+      return tx.$queryRaw<{ 'QUERY PLAN': unknown }[]>(Prisma.sql`
+        EXPLAIN (FORMAT JSON)
+        SELECT source_type, source_id
+        FROM search_documents
+        WHERE payload->>'code' IS NOT NULL
+          AND lower(payload->>'code') LIKE lower(${`${prefix}%`}) ESCAPE '\\'
+      `);
+    });
+    expect(JSON.stringify(plan)).toContain('search_documents_code_lower_prefix_idx');
+  });
+
+  it('префиксный поиск по логинам, email и доменам с точкой без ложного pu:* и SQL-ошибок (#1801)', () =>
+    runSearchDotTokensScenario({ prisma, index, alice, runTag: RUN, run, idsOf }));
+
+  it('SAVEPOINT в интерактивной транзакции Prisma безопасно откатывает statement_timeout (57014, #1774)', async () => {
+    const recovered = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '3000ms'`);
+      await tx.$executeRawUnsafe(`SAVEPOINT att_trgm_sp`);
+      let timedOut = false;
+      try {
+        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '20ms'`);
+        await tx.$queryRaw(Prisma.sql`SELECT pg_sleep(0.15)`);
+      } catch {
+        timedOut = true;
+        await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT att_trgm_sp`);
+        await tx.$executeRawUnsafe(`RELEASE SAVEPOINT att_trgm_sp`);
+        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '3000ms'`);
+      }
+      const after = await tx.$queryRaw<Array<{ ok: number }>>(Prisma.sql`SELECT 1::int AS ok`);
+      return { timedOut, ok: after[0]?.ok };
+    });
+    expect(recovered).toEqual({ timedOut: true, ok: 1 });
+  });
 });

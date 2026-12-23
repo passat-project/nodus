@@ -81,6 +81,12 @@ describe('MessageActionsService.forward — @упоминание в комме�
       threadParticipants as never,
       { applyForwardCopies: vi.fn() } as never,
       { canPost: vi.fn().mockResolvedValue(true) } as never,
+      undefined,
+      undefined,
+      undefined,
+      {
+        knowledgeStates: vi.fn().mockResolvedValue(new Map([['proj-1', { visibility: 'open' }]])),
+      } as never,
     );
     const body: ForwardMessagesBody = {
       sourceConversationId: SOURCE,

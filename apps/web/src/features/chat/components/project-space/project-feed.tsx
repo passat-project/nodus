@@ -1,8 +1,9 @@
 import { ArrowDownIcon, ArrowUpIcon, Zap } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NO_PROJECT_SPACE_ID, ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
+import { MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS } from '@nodus/ui/components/message-scroller';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useFlashStore } from '../../../../shared/chat/jump-store.js';
@@ -12,15 +13,16 @@ import { useFeedViewportRead } from '../../../../shared/chat/use-viewport-read.j
 import { ProjectFeedCardView } from './project-feed-card.js';
 import { ProjectFeedEmpty } from './project-feed-empty.js';
 import { pickNearestUnreadCard, type UnreadFeedDirection } from './project-feed-nav.helper.js';
+import { useProjectFeedScroll } from './use-project-feed-scroll.js';
 
-/** Допуск в пикселях, в пределах которого считаем пользователя находящимся у дна ленты (#1511). */
-const BOTTOM_PIN_THRESHOLD_PX = 36;
+/** Порог открутки от дна «Ленты» проекта, после которого появляется стрелка «К последним» (px). */
+const SCROLL_BOTTOM_THRESHOLD_PX = 200;
 
 /**
- * Общая «Лента» проекта и пространства «Без проекта» (#456, #1510, #1511):
+ * Общая «Лента» проекта и пространства «Другие задачи и письма» (#456, #1510, #1511, #1761):
  * - честная хронология активности снизу вверх (`ASC`), **без поля ввода**;
- * - честная автоподклейка к низу (`pinnedToBottomRef` + `ResizeObserver` на контейнере карточек),
- *   чтобы догрузка превью/изменение высоты пузырей не оставляли ленту недокрученной;
+ * - удержание дна ленты и нижней кромки кликнутой карточки при открытии панели `ОБСУЖДЕНИЕ`
+ *   (`useProjectFeedScroll` + `[overflow-anchor:none]`);
  * - автопрочтение постов Канала (`channel_post` с `rootSeq`) через `useFeedViewportRead`.
  */
 export function ProjectFeed({
@@ -44,10 +46,6 @@ export function ProjectFeed({
   const isVirtual = projectId === NO_PROJECT_SPACE_ID;
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const pinnedToBottomRef = useRef(true);
-  const loadingOlderRef = useRef(false);
-  const prevScrollHeightRef = useRef(0);
-  const prevPagesCountRef = useRef(0);
   const feedQuery = useProjectFeed(projectId);
   const pagesCount = feedQuery.data?.pages.length ?? 0;
 
@@ -62,62 +60,16 @@ export function ProjectFeed({
     });
   }, [feedQuery.data]);
 
-  // Сброс флага приклейки к дну при переключении проекта.
-  useEffect(() => {
-    pinnedToBottomRef.current = true;
-    loadingOlderRef.current = false;
-    prevPagesCountRef.current = 0;
-  }, [projectId]);
-
-  // Поддерживаем приклейку к самому низу при изменении карточек или догружаем историю без скачка.
-  useLayoutEffect(() => {
-    const vp = viewportRef.current;
-    if (!vp || feedQuery.isLoading || cards.length === 0) return;
-    if (loadingOlderRef.current) {
-      // Компенсируем скролл только когда реально доехала новая страница истории (WS-обновление 1-й страницы не сбивает флаг).
-      if (pagesCount > prevPagesCountRef.current) {
-        const delta = vp.scrollHeight - prevScrollHeightRef.current;
-        if (delta > 0) vp.scrollTop += delta;
-        prevPagesCountRef.current = pagesCount;
-        loadingOlderRef.current = false;
-      }
-      return;
-    }
-    prevPagesCountRef.current = pagesCount;
-    if (pinnedToBottomRef.current) {
-      vp.scrollTop = vp.scrollHeight;
-    }
-  }, [cards, feedQuery.isLoading, pagesCount, projectId]);
-
-  // ResizeObserver на внутреннем списке карточек: если пользователь у дна и высота пузыря
-  // выросла (дорисовался шрифт, перенос строк или новая строка в превью) — держим низ ровно.
-  useEffect(() => {
-    const vp = viewportRef.current;
-    const content = contentRef.current;
-    if (!vp || !content || typeof ResizeObserver === 'undefined') return;
-    const keepAtBottom = () => {
-      if (pinnedToBottomRef.current && !loadingOlderRef.current) {
-        vp.scrollTop = vp.scrollHeight;
-      }
-    };
-    const ro = new ResizeObserver(keepAtBottom);
-    ro.observe(content);
-    ro.observe(vp);
-    return () => ro.disconnect();
-  }, [cards.length, projectId]);
-
-  // Отслеживаем ручной скролл пользователя: ушёл вверх — отцепляем от дна; вернулся — снова клеим.
-  useEffect(() => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    const onScroll = () => {
-      if (loadingOlderRef.current) return;
-      const distFromBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
-      pinnedToBottomRef.current = distFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
-    };
-    vp.addEventListener('scroll', onScroll, { passive: true });
-    return () => vp.removeEventListener('scroll', onScroll);
-  }, [cards.length, projectId]);
+  const { beginLoadOlder, finishLoadOlderIfUnchanged, detachForJump, scrollToBottom } =
+    useProjectFeedScroll({
+      projectId,
+      activeCardId,
+      cardsLength: cards.length,
+      isLoading: feedQuery.isLoading,
+      pagesCount,
+      viewportRef,
+      contentRef,
+    });
 
   // Автопрочтение полностью видимых постов Канала в «Ленте» (ADR-0038).
   const channelPostRows = useMemo(
@@ -144,50 +96,62 @@ export function ProjectFeed({
     [unreadCards],
   );
   const [direction, setDirection] = useState<UnreadFeedDirection>('up');
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const syncDirection = useCallback(() => {
     const next = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
     if (next) setDirection(next.direction);
   }, [activeCardId, unreadCards]);
 
+  const syncScrollBottom = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) {
+      setShowScrollBottom(false);
+      return;
+    }
+    const distFromBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+    setShowScrollBottom(distFromBottom > SCROLL_BOTTOM_THRESHOLD_PX);
+  }, []);
+
   useEffect(() => {
-    if (unreadCards.length === 0) return;
-    syncDirection();
+    if (unreadCards.length > 0) syncDirection();
+    syncScrollBottom();
     const viewport = viewportRef.current;
     if (!viewport) return;
     let raf = 0;
-    const onScroll = () => {
+    /** Общий троттлер пересчёта направления и видимости «К последним» на scroll и resize. */
+    const scheduleSync = () => {
       if (raf !== 0) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
-        syncDirection();
+        if (unreadCards.length > 0) syncDirection();
+        syncScrollBottom();
       });
     };
-    viewport.addEventListener('scroll', onScroll, { passive: true });
+    viewport.addEventListener('scroll', scheduleSync, { passive: true });
+    // Отслеживаем ресайз окна, панели ОБСУЖДЕНИЕ и рост превью без события scroll.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null;
+    ro?.observe(viewport);
+    if (contentRef.current) ro?.observe(contentRef.current);
     return () => {
-      viewport.removeEventListener('scroll', onScroll);
+      viewport.removeEventListener('scroll', scheduleSync);
+      ro?.disconnect();
       if (raf !== 0) window.cancelAnimationFrame(raf);
     };
-  }, [cards.length, syncDirection, unreadCards.length]);
+  }, [cards.length, projectId, syncDirection, syncScrollBottom, unreadCards.length]);
 
   function handleLoadOlder() {
-    pinnedToBottomRef.current = false;
-    loadingOlderRef.current = true;
-    prevPagesCountRef.current = pagesCount;
-    prevScrollHeightRef.current = viewportRef.current?.scrollHeight ?? 0;
-    const clearIfUnchanged = (nextLen?: number) => {
-      if ((nextLen ?? 0) <= prevPagesCountRef.current) loadingOlderRef.current = false;
-    };
+    beginLoadOlder();
     void feedQuery
       .fetchNextPage()
-      .then((res) => clearIfUnchanged(res.isError ? 0 : res.data?.pages.length))
-      .catch(() => clearIfUnchanged(0));
+      .then((res) => finishLoadOlderIfUnchanged(res.isError ? 0 : res.data?.pages.length))
+      .catch(() => finishLoadOlderIfUnchanged(0));
   }
 
   function jumpToUnread() {
     const target = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
     if (!target) return;
-    pinnedToBottomRef.current = false;
+    detachForJump(target.card.id);
     const el = viewportRef.current?.querySelector<HTMLElement>(
       `[data-feed-card-id="${CSS.escape(target.card.id)}"]`,
     );
@@ -221,7 +185,14 @@ export function ProjectFeed({
     );
   }
 
-  const badgeCount = importantUnreadCount > 0 ? importantUnreadCount : unreadCards.length;
+  const badgeCount =
+    urgentUnreadCount > 0
+      ? urgentUnreadCount
+      : importantUnreadCount > 0
+        ? importantUnreadCount
+        : unreadCards.length;
+  const badgeTone =
+    urgentUnreadCount > 0 ? 'primary' : importantUnreadCount > 0 ? 'danger' : 'muted';
 
   return (
     <div
@@ -232,7 +203,7 @@ export function ProjectFeed({
     >
       <div
         ref={viewportRef}
-        className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto py-4 pr-4 pl-4 @[480px]:pr-16"
+        className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-anchor:none] py-4 pr-4 pl-4 @[480px]:pr-16"
       >
         <div ref={contentRef} className="mt-auto flex flex-col gap-3">
           {feedQuery.hasNextPage ? (
@@ -263,7 +234,7 @@ export function ProjectFeed({
         <Button
           type="button"
           variant="secondary"
-          size="icon-sm"
+          size="icon-lg"
           data-slot="message-scroller-button"
           data-mode={urgentUnreadCount > 0 ? 'urgent-feed' : 'unread-feed'}
           data-direction={direction}
@@ -278,35 +249,47 @@ export function ProjectFeed({
               : ui.chat.projectSpace.feedScrollToUnread
           }
           onClick={jumpToUnread}
-          className="absolute bottom-4 inset-e-4 border-border bg-background text-foreground shadow-sm transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground"
+          className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
         >
           {urgentUnreadCount > 0 ? (
             <Zap
-              className="size-[16px] text-primary"
+              className="size-[22px] text-primary"
               fill="currentColor"
               strokeWidth={0}
               aria-hidden
             />
+          ) : direction === 'up' ? (
+            <ArrowUpIcon />
           ) : (
-            <>
-              {direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
-              <span
-                data-slot="feed-unread-badge"
-                className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
-              >
-                <CountBadge
-                  count={badgeCount}
-                  size="xs"
-                  tone={importantUnreadCount > 0 ? 'danger' : 'muted'}
-                />
-              </span>
-            </>
+            <ArrowDownIcon />
           )}
+          <span
+            data-slot="feed-unread-badge"
+            className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+          >
+            <CountBadge count={badgeCount} size="md" tone={badgeTone} />
+          </span>
           <span className="sr-only">
             {urgentUnreadCount > 0
               ? ui.chat.projectSpace.urgentUnreadHint
               : ui.chat.projectSpace.feedScrollToUnread}
           </span>
+        </Button>
+      ) : showScrollBottom ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="icon-lg"
+          data-slot="message-scroller-button"
+          data-mode="scroll-bottom"
+          data-direction="down"
+          aria-label={ui.chat.projectSpace.feedScrollToBottom}
+          title={ui.chat.projectSpace.feedScrollToBottom}
+          onClick={scrollToBottom}
+          className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
+        >
+          <ArrowDownIcon />
+          <span className="sr-only">{ui.chat.projectSpace.feedScrollToBottom}</span>
         </Button>
       ) : null}
     </div>

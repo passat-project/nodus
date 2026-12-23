@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CHAT_SYSTEM_AUTHOR_ID, type ChatMessage } from '@nodus/contracts';
+import { CHAT_SYSTEM_AUTHOR_ID, ui, type ChatMessage } from '@nodus/contracts';
 
 import { useJumpStore } from './jump-store.js';
+import { registerLinkPreview } from './link-previews.js';
 import { SystemMessageRow } from './system-message-row.js';
 
 afterEach(() => {
   cleanup();
   useJumpStore.setState({ target: null });
 });
+
+// Тестовый двойник инлайн-чипа задачи (#1501).
+registerLinkPreview('task', ({ id }) => (
+  <span data-testid={`task-chip-${id}`}>Задача {id.slice(-4)}</span>
+));
 
 function makeSystemMessage(extra?: Partial<ChatMessage>): ChatMessage {
   return {
@@ -148,5 +154,161 @@ describe('SystemMessageRow (#733)', () => {
       />,
     );
     expect(screen.getByText('Проверено ГИПом')).toBeTruthy();
+  });
+
+  it('разворачивает ссылки на сущности портала (?cards= и portal://) в системной строке (#1501)', () => {
+    const t1 = '11111111-1111-4111-8111-111111111111';
+    const t2 = '22222222-2222-4222-8222-222222222222';
+    const msg = makeSystemMessage({
+      block: null,
+      text: `Пользователь создал задачу https://nodus.by/tasks?cards=task:${t1} и portal://task/${t2}`,
+    });
+    const { container } = render(<SystemMessageRow message={msg} />);
+    expect(container.querySelector(`[data-testid="task-chip-${t1}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-testid="task-chip-${t2}"]`)).not.toBeNull();
+    expect(container.textContent).not.toContain('https://nodus.by');
+  });
+
+  it('сохраняет http(s)-ссылки и ограничивает число чипов системной строки до 3 (#1501)', () => {
+    const ids = Array.from(
+      { length: 5 },
+      (_, i) => `33333333-3333-4333-8333-${String(i + 1).padStart(12, '0')}`,
+    );
+    const msg = makeSystemMessage({
+      block: null,
+      text: `Подробности https://example.com/task ${ids.map((id) => `portal://task/${id}`).join(' ')}`,
+    });
+    const { container } = render(<SystemMessageRow message={msg} />);
+    expect(container.querySelector('a[href="https://example.com/task"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid^="task-chip-"]').length).toBe(3);
+    expect(container.textContent).toContain(`portal://task/${ids[4]}`);
+  });
+
+  it('переход к сообщению-источнику — компактная строчная кнопка без ReplyHeader (#1501)', () => {
+    const sourceId = '44444444-4444-4444-8444-444444444444';
+    const msg = makeSystemMessage({
+      block: null,
+      replyToId: sourceId,
+      reply: {
+        id: sourceId,
+        author: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
+        text: 'Сообщение-источник для системной строки',
+        quoteText: null,
+        attachmentKind: null,
+        deleted: false,
+        obliterated: false,
+      },
+      text: 'Создана задача на основании сообщения',
+    });
+    const { container } = render(<SystemMessageRow message={msg} />);
+    const btn = screen.getByRole('button', { name: ui.chat.systemMessage.sourceMessageLink });
+    expect(btn.getAttribute('title')).toContain('Борис Ночной');
+    // Имя автора и текст источника не дублируются вторым блоком под строкой.
+    expect(container.textContent).not.toContain('Сообщение-источник для системной строки');
+    fireEvent.click(btn);
+    expect(useJumpStore.getState().target).toMatchObject({
+      conversationId: 'conv-1',
+      messageId: sourceId,
+      threadRootId: null,
+    });
+  });
+
+  it('бесследно удалённый источник (obliterated) — ссылка перехода не рисуется (#1501)', () => {
+    const sourceId = '55555555-5555-4555-8555-555555555555';
+    const msg = makeSystemMessage({
+      block: null,
+      replyToId: sourceId,
+      reply: {
+        id: sourceId,
+        author: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
+        text: '',
+        quoteText: null,
+        attachmentKind: null,
+        deleted: true,
+        obliterated: true,
+      },
+      text: 'Создана задача на основании сообщения',
+    });
+    render(<SystemMessageRow message={msg} />);
+    expect(
+      screen.queryByRole('button', { name: ui.chat.systemMessage.sourceMessageLink }),
+    ).toBeNull();
+  });
+
+  it('разворачивает чип сущности в note.text и чистит title для @упоминаний/вложений/удалённого источника (#1501)', () => {
+    const taskId = '66666666-6666-4666-8666-666666666666';
+    const sourceId = '77777777-7777-4777-8777-777777777777';
+    const { unmount } = render(
+      <SystemMessageRow
+        message={makeSystemMessage({
+          block: {
+            kind: 'system',
+            event: 'task_result_set',
+            comment: `Связано с portal://task/${taskId}`,
+          },
+          replyToId: sourceId,
+          reply: {
+            id: sourceId,
+            author: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
+            text: 'Для @[Анна Ночная](user:11111111-1111-4111-8111-111111111111) готово',
+            quoteText: null,
+            attachmentKind: null,
+            deleted: false,
+            obliterated: false,
+          },
+        })}
+      />,
+    );
+    const sourceBtn = () =>
+      screen.getByRole('button', { name: ui.chat.systemMessage.sourceMessageLink });
+    expect(document.querySelector(`[data-testid="task-chip-${taskId}"]`)).not.toBeNull();
+    const title = sourceBtn().getAttribute('title');
+    expect(title).not.toContain('user:');
+    expect(title).toContain('Анна Ночная');
+    unmount();
+
+    const { unmount: unmountPhoto } = render(
+      <SystemMessageRow
+        message={makeSystemMessage({
+          block: null,
+          replyToId: sourceId,
+          reply: {
+            id: sourceId,
+            author: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
+            text: '',
+            quoteText: null,
+            attachmentKind: 'image',
+            deleted: false,
+            obliterated: false,
+          },
+          text: 'Создана задача на основании сообщения',
+        })}
+      />,
+    );
+    expect(sourceBtn().getAttribute('title')).toBe(`Борис Ночной: ${ui.chat.quotePhoto}`);
+    unmountPhoto();
+
+    render(
+      <SystemMessageRow
+        message={makeSystemMessage({
+          block: null,
+          replyToId: sourceId,
+          reply: {
+            id: sourceId,
+            author: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
+            text: 'Удалённый текст',
+            quoteText: null,
+            attachmentKind: null,
+            deleted: true,
+            obliterated: false,
+          },
+          text: 'Создана задача на основании сообщения',
+        })}
+      />,
+    );
+    const deletedBtn = sourceBtn();
+    expect(deletedBtn.getAttribute('title')).toBeNull();
+    fireEvent.click(deletedBtn);
+    expect(useJumpStore.getState().target?.messageId).toBe(sourceId);
   });
 });

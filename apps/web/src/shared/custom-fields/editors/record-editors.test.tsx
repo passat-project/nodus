@@ -5,23 +5,38 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 const projects = vi.hoisted(() => ({
   available: true,
-  list: [{ id: 'p-1', name: 'Тендер УП', code: '2026-1' }],
+  list: [
+    { id: 'p-1', name: 'Тендер УП', code: '2026-1' },
+    { id: 'p-2', name: 'Второй проект', code: '2026-2' },
+  ],
   nodes: [{ id: 'n-1', name: 'Папка 1' }],
+  filteredFolders: [{ id: 'n-filtered', name: 'Комплект АР' }],
 }));
 
 vi.mock('../../api/projects-available.js', () => ({
   projectsAvailable: () => projects.available,
 }));
 vi.mock('../../api/projects-list.js', () => ({
-  useProjectsList: () => ({ data: { items: projects.list } }),
+  useProjectsList: () => ({ data: { items: projects.list }, isError: false, refetch: vi.fn() }),
 }));
 vi.mock('../../api/project-structure.js', () => ({
   useProjectStructure: (projectId: string | null) => ({
     data: projectId ? { nodes: projects.nodes } : undefined,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useFilteredProjectFolders: (projectId: string | null, filterTree: unknown) => ({
+    data: projectId && filterTree ? { items: projects.filteredFolders } : undefined,
+    isError: false,
+    refetch: vi.fn(),
   }),
 }));
 vi.mock('../../api/tasks-search.js', () => ({
-  useTasksSearch: () => ({ data: { items: [{ id: 't-1', title: 'Задача', number: 42 }] } }),
+  useTasksSearch: () => ({
+    data: { items: [{ id: 't-1', title: 'Задача', number: 42 }] },
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 
 import { NodeEditor, TaskEditor } from './record-editors.js';
@@ -110,6 +125,37 @@ describe('NodeEditor (#631, Р5)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Папка' }));
     expect(await screen.findByText('Тендер УП')).toBeTruthy();
     expect(screen.queryByText('Папка 1')).toBeNull();
+  });
+
+  it('filterTree: фильтрует проекты на 1-м шаге и запрашивает папки через useFilteredProjectFolders (#1749)', async () => {
+    const onCommit = vi.fn();
+    render(
+      <NodeEditor
+        definition={{
+          ...definition,
+          settings: {
+            filterTree: {
+              kind: 'group',
+              logic: 'and',
+              items: [{ kind: 'rule', field: 'project', op: 'eq', value: 'p-1' }],
+            },
+          },
+        }}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={onCommit}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Папка' }));
+    expect(await screen.findByText('Тендер УП')).toBeTruthy();
+    expect(screen.queryByText('Второй проект')).toBeNull();
+    fireEvent.click(screen.getByText('Тендер УП'));
+    fireEvent.click(await screen.findByText('Комплект АР'));
+    expect(onCommit).toHaveBeenCalledWith('n-filtered', [
+      expect.objectContaining({ kind: 'node', id: 'n-filtered', name: 'Комплект АР' }),
+    ]);
   });
 });
 

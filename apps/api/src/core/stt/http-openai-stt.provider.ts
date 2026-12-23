@@ -90,6 +90,10 @@ export class HttpOpenAiSttProvider implements SttProvider {
     private readonly fetchFn: typeof fetch = fetch,
     private readonly limiter: SttLimiter = new SttLimiter(),
   ) {
+    const parsedUrl = new URL(config.baseUrl);
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new Error(`STT baseUrl must use http: or https: protocol (got ${parsedUrl.protocol})`);
+    }
     this.endpointUrl = `${config.baseUrl.replace(/\/+$/, '')}/v1/audio/transcriptions`;
     this.authToken = config.authToken;
     this.model = config.model;
@@ -138,6 +142,7 @@ export class HttpOpenAiSttProvider implements SttProvider {
       headers,
       body: form,
       signal: AbortSignal.timeout(this.timeoutMs),
+      redirect: 'error',
     });
 
     if (!response.ok) {

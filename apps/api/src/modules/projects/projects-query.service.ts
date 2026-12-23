@@ -12,6 +12,7 @@ import {
 
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import {
   FILTER_ACTOR_RESOLVER,
   type FilterActorResolver,
@@ -39,12 +40,20 @@ import {
   attachProjectActionFlags,
   ProjectHoldersRepository,
 } from './holders/project-holders.repository.js';
+import { attachProjectPinFlags, ProjectPinsRepository } from './holders/project-pins.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { buildProjectListFilter } from './projects-where.helper.js';
 import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
 
 const historyCursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
-const activityCursorSchema = z.object({ at: z.iso.datetime(), id: z.uuid() });
+const nonZeroYearDatetime = z.iso
+  .datetime()
+  .refine((value) => !value.startsWith('0000-'), { message: 'Invalid year in cursor timestamp' });
+const activityCursorSchema = z.object({
+  at: nonZeroYearDatetime,
+  id: z.uuid(),
+  pinnedAt: nonZeroYearDatetime.nullable().optional(),
+});
 const offsetCursorSchema = z.object({ offset: z.number().int().min(0).max(100_000) });
 
 /**
@@ -68,6 +77,7 @@ export class ProjectsQueryService {
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
+    @Optional() private readonly pinsRepo?: ProjectPinsRepository,
   ) {}
 
   async list(
@@ -99,6 +109,12 @@ export class ProjectsQueryService {
         ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
         : requestedStages;
 
+    const seeAll = user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
+    const mine = new Set(myProjectIds);
+    const loadHiddenProjectIds =
+      !seeAll && typeof this.repo.secretProjectIds === 'function'
+        ? async () => (await this.repo.secretProjectIds()).filter((id) => !mine.has(id))
+        : undefined;
     const treeResult =
       query.viewId || query.filterTree
         ? await buildProjectTreeWhereSql(user, query, {
@@ -106,6 +122,7 @@ export class ProjectsQueryService {
             customFields: this.customFields,
             actorResolver: this.actorResolver,
             workflowBridge: this.workflowBridge,
+            ...(loadHiddenProjectIds ? { loadHiddenProjectIds } : {}),
           })
         : undefined;
     // Если в `filterTree`/`viewId` есть явное правило по `archived`, не обрезаем архив базовым `archived=exclude` (I2).
@@ -117,7 +134,7 @@ export class ProjectsQueryService {
     const filter = {
       ...buildProjectListFilter({
         userId: user.id,
-        seeAll: user.permissions.includes(Permission.PROJECT_VIEW_SECRET),
+        seeAll,
         myProjectIds,
         query: effectiveQuery,
         sortBy,
@@ -125,6 +142,7 @@ export class ProjectsQueryService {
         orderedStageIds,
         expandedStageIds,
       }),
+      ...(this.pinsRepo ? { pinUserId: user.id } : {}),
       ...(treeResult?.sql ? { treeWhereSql: treeResult.sql } : {}),
     };
 
@@ -133,7 +151,13 @@ export class ProjectsQueryService {
         ? { kind: 'activity', ...decodeCursor(query.cursor, activityCursorSchema) }
         : { kind: 'offset', ...decodeCursor(query.cursor, offsetCursorSchema) }
       : null;
-    const rows = await this.repo.findPage(filter, cursor, query.limit);
+    const { rows, pinnedAtMap } =
+      this.pinsRepo && typeof this.repo.findPageWithPins === 'function'
+        ? await this.repo.findPageWithPins(filter, cursor, query.limit)
+        : {
+            rows: await this.repo.findPage(filter, cursor, query.limit),
+            pinnedAtMap: new Map<string, string>(),
+          };
     const page = rows.slice(0, query.limit);
     const pageIds = page.map((row) => row.id);
     const [participants, heldMap] = await Promise.all([
@@ -148,12 +172,17 @@ export class ProjectsQueryService {
         viewer: user,
       })),
     );
-    const items = attachProjectActionFlags(mapped, heldMap);
+    const items = attachProjectPinFlags(attachProjectActionFlags(mapped, heldMap), pinnedAtMap);
     const last = page[page.length - 1];
     let nextCursor: string | null = null;
     if (rows.length > query.limit && last) {
       if (useKeyset) {
-        nextCursor = encodeCursor({ at: last.updatedAt.toISOString(), id: last.id });
+        const lastPinnedAt = pinnedAtMap.get(last.id);
+        nextCursor = encodeCursor({
+          at: last.updatedAt.toISOString(),
+          id: last.id,
+          ...(this.pinsRepo ? { pinnedAt: lastPinnedAt ?? null } : {}),
+        });
       } else {
         const currentOffset = cursor?.kind === 'offset' ? cursor.offset : 0;
         nextCursor = encodeCursor({ offset: currentOffset + page.length });
@@ -186,8 +215,18 @@ export class ProjectsQueryService {
   async detailOf(user: AuthUser, row: { id: string }): Promise<ProjectDetail> {
     const fresh = await this.repo.findById(row.id);
     if (!fresh) throw DomainException.notFound('Project not found');
-    const participants = await this.participantsRepo.rowsOfProject(row.id);
-    return this.mapper.toDetail({ row: fresh, participants, viewer: user });
+    const [participants, pinnedMap] = await Promise.all([
+      this.participantsRepo.rowsOfProject(row.id),
+      this.pinsRepo?.pinnedMapForUser(user.id, [row.id]) ??
+        Promise.resolve(new Map<string, Date>()),
+    ]);
+    const detail = await this.mapper.toDetail({ row: fresh, participants, viewer: user });
+    const pinnedAt = pinnedMap.get(row.id);
+    return {
+      ...detail,
+      isPinned: pinnedAt !== undefined,
+      pinnedAt: pinnedAt ? pinnedAt.toISOString() : null,
+    };
   }
 
   /** История проекта (вкладка «История»): страница outbox-событий агрегата (I9). */
@@ -229,6 +268,9 @@ export class ProjectsQueryService {
   private async assertVisible(user: AuthUser, id: string) {
     const row = await this.repo.findById(id);
     if (!row) throw DomainException.notFound('Project not found');
+    if (AiPrivacyContext.shouldExcludeConfidential() && row.visibility !== 'open') {
+      throw DomainException.notFound('Project not found');
+    }
     if (row.visibility === 'secret') {
       const mine = await this.participantsRepo.hasRow(id, user.id);
       if (!mine && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {

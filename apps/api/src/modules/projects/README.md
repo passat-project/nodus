@@ -69,7 +69,7 @@
 участником и кто потеряет доступ. `secret→open` в той же транзакции снимает
 ручных участников `member` (состав открытого живёт из задач) и немедленно
 пересчитывает из живых задач.
-`membersCount`/`membersPreview` — участники БЕЗ наблюдателей;
+`membersCount`/`membersPreview` — только действующие (`status = 'active'`) участники БЕЗ наблюдателей (#1686); уволенные остаются во вкладке «Участники» с бейджем «Уволен»;
 наблюдатели — отдельное поле карточки (`observers`). Секретный: задачи состав не
 расширяют конструктивно — в задачу нельзя назначить (любой ролью, включая
 наблюдателя) того, кто не состоит в проекте (`assertMembersAllowed` → 422
@@ -113,6 +113,7 @@ previousClientId для crm-проекции, `status` при статусном
 - **Проекция `project_action_holders`** (`holders/project-holders.service.ts`): хранит пары `(project_id, user_id)` руководства, от которого ждут нажатия **созревшей ручной вехи схемы** (к переходу сведены связи задач, веха не `autoApply`, и все входящие задачи завершены). Проекты без схемы и стадии с незавершёнными задачами держателей не создают. Отсчёт 24ч до красного уровня идёт от `project_action_holders.created_at` (момента созревания вехи). При изменении состава эмитит `project.holders_changed`.
 - **`GET /projects/counters`** (`ProjectCountersService`): возвращает `{ actionRequired, buckets }` — красный при ожидании ручной кнопки дольше `COUNTER_THRESHOLDS.PROJECT_MANUAL_STEP_STALE_HOURS`, серый в срок, точка при автосмене стадии (`projects.last_stage_change_via = 'automation'`) до просмотра.
 - **`POST /projects/:id/view`** (`project_views`): 204 после проверки видимости (секретный без доступа — 404), гасит серую точку автосмены стадии. В `GET /projects` доступен фильтр `actionRequired=true` и признак строки `requiresMyAction`.
+- **Личные закрепления (`project_pins`)**: `POST /projects/:id/pin` и `DELETE /projects/:id/pin` (204, идемпотентны, проверка видимости без оракула для секретных, I8) хранят пары `(project_id, user_id)` отдельно от `project_views`. `GET /projects` всегда поднимает закреплённые проекты текущего пользователя наверх (по `pinned_at DESC`, затем активная сортировка; keyset-курсор включает `pinnedAt`), а DTO списка и карточки несут `isPinned` и `pinnedAt`.
 
 ## Дерево проекта (#467, ADR-0030 «Дополнение»)
 
@@ -256,7 +257,9 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   `refs`, а также расширение #456/#1510 (`userProjectStates` c `membersCount`, `nodeInfo`, `nodeRefs`,
   `projectStatus`, `lockNodeStructureForChat`) для вкладки «Проекты», общей
   «Ленты», панели «О проекте» и ленивых чатов папок `project_node`. `roster(projectId, tx?)`
-  принимает соединение транзакции (AUD-022, #866). Выключенный флаг — нейтрален.
+  и `canPost(projectId, actor, tx?)` принимают соединение транзакции (AUD-022, #866, #1711),
+  а `roster` дополнительно фильтрует неактивных сотрудников и отдаёт флаг `managerActive`
+  (мапперы вынесены в `ports/project-reader.mappers.ts`). Выключенный флаг — нейтрален.
 - `CHAT_NODE_READER` (живёт в изолированном `ChatNodePortsModule` без циклов DI,
   #456): `hasLiveMessages(nodeId, tx)` — используется в `ProjectStructureService.remove`
   под `lockStructure`, чтобы вернуть `409 PROJECT_NODE_NOT_EMPTY` для папки с

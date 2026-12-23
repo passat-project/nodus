@@ -1,25 +1,23 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  ErrorCode,
   SEARCH_LIMITS,
   type AuthUser,
-  type EntityMentionKind,
   type MentionSuggestionsResponse,
-  type SearchLetterHit,
   type SearchMode,
-  type SearchProjectHit,
-  type SearchProjectNodeHit,
   type SearchRequest,
   type SearchResponse,
   type SearchSourceType,
-  type SearchTaskHit,
 } from '@nodus/contracts';
 
+import { DomainException } from '../../core/errors/domain-exception.js';
 import type { AiSearchInteractivePriority } from '../../core/ports/ai-search-priority-gate.port.js';
 import {
   KB_VISIBILITY_READER,
   type KbVisibilityReader,
 } from '../../core/ports/kb-visibility.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import {
   CHAT_MEMBERSHIP_READER,
   type ChatMembershipReader,
@@ -32,11 +30,17 @@ import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-re
 import { SearchAnalyticsRepository } from './search-analytics.repository.js';
 import { decodeSearchCursor, encodeSearchCursor } from './search-cursor.js';
 import {
+  groupMentionSuggestionHits,
   hydrateSearchHits,
+  MENTION_SUGGESTION_KINDS,
   parseSearchFrom,
   parseSearchToExclusive,
 } from './search-hits-hydrator.helper.js';
-import { SearchRepository, type SearchResultRow } from './search.repository.js';
+import {
+  SearchRepository,
+  type SearchResultPage,
+  type SearchResultRow,
+} from './search.repository.js';
 import { SearchSemanticService } from './search-semantic.service.js';
 import type { SearchSqlParams } from './search-query.sql.js';
 import { likePrefixPattern, digitsOf } from './search-text.js';
@@ -45,14 +49,6 @@ import { SearchVisibilityService } from './search-visibility.service.js';
 /** TTL проверки «проекция пуста» (#952 Р15): сигнал «бэкфилл не прогнан»,
  *  а не «ничего не найдено»; рестарт/бэкфилл подхватываются за минуту. */
 const INDEX_EMPTY_TTL_MS = 60_000;
-
-/** Типы сущностей, возвращаемые в подсказках `++`/`@@` и окна «Ссылка» (#1395). */
-const MENTION_SUGGESTION_KINDS: readonly EntityMentionKind[] = [
-  'task',
-  'letter',
-  'project',
-  'project_node',
-];
 
 /**
  * Поиск по порталу (#952): видимость → три ноги → имена → DTO → аналитика.
@@ -113,6 +109,8 @@ export class SearchService {
       nextCursor: null,
       total: 0,
       totalCapped: false,
+      facets: { types: {} as Record<string, number> },
+      hint: null as SearchResponse['hint'],
       mode: effectiveMode as 'semantic' | 'instant',
       semanticAvailable,
       ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
@@ -120,7 +118,6 @@ export class SearchService {
     if (indexEmpty || types.length === 0) {
       return this.finish(actor, request, startedAt, {
         ...emptyBase,
-        facets: { types: {} },
         hint: indexEmpty ? 'index_empty' : null,
       });
     }
@@ -129,10 +126,10 @@ export class SearchService {
       ? (precomputedProjects ?? (await this.projects.viewScopeFor(actor)).visibleProjectIds)
       : [];
     if (request.projectId && !visibleProjectIds.includes(request.projectId)) {
+      const zeroFacets = Object.fromEntries(enabledTypes.map((type) => [type, 0]));
       return this.finish(actor, request, startedAt, {
         ...emptyBase,
-        facets: { types: Object.fromEntries(enabledTypes.map((type) => [type, 0])) },
-        hint: null,
+        facets: { types: zeroFacets },
       });
     }
     const effectiveBoostProjectId =
@@ -144,9 +141,15 @@ export class SearchService {
       !restrictToKbSpaces &&
       !request.conversationId &&
       (enabledTypes.includes('letter') || enabledTypes.includes('project'));
-    const [counterpartyIds, instantHasTerms] = await Promise.all([
+    const effectiveExcludeConfidential =
+      request.excludeConfidential === true || AiPrivacyContext.shouldExcludeConfidential();
+    const needSecretGuard = effectiveExcludeConfidential || requestedMode === 'semantic';
+    const [counterpartyIds, instantHasTerms, secretProjectIds] = await Promise.all([
       needCounterparties ? this.counterparties.searchIds(request.q, 20) : Promise.resolve([]),
       requestedMode === 'instant' ? this.repo.hasSearchTerms(request.q) : Promise.resolve(null),
+      needSecretGuard && this.projects.allSecretProjectIds
+        ? this.projects.allSecretProjectIds()
+        : Promise.resolve<string[]>([]),
     ]);
     const baseSqlParams: SearchSqlParams = {
       q: request.q,
@@ -160,7 +163,8 @@ export class SearchService {
       boostProjectId: effectiveBoostProjectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
-      excludeConfidential: request.excludeConfidential === true,
+      excludeConfidential: effectiveExcludeConfidential,
+      ...(secretProjectIds.length > 0 ? { secretProjectIds } : {}),
       from: request.from ? parseSearchFrom(request.from) : undefined,
       toExclusive: request.to ? parseSearchToExclusive(request.to) : undefined,
       counterpartyIds,
@@ -175,21 +179,11 @@ export class SearchService {
         const semanticOutcome = await this.semantic.search(baseSqlParams, signal, priority);
         // Клиент закрыл соединение: не тратим БД/порты на fallback и не пишем фантомную аналитику.
         if (signal?.aborted) {
-          return {
-            items: [],
-            nextCursor: null,
-            total: 0,
-            totalCapped: false,
-            facets: { types: {} },
-            tookMs: Math.max(0, Date.now() - startedAt),
-            hint: null,
-            mode: requestedMode,
-            semanticAvailable,
-          };
+          return { ...emptyBase, mode: requestedMode, tookMs: Math.max(0, Date.now() - startedAt) };
         }
         if (!semanticOutcome.degraded) {
           const rows = semanticOutcome.rows.slice(0, request.limit);
-          const items = await this.toHits(actor, rows, request.q);
+          const items = await this.toHits(actor, rows, request.q, enabledTypes);
           return this.finish(actor, request, startedAt, {
             items,
             nextCursor:
@@ -212,25 +206,34 @@ export class SearchService {
     const hasTerms = instantHasTerms ?? (await this.repo.hasSearchTerms(request.q));
     if (!hasTerms) {
       return this.finish(actor, request, startedAt, {
-        items: [],
-        nextCursor: null,
-        total: 0,
-        totalCapped: false,
-        facets: { types: {} },
+        ...emptyBase,
         hint: 'stopwords',
         mode: 'instant',
-        semanticAvailable,
         ...(degradedToInstant ? { degradedToInstant: true } : {}),
       });
     }
 
     // При деградации semantic → instant сбрасываем семантический курсор (шкалы скоринга несовместимы, #1264).
     const instantParams = degradedToInstant ? { ...baseSqlParams, cursor: null } : baseSqlParams;
-    const page = await this.repo.search(instantParams);
+    let page: SearchResultPage;
+    try {
+      page = await this.repo.search(instantParams);
+    } catch (error) {
+      // Фиксируем `SEARCH_TIMEOUT` в `search_queries` с `hint = 'timeout'` (best-effort) до проброса 504 (#1774).
+      if (error instanceof DomainException && error.code === ErrorCode.SEARCH_TIMEOUT) {
+        this.analytics.record(actor, request, {
+          total: 0,
+          tookMs: Math.max(0, Date.now() - startedAt),
+          hint: 'timeout',
+          mode: 'instant',
+        });
+      }
+      throw error;
+    }
     const counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
     const matched = types.reduce((sum, type) => sum + (counts.get(type) ?? 0), 0);
     const rows = page.rows.slice(0, request.limit);
-    const items = await this.toHits(actor, rows, request.q);
+    const items = await this.toHits(actor, rows, request.q, enabledTypes);
 
     return this.finish(actor, request, startedAt, {
       items,
@@ -260,24 +263,19 @@ export class SearchService {
     projectId?: string,
     onlyProject = false,
   ): Promise<MentionSuggestionsResponse> {
-    const groups: MentionSuggestionsResponse['groups'] = {
-      task: [],
-      letter: [],
-      project: [],
-      project_node: [],
-    };
+    const empty = (): MentionSuggestionsResponse => ({ groups: groupMentionSuggestionHits([]) });
     const vis = await this.visibility.build(actor);
     const enabledMentionTypes = MENTION_SUGGESTION_KINDS.filter((kind) =>
       vis.enabledTypes.includes(kind),
     );
-    if (enabledMentionTypes.length === 0) return { groups };
+    if (enabledMentionTypes.length === 0) return empty();
 
     const visibleProjectIds = projectId
       ? (vis.visibleProjectIds ?? (await this.projects.viewScopeFor(actor)).visibleProjectIds)
       : [];
     const effectiveProjectId =
       projectId && visibleProjectIds.includes(projectId) ? projectId : null;
-    if (onlyProject && projectId && !effectiveProjectId) return { groups };
+    if (onlyProject && projectId && !effectiveProjectId) return empty();
 
     const rows = await this.repo.findMentionSuggestions({
       visibility: vis.sql,
@@ -285,16 +283,10 @@ export class SearchService {
       projectId: effectiveProjectId,
       onlyProject: Boolean(onlyProject && effectiveProjectId),
     });
-    if (rows.length === 0) return { groups };
-
-    const hits = await this.toHits(actor, rows, '');
-    for (const hit of hits) {
-      if (hit.type === 'task') groups.task.push(hit as SearchTaskHit);
-      else if (hit.type === 'letter') groups.letter.push(hit as SearchLetterHit);
-      else if (hit.type === 'project') groups.project.push(hit as SearchProjectHit);
-      else if (hit.type === 'project_node') groups.project_node.push(hit as SearchProjectNodeHit);
-    }
-    return { groups };
+    if (rows.length === 0) return empty();
+    return {
+      groups: groupMentionSuggestionHits(await this.toHits(actor, rows, '', enabledMentionTypes)),
+    };
   }
 
   /** Ответ + best-effort аналитика (сбой записи не ломает выдачу, Р13). */
@@ -322,15 +314,21 @@ export class SearchService {
     actor: AuthUser,
     rows: readonly SearchResultRow[],
     query: string,
+    enabledTypes?: readonly SearchSourceType[],
   ): Promise<SearchResponse['items']> {
-    const deps = {
-      repo: this.repo,
-      projects: this.projects,
-      counterparties: this.counterparties,
-      users: this.users,
-      chat: this.chat,
-      kb: this.kb,
-    };
-    return hydrateSearchHits(deps, actor, rows, query);
+    return hydrateSearchHits(
+      {
+        repo: this.repo,
+        projects: this.projects,
+        counterparties: this.counterparties,
+        users: this.users,
+        chat: this.chat,
+        kb: this.kb,
+      },
+      actor,
+      rows,
+      query,
+      enabledTypes,
+    );
   }
 }

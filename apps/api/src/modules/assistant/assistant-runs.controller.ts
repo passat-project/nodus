@@ -6,10 +6,11 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   Sse,
   type MessageEvent,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { assistantRunSchema, Permission, type AssistantRun } from '@nodus/contracts';
 import type { AuthUser } from '@nodus/contracts';
 import { map, type Observable } from 'rxjs';
@@ -23,7 +24,17 @@ import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { AssistantRunsService } from './assistant-runs.service.js';
-import type { RunEvent } from './run-bus.service.js';
+import { MAX_EVENT_SEQ, type RunEvent } from './run-bus.service.js';
+
+/** Строгий разбор `Last-Event-ID` в неотрицательное целое PostgreSQL INT4 (иначе 0). */
+function parseLastEventId(raw: string | undefined): number {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!/^\d{1,10}$/.test(trimmed)) return 0;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_EVENT_SEQ) return 0;
+  return parsed;
+}
 
 /** Path-параметр: не-UUID — 400 `VALIDATION_FAILED`, не 500 из Prisma. */
 const uuidPipe = new ZodValidationPipe(z.uuid());
@@ -48,13 +59,16 @@ export class AssistantRunsController {
   @Header('Cache-Control', 'no-cache, no-transform')
   @Header('X-Accel-Buffering', 'no')
   @ApiOperation({ summary: 'Поток событий прогона (SSE): дельты, вызовы, финал' })
-  @ApiErrors(401, 403, 404)
+  @ApiQuery({ name: 'lastEventId', required: false, type: String })
+  @ApiErrors(401, 403, 404, 429)
   async stream(
     @GetUser() user: AuthUser,
     @Param('runId', uuidPipe) runId: string,
-    @Headers('last-event-id') lastEventId: string | undefined,
+    @Headers('last-event-id') lastEventIdHeader: string | undefined,
+    @Query('lastEventId') lastEventIdQuery?: string,
   ): Promise<Observable<MessageEvent>> {
-    const stream = await this.runs.stream(user, runId, Number(lastEventId ?? 0));
+    const seq = parseLastEventId(lastEventIdHeader ?? lastEventIdQuery);
+    const stream = await this.runs.stream(user, runId, seq);
     return stream.pipe(
       map((event: RunEvent): MessageEvent => ({
         id: String(event.seq),

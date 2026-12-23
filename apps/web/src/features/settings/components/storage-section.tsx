@@ -161,6 +161,7 @@ export function StorageSection() {
               <StorageTrashView
                 rows={s.trashRows}
                 totalBytes={trashTotalBytes}
+                filterResetKey={`${s.search.q ?? ''}|${s.search.reason ?? ''}`}
                 isLoading={s.trashQuery.isPending && s.trashRows.length === 0}
                 isError={s.trashQuery.isError}
                 onRetry={() => void s.trashQuery.refetch()}
@@ -178,9 +179,11 @@ export function StorageSection() {
               />
             ) : (
               <StorageFilesView
+                key={s.section}
                 viewKey={STORAGE_FILES_VIEW_KEY}
                 columns={fileCols}
                 rows={s.fileRows}
+                filterResetKey={`${s.section}|${s.effectiveSource ?? ''}|${s.search.category ?? ''}|${s.search.ownerId ?? ''}|${s.search.q ?? ''}|${s.search.minBytes ?? ''}|${s.search.olderDays ?? ''}|${s.fileSort}`}
                 isLoading={s.filesQuery.isPending && s.fileRows.length === 0}
                 isError={s.filesQuery.isError}
                 onRetry={() => void s.filesQuery.refetch()}

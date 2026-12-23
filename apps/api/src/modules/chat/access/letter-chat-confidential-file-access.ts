@@ -45,4 +45,31 @@ export class LetterChatConfidentialFileAccess implements FileAccessContributor {
       : await this.letters.textDeniedLetterIds(letterIds);
     return denied.size > 0;
   }
+
+  /** Батчевая проверка приватности пачки файлов вложений бесед писем без N+1 (W11-08, #1709). */
+  async textDeniedFileIds(
+    fileIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return new Set();
+    if (typeof this.repository.letterIdsByFileIds !== 'function') {
+      const denied = new Set<string>();
+      for (const id of unique) {
+        if (await this.isTextDenied(id, tx)) denied.add(id);
+      }
+      return denied;
+    }
+    const byFile = await this.repository.letterIdsByFileIds(unique, tx);
+    if (byFile.size === 0) return new Set();
+    const allLetterIds = [...new Set([...byFile.values()].flat())];
+    const deniedLetters = tx
+      ? await this.letters.textDeniedLetterIds(allLetterIds, tx)
+      : await this.letters.textDeniedLetterIds(allLetterIds);
+    const result = new Set<string>();
+    for (const [fileId, letterIds] of byFile) {
+      if (letterIds.some((id) => deniedLetters.has(id))) result.add(fileId);
+    }
+    return result;
+  }
 }

@@ -1,7 +1,7 @@
 import type { Redis } from 'ioredis';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createTokenRevokedChecker } from './revoked.js';
+import { createTokenRevokedChecker, LocalRevocationCache } from './revoked.js';
 
 /** Стоп-лист access-токенов gateway (#101): тот же ключ, что пишет API. */
 describe('createTokenRevokedChecker', () => {
@@ -48,5 +48,31 @@ describe('createTokenRevokedChecker', () => {
     const started = Date.now();
     await expect(checker(null, { hang: true }).check('u1', 1)).resolves.toBe(false);
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('W1-04: проверяет отзыв одиночной сессии sid через MGET', async () => {
+    const mget = vi.fn(async () => [null, '1']);
+    const check = createTokenRevokedChecker({ status: 'ready', mget } as unknown as Redis);
+    await expect(check('USER-1', 1000, 'SID-1')).resolves.toBe(true);
+    expect(mget).toHaveBeenCalledWith(
+      'nodus:auth:revoked-before:user-1',
+      'nodus:auth:revoked-sid:sid-1',
+    );
+  });
+
+  it('W1-07/W1-04: LocalRevocationCache немедленно блокирует отозванных userId и sid с TTL', () => {
+    const cache = new LocalRevocationCache();
+    const t0 = 1_000_000;
+    cache.markUserRevoked('USER-1', 500, t0);
+    cache.markSessionRevoked('SID-1', t0);
+
+    expect(cache.isRevoked('user-1', 500, null, t0 + 1000)).toBe(true);
+    expect(cache.isRevoked('user-1', 501, null, t0 + 1000)).toBe(false);
+    expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 1000)).toBe(true);
+    // В пределах 16 мин (TTL access-JWT + запас) watermark активен, после истечения очищается.
+    expect(cache.isRevoked('user-1', 500, null, t0 + 61_000)).toBe(true);
+    expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 61_000)).toBe(true);
+    expect(cache.isRevoked('user-1', 500, null, t0 + 961_000)).toBe(false);
+    expect(cache.isRevoked('user-2', 999, 'sid-1', t0 + 961_000)).toBe(false);
   });
 });

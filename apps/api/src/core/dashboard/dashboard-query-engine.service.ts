@@ -1,5 +1,13 @@
-import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import type { Redis } from 'ioredis';
 import {
   DASHBOARD_METRIC_CATALOG,
   ErrorCode,
@@ -7,7 +15,6 @@ import {
   type BiBuilderEntitySchemaMeta,
   type BiBuilderRegistryOption,
   type BiBuilderSchemaResponse,
-  type BiEntity,
   type DashboardSourceKind,
   type DashboardSourcesResponse,
   type DrilldownQueryBody,
@@ -18,78 +25,100 @@ import {
 
 import { DomainException } from '../errors/domain-exception.js';
 import { DashboardSourceRegistry } from '../ports/dashboard-source.registry.js';
+import { runRedisCommand } from '../redis/redis-command.js';
+import { duplicateRedisClient } from '../redis/redis-connection.js';
+import { REDIS_CLIENT } from '../redis/redis.module.js';
+import { entityToSourceKind, resolveQuerySource } from './dashboard-source-routing.js';
+
+export { entityToSourceKind, resolveQuerySource };
 
 const CACHE_TTL_MS = 10_000;
 const CACHE_MAX_ENTRIES = 400;
 
-/** Маппинг сущности No-Code BI-конструктора в домен-источник провайдера. */
-export function entityToSourceKind(entity: BiEntity): DashboardSourceKind {
-  switch (entity) {
-    case 'tasks':
-    case 'time_entries':
-      return 'tasks';
-    case 'projects':
-    case 'folders':
-      return 'projects';
-    case 'registry_rows':
-      return 'registries';
-    case 'letters':
-      return 'correspondence';
-    case 'transitions':
-      return 'workflows';
-    case 'users':
-      return 'directory';
-    case 'absences':
-      return 'absences';
-    case 'counterparties':
-      return 'crm';
-    case 'files':
-      return 'files';
-    case 'kb_pages':
-      return 'kb';
-  }
-}
-
-/** Определяет домен-источник по виду запроса виджета (`preset` или `builder`). */
-export function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind {
-  switch (query.kind) {
-    case 'news_feed':
-      return 'chat';
-    case 'absences_today':
-      return 'absences';
-    case 'birthdays':
-      return 'directory';
-    case 'calendar_today':
-      return 'calendar';
-    case 'pivot':
-    case 'table':
-      return entityToSourceKind(query.builderQuery.entity);
-    case 'kpi':
-    case 'chart':
-    case 'leaderboard':
-      return query.builderQuery ? entityToSourceKind(query.builderQuery.entity) : query.source;
-  }
-}
+/** Канал Redis Pub/Sub для межпроцессной инвалидации кэша BI-виджетов на всех репликах API. */
+export const DASHBOARD_WIDGET_CACHE_INVALIDATE_CHANNEL = 'nodus:dashboard-widget-cache:invalidate';
 
 /**
  * Общий движок вычисления BI-виджетов Главной и раздела «Отчёты» (#1201, #1466, ADR-0058):
  * - маршрутизирует запросы в доменные `DashboardSourceProvider` через `DashboardSourceRegistry`;
- * - поддерживает per-actor 10-секундный кэш со singleflight и эпохой инвалидации;
- * - изолирует таймауты (`57014`) на уровне одного виджета, не роняя весь отчёт;
- * - предоставляет `getSources`, `getBuilderSchema` и живой `drillDown` поверх RLS.
+ * - проверяет доступность модуля (`provider.isAvailable()`, I10) ДО чтения кэша и не кэширует `module_disabled`;
+ * - синхронизирует сброс кэша между репликами API через Redis Pub/Sub;
+ * - изолирует таймауты (`57014`) на уровне одного виджета и предоставляет живой `drillDown` поверх RLS.
  */
 @Injectable()
-export class DashboardQueryEngineService {
+export class DashboardQueryEngineService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(DashboardQueryEngineService.name);
+  private readonly instanceId = randomUUID();
+  private subClient: Redis | null = null;
+  private destroyed = false;
+  private hasConnectedOnce = false;
+
   private widgetEpoch = 0;
   /** Per-source счётчик эпох: не даёт `inFlight`-запросу записать устаревший снимок после частичного сброса. */
   private readonly sourceEpochs = new Map<DashboardSourceKind, number>();
   private readonly widgetCache = new Map<string, { value: WidgetQueryResult; expiresAt: number }>();
   private readonly widgetInFlight = new Map<string, Promise<WidgetQueryResult>>();
 
-  constructor(private readonly registry: DashboardSourceRegistry) {}
+  constructor(
+    private readonly registry: DashboardSourceRegistry,
+    @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
+  ) {}
 
-  /** Сброс кэша виджетов целиком или только для конкретного `sourceKind` (не вымывает BI-агрегаты). */
-  invalidateWidgetCache(sourceKind?: DashboardSourceKind): void {
+  /** Подписывается на межнодовый канал сброса кэша виджетов без блокировки старта. */
+  onModuleInit(): void {
+    if (this.destroyed || !this.redis || typeof this.redis.duplicate !== 'function') return;
+    try {
+      const sub = duplicateRedisClient(this.redis, 'api:dashboard-cache-sub');
+      this.subClient = sub;
+      sub.on('message', (channel: string, raw: string) => {
+        if (channel !== DASHBOARD_WIDGET_CACHE_INVALIDATE_CHANNEL) return;
+        this.handlePubSubMessage(raw);
+      });
+      sub.on('ready', () => {
+        if (this.destroyed) return;
+        if (this.hasConnectedOnce) {
+          this.invalidateWidgetCacheLocal();
+        }
+        this.hasConnectedOnce = true;
+        void this.subscribeChannel(sub);
+      });
+      if (sub.status === 'ready' || sub.status === undefined) {
+        this.hasConnectedOnce = true;
+        void this.subscribeChannel(sub);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось инициализировать Redis Pub/Sub для dashboard-cache: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      this.cleanupSubClient();
+    }
+  }
+
+  /** Корректно закрывает подписку Redis при остановке приложения. */
+  onModuleDestroy(): void {
+    this.destroyed = true;
+    this.cleanupSubClient();
+  }
+
+  /** Сброс кэша виджетов целиком или для конкретного `sourceKind` + рассылка другим репликам. */
+  invalidateWidgetCache(
+    sourceKind?: DashboardSourceKind,
+    opts: { localOnly?: boolean } = {},
+  ): void {
+    this.invalidateWidgetCacheLocal(sourceKind);
+    if (opts.localOnly || !this.redis || typeof this.redis.publish !== 'function') return;
+    const payload = JSON.stringify({ senderId: this.instanceId, sourceKind: sourceKind ?? null });
+    void runRedisCommand(this.redis, () =>
+      this.redis!.publish(DASHBOARD_WIDGET_CACHE_INVALIDATE_CHANNEL, payload),
+    ).catch((error: unknown) => {
+      this.logger.warn(
+        `Сбой публикации инвалидации dashboard-cache в Redis: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+
+  /** Локальный сброс кэша и singleflight без публикации в Redis. */
+  private invalidateWidgetCacheLocal(sourceKind?: DashboardSourceKind): void {
     if (!sourceKind) {
       this.widgetEpoch += 1;
       this.sourceEpochs.clear();
@@ -104,6 +133,44 @@ export class DashboardQueryEngineService {
     }
     for (const key of this.widgetInFlight.keys()) {
       if (key.includes(`:${prefix}`)) this.widgetInFlight.delete(key);
+    }
+  }
+
+  /** Разбирает входящее сообщение Pub/Sub и сбрасывает локальный кэш при сигнале другой реплики. */
+  private handlePubSubMessage(raw: string): void {
+    try {
+      const parsed = JSON.parse(raw) as {
+        senderId?: unknown;
+        sourceKind?: DashboardSourceKind | null;
+      };
+      if (parsed.senderId === this.instanceId) return;
+      this.invalidateWidgetCacheLocal(parsed.sourceKind ?? undefined);
+    } catch {
+      this.invalidateWidgetCacheLocal();
+    }
+  }
+
+  private async subscribeChannel(sub: Redis): Promise<void> {
+    if (this.destroyed || this.subClient !== sub) return;
+    try {
+      await sub.subscribe(DASHBOARD_WIDGET_CACHE_INVALIDATE_CHANNEL);
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось подписаться на канал dashboard-cache: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private cleanupSubClient(): void {
+    if (!this.subClient) return;
+    const sub = this.subClient;
+    this.subClient = null;
+    try {
+      sub.removeAllListeners('message');
+      sub.removeAllListeners('ready');
+      sub.disconnect();
+    } catch {
+      // Не мешаем штатному shutdown приложения при обрыве Redis.
     }
   }
 
@@ -161,15 +228,19 @@ export class DashboardQueryEngineService {
     return { entities: parts.flat(), registries: registryParts.flat() };
   }
 
-  /** Выполнение декларативного BI-запроса виджета от имени `actor` (I8). */
+  /** Выполнение декларативного BI-запроса виджета от имени `actor` (I8, I10). */
   async queryWidget(
     query: WidgetQueryBody,
     actor: AuthUser,
     options: { bypassCache?: boolean } = {},
   ): Promise<WidgetQueryResult> {
     const sourceKind = resolveQuerySource(query);
+    // Фиксируем эпохи синхронно ДО первого await, чтобы параллельная инвалидация
+    // во время `provider.isAvailable()` не позволила старому запросу попасть в новую эпоху inFlight.
+    const epochAtStart = this.widgetEpoch;
+    const sourceEpochAtStart = this.sourceEpochs.get(sourceKind) ?? 0;
     const provider = this.registry.get(sourceKind);
-    if (!provider) {
+    if (!provider || !(await provider.isAvailable())) {
       return {
         status: 'module_disabled',
         generatedAt: new Date().toISOString(),
@@ -178,13 +249,6 @@ export class DashboardQueryEngineService {
     }
 
     const runProvider = async (): Promise<WidgetQueryResult> => {
-      if (!(await provider.isAvailable())) {
-        return {
-          status: 'module_disabled',
-          generatedAt: new Date().toISOString(),
-          data: null,
-        };
-      }
       try {
         const isBuilder =
           query.kind === 'pivot' ||
@@ -220,8 +284,6 @@ export class DashboardQueryEngineService {
       return cached.value;
     }
 
-    const epochAtStart = this.widgetEpoch;
-    const sourceEpochAtStart = this.sourceEpochs.get(sourceKind) ?? 0;
     const inflightKey = `${epochAtStart}:${sourceEpochAtStart}:${cacheKey}`;
     const inflight = this.widgetInFlight.get(inflightKey);
     if (inflight) return inflight;
@@ -232,7 +294,8 @@ export class DashboardQueryEngineService {
         if (
           this.widgetEpoch === epochAtStart &&
           currentSourceEpoch === sourceEpochAtStart &&
-          value.status !== 'timeout'
+          value.status !== 'timeout' &&
+          value.status !== 'module_disabled'
         ) {
           if (this.widgetCache.size >= CACHE_MAX_ENTRIES) {
             const oldest = this.widgetCache.keys().next().value;

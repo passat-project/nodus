@@ -5,11 +5,13 @@ import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { DepartmentsController } from './departments.controller.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { DepartmentsService } from './departments.service.js';
 import { EmployeeFieldValuesCleanupHandler } from './events/employee-field-values-cleanup.handler.js';
+import { PasswordResetTokensRevocationHandler } from './events/password-reset-tokens-revocation.handler.js';
 import { InvitationExpiryJob } from './invitation-expiry.job.js';
 import { InvitationAcceptService } from './invitation-accept.service.js';
 import { InvitationThrottleService } from './invitation-throttle.service.js';
@@ -44,7 +46,11 @@ import { UsersService } from './users.service.js';
  * интегрируются событиями `directory.user.*` и `@nodus/contracts` (I3/I6).
  */
 @Module({
-  imports: [CustomFieldsPortsModule, forwardRef(() => ViewsPortsModule)],
+  imports: [
+    CustomFieldsPortsModule,
+    forwardRef(() => ProjectsPortsModule),
+    forwardRef(() => ViewsPortsModule),
+  ],
   controllers: [
     UsersController,
     DepartmentsController,
@@ -73,6 +79,7 @@ import { UsersService } from './users.service.js';
     // Уборка значений атрибутов сотрудников (#814): событие удаления
     // определения от custom-fields, колонка users.custom_fields — здесь (I3).
     EmployeeFieldValuesCleanupHandler,
+    PasswordResetTokensRevocationHandler,
     DepartmentsService,
     DepartmentsRepository,
     ManagerDerivationService,

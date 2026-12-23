@@ -97,4 +97,73 @@ describe('socket-client: комната беседы со счётчиком х�
       ).length,
     ).toBe(1);
   });
+
+  it('компенсирует conv:leave при гонке ack после ухода и поддерживает rejoinConversation (#1711)', async () => {
+    const { joinConversation, leaveConversation, rejoinConversation } =
+      await import('./socket-client.js');
+
+    let deferredAck!: (res: { ok?: boolean; error?: string }) => void;
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        if (ack) deferredAck = ack;
+      },
+    );
+    joinConversation('c-race');
+    leaveConversation('c-race');
+    deferredAck({ ok: true });
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:leave' && (p as { conversationId?: string })?.conversationId === 'c-race',
+      ).length,
+    ).toBe(2);
+
+    // Гонка: первый conv:join ещё в полёте (до ack forbidden), а клиент уже сделал rejoinConversation.
+    let staleForbiddenAck!: (res: { ok?: boolean; error?: string }) => void;
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        if (ack) staleForbiddenAck = ack;
+      },
+    );
+    joinConversation('c-rejoin-inflight');
+    rejoinConversation('c-rejoin-inflight');
+    // Запоздалый forbidden от первого запроса не должен выкинуть комнату новой генерации.
+    staleForbiddenAck({ ok: false, error: 'forbidden' });
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:join' &&
+          (p as { conversationId?: string })?.conversationId === 'c-rejoin-inflight',
+      ).length,
+    ).toBe(2);
+    leaveConversation('c-rejoin-inflight');
+
+    // После forbidden хост ещё держит refcount — rejoinConversation заново отправляет conv:join.
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        ack?.({ ok: false, error: 'forbidden' });
+      },
+    );
+    joinConversation('c-rejoin');
+    rejoinConversation('c-rejoin');
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:join' && (p as { conversationId?: string })?.conversationId === 'c-rejoin',
+      ).length,
+    ).toBe(2);
+    leaveConversation('c-rejoin');
+  });
 });

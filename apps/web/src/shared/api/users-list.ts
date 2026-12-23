@@ -4,6 +4,7 @@ import { PAGINATION_MAX_LIMIT } from '@nodus/contracts';
 import type { FilterGroup, Paginated, UserListItem } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { filterTreeHasRuleField } from '../custom-fields/filter-tree-sanitize.js';
 
 /** Справочник людей — ОДИН запрос на продукт, ключ shared (потребители:
  *  журнал сотрудников, фильтры и пикеры задач/проектов, палитра Ctrl+K).
@@ -26,7 +27,10 @@ export interface UsersListFilterParams {
  *  префиксом задевает и полный список, и поиски поверхностей. */
 export const usersKeys = {
   all: usersListKey,
-  search: (scope: UsersSearchScope, q: string) => [...usersListKey, scope, q] as const,
+  search: (scope: UsersSearchScope, q: string, filterKey = '') =>
+    filterKey
+      ? ([...usersListKey, scope, q, filterKey] as const)
+      : ([...usersListKey, scope, q] as const),
   filtered: (params: UsersListFilterParams) => [...usersListKey, 'filtered', params] as const,
 };
 
@@ -59,15 +63,24 @@ export async function fetchAllUsers(
 
 /** Поиск активных сотрудников для пикеров (серверный фильтр по ФИО/email —
  *  живой ввод не фильтрует полный справочник на каждый символ); пустой
- *  запрос — первая страница справочника. */
-export function useUsersSearch(search: string, options: { enabled?: boolean } = {}) {
+ *  запрос — первая страница справочника. Поддерживает `filterTree` (#1749). */
+export function useUsersSearch(
+  search: string,
+  options: { enabled?: boolean; filterTree?: FilterGroup | null } = {},
+) {
   const q = search.trim();
+  const filterKey = options.filterTree ? JSON.stringify(options.filterTree) : '';
+  const hasExplicitStatus = filterTreeHasRuleField(options.filterTree, 'status');
   return useQuery({
-    queryKey: usersKeys.search('search', q),
-    queryFn: () =>
-      api<Paginated<UserListItem>>(
-        `/directory/users?status=active&limit=30${q ? `&search=${encodeURIComponent(q)}` : ''}`,
-      ),
+    queryKey: usersKeys.search('search', q, filterKey),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: '30' });
+      // Не навязываем `status=active`, если `filterTree` явно фильтрует по статусу сотрудника (#1749).
+      if (!hasExplicitStatus) params.set('status', 'active');
+      if (q) params.set('search', q);
+      if (options.filterTree) params.set('filterTree', filterKey);
+      return api<Paginated<UserListItem>>(`/directory/users?${params}`, { signal });
+    },
     enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,
     staleTime: 2 * 60_000,

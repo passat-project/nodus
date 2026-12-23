@@ -1,6 +1,7 @@
 import type { ProjectNodeChatRef, ProjectRef, ProjectRole } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
  * Read-порт проектов для чужих модулей (ADR-0012, #52 Р11): задачи
@@ -54,9 +55,12 @@ export interface NumberProjectContexts {
   nodes: NumberNodeContext[];
 }
 
-export interface ProjectReader {
+export interface ProjectReader extends FilterTreeEvalCapability {
   /** Ссылки проектов, видимых актёру; невидимые — пропущены (без оракула). */
   refsFor(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]>;
+
+  /** Служебные ссылки проектов с эффективным шифром (без фильтра видимости — для индексации, #1774). */
+  refs?(ids: readonly string[]): Promise<ProjectRef[]>;
 
   /** Множества видимости задач актёра; флаг выключен — оба пусты. */
   viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope>;
@@ -196,6 +200,9 @@ export interface ProjectReader {
 
   /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */
   isProjectTypeActive?(typeId: string): Promise<boolean>;
+
+  /** Все ID секретных проектов (`visibility = 'secret'`) независимо от прав актёра и флага `projects` (fail-closed для ИИ-поиска, #1709). */
+  allSecretProjectIds?(tx?: TransactionClient): Promise<string[]>;
 }
 
 /** Краткое состояние проекта-участия для вкладки «Проекты» мессенджера (#456, #1510). */
@@ -226,13 +233,13 @@ export interface ProjectChatReader {
   roster(
     projectId: string,
     tx?: TransactionClient,
-  ): Promise<{ managerId: string; memberIds: string[] } | null>;
+  ): Promise<{ managerId: string; managerActive?: boolean; memberIds: string[] } | null>;
 
   /** Проект виден акту (участие или view_secret) — открытие канала. */
   canView(projectId: string, actor: ProjectActor): Promise<boolean>;
 
   /** Право публикации в канал: руководство проекта или project.channel.post. */
-  canPost(projectId: string, actor: ProjectActor): Promise<boolean>;
+  canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean>;
 
   /** Ссылки проектов для строк списка бесед (видимость гарантирует
    *  членство в беседе — здесь проверка не нужна). */

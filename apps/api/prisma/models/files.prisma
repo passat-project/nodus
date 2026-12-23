@@ -98,9 +98,12 @@ model FileUsageIndex {
   /// true для официальных зарегистрированных писем (LetterAttachment) —
   /// полностью заблокированы от удаления с экрана «Хранилище».
   locked           Boolean  @default(false)
-  /// true для конфиденциальных писем/сущностей — скрыты в списках без
-  /// права correspondence.view_confidential (но учтены в суммарном объёме).
+  /// true для конфиденциальных/чувствительных сущностей — суммарный флаг
+  /// (`cardinality(privacy_domains) > 0`). Детализация прав — в `privacyDomains`.
   confidential     Boolean  @default(false)
+  /// Раздельные домены приватности (#1709): `letter_confidential`, `secret_project`,
+  /// `private_task`, `personal_report`, `restricted_kb`.
+  privacyDomains   String[] @default([]) @map("privacy_domains")
   versionsBytes    BigInt   @default(0) @map("versions_bytes")
   derivativesBytes BigInt   @default(0) @map("derivatives_bytes")
   totalBytes       BigInt   @default(0) @map("total_bytes")

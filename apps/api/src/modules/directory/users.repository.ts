@@ -2,6 +2,10 @@ import { Injectable } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../core/database/like-pattern.js';
+import {
+  countJsonbMultiValuesSql,
+  normalizeJsonbSingleValuesSql,
+} from '../../core/database/jsonb-multi.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
@@ -293,6 +297,19 @@ export class UsersRepository {
       SELECT count(*)::bigint AS count FROM users WHERE jsonb_exists(custom_fields, ${fieldId})
     `;
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Число карточек сотрудников с > 1 значением в массиве атрибута (#1748). */
+  async countCustomFieldMultiValues(fieldId: string, tx?: TransactionClient): Promise<number> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ count: bigint }[]>(
+      countJsonbMultiValuesSql('users', fieldId),
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в карточках сотрудников при сужении `multiple` (#1748). */
+  async normalizeCustomFieldSingleValues(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await (tx ?? this.prisma).$executeRaw(normalizeJsonbSingleValuesSql('users', fieldId));
   }
 
   /** Уборка значений удалённого атрибута (#814) пачками: `jsonb - key` для

@@ -16,6 +16,7 @@ export function letterListSqlContext(
 ): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
+  const uuid = (expr: Prisma.Sql) => ({ expr, cast: 'uuid' as const });
   const num = (expr: Prisma.Sql) => ({ expr, cast: 'numeric' as const });
   const projectExpr =
     hiddenProjectIds.length > 0
@@ -27,25 +28,25 @@ export function letterListSqlContext(
     systemExpr: {
       regNumber: text(Prisma.sql`l.reg_number`),
       regDate: text(Prisma.sql`l.reg_date::text`),
-      correspondent: text(Prisma.sql`l.counterparty_id`),
+      correspondent: uuid(Prisma.sql`l.counterparty_id`),
       subject: text(Prisma.sql`l.subject`),
       sentAt: text(
         Prisma.sql`COALESCE(to_char(l.sent_at AT TIME ZONE ${companyTimeZone()}, 'YYYY-MM-DD'), l.their_date::text)`,
       ),
       createdAt: ts(Prisma.sql`l.created_at`),
       deadline: text(Prisma.sql`l.response_deadline::text`),
-      assignee: text(Prisma.sql`l.addressee_id`),
-      executor: text(Prisma.sql`l.executor_id`),
-      resolver: text(Prisma.sql`l.resolver_id`),
-      author: text(Prisma.sql`l.created_by`),
-      signedBy: text(Prisma.sql`l.signed_by_id`),
-      receiptMethod: text(Prisma.sql`l.receipt_method_id`),
-      sendMethod: text(Prisma.sql`l.send_method_id`),
+      assignee: uuid(Prisma.sql`l.addressee_id`),
+      executor: uuid(Prisma.sql`l.executor_id`),
+      resolver: uuid(Prisma.sql`l.resolver_id`),
+      author: uuid(Prisma.sql`l.created_by`),
+      signedBy: uuid(Prisma.sql`l.signed_by_id`),
+      receiptMethod: uuid(Prisma.sql`l.receipt_method_id`),
+      sendMethod: uuid(Prisma.sql`l.send_method_id`),
       assignmentsCount: num(Prisma.sql`l.assignments_total`),
       spentMinutes: num(Prisma.sql`l.assignments_spent_minutes`),
-      type: text(Prisma.sql`l.type_id`),
-      project: text(projectExpr),
-      stage: text(Prisma.sql`l.stage_id`),
+      type: uuid(Prisma.sql`l.type_id`),
+      project: uuid(projectExpr),
+      stage: uuid(Prisma.sql`l.stage_id`),
     },
     cfColumn: Prisma.sql`l.custom_fields`,
     idExpr: Prisma.sql`l.id`,

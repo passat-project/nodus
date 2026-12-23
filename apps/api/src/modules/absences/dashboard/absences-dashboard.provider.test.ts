@@ -248,4 +248,62 @@ describe('AbsencesDashboardProvider (#1201)', () => {
     const denied = await provider.executeBuilderQuery(query, restrictedViewer);
     expect(denied.status).toBe('no_access');
   });
+
+  it('drillDown: для builderQuery передаёт период, использует a."user_id" и не дублирует фильтр absenceType (W9-11)', async () => {
+    const { prisma, queries } = makePrismaSpy([{ cnt: 1, id: 'u1', title: 'Иван' }]);
+    const { provider } = makeProvider({ prisma });
+    const query: WidgetQueryBody = {
+      kind: 'chart',
+      source: 'absences',
+      metric: 'absences_by_type',
+      period: '30d',
+      builderQuery: {
+        entity: 'absences',
+        measures: [{ fn: 'count' }],
+        groupBy: { field: 'type' },
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+
+    await provider.drillDown(
+      { query, dimension: 'absenceType', bucketKey: 'vacation', limit: 20 },
+      managerViewer,
+    );
+
+    const countSql = queries[0]?.sql ?? '';
+    const dataSql = queries[1]?.sql ?? '';
+    expect(countSql).toContain('COUNT(DISTINCT a."user_id")');
+    expect(dataSql).toContain('SELECT DISTINCT ON (a."user_id")');
+    expect(countSql).toContain('a."start_date" >=');
+    expect(countSql).not.toContain('u."status" = \'active\'');
+    // bucketKey при наличии bq.groupBy не дублируется через extra.
+    const vacationMatches = (queries[0]?.values ?? []).filter((v) => v === 'vacation');
+    expect(vacationMatches.length).toBeLessThanOrEqual(2);
+  });
+
+  it('drillDown: для preset-виджетов Главной фильтрует активных сегодня и u."status" = active (W9-11)', async () => {
+    const { prisma, queries } = makePrismaSpy([{ cnt: 1, id: 'u1', title: 'Иван' }]);
+    const { provider } = makeProvider({ prisma });
+    const presetQuery: WidgetQueryBody = {
+      kind: 'chart',
+      source: 'absences',
+      metric: 'absences_by_type',
+      period: '30d',
+    };
+
+    await provider.drillDown(
+      { query: presetQuery, dimension: 'absenceType', bucketKey: 'vacation', limit: 20 },
+      viewer,
+    );
+
+    const countSql = queries[0]?.sql ?? '';
+    expect(countSql).toContain(`a."status" = 'confirmed'`);
+    expect(countSql).toContain('a."start_date" <=');
+    expect(countSql).toContain('a."end_date" IS NULL OR a."end_date" >=');
+    expect(countSql).toContain(`u."status" = 'active'`);
+    expect(countSql).toContain(`THEN 'other'`);
+    expect(queries[0]?.values).toContain('vacation');
+  });
 });

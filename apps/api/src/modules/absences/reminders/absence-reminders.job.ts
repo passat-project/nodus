@@ -45,6 +45,9 @@ export class AbsenceRemindersJob implements OnModuleInit, OnModuleDestroy {
       connection: this.connection,
       prefix: ABSENCE_REMINDERS_PREFIX,
     });
+    this.queue.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка очереди напоминаний отсутствий');
+    });
 
     try {
       await this.queue.upsertJobScheduler(

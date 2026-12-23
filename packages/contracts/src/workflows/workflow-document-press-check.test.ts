@@ -55,7 +55,7 @@ describe('checkPressRules (#434)', () => {
             ),
           ),
         ],
-        { category: 'letter', definitions: [{ id: FIELD, type: 'users' }] },
+        { category: 'letter', definitions: [{ id: FIELD, type: 'user' }] },
       ),
     ).toEqual([]);
   });

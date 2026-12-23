@@ -122,7 +122,15 @@ export class CounterRuleService {
    *  внутренний id в нём недопустим. */
   async assertInsertions(tx: TransactionClient, rule: NumberSeriesRule): Promise<void> {
     const definitions = await this.definitions.list(tx);
-    const segments = unsupportedNumberInsertions(rule, definitions);
+    const segments = unsupportedNumberInsertions(
+      rule,
+      definitions.map((d) => ({
+        number: d.number,
+        name: d.name,
+        type: d.type,
+        settings: (d.settings ?? {}) as { multiple?: boolean },
+      })),
+    );
     if (segments.length > 0) {
       throw new DomainException(
         ErrorCode.NUMBER_SEGMENT_UNSUPPORTED,

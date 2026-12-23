@@ -70,7 +70,12 @@ export const op = (
 });
 
 export const meta = (
-  ...fields: [number, FormulaFieldMeta['type']][]
+  ...fields: [number, FormulaFieldMeta['type'], boolean?][]
 ): { byNumber: Map<number, FormulaFieldMeta> } => ({
-  byNumber: new Map(fields.map(([number, type]) => [number, { number, type }])),
+  byNumber: new Map(
+    fields.map(([number, type, multiple]) => [
+      number,
+      { number, type, ...(multiple ? { multiple } : {}) },
+    ]),
+  ),
 });

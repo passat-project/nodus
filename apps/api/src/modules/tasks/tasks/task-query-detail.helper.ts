@@ -277,6 +277,7 @@ export async function buildTaskStagesSqlWhere(
   const filterSpec = taskFilterSqlSpec(
     new Map(defs.map((d) => [d.id, d])),
     buildStageFlagIndex(stageFlags),
+    viewer.hiddenProjectIds,
   );
   if (viewTree) {
     parts.push(

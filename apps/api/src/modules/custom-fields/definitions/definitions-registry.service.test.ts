@@ -177,11 +177,7 @@ describe('DefinitionsService.update: dictionary.manage (#604)', () => {
 
 describe('isCompatibleTypeChange (#631, Р3): расширения — только прежние', () => {
   it('прежние расширения разрешены; ссылки-записи task/letter/node — ни от чего', () => {
-    const widening: Array<[CustomFieldType, CustomFieldType]> = [
-      ['text', 'long_text'],
-      ['enum', 'multienum'],
-      ['user', 'users'],
-    ];
+    const widening: Array<[CustomFieldType, CustomFieldType]> = [['text', 'long_text']];
     for (const [from, to] of widening) expect(isCompatibleTypeChange(from, to)).toBe(true);
     for (const record of ['task', 'letter', 'node'] as const) {
       for (const from of ['text', 'user', 'enum'] as const) {

@@ -1,7 +1,7 @@
-import type { CustomFieldDefinition, CustomFieldModule, CustomFieldValues } from '@nodus/contracts';
+import type { CustomFieldDefinition, CustomFieldModule } from '@nodus/contracts';
 import { SystemDictionary } from '@nodus/contracts';
 
-import { currencyIds, dictionaryByCode, itemsOf, workKindIds } from './dictionaries.js';
+import { dictionaryByCode, workKindIds } from './dictionaries.js';
 import { fieldIds } from './field-ids.js';
 import { definition, dictionaryRef, moneySettings } from './custom-field-demo-factory.js';
 import { counterDemoFields } from './counter-demo-fields.js';
@@ -10,9 +10,8 @@ import { departmentIds } from './org-ids.js';
 import { processTypeIds } from './process-type-ids.js';
 import { demoProjectTypeIds } from './projects.js';
 import { nodeKindIds } from './project-nodes.js';
-import { projectRefs, tid } from './task-item-factory.js';
-import { userIds } from './users.js';
 import { demoVehicleTypeId, tripFields } from './calendar.js';
+export { demoTaskCustomFields } from './custom-fields-task-values.js';
 
 /** Демо-реестр атрибутов портала (#631): одно определение — много мест.
  *  Посев повторяет миграцию: системные «Шифр»/«Заказчик»/«Код» (детермини-
@@ -98,11 +97,11 @@ export const demoCustomFieldDefinitions: CustomFieldDefinition[] = [
   ),
   definition(
     fieldIds.objects,
-    'multienum',
+    'enum',
     'Объекты',
     { processTypeIds: STD },
     {
-      settings: { dictionaryId: dictionaryByCode('object')!.id },
+      settings: { dictionaryId: dictionaryByCode('object')!.id, multiple: true },
       dictionary: dictionaryRef('object'),
     },
   ),
@@ -142,7 +141,13 @@ export const demoCustomFieldDefinitions: CustomFieldDefinition[] = [
   definition(fieldIds.customerComment, 'long_text', 'Комментарий заказчика', {
     processTypeIds: STD,
   }),
-  definition(fieldIds.customerObservers, 'users', 'Наблюдатели заказчика', { processTypeIds: STD }),
+  definition(
+    fieldIds.customerObservers,
+    'user',
+    'Наблюдатели заказчика',
+    { processTypeIds: STD },
+    { settings: { multiple: true } },
+  ),
   definition(fieldIds.sourceProject, 'project', 'Проект-источник', {}),
   definition(fieldIds.contractor, 'counterparty', 'Подрядчик', { processTypeIds: STD }),
   // Бывший «скрытый»: глобального скрытия нет (О2) — атрибут без привязок,
@@ -202,9 +207,15 @@ export const demoCustomFieldDefinitions: CustomFieldDefinition[] = [
   // Счётчики (#630, модель v3) — на своём месте в sequence номеров.
   ...counterDemoFields(),
   ...tripFields.map((item) =>
-    definition(item.id, item.type, item.name, {
-      resourceTypeIds: [demoVehicleTypeId],
-    }),
+    definition(
+      item.id,
+      item.type,
+      item.name,
+      {
+        resourceTypeIds: [demoVehicleTypeId],
+      },
+      'multiple' in item && item.multiple ? { settings: { multiple: true } } : undefined,
+    ),
   ),
   // Атрибуты сотрудников (#814): «Карточка сотрудника» — место использования
   // в bindings; значения — в карточках demoUserCards (юридическая
@@ -222,6 +233,48 @@ export const demoCustomFieldDefinitions: CustomFieldDefinition[] = [
     'Юридическое подразделение',
     { employeeCard: true },
     { hint: 'Подразделение по трудовой книжке' },
+  ),
+  // Главные целевые атрибуты #1748 + #1749 добавляются в конец реестра,
+  // чтобы не сдвигать внутренние номера `1..27` демо-формул (#632).
+  definition(
+    fieldIds.activeProjects,
+    'project',
+    'Активные проекты',
+    { processTypeIds: STD_OVT },
+    {
+      hint: 'Проекты компании, по которым выполняется работа или переработка',
+      settings: {
+        multiple: true,
+        filterTree: {
+          kind: 'group',
+          logic: 'and',
+          items: [
+            {
+              kind: 'rule',
+              field: 'type',
+              op: 'in',
+              value: [demoProjectTypeIds.contract, demoProjectTypeIds.topic],
+            },
+            {
+              kind: 'rule',
+              field: 'archived',
+              op: 'eq',
+              value: false,
+            },
+          ],
+        },
+      },
+    },
+  ),
+  definition(
+    fieldIds.involvedDepartments,
+    'department',
+    'Задействованные отделы',
+    { processTypeIds: STD },
+    {
+      hint: 'Несколько подразделений, участвующих в задаче',
+      settings: { multiple: true },
+    },
   ),
 ];
 
@@ -260,77 +313,6 @@ export function demoFieldsOfModule(
     })
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
 }
-
-/** id варианта справочника марок по коду СТБ (демо-значения комплектов). */
-function markIdOf(code: string): string {
-  return itemsOf('set-mark').find((item) => item.code === code)!.id;
-}
-
-/** Значения демо-задач: часть задач заполнена, остальные — `{}`. */
-export const demoTaskCustomFields: Record<string, CustomFieldValues> = {
-  // Работы «Изменение» (#630): Изм. и № разрешения выданы при создании
-  // (журнал — numbering-store); накладных ещё нет — их выдаёт «Выдать в печать».
-  [tid(630)]: {
-    [fieldIds.changeNumber]: 'Изм. 1',
-    [fieldIds.permitNumber]: '15-26',
-  },
-  [tid(631)]: {
-    [fieldIds.changeNumber]: 'Изм. 2',
-    [fieldIds.permitNumber]: '16-26',
-  },
-  [tid(632)]: {
-    [fieldIds.changeNumber]: 'Изм. 1',
-    [fieldIds.permitNumber]: '17-26',
-  },
-  [tid(2)]: {
-    [fieldIds.invoiceNumber]: '№ 118-2026',
-    [fieldIds.handoverDate]: '2026-10-20',
-    [fieldIds.customer]: userIds.klevantovich,
-    [fieldIds.contractAmount]: { amount: 128500.5, currencyId: currencyIds.byn },
-    [fieldIds.workKind]: workKindIds.design,
-    [fieldIds.objects]: [itemsOf('object')[0]!.id, itemsOf('object')[1]!.id],
-    [fieldIds.overtime]: 240,
-    [fieldIds.approved]: true,
-    [fieldIds.projectFolder]: '\\\\srv\\proekt\\0359\\КЖ',
-    [fieldIds.customerSite]: 'https://galurgiya.by',
-    [fieldIds.applicantDepartment]: departmentIds.bim,
-    [fieldIds.area]: 1240.75,
-    [fieldIds.customerComment]: 'Согласовано при условии замены узлов КЖ-14 и КЖ-18.',
-    [fieldIds.customerObservers]: [userIds.karpovich, userIds.matorin],
-    [fieldIds.sourceProject]: projectRefs.p4.id,
-    [fieldIds.contractor]: 'd0000000-0000-4000-8000-000000000001',
-    [fieldIds.legacyCode]: 'СМ-0359-14',
-    [fieldIds.marka]: itemsOf('set-mark')[0]!.id,
-  },
-  [tid(5)]: {
-    [fieldIds.invoiceNumber]: '№ 77',
-    [fieldIds.handoverDate]: '2026-10-12',
-    [fieldIds.workKind]: workKindIds.approval,
-    [fieldIds.overtime]: 45,
-    [fieldIds.area]: 86.5,
-  },
-  [tid(12)]: {
-    [fieldIds.invoiceNumber]: '№ 121',
-    [fieldIds.objects]: [itemsOf('object')[2]!.id],
-    [fieldIds.approved]: true,
-  },
-  // Демо формул (#632): два комплекта типа «Комплект». Своего «Шифра
-  // комплекта» у них нет — его считает формула типа из шифра проекта,
-  // «№ по ГП» папки-здания, марки и номера комплекта.
-  [tid(14)]: {
-    [fieldIds.marka]: markIdOf('КЖ'),
-    [fieldIds.komplektNumber]: 1,
-  },
-  [tid(15)]: {
-    [fieldIds.marka]: markIdOf('КМ'),
-    [fieldIds.komplektNumber]: 2,
-  },
-  // Демо коллективной кнопки (#434): «№ накладной» уже заполнен — гейт
-  // «Завершить» проходит, участники подтверждают отчёты.
-  [tid(17)]: {
-    [fieldIds.invoiceNumber]: '№ 119-2026',
-  },
-};
 
 /** Подразделение автора — снимок для умолчания (Р5): текущий пользователь
  *  демо-мира сидит в BIM-отделе. */

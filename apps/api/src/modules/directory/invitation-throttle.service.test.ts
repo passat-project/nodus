@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { InvitationThrottleService } from './invitation-throttle.service.js';
+import {
+  InvitationThrottleService,
+  MAX_LOCAL_INVITATION_THROTTLE_ENTRIES,
+} from './invitation-throttle.service.js';
 
 /** Троттлинг публичных ссылок (#101): по хешу токена, с запасным счётчиком. */
 
@@ -47,5 +50,15 @@ describe('InvitationThrottleService (#101)', () => {
     for (let i = 0; i < 10; i += 1) await throttle.recordFailure('h');
     await expect(throttle.isLocked('h')).resolves.toBe(true);
     expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('W9-04: локальный фолбек ограничен MAX_LOCAL_INVITATION_THROTTLE_ENTRIES без OOM', async () => {
+    const client = redis({ status: 'end' });
+    const throttle = service(client);
+    for (let i = 0; i < MAX_LOCAL_INVITATION_THROTTLE_ENTRIES + 5; i += 1) {
+      await throttle.recordFailure(`hash-${i}`);
+    }
+    const localMap = (throttle as unknown as { localFailures: Map<string, unknown> }).localFailures;
+    expect(localMap.size).toBeLessThanOrEqual(MAX_LOCAL_INVITATION_THROTTLE_ENTRIES);
   });
 });

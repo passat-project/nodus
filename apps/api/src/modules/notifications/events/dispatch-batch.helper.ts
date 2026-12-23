@@ -31,6 +31,27 @@ export interface CreatedNotificationRow {
 }
 
 /**
+ * Предвычисляет флаг маскирования `masked` ДО открытия транзакции `txRunner.run` (ADR-0064),
+ * чтобы `WebPushPrivacyService.shouldMask` не занимал второе соединение пула поверх активной `tx`
+ * (`docs/gotchas/database.md`). При ошибке возвращает `true` (fail-closed).
+ */
+export async function resolveBatchMasked(
+  service: { shouldMask?: NotificationsService['shouldMask'] },
+  target: { sourceType: string; sourceId: string; conversationId?: string | null },
+): Promise<boolean> {
+  if (typeof service.shouldMask !== 'function') return false;
+  try {
+    return await service.shouldMask({
+      source_type: target.sourceType,
+      source_id: target.sourceId,
+      conversation_id: target.conversationId ?? null,
+    });
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Единый диспетчер первичных уведомлений в outbox (#1278):
  * - 1 получатель → штатный `notification.dispatch_requested` (доставка и `urgent`-повторы
  *   идут через `DispatchHandler`, 100% совместимость с одиночными сценариями);
@@ -53,6 +74,8 @@ export async function dispatchCreatedNotifications(opts: {
   actorId: string | null;
   actorName: string | null;
   sourceType?: NotificationSnapshot['sourceType'];
+  /** Предвычисленный ДО `txRunner.run` флаг маскирования по ADR-0064 (W15-12). */
+  masked?: boolean;
   /** Момент правки источника (#771): маркер «это событие о правке». */
   sourceUpdatedAt?: string;
   aggregateId: string;
@@ -66,6 +89,7 @@ export async function dispatchCreatedNotifications(opts: {
     actorId,
     actorName,
     sourceType,
+    masked = false,
     sourceUpdatedAt,
     aggregateId,
   } = opts;
@@ -113,6 +137,7 @@ export async function dispatchCreatedNotifications(opts: {
         ...(actorId ? { actorId } : {}),
         ...(actorAvatarUrl ? { actorAvatarUrl } : {}),
         silent: !deliverFlags[0],
+        ...(masked ? { masked: true } : {}),
       },
       attempt: 0,
       seq: Number(row.seq),
@@ -137,6 +162,7 @@ export async function dispatchCreatedNotifications(opts: {
 
   const shared = extractUniformShared(
     created,
+    masked,
     sourceType,
     resolvedActorName,
     actorId,
@@ -152,6 +178,7 @@ export async function dispatchCreatedNotifications(opts: {
           items: buildLegacyBatchItems(
             sliceRows,
             sliceFlags,
+            masked,
             sourceType,
             resolvedActorName,
             actorId,
@@ -174,6 +201,7 @@ export async function dispatchCreatedNotifications(opts: {
 function buildLegacyBatchItems(
   rows: ReadonlyArray<CreatedNotificationRow>,
   deliverFlags: ReadonlyArray<boolean>,
+  masked: boolean,
   sourceType: NotificationSnapshot['sourceType'] | undefined,
   actorName: string | null,
   actorId: string | null,
@@ -202,6 +230,7 @@ function buildLegacyBatchItems(
       ...(actorId ? { actorId } : {}),
       ...(actorAvatarUrl ? { actorAvatarUrl } : {}),
       silent: !deliverFlags[idx],
+      ...(masked ? { masked: true } : {}),
     },
     attempt: 0,
     seq: Number(row.seq),
@@ -214,6 +243,7 @@ function buildLegacyBatchItems(
  */
 function extractUniformShared(
   created: ReadonlyArray<CreatedNotificationRow>,
+  masked: boolean,
   sourceType: NotificationSnapshot['sourceType'] | undefined,
   actorName: string | null,
   actorId: string | null,
@@ -253,6 +283,7 @@ function extractUniformShared(
     actorName,
     ...(actorId ? { actorId } : {}),
     ...(actorAvatarUrl ? { actorAvatarUrl } : {}),
+    ...(masked ? { masked: true } : {}),
   };
 }
 

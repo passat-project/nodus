@@ -102,12 +102,15 @@ describe('AbsencesQueryService (#1097)', () => {
     });
   });
 
-  it('current: «сегодня» — день компании, окно — на две недели вперёд', async () => {
+  it('current: «сегодня» — день компании, окно — на две недели вперёд, только confirmed и activeUsersOnly (W9-12)', async () => {
     repo.findWindow.mockResolvedValue([]);
     // 09.12 22:30 UTC — в Минске уже 10 декабря.
     const result = await service.current(ACTOR, new Date('2026-12-09T22:30:00.000Z'));
     expect(result.today).toBe('2026-12-10');
-    expect(repo.findWindow).toHaveBeenCalledWith('2026-12-10', '2026-12-24');
+    expect(repo.findWindow).toHaveBeenCalledWith('2026-12-10', '2026-12-24', {
+      status: 'confirmed',
+      activeUsersOnly: true,
+    });
   });
 
   it('current: из действующих главное — по приоритету причины (больничный важнее отпуска)', async () => {

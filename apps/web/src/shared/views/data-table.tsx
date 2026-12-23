@@ -50,6 +50,7 @@ interface DataTableRowProps<T> {
   onToggle: (key: string) => void;
   actions?: (row: T) => ReactNode;
   rowMenu?: (row: T) => RowMenuItem[];
+  rowClassName?: string;
 }
 
 /**
@@ -73,6 +74,7 @@ function DataTableRowInner<T>({
   onToggle,
   actions,
   rowMenu,
+  rowClassName,
 }: DataTableRowProps<T>) {
   return (
     <div
@@ -87,7 +89,8 @@ function DataTableRowInner<T>({
         }
       }}
       className={cn(
-        'grid h-12 w-full cursor-pointer items-stretch gap-3 border-b border-border/60 px-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_3rem] last:border-b-0 hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring',
+        'group/row grid h-12 w-full cursor-pointer items-stretch gap-3 border-b border-border/60 px-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_3rem] last:border-b-0 hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring',
+        rowClassName,
         isSelected && 'bg-accent/50',
       )}
       style={{ gridTemplateColumns }}
@@ -183,10 +186,11 @@ export interface DataTableExt<T> {
  *   max(сумма колонок, окно); шапка, группы, строки и итоги — `w-full` от
  *   листа (свой `w-max min-w-full` на flex-строках дал бы ширину окна и
  *   обрыв при горизонтальной прокрутке). Переполнение — горизонтальный скролл;
- * — ресайз ручкой на грани хедера (min под контент, max 640, 1:1 за курсором
- *   без сдвига соседних колонок), dblclick — Excel-автоподбор по контенту и
- *   заголовку (`useTableColumnLayout` → `measureColumnContent`, батч
- *   `width: max-content`);
+ * — ресайз ручкой на грани хедера (min под контент, max для ручной правки —
+ *   VIEW_FIELD_MAX_WIDTH, авто-раскладка ограничена `maxWidth` реестра,
+ *   1:1 за курсором без сдвига соседних колонок), dblclick — Excel-автоподбор
+ *   по контенту и заголовку (`useTableColumnLayout` → `measureColumnContent`,
+ *   батч `width: max-content`);
  * — видимость/ширина колонок — шестерёнка ViewSettings того же viewKey,
  *   пресет переживает reload (nodus-views-v1);
  * — ПОРЯДОК колонок — dnd за заголовок (живой черновик: колонка едет целиком,
@@ -221,6 +225,7 @@ export function DataTable<T>({
   onLoadMore,
   actions,
   rowMenu,
+  getRowClassName,
   emptyTitle = ui.common.empty,
   emptyDescription,
   label,
@@ -248,6 +253,8 @@ export function DataTable<T>({
   actions?: (row: T) => ReactNode;
   /** Пункты контекстного меню строки («шашка» в ведущей ячейке). */
   rowMenu?: (row: T) => RowMenuItem[];
+  /** Дополнительные CSS-классы для отдельной строки (например, закреплённая строка). */
+  getRowClassName?: (row: T) => string | undefined;
   emptyTitle?: string;
   /** Пояснение под заголовком пустого состояния (опционально, #469). */
   emptyDescription?: string;
@@ -381,6 +388,7 @@ export function DataTable<T>({
         onToggle={toggle}
         actions={actions}
         rowMenu={rowMenu}
+        rowClassName={getRowClassName?.(row)}
       />
     );
   };

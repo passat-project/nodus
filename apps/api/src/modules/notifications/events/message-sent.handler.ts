@@ -8,7 +8,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
-import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
+import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
 
 interface MessageSentPayload {
   conversationId: string;
@@ -18,6 +18,7 @@ interface MessageSentPayload {
   threadRootId: string | null;
   urgent: boolean;
   mentionedUserIds?: string[];
+  masked?: boolean;
   message?: { kind?: string; text?: string; author?: { displayName?: string } } | null;
 }
 
@@ -84,6 +85,13 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
       watchers,
     );
     if (inserts.length === 0) return;
+    const masked =
+      payload.masked === true ||
+      (await resolveBatchMasked(this.service, {
+        sourceType: 'conversation',
+        sourceId: payload.conversationId,
+        conversationId: payload.conversationId,
+      }));
 
     const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(inserts, tx);
@@ -99,6 +107,7 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
         eventBus: this.eventBus,
         actorId: payload.authorId,
         actorName: payload.message?.author?.displayName ?? null,
+        masked,
         aggregateId: payload.messageId,
       });
     });

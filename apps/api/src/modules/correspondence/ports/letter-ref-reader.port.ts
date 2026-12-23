@@ -1,6 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
 
 /**
  * Read-порт писем для ссылок-значений атрибутов (Р5 #631): проверка цели и
@@ -26,7 +27,7 @@ export interface LetterRefViewer {
   permissions: readonly string[];
 }
 
-export interface LetterRefReader {
+export interface LetterRefReader extends FilterTreeEvalCapability {
   /** Письма по id (включая надгробия спама — различие «нет доступа» и
    *  «запись удалена»). При передаче `tx` читает в рамках текущей транзакции. */
   refs(letterIds: readonly string[], tx?: TransactionClient): Promise<LetterRefInfo[]>;

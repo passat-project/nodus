@@ -2,6 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
 
@@ -63,6 +64,11 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
       (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
     );
     expect(keys).toContainEqual(tasksKeys.timer());
+    expect(keys).toContainEqual(absencesKeys.current());
+    expect(keys).toContainEqual(absencesKeys.windows());
+    expect(keys).toContainEqual(absencesKeys.counters());
+    expect(keys).toContainEqual(absencesKeys.requestsRoot());
+    expect(keys).toContainEqual(absencesKeys.settings());
   });
 
   it('событие window online перечитывает открытую беседу и переподключает сокет (догон после офлайна)', () => {

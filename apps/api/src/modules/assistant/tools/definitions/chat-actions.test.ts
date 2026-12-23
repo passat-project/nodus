@@ -111,4 +111,10 @@ describe('черновик', () => {
     expect(chatSaveDraftTool.project!(draft, input).text).toContain('Черновик сохранён');
     expect(chatSaveDraftTool.card!.consequences).toContain('не отправляется');
   });
+
+  it('длинный текст черновика не режется в поле карточки (#1701)', async () => {
+    const long = 'ч'.repeat(700);
+    const fields = await chatSaveDraftTool.card!.fields({ conversationId: C, text: long }, ctx);
+    expect(fields.find((field) => field.label === 'Текст')?.value).toBe(long);
+  });
 });

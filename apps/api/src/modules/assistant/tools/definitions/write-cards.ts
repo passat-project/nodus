@@ -1,4 +1,4 @@
-import { asRecord, clip, date, nameOf, num, str } from '../projections.js';
+import { asRecord, date, nameOf, num, str } from '../projections.js';
 import type { ToolActionField, ToolContext } from '../tool-definition.js';
 
 /**
@@ -115,5 +115,5 @@ export function formValues(form: unknown): string | null {
     .slice(0, 6)
     .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
   if (entries.length > 6) shown.push(`… и ещё ${entries.length - 6}`);
-  return clip(shown.join('; '), 400);
+  return shown.join('; ');
 }

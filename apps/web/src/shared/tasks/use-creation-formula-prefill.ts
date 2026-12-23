@@ -13,10 +13,13 @@ const SLOT_TYPES: Readonly<Record<string, CustomFieldType>> = {
   description: 'long_text',
   deadline: 'datetime',
   assignee: 'user',
-  coexecutors: 'users',
-  observers: 'users',
+  coexecutors: 'user',
+  observers: 'user',
   project: 'project',
 };
+
+/** Системные слоты окна создания, принимающие список значений (`multiple: true`, #1748). */
+const MULTIPLE_SLOTS = new Set<string>(['coexecutors', 'observers']);
 
 /** Ответ `POST /custom-fields/formulas/evaluate`: значение и ошибка (Р13). */
 interface EvaluateResponse {
@@ -74,12 +77,14 @@ export function useCreationFormulaPrefill({
           try {
             const fieldId = customFieldIdOfKey(slot.key);
             const slotType = fieldId ? undefined : SLOT_TYPES[slot.key];
+            const slotMultiple = !fieldId && MULTIPLE_SLOTS.has(slot.key);
             const result = await api<EvaluateResponse>('/custom-fields/formulas/evaluate', {
               method: 'POST',
               body: {
                 ast: slot.formula,
                 ...(fieldId ? { targetFieldId: fieldId } : {}),
                 ...(slotType ? { targetType: slotType } : {}),
+                ...(slotMultiple ? { targetMultiple: true } : {}),
                 context: {
                   creation: {
                     hostKind,

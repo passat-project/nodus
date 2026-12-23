@@ -4,7 +4,10 @@ import { EMPTY_UNREAD_BUCKETS, type UnreadBuckets } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { UNREAD_BUCKETS_LATERAL } from '../conversations/conversations-list.select.js';
+import {
+  NOT_CLOSED_ENTITY_QUIET_SQL,
+  UNREAD_BUCKETS_LATERAL,
+} from '../conversations/conversations-list.select.js';
 
 /** Агрегированное состояние одного проекта для строки списка вкладки «Проекты». */
 export interface ProjectListAggregateRow {
@@ -77,7 +80,7 @@ export class ProjectSpaceRepository {
         COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_urgent,
         COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_important,
         COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_normal,
-        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_quiet,
+        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS unread_quiet,
         MAX(lm.created_at) FILTER (WHERE NOT cm.hidden) AS last_activity_at
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id

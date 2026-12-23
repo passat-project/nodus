@@ -141,4 +141,24 @@ describe('OrgStructureProvider.subordinateIds (W17-29)', () => {
     const managementMatches = sql.match(/d\.kind = 'management'/g) ?? [];
     expect(managementMatches.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('разделяет own_head/own_deputy, исключает начальника и коллег-замов отдела, и фильтрует только active (W9-07)', async () => {
+    const { provider, prisma } = make();
+    prisma.$queryRaw.mockResolvedValue([{ id: 'u-worker' }] as never);
+
+    await expect(provider.subordinateIds('u-deputy')).resolves.toEqual(['u-worker']);
+
+    const callArg = prisma.$queryRaw.mock.calls[0]![0] as {
+      strings?: readonly string[];
+      sql?: string;
+    };
+    const sql = callArg.sql ?? (callArg.strings ?? []).join('?');
+    expect(sql).toContain('own_head AS');
+    expect(sql).toContain('own_deputy AS');
+    expect(sql).toContain('descendants AS');
+    expect(sql).toContain('od.head_id IS NULL OR u.id <> od.head_id');
+    expect(sql).toContain('AND NOT EXISTS');
+    expect(sql).toContain("JOIN users u ON u.id = chain.id AND u.status = 'active'");
+    expect((sql.match(/u\.status = 'active'/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
 });

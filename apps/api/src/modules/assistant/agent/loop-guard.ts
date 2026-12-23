@@ -69,10 +69,20 @@ function isResultStillInContext(messages: readonly LlmMessage[], callId: string)
   return false;
 }
 
+/** Транзиентные коды ошибок, для которых допускается одна повторная попытка. */
+const TRANSIENT_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ASSISTANT_TOOL_TIMEOUT',
+  'HTTP_500',
+  'HTTP_502',
+  'HTTP_503',
+  'HTTP_504',
+  'HTTP_429',
+]);
+
 /** Трекер прогресса и повторов в пределах одного прогона `AgentRunnerService`. */
 export class RunLoopGuard {
   private readonly succeededReads = new Map<string, RecordedRead>();
-  private readonly failedValidationOrUnknown = new Map<string, number>();
+  private readonly failedCalls = new Map<string, number>();
   private stagnantSteps = 0;
 
   /** Проверяет, не повторяет ли модель уже выполненное чтение с теми же аргументами. */
@@ -123,19 +133,16 @@ export class RunLoopGuard {
       return { progressed: true };
     }
 
-    // Повторная ошибка аргументов/несуществующего инструмента с тем же входом не даёт прогресса.
-    if (
-      outcome.errorCode === 'VALIDATION_FAILED' ||
-      outcome.errorCode === 'ASSISTANT_TOOL_UNKNOWN'
-    ) {
-      const errorKey = `${key}:${outcome.errorCode}`;
-      const seen = (this.failedValidationOrUnknown.get(errorKey) ?? 0) + 1;
-      this.failedValidationOrUnknown.set(errorKey, seen);
-      return { progressed: seen === 1 };
+    // Учитываем повторы любых кодов ошибок по (toolId, args, errorCode):
+    // транзиентные ошибки допускают 1 повтор (seen <= 2), детерминированные — не дают прогресса при повторе (seen === 1).
+    const code = outcome.errorCode ?? 'ERROR';
+    const errorKey = `${key}:${code}`;
+    const seen = (this.failedCalls.get(errorKey) ?? 0) + 1;
+    this.failedCalls.set(errorKey, seen);
+    if (TRANSIENT_ERROR_CODES.has(code)) {
+      return { progressed: seen <= 2 };
     }
-
-    // Транзиентная ошибка API/таймаута: не кэшируем как успех и даём один шанс на ретрай.
-    return { progressed: true };
+    return { progressed: seen === 1 };
   }
 
   /**

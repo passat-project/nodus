@@ -46,6 +46,11 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
       connection: this.connection,
       prefix: URGENT_QUEUE_PREFIX,
     });
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (error) => {
+        this.logger.warn({ err: error }, 'Ошибка Redis-соединения очереди повторов срочных');
+      });
+    }
   }
 
   /** jobId без двоеточий (урок #150): повторная постановка — no-op. */
@@ -118,6 +123,32 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
       this.logger.warn(
         { notificationId, err: error },
         'Перепланирование повтора срочного не удалось (не критично)',
+      );
+    }
+  }
+
+  /**
+   * Снимает отложенные задания повторов для перечисленных уведомлений (#1786):
+   * при увольнении сотрудника проактивно чистим очередь; ошибки Redis не
+   * пробрасываем — страховочный guard воркера всё равно остановит повтор.
+   */
+  async cancelMany(notificationIds: readonly string[]): Promise<void> {
+    if (notificationIds.length === 0) return;
+    const maxAttempts = Math.max(1, Math.ceil(urgentMaxSec() / Math.max(1, urgentRepeatSec()))) + 1;
+    try {
+      await Promise.all(
+        notificationIds.flatMap((notificationId) => {
+          const jobIds = [`urgt-${notificationId}`];
+          for (let attempt = 2; attempt <= maxAttempts; attempt += 1) {
+            jobIds.push(`urgt-${notificationId}-${attempt}`);
+          }
+          return jobIds.map((jobId) => this.queue.remove(jobId));
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(
+        { count: notificationIds.length, err: error },
+        'Снятие отложенных повторов срочных не удалось (не критично)',
       );
     }
   }

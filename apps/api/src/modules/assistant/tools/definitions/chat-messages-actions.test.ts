@@ -30,6 +30,20 @@ const ctx: ToolContext = {
 };
 
 describe('правка сообщения', () => {
+  it('длинный текст правки и комментария не режется в полях — это делает карточка (#1701)', async () => {
+    const long = `${'я'.repeat(650)} @[Все](user:all)`;
+    const editFields = await chatEditMessageTool.card!.fields(
+      { conversationId: C, messageId: M, text: long },
+      ctx,
+    );
+    expect(editFields.find((field) => field.label === 'Станет')?.value).toBe(long);
+    const forwardFields = await chatForwardMessageTool.card!.fields(
+      { conversationId: C, sourceConversationId: SRC, messageIds: [M], comment: long },
+      ctx,
+    );
+    expect(forwardFields.find((field) => field.label === 'Комментарий')?.value).toBe(long);
+  });
+
   it('карточка показывает текущий и новый текст, автоотмены нет', async () => {
     const input = { conversationId: C, messageId: M, text: 'Новый текст' };
     expect(chatEditMessageTool.build!(input)).toEqual({

@@ -43,6 +43,56 @@ describe('AbsencesReaderProvider (#38 п.13)', () => {
     );
     const res = await provider.absentUserIdsNow(['u-1', 'u-2', 'u-3'], undefined, now);
     expect([...res].sort()).toEqual(['u-1', 'u-3']);
+    expect(findWindow).toHaveBeenCalledWith(
+      '2026-12-08',
+      '2026-12-08',
+      { userIds: ['u-1', 'u-2', 'u-3'], status: 'confirmed', activeUsersOnly: true },
+      undefined,
+    );
+  });
+
+  it('absentUserIdsNow без userIds и через AbsencesRepository фильтрует user.status = active (W9-12)', async () => {
+    const now = new Date('2026-12-08T10:00:00.000Z');
+    const findMany = vi.fn().mockResolvedValue([
+      {
+        id: 'a-1',
+        userId: 'u-1',
+        type: 'vacation',
+        status: 'confirmed',
+        startDate: new Date('2026-12-08'),
+        endDate: new Date('2026-12-09'),
+        startTime: null,
+        endTime: null,
+        comment: null,
+        substituteId: null,
+        createdById: null,
+        decisionComment: null,
+        decidedById: null,
+        decidedAt: null,
+        employeeSeenAt: null,
+        employeeSeenTier: null,
+        reminderSentAt: null,
+        dueReminderSentAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    const provider = new AbsencesReaderProvider(
+      new AbsencesRepository({ absence: { findMany } } as never),
+      { isEnabled: async () => true } as never,
+      access,
+    );
+
+    const res = await provider.absentUserIdsNow(undefined, undefined, now);
+    expect([...res]).toEqual(['u-1']);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'confirmed',
+          user: { status: 'active' },
+        }),
+      }),
+    );
   });
 });
 

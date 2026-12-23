@@ -25,15 +25,15 @@ import { useJumpStore } from './jump-store.js';
  * на пустую заглушку (ТЗ #1656 п.1).
  */
 
-/** Беседа ещё доступна зрителю? GET :id отдаёт 404 не-участнику; результат
- *  кэшируется (5 мин) — повторные клики не бьют в API. */
+/** Беседа ещё доступна зрителю? GET :id отдаёт 404 не-участнику; `staleTime: 0`,
+ *  чтобы при исключении из беседы-источника сразу показывать тост без устаревшего кэша. */
 async function sourceStillAccessible(id: string): Promise<boolean> {
   try {
     await queryClient.fetchQuery({
       queryKey: [...chatKeys.all, 'forward-source-access', id],
       queryFn: () => api(`/chat/conversations/${id}`),
       retry: false,
-      staleTime: 5 * 60_000,
+      staleTime: 0,
     });
     return true;
   } catch {

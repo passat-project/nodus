@@ -219,14 +219,16 @@ describe('ChatEventsConsumer: восстановление после NOGROUP (A
   it('/health: сбой чтения дольше порога — нездоров, успешное чтение восстанавливает', async () => {
     const { io } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    const redis = fakeRedis({
-      xreadgroup: vi
-        .fn()
-        .mockRejectedValueOnce(new Error('connection reset'))
-        .mockResolvedValueOnce(null),
-    });
+    const xreadgroup = vi.fn(() => new Promise(() => undefined));
+    const redis = fakeRedis({ xreadgroup });
     const consumer = new ChatEventsConsumer(redis as unknown as Redis, io, store, { group: 'g' });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // До start() consumer считается нездоровым (W1-14).
+    expect(consumer.isHealthy()).toBe(false);
+    await consumer.start();
+    // Даём фоновому loop() дойти до блокирующего XREADGROUP, затем управляем pollOnce() вручную.
+    await vi.waitFor(() => expect(xreadgroup).toHaveBeenCalledTimes(1));
+    xreadgroup.mockRejectedValueOnce(new Error('connection reset')).mockResolvedValueOnce(null);
     const t0 = Date.now();
 
     await consumer.pollOnce();
@@ -235,6 +237,7 @@ describe('ChatEventsConsumer: восстановление после NOGROUP (A
 
     await consumer.pollOnce(); // чтение восстановилось
     expect(consumer.isHealthy(t0 + 31_000)).toBe(true);
+    await consumer.stop();
     errorSpy.mockRestore();
   });
 

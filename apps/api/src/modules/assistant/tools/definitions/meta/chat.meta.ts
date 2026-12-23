@@ -53,7 +53,7 @@ export const chatMeta = {
     whenNotToUse:
       'Не для личного сообщения сотруднику (chat.direct_message) и не для чтения переписки (chat.messages).',
     subject: 'сообщение',
-    effect: 'write',
+    effect: 'irreversible',
     example: {
       input: {
         conversationId: '8b9c0d1e-2f3a-4b5c-9d6e-7f8a9b0c1d2e',
@@ -72,7 +72,7 @@ export const chatMeta = {
     whenNotToUse:
       'Не для сообщения в общую беседу (chat.send) и не для группового чата; сотрудника найди через directory.find_users.',
     subject: 'личное сообщение',
-    effect: 'write',
+    effect: 'irreversible',
     example: {
       input: {
         userId: '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e',

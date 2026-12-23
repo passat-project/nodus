@@ -1,10 +1,17 @@
 import { Injectable } from '@nestjs/common';
 
-import type { DepartmentLayoutItem } from '@nodus/contracts';
+import { ErrorCode, type DepartmentLayoutItem } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
+import {
+  clearDeputiesBesidesQuery,
+  clearHeadAndDeputyQuery,
+  clearHeadBesidesQuery,
+  clearLeadershipInQuery,
+} from './departments-leadership.queries.js';
 
 const departmentInclude = {
   head: { select: { displayName: true } },
@@ -22,7 +29,10 @@ const departmentInclude = {
 
 export type DepartmentRow = Prisma.DepartmentGetPayload<{ include: typeof departmentInclude }>;
 
-/** Предохранитель глубины дерева подразделений (как в RoleMembershipProvider). */
+/** Максимально допустимая глубина дерева подразделений (корень = 1, W9-01). */
+export const MAX_DEPARTMENT_DEPTH = 16;
+
+/** Предохранитель обхода рекурсивного CTE (строго больше MAX_DEPARTMENT_DEPTH). */
 const MAX_TREE_DEPTH = 32;
 
 /** Доступ к таблице departments (дерево оргструктуры, оба kind). */
@@ -126,9 +136,8 @@ export class DepartmentsRepository {
     }
   }
 
-  /** Цепочка родителей (для проверки циклов при смене parentId). Внутри
-   *  транзакции передаётся `tx` — под lockTree проверка видит зафиксированное
-   *  состояние конкурента (#544). */
+  /** Цепочка родителей (для проверки циклов и глубины при смене parentId).
+   *  Внутри транзакции (`tx`) работает fail-closed при цикле или обрыве на `maxDepth` (W9-02). */
   async findParentChain(
     startId: string | null,
     tx?: TransactionClient,
@@ -136,15 +145,35 @@ export class DepartmentsRepository {
   ): Promise<string[]> {
     const client = tx ?? this.prisma;
     const chain: string[] = [];
-    let currentId = startId;
+    const visited = new Set<string>();
+    let currentId = startId?.toLowerCase() ?? null;
     for (let depth = 0; currentId && depth < maxDepth; depth += 1) {
+      if (visited.has(currentId)) {
+        if (tx) {
+          throw new DomainException(ErrorCode.CONFLICT, 'Department tree cycle', {
+            id: currentId,
+          });
+        }
+        break;
+      }
+      visited.add(currentId);
       const row = await client.department.findUnique({
         where: { id: currentId },
         select: { id: true, parentId: true },
       });
-      if (!row) break;
+      if (!row) {
+        currentId = null;
+        break;
+      }
       chain.push(row.id);
       currentId = row.parentId;
+    }
+    if (currentId !== null && tx) {
+      throw new DomainException(ErrorCode.CONFLICT, 'Department tree depth limit exceeded', {
+        id: startId,
+        maxDepth: MAX_DEPARTMENT_DEPTH,
+        reason: 'max_depth',
+      });
     }
     return chain;
   }
@@ -212,21 +241,52 @@ export class DepartmentsRepository {
     await tx.department.delete({ where: { id } });
   }
 
-  /** Поддерево: сам узел и все потомки (BFS по уровням; bind #490 —
-   *  затронутые переносом подразделения). */
+  /** Поддерево (сам узел и все потомки): рекурсивный SQL CTE с защитой от циклов и
+   *  fail-closed отказом при превышении `MAX_TREE_DEPTH` (W9-01). */
   async findSubtreeIds(id: string, tx?: TransactionClient): Promise<string[]> {
-    const client = tx ?? this.prisma;
-    const ids: string[] = [];
-    let frontier = [id];
-    for (let depth = 0; frontier.length > 0 && depth < MAX_TREE_DEPTH; depth += 1) {
-      ids.push(...frontier);
-      const children = await client.department.findMany({
-        where: { parentId: { in: frontier } },
-        select: { id: true },
-      });
-      frontier = children.map((child) => child.id);
+    const rows = await this.querySubtreeWithDepth(id, tx);
+    return rows.map((row) => row.id);
+  }
+
+  /** Высота поддерева в узлах (лист = 1, fail-closed при превышении лимита, W9-01). */
+  async findSubtreeHeight(id: string, tx?: TransactionClient): Promise<number> {
+    const rows = await this.querySubtreeWithDepth(id, tx);
+    let max = 1;
+    for (const row of rows) {
+      if (row.depth > max) max = row.depth;
     }
-    return ids;
+    return max;
+  }
+
+  /** Единый CTE обхода поддерева с `visited` и проверкой потолка глубины. */
+  private async querySubtreeWithDepth(
+    id: string,
+    tx?: TransactionClient,
+  ): Promise<{ id: string; depth: number }[]> {
+    const client = tx ?? this.prisma;
+    const normalizedId = id.toLowerCase();
+    const rows = await client.$queryRaw<{ id: string; depth: number }[]>(Prisma.sql`
+      WITH RECURSIVE subtree(id, depth, visited) AS (
+        SELECT d.id, 1::int, ARRAY[d.id]
+        FROM departments d
+        WHERE d.id = ${normalizedId}::uuid
+        UNION ALL
+        SELECT c.id, s.depth + 1, s.visited || c.id
+        FROM departments c
+        JOIN subtree s ON c.parent_id = s.id
+        WHERE NOT (c.id = ANY(s.visited))
+          AND s.depth <= ${MAX_TREE_DEPTH}
+      )
+      SELECT id, depth FROM subtree
+    `);
+    if (rows.some((row) => row.depth > MAX_TREE_DEPTH)) {
+      throw new DomainException(ErrorCode.CONFLICT, 'Department tree depth limit exceeded', {
+        id: normalizedId,
+        maxDepth: MAX_DEPARTMENT_DEPTH,
+        reason: 'max_depth',
+      });
+    }
+    return rows;
   }
 
   /** Ссылка-подразделение (валидация оргструктуры #441): вид и активность. */
@@ -240,137 +300,38 @@ export class DepartmentsRepository {
     });
   }
 
-  /**
-   * Снять место заместителя у сотрудников во всех узлах, кроме указанного
-   * (#817): место зама одно на человека (`UNIQUE user_id`). Вызывается ДО
-   * `setDeputies` — иначе чужой отдел держит строку, и запись либо падает,
-   * либо (Prisma upsert) молча теряет назначение. `keepDepartmentId = null` —
-   * при создании узла. Возвращает затронутые узлы (событие об изменении).
-   */
+  /** Снять место заместителя у сотрудников во всех узлах, кроме указанного (#817). */
   async clearDeputiesBesides(
     userIds: readonly string[],
     keepDepartmentId: string | null,
     tx: TransactionClient,
   ): Promise<string[]> {
-    if (userIds.length === 0) return [];
-    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      SELECT department_id AS id FROM department_deputies
-      WHERE user_id = ANY(ARRAY[${Prisma.join([...userIds])}]::uuid[])
-        AND (${keepDepartmentId}::uuid IS NULL OR department_id <> ${keepDepartmentId}::uuid)
-      FOR UPDATE
-    `);
-    if (rows.length === 0) return [];
-    await tx.departmentDeputy.deleteMany({
-      where: {
-        userId: { in: [...userIds] },
-        ...(keepDepartmentId ? { departmentId: { not: keepDepartmentId } } : {}),
-      },
-    });
-    return [...new Set(rows.map((row) => row.id))];
+    return clearDeputiesBesidesQuery(userIds, keepDepartmentId, tx);
   }
 
-  /**
-   * Снять сотрудника с ролей главы и заместителя во всех подразделениях
-   * (#923, #817): уволенный не может оставаться руководителем. Строки
-   * читаются под `FOR UPDATE` — параллельная смена главы сериализуется.
-   * Возвращает затронутые подразделения: по ним пересчитываются производные
-   * руководители поддерева и эмитятся `directory.department.updated`.
-   */
+  /** Снять сотрудника с ролей главы и заместителя во всех подразделениях (#923, #817). */
   async clearHeadAndDeputy(
     userId: string,
     tx: TransactionClient,
   ): Promise<{ id: string; head: boolean; deputy: boolean }[]> {
-    const rows = await tx.$queryRaw<{ id: string; headId: string | null; deputy: boolean }[]>(
-      Prisma.sql`
-        SELECT d.id, d.head_id AS "headId",
-               EXISTS (
-                 SELECT 1 FROM department_deputies dd
-                 WHERE dd.department_id = d.id AND dd.user_id = ${userId}::uuid
-               ) AS deputy
-        FROM departments d
-        WHERE d.head_id = ${userId}::uuid
-           OR EXISTS (
-             SELECT 1 FROM department_deputies dd
-             WHERE dd.department_id = d.id AND dd.user_id = ${userId}::uuid
-           )
-        FOR UPDATE OF d
-      `,
-    );
-    if (rows.length === 0) return [];
-    await tx.department.updateMany({ where: { headId: userId }, data: { headId: null } });
-    await tx.departmentDeputy.deleteMany({ where: { userId } });
-    return rows.map((row) => ({
-      id: row.id,
-      head: row.headId === userId,
-      deputy: row.deputy,
-    }));
+    return clearHeadAndDeputyQuery(userId, tx);
   }
 
-  /**
-   * Снять роль главы с сотрудника во всех узлах, кроме указанного (#817):
-   * один человек — глава только одного подразделения. Вызывается ДО записи
-   * нового `head_id` (иначе уникальный индекс `departments_head_id_key`
-   * отклонит UPDATE), `keepDepartmentId = null` — при создании узла.
-   * Возвращает затронутые узлы (пересчёт руководителей и событие).
-   */
+  /** Снять роль главы с сотрудника во всех узлах, кроме указанного (#817). */
   async clearHeadBesides(
     userId: string,
     keepDepartmentId: string | null,
     tx: TransactionClient,
   ): Promise<string[]> {
-    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      SELECT id FROM departments
-      WHERE head_id = ${userId}::uuid
-        AND (${keepDepartmentId}::uuid IS NULL OR id <> ${keepDepartmentId}::uuid)
-      FOR UPDATE
-    `);
-    if (rows.length === 0) return [];
-    await tx.department.updateMany({
-      where: {
-        headId: userId,
-        ...(keepDepartmentId ? { id: { not: keepDepartmentId } } : {}),
-      },
-      data: { headId: null },
-    });
-    return rows.map((row) => row.id);
+    return clearHeadBesidesQuery(userId, keepDepartmentId, tx);
   }
 
-  /**
-   * Снять сотрудника с ролей главы/заместителя только в ОДНОМ подразделении
-   * (#923, перевод): один сотрудник — одно место в управленческой структуре,
-   * поэтому руководитель, ушедший в другой отдел, не остаётся главой или замом
-   * прежнего. Строка читается под `FOR UPDATE`. Возвращает снятые роли (для
-   * `changedFields` события) или `null`, если сотрудник тут никем не руководил.
-   */
+  /** Снять сотрудника с ролей главы/заместителя в одном подразделении (#923). */
   async clearLeadershipIn(
     departmentId: string,
     userId: string,
     tx: TransactionClient,
   ): Promise<{ head: boolean; deputy: boolean } | null> {
-    const rows = await tx.$queryRaw<{ headId: string | null; deputy: boolean }[]>(Prisma.sql`
-      SELECT d.head_id AS "headId",
-             EXISTS (
-               SELECT 1 FROM department_deputies dd
-               WHERE dd.department_id = d.id AND dd.user_id = ${userId}::uuid
-             ) AS deputy
-      FROM departments d
-      WHERE d.id = ${departmentId}::uuid
-      FOR UPDATE OF d
-    `);
-    const row = rows[0];
-    if (!row) return null;
-    const head = row.headId === userId;
-    const deputy = row.deputy;
-    if (!head && !deputy) return null;
-    if (head) {
-      await tx.department.updateMany({
-        where: { id: departmentId, headId: userId },
-        data: { headId: null },
-      });
-    }
-    if (deputy) {
-      await tx.departmentDeputy.deleteMany({ where: { departmentId, userId } });
-    }
-    return { head, deputy };
+    return clearLeadershipInQuery(departmentId, userId, tx);
   }
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, type InfiniteData } from '@tanstack/react-query';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -8,7 +8,6 @@ import {
   ui,
   type ConversationListItem,
   type Paginated,
-  type UserListItem,
 } from '@nodus/contracts';
 
 const mockState = vi.hoisted(() => ({
@@ -34,15 +33,14 @@ vi.mock('../../shared/api-client.js', () => ({
   api: (...args: unknown[]) => mockState.api(...args),
 }));
 
-import { usersListKey } from '../../shared/api/users-list.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { chatKeys } from '../../shared/chat/chat-keys.js';
 import { usePresenceStore } from '../../shared/socket/presence-store.js';
 import { RightRail } from './right-rail.js';
 
 /**
- * Служебная полоса после #1021 и #1657: список бесед и активных сотрудников до низа
- * с приоритетом уведомлений сверху и сортировкой по присутствию в состоянии покоя.
+ * Служебная полоса после #1021, #1511 и #1760: единая выборка `scope=chats`
+ * с порядком ленты «Чаты» и жёстко закреплённым «Избранным» наверху.
  */
 
 const conversation = (): ConversationListItem =>
@@ -50,6 +48,7 @@ const conversation = (): ConversationListItem =>
     id: 'c1',
     type: 'group',
     title: 'Рабочая беседа',
+    draft: null,
     unreadCount: 0,
     unread: { ...EMPTY_UNREAD_BUCKETS },
     snoozed: false,
@@ -58,6 +57,7 @@ const conversation = (): ConversationListItem =>
     lastActivityAt: null,
     pinned: false,
     readOnly: false,
+    project: null,
     membersPreview: [],
   }) as unknown as ConversationListItem;
 
@@ -76,25 +76,11 @@ const directWith = (
     ...extra,
   }) as ConversationListItem;
 
-const activeUser = (id: string, displayName: string): UserListItem => ({
-  id,
-  displayName,
-  status: 'active',
-  avatarUrl: null,
-  positionName: null,
-  departmentName: null,
-  email: `${id}@nodus.by`,
-  managerId: null,
-  departmentId: null,
-  positionId: null,
-});
-
 beforeEach(() => {
   mockState.navigate.mockReset();
   mockState.api.mockReset();
   mockState.api.mockImplementation(async (path: string) => {
-    if (path === '/chat/conversations') return { items: [], nextCursor: null };
-    if (path.startsWith('/directory/users')) return { items: [], nextCursor: null };
+    if (path.startsWith('/chat/conversations')) return { items: [], nextCursor: null };
     return undefined;
   });
   mockState.cards = undefined;
@@ -106,17 +92,13 @@ afterEach(() => {
   usePresenceStore.getState().reset();
 });
 
-function renderRail(items: ConversationListItem[], users: UserListItem[] = []) {
+function renderRail(items: ConversationListItem[]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), {
-    items,
-    nextCursor: null,
-  });
-  client.setQueryData<Paginated<UserListItem>>(usersListKey, {
-    items: users,
-    nextCursor: null,
+  client.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(chatKeys.scoped('chats'), {
+    pages: [{ items, nextCursor: null }],
+    pageParams: [null],
   });
   useAuthStore.setState({
     status: 'authenticated',
@@ -135,7 +117,7 @@ function renderRail(items: ConversationListItem[], users: UserListItem[] = []) {
   };
 }
 
-describe('RightRail — экспресс-мессенджер (#1021, #1511, #1657)', () => {
+describe('RightRail — экспресс-мессенджер (#1021, #1511, #1760)', () => {
   it('беседы рендерятся строками с тултипом имени', () => {
     renderRail([conversation(), { ...conversation(), id: 'c2', title: 'Вторая беседа' }]);
     expect(screen.getByTitle('Рабочая беседа')).toBeTruthy();
@@ -149,15 +131,35 @@ describe('RightRail — экспресс-мессенджер (#1021, #1511, #16
     expect(document.querySelector('.bg-gradient-to-t')).toBeNull();
   });
 
-  it('чат задачи и чат письма в полосу не попадают', () => {
+  it('исключает задачи, письма и проектные чаты, оставляя общие каналы без проекта (#1760)', () => {
     renderRail([
       conversation(),
       { ...conversation(), id: 't1', type: 'task', title: 'Чат задачи' },
       { ...conversation(), id: 'l1', type: 'letter', title: 'Чат письма' },
+      { ...conversation(), id: 'pc1', type: 'project_chat', title: 'Общий чат проекта' },
+      { ...conversation(), id: 'pn1', type: 'project_node', title: 'Чат папки' },
+      {
+        ...conversation(),
+        id: 'pch1',
+        type: 'project_channel',
+        title: 'Канал проекта',
+        project: { id: 'p1', name: 'ЖК', code: 'PRJ', color: 'blue' },
+      },
+      {
+        ...conversation(),
+        id: 'news',
+        type: 'project_channel',
+        title: 'Новости компании',
+        project: null,
+      },
     ]);
     expect(screen.getByTitle('Рабочая беседа')).toBeTruthy();
+    expect(screen.getByTitle('Новости компании')).toBeTruthy();
     expect(screen.queryByTitle('Чат задачи')).toBeNull();
     expect(screen.queryByTitle('Чат письма')).toBeNull();
+    expect(screen.queryByTitle('Общий чат проекта')).toBeNull();
+    expect(screen.queryByTitle('Чат папки')).toBeNull();
+    expect(screen.queryByTitle('Канал проекта')).toBeNull();
   });
 
   it('личный чат: красный счётчик справа сверху, точка присутствия 7px справа снизу (#1225, #1511)', () => {
@@ -181,23 +183,37 @@ describe('RightRail — экспресс-мессенджер (#1021, #1511, #16
     expect(dots[0]?.className).toContain('ring-background');
   });
 
-  it('групповой чат — серый счётчик, срочный чат — градиентный ободок без счётчика, приоритетная сортировка (#1511)', () => {
-    const groupNormal = {
+  it('порядок совпадает с «Чатами» (+ Избранное сверху), онлайн не меняет сортировку (#1760)', () => {
+    usePresenceStore.getState().setStatus('u-old-on', 'online');
+    const oldOnline = directWith('d-old-on', 'u-old-on', 'Борис Онлайн Старый', {
+      lastActivityAt: '2026-12-10T10:00:00.000Z',
+    });
+    const freshOffline = directWith('d-fresh-off', 'u-fresh-off', 'Олег Офлайн Свежий', {
+      lastActivityAt: '2026-12-17T12:00:00.000Z',
+    });
+    const groupNormalOld = {
       ...conversation(),
       id: 'g1',
       title: 'Общий компании',
       unreadCount: 5,
       unread: { urgent: 0, important: 0, normal: 5, quiet: 0 },
+      lastActivityAt: '2026-12-11T10:00:00.000Z',
     };
+    const draftChat = directWith('d-draft', 'u-draft', 'Анна Черновик', {
+      draft: { text: 'черновик', revision: 1, updatedAt: '2026-12-09T10:00:00.000Z' },
+      lastActivityAt: '2026-12-01T10:00:00.000Z',
+    });
     const urgentDirect = directWith('d2', 'peer-2', 'Директор', {
       unreadCount: 1,
       unread: { urgent: 1, important: 0, normal: 0, quiet: 0 },
+      lastActivityAt: '2026-12-02T10:00:00.000Z',
     });
     const pinnedGroup = {
       ...conversation(),
       id: 'g-pin',
       title: 'Закреплённая',
       pinned: true,
+      lastActivityAt: '2026-12-03T10:00:00.000Z',
     };
     const notes = {
       ...conversation(),
@@ -205,70 +221,70 @@ describe('RightRail — экспресс-мессенджер (#1021, #1511, #16
       type: 'direct' as const,
       title: null,
       membersPreview: [{ id: 'me-1', displayName: 'Я Сам', avatarUrl: null }],
+      lastActivityAt: '2026-11-01T10:00:00.000Z',
     };
-    const { container } = renderRail([groupNormal, urgentDirect, pinnedGroup, notes]);
+    const { container } = renderRail([
+      oldOnline,
+      freshOffline,
+      groupNormalOld,
+      draftChat,
+      urgentDirect,
+      pinnedGroup,
+      notes,
+    ]);
 
     const normalBadge = screen.getByText('5');
     expect(normalBadge.className).not.toContain('bg-danger');
     // Срочное в правой панели — вращающийся градиентный ободок без числового счётчика.
     expect(container.querySelector('[data-slot="urgent-avatar-ring"]')).toBeTruthy();
     expect(screen.queryByText('1')).toBeNull();
-    // Порядок: Избранное → закреплённые → срочные → серые.
+    // Порядок: Избранное → закреплённые → срочные → черновики → остальные по дате (независимо от online и серых счётчиков).
     const titles = [...container.querySelectorAll('button')].map((b) => b.getAttribute('title'));
-    expect(titles).toEqual([ui.chat.notes, 'Закреплённая', 'Директор', 'Общий компании']);
+    expect(titles).toEqual([
+      ui.chat.notes,
+      'Закреплённая',
+      'Директор',
+      'Анна Черновик',
+      'Олег Офлайн Свежий',
+      'Общий компании',
+      'Борис Онлайн Старый',
+    ]);
   });
 
-  it('в состоянии покоя и с новыми коллегами рендерит точки присутствия в порядке online → away → без индикатора (#1657)', () => {
-    usePresenceStore.getState().setStatus('u-on', 'online');
-    usePresenceStore.getState().setStatus('u-away', 'away');
-    const offline = directWith('d-off', 'u-off', 'Олег Офлайнов', {
-      lastActivityAt: '2026-12-17T12:00:00.000Z',
+  it('при пустом кэше запрашивает только scope=chats и не запрашивает справочник сотрудников (#1760)', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
     });
-    const away = directWith('d-away', 'u-away', 'Анна Отойдённая', {
-      lastActivityAt: '2026-12-17T10:00:00.000Z',
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 'test',
+      user: { id: 'me-1', email: 'me@nodus.by', displayName: 'Я Сам', permissions: [] },
     });
-    const { container } = renderRail([offline, away], [activeUser('u-on', 'Борис Онлайн')]);
-
-    const titles = [...container.querySelectorAll('button')].map((b) => b.getAttribute('title'));
-    expect(titles).toEqual(['Борис Онлайн', 'Анна Отойдённая', 'Олег Офлайнов']);
-    const dots = [...container.querySelectorAll('[data-presence]')].map((d) =>
-      d.getAttribute('data-presence'),
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <RightRail />
+        </TooltipProvider>
+      </QueryClientProvider>,
     );
-    expect(dots).toEqual(['online', 'away']);
+    await vi.waitFor(() => {
+      expect(mockState.api).toHaveBeenCalledWith('/chat/conversations?scope=chats');
+    });
+    expect(mockState.api).not.toHaveBeenCalledWith(expect.stringContaining('/directory/users'));
   });
 
-  it('клик по активному сотруднику без диалога создаёт/находит личку, раскрывает hidden и открывает карточку (#1657)', async () => {
-    usePresenceStore.getState().setStatus('u-new', 'online');
-    const createdConv = directWith('conv-new-1', 'u-new', 'Мария Новая', { hidden: true });
-    mockState.api
-      .mockResolvedValueOnce(createdConv)
-      .mockResolvedValueOnce({ ...createdConv, hidden: false });
-
-    const { client } = renderRail([], [activeUser('u-new', 'Мария Новая')]);
-    const button = screen.getByTitle('Мария Новая');
-
-    // Двойной быстрый клик пока запрос в полёте не должен плодить второй POST.
-    fireEvent.click(button);
-    fireEvent.click(button);
-
-    await waitFor(() => {
-      expect(mockState.navigate).toHaveBeenCalledTimes(1);
-    });
-
-    expect(mockState.api).toHaveBeenNthCalledWith(1, '/chat/conversations/direct/u-new', {
-      method: 'POST',
-    });
-    expect(mockState.api).toHaveBeenNthCalledWith(2, '/chat/conversations/conv-new-1', {
-      method: 'PATCH',
-      body: { hidden: false },
-    });
-    expect(client.getQueryData(chatKeys.conversation('conv-new-1'))).toMatchObject({
-      id: 'conv-new-1',
-      hidden: false,
-    });
+  it('клик по беседе открывает карточку мессенджера (#1760)', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const { container } = renderRail([{ ...conversation(), id, title: 'Рабочий чат' }]);
+    fireEvent.click(container.querySelector('button')!);
+    expect(mockState.navigate).toHaveBeenCalledTimes(1);
+    const navCall = mockState.navigate.mock.calls[0]?.[0] as {
+      search: (prev: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(navCall.search({})).toMatchObject({ cards: `messenger:${id}` });
   });
 
-  it('при отключённом модуле chat (I10) полоса скрыта, сотрудники не рендерятся и справочник не запрашивается', () => {
+  it('при отключённом модуле chat (I10) полоса скрыта и запросы не выполняются', () => {
     usePresenceStore.getState().setStatus('u-new', 'online');
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -294,44 +310,5 @@ describe('RightRail — экспресс-мессенджер (#1021, #1511, #16
     expect(container.querySelector('aside')?.getAttribute('aria-hidden')).toBe('true');
     expect(container.querySelectorAll('button')).toHaveLength(0);
     expect(mockState.api).not.toHaveBeenCalled();
-  });
-
-  it('при закрытии мессенджера во время полёта POST использует актуальный stack и открывает новую карточку (#1657)', async () => {
-    const oldId = '00000000-0000-4000-8000-000000000001';
-    const nextId = '00000000-0000-4000-8000-000000000002';
-    usePresenceStore.getState().setStatus('u-race', 'online');
-    mockState.cards = `messenger:${oldId}`;
-    let resolvePost!: (value: ConversationListItem) => void;
-    mockState.api.mockImplementationOnce(
-      () =>
-        new Promise<ConversationListItem>((resolve) => {
-          resolvePost = resolve;
-        }),
-    );
-
-    const { rerender, client } = renderRail([], [activeUser('u-race', 'Игорь Гонка')]);
-    fireEvent.click(screen.getByTitle('Игорь Гонка'));
-
-    // Пока POST летит, пользователь закрыл прежнюю карточку мессенджера.
-    mockState.cards = undefined;
-    rerender(
-      <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <RightRail />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
-
-    resolvePost(directWith(nextId, 'u-race', 'Игорь Гонка'));
-    await waitFor(() => {
-      expect(mockState.navigate).toHaveBeenCalledTimes(1);
-    });
-    // Должен вызваться openCard (без replace: true), а не replaceTop поверх пустого стека.
-    const navCall = mockState.navigate.mock.calls[0]?.[0] as {
-      replace?: boolean;
-      search: (prev: Record<string, unknown>) => Record<string, unknown>;
-    };
-    expect(navCall.replace).toBeUndefined();
-    expect(navCall.search({})).toMatchObject({ cards: `messenger:${nextId}` });
   });
 });

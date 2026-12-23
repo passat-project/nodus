@@ -20,7 +20,11 @@ import {
   sourceCardOf,
   sourceSectionOf,
 } from '../model/open-notification.js';
-import { useNotificationSummary } from '../api/notifications-api.js';
+import {
+  useNotificationSettings,
+  useNotificationSummary,
+  useReadNotification,
+} from '../api/notifications-api.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { usePauseEscalation } from '../model/use-pause-escalation.js';
 import { formatCount } from '../model/group-notifications.js';
@@ -53,6 +57,7 @@ function ToastColumn() {
   const actions = useNotificationsToastStore((s) => s.actions);
   const mutedSync = useMutedSnoozeSync();
   void mutedSync;
+  useDndSettingsSync();
   // Ф4: эскалация по паузам (idle/смена раздела) — одна мягкая волна ≤1/5мин.
   usePauseEscalation();
   // #616: сводная «Требуют внимания» следует журналу — внимание угасло
@@ -99,6 +104,7 @@ function PersonalToastCard({
   attempt: number;
 }) {
   const dismiss = useNotificationsToastStore((s) => s.dismissPersonal);
+  const read = useReadNotification();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openCard = useOpenCard();
 
@@ -135,6 +141,7 @@ function PersonalToastCard({
     } else if (snapshot.priority !== 'urgent' && snapshot.sourceType === 'absence') {
       const target = { ...snapshot, sourceType: 'absence' as const };
       if (sourceSectionOf(target)) {
+        read.mutate(snapshot.notificationId);
         openSourceSection(target);
       } else {
         openNotificationReader(snapshot.notificationId);
@@ -289,4 +296,14 @@ function useMutedSnoozeSync(): void {
     }
     setConversationFlags({ muted, snoozed });
   }, [data, setConversationFlags]);
+}
+
+/** Синхронизирует расписание «Не беспокоить» из серверных настроек в тост-стор (W14-12). */
+function useDndSettingsSync(): void {
+  const setDnd = useNotificationsToastStore((s) => s.setDnd);
+  const { data } = useNotificationSettings();
+  useEffect(() => {
+    if (!data) return;
+    setDnd({ enabled: data.dndEnabled, start: data.dndStart, end: data.dndEnd });
+  }, [data, setDnd]);
 }

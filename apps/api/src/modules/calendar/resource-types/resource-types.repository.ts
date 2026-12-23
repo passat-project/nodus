@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { isFieldFormSlot } from '@nodus/contracts';
 
+import {
+  countJsonbMultiValuesSql,
+  normalizeJsonbSingleValuesSql,
+} from '../../../core/database/jsonb-multi.sql.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
@@ -113,6 +117,19 @@ export class ResourceTypesRepository {
        WHERE "custom_fields" ? ${fieldId}
     `;
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Количество броней с > 1 значением в массиве атрибута `fieldId` (#1748). */
+  async countBookingsWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    const rows = await this.db(tx).$queryRaw<{ count: bigint }[]>(
+      countJsonbMultiValuesSql('resource_bookings', fieldId),
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в бронированиях при сужении `multiple` (#1748). */
+  async normalizeBookingsSingleField(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await this.db(tx).$executeRaw(normalizeJsonbSingleValuesSql('resource_bookings', fieldId));
   }
 
   /**

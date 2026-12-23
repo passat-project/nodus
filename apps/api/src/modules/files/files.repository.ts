@@ -251,20 +251,27 @@ export class FilesRepository {
   }
 
   /**
-   * Снять кэш текста вложений под `FOR UPDATE` на `file_objects` (#1264, ADR-0050):
-   * сериализуется с `lockFile` фонового OCR и on-demand извлечения, исключая гонку TOCTOU.
+   * Снять кэш текста вложений под `FOR UPDATE` на `file_objects` (#1264, #1709, ADR-0050):
+   * сериализуется с `lockFile` фонового OCR и on-demand извлечения и захватывает
+   * дочерние `derived_from` дериваты, исключая сохранение текста на миниатюрах.
    */
   async deleteTextExtracts(fileIds: readonly string[], tx?: TransactionClient): Promise<number> {
     if (fileIds.length === 0) return 0;
     const ids = [...new Set(fileIds)];
     const run = async (db: TransactionClient | PrismaService): Promise<number> => {
+      let targetIds = ids;
       if (typeof db.$queryRaw === 'function') {
-        await db.$queryRaw(Prisma.sql`
-          SELECT id FROM file_objects WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE
+        const locked = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT id FROM file_objects
+          WHERE id = ANY(${ids}::uuid[]) OR derived_from = ANY(${ids}::uuid[])
+          ORDER BY id FOR UPDATE
         `);
+        if (Array.isArray(locked) && locked.length > 0) {
+          targetIds = [...new Set([...ids, ...locked.map((r) => r.id)])];
+        }
       }
-      await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
-      const result = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
+      await db.fileTextPage.deleteMany({ where: { fileId: { in: targetIds } } });
+      const result = await db.fileTextExtract.deleteMany({ where: { fileId: { in: targetIds } } });
       return result.count;
     };
     if (tx) return run(tx);

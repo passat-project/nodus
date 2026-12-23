@@ -63,6 +63,11 @@ const DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 };
 const DATE_OPTIONS: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
+/** Паттерн календарной даты без времени (`YYYY-MM-DD`). */
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** Опции календарной даты в UTC: исключает сдвиг на −1 день в западных часовых поясах. */
+const DATE_UTC_OPTIONS: Intl.DateTimeFormatOptions = { ...DATE_OPTIONS, timeZone: 'UTC' };
+const dateUtcFormat = new Intl.DateTimeFormat('ru-RU', DATE_UTC_OPTIONS);
 const DATE_TIME_COMPACT_OPTIONS: Intl.DateTimeFormatOptions = {
   day: '2-digit',
   month: '2-digit',
@@ -95,7 +100,15 @@ export function formatDateTime(iso: string): string {
   return formatWith(iso, dateTimeFormat, (d) => d.toLocaleString('ru-RU', DATE_TIME_OPTIONS));
 }
 
+/** Дата в русской деловой форме: «3 сентября». Календарные строки `YYYY-MM-DD` форматируются в UTC. */
 export function formatDate(iso: string): string {
+  if (DATE_ONLY_RE.test(iso)) {
+    return formatWith(
+      iso,
+      () => dateUtcFormat,
+      (d) => d.toLocaleDateString('ru-RU', DATE_UTC_OPTIONS),
+    );
+  }
   return formatWith(iso, dateFormat, (d) => d.toLocaleDateString('ru-RU', DATE_OPTIONS));
 }
 

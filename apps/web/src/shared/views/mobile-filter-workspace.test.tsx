@@ -256,7 +256,7 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
 
     expect(screen.getByText(p.complexActiveBanner)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: p.applyForAllBtn }));
-    expect(onOpenApplyForAll).toHaveBeenCalledTimes(1);
+    expect(onOpenApplyForAll).toHaveBeenCalledWith(undefined);
 
     // Открытие расширенного фильтра подхватывает локальный черновик (`тест`).
     fireEvent.click(screen.getByRole('button', { name: p.openAdvanced }));

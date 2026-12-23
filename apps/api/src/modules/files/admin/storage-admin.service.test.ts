@@ -31,13 +31,14 @@ function buildService(overrides?: {
   userExists?: boolean;
   trashBatches?: string[][];
 }) {
+  const mockTx = () => ({ fileObject: { findMany: vi.fn().mockResolvedValue([]) } });
   const storage = {
     trash: vi.fn(
       async (
         ids: string[],
         opts: { beforeMutate?: (tx: unknown, locked: string[]) => Promise<void> },
       ) => {
-        if (opts.beforeMutate) await opts.beforeMutate({}, ids);
+        if (opts.beforeMutate) await opts.beforeMutate(mockTx(), ids);
         return { affectedCount: ids.length, freedBytes: 1024, affectedIds: ids };
       },
     ),
@@ -47,7 +48,7 @@ function buildService(overrides?: {
         _actorId: string | null,
         opts?: { beforeMutate?: (tx: unknown, locked: string[]) => Promise<void> },
       ) => {
-        if (opts?.beforeMutate) await opts.beforeMutate({}, ids);
+        if (opts?.beforeMutate) await opts.beforeMutate(mockTx(), ids);
         return { affectedCount: ids.length, restoredBytes: 1024, affectedIds: ids };
       },
     ),
@@ -60,7 +61,7 @@ function buildService(overrides?: {
           beforeMutate?: (tx: unknown, locked: string[]) => Promise<string[]>;
         },
       ) => {
-        const finalIds = opts?.beforeMutate ? await opts.beforeMutate({}, ids) : ids;
+        const finalIds = opts?.beforeMutate ? await opts.beforeMutate(mockTx(), ids) : ids;
         return { affectedCount: finalIds.length, freedBytes: 1024, affectedIds: finalIds };
       },
     ),
@@ -85,7 +86,7 @@ function buildService(overrides?: {
     inspectFileIds: vi.fn(async () => overrides?.usageMap ?? new Map()),
   };
   const eventBus = { emit: vi.fn(async () => undefined) };
-  const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+  const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockTx())) };
   const overviewRepo = {
     readUserTotals: vi.fn(async () => ({ totalBytes: 5_000_000, directBytes: 4_000_000 })),
     listUsers: vi.fn(async () => ({ items: [], nextCursor: null, totalCount: 0 })),
@@ -263,7 +264,9 @@ describe('StorageAdminService (#1238, #1504)', () => {
   it('overview считает физический объём SILO, экономию (savedBytes/savedPercent) и reclaimableTrashBytes (#1504)', async () => {
     const { service, overviewRepo } = buildService();
     const res = await service.overview(ADMIN_WITH_CONF);
-    expect(overviewRepo.readOverviewAggregates).toHaveBeenCalledWith(true);
+    expect(overviewRepo.readOverviewAggregates).toHaveBeenCalledWith({
+      allowedDomains: ['letter_confidential'],
+    });
     // logical = 10000 + 2000 + 1000 + 3000 = 16000; physical = 12000 → saved = 4000 (25%)
     expect(res.silo.totalBytes).toBe(12_000);
     expect(res.silo.logicalBytes).toBe(16_000);
@@ -273,15 +276,17 @@ describe('StorageAdminService (#1238, #1504)', () => {
     expect(res.silo.reclaimableTrashBytes).toBe(1_500);
 
     await service.overview(ADMIN_NO_CONF);
-    expect(overviewRepo.readOverviewAggregates).toHaveBeenLastCalledWith(false);
+    expect(overviewRepo.readOverviewAggregates).toHaveBeenLastCalledWith({
+      allowedDomains: [],
+    });
   });
 
-  it('notifyUser использует точечный readUserTotals и троттлит повторный запрос (429)', async () => {
+  it('notifyUser использует точечный readUserTotals с профилем видимости и троттлит повторный запрос (429)', async () => {
     const { service, overviewRepo, eventBus } = buildService();
     await expect(service.notifyUser(USER_ID_1, 'Проверьте видео', ADMIN_NO_CONF)).resolves.toEqual({
       sent: true,
     });
-    expect(overviewRepo.readUserTotals).toHaveBeenCalledWith(USER_ID_1);
+    expect(overviewRepo.readUserTotals).toHaveBeenCalledWith(USER_ID_1, { allowedDomains: [] });
     expect(overviewRepo.listUsers).not.toHaveBeenCalled();
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),

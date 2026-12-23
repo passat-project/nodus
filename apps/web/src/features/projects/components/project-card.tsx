@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
 
 import { MobileProjectCard } from './mobile-project-card.js';
@@ -7,6 +7,7 @@ import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
 import { reportsAvailableForModules } from '../../../shared/api/reports-available.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { subscribeProjectFolderActivation } from '../../../shared/lib/card-bridge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
 import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
@@ -30,6 +31,7 @@ import { useProjectDetail } from '../api/projects-api.js';
 import { isProjectViewTabId, type ProjectTabId } from '../lib/project-tabs.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
 import {
+  activateTabInState,
   buildProjectTabDefs,
   resolveProjectTabConfig,
   sideOfTab,
@@ -106,6 +108,24 @@ export function ProjectCard({
     defaultActive: 'structure',
     defaultGroups,
   });
+  const cardTabsRef = useRef(cardTabs);
+  cardTabsRef.current = cardTabs;
+  useEffect(
+    () =>
+      subscribeProjectFolderActivation(projectId, () => {
+        const current = cardTabsRef.current;
+        const next = activateTabInState(current.state, 'structure');
+        if (next) {
+          current.setState(next);
+          return;
+        }
+        const firstGroup = current.state.groups[0];
+        if (firstGroup && !current.state.groups.some((g) => g.tabs.includes('structure'))) {
+          current.toggleInGroup(firstGroup.id, 'structure');
+        }
+      }),
+    [projectId],
+  );
   const { state } = cardTabs;
   // Вкладка нового списка появилась (refetch видов) не в той области —
   // переносим в область своего «+» (derive-during-render: один раз).

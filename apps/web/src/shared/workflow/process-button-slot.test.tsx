@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { Pause, X } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ActionBarCompactProvider } from '../ui/entity-card/action-bar-compact.js';
 import {
   MobileSlotSheetRow,
   ProcessButtonSlot,
@@ -87,6 +88,65 @@ describe('ProcessButtonSlot: геометрия меню split-кнопки (#13
     }
     // Между пунктами присутствует разделитель.
     expect(within(menu).getByRole('separator')).toBeTruthy();
+  });
+
+  it('в компактном режиме вторичный слот — иконка с подсказкой, главная кнопка остаётся с полной подписью (#1539)', () => {
+    render(
+      <ActionBarCompactProvider compact>
+        <ProcessButtonSlot
+          items={[makeItem('issue', 'Выдать в печать')]}
+          slotLabel="Ещё действия"
+        />
+        <ProcessButtonSlot items={[makeItem('main', 'Согласовать')]} main slotLabel="Главное" />
+      </ActionBarCompactProvider>,
+    );
+    const secondary = screen.getByRole('button', { name: 'Выдать в печать' });
+    expect(secondary.textContent).toBe('');
+    expect(secondary.getAttribute('title')).toBe('Выдать в печать');
+    expect(secondary.className).toContain('px-2');
+
+    const main = screen.getByRole('button', { name: 'Согласовать' });
+    expect(main.textContent).toContain('Согласовать');
+    expect(main.getAttribute('data-action-primary')).toBe('');
+    expect(main.className).toContain('shrink-0');
+    expect(main.className).not.toContain('min-w-0');
+  });
+
+  it('на мобильном main-кнопка слота усекается, а не выталкивает соседей (#1539)', () => {
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes('767.98px'),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+    try {
+      render(
+        <ProcessButtonSlot
+          items={[makeItem('main', 'Очень длинное главное действие')]}
+          main
+          slotLabel="Главное"
+        />,
+      );
+      const main = screen.getByRole('button', { name: 'Очень длинное главное действие' });
+      expect(main.className).toContain('min-w-0');
+      expect(main.className).not.toContain('shrink-0');
+      expect(main.querySelector('span')?.className).toContain('truncate');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: prevMatchMedia,
+      });
+    }
   });
 
   it('MobileSlotSheetRow вызывает onClose и onSelect и отображает причину блокировки', () => {

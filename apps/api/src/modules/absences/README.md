@@ -40,11 +40,11 @@
 | `POST /requests/seen` | `directory.read`                  | Пометка просмотренных строк «Моих» (`{ ids }` или `{ all: true }`), `204`, без аудита                     |
 | `GET /settings`       | `directory.read`                  | Настройки напоминаний и порогов по ТК РБ (`portal_settings` → `absences.settings`)                        |
 | `PATCH /settings`     | `absence.manage` \|\| `approve`   | Обновление порогов и тумблера `notifyEmployee`, аудит + `Idempotency-Key`                                 |
-| `POST /`              | по записи                         | Создать заявку (`planned`) или оформленное (`confirmed`, с правом); `vacationAdjust` для `confirmed`      |
+| `POST /`              | `directory.read` + по записи      | Создать заявку (`planned`) или оформленное (`confirmed`, с правом); `vacationAdjust` для `confirmed`      |
 | `POST /:id/approve`   | `absence.approve` + область       | Одобрить `planned`-заявку (`confirmed`, ст. 171 ТК РБ для `sick`), аудит + `Idempotency-Key`              |
 | `POST /:id/reject`    | `absence.approve` + область       | Отклонить `planned`-заявку с обязательной причиной (`rejected`), аудит + `Idempotency-Key`                |
-| `PATCH /:id`          | по записи                         | Изменить даты, причину, статус, заместителя, комментарий (сотрудник не меняется)                          |
-| `DELETE /:id`         | по записи                         | Удалить/отозвать доступную для правки запись                                                              |
+| `PATCH /:id`          | `directory.read` + по записи      | Изменить даты, причину, статус, заместителя, комментарий (сотрудник не меняется)                          |
+| `DELETE /:id`         | `directory.read` + по записи      | Удалить/отозвать доступную для правки запись                                                              |
 
 `GET /` отвечает `{ items, nextCursor: null }`: график — календарный срез, а
 не лента, поэтому окно отдаётся целиком (обоснование — ADR-0057).
@@ -54,7 +54,7 @@
 - **Кто ведёт и согласует** (проверяет сервис по записи, I8, #1485):
   - `absence.approve` — согласование заявок (`approve`/`reject`, очередь `inbox`, счётчики и кадровые уведомления) в пределах своей области (`absence.manage` или `absence.manage_subordinates`); системная роль «Кадровик» (`hr`) несёт `directory.read`, `absence.manage`, `absence.approve`. Право `absence.approve` исключено из дефолта «Администратора» (`ADMIN_EXCLUDED_PERMISSIONS`).
   - `absence.manage` — ведение всех записей (включая ручной `confirmed` и «Прогул»); `absence.manage_subordinates` — подчинённых по оргструктуре (`ORG_STRUCTURE_READER`).
-  - Без `canCreateConfirmedAbsence` (`absence.manage` или `absence.approve` в области) сотрудник и руководитель создают записи только в статусе `planned` (иначе `403 ABSENCE_APPROVAL_REQUIRED`). Одобренную (`confirmed`) и отклонённую (`rejected`) запись сотрудник сам менять/удалять не может (`canEdit` и `canApprove` в DTO считает сервер).
+  - Без `canCreateConfirmedAbsence` (`absence.manage` или `absence.approve` в области) сотрудник и руководитель создают записи только в статусе `planned` (иначе `403 ABSENCE_APPROVAL_REQUIRED`). Перевод существующей `planned`-заявки в `confirmed` через `PATCH /:id` для не-закрытых причин требует `absence.approve` в области (`canApproveAbsence`), пишет в историю `action: 'approve'` и шлёт `absence.approved`; для закрытой причины (`absenteeism`) — `autoSeen`, история `update`, без `absence.approved`. Одобренную (`confirmed`) и отклонённую (`rejected`) запись сотрудник сам менять/удалять не может (`canEdit` и `canApprove` в DTO считает сервер).
 - **Причины** — закрытый каталог контрактов, не справочник: «Прогул» (`absenteeism`) ставит и меняет только `absence.manage`, исключён из заявок, счётчиков и напоминаний; постороннему приходит как `other`, комментарий — `null`.
 - **Приватность**: комментарий, причина отказа (`decisionComment`), `decidedBy`/`decidedAt` и автор записи — только самому сотруднику и ведущим его отсутствия. В WS-событиях причин и комментариев нет.
 - **Период и статусы**: календарные дни компании; конец не раньше начала; не длиннее 1100 дней; без даты окончания — только больничный (в т.ч. `planned`), не больше одного активного (`status <> 'rejected'`) на сотрудника (частичный UNIQUE-индекс, `409 ABSENCE_OPEN_ENDED_CONFLICT`). Статус `planned` («Запланировано») разрешён для всех 12 non-restricted причин; в `GET /current`, `ABSENCES_READER` и BI попадают только `confirmed`; `rejected` скрыт на графике `GET /` и виден в «Заявках» и «Истории».

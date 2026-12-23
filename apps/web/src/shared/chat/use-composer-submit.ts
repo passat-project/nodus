@@ -64,8 +64,8 @@ export function useComposerSubmit({
   // правка — только с непустым текстом; загрузка вложений держит обе.
   const canSubmit = draft.edit
     ? text.trim().length > 0 && !limit.over
-    : pending // пересылка без вложений — загрузка трей не блокирует
-      ? !limit.over
+    : pending // пересылка без вложений — загрузка трей не блокирует; повтор во время POST запрещён
+      ? !limit.over && !forward.isPending
       : hasContent && !uploading && !limit.over;
   // Telegram: отправки НЕТ до первого символа (на её месте микрофон);
   // бар пересылки кнопку показывает (комментарий опционален).
@@ -95,6 +95,7 @@ export function useComposerSubmit({
       forward.mutate(
         {
           targetId: target.conversationId,
+          scrollScope: focusId,
           body: {
             sourceConversationId: target.sourceConversationId,
             messageIds: target.messageIds,
@@ -105,11 +106,12 @@ export function useComposerSubmit({
         },
         {
           onSuccess: () => {
-            useForwardPending.getState().clear(focusId);
+            if (useForwardPending.getState().pendings[focusId] === target) {
+              useForwardPending.getState().clear(focusId);
+            }
             toast.success(ui.chat.forwardDone);
-            // Догон и фокус приёмника — ПОСЛЕ успеха (раунд 3): раньше нонс
-            // ставился до ответа сервера и гасился о невставшие сообщения.
-            useScrollEndStore.getState().request(focusId, 'smooth');
+            // Догон ленты запрашивает useForwardMessages строго ПОСЛЕ попадания
+            // пересланной пачки в кэш; здесь только возвращаем фокус в композер.
             focusComposer(focusId);
           },
           onError: () => {

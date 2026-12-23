@@ -1,5 +1,6 @@
 import { Check, Search, X } from 'lucide-react';
 import { listsStrings, ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
@@ -223,6 +224,34 @@ export function MobileFilterDrillDown<T>({
           })
         )}
       </div>
+    </div>
+  );
+}
+
+/** Нижняя панель кнопок «Сбросить» / «Готово» мобильной шторки фильтров (I5). */
+export function MobileFilterSheetFooter({
+  hasAnyActive,
+  onReset,
+  onDone,
+}: {
+  hasAnyActive: boolean;
+  onReset: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <Button
+        type="button"
+        variant="outline"
+        disabled={!hasAnyActive}
+        className="h-11 px-4"
+        onClick={onReset}
+      >
+        {ui.filters.reset}
+      </Button>
+      <Button type="button" className="h-11 flex-1" onClick={onDone}>
+        {ui.mobile.sheet.filtersDone}
+      </Button>
     </div>
   );
 }

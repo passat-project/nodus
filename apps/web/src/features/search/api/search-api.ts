@@ -64,9 +64,15 @@ export function searchRequestOf(params: SearchParams): SearchRequest {
 /**
  * Выдача окна поиска (Ctrl+K). Условный `placeholderData` в `useSearchHits` удерживает
  * прошлую выдачу во время активного ввода и сбрасывает её при `enabled: false` (закрытие
- * окна или очистка поля `q.length < 2`, #1264).
+ * окна или очистка поля `q.length < 2`, #1264) или смене цикла `cycle`.
  */
-export function useSearchResults(params: SearchParams, options?: { enabled?: boolean }) {
+export function useSearchResults(
+  params: SearchParams,
+  options?: { enabled?: boolean; cycle?: number },
+) {
   const request = searchRequestOf(params);
-  return useSearchHits(request, { enabled: (options?.enabled ?? true) && request.q.length >= 2 });
+  return useSearchHits(request, {
+    enabled: (options?.enabled ?? true) && request.q.length >= 2,
+    ...(options?.cycle !== undefined ? { cycle: options.cycle } : {}),
+  });
 }

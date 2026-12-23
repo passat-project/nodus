@@ -82,6 +82,8 @@ export interface Mocks {
   warnLog: ReturnType<typeof vi.fn>;
   filterActiveUserIds: ReturnType<typeof vi.fn>;
   editorsOf: ReturnType<typeof vi.fn>;
+  getActiveEditKey: ReturnType<typeof vi.fn>;
+  clearActiveEditKey: ReturnType<typeof vi.fn>;
   accessCheck: ReturnType<typeof vi.fn>;
 }
 
@@ -137,7 +139,9 @@ export function makeHarness(
     enqueuePdf: vi.fn(async () => undefined),
     warnLog: vi.fn(),
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
-    editorsOf: vi.fn(async () => [] as string[]),
+    editorsOf: vi.fn(async () => (file ? [file.ownerId] : [])),
+    getActiveEditKey: vi.fn(async () => null),
+    clearActiveEditKey: vi.fn(async () => undefined),
     accessCheck: vi.fn(async () => null),
   };
   const repo = mocks as unknown as FilesRepository;

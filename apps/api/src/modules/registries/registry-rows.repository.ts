@@ -3,8 +3,13 @@ import type { ListField, ListSort, ListTotal } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import {
+  countJsonbMultiValuesSql,
+  normalizeJsonbSingleValuesSql,
+} from '../../core/database/jsonb-multi.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import {
+  cursorSelectSql,
   fieldSql,
   groupKeySql,
   keysetAfterSql,
@@ -58,7 +63,9 @@ export class RegistryRowsRepository {
   ): Promise<{ ids: string[]; sortValues: (string | number | null)[][] }> {
     const effectiveSorts: readonly ListSort[] =
       sorts.length > 0 ? sorts : [{ field: 'createdAt', dir: 'desc' }];
-    const sortCols = effectiveSorts.map((s, i) => aliasAs(fieldSql(s.field, ctx).expr, `s${i}`));
+    const sortCols = effectiveSorts.map((s, i) =>
+      aliasAs(cursorSelectSql(fieldSql(s.field, ctx)), `s${i}`),
+    );
     const after = cursor ? keysetAfterSql(cursor, effectiveSorts, ctx) : null;
     const fullWhere = after ? Prisma.sql`(${where}) AND (${after})` : where;
     const orderBy = orderSql(effectiveSorts, ctx);
@@ -267,6 +274,19 @@ export class RegistryRowsRepository {
     const rows = await this.db(tx).$queryRaw<{ count: number }[]>`
       SELECT count(*)::int AS count FROM registry_rows WHERE custom_fields ? ${fieldId}`;
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Число строк реестров с > 1 значением в массиве атрибута (#1748). */
+  async countWithMultiField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    const rows = await this.db(tx).$queryRaw<{ count: bigint }[]>(
+      countJsonbMultiValuesSql('registry_rows', fieldId),
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Нормализует `[x] → x` и удаляет `[]` в строках реестров при сужении `multiple` (#1748). */
+  async normalizeSingleField(fieldId: string, tx?: TransactionClient): Promise<void> {
+    await this.db(tx).$executeRaw(normalizeJsonbSingleValuesSql('registry_rows', fieldId));
   }
 
   /** Удаление ключа удалённого атрибута из JSONB всех строк (фоновая уборка). */

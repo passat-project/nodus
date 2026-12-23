@@ -146,12 +146,12 @@ export function PathValueActions({
   const revealOnly = isRevealOnlyUncPath(path);
 
   const reveal = async () => {
-    const result = await desktopRevealUncPath(path, servers);
+    const result = await desktopRevealUncPath(path);
     if (result.status === 'error') toast.error(pathErrorText(result.code, 'reveal'));
   };
 
   const open = async () => {
-    const result = await desktopOpenUncPath(path, servers);
+    const result = await desktopOpenUncPath(path);
     if (result.status === 'error') {
       if (result.code === 'reveal_only') {
         toast.info(ui.customFields.value.pathRevealOnly);

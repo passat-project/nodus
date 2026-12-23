@@ -33,7 +33,7 @@ describe('MobileEmployeeActionsSheet', () => {
         hasAdminRole
         isAdmin={false}
         canReset
-        reissuePending={false}
+        pending={false}
         onEdit={onEdit}
         onReissue={vi.fn()}
         onCancelInvitation={vi.fn()}
@@ -75,7 +75,7 @@ describe('MobileEmployeeActionsSheet', () => {
         hasAdminRole={false}
         isAdmin={false}
         canReset={false}
-        reissuePending={false}
+        pending={false}
         onReissue={onReissue}
         onCancelInvitation={onCancelInvitation}
         onDeactivate={vi.fn()}
@@ -98,7 +98,7 @@ describe('MobileEmployeeActionsSheet', () => {
         hasAdminRole={false}
         isAdmin={false}
         canReset={false}
-        reissuePending={false}
+        pending={false}
         onReissue={onReissue}
         onCancelInvitation={onCancelInvitation}
         onDeactivate={vi.fn()}
@@ -122,7 +122,7 @@ describe('MobileEmployeeActionsSheet', () => {
         hasAdminRole
         isAdmin
         canReset={false}
-        reissuePending={false}
+        pending={false}
         onReissue={onReissue}
         onCancelInvitation={onCancelInvitation}
         onDeactivate={vi.fn()}
@@ -144,7 +144,7 @@ describe('MobileEmployeeActionsSheet', () => {
         hasAdminRole={false}
         isAdmin={false}
         canReset={false}
-        reissuePending={false}
+        pending={false}
         onReissue={onReissue}
         onCancelInvitation={onCancelInvitation}
         onDeactivate={vi.fn()}
@@ -156,5 +156,42 @@ describe('MobileEmployeeActionsSheet', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: ui.employees.activateEmployee }));
     expect(onActivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('при pending=true блокирует все кнопки действий шторки (W9-17)', () => {
+    render(
+      <MobileEmployeeActionsSheet
+        open
+        onOpenChange={vi.fn()}
+        card={makeCard('active')}
+        isSelf={false}
+        hasAdminRole
+        isAdmin={false}
+        canReset
+        pending
+        onEdit={vi.fn()}
+        onReissue={vi.fn()}
+        onCancelInvitation={vi.fn()}
+        onDeactivate={vi.fn()}
+        onActivate={vi.fn()}
+        onGrantAdmin={vi.fn()}
+        onRevokeAdmin={vi.fn()}
+        onResetPassword={vi.fn()}
+      />,
+    );
+    expect(
+      (screen.getByRole('button', { name: ui.employees.editProfile }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: ui.employees.grantAdmin }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: ui.employees.resetLink }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: ui.employees.deactivateEmployee }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 });

@@ -31,6 +31,7 @@ import {
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import {
@@ -58,7 +59,11 @@ import {
   presetSql,
   requiresMyActionSql,
 } from './letter-journal-sql.js';
-import { letterListSqlContext, LettersExtRepository } from './letters-ext.repository.js';
+import {
+  letterListSqlContext,
+  LettersExtRepository,
+  letterSortSqlContext,
+} from './letters-ext.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -102,26 +107,44 @@ export class LettersExtService {
       throw new DomainException(ErrorCode.FORBIDDEN, 'Letter registration permission required');
     }
     const ext = toListQueryExt(q);
-    const [defs, stageFlags, portfolioProjectIds, projectScope] = await Promise.all([
-      this.customFields.definitions(),
-      this.catalog.liveStageFlags('letter'),
-      q.portfolioId && this.projects?.visibleProjectIdsInPortfolio
-        ? this.projects.visibleProjectIdsInPortfolio(user, q.portfolioId)
-        : Promise.resolve(undefined),
-      this.projects?.viewScopeFor
-        ? this.projects.viewScopeFor(user)
-        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
-    ]);
-    const hiddenProjectIds = projectScope.hiddenProjectIds;
+    const excludeConfidential = AiPrivacyContext.shouldExcludeConfidential();
+    const [defs, stageFlags, portfolioProjectIds, projectScope, allSecretProjectIds] =
+      await Promise.all([
+        this.customFields.definitions(),
+        this.catalog.liveStageFlags('letter'),
+        q.portfolioId && this.projects?.visibleProjectIdsInPortfolio
+          ? this.projects.visibleProjectIdsInPortfolio(user, q.portfolioId)
+          : Promise.resolve(undefined),
+        this.projects?.viewScopeFor
+          ? this.projects.viewScopeFor(user)
+          : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
+        excludeConfidential && this.projects?.allSecretProjectIds
+          ? this.projects.allSecretProjectIds()
+          : Promise.resolve<string[] | null>(null),
+      ]);
+    const hiddenProjectIds =
+      excludeConfidential && allSecretProjectIds
+        ? [...new Set([...projectScope.hiddenProjectIds, ...allSecretProjectIds])]
+        : projectScope.hiddenProjectIds;
     const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])), hiddenProjectIds);
     this.assertFields(ext, ctx);
     const stages = buildStageFlagIndex(stageFlags);
     const journalStages = extractJournalStages(stageFlags);
 
     const parts: Prisma.Sql[] = [
-      ...this.ext.frameSql(q, user.id, canViewConfidential(user), canRegister),
+      ...this.ext.frameSql(q, user.id, canViewConfidential(user), canRegister, excludeConfidential),
       ...journalFiltersSql(q, portfolioProjectIds, hiddenProjectIds),
     ];
+    if (excludeConfidential) {
+      if (allSecretProjectIds === null) {
+        // Fail-closed: без списка секретных проектов скрываем любые письма с проектной привязкой.
+        parts.push(Prisma.sql`l.project_id IS NULL`);
+      } else if (allSecretProjectIds.length > 0) {
+        parts.push(
+          Prisma.sql`(l.project_id IS NULL OR l.project_id::text <> ALL(${allSecretProjectIds}))`,
+        );
+      }
+    }
     if (q.preset) {
       parts.push(
         presetSql(q.preset, {
@@ -179,7 +202,9 @@ export class LettersExtService {
           useDefaultOrder ? defaultJournalCursor : extCursorSchema,
         ) as ListExtCursor)
       : undefined;
-    if (cursor && !useDefaultOrder) validateExtCursor(cursor, sorts, ctx, []);
+    if (cursor && !useDefaultOrder) {
+      validateExtCursor(cursor, sorts, letterSortSqlContext(ctx), []);
+    }
     const prioritySql =
       useDefaultOrder && (q.box === 'incoming' || q.box === 'outgoing')
         ? requiresMyActionSql(user.id, canRegister, journalStages.registrarStageIds)

@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { ConversationAvatar } from '../../../shared/chat/conversation-avatar.js';
 import { directPeer } from '../../../shared/chat/conversations.js';
@@ -101,7 +102,10 @@ export function ConversationListRow({
                 </span>
               ) : null}
               {conversation.type === 'direct' ? (
-                <AbsenceBadge userId={directPeer(conversation, meId)?.id} />
+                <>
+                  <UserDeactivatedBadge user={directPeer(conversation, meId)} />
+                  <AbsenceBadge userId={directPeer(conversation, meId)?.id} />
+                </>
               ) : null}
               {conversation.pinned ? (
                 <Pin

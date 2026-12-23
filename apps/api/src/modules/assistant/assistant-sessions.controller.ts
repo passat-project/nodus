@@ -75,7 +75,7 @@ export class AssistantSessionsController {
   @Audit({ action: 'assistant.session_create', entity: 'assistant_session' })
   @ApiOperation({ summary: 'Новый диалог' })
   @ApiOkResponse({ standardSchema: assistantSessionSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 429)
   @ApiIdempotencyKey()
   create(
     @GetUser() user: AuthUser,
@@ -132,7 +132,7 @@ export class AssistantSessionsController {
   @Audit({ action: 'assistant.message_send', entity: 'assistant_session' })
   @ApiOperation({ summary: 'Отправить сообщение: 202 { runId, messageId }, ответ — в SSE' })
   @ApiOkResponse({ standardSchema: sendAssistantMessageResponseSchema })
-  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiErrors(400, 401, 403, 404, 409, 429)
   @ApiIdempotencyKey()
   send(
     @GetUser() user: AuthUser,

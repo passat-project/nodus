@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { SearchMode } from '@nodus/contracts';
 
 import {
@@ -12,6 +13,22 @@ import type { useSearchStore } from './search-store.js';
 
 type SearchState = ReturnType<typeof useSearchStore.getState>;
 
+/**
+ * Счётчик циклов поиска (W11-13, #1709): инкрементируется при закрытии окна или очистке поля,
+ * чтобы старая выдача предыдущего цикла никогда не всплывала через `placeholderData`.
+ */
+export function useSearchCycle(open: boolean, queryReady: boolean): number {
+  const [cycle, setCycle] = useState(0);
+  const [prev, setPrev] = useState({ open, queryReady });
+  if (prev.open !== open || prev.queryReady !== queryReady) {
+    const closed = prev.open && !open;
+    const cleared = prev.queryReady && !queryReady;
+    setPrev({ open, queryReady });
+    if (closed || cleared) setCycle((c) => c + 1);
+  }
+  return cycle;
+}
+
 /** Выдача окна поиска: запрос, хиты, фасеты (стабильные для Умного поиска) и мета ответа. */
 export function useSearchCommandResults({
   open,
@@ -24,6 +41,7 @@ export function useSearchCommandResults({
   period,
   sort,
   userId,
+  searchCycle,
 }: {
   open: boolean;
   queryReady: boolean;
@@ -35,6 +53,8 @@ export function useSearchCommandResults({
   period: SearchState['period'];
   sort: SearchState['sort'];
   userId: string | undefined;
+  /** Номер цикла поиска для сброса `placeholderData` после закрытия окна или очистки поля. */
+  searchCycle?: number;
 }) {
   const result = useSearchResults(
     {
@@ -45,7 +65,10 @@ export function useSearchCommandResults({
       period,
       sort,
     },
-    { enabled: open && queryReady },
+    {
+      enabled: open && queryReady && canSearch,
+      ...(searchCycle !== undefined ? { cycle: searchCycle } : {}),
+    },
   );
   const { data, isFetching, isPlaceholderData, isError } = result;
 

@@ -3,6 +3,7 @@ import {
   ancestorFieldKey,
   indicatorFieldKey,
   listsStrings,
+  Permission,
   type AuthUser,
   type CustomFieldDefinition,
   type ListEntity,
@@ -10,6 +11,7 @@ import {
 } from '@nodus/contracts';
 
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { filterTreeHasCustomField } from '../../../core/ports/filter-tree-eval.port.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   buildStageFlagIndex,
@@ -131,10 +133,23 @@ export class FolderListExportSource implements ListExportSource {
     // У папок `type_is`/`type_in` фильтруют по `n.kind_id`, статусные предикаты ложны.
     const parts: Prisma.Sql[] = [filterSql(query.filter, ctx, buildStageFlagIndex([]))];
     if (query.filterTrees && query.filterTrees.length > 0) {
+      const needsHidden =
+        !actor.permissions.includes(Permission.PROJECT_VIEW_SECRET) &&
+        typeof this.projects.secretProjectIds === 'function' &&
+        query.filterTrees.some((tree) => filterTreeHasCustomField(tree));
+      let hiddenProjectIds: string[] = [];
+      if (needsHidden) {
+        const [mine, secrets] = await Promise.all([
+          this.projects.participantProjectIds(actor.id),
+          this.projects.secretProjectIds(),
+        ]);
+        const mySet = new Set(mine);
+        hiddenProjectIds = secrets.filter((id) => !mySet.has(id));
+      }
       parts.push(
         filterTreeSql(
           query.filterTrees,
-          folderFilterSqlSpec(defOf, indicatorDefs, ancestorKindIds),
+          folderFilterSqlSpec(defOf, indicatorDefs, ancestorKindIds, hiddenProjectIds),
           query.resolvedActors,
           new Date(),
           { tolerateUnknownCustomFields: true },

@@ -7,6 +7,7 @@ import {
   KB_LIMITS,
   ui,
   type KbPageDetail,
+  type UserStatus,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -21,6 +22,7 @@ import {
   usePresenceValue,
 } from '../../../shared/ui/panel/drawer-motion.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useKbPageFiles } from '../api/kb-queries.js';
 import { KbRevisionsPanel } from './kb-revisions-panel.js';
 
@@ -156,6 +158,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                   label={t.author}
                   name={shownPage.author.displayName}
                   avatarUrl={shownPage.author.avatarUrl}
+                  status={shownPage.author.status}
                 />
               ) : null}
               {shownPage.updatedBy ? (
@@ -163,6 +166,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                   label={t.updatedBy}
                   name={shownPage.updatedBy.displayName}
                   avatarUrl={shownPage.updatedBy.avatarUrl}
+                  status={shownPage.updatedBy.status}
                   extra={formatListTimestamp(shownPage.updatedAt)}
                 />
               ) : null}
@@ -285,19 +289,22 @@ function MetaPerson({
   label,
   name,
   avatarUrl,
+  status,
   extra,
 }: {
   label: string;
   name: string;
   avatarUrl: string | null;
+  status?: UserStatus;
   extra?: string;
 }) {
   return (
     <div className="space-y-1 text-xs">
       <div className="text-muted-foreground">{label}</div>
-      <div className="flex items-start gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         <PersonAvatar name={name} avatarUrl={avatarUrl} className="size-5 shrink-0" />
-        <span className="min-w-0 flex-1 pt-px leading-5 font-medium text-foreground">{name}</span>
+        <span className="min-w-0 leading-5 font-medium text-foreground">{name}</span>
+        <UserDeactivatedBadge status={status} />
       </div>
       {extra ? <div className="text-[11px] text-muted-foreground tabular-nums">{extra}</div> : null}
     </div>

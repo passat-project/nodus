@@ -132,7 +132,11 @@ describe('exaTools: чтение страницы (#901)', () => {
   it('передаёт один адрес и потолок символов', async () => {
     const callTool = vi.fn(async () => ({ text: '# Цены\nБетон — 120 BYN', isError: false }));
     const tool = byId(exaTools(makeClient(callTool)), EXA_FETCH_TOOL_ID);
-    const result = await tool.handler!({ url: 'https://example.org/prices' }, context());
+    // После поиска URL из выдачи попадает в белый список; #fragment вырезается до вызова Exa.
+    const result = await tool.handler!(
+      { url: 'https://example.org/prices#secret-tail' },
+      { ...context(), allowedFetchUrls: new Set(['https://example.org/prices']) },
+    );
     expect(callTool).toHaveBeenCalledWith(
       EXA_FETCH_MCP_TOOL,
       {
@@ -142,6 +146,13 @@ describe('exaTools: чтение страницы (#901)', () => {
       expect.any(AbortSignal),
     );
     expect(result.text).toContain('120 BYN');
+  });
+
+  it('карточка чтения страницы показывает полный адрес, не обрезая его до 500 знаков (#1701)', () => {
+    const tool = byId(exaTools(makeClient(vi.fn())), EXA_FETCH_TOOL_ID);
+    const url = `https://example.org/${'a'.repeat(600)}`;
+    const fields = tool.card!.fields({ url }, context());
+    expect(fields).toEqual([{ label: 'Адрес', value: url }]);
   });
 
   it('пускает только http(s) — file: и прочие схемы отклоняются схемой', () => {
@@ -158,9 +169,12 @@ describe('exaTools: чтение страницы (#901)', () => {
   it('сбой сервера оборачивается в ошибку инструмента', async () => {
     const callTool = vi.fn(async () => ({ text: 'не удалось скачать', isError: true }));
     const tool = byId(exaTools(makeClient(callTool)), EXA_FETCH_TOOL_ID);
-    await expect(tool.handler!({ url: 'https://example.org' }, context())).rejects.toThrow(
-      'Страница не прочитана: не удалось скачать',
-    );
+    await expect(
+      tool.handler!(
+        { url: 'https://example.org' },
+        { ...context(), allowedFetchUrls: new Set(['https://example.org/']) },
+      ),
+    ).rejects.toThrow('Страница не прочитана: не удалось скачать');
   });
 });
 
