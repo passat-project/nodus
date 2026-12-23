@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Calendar, FolderKanban, Lock } from 'lucide-react';
+import { Calendar, FolderKanban, Lock, Pin } from 'lucide-react';
 import { ui, type ProjectListItem } from '@nodus/contracts';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -26,6 +26,8 @@ export interface MobileProjectCardListProps {
   onLoadMore: () => void;
   /** Открытие карточки проекта. */
   onOpenProject: (projectId: string) => void;
+  /** Переключение личного закрепления проекта («скрепка»). */
+  onTogglePin?: (project: ProjectListItem) => void;
   /** Заголовок пустого состояния. */
   emptyTitle: string;
 }
@@ -42,6 +44,7 @@ export function MobileProjectCardList({
   isFetchingNextPage,
   onLoadMore,
   onOpenProject,
+  onTogglePin,
   emptyTitle,
 }: MobileProjectCardListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -119,6 +122,23 @@ export function MobileProjectCardList({
                       aria-label={ui.projects.visibility.secret}
                       className="size-3.5 shrink-0 text-muted-foreground"
                     />
+                  ) : null}
+                  {project.isPinned ? (
+                    <span
+                      className="inline-flex shrink-0 items-center text-primary"
+                      aria-label={ui.projects.pinnedLabel}
+                      title={ui.projects.pinnedLabel}
+                      onClick={
+                        onTogglePin
+                          ? (e) => {
+                              e.stopPropagation();
+                              onTogglePin(project);
+                            }
+                          : undefined
+                      }
+                    >
+                      <Pin className="size-3 fill-current" strokeWidth={1.75} />
+                    </span>
                   ) : null}
                 </div>
                 <ProjectStatusChip project={project} />

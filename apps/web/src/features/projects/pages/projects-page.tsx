@@ -1,9 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, RotateCcw } from 'lucide-react';
 import {
   effectiveFilterTree,
-  isFinalState,
   Permission,
   ui,
   type ProjectListItem,
@@ -19,10 +17,8 @@ import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { useProjectCounters } from '../../../shared/api/projects-counters.js';
 import { DataTable, type DataTableExt } from '../../../shared/views/data-table.js';
 import { activeFiltersCount } from '../../../shared/views/list-filters.js';
-import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { createViewStoreColumnsBridge } from '../../../shared/views/view-store-columns-bridge.js';
-import type { RowMenuItem } from '../../../shared/views/row-menu.js';
 import {
   PROJECT_DEFAULT_VISIBLE_FIELDS,
   PROJECT_EXCLUDE_FROM_SERVER_TREE,
@@ -37,6 +33,7 @@ import {
   useRenameProjectGroup,
 } from '../api/project-catalog-mutations.js';
 import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations.js';
+import { useTogglePinProject } from '../api/project-pin-mutations.js';
 import { useProjectGroups, useProjectsJournal } from '../api/projects-api.js';
 import { MobileProjectCardList } from '../components/mobile-project-card-list.js';
 import { ProjectsPageDialogs } from '../components/projects-page-dialogs.js';
@@ -49,7 +46,7 @@ import {
   PROJECT_SERVER_SORT_FIELD,
   type ProjectJournalFilters,
 } from '../lib/project-journal.js';
-import { canEditProject } from '../lib/project-edit-rights.js';
+import { buildProjectRowMenu } from '../lib/project-row-menu.js';
 import {
   buildPortfolioFolders,
   portfolioFilterOf,
@@ -77,8 +74,16 @@ export function ProjectsPage({
 } = {}) {
   const isMobile = useIsMobile();
   const [serverSort, setServerSort] = useState<ViewSort | null>(null);
+  const { mutate: togglePinMutate } = useTogglePinProject();
+  /** Переключение личного закрепления проекта («скрепка») в журнале. */
+  const handleTogglePin = useCallback(
+    (project: ProjectListItem) => {
+      togglePinMutate({ id: project.id, pinned: !project.isPinned });
+    },
+    [togglePinMutate],
+  );
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
-  const fields = useProjectTableFields();
+  const fields = useProjectTableFields({ onTogglePin: handleTogglePin });
   const filterDefs = useProjectFilterDefs();
   const columnsBridge = useMemo(
     () => createViewStoreColumnsBridge('projects.list', 'project', fields, { status: 'stage' }),
@@ -194,32 +199,17 @@ export function ProjectsPage({
     [serverSort],
   );
 
-  /** Действия меню строки (#856): рабочие статусы меняются кнопками маршрута в карточке;
-   *  здесь — системный архив завершённых проектов и возврат из архива. */
-  function rowMenu(project: ProjectListItem): RowMenuItem[] {
-    const base = makeCardRowMenuItems({ kind: 'project', id: project.id }, openCard);
-    const actions: RowMenuItem[] = [];
-    if (project.archivedAt !== null) {
-      if (project.myMembership.manager || canManageAny) {
-        actions.push({
-          id: 'unarchive',
-          icon: <RotateCcw className="size-3.5" />,
-          label: ui.projects.statusUnarchive,
-          separatorBefore: true,
-          onSelect: () => unarchiveMutation.mutate({ id: project.id }),
-        });
-      }
-    } else if (isFinalState(project.stage.systemState) && canEditProject(project, canManageAny)) {
-      actions.push({
-        id: 'archive',
-        icon: <Archive className="size-3.5" />,
-        label: ui.projects.statusArchive,
-        separatorBefore: true,
-        onSelect: () => setArchiveTarget(project),
-      });
-    }
-    return [...base, ...actions];
-  }
+  /** Действия меню строки (#856): базовые действия, закрепление («скрепка»),
+   *  системный архив завершённых проектов и возврат из архива. */
+  const rowMenu = (project: ProjectListItem) =>
+    buildProjectRowMenu({
+      project,
+      openCard,
+      canManageAny,
+      onTogglePin: handleTogglePin,
+      onArchive: setArchiveTarget,
+      onUnarchive: (target) => unarchiveMutation.mutate({ id: target.id }),
+    });
 
   const openCreate = () =>
     openProjectCreate(
@@ -232,6 +222,10 @@ export function ProjectsPage({
     [openCard],
   );
   const projectRowKey = useCallback((project: ProjectListItem) => project.id, []);
+  const projectRowClassName = useCallback(
+    (project: ProjectListItem) => (project.isPinned ? 'bg-muted/25' : undefined),
+    [],
+  );
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
@@ -269,6 +263,7 @@ export function ProjectsPage({
             isFetchingNextPage={isFetchingNextPage}
             onLoadMore={() => void fetchNextPage()}
             onOpenProject={(projectId) => openCard({ kind: 'project', id: projectId })}
+            onTogglePin={handleTogglePin}
             emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
           />
         ) : (
@@ -283,6 +278,7 @@ export function ProjectsPage({
             onLoadMore={() => void fetchNextPage()}
             onOpenRow={handleOpenProjectRow}
             rowMenu={rowMenu}
+            getRowClassName={projectRowClassName}
             ext={tableExt}
             label={ui.projects.title}
             emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}

@@ -71,11 +71,22 @@ export function useCreateProject() {
         if (!data || !matchesProjectFilters(item, filters)) continue;
         queryClient.setQueryData<JournalPages>(key, {
           ...data,
-          pages: data.pages.map((page, index) =>
-            index === 0
-              ? { ...page, items: [item, ...page.items.filter((row) => row.id !== item.id)] }
-              : page,
-          ),
+          pages: data.pages.map((page, index) => {
+            if (index !== 0) return page;
+            const withoutDup = page.items.filter((row) => row.id !== item.id);
+            const firstUnpinned = withoutDup.findIndex((row) => !row.isPinned);
+            if (firstUnpinned <= 0) {
+              return { ...page, items: [item, ...withoutDup] };
+            }
+            return {
+              ...page,
+              items: [
+                ...withoutDup.slice(0, firstUnpinned),
+                item,
+                ...withoutDup.slice(firstUnpinned),
+              ],
+            };
+          }),
         });
       }
       queryClient.setQueryData(projectsKeys.detail(project.id), project);

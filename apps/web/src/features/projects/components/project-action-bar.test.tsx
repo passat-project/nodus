@@ -9,11 +9,15 @@ const mocks = vi.hoisted(() => ({
   unarchiveMutate: vi.fn(),
   joinMutate: vi.fn(),
   leaveMutate: vi.fn(),
+  pinMutate: vi.fn(),
 }));
 
 vi.mock('../api/project-mutations.js', () => ({
   useArchiveProject: () => ({ mutate: mocks.archiveMutate, isPending: false }),
   useUnarchiveProject: () => ({ mutate: mocks.unarchiveMutate, isPending: false }),
+}));
+vi.mock('../api/project-pin-mutations.js', () => ({
+  useTogglePinProject: () => ({ mutate: mocks.pinMutate, isPending: false }),
 }));
 vi.mock('../api/project-member-mutations.js', () => ({
   useJoinProject: () => ({ mutate: mocks.joinMutate, isPending: false }),
