@@ -31,6 +31,7 @@ import {
   assertSearchUsesTsvGinIndex,
   runSearchAttachmentsScenario,
 } from './search-attachments.integration.helper.js';
+import { runSearchDotTokensScenario } from './search-dot-tokens.integration.helper.js';
 import { runSearchEntityMentionsScenario } from './search-entity-mentions.integration.helper.js';
 
 /**
@@ -605,6 +606,9 @@ describe('Поиск по порталу (#952, P2)', () => {
     });
     expect(JSON.stringify(plan)).toContain('search_documents_code_lower_prefix_idx');
   });
+
+  it('префиксный поиск по логинам, email и доменам с точкой без ложного pu:* и SQL-ошибок (#1801)', () =>
+    runSearchDotTokensScenario({ prisma, index, alice, runTag: RUN, run, idsOf }));
 
   it('SAVEPOINT в интерактивной транзакции Prisma безопасно откатывает statement_timeout (57014, #1774)', async () => {
     const recovered = await prisma.$transaction(async (tx) => {
