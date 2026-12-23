@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import { demoConversations } from '../../../../shared/mocks/data/chat.js';
+import { userIds } from '../../../../shared/mocks/data/users.js';
 import {
   classifyConversationSearchMatch,
   matchesConversationSearch,
@@ -42,6 +44,33 @@ describe('мок поиска бесед (#956)', () => {
   it('пустой запрос пропускает всё, несовпадение — нет', () => {
     expect(matchesConversationSearch(taskChat!, '   ')).toBe(true);
     expect(matchesConversationSearch(taskChat!, 'нет-такого-слова-42')).toBe(false);
+  });
+
+  it('находит своё «Избранное» по названию (подстрока, любой регистр) и не находит чужое (#1800)', () => {
+    const ownerId = userIds.klimovich;
+    const notes = demoConversations.find(
+      (c) =>
+        c.type === 'direct' && c.membersPreview.length === 1 && c.membersPreview[0]?.id === ownerId,
+    );
+    expect(notes).toBeDefined();
+
+    expect(classifyConversationSearchMatch(notes!, ui.chat.notes, ownerId)).toBe('direct');
+    expect(classifyConversationSearchMatch(notes!, ui.chat.notes.toLowerCase(), ownerId)).toBe(
+      'direct',
+    );
+    expect(classifyConversationSearchMatch(notes!, 'избран', ownerId)).toBe('direct');
+    expect(classifyConversationSearchMatch(notes!, ui.chat.notes, 'viewer-other')).toBeNull();
+
+    // Обычная личка (один собеседник, не «Избранное») словом «Избранное» не находится.
+    const normalDirect = demoConversations.find(
+      (c) =>
+        c.type === 'direct' && c.membersPreview.length === 1 && c.membersPreview[0]?.id !== ownerId,
+    );
+    expect(normalDirect).toBeDefined();
+    expect(classifyConversationSearchMatch(normalDirect!, ui.chat.notes, ownerId)).toBeNull();
+
+    const taskChat = demoConversations.find((c) => c.type === 'task' && c.task);
+    expect(classifyConversationSearchMatch(taskChat!, ui.chat.notes, ownerId)).toBeNull();
   });
 
   it('классифицирует личный чат и совпадение названия как direct, а группу по участнику — как member (#1196)', () => {

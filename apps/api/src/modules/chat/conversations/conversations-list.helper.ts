@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   CHAT_EVENTS,
+  ui,
   type ConversationListItem,
   type CreateConversationBody,
   type ListConversationsQuery,
@@ -26,6 +27,16 @@ import type { ConversationsRepository } from './conversations.repository.js';
 
 /** Потолок сущностных совпадений в поиске бесед (#956). */
 const SEARCH_ENTITY_LIMIT = 200;
+
+/**
+ * Совпадает ли запрос с отображаемым названием «Избранное» (#1800):
+ * у беседы с собой `title` в БД NULL, название живёт только в i18n —
+ * берём ту же строку `ui.chat.notes`, что показывает интерфейс.
+ */
+export function matchesNotesLabel(query: string): boolean {
+  return ui.chat.notes.toLowerCase().includes(query.trim().toLowerCase());
+}
+
 /** Максимум курсорных страниц при постраничной фильтрации конфиденциальных бесед в облачном ИИ. */
 const MAX_PRIVACY_PAGES = 10;
 
@@ -115,9 +126,11 @@ async function fetchConversationRows(
   let searchDirectUserIds: string[] | undefined;
   let searchTaskIds: string[] | undefined;
   let searchLetterIds: string[] | undefined;
+  let searchNotes: boolean | undefined;
   let deactivatedUserIds: string[] | undefined;
   if (effectiveSearch) {
     searchTitle = escapeLikePattern(effectiveSearch);
+    searchNotes = matchesNotesLabel(effectiveSearch);
     const [activeUsers, allUsers, taskIds, letterIds] = await Promise.all([
       deps.userProfiles.searchByDisplayName(effectiveSearch, 100),
       deps.userProfiles.searchAllByDisplayName
@@ -143,6 +156,7 @@ async function fetchConversationRows(
     deactivatedUserIds,
     searchTaskIds,
     searchLetterIds,
+    searchNotes,
     scope: query.scope,
     includeClosed: query.includeClosed,
     unreadOnly: query.unreadOnly,
@@ -167,6 +181,8 @@ async function fetchVisibleConversations(
     deactivatedUserIds?: string[];
     searchTaskIds?: string[];
     searchLetterIds?: string[];
+    /** Запрос совпал с отображаемым названием «Избранное» (#1800). */
+    searchNotes?: boolean;
     scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';
     includeClosed?: boolean;
     unreadOnly?: boolean;

@@ -275,6 +275,8 @@ export function buildConversationSearchSql(
     searchDirectUserIds?: string[];
     searchTaskIds?: string[];
     searchLetterIds?: string[];
+    /** Запрос совпал с названием «Избранное» (#1800): искать свою беседу с собой. */
+    searchNotes?: boolean;
   },
 ): {
   where: Prisma.Sql;
@@ -287,6 +289,12 @@ export function buildConversationSearchSql(
   const searchTaskIds = opts.searchTaskIds ?? [];
   const searchLetterIds = opts.searchLetterIds ?? [];
   const directParts: Prisma.Sql[] = [Prisma.sql`c.title ILIKE ${like}`];
+  // «Избранное» (direct с собой, #171): title в БД NULL, название отображается из i18n (#1800).
+  if (opts.searchNotes) {
+    directParts.push(
+      Prisma.sql`(c.type = 'direct' AND c.user_min = ${userId}::uuid AND c.user_max = ${userId}::uuid)`,
+    );
+  }
   if (searchDirectUserIds.length > 0) {
     directParts.push(Prisma.sql`(
       c.type = 'direct'

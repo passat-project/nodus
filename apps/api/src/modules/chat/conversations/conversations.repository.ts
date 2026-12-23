@@ -55,6 +55,8 @@ interface ListOpts {
    *  задач/писем `title` в БД null, поэтому поиск идёт по `task_id`/`letter_id`. */
   searchTaskIds?: string[];
   searchLetterIds?: string[];
+  /** Запрос совпал с отображаемым названием «Избранное» (#1800): искать свою беседу с собой. */
+  searchNotes?: boolean;
   /** Вкладка мессенджера (#252, #456): chats — личные, группы и непроектные каналы,
    *  tasks — задачи, letters — письма; all — без фильтра; direct — только личные. */
   scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';
@@ -112,6 +114,7 @@ export class ConversationsRepository {
         searchDirectUserIds: opts.searchDirectUserIds,
         searchTaskIds: opts.searchTaskIds,
         searchLetterIds: opts.searchLetterIds,
+        searchNotes: opts.searchNotes,
       });
       conditions.push(searchSql.where);
       searchRankExpr = searchSql.rankExpr;
