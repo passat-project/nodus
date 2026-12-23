@@ -1,6 +1,6 @@
 # features/projects
 
-**Описание проекта (#720, ADR-0063):** панель «О проекте» (`ProjectAboutPanel`) и диалоги создания/правки (`ProjectCreateDialog`, `ProjectEditDialog`) используют единый визуальный редактор `RichTextEditor` (`profile="document"`) и безопасный рендерер `RichTextView` из `shared/rich-text/`.
+**Описание проекта (#720, ADR-0063):** панель «О проекте» (`ProjectAboutPanel`) и диалоги создания/правки (`ProjectCreateDialog`, `ProjectEditDialog`) используют единый визуальный редактор `RichTextEditor` (`profile="document"`) и безопасный рендерер `RichTextView` из `shared/rich-text/`. Ведущие `# ` (H1/H4–H6) и `+ ` остаются видимым текстом, H2–H3 — заголовками, `- `/`* ` — списком (#1753, #1790).
 
 Проекты (#52, ADR-0030) в теме «Инструмент»: журнал-таблица, карточка в общем
 стеке (ADR-0009), окно создания и проектные поверхности единого входа

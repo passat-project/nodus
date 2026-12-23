@@ -115,6 +115,42 @@ describe('KbEditor', () => {
     expect(container.querySelectorAll('[data-kb-blocked-image="true"]').length).toBe(2);
   });
 
+  it('оставляет «+ » текстом, экранирует его при сохранении и не теряет # в БЗ (#1790)', async () => {
+    const { container } = render(
+      <KbEditor
+        initialTitle="Символы"
+        initialMarkdown={'+ Плюс\n\n- Минус\n\n# Глава'}
+        attachments={[]}
+        saving={false}
+        conflict={null}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+        onLoadFresh={vi.fn()}
+        onUploadFile={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('h1')?.textContent).toBe('Глава');
+      expect(container.querySelectorAll('li')).toHaveLength(1);
+    });
+    expect(container.textContent).toContain('+ Плюс');
+    expect(container.querySelector('li')?.textContent).toBe('Минус');
+
+    fireEvent.click(screen.getByRole('button', { name: ui.kb.modeMarkdown }));
+    const textarea = screen.getByRole('textbox', {
+      name: ui.kb.modeMarkdown,
+    }) as HTMLTextAreaElement;
+    expect(textarea.value).toContain('\\+ Плюс');
+    expect(textarea.value).toContain('- Минус');
+    expect(textarea.value).toContain('# Глава');
+
+    fireEvent.click(screen.getByRole('button', { name: ui.kb.modeMarkdown }));
+    await waitFor(() => {
+      expect(container.textContent).toContain('+ Плюс');
+      expect(container.querySelectorAll('li')).toHaveLength(1);
+    });
+  });
+
   it('активирует меню строк/столбцов таблицы и плавающую панель при перемещении выделения', async () => {
     const { container } = render(
       <KbEditor

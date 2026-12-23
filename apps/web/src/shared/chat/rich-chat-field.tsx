@@ -4,10 +4,8 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
 import { RichTextBubbleMenu } from '../rich-text/rich-text-bubble-menu.js';
-import {
-  createRichTextExtensions,
-  escapeLeadingPlusListLines,
-} from '../rich-text/rich-text-extensions.js';
+import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
+import { escapeRichTextMarkers } from '../rich-text/rich-text-markdown-escape.js';
 import '../rich-text/rich-text.css';
 import { emitTyping } from '../socket/typing-emitter.js';
 import {
@@ -105,7 +103,7 @@ export function RichChatField({
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
     extensions,
-    content: value,
+    content: escapeRichTextMarkers(value, 'chat'),
     contentType: 'markdown',
     editorProps: {
       attributes: {
@@ -174,7 +172,7 @@ export function RichChatField({
       },
     },
     onUpdate: ({ editor: current }) => {
-      const md = escapeLeadingPlusListLines(current.getMarkdown().trimEnd());
+      const md = escapeRichTextMarkers(current.getMarkdown().trimEnd(), 'chat');
       const plain = current.getText();
       // Смещение каретки в координатах plain (не ProseMirror +1) — иначе стикеры-подсказки не открываются (#720).
       const caret = current.state.selection.empty

@@ -19,6 +19,7 @@ import {
   openKbSpaceViaBridge,
 } from '../../../shared/lib/card-bridge.js';
 import { remarkNodusRichText } from '../../../shared/rich-text/remark-nodus-rich-text.js';
+import { escapeLeadingPlusListLines } from '../../../shared/rich-text/rich-text-markdown-escape.js';
 import { NODUS_RICH_TEXT_SANITIZE_SCHEMA } from '../../../shared/rich-text/rich-text-view.js';
 import '../../../shared/rich-text/rich-text.css';
 import {
@@ -65,12 +66,18 @@ export const KbMarkdownView = memo(function KbMarkdownView({
 
   // Подменяем ТОЛЬКО подтверждённые токены `nodus-file://<id>` до парсера/санитайзера:
   // чужие токены остаются с неизвестной схемой и отбрасываются rehype-sanitize.
+  // Ведущий `+ ` экранируем симметрично `KbEditor` (`NodusBulletList`, #1753, #1790),
+  // чтобы сырые статьи БЗ не превращали `+ текст` в маркированный список.
   const preparedMarkdown = useMemo(() => {
-    if (!markdown || attachmentByToken.size === 0) return markdown;
-    return markdown.replace(/nodus-file:\/\/[0-9a-f-]{36}/gi, (token) => {
-      const found = attachmentByToken.get(token);
-      return found ? found.url : token;
-    });
+    if (!markdown) return markdown;
+    const hydrated =
+      attachmentByToken.size === 0
+        ? markdown
+        : markdown.replace(/nodus-file:\/\/[0-9a-f-]{36}/gi, (token) => {
+            const found = attachmentByToken.get(token);
+            return found ? found.url : token;
+          });
+    return escapeLeadingPlusListLines(hydrated);
   }, [attachmentByToken, markdown]);
 
   const urlTransform = useCallback(

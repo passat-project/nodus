@@ -10,6 +10,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 
 import { ApiError } from '../../../shared/api-client.js';
+import { escapeLeadingPlusListLines } from '../../../shared/rich-text/rich-text-markdown-escape.js';
 
 const t = ui.kb;
 
@@ -56,6 +57,22 @@ export function normalizeKbFileUrls(
     /\/api\/v1\/files\/([0-9a-f-]{36})\/content(?:\?[^\s)"]*)?/gi,
     (_m, fileId: string) => `${KB_FILE_TOKEN_PREFIX}${fileId}`,
   );
+}
+
+/** Подготавливает Markdown статьи к загрузке в визуальный редактор: URL вложений + ведущий `+ ` текстом (#1790). */
+export function hydrateKbEditorMarkdown(
+  markdown: string,
+  attachments: readonly KbPageAttachment[],
+): string {
+  return escapeLeadingPlusListLines(hydrateKbFileUrls(markdown, attachments));
+}
+
+/** Сериализует Markdown статьи из визуального редактора: ведущий `+ ` экранируется, URL возвращаются в токены (#1790). */
+export function normalizeKbEditorMarkdown(
+  markdown: string,
+  attachments: readonly KbPageAttachment[],
+): string {
+  return normalizeKbFileUrls(escapeLeadingPlusListLines(markdown), attachments);
 }
 
 /** Баннер разрешения конфликта версий статьи (409 KB_VERSION_CONFLICT). */

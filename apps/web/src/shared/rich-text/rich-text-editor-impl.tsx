@@ -3,7 +3,8 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { markEscapePassthrough } from '../lib/overlay-layers.js';
-import { createRichTextExtensions, escapeLeadingPlusListLines } from './rich-text-extensions.js';
+import { createRichTextExtensions } from './rich-text-extensions.js';
+import { escapeRichTextMarkers } from './rich-text-markdown-escape.js';
 import type { RichTextEditorProps } from './rich-text-editor.js';
 import { RichTextToolbar } from './rich-text-toolbar.js';
 import './rich-text.css';
@@ -43,7 +44,7 @@ export function RichTextEditorImpl({
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
     extensions,
-    content: value,
+    content: escapeRichTextMarkers(value, 'document'),
     contentType: 'markdown',
     autofocus: autoFocus ? 'end' : false,
     editorProps: {
@@ -74,7 +75,7 @@ export function RichTextEditorImpl({
       },
     },
     onUpdate: ({ editor: current }) => {
-      const md = escapeLeadingPlusListLines(current.getMarkdown().trimEnd());
+      const md = escapeRichTextMarkers(current.getMarkdown().trimEnd(), 'document');
       lastEmittedRef.current = md;
       onChangeRef.current(md);
     },
@@ -85,7 +86,10 @@ export function RichTextEditorImpl({
     if (!editor) return;
     if (value === lastEmittedRef.current) return;
     lastEmittedRef.current = value;
-    editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+    editor.commands.setContent(escapeRichTextMarkers(value, 'document'), {
+      contentType: 'markdown',
+      emitUpdate: false,
+    });
   }, [editor, value]);
 
   const overLimit = maxLength !== undefined && value.length > maxLength;

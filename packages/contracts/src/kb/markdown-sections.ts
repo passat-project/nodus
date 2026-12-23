@@ -370,8 +370,9 @@ export function extractPlainTextFromMarkdown(markdown: string, maxLength?: numbe
     if (!withoutPrefix) continue;
     const stripped = stripMarkdownLinksInLine(withoutPrefix, ' ')
       .replace(FILE_TOKEN_RE, '')
-      // Снимаем экранирование ведущего плюса `\+ ` (буквальный плюс из редактора, #1753).
+      // Снимаем экранирование ведущего плюса `\+ ` и заголовка `\# ` (буквальные знаки из редактора, #1753, #1790).
       .replace(/^\\\+([ \t])/u, '+$1')
+      .replace(/^\\(#{1,6})([ \t])/u, '$1$2')
       .replace(/[|`*_~]/gu, ' ')
       // Сохраняем канонический URI папки `portal://project_node/<uuid>` в сниппетах (#1395).
       .replace(/portal:\/\/project node\//gu, 'portal://project_node/');
