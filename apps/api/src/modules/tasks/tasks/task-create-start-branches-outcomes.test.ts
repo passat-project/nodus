@@ -93,6 +93,9 @@ describe('Ветки старта при создании задач: Фаза B
       creationBranchId: BRANCH_AUTO_CLOSE,
     });
     expect(h.createdRecords[0]?.completedAt).toBeInstanceOf(Date);
+    // По канону `buildStageFlagIndex` без явных отметок `resultIssued` успешный итог `closed/success`
+    // тоже проставляет `resultIssuedAt`.
+    expect(h.createdRecords[0]?.resultIssuedAt).toBeInstanceOf(Date);
     expect(h.press.ensureForStage).not.toHaveBeenCalled();
     expect(h.deciders.idsForStage).not.toHaveBeenCalled();
     const createdEvent = h.emitted.find((e) => e.event === TASK_EVENTS.CREATED);

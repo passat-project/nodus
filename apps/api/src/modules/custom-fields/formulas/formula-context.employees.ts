@@ -7,7 +7,7 @@ import type {
   EmployeeFormulaValues,
 } from '../../directory/ports/employee-formula-values.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
-import type { NeededSources } from './formula-context.helpers.js';
+import { neededSources, type NeededSources } from './formula-context.helpers.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
 /** Проверка формата UUID для безопасной передачи в `loadProfiles`. */
@@ -107,4 +107,80 @@ export async function preloadEmployeeSources(args: {
     refEmployeeCache,
     all: [...uniqueProfiles.values()],
   };
+}
+
+/**
+ * Пакетный прогрев кэша профилей сотрудников для страницы списка записей
+ * (`applyTypeFormulas`, #1808): собирает всех упомянутых в формулах привязки
+ * пользователей (`current_user`, `record_user`, одиночные `ref_field(user)`)
+ * по всем хостам страницы и грузит их одним вызовом `loadProfiles` без N+1.
+ */
+export async function prefetchEmployeeSourcesBatch(args: {
+  employeeValues?: EmployeeFormulaValues;
+  hosts: readonly FormulaRecordData[];
+  snapshot: FormulaRegistrySnapshot;
+  ownByHost: ReadonlyMap<string, readonly string[]>;
+  extractDeps: (ast: unknown) => readonly FormulaDependency[];
+  actingUserId?: string;
+  employeeCache: Map<string, EmployeeFormulaRecord | null>;
+  tx?: TransactionClient;
+}): Promise<void> {
+  const {
+    employeeValues,
+    hosts,
+    snapshot,
+    ownByHost,
+    extractDeps,
+    actingUserId,
+    employeeCache,
+    tx,
+  } = args;
+  if (!employeeValues || hosts.length === 0) return;
+
+  const userIds = new Set<string>();
+  const depsByPlace = new Map<string, readonly FormulaDependency[]>();
+
+  for (const host of hosts) {
+    if (!host.placeId) continue;
+    const slots = snapshot.bindingFormulas.get(host.placeId) ?? [];
+    if (slots.length === 0) continue;
+    const own = new Set(ownByHost.get(host.id) ?? []);
+    const pending = slots.filter((slot) => !own.has(slot.definitionId));
+    if (pending.length === 0) continue;
+
+    // Кэшируем `extractDeps` на уровне `placeId` (или считаем по pending, если есть own-перекрытия).
+    let deps: readonly FormulaDependency[];
+    if (own.size === 0 && depsByPlace.has(host.placeId)) {
+      deps = depsByPlace.get(host.placeId)!;
+    } else {
+      deps = pending.flatMap((slot) => extractDeps(slot.ast));
+      if (own.size === 0) depsByPlace.set(host.placeId, deps);
+    }
+
+    const needed = neededSources(deps);
+    if (needed.currentUser && actingUserId && UUID_RE.test(actingUserId)) {
+      userIds.add(actingUserId);
+    }
+    for (const role of needed.recordUserRoles) {
+      const raw = host.systemRefs?.[role] ?? host.system[role];
+      if (typeof raw === 'string' && UUID_RE.test(raw)) userIds.add(raw);
+    }
+    if (needed.refs) {
+      for (const dep of deps) {
+        if ((dep.kind !== 'ref' && dep.kind !== 'system') || dep.refField === undefined) continue;
+        const def = snapshot.byNumber.get(dep.refField);
+        if (!def || def.type !== 'user') continue;
+        if (((def.settings ?? {}) as { multiple?: unknown }).multiple === true) continue;
+        const raw = host.values[def.id];
+        if (typeof raw === 'string' && UUID_RE.test(raw)) userIds.add(raw);
+      }
+    }
+  }
+
+  const missing = [...userIds].filter((id) => !employeeCache.has(id));
+  if (missing.length === 0) return;
+  const loaded = await employeeValues.loadProfiles(missing, tx);
+  for (const id of missing) {
+    employeeCache.set(id, loaded.get(id) ?? null);
+  }
 }

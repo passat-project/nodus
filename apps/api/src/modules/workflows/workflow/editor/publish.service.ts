@@ -245,6 +245,7 @@ export class WorkflowEditorService {
           numberingConfigured,
           actor: user,
           migrations: body.migrations,
+          savedStartBranches: workflow.startBranches,
           tx,
           load: () => this.workflows.load(workflowId, tx),
         },

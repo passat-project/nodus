@@ -20,6 +20,7 @@ import type { RegistryReader } from '../../../registries/ports/registry-reader.p
 import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import { creationFactsOf } from './creation-facts.js';
 import { customFieldFactsOf } from './custom-field-facts.js';
+import { publishedStartBranchesOf } from './document-of.js';
 import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-checks.js';
 import { conditionFactsOf } from './condition-facts.js';
 import { checkWorkflowRegistries } from './publish-registry-checks.js';
@@ -40,6 +41,7 @@ export function serverChecksOf(
   loaded: LoadedWorkflow,
   document: WorkflowDocument,
   migrations: readonly WorkflowMigration[],
+  savedStartBranches?: unknown,
 ): void {
   const stageIds = new Set(loaded.stages.map((s) => s.id));
   const docStageIds = new Set(document.stages.map((s) => s.id));
@@ -102,8 +104,24 @@ export function serverChecksOf(
       );
     }
   }
-  // Ветки старта (#1808 Р5): цель каждой ветки обязана принадлежать этому документу.
+  // Ветки старта (#1808 Р5): уникальность id, принадлежность существующих UUID
+  // текущему маршруту и проверка целевых статусов внутри документа.
+  const existingBranchIds = new Set(publishedStartBranchesOf(savedStartBranches).map((b) => b.id));
+  const seenBranchIds = new Set<string>();
   for (const branch of document.startBranches ?? []) {
+    if (seenBranchIds.has(branch.id)) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_INVALID,
+        'Duplicate start branch id in document',
+      );
+    }
+    seenBranchIds.add(branch.id);
+    if (!branch.id.startsWith('new:') && !existingBranchIds.has(branch.id)) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_INVALID,
+        'Document references foreign start branches',
+      );
+    }
     if (!docStageIds.has(branch.toStageId)) {
       throw new DomainException(
         ErrorCode.WORKFLOW_INVALID,
@@ -264,12 +282,13 @@ export async function assertPublishable(
   deps: Parameters<typeof checkDocumentForPublish>[0],
   ctx: Parameters<typeof checkDocumentForPublish>[1] & {
     migrations: readonly WorkflowMigration[];
+    savedStartBranches?: unknown;
     load: () => Promise<LoadedWorkflow>;
   },
 ): Promise<LoadedWorkflow> {
   await checkDocumentForPublish(deps, ctx);
   const loaded = await ctx.load();
-  serverChecksOf(loaded, ctx.document, ctx.migrations);
+  serverChecksOf(loaded, ctx.document, ctx.migrations, ctx.savedStartBranches);
   return loaded;
 }
 

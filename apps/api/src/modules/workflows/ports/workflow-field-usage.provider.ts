@@ -160,7 +160,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
               WHERE fd.id = ${fieldId}::uuid
                 AND jsonb_path_exists(
                   sb->'condition',
-                  '$.** ? (@.number == $num || @.field == $num)',
+                  '$.** ? (@.number == $num || @.field == $num || @.matchAttr == $num || @.upperAttr == $num || @.returnAttr == $num)',
                   jsonb_build_object('num', fd.number)
                 )
             )
@@ -238,7 +238,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
                 WHERE fd.id = ${fieldId}::uuid
                   AND jsonb_path_exists(
                     sb->'condition',
-                    '$.** ? (@.number == $num || @.field == $num)',
+                    '$.** ? (@.number == $num || @.field == $num || @.matchAttr == $num || @.upperAttr == $num || @.returnAttr == $num)',
                     jsonb_build_object('num', fd.number)
                   )
               )

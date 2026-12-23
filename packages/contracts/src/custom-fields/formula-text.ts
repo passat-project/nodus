@@ -62,7 +62,9 @@ export function formulaToText(
   const render = (node: FormulaNode): string => {
     switch (node.kind) {
       case 'literal':
-        return typeof node.value === 'string' ? `"${node.value}"` : String(node.value);
+        if (typeof node.value === 'string') return `"${node.value}"`;
+        if (typeof node.value === 'boolean') return node.value ? 'ИСТИНА' : 'ЛОЖЬ';
+        return String(node.value);
       case 'field':
         return `${sourcePrefix(node.source)}{${labelOf(node.number, node.name)}}`;
       case 'system': {

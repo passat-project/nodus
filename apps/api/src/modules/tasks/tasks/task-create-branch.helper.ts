@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { buildStageFlagIndex } from '../../../core/lists/stage-flag-index.js';
 import {
   NIL_SYNTHETIC_HOST_ID,
   selectMatchingStartBranch,
@@ -180,7 +181,19 @@ export async function resolvePhaseBStartBranch(params: {
   const creationBranchId =
     preBranch?.formMode === 'custom' ? preBranch.id : (finalBranch?.id ?? null);
   const completedAt = startStage.systemState === 'closed' ? now : null;
-  const resultIssuedAt = startStage.resultIssued ? now : null;
+  // Канон «результат выдан» (#557, #635, #1808): отметка на стадии и все последующие
+  // (кроме cancelled/rejected), а при отсутствии отметок — закрытый успешный итог.
+  const stageFlags = (workflowStages?.length ? workflowStages : [startStage]).map((stage) => ({
+    id: stage.id,
+    workflowId: type.workflowId,
+    sortOrder: stage.sortOrder,
+    systemState: stage.systemState,
+    outcome: stage.outcome,
+    resultIssued: Boolean(stage.resultIssued),
+  }));
+  const resultIssuedAt = buildStageFlagIndex(stageFlags).issuedStageIds.has(startStage.id)
+    ? now
+    : null;
   return {
     startStage,
     targetIsInitial,

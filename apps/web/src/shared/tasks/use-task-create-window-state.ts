@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_COMPANY_TIMEZONE, companyDate } from '@nodus/contracts';
+import { DEFAULT_COMPANY_TIMEZONE, companyDate, hasCreationPreset } from '@nodus/contracts';
 
 import { useCreatableProcessTypes } from '../api/process-types-api.js';
 import { useCreateTask } from '../api/task-create.js';
@@ -115,10 +115,6 @@ export function useTaskCreateWindowState({
     preferredTypeId: prefill?.typeId ?? null,
   });
   const { types, shownType, synced } = baseResolved;
-  if (open && !preview && !resetPending && synced) {
-    trackingRef.current.autoType = synced.autoType;
-    setDraft(synced.draft);
-  }
   const resolved = useResolvedCreation({
     enabled: open && !preview && !resetPending,
     type: shownType,
@@ -126,6 +122,21 @@ export function useTaskCreateWindowState({
     nodeId: draft.nodeId,
     parentId: prefill?.parentId ?? null,
   });
+  // Не запускаем автоподстановку места по базовой форме, пока активен `resolve-creation`
+  // в загрузке или у активной формы ветки есть пресет `project` (исключает цикл ре-рендеров, #1808).
+  const activeHasProjectPreset = Boolean(
+    resolved.active && resolved.data && hasCreationPreset(resolved.data.form, 'project'),
+  );
+  if (
+    open &&
+    !preview &&
+    !resetPending &&
+    synced &&
+    !(resolved.active && (resolved.isLoading || activeHasProjectPreset))
+  ) {
+    trackingRef.current.autoType = synced.autoType;
+    setDraft(synced.draft);
+  }
   const form =
     preview?.form ?? (resolved.active ? (resolved.data?.form ?? EMPTY_FORM) : baseResolved.form);
   const resolvedKey =
@@ -156,6 +167,7 @@ export function useTaskCreateWindowState({
   useTaskCreateAutoPrefill({
     open,
     preview: Boolean(preview),
+    sessionSeq: shownFor.seq,
     seq: shownFor.seq + branchTrack.seq,
     form,
     hostKind: shownType?.category === 'letter' ? 'letter' : 'task',

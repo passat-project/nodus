@@ -85,7 +85,14 @@ export function resolveBranchesAndLayout(args: {
       : document.startBranches.map((branch) => {
           const id = branch.id.startsWith('new:') ? randomUUID() : branch.id;
           if (branch.id.startsWith('new:')) startBranchIds.set(branch.id, id);
-          return { ...branch, id, toStageId: created.resolve(branch.toStageId)! };
+          // При `formMode: 'shared'` принудительно очищаем `form`, чтобы в БД не попадали
+          // непроверенные пресеты и «мёртвые» `cf.<id>` (#1808 AppSec).
+          return {
+            ...branch,
+            id,
+            toStageId: created.resolve(branch.toStageId)!,
+            form: branch.formMode === 'custom' ? (branch.form ?? null) : null,
+          };
         });
   const liveBranches = resolvedBranches ?? publishedStartBranchesOf(savedStartBranches);
   const live = {

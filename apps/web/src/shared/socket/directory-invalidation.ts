@@ -85,6 +85,8 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
   }
   if (type.startsWith('directory.position.')) {
     batcher.push(positionsKeys.all, 'list');
+    // Переименование должности может влиять на условия веток старта по `employee.position` (#1808).
+    batcher.push(workflowKeys.resolveCreationAll(), 'list');
   }
   if (ROLE_AFFECTING_EVENTS.has(type)) {
     batcher.push(rolesKeys.all, 'list');

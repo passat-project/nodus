@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { FormulaNode, WorkflowDraftDocument, WorkflowStartBranch } from '@nodus/contracts';
+import {
+  ErrorCode,
+  type FormulaNode,
+  type WorkflowDraftDocument,
+  type WorkflowStartBranch,
+} from '@nodus/contracts';
 
 import { liveLayout, resolveLayout } from './layout.js';
+import { serverChecksOf } from './publish-checks.js';
 import { resolveBranchesAndLayout } from './publish.helpers.js';
 
 /** Юнит-тесты раскладки и публикации веток старта (`layout.ts`, `publish.helpers.ts`). */
@@ -172,5 +178,77 @@ describe('layout и publish.helpers: раскладка start и startBranches',
     expect(withoutDocBranches.resolvedBranches).toBeUndefined();
     expect(withoutDocBranches.layout.start).toEqual({ x: 2, y: 3 });
     expect(withoutDocBranches.layout.startBranches).toEqual({ [B1]: { labelT: 0.7 } });
+  });
+
+  it('нормализует form=null при formMode=shared и отклоняет дубли/чужие branch.id в serverChecksOf (#1808)', () => {
+    const res = resolveBranchesAndLayout({
+      document: makeDraft({
+        startBranches: [
+          {
+            id: B1,
+            name: 'Общая с лишней формой',
+            toStageId: S2,
+            condition: BOOL_COND,
+            formMode: 'shared',
+            form: {
+              fields: [{ key: 'project', label: null, required: false, preset: 'secret-proj' }],
+              chips: [],
+            },
+          },
+        ],
+      }),
+      savedLayout: { stages: {}, transitions: {} },
+      savedStartBranches: [],
+      created: {
+        stages: new Map(),
+        transitions: new Map([[T1, T1]]),
+        resolve: (id) => id,
+      },
+    });
+    expect(res.resolvedBranches?.[0]?.form).toBeNull();
+
+    const savedStartBranches = [
+      {
+        id: B1,
+        name: 'Существующая',
+        toStageId: S2,
+        condition: BOOL_COND,
+        formMode: 'shared',
+        form: null,
+      },
+    ];
+    const loaded = {
+      id: 'wf-1',
+      stages: [{ id: S1 }, { id: S2 }],
+      transitions: [{ id: T1 }],
+      actions: [],
+    } as never;
+
+    expect(() =>
+      serverChecksOf(
+        loaded,
+        makeDraft({
+          startBranches: [
+            { id: B1, name: 'А', toStageId: S2, condition: BOOL_COND, formMode: 'shared' },
+            { id: B1, name: 'Б', toStageId: S2, condition: BOOL_COND, formMode: 'shared' },
+          ],
+        }),
+        [],
+        savedStartBranches,
+      ),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.WORKFLOW_INVALID }));
+
+    expect(() =>
+      serverChecksOf(
+        loaded,
+        makeDraft({
+          startBranches: [
+            { id: B2, name: 'Чужой UUID', toStageId: S2, condition: BOOL_COND, formMode: 'shared' },
+          ],
+        }),
+        [],
+        savedStartBranches,
+      ),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.WORKFLOW_INVALID }));
   });
 });

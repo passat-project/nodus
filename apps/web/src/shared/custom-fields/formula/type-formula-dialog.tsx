@@ -37,6 +37,7 @@ export function TypeFormulaDialog({
   initial,
   allowRelated = false,
   allowCurrentUser = false,
+  removable = true,
   dialogTitle,
   dialogHint,
   dialogPreviewHint,
@@ -58,6 +59,8 @@ export function TypeFormulaDialog({
   allowRelated?: boolean;
   /** Разрешён ли источник `Текущий пользователь` (#1808). */
   allowCurrentUser?: boolean;
+  /** Показывать ли кнопку «Убрать формулу» в подвале окна (false — для обязательных условий веток/правил). */
+  removable?: boolean;
   /** Переопределение заголовка окна (например, для условия ветки старта). */
   dialogTitle?: string;
   /** Переопределение плашки-пояснения сверху окна конструктора. */
@@ -165,15 +168,17 @@ export function TypeFormulaDialog({
           </div>
 
           <DialogFooter className="items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              className="mr-auto text-danger hover:text-danger"
-              disabled={initial === null}
-              onClick={handleRemove}
-            >
-              {ui.formulas.typeFormula.remove}
-            </Button>
+            {removable ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="mr-auto text-danger hover:text-danger"
+                disabled={initial === null}
+                onClick={handleRemove}
+              >
+                {ui.formulas.typeFormula.remove}
+              </Button>
+            ) : null}
             <Button type="button" variant="ghost" onClick={onClose}>
               {ui.formulas.editor.cancel}
             </Button>

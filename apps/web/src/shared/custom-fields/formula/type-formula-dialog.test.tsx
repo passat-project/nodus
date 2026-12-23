@@ -73,6 +73,7 @@ describe('TypeFormulaDialog: отображение исходной форму�
           ownDefinitions={[DEPT_DEF]}
           initial={{ kind: 'literal', value: true }}
           allowCurrentUser
+          removable={false}
           onSave={vi.fn()}
           onClose={vi.fn()}
         />
@@ -82,5 +83,6 @@ describe('TypeFormulaDialog: отображение исходной форму�
     expect(await screen.findByText('Условие ветки старта')).toBeTruthy();
     expect(screen.getByText('Проверяется при создании задачи')).toBeTruthy();
     expect(screen.getByText('Результат условия: «Истина» или «Ложь»')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Убрать формулу' })).toBeNull();
   });
 });

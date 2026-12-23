@@ -1,5 +1,5 @@
 import type { CreationFieldKey, CreationForm, CustomFieldDefinition } from '@nodus/contracts';
-import { creationSlots, customFieldIdOfKey, hasCreationPreset } from '@nodus/contracts';
+import { creationSlots, customFieldIdOfKey } from '@nodus/contracts';
 
 import {
   applyFormulaPrefill,
@@ -73,6 +73,10 @@ export function applyAuthorDepartmentDefaults(
 /**
  * При смене активной ветки старта сохраняет введённые значения общих видимых слотов
  * и очищает поля, отсутствующие в новой форме создания (#1808 Р9).
+ * Поле `project` всегда сохраняется в `draft.values` как контекст места для
+ * `useResolvedCreation` (при наличии пресета `project` в активной форме
+ * `buildCreateBody` и `resolveEffectiveProjectContext` его игнорируют — это
+ * исключает цикл ре-рендеров между веткой по проекту и пресетом `project`).
  */
 export function pruneDraftForForm(draft: TaskCreateDraft, nextForm: CreationForm): TaskCreateDraft {
   const allowed = new Set<string>(
@@ -80,10 +84,9 @@ export function pruneDraftForForm(draft: TaskCreateDraft, nextForm: CreationForm
       .filter((slot) => slot.preset === null)
       .map((slot) => slot.key),
   );
-  const keepProject = !hasCreationPreset(nextForm, 'project');
   const nextValues: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(draft.values)) {
-    if (allowed.has(key) || (key === 'project' && keepProject)) {
+    if (allowed.has(key) || key === 'project') {
       nextValues[key] = value;
     }
   }

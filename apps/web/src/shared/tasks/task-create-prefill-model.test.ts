@@ -95,7 +95,7 @@ describe('authorDepartmentPrefill и applyAuthorDepartmentDefaults', () => {
 });
 
 describe('pruneDraftForForm — очистка черновика при смене ветки старта (#1808 Р9)', () => {
-  it('сохраняет общие слоты и project без пресета, отбрасывая ушедшие слоты и project под пресетом', () => {
+  it('сохраняет общие слоты и контекст project (вкл. при пресете project), отбрасывая ушедшие слоты', () => {
     const initial = withNode(
       {
         ...emptyDraft({ projectId: 'proj-1' }),
@@ -134,8 +134,13 @@ describe('pruneDraftForForm — очистка черновика при сме�
       ],
       chips: [],
     };
+    // `project` остаётся в `draft.values` как контекст места для `useResolvedCreation`,
+    // чтобы смена ветки с пресетом `project` не откатывала окно в цикл ре-рендеров.
     const prunedPreset = pruneDraftForForm(initial, formWithProjectPreset);
-    expect(prunedPreset.values).toEqual({ description: 'Общее описание' });
+    expect(prunedPreset.values).toEqual({
+      project: 'proj-1',
+      description: 'Общее описание',
+    });
   });
 });
 

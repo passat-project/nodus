@@ -1,6 +1,7 @@
 import {
   customFieldIdOfKey,
   effectiveCreationForm,
+  Permission,
   type StepInputDescriptor,
   type StepPickOption,
   type StepTaskInput,
@@ -18,6 +19,7 @@ import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
 import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
+import { maskCreationForm } from '../../types/process-type.mapper.js';
 import type { ResolveCreationService } from '../../types/resolve-creation.service.js';
 import type { StepRunner } from './step-runner.service.js';
 import { runnerTemplateValues } from './step-template-values.js';
@@ -183,7 +185,7 @@ export async function buildCreateTaskFormDescriptor(params: {
           : null
         : null;
   const parentId = step.place.kind === 'subtask' && entity.kind === 'task' ? entity.id : null;
-  const creation = resolveCreation
+  const rawCreation = resolveCreation
     ? await resolveCreation.resolveFormForContext(type, {
         actor,
         trustHost: false,
@@ -193,6 +195,11 @@ export async function buildCreateTaskFormDescriptor(params: {
         tx,
       })
     : effectiveCreationForm(type.creationForm, type.category);
+  // Единая политика скрытых пресетов (#432, #1808 security): без `workflow.manage`
+  // значения пресетов маскируются, сохраняя лишь признак `preset !== null`.
+  const creation = actor.permissions.includes(Permission.WORKFLOW_MANAGE)
+    ? rawCreation
+    : maskCreationForm(rawCreation);
   return {
     typeId: template.typeId,
     creation,

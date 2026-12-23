@@ -13,6 +13,7 @@ import { dictionariesKeys } from '../dictionaries/keys.js';
 import { nodeKindsKeys } from '../api/node-kinds.js';
 import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { workflowKeys } from '../workflow/workflow-api.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 
@@ -52,9 +53,11 @@ export function pushCustomFieldKeys(
   batcher.push(nodeKindsKeys.all, 'list');
   batcher.push(calendarKeys.typesRoot(), 'list');
   batcher.push(calendarKeys.bookingDetailRoot(), 'list');
-  // Новое поле/вариант меняет карточку и строки списков (значения и подписи).
+  // Новое поле/вариант меняет карточку и строки списков (значения и подписи),
+  // а правка глобальной переменной или атрибута карточки сотрудника — подбор веток старта (#1808).
   batcher.push(tasksKeys.detailsAll(), 'list');
   batcher.push(tasksKeys.listPages(), 'list');
+  batcher.push(workflowKeys.resolveCreationAll(), 'list');
   return true;
 }
 

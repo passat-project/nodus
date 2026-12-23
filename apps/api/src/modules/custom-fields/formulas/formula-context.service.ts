@@ -26,7 +26,10 @@ import {
 } from '../ports/record-values.port.js';
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
-import { preloadEmployeeSources } from './formula-context.employees.js';
+import {
+  prefetchEmployeeSourcesBatch,
+  preloadEmployeeSources,
+} from './formula-context.employees.js';
 import { companyRecord, filterVisibleParent, neededSources } from './formula-context.helpers.js';
 import {
   isSyntheticHostVisible,
@@ -297,6 +300,30 @@ export class FormulaContextService {
     const promise = this.reader.record(kind, id, opts, tx);
     cache.records.set(key, promise);
     return promise;
+  }
+
+  /** Батч-прогрев кэша профилей сотрудников для страницы записей до цикла `applyTypeFormulas` (без N+1, #1808). */
+  async prefetchEmployees(args: {
+    hosts: readonly FormulaRecordData[];
+    snapshot: FormulaRegistrySnapshot;
+    ownByHost: ReadonlyMap<string, readonly string[]>;
+    actor?: ProjectActor;
+    tx?: TransactionClient;
+    cache: FormulaContextCache;
+  }): Promise<void> {
+    if (!this.employeeValues || args.hosts.length === 0) return;
+    const employeeCache = (args.cache.employees ??= new Map());
+    const actingUserId = args.actor && args.actor.id !== NIL_ACTOR_ID ? args.actor.id : undefined;
+    await prefetchEmployeeSourcesBatch({
+      employeeValues: this.employeeValues,
+      hosts: args.hosts,
+      snapshot: args.snapshot,
+      ownByHost: args.ownByHost,
+      extractDeps: (ast) => this.engine.extractDeps(ast as never),
+      actingUserId,
+      employeeCache,
+      tx: args.tx,
+    });
   }
 
   private async projectNodes(

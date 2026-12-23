@@ -107,9 +107,7 @@ export function maskCreationPresets(type: ProcessType): ProcessType {
     ...(type.startBranches && type.startBranches.length > 0
       ? {
           startBranches: type.startBranches.map((branch) =>
-            branch.formMode === 'custom' && branch.form
-              ? { ...branch, form: maskCreationForm(branch.form) }
-              : branch,
+            branch.form ? { ...branch, form: maskCreationForm(branch.form) } : branch,
           ),
         }
       : {}),

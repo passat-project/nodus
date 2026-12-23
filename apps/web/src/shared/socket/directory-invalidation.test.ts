@@ -124,6 +124,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [usersListKey, 'list'],
         [['directory', 'user'], 'list'],
         [positionsKeys.all, 'list'],
+        [workflowKeys.resolveCreationAll(), 'list'],
       ]);
     }
   });

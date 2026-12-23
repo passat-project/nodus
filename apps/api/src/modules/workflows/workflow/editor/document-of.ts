@@ -34,9 +34,7 @@ function maskStartBranches(
 ): WorkflowStartBranch[] {
   if (!maskPresets) return [...branches];
   return branches.map((branch) =>
-    branch.formMode === 'custom' && branch.form
-      ? { ...branch, form: maskCreationForm(branch.form) }
-      : branch,
+    branch.form ? { ...branch, form: maskCreationForm(branch.form) } : branch,
   );
 }
 
