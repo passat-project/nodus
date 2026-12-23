@@ -1,3 +1,5 @@
+import { employeeSystemFieldStrings, recordUserRoleStrings } from './ru-formulas-employee.js';
+
 /**
  * UI-строки формул в ячейках атрибутов (#632, ADR-0037 п.3): редактор
  * формул, ячейка со значком fx, атрибутные колонки видов, диалог переноса,
@@ -101,6 +103,7 @@ export const formulasStrings = {
       createdAt: 'Строка создана',
       createdBy: 'Автор строки',
     },
+    employee: employeeSystemFieldStrings,
   },
   /** Формула типа/вида: блок в настройках места и его диалог. */
   typeFormula: {
@@ -118,6 +121,7 @@ export const formulasStrings = {
   /** Группы источников в палитре (порядок — как в панели). */
   sourceGroups: {
     self: 'Свои поля',
+    employee: 'Сотрудник',
     parent: 'Родительская задача',
     folders: 'Папки',
     project: 'Проект',
@@ -128,6 +132,8 @@ export const formulasStrings = {
   /** Подписи конкретных источников/селекторов. */
   sources: {
     self: 'Эта запись',
+    currentUser: 'Текущий пользователь',
+    recordUserRoles: recordUserRoleStrings,
     parent: 'Родительская задача',
     folderNearest: 'Ближайшая папка',
     folderChain: 'Цепочка папок',
@@ -158,6 +164,7 @@ export const formulasStrings = {
     project: 'Проект',
     company: 'Компания',
     ref: 'По ссылке',
+    currentUser: 'Текущий пользователь',
   },
   /** Функции: подписи русской локализации Excel. */
   functions: {
@@ -165,6 +172,7 @@ export const formulasStrings = {
     and: 'И',
     or: 'ИЛИ',
     not: 'НЕ',
+    contains: 'СОДЕРЖИТ',
     round: 'ОКРУГЛ',
     roundup: 'ОКРУГЛВВЕРХ',
     rounddown: 'ОКРУГЛВНИЗ',

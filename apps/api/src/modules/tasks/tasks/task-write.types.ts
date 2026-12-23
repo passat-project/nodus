@@ -46,6 +46,12 @@ export interface NewTaskData {
   customFields?: CustomFieldValues;
   /** Замки окна создания (#496, Р4): «Закрепить после создания». */
   fieldLocks?: FieldLocks;
+  /** Идентификатор условной ветки старта маршрута (#1808 Р6); null — ветка по умолчанию. */
+  creationBranchId?: string | null;
+  /** Момент закрытия при старте напрямую в статус фазы `closed` (#1808 Р8). */
+  completedAt?: Date | null;
+  /** Момент выдачи результата при старте в статус с `resultIssued: true` (#1808 Р8). */
+  resultIssuedAt?: Date | null;
 }
 
 /** Правка полей задачи (PATCH): только переданные ключи. */

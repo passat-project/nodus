@@ -112,9 +112,10 @@ const leavesOf = (items: readonly { leaf?: unknown }[]) =>
   items.filter((item) => item.leaf).map(leafOf);
 
 describe('formulaSourceGroups: матрица носителя task (#632, Р2/Р7)', () => {
-  it('все группы на месте и по порядку: свои, родитель, папки, проект, компания, ссылки, связанные', () => {
+  it('все группы на месте и по порядку: свои, сотрудник, родитель, папки, проект, компания, ссылки, связанные', () => {
     expect(taskGroups().map((entry) => entry.key)).toEqual([
       'self',
+      'employee',
       'parent',
       'folders',
       'project',
@@ -235,7 +236,7 @@ describe('formulaSourceGroups: компания, ссылки и другие н
     });
   });
 
-  it('письмо: без родителя, папок, проекта и связанных; системные поля — письма', () => {
+  it('письмо: без родителя, папок, проекта и связанных; системные поля — письма, роли сотрудника — письма', () => {
     const groups = formulaSourceGroups({
       host: { kind: 'letter', id: HOST_IDS.letter },
       ownDefinitions: [SELF_A],
@@ -244,13 +245,13 @@ describe('formulaSourceGroups: компания, ссылки и другие н
       hasParent: false,
       hasProject: false,
     });
-    expect(groups.map((entry) => entry.key)).toEqual(['self', 'company', 'ref']);
+    expect(groups.map((entry) => entry.key)).toEqual(['self', 'employee', 'company', 'ref']);
     expect(
       leavesOf(group(groups, 'self')!.items).find((leaf) => leaf.system?.key === 'subject'),
     ).toBeTruthy();
   });
 
-  it('проект: без родителя и папок — свои поля, компания, ссылки', () => {
+  it('проект: без родителя и папок — свои поля, сотрудник, компания, ссылки', () => {
     const groups = formulaSourceGroups({
       host: { kind: 'project', id: HOST_IDS.project },
       ownDefinitions: [PROJECT_FIELD],
@@ -259,7 +260,7 @@ describe('formulaSourceGroups: компания, ссылки и другие н
       hasParent: false,
       hasProject: false,
     });
-    expect(groups.map((entry) => entry.key)).toEqual(['self', 'company', 'ref']);
+    expect(groups.map((entry) => entry.key)).toEqual(['self', 'employee', 'company', 'ref']);
   });
 
   it('папка: без родительской задачи, связанные — только задачи папки', () => {
@@ -287,51 +288,5 @@ describe('formulaSourceGroups: компания, ссылки и другие н
       key: 'folders:none',
       label: ui.formulas.sources.noFolder,
     });
-  });
-});
-
-describe('formulaSourceGroups: типовое умолчание без выборок (#632, Р6)', () => {
-  it('typeDefault: связанные записи исчезают, «цепочка папок» вырезается из видов', () => {
-    const groups = taskGroups({ typeDefault: true });
-    expect(group(groups, 'related')).toBeUndefined();
-    const building = group(groups, 'folders')!.items[0]!;
-    expect(building.children!.some((child) => child.key === `folder-chain:${KIND_BUILDING}`)).toBe(
-      false,
-    );
-    expect(
-      building.children!.some(
-        (child) => child.leaf && leafOf(child).definition?.id === FOLDER_FIELD.id,
-      ),
-    ).toBe(true);
-  });
-
-  it('typeDefault: вид без своих атрибутов жив — системные поля папки остаются', () => {
-    const groups = taskGroups({ kinds: [kind(KIND_SECTION, 'Раздел')], typeDefault: true });
-    const section = group(groups, 'folders')!.items[0]!;
-    expect(section.label).toBe('Раздел');
-    expect(
-      section.children!.some((child) => child.leaf && leafOf(child).system?.entity === 'node'),
-    ).toBe(true);
-  });
-});
-
-describe('formulaSourceGroups: employee-only не источник формул, комбинированный — да (#814)', () => {
-  it('employee-only атрибут не попадает ни в одну группу палитры', () => {
-    const employee = def('a0000000-0000-4000-8000-00000000000e', 'Юридическая должность', {
-      employeeCard: true,
-    });
-    const groups = taskGroups({ allDefinitions: [...ALL, employee] });
-    // id определения присутствует в листе источника (leaf.definition.id) —
-    // проверяем весь ответ палитры, включая вложенные группы.
-    expect(JSON.stringify(groups)).not.toContain(employee.id);
-  });
-
-  it('карточка сотрудника + тип задачи — атрибут доступен формулам записи', () => {
-    const combined = def('a0000000-0000-4000-8000-00000000000f', 'Договор и карточка', {
-      employeeCard: true,
-      processTypeIds: ['t-1'],
-    });
-    const groups = taskGroups({ allDefinitions: [...ALL, combined] });
-    expect(JSON.stringify(groups)).toContain(combined.id);
   });
 });

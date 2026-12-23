@@ -121,6 +121,19 @@ describe('окно создания: где предлагать тип (#665)',
     expect(syncDraftPlace(settled, type(), 'p1', projects)).toBeNull();
   });
 
+  it('syncDraftPlace с skipAutoProject=true синхронизирует typeId, не подставляя project (#1808)', () => {
+    const branchType = type({ withoutProject: false });
+    const draft = emptyDraft({ projectId: 'p2', title: 'С веткой' });
+    const synced = syncDraftPlace(draft, branchType, 'p2', [projects[0]!], true);
+    expect(synced).not.toBeNull();
+    expect(synced!.autoType).toBe(branchType.id);
+    expect(synced!.draft.typeId).toBe(branchType.id);
+    // Контекстный проект `p2` сохранён, а единственный `p1` не навязан.
+    expect(synced!.draft.values.project).toBe('p2');
+    // Повторный вызов с уже синхронизированным typeId возвращает null (нет цикла ре-рендеров).
+    expect(syncDraftPlace(synced!.draft, branchType, 'p2', [projects[0]!], true)).toBeNull();
+  });
+
   it('chooseTypeAtPlace: единственный проект подставляется при выборе типа', () => {
     const draft = emptyDraft({});
     const next = chooseTypeAtPlace(

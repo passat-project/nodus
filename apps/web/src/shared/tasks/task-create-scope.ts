@@ -76,6 +76,9 @@ export function typeAllowedAtPlace(
 
 /**
  * Черновик с допустимым типом и подставленным единственным проектом (#665).
+ * При `skipAutoProject = true` (активная ветка старта с пресетом `project` или
+ * загрузка `resolve-creation`, #1808) подавляется только автоподстановка `project`,
+ * а синхронизация `typeId` и `autoType` с `shownType` выполняется всегда.
  * null — менять нечего. `autoType` запоминается окном: системный выбор типа
  * не делает окно «грязным».
  */
@@ -84,8 +87,9 @@ export function syncDraftPlace(
   shownType: ProcessType,
   projectId: string | undefined,
   projects: readonly ProjectPlaceRef[],
+  skipAutoProject = false,
 ): { draft: TaskCreateDraft; autoType: string } | null {
-  const forced = projectForType(shownType, projectId, projects);
+  const forced = skipAutoProject ? null : projectForType(shownType, projectId, projects);
   if (draft.typeId === shownType.id && forced === null) return null;
   const base = draft.typeId === shownType.id ? draft : withType(draft, shownType.id);
   return {

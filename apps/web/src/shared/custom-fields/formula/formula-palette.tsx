@@ -1,12 +1,44 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import type { FormulaAggregate } from '@nodus/contracts';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { getLayoutFallbackQuery, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { SourceGroup, SourceLeaf, SourceNode } from './formula-sources.js';
 
+/** Проверяет подстрочное совпадение подписи узла с нормализованным запросом. */
+function matches(label: string, query: string): boolean {
+  return query.length === 0 || label.toLowerCase().includes(query.toLowerCase());
+}
+
+/** Рекурсивно фильтрует узлы дерева источников по поисковому запросу:
+ *  если совпала сама ветка — оставляем её целиком; иначе оставляем только
+ *  совпавшие листья/агрегаты и ветки с совпавшими потомками. */
+function filterNodes(items: readonly SourceNode[], query: string): SourceNode[] {
+  const result: SourceNode[] = [];
+  for (const item of items) {
+    if (matches(item.label, query)) {
+      result.push(item);
+      continue;
+    }
+    if (item.children?.length) {
+      const children = filterNodes(item.children, query);
+      if (children.length > 0) result.push({ ...item, children });
+    }
+  }
+  return result;
+}
+
+/** Фильтрует группы источников по заданной строке поиска. */
+function filterGroups(groups: readonly SourceGroup[], query: string): SourceGroup[] {
+  return groups
+    .map((group) => ({
+      ...group,
+      items: matches(group.label, query) ? group.items : filterNodes(group.items, query),
+    }))
+    .filter((group) => group.items.length > 0);
+}
 /** Заголовок группы палитры: плотный вариант NodeLabel (11px semibold
  *  uppercase, трекинг 0.08em) — дерево источника читается секциями, но не
  *  спорит с пунктами по весу. */
@@ -14,10 +46,11 @@ const GROUP_CLASS =
   'px-2 pt-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase';
 
 /**
- * Дерево источников редактора формул: раскрытие ветвей, поиск по подписям,
- * вставка плашки. Плотность — строки 13px с шагом 1.5; недоступный источник
- * (нет родителя/проекта/ссылок) — ПОЯСНЕНИЕ без шеврона: пункт, который
- * ничего не раскрывает, не должен выглядеть раскрывающимся.
+ * Дерево источников редактора формул: раскрытие ветвей, рекурсивный поиск
+ * по подписям с авто-раскрытием совпавших веток, вставка плашки. Плотность —
+ * строки 13px с шагом 1.5; недоступный источник (нет родителя/проекта/ссылок)
+ * — ПОЯСНЕНИЕ без шеврона: пункт, который ничего не раскрывает, не должен
+ * выглядеть раскрывающимся.
  */
 export function FormulaPalette({
   groups,
@@ -30,27 +63,16 @@ export function FormulaPalette({
 }) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  // Фильтруем дерево источников с fallback по раскладке; собственные листья не прячем (канон палитры).
+  const trimmedQuery = query.trim();
+  const hasQuery = trimmedQuery.length > 0;
+  // Рекурсивно фильтруем дерево с fallback по раскладке клавиатуры при 0 совпадений (#1807, #1808).
   const filtered = useMemo(() => {
-    const trimmed = query.trim();
-    if (!trimmed) return groups;
-    const allNodes = groups.flatMap((group) => group.items);
-    const matchedNodes = new Set(
-      filterWithLayoutFallback(
-        allNodes,
-        trimmed,
-        (item, needle) =>
-          item.label.toLowerCase().includes(needle) ||
-          Boolean(item.children?.some((child) => child.label.toLowerCase().includes(needle))),
-      ),
-    );
-    return groups
-      .map((group) => ({
-        ...group,
-        items: group.items.filter((item) => matchedNodes.has(item) || item.leaf !== undefined),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [groups, query]);
+    if (!hasQuery) return groups;
+    const direct = filterGroups(groups, trimmedQuery);
+    if (direct.length > 0) return direct;
+    const fallback = getLayoutFallbackQuery(trimmedQuery);
+    return fallback ? filterGroups(groups, fallback) : direct;
+  }, [groups, hasQuery, trimmedQuery]);
 
   const toggle = (key: string) => {
     setExpanded((current) => {
@@ -62,7 +84,7 @@ export function FormulaPalette({
   };
 
   const renderItem = (item: SourceNode, depth: number) => {
-    const indent = depth > 0 ? 'pl-6' : undefined;
+    const indent = depth >= 2 ? 'pl-9' : depth === 1 ? 'pl-6' : undefined;
     if (item.leaf) {
       return (
         <button
@@ -117,7 +139,7 @@ export function FormulaPalette({
         </p>
       );
     }
-    const open = expanded.has(item.key);
+    const open = hasQuery || expanded.has(item.key);
     return (
       <div key={item.key}>
         <button

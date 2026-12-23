@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { FormulaHostKind, FormulaNode, FormulaResponse } from '@nodus/contracts';
-import { ErrorCode, isMultipleCustomField } from '@nodus/contracts';
+import { ErrorCode } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -26,13 +26,23 @@ import {
 import { FormulaCellsRepository } from './formula-cells.repository.js';
 import { formulaPlaceRejection } from './formula-cells.policy.js';
 import { recalcCell } from './formula-cells.recalc.js';
-import { asCellError, errorCodeOf, refOf } from './formula-cells.support.js';
+import {
+  assertFormulaAstValid,
+  collectLockedFieldIds,
+  collectOwnFormulaStates,
+  refOf,
+} from './formula-cells.support.js';
 import { computeFormula } from './formula-compute.js';
-import { evaluateFormula, type FormulaEvaluateOptions } from './formula-evaluate.js';
+import {
+  evaluateFormula,
+  evaluateFormulaBatch,
+  type FormulaBatchEvaluateOptions,
+  type FormulaEvaluateOptions,
+} from './formula-evaluate.js';
 import { previewCells } from './formula-preview.js';
 import { applyTypeFormulas } from './formula-type-formulas.js';
 import { createFormulaCache, FormulaContextService } from './formula-context.service.js';
-import { FormulaMetaService, type FormulaRegistrySnapshot } from './formula-meta.service.js';
+import { FormulaMetaService } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
 
 /**
@@ -60,21 +70,9 @@ export class FormulaCellsService implements FormulaCells {
     places?: ReadonlyMap<string, string | null>,
     actor?: ProjectActor,
   ): Promise<FormulaStateMap> {
-    const result: FormulaStateMap = new Map();
-    if (hostIds.length === 0) return result;
+    if (hostIds.length === 0) return new Map();
     const cells = await this.repo.listByHosts(hostKind, hostIds, tx);
-    const ownByHost = new Map<string, string[]>();
-    for (const cell of cells) {
-      const state = result.get(cell.hostId) ?? { values: {}, formulas: {} };
-      state.formulas[cell.fieldId] = {
-        origin: 'own',
-        ...(cell.error ? { error: asCellError(cell.error) } : {}),
-      };
-      result.set(cell.hostId, state);
-      const own = ownByHost.get(cell.hostId) ?? [];
-      own.push(cell.fieldId);
-      ownByHost.set(cell.hostId, own);
-    }
+    const { result, ownByHost } = collectOwnFormulaStates(cells);
     const snapshot = await this.meta.snapshot(tx);
     const cache = createFormulaCache();
     await applyTypeFormulas({
@@ -114,7 +112,7 @@ export class FormulaCellsService implements FormulaCells {
     const snapshot = await this.meta.snapshot(tx);
     const definition = snapshot.byId.get(args.fieldId);
     if (!definition) throw DomainException.notFound('Custom field not found');
-    this.assertValid(args.ast, args.hostKind, snapshot, definition);
+    assertFormulaAstValid(this.engine, args.ast, args.hostKind, snapshot, definition);
 
     const context = await this.context.build(
       { hostKind: args.hostKind, hostId: args.hostId, asts: [args.ast], snapshot },
@@ -166,8 +164,7 @@ export class FormulaCellsService implements FormulaCells {
     hostId: string,
     fieldIds: readonly string[],
   ): Promise<Set<string>> {
-    const result = new Set<string>();
-    if (fieldIds.length === 0) return result;
+    if (fieldIds.length === 0) return new Set();
     const own = new Set(
       (await this.repo.listByHost(hostKind, hostId, tx)).map((cell) => cell.fieldId),
     );
@@ -185,19 +182,7 @@ export class FormulaCellsService implements FormulaCells {
       );
       placeId = host?.placeId ?? null;
     }
-    for (const fieldId of fieldIds) {
-      if (own.has(fieldId)) {
-        result.add(fieldId);
-        continue;
-      }
-      if (!placeId) continue;
-      if (
-        (snapshot.bindingFormulas.get(placeId) ?? []).some((slot) => slot.definitionId === fieldId)
-      ) {
-        result.add(fieldId);
-      }
-    }
-    return result;
+    return collectLockedFieldIds(fieldIds, own, snapshot, placeId);
   }
 
   dependentCellsByValues(
@@ -278,6 +263,16 @@ export class FormulaCellsService implements FormulaCells {
     return evaluateFormula(this.formulaDeps(), hostKind, hostId, ast, opts);
   }
 
+  /** Пакетное вычисление формул на одном общем контексте (ветки старта маршрута, #1808 Р4). */
+  async evaluateBatch(
+    hostKind: FormulaHostKind,
+    hostId: string,
+    asts: readonly FormulaNode[],
+    opts: FormulaBatchEvaluateOptions = {},
+  ): Promise<FormulaComputation[]> {
+    return evaluateFormulaBatch(this.formulaDeps(), hostKind, hostId, asts, opts);
+  }
+
   async cleanupHost(
     tx: TransactionClient,
     hostKind: FormulaHostKind,
@@ -311,31 +306,5 @@ export class FormulaCellsService implements FormulaCells {
     tx?: TransactionClient,
   ): Promise<FormulaPreviewEntry[]> {
     return previewCells(this.formulaDeps(), hostKind, hostIds, override, tx);
-  }
-
-  /** Статическая проверка перед записью: блокирующие проблемы — 422 (Р13). */
-  private assertValid(
-    ast: FormulaNode,
-    hostKind: FormulaHostKind,
-    snapshot: FormulaRegistrySnapshot,
-    definition: { type: string; settings?: unknown },
-  ): void {
-    const multiple = isMultipleCustomField(
-      definition as { type: string; settings?: { multiple?: boolean } },
-    );
-    const validation = this.engine.validate(ast, {
-      hostKind,
-      meta: snapshot.meta,
-      targetFieldType: definition.type as never,
-      ...(multiple ? { targetFieldMultiple: true } : {}),
-    });
-    const blocking = validation.issues.filter((issue) => issue.blocking);
-    if (blocking.length === 0) return;
-    throw new DomainException(
-      errorCodeOf(blocking[0]!),
-      'Formula is invalid',
-      { issues: blocking },
-      422,
-    );
   }
 }

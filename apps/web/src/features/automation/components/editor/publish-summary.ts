@@ -69,6 +69,9 @@ export function publishSummary(
   if (JSON.stringify(baseline.creation ?? null) !== JSON.stringify(next.creation ?? null)) {
     parts.push(ui.automation.publishCreationChanged);
   }
+  if (JSON.stringify(baseline.startBranches ?? []) !== JSON.stringify(next.startBranches ?? [])) {
+    parts.push(ui.automation.panel.startBranchesTitle.toLocaleLowerCase('ru'));
+  }
   return parts.length > 0 ? parts.join(', ') : ui.automation.publishNothingChanged;
 }
 

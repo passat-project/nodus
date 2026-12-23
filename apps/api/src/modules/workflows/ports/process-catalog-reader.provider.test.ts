@@ -51,6 +51,7 @@ function setup(type: Record<string, unknown> | null = TYPE) {
     stagesByIds: vi.fn(async () => [stage('s1')]),
     findStageById: vi.fn(async () => stage('s1')),
     creationOf: vi.fn(async () => null),
+    creationAndBranchesOf: vi.fn(async () => ({ creation: null, startBranches: [] })),
   };
   const membership = { effectiveRoles: vi.fn(async () => [] as { id: string; code: string }[]) };
   return {

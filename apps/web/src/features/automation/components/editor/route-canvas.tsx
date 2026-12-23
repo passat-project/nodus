@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type Edge, type Node, type OnNodeDrag, type XYPosition } from '@xyflow/react';
-import type { WorkflowDetail } from '@nodus/contracts';
+import type { ProcessCategory, WorkflowDetail } from '@nodus/contracts';
 
 import {
   EdgeCurveContextMenu,
@@ -11,6 +11,8 @@ import {
   START_EDGE_ID,
   START_NODE_ID,
   buildRouteGraph,
+  startBranchEdgeId,
+  startBranchIdOfEdge,
   transitionOfAnyNode,
 } from '../../../../shared/flow/route-graph.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
@@ -37,6 +39,7 @@ const TIDY_VIEW_MS = 200;
 
 export function RouteCanvas({
   workflow,
+  category = 'task',
   editable,
   problemStageIds,
   overlay,
@@ -44,6 +47,8 @@ export function RouteCanvas({
   onOpenCreation,
 }: {
   workflow: WorkflowDetail;
+  /** Категория типа: для задач узел «Создание» выделяется, перетаскивается и ветвится (#1808 Р10). */
+  category?: ProcessCategory;
   editable: boolean;
   problemStageIds: ReadonlySet<string>;
   /** Подключаемый слой схемы проекта (области, карточки работ, связи и вехи, ADR-0065 п. 4). */
@@ -85,6 +90,18 @@ export function RouteCanvas({
     });
   }, []);
 
+  const openStartBranchCurveMenu = useCallback((branchId: string, event: React.MouseEvent) => {
+    overlayRef.current?.onClearSelection?.();
+    useRouteDocStore.getState().select({ kind: 'start_branch', id: branchId });
+    const cur = useRouteDocStore.getState().document.layout?.startBranches?.[branchId]?.curve;
+    setEdgeMenu({
+      edgeId: startBranchEdgeId(branchId),
+      curve: cur === 'bezier' ? 'bezier' : 'orthogonal',
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, []);
+
   const openOverlayCurveMenu = useCallback((edge: Edge, event: React.MouseEvent) => {
     const curOverlay = overlayRef.current;
     if (!curOverlay) return;
@@ -102,6 +119,7 @@ export function RouteCanvas({
     () =>
       buildRouteGraph(doc, {
         readOnly: !editable,
+        category,
         problemStageIds,
         selection,
         stageEntityCounts: workflow.stageEntityCounts,
@@ -109,30 +127,45 @@ export function RouteCanvas({
           overlayRef.current?.onClearSelection?.();
           useRouteDocStore.getState().select({ kind: 'transition', id });
         },
+        onSelectStartBranch: (branchId) => {
+          overlayRef.current?.onClearSelection?.();
+          useRouteDocStore.getState().select({ kind: 'start_branch', id: branchId });
+        },
         onLabelT: editable ? (id, t) => useRouteDocStore.getState().setLabelT(id, t) : undefined,
+        onStartBranchLabelT: editable
+          ? (branchId, t) => useRouteDocStore.getState().setStartBranchLabelT(branchId, t)
+          : undefined,
         onWaypoints: editable
           ? (id, waypoints) => useRouteDocStore.getState().setEdgeWaypoints(id, waypoints)
           : undefined,
+        onStartBranchWaypoints: editable
+          ? (branchId, waypoints) =>
+              useRouteDocStore.getState().setStartBranchWaypoints(branchId, waypoints)
+          : undefined,
         onEdgeContextMenu: editable ? openTransitionCurveMenu : undefined,
+        onStartBranchContextMenu: editable ? openStartBranchCurveMenu : undefined,
       }),
     [
       doc,
+      category,
       selection,
       editable,
       problemStageIds,
       workflow.stageEntityCounts,
       openTransitionCurveMenu,
+      openStartBranchCurveMenu,
     ],
   );
 
-  // Живой drag: узел маршрута (и старт за начальным статусом) едут локально;
+  // Живой drag: узел маршрута (и старт за начальным статусом, если старт не закреплён) едут локально;
   // узлы внешнего слоя схемы проекта склеиваются поверх в единый граф, а статусы
   // получают занятые и выделенные порты от связей схемы.
+  const startPinned = Boolean(doc.layout?.start);
   const nodes = useMemo(() => {
-    const rawBaseNodes = applyRouteDragNodes(graph.nodes, drag, START_NODE_ID);
+    const rawBaseNodes = applyRouteDragNodes(graph.nodes, drag, START_NODE_ID, startPinned);
     if (!overlay) return [...rawBaseNodes];
     return [...mergeOverlayStagePorts(rawBaseNodes, overlay), ...overlay.nodes];
-  }, [graph.nodes, drag, overlay]);
+  }, [graph.nodes, drag, overlay, startPinned]);
 
   const edges = useMemo(
     () => mergeRouteCanvasEdges(graph.edges, overlay, editable ? openOverlayCurveMenu : undefined),
@@ -169,13 +202,18 @@ export function RouteCanvas({
       const store = useRouteDocStore.getState();
       const anyTransition = transitionOfAnyNode(node.id);
       if (anyTransition) store.setAnyAnchor(anyTransition, node.position);
-      else if (node.type === 'status') store.setStagePosition(node.id, node.position);
+      else if (node.id === START_NODE_ID && category === 'task') {
+        store.setStartPosition(node.position);
+      } else if (node.type === 'status') store.setStagePosition(node.id, node.position);
       setDrag(null);
     },
-    [overlay],
+    [overlay, category],
   );
 
-  const { onConnect, onReconnect, isValidConnection, onDelete } = useRouteCanvasMutations(overlay);
+  const { onConnect, onReconnect, isValidConnection, onDelete } = useRouteCanvasMutations(
+    overlay,
+    category,
+  );
   useRouteCanvasHotkeys(editable);
 
   const controls = editable ? (
@@ -214,11 +252,18 @@ export function RouteCanvas({
         const anyTransition = transitionOfAnyNode(node.id);
         if (anyTransition) store.select({ kind: 'transition', id: anyTransition });
         else if (node.type === 'status') store.select({ kind: 'stage', id: node.id });
-        else if (node.id === START_NODE_ID) onOpenCreation();
+        else if (node.id === START_NODE_ID) {
+          if (category === 'task') store.select({ kind: 'start', id: START_NODE_ID });
+          else onOpenCreation();
+        }
       }}
-      onNodeDoubleClick={
-        overlay?.onNodeDoubleClick ? (_event, node) => overlay.onNodeDoubleClick?.(node) : undefined
-      }
+      onNodeDoubleClick={(_event, node) => {
+        if (node.id === START_NODE_ID) {
+          onOpenCreation();
+          return;
+        }
+        overlay?.onNodeDoubleClick?.(node);
+      }}
       onNodeContextMenu={
         overlay?.onNodeContextMenu
           ? (event, node) => {
@@ -233,15 +278,19 @@ export function RouteCanvas({
         setEdgeMenu(null);
         if (overlay?.onEdgeClick?.(edge)) return void useRouteDocStore.getState().select(null);
         overlay?.onClearSelection?.();
-        if (edge.id !== START_EDGE_ID)
-          useRouteDocStore.getState().select({ kind: 'transition', id: edge.id });
+        if (edge.id === START_EDGE_ID) return;
+        const branchId = startBranchIdOfEdge(edge.id);
+        if (branchId) useRouteDocStore.getState().select({ kind: 'start_branch', id: branchId });
+        else useRouteDocStore.getState().select({ kind: 'transition', id: edge.id });
       }}
       onEdgeContextMenu={
         editable
           ? (event, edge) => {
               if (edge.id === START_EDGE_ID) return;
               event.preventDefault();
-              if (overlay?.ownsEdge(edge.id)) openOverlayCurveMenu(edge, event);
+              const branchId = startBranchIdOfEdge(edge.id);
+              if (branchId) openStartBranchCurveMenu(branchId, event);
+              else if (overlay?.ownsEdge(edge.id)) openOverlayCurveMenu(edge, event);
               else openTransitionCurveMenu(edge.id, event);
             }
           : undefined
@@ -256,7 +305,9 @@ export function RouteCanvas({
       <EdgeCurveContextMenu
         menu={edgeMenu}
         onSelectCurve={(edgeId, curve) => {
-          if (overlay?.ownsEdge(edgeId)) overlay.onEdgeCurve?.(edgeId, curve);
+          const branchId = startBranchIdOfEdge(edgeId);
+          if (branchId) useRouteDocStore.getState().setStartBranchCurve(branchId, curve);
+          else if (overlay?.ownsEdge(edgeId)) overlay.onEdgeCurve?.(edgeId, curve);
           else useRouteDocStore.getState().setEdgeCurve(edgeId, curve);
         }}
         onClose={() => setEdgeMenu(null)}

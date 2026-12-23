@@ -45,6 +45,7 @@ describe('ProcessTypesService: копирование config основы (BIZ-1
     const workflows = {
       load: vi.fn(async () => ({ id: 'wf-src', stages: [], transitions: [] })),
       creationOf: vi.fn(async () => null),
+      creationAndBranchesOf: vi.fn(async () => ({ creation: null, startBranches: [] })),
     };
     const service = new ProcessTypesService(
       { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) } as never,

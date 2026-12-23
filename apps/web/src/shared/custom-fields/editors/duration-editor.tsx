@@ -51,6 +51,7 @@ export function DurationEditor(props: EditorProps) {
       autoFocus={props.variant === 'inline'}
       value={current}
       disabled={props.disabled}
+      commitOnChange={props.variant === 'form'}
       maxMinutes={CUSTOM_FIELD_LIMITS.duration}
       bareNumberMode="hours"
       formatValue={formatDuration}

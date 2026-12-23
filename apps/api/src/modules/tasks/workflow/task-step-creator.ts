@@ -3,10 +3,13 @@ import {
   buildCreationLocks,
   effectiveCreationForm,
   ErrorCode,
+  isPreOpenBranchCondition,
   TASK_EVENTS,
   type CreateTaskBody,
   type CustomFieldValues,
+  type WorkflowStartBranch,
 } from '@nodus/contracts';
+import { PinoLogger } from 'nestjs-pino';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -15,6 +18,10 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  NIL_SYNTHETIC_HOST_ID,
+  selectMatchingStartBranch,
+} from '../../../core/workflows/start-branch-select.js';
 import type {
   StepOpenOrigin,
   StepTaskCreateInput,
@@ -87,7 +94,10 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
     @Optional() private readonly deciders?: TaskDeciders,
-  ) {}
+    @Optional() private readonly logger?: PinoLogger,
+  ) {
+    this.logger?.setContext(TaskStepCreator.name);
+  }
 
   async create(
     tx: TransactionClient,
@@ -110,9 +120,48 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       deadline: input.deadline ?? undefined,
       customFields: input.customFields as CustomFieldValues,
     };
-    // Скрытые значения формы типа важнее шаблона (Р4): шаблон — такой же
+    // Фаза A (#1808 Р8): в фоновом правиле (`rule`) `branchActor` пустой, чтобы
+    // `current_user` не подменялся ответственным триггера (`record_user(creator)` работает).
+    const branchActor =
+      input.origin.ownerKind === 'rule' ? undefined : { id: input.creatorId, permissions: [] };
+    const preOpenBranches = (type.startBranches ?? []).filter((branch) =>
+      isPreOpenBranchCondition(branch.condition),
+    );
+    let preBranch: WorkflowStartBranch | null = null;
+    if (preOpenBranches.length > 0 && this.formulas?.evaluateBatch) {
+      const outcomes = await this.formulas.evaluateBatch(
+        'task',
+        NIL_SYNTHETIC_HOST_ID,
+        preOpenBranches.map((branch) => branch.condition),
+        {
+          actor: branchActor,
+          trustHost: true,
+          tx,
+          hostData: {
+            kind: 'task',
+            id: NIL_SYNTHETIC_HOST_ID,
+            values: {},
+            system: { creator: input.creatorId, assignee: input.assigneeId ?? input.creatorId },
+            projectId: input.projectId ?? null,
+            parentId: input.parentId ?? null,
+            nodeId: input.nodeId ?? null,
+            placeId: type.id,
+            confidential: Boolean(input.confidential),
+          },
+        },
+      );
+      preBranch = selectMatchingStartBranch(preOpenBranches, outcomes, {
+        workflowId: type.workflowId,
+        logger: this.logger,
+      });
+    }
+    const activeForm =
+      preBranch?.formMode === 'custom' && preBranch.form
+        ? preBranch.form
+        : effectiveCreationForm(type.creationForm, type.category);
+    // Скрытые значения активной формы важнее шаблона (Р4): шаблон — такой же
     // «ввод», как тело запроса создания.
-    const withPresets = await this.policy.withPresets(type, body);
+    const withPresets = await this.policy.withPresets(type, body, activeForm);
     // Форма создания в окне шага (#463): обязательность проверяет та же
     // политика, что у `POST /tasks` (422 PROCESS_TYPE_FIELDS_REQUIRED).
     const assigneeId = withPresets.assigneeId ?? input.creatorId;
@@ -133,16 +182,13 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       },
       tx,
     );
+    const workflowStages = await this.catalog.liveStages(type.workflowId);
     const { initial, requested, targetIsInitial } = resolveCreateStage(
-      await this.catalog.liveStages(type.workflowId),
+      workflowStages,
       null,
       withPresets.stageId,
     );
-    const fieldLocks = buildCreationLocks(
-      effectiveCreationForm(type.creationForm, type.category),
-      input.creatorId,
-      new Date().toISOString(),
-    );
+    const fieldLocks = buildCreationLocks(activeForm, input.creatorId, new Date().toISOString());
     const deps: TaskCreateDeps = {
       repo: this.tasks,
       checklist: this.checklist,
@@ -156,12 +202,17 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       ...(this.deciders ? { deciders: this.deciders } : {}),
       ...(this.formulas ? { formulas: this.formulas } : {}),
       ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
+      ...(this.logger ? { logger: this.logger } : {}),
     };
     const task = await createTaskInTx(deps, tx, {
       authorId: input.creatorId,
       actor: { id: input.creatorId, permissions: [] },
+      branchActor,
       type,
       body: withPresets,
+      activeForm,
+      preBranch,
+      workflowStages,
       assigneeId,
       participants,
       fieldLocks,

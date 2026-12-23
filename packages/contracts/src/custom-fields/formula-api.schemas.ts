@@ -114,6 +114,8 @@ export const formulaValidateBodySchema = z
     targetMultiple: z.boolean().optional(),
     /** Формула типа/вида: запрещены related и цепочка папок (Р6). */
     typeDefault: z.boolean().optional(),
+    /** Разрешён ли источник `current_user` (интерактивные формы/ветки/кнопки, #1808 Р2). */
+    allowCurrentUser: z.boolean().optional(),
   })
   .strict();
 export type FormulaValidateBody = z.infer<typeof formulaValidateBodySchema>;
@@ -140,6 +142,8 @@ export const formulaEvaluateBodySchema = z
     targetType: customFieldTypeSchema.optional(),
     /** Множественный режим системного слота (`coexecutors`/`observers`, #1748). */
     targetMultiple: z.boolean().optional(),
+    /** Разрешить `current_user` при read-only превью формул кнопок/окон перехода (#1808 Р11). */
+    allowCurrentUser: z.boolean().optional(),
     context: z.union([
       z
         .object({

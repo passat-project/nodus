@@ -9,19 +9,42 @@ import { demoNodeKinds } from './project-nodes.js';
 import { demoProcessTypes } from './workflows.js';
 import { mockWorkflows } from './workflows-store.js';
 import { getMockActor } from '../mock-actor.js';
-import { creationFormOf, mockTypes, type DemoProcessType } from './process-types-store.js';
+import {
+  creationFormOf,
+  maskMockCreationForm,
+  mockTypes,
+  startBranchesOf,
+  type DemoProcessType,
+} from './process-types-store.js';
 
-/** DTO типа процесса под текущего актёра (#432, Р6): видимость и создание по
- *  ролям, форма создания, конфигурация; факты проверки документа маршрута. */
+/** DTO типа процесса под текущего актёра (#432, Р6; ветки старта — #1808):
+ *  видимость и создание по ролям, форма создания и ветки старта (с маскировкой
+ *  пресетов без `workflow.manage`), конфигурация; факты проверки документа маршрута. */
 
-/** DTO типа под текущего актёра (Р6): доступ по ролям, форма, конфигурация. */
+/** DTO типа под текущего актёра (Р6, #1808): доступ по ролям, форма, ветки, конфигурация. */
 export function typeDto(type: DemoProcessType): ProcessType {
   const actor = getMockActor();
   const viewer = typeAccessFor(
     { config: type.config, creatable: type.creatable },
     { roleIds: mockEffectiveRoleIds(actor.id), isAdmin: mockIsAdmin(actor.id) },
   );
-  return { ...structuredClone(type), creationForm: creationFormOf(type), viewer };
+  const canManage = canSeeAllTypes();
+  const rawForm = creationFormOf(type);
+  const creationForm = canManage ? rawForm : maskMockCreationForm(rawForm);
+  const rawBranches = startBranchesOf(type);
+  const startBranches = canManage
+    ? rawBranches
+    : rawBranches.map((branch) =>
+        branch.formMode === 'custom' && branch.form
+          ? { ...branch, form: maskMockCreationForm(branch.form) }
+          : branch,
+      );
+  return {
+    ...structuredClone(type),
+    creationForm,
+    ...(startBranches.length > 0 ? { startBranches } : {}),
+    viewer,
+  };
 }
 
 /** Видимость типа для актёра: без `workflow.manage` — только видимые (Р6). */

@@ -16,6 +16,10 @@ function sourceDep(source: FormulaSource, number: number): FormulaDependency | n
       return { kind: 'ref', refField: source.field, number };
     case 'folder_nearest':
       return { kind: 'folder', kindId: source.kindId, number };
+    case 'current_user':
+      return { kind: 'current_user', number };
+    case 'record_user':
+      return { kind: 'record_user', userRole: source.role, number };
     case 'folder_chain':
     case 'related':
       // Многозначные источники допустимы только в агрегате (checkFormulaShape).
@@ -53,11 +57,17 @@ export function extractDeps(ast: FormulaNode): FormulaDependency[] {
         }
         return;
       case 'system':
-        add({
-          kind: 'system',
-          ...(inFilter && node.source.kind === 'self' ? { selection: true } : {}),
-          ...(node.source.kind === 'ref_field' ? { refField: node.source.field } : {}),
-        });
+        if (node.source.kind === 'current_user') {
+          add({ kind: 'current_user' });
+        } else if (node.source.kind === 'record_user') {
+          add({ kind: 'record_user', userRole: node.source.role });
+        } else {
+          add({
+            kind: 'system',
+            ...(inFilter && node.source.kind === 'self' ? { selection: true } : {}),
+            ...(node.source.kind === 'ref_field' ? { refField: node.source.field } : {}),
+          });
+        }
         return;
       case 'op':
       case 'call':

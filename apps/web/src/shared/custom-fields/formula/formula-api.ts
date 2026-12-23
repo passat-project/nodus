@@ -149,17 +149,29 @@ export function useRemoveFormula(host: FormulaHost) {
 /** Превью/проверка без записи (редактор). */
 export function useEvaluateFormula(host: FormulaHost) {
   return useMutation({
-    mutationFn: (ast: FormulaNode) =>
-      api<FormulaEvaluateResponse>('/custom-fields/formulas/evaluate', {
+    mutationFn: (input: FormulaNode | { ast: FormulaNode; allowCurrentUser?: boolean }) => {
+      const ast = 'ast' in input ? input.ast : input;
+      const allowCurrentUser = 'ast' in input ? input.allowCurrentUser : undefined;
+      return api<FormulaEvaluateResponse>('/custom-fields/formulas/evaluate', {
         method: 'POST',
-        body: { ast, context: { hostKind: host.kind, hostId: host.id } },
-      }),
+        body: {
+          ast,
+          context: { hostKind: host.kind, hostId: host.id },
+          ...(allowCurrentUser ? { allowCurrentUser: true } : {}),
+        },
+      });
+    },
   });
 }
 
 export function useValidateFormula(host: FormulaHost) {
   return useMutation({
-    mutationFn: (vars: { ast: FormulaNode; targetFieldId?: string; typeDefault?: boolean }) =>
+    mutationFn: (vars: {
+      ast: FormulaNode;
+      targetFieldId?: string;
+      typeDefault?: boolean;
+      allowCurrentUser?: boolean;
+    }) =>
       api<FormulaValidateResponse>('/custom-fields/formulas/validate', {
         method: 'POST',
         body: {
@@ -167,6 +179,7 @@ export function useValidateFormula(host: FormulaHost) {
           hostKind: host.kind,
           ...(vars.targetFieldId ? { targetFieldId: vars.targetFieldId } : {}),
           ...(vars.typeDefault ? { typeDefault: true } : {}),
+          ...(vars.allowCurrentUser ? { allowCurrentUser: true } : {}),
         },
       }),
   });

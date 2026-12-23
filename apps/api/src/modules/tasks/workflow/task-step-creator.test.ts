@@ -301,6 +301,7 @@ describe('TaskStepCreator.create (#436)', () => {
     expect(f.policy.assertComplete).toHaveBeenCalledWith(
       TYPE,
       expect.objectContaining({ title: 'Задача по шаблону' }),
+      expect.objectContaining({ fields: expect.any(Array) }),
     );
     // Обязательность проверяет ядро создания один раз — после умолчаний
     // атрибутов (ранняя проверка отвергала бы поле, которое заполнит умолчание).

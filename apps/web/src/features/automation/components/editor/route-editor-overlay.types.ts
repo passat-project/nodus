@@ -2,17 +2,19 @@ import type { ReactNode } from 'react';
 import type { FlowEdgeCurve, PublishWorkflowResult } from '@nodus/contracts';
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 
-/** Применяет локальный drag узла маршрута (двигая также узел старта за начальным статусом). */
+/** Применяет локальный drag узла маршрута (двигая также узел старта за начальным статусом, если старт не закреплён вручную). */
 export function applyRouteDragNodes(
   nodes: readonly Node[],
   drag: { id: string; position: XYPosition } | null,
   startNodeId: string,
+  startPinned = false,
 ): readonly Node[] {
   if (!drag) return nodes;
   const dragged = nodes.find((n) => n.id === drag.id);
   const dx = dragged ? drag.position.x - dragged.position.x : 0;
   const dy = dragged ? drag.position.y - dragged.position.y : 0;
-  const initialDragged = dragged?.type === 'status' && Boolean(dragged.data.isInitial);
+  const initialDragged =
+    !startPinned && dragged?.type === 'status' && Boolean(dragged.data.isInitial);
   return nodes.map((n) => {
     if (n.id === drag.id) return { ...n, position: drag.position };
     if (initialDragged && n.id === startNodeId) {

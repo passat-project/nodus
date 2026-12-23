@@ -65,7 +65,15 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
         add(`v:${args.hostKind}:${args.host.id}:${dep.refField}`, dep.refField);
         const definition = args.snapshot.byNumber.get(dep.refField);
         const raw = definition ? args.host.values[definition.id] : undefined;
-        if (definition && raw !== undefined && raw !== null && !Array.isArray(raw)) {
+        // Источники сотрудника (`type === 'user'`) не пишут в `formula_deps` (#1808 В5):
+        // смена профиля/ставки сотрудника не пересчитывает старые записи.
+        if (
+          definition &&
+          definition.type !== 'user' &&
+          raw !== undefined &&
+          raw !== null &&
+          !Array.isArray(raw)
+        ) {
           add(`v:${definition.type}:${String(raw)}:${dep.number ?? 0}`, dep.number ?? null);
         }
         break;

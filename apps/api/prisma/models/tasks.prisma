@@ -12,6 +12,9 @@ model Task {
   typeId            String    @map("type_id") @db.Uuid
   workflowId        String    @map("workflow_id") @db.Uuid
   stageId           String    @map("stage_id") @db.Uuid
+  /// Идентификатор условной ветки старта, по которой создана задача (#1808 Р6, без FK, I3):
+  /// закрепляет форму ветки за старой заявкой при смене профиля сотрудника; сбрасывается при смене типа.
+  creationBranchId  String?   @map("creation_branch_id") @db.Uuid
   /// Денормализация stage.systemState в той же tx (фильтры/счётчики, I14).
   systemState       String    @map("system_state")
   stateChangedAt    DateTime  @default(now()) @map("state_changed_at") @db.Timestamptz()

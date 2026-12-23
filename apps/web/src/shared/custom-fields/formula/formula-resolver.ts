@@ -3,144 +3,36 @@ import type { FormulaRecord, FormulaResolver, FormulaValue } from '@nodus/formul
 
 import { demoCustomFieldDefinitions } from '../../mocks/data/custom-fields.js';
 import { findLetter } from '../../mocks/data/letters.js';
-import { demoNodeKinds, findDemoNodeRow } from '../../mocks/data/project-nodes.js';
+import { findDemoNodeRow } from '../../mocks/data/project-nodes.js';
 import { findDemoProjectRow } from '../../mocks/data/projects.js';
 import { canSeeProject, projectCustomFieldsOf } from '../../mocks/data/project-views.js';
 import { demoSubtasks, demoTasks } from '../../mocks/data/tasks.js';
-import { currentAuthUser } from '../../mocks/data/users.js';
+import { getMockActor } from '../../mocks/mock-actor.js';
 
+import {
+  employeeRecord,
+  isTaskVisible,
+  letterSystem,
+  nodeSystem,
+  projectRecord,
+  projectSystem,
+  systemReader,
+  taskRecord,
+  valuesRecord,
+} from './formula-resolver-records.js';
 import {
   fieldByNumber,
   findDemoTask,
   findFormulaHost,
   type DemoFormulaHost,
 } from './formula-state.js';
-import { toFormulaValue } from './formula-value-map.js';
+
+export { employeeRecord, isTaskVisible, projectRecord } from './formula-resolver-records.js';
 
 /** Демо-резолвер формул (#632, Р7): единственная точка чтения данных
  *  формулой. Источники одного значения и выборки агрегатов собираются из
  *  мок-мира; невидимые записи (конфиденциальные задачи, чужие секретные
  *  проекты) резолвер не отдаёт — движок не умеет читать мимо него. */
-
-function valuesRecord(
-  values: CustomFieldValues,
-  system?: (key: string) => FormulaValue | undefined,
-): FormulaRecord {
-  return {
-    value: (number) => {
-      const definition = fieldByNumber(number);
-      if (!definition) return undefined;
-      const raw = values[definition.id];
-      if (raw === undefined || raw === null) return undefined;
-      return toFormulaValue(definition, raw);
-    },
-    ...(system ? { system } : {}),
-  };
-}
-
-function systemReader(
-  entries: Record<string, FormulaValue | undefined>,
-): (key: string) => FormulaValue | undefined {
-  return (key) => entries[key];
-}
-
-function taskSystem(task: {
-  title?: string;
-  number?: number;
-  deadline?: string | null;
-  createdAt?: string;
-  stage?: { name?: string };
-  assignee?: { id: string } | null;
-  creator?: { id: string } | null;
-}): (key: string) => FormulaValue | undefined {
-  return systemReader({
-    title: task.title,
-    number: task.number,
-    deadline: task.deadline ?? null,
-    createdAt: task.createdAt,
-    stage: task.stage?.name,
-    assignee: task.assignee?.id ?? null,
-    creator: task.creator?.id ?? null,
-  });
-}
-
-function letterSystem(letter: {
-  subject?: string | null;
-  regNumber?: string | null;
-  regDate?: string | null;
-  receivedAt?: string;
-  correspondent?: { id: string } | null;
-  theirNumber?: string | null;
-  theirDate?: string | null;
-}): (key: string) => FormulaValue | undefined {
-  return systemReader({
-    subject: letter.subject ?? null,
-    regNumber: letter.regNumber ?? null,
-    regDate: letter.regDate ?? null,
-    receivedAt: letter.receivedAt,
-    correspondent: letter.correspondent?.id ?? null,
-    theirNumber: letter.theirNumber ?? null,
-    theirDate: letter.theirDate ?? null,
-  });
-}
-
-function projectSystem(row: {
-  name?: string;
-  status?: string;
-  startDate?: string | null;
-  endDate?: string | null;
-  managerId?: string;
-}): (key: string) => FormulaValue | undefined {
-  return systemReader({
-    name: row.name,
-    status: row.status,
-    startDate: row.startDate ?? null,
-    endDate: row.endDate ?? null,
-    manager: row.managerId ?? null,
-  });
-}
-
-function nodeSystem(row: {
-  name?: string;
-  kindId?: string;
-  createdAt?: string;
-}): (key: string) => FormulaValue | undefined {
-  const kind = demoNodeKinds.find((entry) => entry.id === row.kindId);
-  return systemReader({
-    name: row.name,
-    kind: kind?.name,
-    createdAt: row.createdAt,
-  });
-}
-
-function taskRecord(
-  task: { customFields?: CustomFieldValues } & Parameters<typeof taskSystem>[0],
-): FormulaRecord {
-  return valuesRecord(task.customFields ?? {}, taskSystem(task));
-}
-
-/** Задача видна формуле: без признака конфиденциальности и в видимом
- *  проекте (Р7: резолвер обязан отфильтровать выборку). Экспорт — резолвер
- *  создания (`formula-creation-resolver.ts`). */
-export function isTaskVisible(task: {
-  confidential?: boolean;
-  project?: { id: string } | null;
-}): boolean {
-  if (task.confidential === true) return false;
-  const projectId = task.project?.id;
-  if (!projectId) return true;
-  const row = findDemoProjectRow(projectId);
-  return row ? canSeeProject(row, currentAuthUser) : false;
-}
-
-/** Запись проекта, видимая текущему пользователю (иначе null).
- *  Экспорт — резолвер создания (`formula-creation-resolver.ts`). */
-export function projectRecord(projectId: string | null): FormulaRecord | null {
-  if (!projectId) return null;
-  const row = findDemoProjectRow(projectId);
-  if (!row || !canSeeProject(row, currentAuthUser)) return null;
-  return valuesRecord(projectCustomFieldsOf(row), projectSystem(row));
-}
 
 /** Глобальные переменные компании (Р7) — одним срезом значений. */
 function companyRecord(): FormulaRecord {
@@ -216,10 +108,12 @@ function refFieldRecord(host: DemoFormulaHost, number: number): FormulaRecord | 
       const row = findDemoNodeRow(targetId);
       if (!row) return null;
       const project = findDemoProjectRow(row.projectId);
-      return project && canSeeProject(project, currentAuthUser)
+      return project && canSeeProject(project, getMockActor())
         ? valuesRecord(row.customFields, nodeSystem(row))
         : null;
     }
+    case 'user':
+      return employeeRecord(targetId);
     default:
       return null;
   }
@@ -227,6 +121,12 @@ function refFieldRecord(host: DemoFormulaHost, number: number): FormulaRecord | 
 
 /** Запись самого хоста (self): значения + системные поля сущности. */
 function hostRecord(host: DemoFormulaHost): FormulaRecord {
+  if (host.system) {
+    return valuesRecord(
+      host.customFields,
+      systemReader(host.system as Record<string, FormulaValue | undefined>),
+    );
+  }
   switch (host.kind) {
     case 'task': {
       const task = findDemoTask(host.id);
@@ -284,6 +184,12 @@ export function resolverForHost(host: DemoFormulaHost): FormulaResolver {
           return companyRecord();
         case 'ref_field':
           return refFieldRecord(host, source.field);
+        case 'current_user':
+          return employeeRecord(getMockActor().id);
+        case 'record_user': {
+          const uid = hostRecord(host).system?.(source.role);
+          return typeof uid === 'string' ? employeeRecord(uid) : null;
+        }
         default:
           return null;
       }

@@ -171,19 +171,46 @@ describe('FormulaPalette: дерево источников (#632, §4c)', () =>
   });
 });
 
-describe('FormulaPalette: поиск источников (#632, §4c)', () => {
-  it('запрос фильтрует группы: ветка с совпавшим ребёнком остаётся, листы не прячутся', () => {
+describe('FormulaPalette: поиск источников (#632, §4c + #1808)', () => {
+  it('запрос фильтрует листья и автоматически раскрывает совпавшие ветки', () => {
     mount();
     fireEvent.change(screen.getByLabelText(ui.formulas.editor.searchSources), {
       target: { value: 'гп' },
     });
 
-    // Совпал лист «№ по ГП» внутри вида — ветка осталась.
+    // Совпал лист «№ по ГП» внутри вида — ветка осталась и автоматически раскрылась.
     expect(screen.getByRole('button', { name: 'Здание по генплану' })).toBeTruthy();
-    // Своя группа: подписи листов не совпали, но листья не фильтруются.
-    expect(screen.getByRole('button', { name: 'Номер комплекта' })).toBeTruthy();
-    // Связанные записи не совпали — группа исчезла.
+    expect(screen.getByRole('button', { name: '№ по ГП' })).toBeTruthy();
+    // Несовпавшие листья в «Своих полях» и чужие группы скрыты.
+    expect(screen.queryByRole('button', { name: 'Номер комплекта' })).toBeNull();
     expect(screen.queryByText(ui.formulas.sourceGroups.related)).toBeNull();
+  });
+
+  it('поиск работает по вложенным веткам 3-го уровня (Сотрудник → Текущий пользователь → Ставка)', () => {
+    const nestedGroups: SourceGroup[] = [
+      ...groups,
+      {
+        key: 'employee',
+        label: ui.formulas.sourceGroups.employee,
+        items: [
+          {
+            key: 'employee:current',
+            label: ui.formulas.sources.currentUser,
+            children: [leaf(90, 'Ставка'), leaf(91, 'Роли')],
+          },
+        ],
+      },
+    ];
+    render(
+      <FormulaPalette groups={nestedGroups} onInsertField={vi.fn()} onInsertAggregate={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByLabelText(ui.formulas.editor.searchSources), {
+      target: { value: 'ставка' },
+    });
+
+    expect(screen.getByRole('button', { name: 'Ставка' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Роли' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Номер комплекта' })).toBeNull();
   });
 
   it('пустой результат — «Нет доступных атрибутов»', () => {

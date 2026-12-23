@@ -1,13 +1,19 @@
 import type { CustomFieldType } from './custom-field.schemas.js';
 import type {
   FormulaAggregateFn,
-  FormulaEntity,
   FormulaFunctionId,
   FormulaHostKind,
   FormulaSelector,
   FormulaSource,
   FormulaValueType,
 } from './formula.js';
+import {
+  FORMULA_EMPLOYEE_SYSTEM_FIELDS,
+  FORMULA_RECORD_USER_ROLES,
+  type FormulaSystemFieldSpec,
+} from './formula-catalog-employee.js';
+
+export { FORMULA_RECORD_USER_ROLES, type FormulaSystemFieldSpec };
 
 /**
  * Каталог языка формул (#632, Р2): функции с сигнатурами, агрегаты, матрица
@@ -57,6 +63,14 @@ export const FORMULA_FUNCTIONS: readonly FormulaFunctionSpec[] = [
     group: 'logic',
   },
   { id: 'not', args: ['boolean'], result: 'boolean', minArgs: 1, maxArgs: 1, group: 'logic' },
+  {
+    id: 'contains',
+    args: ['list', 'string'],
+    result: 'boolean',
+    minArgs: 2,
+    maxArgs: 2,
+    group: 'logic',
+  },
   {
     id: 'round',
     args: ['number', 'number'],
@@ -133,6 +147,8 @@ export const FORMULA_SINGLE_VALUE_SOURCES: readonly FormulaSource['kind'][] = [
   'project',
   'company',
   'ref_field',
+  'current_user',
+  'record_user',
 ];
 
 /** Агрегаты: нужен ли атрибут выборки, нужен ли фильтр и какой тип даёт
@@ -213,11 +229,30 @@ export const FORMULA_SOURCE_MATRIX: Readonly<
     'company',
     'ref_field',
     'related',
+    'current_user',
+    'record_user',
   ],
-  node: ['self', 'folder_nearest', 'folder_chain', 'project', 'company', 'ref_field', 'related'],
-  project: ['self', 'company', 'ref_field'],
-  letter: ['self', 'company', 'ref_field'],
-  registry_row: ['self', 'project', 'folder_nearest', 'company', 'ref_field'],
+  node: [
+    'self',
+    'folder_nearest',
+    'folder_chain',
+    'project',
+    'company',
+    'ref_field',
+    'related',
+    'current_user',
+  ],
+  project: ['self', 'company', 'ref_field', 'current_user', 'record_user'],
+  letter: ['self', 'company', 'ref_field', 'current_user', 'record_user'],
+  registry_row: [
+    'self',
+    'project',
+    'folder_nearest',
+    'company',
+    'ref_field',
+    'current_user',
+    'record_user',
+  ],
 };
 
 /** Матрица «носитель → допустимые селекторы связанных записей». */
@@ -259,12 +294,6 @@ export const FORMULA_LIMITS = {
 /** Системные поля, доступные формулам (#632): адресуются `entity:key` и
  *  читаются у записи-источника (self, родитель, папка, проект, ссылка).
  *  Список закрыт и расширяется вместе с DTO сущностей. */
-export interface FormulaSystemFieldSpec {
-  entity: FormulaEntity;
-  key: string;
-  type: FormulaValueType;
-}
-
 export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'task', key: 'title', type: 'string' },
   { entity: 'task', key: 'number', type: 'number' },
@@ -296,6 +325,7 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'node', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdBy', type: 'ref' },
+  ...FORMULA_EMPLOYEE_SYSTEM_FIELDS,
 ];
 
 export const FORMULA_SYSTEM_FIELD_BY_KEY: ReadonlyMap<string, FormulaSystemFieldSpec> = new Map(

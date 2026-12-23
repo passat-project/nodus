@@ -7,6 +7,7 @@ import type {
   FormulaSource,
   FormulaValueType,
   MoneyValue,
+  RecordUserRole,
 } from '@nodus/contracts';
 
 /** Значение, которое видит формула: скаляр, деньги, список id или пусто.
@@ -24,7 +25,17 @@ export interface FormulaRecord {
 /** Источники одного значения (многозначные — только в агрегатах). */
 export type FormulaSingleSource = Extract<
   FormulaSource,
-  { kind: 'self' | 'parent_task' | 'folder_nearest' | 'project' | 'company' | 'ref_field' }
+  {
+    kind:
+      | 'self'
+      | 'parent_task'
+      | 'folder_nearest'
+      | 'project'
+      | 'company'
+      | 'ref_field'
+      | 'current_user'
+      | 'record_user';
+  }
 >;
 
 /**
@@ -67,6 +78,10 @@ export interface FormulaFieldMeta {
   multiple?: boolean;
   /** Справочник списка — для динамической проверки УНИКАЛЬНЫХ. */
   dictionaryId?: string | null;
+  /** Атрибут привязан к карточке сотрудника (#1808 Р2) — доступен на источниках `employee`. */
+  employeeCard?: boolean;
+  /** Атрибут привязан ТОЛЬКО к карточке сотрудника (#1808 Р2) — запрещён на источниках хоста. */
+  employeeOnly?: boolean;
 }
 
 export interface FormulaRegistryMeta {
@@ -136,8 +151,12 @@ export interface FormulaDependency {
     | 'node_tasks'
     | 'system'
     | 'selection'
-    | 'registry_lookup';
+    | 'registry_lookup'
+    | 'current_user'
+    | 'record_user';
   number?: number;
+  /** Роль сотрудника записи для источника `record_user` (#1808 Р2). */
+  userRole?: RecordUserRole;
   /** Идентификатор реестра (для `registry_lookup`, #636). */
   registryId?: string;
   /** Рамка поиска реестра (для `registry_lookup`, #636). */

@@ -15,6 +15,11 @@ function ownerOf(
     const name = nameOf(rule?.name);
     return name ? { prefix: 'В правиле', name } : null;
   }
+  if (problem.branchId !== undefined) {
+    const branch = (document.startBranches ?? []).find((item) => item.id === problem.branchId);
+    const name = nameOf(branch?.name);
+    return name ? { prefix: 'В ветке старта', name } : null;
+  }
   if (problem.actionId !== undefined) {
     const action = (document.actions ?? []).find((a) => a.id === problem.actionId);
     const name = nameOf(action?.name);

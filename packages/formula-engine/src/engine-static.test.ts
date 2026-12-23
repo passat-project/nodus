@@ -254,3 +254,29 @@ describe('inferType: агрегаты', () => {
     expect(deleted.issues[0]?.code).toBe('attribute_deleted');
   });
 });
+
+describe('inferType: проверка ref_field на узлах system (#1808 Р3)', () => {
+  const registry = meta([1, 'task'], [2, 'task', true], [3, 'project'], [4, 'text']);
+
+  it('одиночная ссылка совпадающей сущности — валидна', () => {
+    const res = inferType(system({ kind: 'ref_field', field: 1 }, 'title'), registry);
+    expect(res.type).toBe('string');
+    expect(res.issues).toEqual([]);
+  });
+
+  it('удалённое refField, multiple: true, не-ссылка и несовпадение сущности отклоняются', () => {
+    expect(
+      inferType(system({ kind: 'ref_field', field: 99 }, 'title'), registry).issues[0]?.code,
+    ).toBe('attribute_deleted');
+    expect(
+      inferType(system({ kind: 'ref_field', field: 2 }, 'title'), registry).issues[0]?.code,
+    ).toBe('type_mismatch');
+    expect(
+      inferType(system({ kind: 'ref_field', field: 4 }, 'title'), registry).issues[0]?.code,
+    ).toBe('type_mismatch');
+    // Поле 3 — ссылка на project, но системное поле запрошено от task.
+    expect(
+      inferType(system({ kind: 'ref_field', field: 3 }, 'title'), registry).issues[0]?.code,
+    ).toBe('type_mismatch');
+  });
+});

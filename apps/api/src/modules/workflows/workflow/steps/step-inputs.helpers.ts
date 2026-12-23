@@ -1,7 +1,10 @@
 import {
   customFieldIdOfKey,
+  effectiveCreationForm,
+  Permission,
   type StepInputDescriptor,
   type StepPickOption,
+  type StepTaskInput,
   type TaskTemplate,
   type WorkflowStep,
 } from '@nodus/contracts';
@@ -12,7 +15,14 @@ import type {
   SchemeButtonTrigger,
 } from '../../../../core/ports/project-scheme-buttons.port.js';
 import type { UserProfileReader } from '../../../../core/ports/user-profile.port.js';
+import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
+import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
+import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
+import { maskCreationForm } from '../../types/process-type.mapper.js';
+import type { ResolveCreationService } from '../../types/resolve-creation.service.js';
+import type { StepRunner } from './step-runner.service.js';
+import { runnerTemplateValues } from './step-template-values.js';
 
 /** Загружает дополнительные `StepInputDescriptor[]` связей «по кнопке» схемы проекта (#38 п.8). */
 export async function schemeButtonInputsFor(
@@ -138,4 +148,69 @@ export function buildIssuedOriginsMap(
     );
   }
   return result;
+}
+
+/**
+ * Форма создания типа шаблона для окна (#463, #1808): форма типа (с учётом
+ * pre-open ветки старта по контексту места и нажавшего) и значения шаблона
+ * по записи-источнику — тот же расчёт, что на нажатии (`runnerTemplateValues`).
+ */
+export async function buildCreateTaskFormDescriptor(params: {
+  tx: TransactionClient;
+  catalog: ProcessCatalogReader;
+  runner: StepRunner;
+  resolveCreation?: ResolveCreationService;
+  entity: { kind: 'task' | 'letter' | 'project' | 'node'; id: string };
+  actor: WorkflowActor;
+  template: TaskTemplate;
+  defaults: ReadonlyMap<string, StepPickOption['assignee']>;
+  step: Extract<WorkflowStep, { kind: 'create_tasks' }>;
+  source: ConditionRecordData;
+}): Promise<StepInputDescriptor['form']> {
+  const { tx, catalog, runner, resolveCreation, entity, actor, template, defaults, step, source } =
+    params;
+  const type = await catalog.typeById(template.typeId);
+  if (!type || type.archivedAt !== null || type.category !== 'task') return null;
+  const values = await runnerTemplateValues(runner, tx, entity, actor, template, step.id);
+  const assigneeId = defaults.get('')?.id;
+  const projectId = entity.kind === 'project' ? entity.id : source.projectId;
+  const nodeId =
+    step.place.kind === 'same_folder'
+      ? entity.kind === 'node'
+        ? entity.id
+        : source.nodeId
+      : step.place.kind === 'ref_field'
+        ? typeof source.values[step.place.field.replace(/^cf\./, '')] === 'string'
+          ? (source.values[step.place.field.replace(/^cf\./, '')] as string)
+          : null
+        : null;
+  const parentId = step.place.kind === 'subtask' && entity.kind === 'task' ? entity.id : null;
+  const rawCreation = resolveCreation
+    ? await resolveCreation.resolveFormForContext(type, {
+        actor,
+        trustHost: false,
+        projectId,
+        nodeId,
+        parentId,
+        tx,
+      })
+    : effectiveCreationForm(type.creationForm, type.category);
+  // Единая политика скрытых пресетов (#432, #1808 security): без `workflow.manage`
+  // значения пресетов маскируются, сохраняя лишь признак `preset !== null`.
+  const creation = actor.permissions.includes(Permission.WORKFLOW_MANAGE)
+    ? rawCreation
+    : maskCreationForm(rawCreation);
+  return {
+    typeId: template.typeId,
+    creation,
+    defaults: {
+      title: values.title,
+      ...(values.description ? { description: values.description } : {}),
+      ...(assigneeId ? { assigneeId } : {}),
+      ...(values.deadline ? { deadline: values.deadline } : {}),
+      ...(Object.keys(values.customFields).length > 0
+        ? { customFields: values.customFields as StepTaskInput['customFields'] }
+        : {}),
+    },
+  };
 }

@@ -61,6 +61,7 @@ export * from './workflows/process-type.schemas.js';
 export * from './workflows/process-type-config.js';
 export * from './workflows/creation-scope.js';
 export * from './workflows/creation-form.js';
+export * from './workflows/start-branch.schemas.js';
 export * from './workflows/workflow-roles.js';
 export * from './workflows/workflow.schemas.js';
 export * from './workflows/workflow-steps.schemas.js';

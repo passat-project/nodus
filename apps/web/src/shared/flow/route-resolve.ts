@@ -17,8 +17,15 @@ import type { FlowPt } from './edge-geometry.js';
 import { ROUTE_GEOMETRY, resolvePositions, type FlowPosition } from './route-layout.js';
 import { edgePath, labelBoxAt, labelCost, labelWidth, placeLabel } from './route-labels.js';
 import { U_BASE, edgeSpread, type RouteLoop } from './route-loops.js';
+import { resolveStartBranches, startBoxOf } from './route-resolve-branches.js';
 
 export { U_BASE } from './route-loops.js';
+export {
+  START_BRANCH_EDGE_PREFIX,
+  startBoxOf,
+  startBranchEdgeId,
+  startBranchIdOfEdge,
+} from './route-resolve-branches.js';
 
 /**
  * Разрешение раскладки маршрута (#378 ред. 2, ADR-0022) — чистые функции:
@@ -61,17 +68,14 @@ export interface ResolvedRoute {
   nodeBoxes: FlowBox[];
   /** Доля пути подписи каждой кнопки с названием. */
   labels: Map<string, number>;
-}
-
-/** Бокс старта «Создание задачи» у начального статуса (как в route-graph). */
-export function startBoxOf(initial: FlowPosition): FlowBox {
-  const g = ROUTE_GEOMETRY;
-  return {
-    x: initial.x - g.startWidth - g.startGap,
-    y: initial.y + (g.stageHeight - g.startHeight) / 2,
-    w: g.startWidth,
-    h: g.startHeight,
-  };
+  /** Бокс узла «Создание» (ручная позиция `layout.start` или авто слева от начального статуса). */
+  startBox: FlowBox | null;
+  /** Точки подключения условных веток старта (`branchId → handles`). */
+  branchHandles: Map<string, { sourceHandle: string; targetHandle: string }>;
+  /** Разнос рёбер веток старта (`branchId → offset/shift`). */
+  branchSpread: Map<string, { offset: number; shift: number }>;
+  /** Доля пути подписи каждой условной ветки старта (`branchId → t`). */
+  branchLabels: Map<string, number>;
 }
 
 export function resolveRoute(
@@ -150,8 +154,20 @@ export function resolveRoute(
   // (на подпись положили статус, чужая подпись встала раньше) и новые —
   // ближайшее свободное место своей стрелки. Наездов нет никогда.
   const initial = doc.stages.find((s) => s.isInitial);
+  const branches = doc.startBranches ?? [];
+  const startBox =
+    initial && positions.has(initial.id)
+      ? layout.start
+        ? {
+            x: layout.start.x,
+            y: layout.start.y,
+            w: ROUTE_GEOMETRY.startWidth,
+            h: ROUTE_GEOMETRY.startHeight,
+          }
+        : startBoxOf(positions.get(initial.id)!, branches.length > 0)
+      : null;
   const nodeBoxes = [...boxes.values()];
-  if (initial && positions.has(initial.id)) nodeBoxes.push(startBoxOf(positions.get(initial.id)!));
+  if (startBox) nodeBoxes.push(startBox);
   const labels = new Map<string, number>();
   const taken: FlowBox[] = [...nodeBoxes];
   const named = doc.transitions.filter((t) => t.name !== '' && paths.has(t.id));
@@ -179,6 +195,18 @@ export function resolveRoute(
     labels.set(t.id, at);
     taken.push(labelBoxAt(points, at, width));
   }
+
+  // Условные ветки старта (#1808 Р10): геометрия и подписи без наезда на узлы и чужие чипы.
+  const { branchHandles, branchSpread, branchLabels } = resolveStartBranches({
+    branches,
+    startBox,
+    initialStageId: initial?.id,
+    boxes,
+    savedBranches: layout.startBranches,
+    taken,
+    isAnyNode: (id) => transitionOfAnyNode(id) !== null,
+  });
+
   return {
     layout,
     positions,
@@ -191,6 +219,10 @@ export function resolveRoute(
     paths,
     nodeBoxes,
     labels,
+    startBox,
+    branchHandles,
+    branchSpread,
+    branchLabels,
   };
 }
 
@@ -221,13 +253,35 @@ export function frozenLayout(doc: WorkflowDraftDocument): WorkflowLayout {
     if (label !== undefined) entry.labelT ??= label;
     transitions[t.id] = entry;
   }
-  return { stages, transitions };
+  const startBranches: Record<string, WorkflowLayoutTransition> = {};
+  for (const branch of doc.startBranches ?? []) {
+    const h = route.branchHandles.get(branch.id);
+    if (!h) continue;
+    const entry: WorkflowLayoutTransition = { ...route.layout.startBranches?.[branch.id] };
+    entry.targetHandle ??= asHandle(h.targetHandle);
+    const label = route.branchLabels.get(branch.id);
+    if (label !== undefined) entry.labelT ??= label;
+    startBranches[branch.id] = entry;
+  }
+  return {
+    stages,
+    transitions,
+    ...(route.layout.start ? { start: route.layout.start } : {}),
+    ...(Object.keys(startBranches).length > 0 ? { startBranches } : {}),
+  };
 }
 
 /** Видимая картинка уже полностью зафиксирована в раскладке? */
 export function isLayoutComplete(doc: WorkflowDraftDocument): boolean {
   const layout = doc.layout ?? EMPTY_LAYOUT;
+  const branchesComplete = (doc.startBranches ?? []).every((branch) => {
+    const entry = layout.startBranches?.[branch.id];
+    if (entry?.targetHandle === undefined) return false;
+    if (branch.name.trim() !== '' && entry.labelT === undefined) return false;
+    return true;
+  });
   return (
+    branchesComplete &&
     doc.stages.every((s) => layout.stages[s.id] !== undefined) &&
     doc.transitions.every((t) => {
       const entry = layout.transitions[t.id];

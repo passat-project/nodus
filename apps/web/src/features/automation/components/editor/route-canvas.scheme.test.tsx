@@ -127,6 +127,7 @@ describe('RouteCanvas с подключаемым слоем схемы прое
     render(
       <RouteCanvas
         workflow={WORKFLOW}
+        category="project"
         editable
         problemStageIds={new Set()}
         overlay={overlay}
@@ -212,5 +213,45 @@ describe('RouteCanvas с подключаемым слоем схемы прое
     expect(useRouteDocStore.getState().document.actions).toHaveLength(1);
     fireEvent.keyDown(document.body, { key: 'y', ctrlKey: true });
     expect(useRouteDocStore.getState().document.actions).toHaveLength(0);
+  });
+
+  it('для задач клик по старту выделяет StartPanel, двойной клик открывает форму, а connect создаёт ветку старта (#1808)', () => {
+    const onOpenCreation = vi.fn();
+    render(
+      <RouteCanvas
+        workflow={WORKFLOW}
+        category="task"
+        editable
+        problemStageIds={new Set()}
+        onTidy={vi.fn()}
+        onOpenCreation={onOpenCreation}
+      />,
+    );
+
+    const onNodeClick = capturedProps.onNodeClick as (e: unknown, n: unknown) => void;
+    const onNodeDoubleClick = capturedProps.onNodeDoubleClick as (e: unknown, n: unknown) => void;
+    const onConnect = capturedProps.onConnect as (c: Record<string, unknown>) => void;
+
+    act(() => {
+      onNodeClick({}, { id: START_NODE_ID, type: 'start' });
+    });
+    expect(useRouteDocStore.getState().selection).toEqual({ kind: 'start', id: START_NODE_ID });
+    expect(onOpenCreation).not.toHaveBeenCalled();
+
+    act(() => {
+      onNodeDoubleClick({}, { id: START_NODE_ID, type: 'start' });
+    });
+    expect(onOpenCreation).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      onConnect({ source: START_NODE_ID, target: 'st-2' });
+    });
+    const branches = useRouteDocStore.getState().document.startBranches ?? [];
+    expect(branches).toHaveLength(1);
+    expect(branches[0]!.toStageId).toBe('st-2');
+    expect(useRouteDocStore.getState().selection).toEqual({
+      kind: 'start_branch',
+      id: branches[0]!.id,
+    });
   });
 });

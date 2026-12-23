@@ -37,6 +37,8 @@ export interface FormulaRecordData {
   values: CustomFieldValues;
   /** Системные поля (`FORMULA_SYSTEM_FIELDS`), уже в типах языка. */
   system: Record<string, FormulaValue | undefined>;
+  /** Исходные UUID системных ссылок (`creator`/`assignee`) до подмены на ФИО в `FormulaTitleService` (#1808 Р4). */
+  systemRefs?: Readonly<Record<string, string | null>>;
   /** Проект записи (task/letter/node) — фильтр Р7 «своё дерево». */
   projectId: string | null;
   /** Родитель: задача (task) или папка (node). */

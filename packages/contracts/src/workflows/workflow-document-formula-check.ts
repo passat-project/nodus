@@ -42,11 +42,14 @@ export function checkFormulaSlots(
   const report = (
     ast: unknown,
     typeDefault: boolean,
-    refs: Partial<Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'creationField'>>,
+    refs: Partial<
+      Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'creationField' | 'branchId'>
+    >,
+    allowCurrentUser = true,
   ): void => {
     // Одна плашка на слот: первая (самая внешняя) проблема уже объясняет
     // отказ, остальные — её следствия.
-    const issue = checkFormulaShape(ast, hostKind, { typeDefault })[0];
+    const issue = checkFormulaShape(ast, hostKind, { typeDefault, allowCurrentUser })[0];
     if (!issue) return;
     problems.push({
       code: 'formula_invalid',
@@ -77,6 +80,25 @@ export function checkFormulaSlots(
   const titleFormula = doc.creation?.titleFormula;
   if (titleFormula !== null && titleFormula !== undefined) {
     report(titleFormula, true, { creationField: 'title' });
+  }
+  // Условные ветки старта маршрута (#1808 Р5): условие ветки и слоты/название своей формы.
+  for (const branch of doc.startBranches ?? []) {
+    report(branch.condition, true, { branchId: branch.id }, true);
+    if (branch.formMode === 'custom' && branch.form) {
+      for (const slot of creationSlots(branch.form)) {
+        const ast: FormulaNode | null | undefined = slot.formula;
+        if (ast === null || ast === undefined) continue;
+        report(ast, true, { branchId: branch.id, creationField: slot.key }, true);
+      }
+      if (branch.form.titleFormula !== null && branch.form.titleFormula !== undefined) {
+        report(
+          branch.form.titleFormula,
+          true,
+          { branchId: branch.id, creationField: 'title' },
+          true,
+        );
+      }
+    }
   }
   return problems;
 }

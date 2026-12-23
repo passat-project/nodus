@@ -38,6 +38,7 @@ function setup(
     list: vi.fn(async () => opts.rows ?? []),
     workflowMap: vi.fn(async () => new Map<string, string>()),
     creationMap: vi.fn(async () => new Map<string, unknown>()),
+    startBranchesMap: vi.fn(async () => new Map<string, unknown[]>()),
     seriesRefs: vi.fn(async () => []),
     attachToDefaultScheme: vi.fn(async () => void 0),
     createSimpleWorkflow: vi.fn(async () => 'wf-simple'),
@@ -48,6 +49,7 @@ function setup(
   const workflows = {
     load: vi.fn(async () => ({ id: 'wf-src', stages: [], transitions: [] })),
     creationOf: vi.fn<() => Promise<unknown>>(async () => null),
+    creationAndBranchesOf: vi.fn(async () => ({ creation: null, startBranches: [] })),
   };
   const emit = vi.fn(async () => void 0);
   const membership = { effectiveRoles: vi.fn(async () => opts.roles ?? []) };

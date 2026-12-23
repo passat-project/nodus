@@ -29,6 +29,7 @@ import {
   type RouteDocActionOps,
 } from './route-doc-actions.js';
 import { createRuleOps, type RouteDocRuleOps } from './route-doc-rules.js';
+import { createStartBranchOps, type RouteDocStartBranchOps } from './route-doc-start-branches.js';
 import { freezeLayout, settleLabels, settleLoops } from './route-doc-layout.js';
 import { adoptedLayoutState, loadedState } from './route-doc-load.js';
 
@@ -43,7 +44,7 @@ import type { CanvasConnection, SelectionRef } from './route-doc-types.js';
 
 export type { CanvasConnection, SelectionRef } from './route-doc-types.js';
 
-interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
+interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps, RouteDocStartBranchOps {
   workflowId: string;
   baseVersion: number;
   document: WorkflowDraftDocument;
@@ -120,8 +121,12 @@ interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
   setEdgeCurve: (id: string, curve: FlowEdgeCurve) => void;
   /** «Можно перейти из любого статуса» в настройках статуса. */
   toggleAny: (stageId: string, on: boolean) => void;
-  /** Удаление выделенного с холста (Delete) — одним шагом. */
-  removeElements: (stageIds: readonly string[], transitionIds: readonly string[]) => void;
+  /** Удаление выделенного с холста (Delete) — одним шагом (статусы, кнопки, ветки старта). */
+  removeElements: (
+    stageIds: readonly string[],
+    transitionIds: readonly string[],
+    branchIds?: readonly string[],
+  ) => void;
 
   /** Форма создания типа (#432, В1): раздел документа, `null` — умолчание.
    *  Правки формы — шаг истории и черновик, как у статусов и кнопок;
@@ -344,6 +349,12 @@ export function createRouteDocStore(workflowId: string) {
         newName: ui.automation.rulesUi.newName,
       }),
 
+      ...createStartBranchOps({
+        getDocument: () => get().document,
+        commitDoc: (doc, meta, coalesce) => commit(doc, meta ?? {}, coalesce),
+        dropSelectionOf,
+      }),
+
       ...createActionOps({
         getDocument: () => get().document,
         commitDoc: (doc, meta, coalesce) => commit(normalize(doc), meta ?? {}, coalesce),
@@ -446,16 +457,22 @@ export function createRouteDocStore(workflowId: string) {
       setCreationForm: (form, coalesce) =>
         commit({ ...get().document, creation: form }, {}, coalesce),
 
-      removeElements: (stageIds, transitionIds) => {
-        if (stageIds.length === 0 && transitionIds.length === 0) return;
+      removeElements: (stageIds, transitionIds, branchIds = []) => {
+        if (stageIds.length === 0 && transitionIds.length === 0 && branchIds.length === 0) return;
         if (get().creatingAction) get().cancelCreateAction();
-        const next = normalize(ops.removeElements(get().document, stageIds, transitionIds));
+        const next = normalize(
+          ops.removeElements(get().document, stageIds, transitionIds, branchIds),
+        );
         const gone = new Set([
           ...stageIds,
           ...transitionIds,
+          ...branchIds,
           ...get()
             .document.transitions.filter((t) => !next.transitions.some((n) => n.id === t.id))
             .map((t) => t.id),
+          ...(get().document.startBranches ?? [])
+            .filter((b) => !(next.startBranches ?? []).some((n) => n.id === b.id))
+            .map((b) => b.id),
         ]);
         commit(next, { selection: dropSelectionOf(gone) });
       },

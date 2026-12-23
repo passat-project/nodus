@@ -13,6 +13,8 @@ import {
   processTypeListQuerySchema,
   processTypeSchema,
   projectSchemeUsageResponseSchema,
+  resolveCreationBodySchema,
+  resolveCreationResponseSchema,
   updateProcessTypeBodySchema,
   updateProcessTypeConfigBodySchema,
   type AuthUser,
@@ -20,6 +22,8 @@ import {
   type ProcessType,
   type ProcessTypeListQuery,
   type ProjectSchemeUsageResponse,
+  type ResolveCreationBody,
+  type ResolveCreationResponse,
   type UpdateProcessTypeBody,
   type UpdateProcessTypeConfigBody,
 } from '@nodus/contracts';
@@ -31,6 +35,7 @@ import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { ProcessTypesService } from './process-types.service.js';
+import { ResolveCreationService } from './resolve-creation.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
 
@@ -44,7 +49,29 @@ const uuid = new ZodValidationPipe(z.uuid());
 @ApiBearerAuth()
 @Controller('workflows')
 export class ProcessTypesController {
-  constructor(private readonly types: ProcessTypesService) {}
+  constructor(
+    private readonly types: ProcessTypesService,
+    private readonly resolveCreation: ResolveCreationService,
+  ) {}
+
+  @Post('types/:id/resolve-creation')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Подбор pre-open ветки старта и формы создания для текущего пользователя и места',
+  })
+  @ApiOkResponse({ standardSchema: resolveCreationResponseSchema })
+  @ApiErrors(400, 401, 403, 404)
+  resolveCreationForm(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Body({
+      schema: resolveCreationBodySchema,
+      pipes: [new ZodValidationPipe(resolveCreationBodySchema)],
+    })
+    body: ResolveCreationBody,
+  ): Promise<ResolveCreationResponse> {
+    return this.resolveCreation.resolve(user, id, body);
+  }
 
   @Get('types')
   @ApiOperation({

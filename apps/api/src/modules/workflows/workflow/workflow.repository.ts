@@ -134,6 +134,7 @@ export class WorkflowRepository {
     publishedById: string | null;
     layout: unknown;
     creation: unknown;
+    startBranches: unknown;
     rules: unknown;
   } | null> {
     return (tx ?? this.prisma).workflow.findUnique({
@@ -146,6 +147,7 @@ export class WorkflowRepository {
         publishedById: true,
         layout: true,
         creation: true,
+        startBranches: true,
         rules: true,
       },
     });
@@ -199,6 +201,18 @@ export class WorkflowRepository {
       select: { creation: true },
     });
     return row?.creation ?? null;
+  }
+
+  /** Опубликованная форма создания и условные ветки старта маршрута (#1808 Р5). */
+  async creationAndBranchesOf(
+    workflowId: string,
+    tx?: TransactionClient,
+  ): Promise<{ creation: unknown; startBranches: unknown }> {
+    const row = await (tx ?? this.prisma).workflow.findUnique({
+      where: { id: workflowId },
+      select: { creation: true, startBranches: true },
+    });
+    return { creation: row?.creation ?? null, startBranches: row?.startBranches ?? [] };
   }
 
   /** Категория сущностей маршрута — по его типам (все типы маршрута одной

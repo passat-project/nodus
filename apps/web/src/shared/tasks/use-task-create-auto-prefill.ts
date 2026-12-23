@@ -32,6 +32,9 @@ import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
 export function useTaskCreateAutoPrefill(params: {
   open: boolean;
   preview: boolean;
+  /** Счётчик открытий окна (сбрасывает очередь прикреплённых файлов, НЕ зависит от смены ветки старта). */
+  sessionSeq?: number;
+  /** Счётчик перезапуска префиллов (растёт при открытии окна и при смене ветки старта). */
   seq: number;
   form: CreationForm;
   hostKind: 'task' | 'letter';
@@ -47,6 +50,7 @@ export function useTaskCreateAutoPrefill(params: {
   const {
     open,
     preview,
+    sessionSeq,
     seq,
     form,
     hostKind,
@@ -89,13 +93,14 @@ export function useTaskCreateAutoPrefill(params: {
     );
   }, [open, seq, authorDeptDefaults, setDraft, trackingRef]);
 
+  const fileResetSeq = sessionSeq ?? seq;
   useEffect(() => {
     if (!open) resetCreateFiles();
   }, [open, resetCreateFiles]);
 
   useEffect(() => {
-    if (open && seq > 0) resetCreateFiles();
-  }, [open, seq, resetCreateFiles]);
+    if (open && fileResetSeq > 0) resetCreateFiles();
+  }, [open, fileResetSeq, resetCreateFiles]);
 }
 
 /** Создаёт колбэки повтора загрузки упавших файлов, открытия созданной задачи и навигации (#495). */

@@ -221,6 +221,10 @@ function chipLabelSource(source: FormulaSource): string {
       return ui.formulas.chipPrefix.company;
     case 'ref_field':
       return ui.formulas.chipPrefix.ref;
+    case 'current_user':
+      return ui.formulas.chipPrefix.currentUser;
+    case 'record_user':
+      return ui.formulas.sources.recordUserRoles[source.role] ?? source.role;
     default:
       return '';
   }
@@ -241,6 +245,10 @@ export function chipLabel(chip: FormulaFieldChip): string {
       return `${ui.formulas.chipPrefix.company} · ${name}`;
     case 'ref_field':
       return `${ui.formulas.chipPrefix.ref} · ${name}`;
+    case 'current_user':
+      return `${ui.formulas.chipPrefix.currentUser} · ${name}`;
+    case 'record_user':
+      return `${ui.formulas.sources.recordUserRoles[chip.source.role] ?? chip.source.role} · ${name}`;
     default:
       return name;
   }

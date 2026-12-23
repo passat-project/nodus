@@ -36,9 +36,10 @@ describe('formulaToText: источники и узлы', () => {
     );
   });
 
-  it('литералы: строки в кавычках, числа и флаги как есть', () => {
+  it('литералы: строки в кавычках, числа и флаги на русском (ИСТИНА/ЛОЖЬ)', () => {
     expect(formulaToText({ kind: 'literal', value: 2 }, labelOf)).toBe('2');
-    expect(formulaToText({ kind: 'literal', value: true }, labelOf)).toBe('true');
+    expect(formulaToText({ kind: 'literal', value: true }, labelOf)).toBe('ИСТИНА');
+    expect(formulaToText({ kind: 'literal', value: false }, labelOf)).toBe('ЛОЖЬ');
     expect(formulaToText({ kind: 'literal', value: 'КЖ' }, labelOf)).toBe('"КЖ"');
   });
 
@@ -81,7 +82,7 @@ describe('formulaToText: источники и узлы', () => {
         },
         labelOf,
       ),
-    ).toBe('if(true; 1)');
+    ).toBe('if(ИСТИНА; 1)');
     expect(
       formulaToText(
         { kind: 'system', source: { kind: 'self' }, entity: 'task', key: 'number' },
