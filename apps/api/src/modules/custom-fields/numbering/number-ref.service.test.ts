@@ -133,4 +133,28 @@ describe('NumberRefService (#630): значения условий глазам�
       service.conditionName(TX, [{ kind: 'folder', nodeKindId: 'нет' }], 0),
     ).resolves.toBe('');
   });
+
+  it('ссылочные значения с name === null помечаются как hidden или deleted', async () => {
+    const { service } = setup({
+      hydrated: [{ id: 'p-secret', name: null, archived: false }],
+    });
+    const [hidden] = await service.refs(
+      TX,
+      [{ entity: 'value', id: 'p-secret' }],
+      [{ kind: 'field', fieldNumber: 7 }],
+      ACTOR,
+    );
+    expect(hidden).toMatchObject({ id: 'p-secret', hidden: true, deleted: false });
+
+    const deletedCase = setup({
+      hydrated: [{ id: 't-del', name: null, archived: true }],
+    });
+    const [deleted] = await deletedCase.service.refs(
+      TX,
+      [{ entity: 'value', id: 't-del' }],
+      [{ kind: 'field', fieldNumber: 7 }],
+      ACTOR,
+    );
+    expect(deleted).toMatchObject({ id: 't-del', hidden: false, deleted: true });
+  });
 });

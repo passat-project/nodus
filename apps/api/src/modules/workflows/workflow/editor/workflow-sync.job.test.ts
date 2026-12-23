@@ -16,12 +16,13 @@ function makeJob() {
     restateStage: vi.fn(async () => 2),
   };
   const workflows = {
-    findStageById: vi.fn(async () => ({
-      id: TO,
+    findStageById: vi.fn(async (id: string) => ({
+      id,
       name: 'В работе',
       systemState: 'active',
       outcome: null,
       archivedAt: null,
+      migratedToStageId: null,
     })),
   };
   const registry = { get: vi.fn(() => adapter) };

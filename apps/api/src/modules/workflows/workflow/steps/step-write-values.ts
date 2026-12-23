@@ -37,12 +37,20 @@ export async function stepWriteValues(
   deps: StepWriteValuesDeps,
   tx: TransactionClient,
   writes: readonly StepFieldWrite[],
-  ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost'>,
+  ctx: Pick<
+    StepRunContext,
+    'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost' | 'sharedCache'
+  >,
 ): Promise<StepFieldValues> {
   if (writes.length === 0) return {};
-  const definitions = new Map(
-    (await deps.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
-  );
+  // Переиспользуем кэш определений атрибутов на уровне транзакции запуска шагов (без N+1 в for_each).
+  let definitions = ctx.sharedCache?.defs;
+  if (!definitions) {
+    definitions = new Map(
+      (await deps.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
+    );
+    if (ctx.sharedCache) ctx.sharedCache.defs = definitions;
+  }
   const customFields: Record<string, unknown> = {};
   const system: Record<string, string | null> = {};
   const result: { deadline?: string | null; priority?: StepFieldValues['priority'] } = {};

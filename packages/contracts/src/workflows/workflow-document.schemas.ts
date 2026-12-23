@@ -218,6 +218,9 @@ export const workflowDetailSchema = z.object({
   document: workflowDocumentSchema,
   /** Сколько сущностей категории в каждой стадии (uuid → count). */
   stageEntityCounts: z.record(z.uuid(), z.number().int().min(0)),
+  /** Признак того, что для публикации требуется указать перенос для всех удаляемых стадий
+   *  независимо от видимого счётчика (например, маршрут проекта без `project.view_secret`). */
+  requireAllRemovedStageMigrations: z.boolean().optional(),
 });
 export type WorkflowDetail = z.infer<typeof workflowDetailSchema>;
 

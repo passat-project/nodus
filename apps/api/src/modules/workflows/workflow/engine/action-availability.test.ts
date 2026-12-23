@@ -130,7 +130,7 @@ describe('actionOptions — действия в панели карточки (#
     expect(result.map((entry) => entry.id)).toEqual(['explicit']);
   });
 
-  it('вакансия решающих: причина до нажатия, асинхронно пройденное условие её снимает', () => {
+  it('вакансия решающих: условие данных не снимает вакансию, снимает только условие актора', () => {
     const vacant = action({
       id: 'vacant',
       rules: {
@@ -146,20 +146,19 @@ describe('actionOptions — действия в панели карточки (#
     });
     const withVacancy = {
       ...subject,
+      actsWithoutConditions: false,
       canOverrideGates: true,
       vacantDeciderTransitionIds: new Set(['vacant']),
     };
 
-    // Без рантайма гейтов records-условие не проверить — кнопка вакантна.
-    expect(actionOptions({ stages, actions: [vacant] }, withVacancy)[0]?.blockedBy).toEqual([
-      { kind: 'decider_vacant' },
-    ]);
+    // Когда условие данных не выполнено — кнопка вообще скрыта.
+    expect(actionOptions({ stages, actions: [vacant] }, withVacancy)).toEqual([]);
 
-    // Условие выполнено (движок посчитал асинхронно) — вакансии нет, как у
-    // перехода: актор проходит по самому условию.
+    // Условие данных выполнено, но актор не проходит условия «кто видит» —
+    // кнопка видна с блокировкой `decider_vacant` (условие данных вакансию не снимает).
     const [only] = actionOptions({ stages, actions: [vacant] }, withVacancy, {
       conditionsPass: () => true,
     });
-    expect(only?.blockedBy).toEqual([]);
+    expect(only?.blockedBy).toEqual([{ kind: 'decider_vacant' }]);
   });
 });

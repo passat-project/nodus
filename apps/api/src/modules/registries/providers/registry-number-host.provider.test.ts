@@ -86,6 +86,7 @@ function makeDeps(
     findAll: vi.fn(async () => (reg ? [reg] : [])),
   };
   const rows = {
+    lockManyForUpdate: vi.fn(async () => undefined),
     findByRowId: vi.fn(async () =>
       opts.rowById === undefined ? (foundRows[0] ?? null) : opts.rowById,
     ),
@@ -235,5 +236,12 @@ describe('RegistryNumberHostProvider (#636)', () => {
 
     expect(await provider.countWithoutNumber(tx, [], FIELD_ID)).toBe(0);
     expect(await provider.countWithoutNumber(tx, [REG_ID], FIELD_ID)).toBe(7);
+
+    expect(await provider.lockAndCheckNumberEmpty(tx, 'task', ROW_ID, FIELD_ID)).toBe(false);
+    expect(await provider.lockAndCheckNumberEmpty(tx, 'registry_row', ROW_ID, FIELD_ID)).toBe(
+      false,
+    );
+    rows.findByRowId.mockResolvedValueOnce(makeRow({ customFields: {} as never }));
+    expect(await provider.lockAndCheckNumberEmpty(tx, 'registry_row', ROW_ID, FIELD_ID)).toBe(true);
   });
 });

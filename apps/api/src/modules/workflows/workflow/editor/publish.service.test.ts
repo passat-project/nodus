@@ -285,7 +285,7 @@ describe('WorkflowEditorService.publish (#378)', () => {
     };
     expect(archiveCall.where.id).toBe(S3);
     expect(archiveCall.data.archivedAt).toBeInstanceOf(Date);
-    // Событие публикации несёт переносы (вход outbox-обработчика задания).
+    // Событие публикации несёт переносы всех архивируемых стадий (явные + fallback от гонки).
     expect(calls.emit).toHaveBeenCalledWith(
       expect.anything(),
       'workflow.published',
@@ -293,7 +293,7 @@ describe('WorkflowEditorService.publish (#378)', () => {
         workflowId: WID,
         version: 2,
         category: 'task',
-        moves: [{ fromStageId: S3, toStageId: S1 }],
+        moves: expect.arrayContaining([{ fromStageId: S3, toStageId: S1 }]),
       }),
       expect.anything(),
     );

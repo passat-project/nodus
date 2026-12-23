@@ -37,6 +37,13 @@ export interface StepNoticeRunnerDeps {
     reason: StepFailureReason,
     record: ConditionRecordData | null,
   ) => Promise<DomainException>;
+  consumeOps: (
+    tx: TransactionClient,
+    ctx: Pick<StepRunContext, 'host' | 'actor' | 'budget'>,
+    path: string,
+    kind: string,
+    count: number,
+  ) => Promise<void>;
 }
 
 /** Проверяет, что хост поддерживает уведомления/сообщения (задача, письмо или проект, #856). */
@@ -62,6 +69,7 @@ export async function runNotifyStep(
   via: AutomationVia,
 ): Promise<StepReportEntry> {
   const hostKind = await noticeHost(deps, tx, ctx, path, step.kind);
+  await deps.consumeOps(tx, ctx, path, step.kind, 1);
   const recipients = new Set<string>();
   for (const source of step.recipients) {
     for (const userId of await deps.people(tx, ctx.host, source)) recipients.add(userId);
@@ -92,6 +100,7 @@ export async function runPostMessageStep(
   via: AutomationVia,
 ): Promise<StepReportEntry> {
   const hostKind = await noticeHost(deps, tx, ctx, path, step.kind);
+  await deps.consumeOps(tx, ctx, path, step.kind, 1);
   const text = await deps.text(tx, step.text, path, step.kind, ctx);
   if (text.length > 0) {
     await deps.events.emit(

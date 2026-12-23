@@ -267,6 +267,8 @@ export const projectNodeUpdatedPayloadSchema = z.object({
   kindId: z.uuid().optional(),
   /** Изменения значений атрибутов (≤ 50): потребитель #38 — правила схемы. */
   customFieldChanges: z.array(customFieldChangeSchema).max(CUSTOM_FIELD_LIMITS.changes).optional(),
+  /** Запись выполнена фоновым пересчётом формулы (игнорируется правилами с `onAutomation: false`). */
+  formulaWrite: z.boolean().optional(),
 });
 export type ProjectNodeUpdatedPayload = z.infer<typeof projectNodeUpdatedPayloadSchema>;
 

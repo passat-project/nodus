@@ -69,7 +69,8 @@ function setup(customFields: Record<string, unknown> = {}) {
   const stepError = new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, 'Step failed');
   const values = vi.fn(async () => ({ customFields }));
   const failure = vi.fn(async () => stepError);
-  const runner = { values, failure } as unknown as StepRunner;
+  const consumeOps = vi.fn(async () => undefined);
+  const runner = { values, failure, consumeOps } as unknown as StepRunner;
   const writer: RegistryStepWriter = {
     addRowFromStep: vi.fn(async () => ({ id: ROW_ID, title: 'Строка 1' })),
     updateMatchingRowsFromStep: vi.fn(async () => [{ id: ROW_ID, title: 'Строка 1' }]),

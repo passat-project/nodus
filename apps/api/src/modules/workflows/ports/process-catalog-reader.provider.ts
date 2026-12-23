@@ -153,8 +153,8 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       }));
   }
 
-  async liveStages(workflowId: string): Promise<CatalogStage[]> {
-    const stages = await this.workflows.findStages(workflowId);
+  async liveStages(workflowId: string, tx?: TransactionClient): Promise<CatalogStage[]> {
+    const stages = await this.workflows.findStages(workflowId, tx);
     return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
@@ -164,10 +164,27 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
-  async findLiveStage(stageId: string): Promise<CatalogStage | null> {
-    const stage = await this.workflows.findStageById(stageId);
+  async findLiveStage(stageId: string, tx?: TransactionClient): Promise<CatalogStage | null> {
+    const stage = await this.workflows.findStageById(stageId, tx);
     return stage && stage.archivedAt === null
       ? { ...stage, readOnlyFields: parseReadOnlyFields(stage.readOnlyFields) }
+      : null;
+  }
+
+  async lockWorkflowAndStage(
+    tx: TransactionClient,
+    workflowId: string,
+    preferredStageId: string,
+    fallbackToInitial = false,
+  ): Promise<CatalogStage | null> {
+    await this.workflows.lockForShare(tx, workflowId);
+    const stages = await this.workflows.findStages(workflowId, tx);
+    const live = stages.find((s) => s.id === preferredStageId);
+    if (live) return { ...live, readOnlyFields: parseReadOnlyFields(live.readOnlyFields) };
+    if (!fallbackToInitial) return null;
+    const initial = stages.find((s) => s.isInitial) ?? stages[0];
+    return initial
+      ? { ...initial, readOnlyFields: parseReadOnlyFields(initial.readOnlyFields) }
       : null;
   }
 

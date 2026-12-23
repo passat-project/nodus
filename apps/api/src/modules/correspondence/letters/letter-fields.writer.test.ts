@@ -88,7 +88,11 @@ describe('LetterFieldsWriter: материализация значения фо
     expect(eventBus.emit).toHaveBeenCalledWith(
       {},
       'correspondence.letter_updated',
-      { letterId: LETTER, changes: [{ field: `cf.${FIELD}`, from: null, to: 42 }] },
+      {
+        letterId: LETTER,
+        changes: [{ field: `cf.${FIELD}`, from: null, to: 42 }],
+        formulaWrite: true,
+      },
       expect.objectContaining({ aggregateType: 'letter', aggregateId: LETTER }),
     );
   });

@@ -99,6 +99,23 @@ export class TaskNumberHostProvider implements NumberHostProvider {
     };
   }
 
+  async lockAndCheckNumberEmpty(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean> {
+    if (kind !== 'task') return false;
+    await this.tasks.lock(tx, id);
+    const task = await tx.task.findFirst({
+      where: { id, deletedAt: null },
+      select: { customFields: true },
+    });
+    if (!task) return false;
+    const existing = asValues(task.customFields)[fieldId];
+    return typeof existing !== 'string' || existing.length === 0;
+  }
+
   async writeNumber(
     tx: TransactionClient,
     kind: NumberHostKind,
@@ -107,6 +124,7 @@ export class TaskNumberHostProvider implements NumberHostProvider {
     display: string,
   ): Promise<void> {
     if (kind !== 'task') return;
+    await this.tasks.lock(tx, id);
     const task = await this.tasks.findWithParticipants(id, tx);
     const next = { ...asValues(task.customFields), [fieldId]: display };
     await this.tasks.updateFields(tx, id, { customFields: next as never });

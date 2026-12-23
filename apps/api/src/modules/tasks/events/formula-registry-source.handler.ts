@@ -8,6 +8,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
@@ -69,7 +70,9 @@ export class TaskFormulaRegistryCreatedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowCreatedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await this.runner.run(parsed.data.registryId, parsed.data.rowId, false, event.actorId ?? null);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.runner.run(parsed.data.registryId, parsed.data.rowId, false, event.actorId ?? null),
+    );
   }
 }
 
@@ -82,7 +85,9 @@ export class TaskFormulaRegistryUpdatedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowUpdatedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null),
+    );
   }
 }
 
@@ -95,6 +100,8 @@ export class TaskFormulaRegistryDeletedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null);
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null),
+    );
   }
 }

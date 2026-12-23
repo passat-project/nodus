@@ -40,6 +40,7 @@ import { TaskTemplatesController } from './templates/task-templates.controller.j
 import { TaskTemplatesService } from './templates/task-templates.service.js';
 import { ProcessTypesController } from './types/process-types.controller.js';
 import { ProcessTypesService } from './types/process-types.service.js';
+import { PressMaintenanceJob } from './press/press-maintenance.job.js';
 import { WorkflowPublishedPressHandler } from './press/workflow-published-press.handler.js';
 import { UserDeactivatedPressHandler } from './press/user-deactivated-press.handler.js';
 import { WorkflowEditorController } from './workflow/editor/workflow-editor.controller.js';
@@ -136,8 +137,8 @@ import { ViewsPortsModule } from '../views/views-ports.module.js';
     // Свежий тип проекта стартует без подключённых типов задач (#857).
     ProjectTypeCreatedScopeHandler,
     // Сбор отметок (#434, #463): старт раундов после публикации маршрута и
-    // снятие деактивированных из открытых раундов — хост выбирается по
-    // категории записи/раунда (задачные детали — в хосте задач).
+    // снятие деактивированных из открытых раундов — массовые проходы в BullMQ.
+    PressMaintenanceJob,
     WorkflowPublishedPressHandler,
     UserDeactivatedPressHandler,
     WorkflowsDashboardProvider,

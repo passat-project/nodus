@@ -197,6 +197,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       press: this.press,
       projects: this.projects,
       policy: this.policy,
+      catalog: this.catalog,
       events: this.eventBus,
       ...(this.holders ? { holders: this.holders } : {}),
       ...(this.deciders ? { deciders: this.deciders } : {}),

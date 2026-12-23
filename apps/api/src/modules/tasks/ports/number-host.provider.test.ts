@@ -47,6 +47,7 @@ function setup(
     customFieldsOf: vi.fn(async () => new Map([[PARENT, { [FIELD]: 'Р-1' }]])),
   };
   const tasks = {
+    lock: vi.fn(async () => undefined),
     findWithParticipants: vi.fn(async () => ({
       id: TASK,
       number: 7,
@@ -184,5 +185,31 @@ describe('TaskNumberHostProvider (#630): задача как носитель н
     const { service } = setup();
     await expect(service.countWithoutNumber(tx, [TYPE], FIELD)).resolves.toBe(4);
     await expect(service.countWithoutNumber(tx, [], FIELD)).resolves.toBe(0);
+  });
+
+  it('lockAndCheckNumberEmpty: блокирует задачу и проверяет пустоту поля (и deletedAt: null)', async () => {
+    const { service, tasks } = setup();
+    const txWithTask = {
+      task: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce({ customFields: { [FIELD]: 'Изм. 1' } })
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ customFields: {} }),
+      },
+    } as unknown as TransactionClient;
+    await expect(service.lockAndCheckNumberEmpty(txWithTask, 'node', TASK, FIELD)).resolves.toBe(
+      false,
+    );
+    await expect(service.lockAndCheckNumberEmpty(txWithTask, 'task', TASK, FIELD)).resolves.toBe(
+      false,
+    );
+    await expect(service.lockAndCheckNumberEmpty(txWithTask, 'task', TASK, FIELD)).resolves.toBe(
+      false,
+    );
+    await expect(service.lockAndCheckNumberEmpty(txWithTask, 'task', TASK, FIELD)).resolves.toBe(
+      true,
+    );
+    expect(tasks.lock).toHaveBeenCalledWith(txWithTask, TASK);
   });
 });

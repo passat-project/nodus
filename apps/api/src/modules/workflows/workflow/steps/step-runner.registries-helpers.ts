@@ -58,20 +58,20 @@ export async function buildRowContext(
   };
 }
 
-/** Собирает UUID атрибутов, вычисленных формулой/ссылкой/датой шага (#636, #557). */
+/** Собирает UUID атрибутов, для которых ПОСЛЕДНЯЯ запись в `writes` задана системно-гарантированным
+ *  источником шага (`self_ref`, `previous_step_record`). Произвольные формулы и последующая перезапись
+ *  поля недоверенным значением намеренно снимают доверие, чтобы не обходить проверку видимости ссылок. */
 export function formulaFieldIds(writes: readonly StepFieldWrite[]): string[] {
-  const ids: string[] = [];
+  const trustedByField = new Map<string, boolean>();
   for (const write of writes) {
-    if (
-      write.value.kind !== 'formula' &&
-      write.value.kind !== 'today' &&
-      write.value.kind !== 'self_ref' &&
-      write.value.kind !== 'previous_step_record'
-    ) {
-      continue;
-    }
     const id = customFieldIdOfKey(write.field);
-    if (id) ids.push(id);
+    if (!id) continue;
+    const trusted = write.value.kind === 'self_ref' || write.value.kind === 'previous_step_record';
+    trustedByField.set(id, trusted);
+  }
+  const ids: string[] = [];
+  for (const [id, trusted] of trustedByField) {
+    if (trusted) ids.push(id);
   }
   return ids;
 }

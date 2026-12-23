@@ -196,9 +196,66 @@ export class NumberSeriesService {
   ): Promise<{ lastValue: number }> {
     const at = input.at ?? new Date();
     const series = await this.series(tx, seriesId);
+    if (input.nextValue < series.startValue) {
+      throw new DomainException(
+        ErrorCode.NUMBER_NEXT_BACKWARDS,
+        'Next number cannot be below series start value',
+        { seriesId, startValue: series.startValue, nextValue: input.nextValue },
+      );
+    }
     const hits = [...input.hits];
     const { periodKey, scopeKey } = numberCountOf(this.period(series), at, hits);
+    const existingRows = await tx.$queryRaw<{ last_value: number }[]>(Prisma.sql`
+      SELECT "last_value"
+      FROM "number_counters"
+      WHERE "series_id" = ${seriesId}::uuid AND "scope_key" = ${scopeKey}
+      FOR UPDATE
+    `);
+    const existing = existingRows[0];
+    // Нижняя граница — максимум между текущим счётчиком и максимальным реально выданным
+    // номером в журнале `number_assignments`, чтобы при `step > 1` повторные вызовы `setNext`
+    // не могли сдвинуть `last_value` назад в уже выданный диапазон.
+    const issuedRows = await tx.$queryRaw<{ max_seq: number }[]>(Prisma.sql`
+      SELECT COALESCE(MAX("seq"), 0)::int AS "max_seq"
+      FROM "number_assignments"
+      WHERE "series_id" = ${seriesId}::uuid AND "scope_key" = ${scopeKey}
+    `);
+    const maxIssuedSeq = issuedRows[0]?.max_seq ?? 0;
+    const floor = Math.max(existing?.last_value ?? 0, maxIssuedSeq);
+    if ((existing || maxIssuedSeq > 0) && input.nextValue <= floor) {
+      throw new DomainException(
+        ErrorCode.NUMBER_NEXT_BACKWARDS,
+        'Next number is below the already issued one',
+        { seriesId, lastValue: floor, nextValue: input.nextValue },
+      );
+    }
     const target = input.nextValue - series.step;
+    if (!existing && target < 0) {
+      if (input.nextValue === series.startValue) {
+        return { lastValue: 0 };
+      }
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Next number must be greater than or equal to step',
+        { seriesId, step: series.step, nextValue: input.nextValue },
+      );
+    }
+    if (target < 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Next number must be greater than or equal to step',
+        { seriesId, step: series.step, nextValue: input.nextValue },
+      );
+    }
+    if (existing) {
+      const updated = await tx.$queryRaw<{ last_value: number }[]>(Prisma.sql`
+        UPDATE "number_counters"
+        SET "last_value" = ${target}, "updated_at" = now()
+        WHERE "series_id" = ${seriesId}::uuid AND "scope_key" = ${scopeKey}
+        RETURNING "last_value"
+      `);
+      return { lastValue: updated[0]!.last_value };
+    }
     const rows = await tx.$queryRaw<{ last_value: number }[]>(Prisma.sql`
       INSERT INTO "number_counters"
         ("series_id", "scope_key", "year", "last_value", "container_refs", "period_key")
@@ -206,7 +263,7 @@ export class NumberSeriesService {
               ${JSON.stringify(hits)}::jsonb, ${periodKey})
       ON CONFLICT ("series_id", "scope_key")
         DO UPDATE SET "last_value" = EXCLUDED."last_value", "updated_at" = now()
-        WHERE "number_counters"."last_value" <= EXCLUDED."last_value"
+        WHERE "number_counters"."last_value" < ${input.nextValue}
       RETURNING "last_value"
     `);
     if (rows.length === 0) {

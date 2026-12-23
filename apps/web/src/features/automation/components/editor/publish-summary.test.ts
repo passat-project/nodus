@@ -1,7 +1,8 @@
+import { ErrorCode, type WorkflowDraftDocument } from '@nodus/contracts';
 import { describe, expect, it } from 'vitest';
-import type { WorkflowDraftDocument } from '@nodus/contracts';
 
-import { publishSummary } from './publish-dialog.js';
+import { ApiError } from '../../../../shared/api-client.js';
+import { migrationGaps, migrationRequiredIds, publishSummary } from './publish-summary.js';
 
 const stage = (overrides: Partial<WorkflowDraftDocument['stages'][number]> = {}) => ({
   id: 's1',
@@ -49,5 +50,21 @@ describe('publishSummary (#430)', () => {
     const summary = publishSummary(baseline, next);
     expect(summary).toContain('статус изменён');
     expect(summary).toContain('кнопка изменена');
+  });
+});
+
+describe('publish-summary (W6-10)', () => {
+  it('читает count и requiredMigrationIds при 0 видимых проектов', () => {
+    const err = new ApiError(
+      ErrorCode.WORKFLOW_MIGRATION_REQUIRED,
+      'Archived stages still have tasks',
+      422,
+      {
+        stages: [{ stageId: 's-1', count: 0 }],
+        requiredMigrationIds: ['s-1'],
+      },
+    );
+    expect(migrationGaps(err)).toEqual({ 's-1': 0 });
+    expect(migrationRequiredIds(err)).toEqual(['s-1']);
   });
 });

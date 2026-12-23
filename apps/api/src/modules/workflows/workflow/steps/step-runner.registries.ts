@@ -67,6 +67,7 @@ export async function runAddRegistryRowStep(
     (fieldId) => stepValues[fieldId] !== undefined,
   );
   const hasUserValues = Object.keys(userValues).length > 0;
+  await runner.consumeOps(tx, ctx, path, step.kind, 1);
   const created = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.addRowFromStep(tx, {
       registryId: step.registryId,
@@ -147,7 +148,11 @@ export async function runUpdateRegistryRowStep(
     runtime,
     via,
   );
-  const trustedFieldIds = formulaFieldIds(step.writes);
+  // В `trustedFieldIds` попадают только реально вычисленные доверенные поля (не пустые).
+  const trustedFieldIds = formulaFieldIds(step.writes).filter(
+    (fieldId) => patchValues[fieldId] !== undefined && patchValues[fieldId] !== null,
+  );
+  await runner.consumeOps(tx, ctx, path, step.kind, 1);
 
   const updated = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.updateMatchingRowsFromStep(tx, {
@@ -162,6 +167,9 @@ export async function runUpdateRegistryRowStep(
     }),
   );
   if (updated.length === 0) return entry(path, step.kind, []);
+  if (updated.length > 1) {
+    await runner.consumeOps(tx, ctx, path, step.kind, updated.length - 1);
+  }
   return {
     step: path,
     kind: step.kind,
@@ -197,6 +205,7 @@ export async function runDeleteRegistryRowStep(
     runtime,
     via,
   );
+  await runner.consumeOps(tx, ctx, path, step.kind, 1);
   const deleted = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.deleteMatchingRowsFromStep(tx, {
       registryId: step.registryId,
@@ -208,6 +217,9 @@ export async function runDeleteRegistryRowStep(
     }),
   );
   if (deleted.length === 0) return entry(path, step.kind, []);
+  if (deleted.length > 1) {
+    await runner.consumeOps(tx, ctx, path, step.kind, deleted.length - 1);
+  }
   return {
     step: path,
     kind: step.kind,

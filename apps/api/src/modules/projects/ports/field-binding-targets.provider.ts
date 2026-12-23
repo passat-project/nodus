@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { normalizeNodeKindConfig } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { FieldBindingTarget, FieldBindingTargetReader } from './field-binding-targets.port.js';
 
 /**
@@ -13,8 +14,9 @@ import type { FieldBindingTarget, FieldBindingTargetReader } from './field-bindi
 export class FieldBindingTargetsProvider implements FieldBindingTargetReader {
   constructor(private readonly prisma: PrismaService) {}
 
-  async projectTypes(): Promise<FieldBindingTarget[]> {
-    const rows = await this.prisma.projectType.findMany({
+  async projectTypes(tx?: TransactionClient): Promise<FieldBindingTarget[]> {
+    const client = tx ?? this.prisma;
+    const rows = await client.projectType.findMany({
       select: { id: true, name: true, archivedAt: true, workflowId: true },
       orderBy: { name: 'asc' },
     });
@@ -26,8 +28,9 @@ export class FieldBindingTargetsProvider implements FieldBindingTargetReader {
     }));
   }
 
-  async nodeKinds(): Promise<FieldBindingTarget[]> {
-    const rows = await this.prisma.nodeKind.findMany({
+  async nodeKinds(tx?: TransactionClient): Promise<FieldBindingTarget[]> {
+    const client = tx ?? this.prisma;
+    const rows = await client.nodeKind.findMany({
       select: { id: true, name: true, archivedAt: true, config: true },
       orderBy: { name: 'asc' },
     });

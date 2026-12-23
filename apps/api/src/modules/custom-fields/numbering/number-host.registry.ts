@@ -64,6 +64,17 @@ export class NumberHostRegistry implements NumberHostRegistryPort, OnApplication
     return this.byKind.get(kind)?.findHost(tx, actor, kind, id) ?? null;
   }
 
+  async lockAndCheckNumberEmpty(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean> {
+    const provider = this.byKind.get(kind);
+    if (!provider?.lockAndCheckNumberEmpty) return true;
+    return provider.lockAndCheckNumberEmpty(tx, kind, id, fieldId);
+  }
+
   async writeNumber(
     tx: TransactionClient,
     kind: NumberHostKind,

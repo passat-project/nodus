@@ -70,7 +70,7 @@
 
 ## Публикация и фоновый перенос
 
-`POST /workflows/:id/publish` одной транзакцией считает план (`editor/publish-planner.ts`), применяет (`editor/publish.repository.ts`) и эмитит `workflow.published` с `category`, `moves` и `restates`. Outbox-обработчик `events/workflow-published.handler.ts` ставит BullMQ-задание **`workflows-sync`** (jobId `<workflowId>__v<version>`, attempts 8 + backoff). Задание выбирает адаптер категории и отдаёт ему `migrateStage` / `restateStage` — пачки и транзакции внутри владельца. Идемпотентно: повтор ничего не находит.
+`POST /workflows/:id/publish` одной транзакцией считает план (`editor/publish-planner.ts`), применяет (`editor/publish.repository.ts`) и эмитит `workflow.published` с `category`, `moves` и `restates`. Для архивированных стадий в `workflow_stages.migrated_to_stage_id` сохраняется целевая стадия переноса, а при наличии активных записей на удаляемых стадиях ответ `422 WORKFLOW_MIGRATION_REQUIRED` отдаёт `count` и `requiredMigrationIds`. Системные коды стадий писем (`new`, `draft`, `on_registration`, `on_resolution`, `ready_to_send`, `sending`, `awaiting_close`, `sent`, `not_registered`) защищены серверной проверкой от архивации и несовместимой смены `systemState`/`outcome`. Outbox-обработчик `events/workflow-published.handler.ts` ставит BullMQ-задание **`workflows-sync`** (jobId `<workflowId>__v<version>`, attempts 8 + backoff). Задание следует по цепочке `migrated_to_stage_id` до живой стадии, сверяет актуальный `systemState` из БД и отдаёт адаптеру `migrateStage` / `restateStage` — пачки и транзакции внутри владельца. Идемпотентно: повтор ничего не находит. Массовые пересчёты открытых раундов сбора отметок при публикации и деактивации пользователя выполняются фоновой BullMQ-очередью **`workflows-press-sync`** (`press/press-maintenance.job.ts`).
 
 ## Системный каталог
 
@@ -303,19 +303,7 @@ Record<значение | '', userId>`); правило дало пусто (у�
   `workflow.step_notice` / `step_message` несут `recordKind` только задачи или
   письма. Публикация маршрута задачи/письма эти события пока отвергает — в
   проде правил папок нет до #38, движок и тесты работают уже сейчас.
-- **Исполнение** (`rules/workflow-rules.worker.ts`): своя транзакция на запуск —
-  дедуп по `(rule_id, record_id, event_id)` → правило включено (документ и
-  `disabled_at`) → изменение не от автоматики (`payload.via` при
-  `onAutomation: false` → пропуск) → цепочка правил не длиннее
-  `RULE_LIMITS.chain` (3; событие от правила несёт `payload.via.chain`, событие
-  человека — 0, шаг кнопки цепочку проносит (`via.kind='step'`, `chain`) — лимит
-  держится и через мост «правило → шаги кнопки цели → правило») → условия по
-  порядку общей выборкой #635 (`ConditionEvaluator.runtime`, актор — владелец
-  правила, нет владельца — системный) → шаги тем же `StepRunner`, что у кнопок
-  (`owner {kind:'rule'}`, отметка источника `payload.via.kind === 'rule'` с
-  глубиной `chain`, перевод записей — через `WORKFLOW_ENGINE.execute` с
-  `automation`). Ошибка шага откатывает транзакцию шагов; журнал `failed`
-  пишется ОТДЕЛЬНОЙ транзакцией, счётчик серии +1.
+- **Исполнение** (`rules/workflow-rules.worker.ts`): своя транзакция на запуск (`runRetryable`, транзиентные ошибки БД `40P01`/`40001`/`P2034`/`P2028` пробрасываются в retry BullMQ без инкремента сбоев и автоотключения правила) — дедуп по `(rule_id, record_id, event_id)` → правило включено (документ и `disabled_at`) → изменение не от автоматики (`payload.via`, `formulaWrite` или `automatic` при `onAutomation: false` → пропуск; пересчёт формул пробрасывает `payload.via` через `AutomationContext.runWithEventVia`) → цепочка правил не длиннее `RULE_LIMITS.chain` (3; событие от правила несёт `payload.via.chain`, событие человека — 0, шаг кнопки цепочку проносит (`via.kind='step'`, `chain`) — лимит держится и через мост «правило → шаги кнопки цели → правило») → проверка активности и видимости владельца правила для всех `recordKind` (`project`/`node`/`task`/`letter`/`registry_row`) → условия по порядку общей выборкой #635 (`ConditionEvaluator.runtime`, актор — владелец правила, нет владельца — системный) → шаги тем же `StepRunner`, что у кнопок (общий кэш определений `sharedCache` и сквозной бюджет операций на запуск, `owner {kind:'rule'}`, отметка источника `payload.via.kind === 'rule'` с глубиной `chain`, перевод записей — через `WORKFLOW_ENGINE.execute` с `automation`). Ошибка шага откатывает транзакцию шагов; журнал `failed` пишется ОТДЕЛЬНОЙ транзакцией, счётчик серии +1.
 - **Дедуп до эффектов**: уникальный ключ запуска вставляет строку журнала в
   транзакции шагов; гонку двух заданий ловит `P2002` → `RuleRunDuplicateError`,
   транзакция шагов откатывается целиком, задание выходит «дублем» — ни

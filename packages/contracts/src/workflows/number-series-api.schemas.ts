@@ -180,7 +180,11 @@ export const numberBackfillBodySchema = z
   .strict();
 export type NumberBackfillBody = z.infer<typeof numberBackfillBodySchema>;
 
-export const numberBackfillResultSchema = z.object({ issued: z.number().int().min(0) });
+export const numberBackfillResultSchema = z.object({
+  issued: z.number().int().min(0),
+  /** Количество записей, поставленных в фоновую BullMQ-очередь (для больших пачек). */
+  queued: z.number().int().min(0).optional(),
+});
 export type NumberBackfillResult = z.infer<typeof numberBackfillResultSchema>;
 
 /** Кнопка маршрута, которая выдаёт номер этого атрибута (опубликованный

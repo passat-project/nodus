@@ -107,9 +107,18 @@ export interface WorkflowEnginePort {
       /** Завершение раунда сбора (#434): разрешает коллективную кнопку и
        *  обходит обычные условия «кто» — кворум уже собран. Гейты остаются. */
       pressCompletion?: boolean;
+      /** Идентификатор последнего сдавшего участника при закрытии кворума снятием. */
+      lastPressedUserId?: string;
       /** Перевод шагом кнопки или правилом (#634): от имени системы.
-       *  `chain` — наследованная глубина цепочки правил (защита от цикла при `runSteps: true`). */
-      automation?: { depth: number; runSteps: boolean; chain?: number };
+       *  `chain` — наследованная глубина цепочки правил (защита от цикла при `runSteps: true`),
+       *  `budget`/`sharedCache` — сквозной бюджет операций и кэш справочников в каскаде. */
+      automation?: {
+        depth: number;
+        runSteps: boolean;
+        chain?: number;
+        budget?: { opsRemaining: number };
+        sharedCache?: unknown;
+      };
       /** Дополнительные внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
       extraOverriddenGates?: readonly string[];
     },

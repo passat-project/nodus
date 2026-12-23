@@ -74,7 +74,12 @@ export function checkExtraRules(
       const primaries = approvalStage
         ? transitions.filter((x) => x.fromStageId === approvalStage.id && x.display === 'primary')
         : [];
-      const conditions = primaries.length === 1 ? primaries[0]!.rules.conditions : [];
+      const actorConditions =
+        primaries.length === 1
+          ? primaries[0]!.rules.conditions.filter(
+              (c) => c.kind !== 'records' && c.kind !== 'formula',
+            )
+          : [];
       const required =
         primaries.length === 1 && primaries[0]!.form?.enabled
           ? requiredWindowSections(
@@ -82,15 +87,18 @@ export function checkExtraRules(
             )
           : [];
       // Пропуск имеет смысл только на этапе утверждения (done) и только когда
-      // основная кнопка различает людей по роли, а не по одному праву.
+      // основная кнопка не коллективная, без обязательного окна и различает
+      // людей по роли, а не по одному праву.
       const unresolvable =
         !approvalStage ||
         approvalStage.systemState !== 'done' ||
         primaries.length === 0 ||
         (primaries.length === 1 &&
           (primaries[0]!.intent !== 'action' ||
+            primaries[0]!.press != null ||
             required.length > 0 ||
-            conditions.every((condition) => condition.kind === 'permission')));
+            actorConditions.length === 0 ||
+            actorConditions.every((condition) => condition.kind === 'permission')));
       if (unresolvable) {
         problems.push(warning('approver_rule_unresolvable', { transitionId: t.id }));
       }

@@ -3,7 +3,6 @@ import { ModuleRef } from '@nestjs/core';
 import {
   ErrorCode,
   pressConfigSchema,
-  pressEntryResultSchema,
   type AuthUser,
   type PressExcludeBody,
   type PressReturnBody,
@@ -29,6 +28,7 @@ import {
   type WorkflowRecordWriter,
 } from '../ports/workflow-record-writer.port.js';
 import { PressRepository } from './press.repository.js';
+import { buildPressClosingForm, gateReasonsOf } from './press-closing.helpers.js';
 import { PressRoundsService } from './press-rounds.service.js';
 import { isBroadcastPress } from './press-sources.service.js';
 
@@ -211,27 +211,9 @@ export class PressAdminService {
         .filter((entry) => entry.state === 'pressed')
         .sort((a, b) => (a.pressedAt?.getTime() ?? 0) - (b.pressedAt?.getTime() ?? 0))
         .at(-1);
-      const closing: {
-        result?: { text: string; messageIds: string[]; attachmentIds: string[] };
-        comment?: string;
-        confirmActor?: { method: 'paper' | 'esign'; actorUserId?: string };
-      } = {};
-      if (lastPressed?.result) {
-        const result = pressEntryResultSchema.parse(lastPressed.result);
-        closing.result = {
-          text: result.text,
-          messageIds: result.messageIds,
-          attachmentIds: result.attachmentIds,
-        };
-      }
-      const input = lastPressed?.input as {
-        comment?: string;
-        confirmActor?: { method: 'paper' | 'esign'; actorUserId?: string };
-      } | null;
-      const comment = input?.comment?.trim();
-      if (comment) closing.comment = comment;
-      // BIZ-05: пробрасываем `confirmActor` последней отметки, как в `PressService.submit`.
-      if (input?.confirmActor) closing.confirmActor = input.confirmActor;
+      // Формируем закрывающую форму строго по настроенным секциям `round.form`,
+      // не подсовывая `result` на кнопках без раздела итога.
+      const closing = buildPressClosingForm(round.form, lastPressed);
       await this.repo.completeRound(tx, round.id, new Date());
       // BIZ-05: изолируем авто-переход в SAVEPOINT, чтобы провал гейта не откатывал
       // снятие участника и закрытие раунда — вместо 409/500 шлём `completionBlocked`.
@@ -245,23 +227,14 @@ export class PressAdminService {
             { transitionId: round.transitionId },
             {
               pressCompletion: true,
+              ...(lastPressed ? { lastPressedUserId: lastPressed.userId } : {}),
               ...(Object.keys(closing).length > 0 ? { form: closing } : {}),
             },
           ),
         );
       } catch (error) {
         if (!(error instanceof DomainException)) throw error;
-        const details = error.details?.reasons;
-        const labels = host.reasons.gateLabels;
-        const reasons = Array.isArray(details)
-          ? details.map((reason) => {
-              const kind =
-                reason && typeof reason === 'object' && 'kind' in reason
-                  ? String((reason as { kind: unknown }).kind)
-                  : '';
-              return labels[kind] ?? error.message;
-            })
-          : [error.message];
+        const reasons = gateReasonsOf(error, host.reasons.gateLabels);
         await host.events.completionBlocked(tx, record, user.id, round, reasons);
       }
       return null;

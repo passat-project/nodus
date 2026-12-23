@@ -275,6 +275,7 @@ describe('окно письма (#634, #463)', () => {
       },
       ACTOR,
       actor,
+      { skipPressAutoComplete: true },
     );
     // Дифф полей — в журнал перехода (#380): только реальные изменения.
     expect(applied.fields).toEqual({

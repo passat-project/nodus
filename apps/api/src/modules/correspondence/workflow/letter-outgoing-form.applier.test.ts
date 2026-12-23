@@ -112,6 +112,8 @@ describe('LetterOutgoingFormApplier (#464)', () => {
       'l-1',
       ['u-old'],
       actor,
+      undefined,
+      { skipAutoComplete: true },
     );
     // Канонический порядок: сначала добавление новых, затем снятие старых (иначе раунд закроется до прихода замены).
     expect(ctx.press.syncAdded.mock.invocationCallOrder[0]).toBeLessThan(

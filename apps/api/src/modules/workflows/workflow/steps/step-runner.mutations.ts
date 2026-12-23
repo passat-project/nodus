@@ -55,6 +55,13 @@ export interface StepMutationHost {
     fallback: 'field_invalid' | 'blocked',
     fn: () => Promise<void>,
   ) => Promise<void>;
+  consumeOps: (
+    tx: TransactionClient,
+    ctx: Pick<StepRunContext, 'host' | 'actor' | 'budget'>,
+    path: string,
+    kind: string,
+    count: number,
+  ) => Promise<void>;
   failure: (
     tx: TransactionClient,
     ctx: Pick<StepRunContext, 'host' | 'actor'>,
@@ -84,6 +91,7 @@ export async function runSetFieldsStep(
   runtime: ConditionRuntime,
 ): Promise<StepReportEntry> {
   const records = sortByIdAsc(await host.select(tx, step.target, path, step.kind, ctx, runtime));
+  await host.consumeOps(tx, ctx, path, step.kind, records.length);
   const values = await host.values(tx, step.writes, path, step.kind, ctx);
   const triggerHost = ctx.triggerHost ?? ctx.host;
   for (const record of records) {
@@ -112,6 +120,7 @@ export async function runSetParticipantsStep(
   runtime: ConditionRuntime,
 ): Promise<StepReportEntry> {
   const records = sortByIdAsc(await host.select(tx, step.target, path, step.kind, ctx, runtime));
+  await host.consumeOps(tx, ctx, path, step.kind, records.length);
   const assignee = step.assignee ? await host.people(tx, ctx.host, step.assignee) : null;
   if (assignee !== null && assignee.length === 0) {
     throw await host.failure(tx, ctx, path, step.kind, 'people_empty', null);
@@ -153,9 +162,12 @@ export async function runLinkRecordsStep(
   if (ctx.host.kind !== 'task' || !target?.link) {
     throw await host.failure(tx, ctx, path, step.kind, 'record_unsupported', null);
   }
-  const records = (await host.select(tx, step.target, path, step.kind, ctx, runtime)).filter(
-    (record) => record.id !== ctx.host.id,
+  const records = sortByIdAsc(
+    (await host.select(tx, step.target, path, step.kind, ctx, runtime)).filter(
+      (record) => record.id !== ctx.host.id,
+    ),
   );
+  await host.consumeOps(tx, ctx, path, step.kind, records.length);
   for (const record of records) {
     if (record.kind !== 'task') {
       throw await host.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
@@ -184,6 +196,7 @@ export async function runTransitionRecordsStep(
     records.push(record);
   }
   const orderedRecords = sortByIdAsc(records);
+  await host.consumeOps(tx, ctx, path, step.kind, orderedRecords.length);
   const values = await host.values(tx, step.writes, path, step.kind, ctx);
   const commentText =
     typeof step.comment === 'string'
@@ -209,6 +222,8 @@ export async function runTransitionRecordsStep(
         depth: ctx.depth + 1,
         runSteps: step.runTargetSteps,
         ...(inheritedChain !== undefined ? { chain: inheritedChain } : {}),
+        ...(ctx.budget ? { budget: ctx.budget } : {}),
+        ...(ctx.sharedCache ? { sharedCache: ctx.sharedCache } : {}),
       }),
     );
   }
@@ -239,6 +254,7 @@ export async function runForEachStep(
   const records = isProjectOrNodeHost
     ? rawRecords.filter((rec) => !rec.confidential && !rec.restricted)
     : rawRecords;
+  await host.consumeOps(tx, ctx, path, step.kind, records.length);
   const report: StepReportEntry[] = [entry(path, step.kind, records)];
   for (const record of records) {
     if (record.kind !== 'task' && record.kind !== 'letter' && record.kind !== 'project') {
@@ -270,6 +286,7 @@ export async function runCreateFoldersFromTreeStep(
   stepKind: string,
   path: string,
   ctx: StepRunContext,
+  host?: Pick<StepMutationHost, 'consumeOps'>,
 ): Promise<StepReportEntry> {
   if (ctx.host.kind !== 'project') {
     return { step: path, kind: stepKind, skipped: true, records: [] };
@@ -284,6 +301,9 @@ export async function runCreateFoldersFromTreeStep(
     ctx.projectComposition ?? { folders: [] },
     ctx.actor,
   );
+  if (createdIds.length > 0 && host) {
+    await host.consumeOps(tx, ctx, path, stepKind, createdIds.length);
+  }
   return {
     step: path,
     kind: stepKind,

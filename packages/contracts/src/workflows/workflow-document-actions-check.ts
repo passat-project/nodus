@@ -72,12 +72,16 @@ export function checkActionProblems(
       problems.push(error('action_section_unsupported', { actionId: a.id }));
     }
 
-    if (a.rules.conditions.length === 0) {
+    // Условия «кто видит» проверяются отдельно от условий показа по данным (`records`/`formula`).
+    const actorConditions = a.rules.conditions.filter(
+      (c) => c.kind !== 'records' && c.kind !== 'formula',
+    );
+    if (actorConditions.length === 0) {
       problems.push(error('no_roles', { actionId: a.id }));
     } else if (
       (a.intent ?? 'service') === 'action' &&
       category === 'task' &&
-      a.rules.conditions.every((c) => c.kind === 'permission')
+      actorConditions.every((c) => c.kind === 'permission')
     ) {
       // Тот же смысл, что у кнопки-перехода (#430/#438): если действие помечено
       // «ждёт нажатия», но видно только по праву, держателем станет ответственный.

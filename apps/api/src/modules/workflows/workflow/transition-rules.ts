@@ -84,23 +84,32 @@ export type AsyncValidatorReason = (
   validator: Extract<WorkflowValidator, { kind: 'records' | 'formula' }>,
 ) => TransitionBlockReason | null | undefined;
 
-/** Может ли актор нажать кнопку (условия «кто»). Флаги «проходит всегда» и
- * «пустые условия = постановщик/ответственный» даёт адаптер сущности —
- * движок прав и ролей категории не знает (ADR-0024). */
-export function passesConditions(
+/** Признак условия показа по данным (`records`/`formula`), в отличие от условий актора. */
+export function isDataCondition(
+  condition: WorkflowCondition,
+): condition is Extract<WorkflowCondition, { kind: 'records' | 'formula' }> {
+  return condition.kind === 'records' || condition.kind === 'formula';
+}
+
+/** Субъект для проверки условий актора («кто видит/нажимает»). */
+export type ConditionSubject = Pick<
+  WorkflowActorSubject,
+  'roles' | 'bypassConditions' | 'actsWithoutConditions' | 'inOpenPress'
+> & {
+  permissions: readonly string[];
+  deciderFacts?: WorkflowDeciderFacts;
+};
+
+/** Проверка только условий актора (`role_in`, `permission`, `decider_in`, `press_participant`):
+ *  логическое ИЛИ внутри группы, при отсутствии условий актора — `actsWithoutConditions`. */
+export function passesActorConditions(
   rules: WorkflowTransitionRules,
-  subject: Pick<
-    WorkflowActorSubject,
-    'roles' | 'bypassConditions' | 'actsWithoutConditions' | 'inOpenPress'
-  > & {
-    permissions: readonly string[];
-    deciderFacts?: WorkflowDeciderFacts;
-  },
-  asyncPass?: AsyncConditionPass,
+  subject: ConditionSubject,
 ): boolean {
   if (subject.bypassConditions) return true;
-  if (rules.conditions.length === 0) return subject.actsWithoutConditions;
-  return rules.conditions.some((c) => {
+  const actorConditions = rules.conditions.filter((c) => !isDataCondition(c));
+  if (actorConditions.length === 0) return subject.actsWithoutConditions;
+  return actorConditions.some((c) => {
     switch (c.kind) {
       case 'role_in':
         return c.roles.some((role) => subject.roles.has(role));
@@ -110,15 +119,36 @@ export function passesConditions(
       // письма и старые вызовы ведут себя как раньше.
       case 'decider_in':
         return subject.deciderFacts ? matchesDecider(c.source, subject.deciderFacts) : false;
-      // Общая выборка и формула (#635): ответ вычислен заранее (асинхронно).
-      case 'records':
-      case 'formula':
-        return asyncPass?.(c) ?? false;
       // Участник открытого сбора отметок текущей стадии (#464).
       case 'press_participant':
         return Boolean(subject.inOpenPress);
+      default:
+        return false;
     }
   });
+}
+
+/** Проверка только условий показа по данным (`records`, `formula`):
+ *  логическое И (должны выполняться все условия данных). */
+export function passesDataConditions(
+  rules: WorkflowTransitionRules,
+  asyncPass?: AsyncConditionPass,
+): boolean {
+  const dataConditions = rules.conditions.filter(isDataCondition);
+  return dataConditions.every((c) => asyncPass?.(c) ?? false);
+}
+
+/** Может ли актор нажать кнопку: разделены условия «кто» (`actorConditions`, ИЛИ)
+ *  и условия показа по данным (`dataConditions`, И); итоговый результат — `actorOk && dataOk`.
+ *  Флаги «проходит всегда» и «пустые условия актора = постановщик/ответственный»
+ *  даёт адаптер сущности (ADR-0024). */
+export function passesConditions(
+  rules: WorkflowTransitionRules,
+  subject: ConditionSubject,
+  asyncPass?: AsyncConditionPass,
+): boolean {
+  if (subject.bypassConditions) return true;
+  return passesActorConditions(rules, subject) && passesDataConditions(rules, asyncPass);
 }
 
 function missingFields(fields: WorkflowFieldKey[], facts: WorkflowGateFacts): WorkflowFieldKey[] {

@@ -72,6 +72,7 @@ export class LetterOutgoingFormApplier {
     formFields: WorkflowFormApplied['fields'],
     changedCustomFieldIds: readonly string[],
     pressCompletion = false,
+    lastPressedUserId?: string,
   ): Promise<void> {
     if (
       letter.direction === 'outgoing' &&
@@ -96,7 +97,10 @@ export class LetterOutgoingFormApplier {
             await this.press.syncAdded(tx, 'letter', letter.id, userId);
           }
           if (diff.removed.length > 0) {
-            await this.press.syncRemoved(tx, 'letter', letter.id, diff.removed, actor);
+            // Внутри `applyWindowForm` активного перехода не запускаем рекурсивный автопереход.
+            await this.press.syncRemoved(tx, 'letter', letter.id, diff.removed, actor, undefined, {
+              skipAutoComplete: true,
+            });
           }
         }
         const routing = this.audience
@@ -119,6 +123,7 @@ export class LetterOutgoingFormApplier {
         input.confirmActor,
         formFields,
         pressCompletion,
+        lastPressedUserId,
       );
     }
     if (input.deliveryMail) {
@@ -140,6 +145,7 @@ export class LetterOutgoingFormApplier {
     confirm: NonNullable<TransitionFormInput['confirmActor']>,
     formFields: WorkflowFormApplied['fields'],
     pressCompletion: boolean,
+    lastPressedUserId?: string,
   ): Promise<void> {
     if (confirm.method === 'esign') {
       throw new DomainException(
@@ -149,7 +155,10 @@ export class LetterOutgoingFormApplier {
       );
     }
     const isRegistrar = actor.permissions.includes(Permission.CORRESPONDENCE_REGISTER);
-    if (confirm.actorUserId && confirm.actorUserId !== actor.id) {
+    // При закрытии кворума снятием участника подписантом остаётся последний сдавший (`lastPressedUserId`),
+    // а не сотрудник, выполнивший снятие.
+    const effectiveActorId = pressCompletion && lastPressedUserId ? lastPressedUserId : actor.id;
+    if (confirm.actorUserId && confirm.actorUserId !== effectiveActorId) {
       if (pressCompletion || !isRegistrar) {
         throw DomainException.forbidden('Cannot sign on behalf of another user');
       }
@@ -160,7 +169,7 @@ export class LetterOutgoingFormApplier {
         reason: 'required',
       });
     }
-    let signerUserId = actor.id;
+    let signerUserId = effectiveActorId;
     if (confirm.actorUserId) {
       const active = await this.profiles.filterActiveUserIds([confirm.actorUserId], tx);
       if (active.length === 0) {

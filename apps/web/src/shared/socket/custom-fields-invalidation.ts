@@ -47,6 +47,8 @@ export function pushCustomFieldKeys(
   if (!CATALOG_EVENTS.has(type)) return false;
   batcher.push(customFieldsKeys.all, 'list');
   batcher.push(dictionariesKeys.all, 'list');
+  // Обновление определения/завершение фоновой выдачи номеров обновляет счета счётчиков.
+  batcher.push(['numbering'], 'list');
   // Удаление атрибута чистит слоты форм типов проектов, видов папок и типов ресурсов
   // (#646, #470): каталоги и открытые карточки броней перечитываются.
   batcher.push(projectsKeys.types(), 'list');

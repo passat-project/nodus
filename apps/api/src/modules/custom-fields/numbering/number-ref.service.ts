@@ -135,13 +135,17 @@ export class NumberRefService {
                 tx,
               )
             : [];
+          // Ссылочные типы (project/task/letter/node/registry_row) гидратор возвращает с `name: null`
+          // для скрытых, удалённых и несуществующих записей — различаем их, чтобы не пропускать в setNext.
+          const hidden = ref !== undefined && ref.name === null && !ref.archived;
+          const deleted = ref === undefined || (ref.name === null && Boolean(ref.archived));
           out.push({
             entity: hit.entity,
             id: hit.id,
             name: ref?.name ?? 'Значение',
             path: [],
-            hidden: false,
-            deleted: ref === undefined,
+            hidden,
+            deleted,
           });
           break;
         }

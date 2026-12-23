@@ -114,6 +114,17 @@ function makeWorker(
       opts.ownerActive === false ? [] : [...ids],
     ),
   };
+  const tasks = {
+    visibleFor: vi.fn(async () => true),
+  };
+  const letters = {
+    visibleFor: vi.fn(async () => true),
+  };
+  const registries = {
+    rowVisibleFor: vi.fn(async () => true),
+    canViewRegistry: vi.fn(async () => true),
+    lockRow: vi.fn(async () => undefined),
+  };
   const worker = new WorkflowRulesWorker(
     repo as never,
     txRunner as never,
@@ -122,7 +133,16 @@ function makeWorker(
     { execute: vi.fn(), lock: vi.fn(async () => undefined) } as never,
     events as never,
     logger as never,
-    ...(opts.omitProjectPorts ? [] : [projects as never, roles as never, profiles as never]),
+    ...(opts.omitProjectPorts
+      ? []
+      : [
+          projects as never,
+          roles as never,
+          profiles as never,
+          tasks as never,
+          letters as never,
+          registries as never,
+        ]),
   );
   return { worker, repo, steps, conditions, events, txRunner, inserted, logger };
 }

@@ -110,9 +110,11 @@ export class TaskTypeChangeService {
         projectId: task.projectId,
         nodeId: task.nodeId,
       });
-      // Стадию перечитываем в транзакции: параллельная публикация могла
-      // архивировать её после проверки выше (security #378, целостность).
-      const freshTarget = await this.catalog.findLiveStage(stageId);
+      // Берём FOR SHARE на маршруте и перечитываем стадию в той же транзакции:
+      // сериализует смену типа с параллельной публикацией (без записи в архивную стадию).
+      const freshTarget = this.catalog.lockWorkflowAndStage
+        ? await this.catalog.lockWorkflowAndStage(tx, workflowId, stageId, false)
+        : await this.catalog.findLiveStage(stageId, tx);
       if (!freshTarget) throw DomainException.notFound('Stage not found');
       // Смена типа на тип с «при создании» (#630): место счёта проверяется
       // ДО мутации; нет папки/проекта — 409, тип не меняется.
@@ -122,6 +124,7 @@ export class TaskTypeChangeService {
         projectId: task.projectId,
         parentId: task.parentId,
         customFields: (task.customFields ?? {}) as Record<string, unknown>,
+        actor: user,
       });
       const plan = await this.numberIssue.planOnCreate(tx, target, {
         source: 'type_change',

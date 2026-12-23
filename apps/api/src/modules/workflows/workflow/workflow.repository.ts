@@ -110,6 +110,13 @@ export class WorkflowRepository {
     await tx.$queryRaw`SELECT id FROM workflows WHERE id = ${workflowId} FOR UPDATE`;
   }
 
+  /** Разделяемая блокировка маршрута при переходах/действиях: не мешает параллельным
+   *  переходам, но сериализуется с публикацией (`FOR UPDATE`), предотвращая запись
+   *  сущностей в архивируемую стадию. */
+  async lockForShare(tx: TransactionClient, workflowId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM workflows WHERE id = ${workflowId} FOR SHARE`;
+  }
+
   /** Ищет идентификатор экземплярного маршрута проекта по `ownerId` (#38 п.14). */
   async findIdByOwner(ownerId: string, tx?: TransactionClient): Promise<string | null> {
     const row = await (tx ?? this.prisma).workflow.findFirst({

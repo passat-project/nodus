@@ -86,6 +86,8 @@ export interface CreateTasksDeps extends TemplateValuesSource {
   ): Promise<CreationForm>;
   creatorId: string;
   origin: Pick<StepTaskCreateInput['origin'], 'ownerKind' | 'ownerId' | 'ownerName'>;
+  /** Списание операций из сквозного бюджета до создания пачки задач. */
+  consumeOps?: (count: number) => Promise<void>;
   fail(reason: StepFailureReason, record?: { id: string; name: string } | null): Promise<Error>;
 }
 
@@ -202,6 +204,9 @@ export async function runCreateTasks(
     }
   }
 
+  if (items.length > 0 && deps.consumeOps) {
+    await deps.consumeOps(items.length);
+  }
   const created: { id: string; name: string }[] = [];
   for (const item of items) {
     created.push(
@@ -483,6 +488,7 @@ export async function createTasksStep(
     },
     creatorId,
     origin: { ownerKind: ctx.owner.kind, ownerId: ctx.owner.id, ownerName: ctx.owner.name },
+    consumeOps: (count) => runner.consumeOps(tx, ctx, path, step.kind, count),
     fail: async (reason, record) =>
       runner.failure(
         tx,

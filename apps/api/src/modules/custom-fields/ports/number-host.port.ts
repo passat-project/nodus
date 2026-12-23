@@ -75,6 +75,14 @@ export interface NumberHostProvider {
     id: string,
   ): Promise<NumberHostRecord | null>;
 
+  /** Блокирует строку записи (`FOR UPDATE`) и проверяет, что номер атрибута ещё не выдан. */
+  lockAndCheckNumberEmpty?(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean>;
+
   /** Записать выданный номер в значения записи (системная запись в tx). */
   writeNumber(
     tx: TransactionClient,
@@ -115,6 +123,14 @@ export interface NumberHostRegistry {
     kind: NumberHostKind,
     id: string,
   ): Promise<NumberHostRecord | null>;
+
+  /** Блокирует строку записи (`FOR UPDATE`) и проверяет, что номер ещё не выдан. */
+  lockAndCheckNumberEmpty?(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean>;
 
   writeNumber(
     tx: TransactionClient,

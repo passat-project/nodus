@@ -510,12 +510,12 @@ function stepHarness(people: string[] = ['owner-1']) {
     people: vi.fn(async () => people),
     text: vi.fn(async () => 'Проверить смету'),
     values: vi.fn(async () => ({ deadline: null, customFields: {} })),
-    failure: vi.fn(
-      async (...args: unknown[]) =>
-        new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, String(args[4]), {
-          reason: args[4],
-        }),
-    ),
+    failure: vi.fn(async (...args: unknown[]) => {
+      return new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, String(args[4]), {
+        reason: args[4],
+      });
+    }),
+    consumeOps: vi.fn(async () => void 0),
   };
   const { deps, creator } = harness();
   const services = {

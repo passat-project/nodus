@@ -186,8 +186,8 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     this.scopeInFlight.clear();
   }
 
-  async viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
-    if (!(await this.enabled())) return this.hiddenOnlyScope();
+  async viewScopeFor(actor: ProjectActor, tx?: TransactionClient): Promise<ProjectViewScope> {
+    if (!(await this.enabled())) return this.hiddenOnlyScope(tx);
     // Ключ включает флаг права на секретные проекты (аудит SEC-18): смена прав
     // пользователя в токене сразу меняет область видимости, не дожидаясь TTL кэша.
     const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
@@ -196,6 +196,15 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     const now = Date.now();
     if (cached && cached.expiresAt > now) return cached.scope;
     const epochAtStart = this.scopeEpoch;
+    // Внутри интерактивной транзакции промах кэша выполняется на её соединении `tx`
+    // без singleflight, чтобы не захватывать второе соединение пула (`P2028`).
+    if (tx) {
+      const scope = await this.buildScope(actor, tx);
+      if (this.scopeEpoch === epochAtStart) {
+        this.scopeCache.set(cacheKey, { scope, expiresAt: Date.now() + SCOPE_TTL_MS });
+      }
+      return scope;
+    }
     const inflightKey = `${epochAtStart}:${cacheKey}`;
     const inflight = this.scopeInFlight.get(inflightKey);
     if (inflight) return inflight;
@@ -225,8 +234,8 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
    * секретные проекты остаются в `hiddenProjectIds`, чтобы их задачи и письма
    * не раскрывались при отключении модуля проектов.
    */
-  private async hiddenOnlyScope(): Promise<ProjectViewScope> {
-    const secretIds = await this.projects.secretProjectIds();
+  private async hiddenOnlyScope(tx?: TransactionClient): Promise<ProjectViewScope> {
+    const secretIds = await this.projects.secretProjectIds(tx);
     return { visibleProjectIds: [], hiddenProjectIds: secretIds };
   }
 
@@ -376,6 +385,12 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   async lockNodeStructure(tx: TransactionClient, projectId: string): Promise<void> {
     if (!(await this.enabled())) return;
     await this.nodes.lockStructure(tx, projectId);
+  }
+
+  /** Блокирует строку папки (`FOR UPDATE`) перед оценкой правил и шагов автоматизации. */
+  async lockNode(tx: TransactionClient, nodeId: string): Promise<void> {
+    if (!(await this.enabled())) return;
+    await tx.$queryRaw`SELECT id FROM project_nodes WHERE id = ${nodeId}::uuid FOR UPDATE`;
   }
 
   async assertNodeAllowed(

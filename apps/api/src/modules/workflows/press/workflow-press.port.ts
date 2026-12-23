@@ -72,6 +72,7 @@ export interface WorkflowPress {
     userIds: readonly string[],
     actor: WorkflowActor,
     reason?: string,
+    options?: { skipAutoComplete?: boolean },
   ): Promise<void>;
 
   /** Добавленный участник входит в открытый раунд отметкой «ждём». */

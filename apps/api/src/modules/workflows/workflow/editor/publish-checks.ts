@@ -31,6 +31,22 @@ import { TaskTemplatesRepository } from '../../templates/task-templates.reposito
 import type { LoadedWorkflow } from '../workflow.repository.js';
 import { WorkflowRepository } from '../workflow.repository.js';
 
+/** Системные коды стадий писем, критичные для логики регистрации, отправки и журналов:
+ *  архивация и смена несовместимой системной группы/итога для них запрещены. */
+const PROTECTED_LETTER_STAGES: Readonly<
+  Record<string, { systemState: string; outcome?: string | null }>
+> = {
+  new: { systemState: 'backlog' },
+  draft: { systemState: 'backlog' },
+  on_registration: { systemState: 'active' },
+  on_resolution: { systemState: 'active' },
+  ready_to_send: { systemState: 'active' },
+  sending: { systemState: 'active' },
+  awaiting_close: { systemState: 'active' },
+  sent: { systemState: 'closed', outcome: 'success' },
+  not_registered: { systemState: 'closed', outcome: 'cancelled' },
+};
+
 /**
  * Серверные проверки публикации (#378, security-чекпоинты ревью): uuid-элементы
  * документа принадлежат этому маршруту; ссылки переходов и цели переносов —
@@ -42,6 +58,7 @@ export function serverChecksOf(
   document: WorkflowDocument,
   migrations: readonly WorkflowMigration[],
   savedStartBranches?: unknown,
+  category?: ProcessCategory,
 ): void {
   const stageIds = new Set(loaded.stages.map((s) => s.id));
   const docStageIds = new Set(document.stages.map((s) => s.id));
@@ -127,6 +144,32 @@ export function serverChecksOf(
         ErrorCode.WORKFLOW_INVALID,
         'Start branch target is not a stage of the document',
       );
+    }
+  }
+  // Для маршрутов писем запрещаем удалять критичные системные стадии и менять их
+  // системную группу/итог на несовместимую (переименование и цвет допустимы).
+  if (category === 'letter') {
+    const docStageById = new Map(document.stages.map((s) => [s.id, s]));
+    for (const live of loaded.stages) {
+      if (!live.code) continue;
+      const spec = PROTECTED_LETTER_STAGES[live.code];
+      if (!spec) continue;
+      const next = docStageById.get(live.id);
+      if (!next) {
+        throw new DomainException(
+          ErrorCode.WORKFLOW_INVALID,
+          `System letter stage "${live.code}" cannot be archived`,
+          { stageId: live.id, code: live.code },
+        );
+      }
+      const outcomeMismatch = spec.outcome !== undefined && (next.outcome ?? null) !== spec.outcome;
+      if (next.systemState !== spec.systemState || outcomeMismatch) {
+        throw new DomainException(
+          ErrorCode.WORKFLOW_INVALID,
+          `System letter stage "${live.code}" cannot change system state or outcome`,
+          { stageId: live.id, code: live.code },
+        );
+      }
     }
   }
 }
@@ -288,7 +331,7 @@ export async function assertPublishable(
 ): Promise<LoadedWorkflow> {
   await checkDocumentForPublish(deps, ctx);
   const loaded = await ctx.load();
-  serverChecksOf(loaded, ctx.document, ctx.migrations, ctx.savedStartBranches);
+  serverChecksOf(loaded, ctx.document, ctx.migrations, ctx.savedStartBranches, ctx.category);
   return loaded;
 }
 

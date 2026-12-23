@@ -45,7 +45,11 @@ function CounterBackfillDialog({
         expectedTotal: data.total,
         ...(includeEmpty ? { confirmEmptyNumberParts: true as const } : {}),
       });
-      toast.success(fill(backfill.done, { count: String(result.issued) }));
+      if (result.queued !== undefined && result.queued > 0) {
+        toast.success(fill(backfill.queued, { count: String(result.queued) }));
+      } else {
+        toast.success(fill(backfill.done, { count: String(result.issued) }));
+      }
       onClose();
     } catch (error) {
       if (error instanceof ApiError && error.code === ErrorCode.NUMBER_BACKFILL_STALE) {

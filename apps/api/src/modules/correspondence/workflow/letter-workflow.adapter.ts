@@ -41,10 +41,10 @@ import { LetterFormApplier } from './letter-form.applier.js';
 import { LetterOutgoingFormApplier } from './letter-outgoing-form.applier.js';
 import {
   TASK_FIELDS,
-  buildLetterNumberTarget,
   letterGateFactsOf,
   recordResolutionDiff,
   resolutionChangeOf,
+  resolveLetterNumberTarget,
 } from './letter-form-fields.js';
 import { letterRolePeople, letterRolesOf, selectActivePressWaiting } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
@@ -207,14 +207,15 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     const windowFields = fields.customFields ?? {};
     const hasChange = Object.keys(change).length > 0;
     const hasAttributes = Object.keys(windowFields).length > 0;
-    const fresh =
-      hasChange || hasAttributes
-        ? ((await this.letters.findDetailById(letterId, tx)) ?? letter)
-        : letter;
+    let fresh = letter;
+    if (hasChange || hasAttributes) {
+      fresh = (await this.letters.findDetailById(letterId, tx)) ?? letter;
+    }
     if (hasChange) {
       const before = await this.letters.participants(letterId, tx);
       recordResolutionDiff(formFields, fresh, before, change);
-      await this.resolution.apply(tx, fresh, change, actor.id, actor);
+      const opts = { skipPressAutoComplete: true };
+      await this.resolution.apply(tx, fresh, change, actor.id, actor, opts);
     }
     // Атрибуты окна — штатный писатель значений письма (#632, Р4): замок
     // строки, слияние по ключам и событие `letter_updated` с `cf.<id>`.
@@ -259,6 +260,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
         formFields,
         Object.keys(windowFields),
         Boolean(meta?.pressCompletion),
+        meta?.lastPressedUserId,
       );
     }
     return { ...applied, fields: formFields };
@@ -326,13 +328,14 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     return this.letters.restateStage(stageId, systemState);
   }
 
-  async numberTarget(tx: TransactionClient, letterId: string): Promise<NumberTarget> {
+  async numberTarget(
+    tx: TransactionClient,
+    letterId: string,
+    actor?: WorkflowActor,
+  ): Promise<NumberTarget> {
     const letter = await this.letters.findDetailById(letterId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
-    const contexts = letter.projectId
-      ? await this.projects.numberContext([letter.projectId], [], tx)
-      : { projects: [], nodes: [] };
-    return buildLetterNumberTarget(letter, contexts.projects[0]);
+    return resolveLetterNumberTarget(this.projects, letter, tx, actor);
   }
 
   async applyNumbers(

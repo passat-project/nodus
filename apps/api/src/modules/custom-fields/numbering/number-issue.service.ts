@@ -130,6 +130,15 @@ export class NumberIssueService implements NumberIssue {
       }
       const empty = numberEmptySegments(series.template, context.reader);
       if (empty.length > 0 && !opts.confirmEmpty) {
+        // Показываем реальный следующий номер счёта (а не всегда `startValue`),
+        // используя уже отфильтрованный по правам актора `context.reader`.
+        const currentCounter =
+          typeof this.series.counter === 'function'
+            ? await this.series.counter(tx, series.id, resolved.hits)
+            : null;
+        const previewSeq = currentCounter
+          ? currentCounter.lastValue + series.step
+          : series.startValue;
         return {
           ok: false,
           failure: {
@@ -138,7 +147,7 @@ export class NumberIssueService implements NumberIssue {
             fieldName: definition.name,
             segments: empty.map((segment) => segmentInfo(context, segment)),
             example: renderNumberTemplate(series.template, {
-              seq: series.startValue,
+              seq: previewSeq,
               ...momentNow(),
               field: context.reader,
             }),

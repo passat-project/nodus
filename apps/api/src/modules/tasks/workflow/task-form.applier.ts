@@ -185,12 +185,14 @@ export class TaskFormApplier {
             actor,
           });
         }
-        // Прежний ответственный уходит из раунда, если его больше не даёт
-        // источник; новый входит, если источник его включает (#965).
-        if (previousAssigneeId) {
-          await this.press.syncRemoved(tx, 'task', taskId, [previousAssigneeId], actor);
-        }
+        // Сначала добавляем нового ответственного, затем снимаем прежнего с `skipAutoComplete: true`,
+        // чтобы замена единственного участника не отменяла раунд и не запускала вложенный автопереход (#965).
         if (patch.assigneeId) await this.press.syncAdded(tx, 'task', taskId, patch.assigneeId);
+        if (previousAssigneeId) {
+          await this.press.syncRemoved(tx, 'task', taskId, [previousAssigneeId], actor, undefined, {
+            skipAutoComplete: true,
+          });
+        }
         // Смена ответственного меняет права на СЛЕДУЮЩИЕ разделы: время и
         // итог перепроверяются по свежим ролям (иначе актор, передавший
         // задачу, дописал бы время/итог уже после передачи).

@@ -203,12 +203,14 @@ model WorkflowStage {
   readOnlyFields Json      @default("[]") @map("read_only_fields")
   /// Ссылка на исходную стадию типа проекта у копии маршрута проекта (ADR-0065 п.9):
   /// список проектов фильтрует и группирует проекты одного типа по этой связи.
-  sourceStageId  String?   @map("source_stage_id") @db.Uuid
+  sourceStageId     String?   @map("source_stage_id") @db.Uuid
+  /// Цель переноса при архивации стадии (защита от out-of-order WorkflowSyncJob).
+  migratedToStageId String?   @map("migrated_to_stage_id") @db.Uuid
   /// Начальная стадия маршрута (новые задачи без колонки).
-  isInitial      Boolean   @default(false) @map("is_initial")
-  archivedAt     DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  isInitial         Boolean   @default(false) @map("is_initial")
+  archivedAt        DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   workflow        Workflow                @relation(fields: [workflowId], references: [id], onDelete: Cascade)
   transitionsFrom WorkflowTransition[]    @relation("TransitionFrom")
@@ -219,6 +221,7 @@ model WorkflowStage {
   @@unique([workflowId, code])
   @@index([workflowId, sortOrder])
   @@index([sourceStageId])
+  @@index([migratedToStageId])
   @@map("workflow_stages")
 }
 
@@ -299,7 +302,7 @@ model NumberSeries {
   code       String   @unique
   /// Префикс номера: «Вх» → «Вх-2026/118» (уходит в contract-шаге #630).
   prefix     String
-  /// Правило сброса счётчика: year (единственное в #55; CHECK в миграции).
+  /// Правило сброса счётчика: year|quarter|month|day (CHECK расширен миграцией; колонка сохранена для безопасного отката).
   reset      String   @default("year")
   /// Человекочитаемое имя: «Входящие письма», «Изм.».
   name       String

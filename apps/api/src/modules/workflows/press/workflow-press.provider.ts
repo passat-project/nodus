@@ -63,8 +63,9 @@ export class WorkflowPressProvider implements WorkflowPress {
     userIds: readonly string[],
     actor: WorkflowActor,
     reason?: string,
+    options?: { skipAutoComplete?: boolean },
   ): Promise<void> {
-    return this.roster.syncRemoved(tx, category, recordId, userIds, actor, reason);
+    return this.roster.syncRemoved(tx, category, recordId, userIds, actor, reason, options);
   }
 
   syncAdded(

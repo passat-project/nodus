@@ -199,6 +199,7 @@ export class TasksService {
       press: this.press,
       projects: this.projects,
       policy: this.policy,
+      catalog: this.catalog,
       engine: this.engine,
       ...(this.holders ? { holders: this.holders } : {}),
       ...(this.deciders ? { deciders: this.deciders } : {}),

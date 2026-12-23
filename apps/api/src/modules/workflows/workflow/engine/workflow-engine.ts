@@ -149,11 +149,19 @@ export class WorkflowEngine implements WorkflowEnginePort {
       form?: TransitionFormInput;
       confirmEmptyNumberParts?: boolean;
       pressCompletion?: boolean;
+      /** Идентификатор последнего сдавшего участника при закрытии кворума снятием. */
+      lastPressedUserId?: string;
       /** Перевод шагом кнопки или правилом (#634): от имени системы —
        *  условия «кто» и сбор отметок не действуют, проверки (гейты)
        *  действуют; шаги кнопки цели — только с отметкой «запускать».
        *  `chain` — наследованная глубина цепочки правил (защита от цикла). */
-      automation?: { depth: number; runSteps: boolean; chain?: number };
+      automation?: {
+        depth: number;
+        runSteps: boolean;
+        chain?: number;
+        budget?: { opsRemaining: number };
+        sharedCache?: unknown;
+      };
       /** Внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
       extraOverriddenGates?: readonly string[];
     } = {},
@@ -161,6 +169,8 @@ export class WorkflowEngine implements WorkflowEnginePort {
     const adapter = this.adapters.get(category);
     await adapter.lock(tx, entityId);
     const subject0 = await this.subjectWithPermissions(tx, entityId, category, actor);
+    // Разделяемая блокировка маршрута сериализует переход с параллельной публикацией.
+    await this.workflows.lockForShare?.(tx, subject0.workflowId);
     const workflow = await this.workflows.load(subject0.workflowId, tx);
     // Условия records/formula (#635) — ДО окна, по состоянию до него (как
     // условия «кто»). Если в маршруте есть `route_if: approver_is_actor`, сразу
@@ -230,12 +240,15 @@ export class WorkflowEngine implements WorkflowEnginePort {
       );
       extraAllowedStepIds = new Set(inputs.map((item) => item.stepId));
     }
+    const hasTargetPress = (t: TransitionDef): boolean =>
+      workflow.transitions.some((next) => next.fromStageId === t.toStageId && next.press != null);
     const picked = exec.pickTransition(
       candidates,
       choice,
       opts.form,
       opts.automation !== undefined,
       extraAllowedStepIds,
+      hasTargetPress,
     );
     // Коллективная кнопка (#434/#448): автоматика её не жмёт (отметки ставят
     // люди, шаг правила или кнопки получает отказ `blocked`), человек —
@@ -254,21 +267,22 @@ export class WorkflowEngine implements WorkflowEnginePort {
       opts.pressCompletion === true,
       // Перевод шагом/правилом (#634): окно пишется от имени системы.
       opts.automation !== undefined,
+      opts.lastPressedUserId,
     );
     // Гейты видят факты после окна; условия «кто» и вакансии — по состоянию до окна (#1440).
     const subject1 = exec.hasApplied(applied)
       ? await this.subjectWithPermissions(tx, entityId, category, actor)
       : subject0;
     // Причины records/formula (#635) — ПОСЛЕ окна по живым данным: окно могло
-    // закрыть условие (итог, время, поля). Если окно ничего не меняло и
-    // валидаторы уже были посчитаны до окна — переиспользуем `conditionGates`.
+    // закрыть условие (итог, время, поля), но право обхода гейтов всегда
+    // берётся из до-оконного `subject0`, чтобы ввод окна не повышал права.
     const liveGates =
       exec.hasApplied(applied) || !hasApproverRoute
         ? await engineGates(
             this.conditions,
             tx,
             workflow,
-            subject1,
+            subject0,
             entityId,
             category,
             actor,
@@ -299,7 +313,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       reasons: [
         ...evaluateValidators(t.rules, subject1.facts, liveGates.validatorReason),
         // Вакансия решающего оценивается по состоянию ДО окна (`subject0`, #1440).
-        ...vacancyReasons(t, subject0, conditionGates.conditionsPass),
+        ...vacancyReasons(t, subject0),
       ],
     }));
     const pick = scored.find((s) => s.reasons.length === 0) ?? scored[0]!;
@@ -310,9 +324,10 @@ export class WorkflowEngine implements WorkflowEnginePort {
     // гейтом уступает обычной запасной (#1109).
     exec.assertCollectivePress(pick.t, subject0, opts);
     if (pick.reasons.length > 0) {
+      // Право обхода гейтов оценивается строго по до-оконному `subject0`.
       assertGateOverride(
         pick.reasons,
-        subject1,
+        subject0,
         actor.id,
         liveGates,
         pick.t.rules.validators,
@@ -443,6 +458,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
         opts.automation ? undefined : opts.form?.steps,
         opts.automation?.chain,
         opts.automation ? undefined : opts.form?.projectComposition,
+        opts.automation
+          ? { budget: opts.automation.budget, sharedCache: opts.automation.sharedCache }
+          : undefined,
       );
       // Связи «по кнопке» схемы проекта (#38 п.8): после собственных шагов кнопки, в той же tx.
       if (

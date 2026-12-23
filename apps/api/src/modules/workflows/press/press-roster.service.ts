@@ -1,12 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import {
-  pressConfigSchema,
-  pressEntryResultSchema,
-  ui,
-  type PressEntryResult,
-} from '@nodus/contracts';
+import { pressConfigSchema, ui, type PressEntryResult } from '@nodus/contracts';
 
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
@@ -21,6 +17,7 @@ import {
   type WorkflowRecordWriter,
 } from '../ports/workflow-record-writer.port.js';
 import { PressRepository } from './press.repository.js';
+import { buildPressClosingForm, gateReasonsOf } from './press-closing.helpers.js';
 import { PressSourcesService } from './press-sources.service.js';
 
 /**
@@ -53,6 +50,7 @@ export class PressRosterService {
     userIds: readonly string[],
     actor: WorkflowActor,
     reason = ui.tasks.press.removedFromTaskReason,
+    options?: { skipAutoComplete?: boolean },
   ): Promise<void> {
     if (userIds.length === 0) return;
     const round = await this.repo.findOpenRound(tx, category, recordId);
@@ -93,10 +91,18 @@ export class PressRosterService {
       (entry) => entry.state !== 'excluded' && !targetIds.has(entry.id),
     );
     if (active.length === 0) {
-      await this.repo.cancelOpenRound(tx, category, recordId, new Date());
+      if (typeof this.repo.cancelRound === 'function') {
+        await this.repo.cancelRound(tx, round.id, new Date());
+      } else {
+        await this.repo.cancelOpenRound(tx, category, recordId, new Date());
+      }
       return;
     }
     await host.events.updated(tx, record, actor.id, { entries: active }, config);
+
+    // Если запись сейчас на паузе (стадия раунда отличается от текущей стадии записи)
+    // либо вызвано внутри `applyWindowForm` активного перехода — не запускаем автопереход.
+    if (round.stageId !== record.stageId || options?.skipAutoComplete === true) return;
 
     const pressed = active.filter((entry) => entry.state === 'pressed').length;
     const total = active.length;
@@ -112,43 +118,30 @@ export class PressRosterService {
       .filter((entry) => entry.state === 'pressed')
       .sort((a, b) => (a.pressedAt?.getTime() ?? 0) - (b.pressedAt?.getTime() ?? 0))
       .at(-1);
-    const closing: {
-      result?: { text: string; messageIds: string[]; attachmentIds: string[] };
-      comment?: string;
-    } = {};
-    if (lastPressed?.result) {
-      const result = pressEntryResultSchema.parse(lastPressed.result);
-      closing.result = {
-        text: result.text,
-        messageIds: result.messageIds,
-        attachmentIds: result.attachmentIds,
-      };
-    }
-    const input = lastPressed?.input as { comment?: string } | null;
-    const comment = input?.comment?.trim();
-    if (comment) closing.comment = comment;
+    const closing = buildPressClosingForm(round.form, lastPressed);
 
     await this.repo.completeRound(tx, round.id, new Date());
     // Ленивое получение движка: адаптер сам вызывает syncRemoved — прямой инжект замкнул бы цикл.
     const engine = this.moduleRef.get<WorkflowEnginePort>(WORKFLOW_ENGINE, { strict: false });
-    await tx.$executeRawUnsafe('SAVEPOINT press_auto_exclude');
     try {
-      await engine.execute(
-        tx,
-        recordId,
-        category,
-        actor,
-        { transitionId: round.transitionId },
-        {
-          pressCompletion: true,
-          ...(Object.keys(closing).length > 0 ? { form: closing } : {}),
-        },
+      await withSavepoint(tx, 'press_auto_exclude', () =>
+        engine.execute(
+          tx,
+          recordId,
+          category,
+          actor,
+          { transitionId: round.transitionId },
+          {
+            pressCompletion: true,
+            ...(lastPressed ? { lastPressedUserId: lastPressed.userId } : {}),
+            ...(Object.keys(closing).length > 0 ? { form: closing } : {}),
+          },
+        ),
       );
-      await tx.$executeRawUnsafe('RELEASE SAVEPOINT press_auto_exclude');
     } catch (error) {
-      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT press_auto_exclude');
       if (!(error instanceof DomainException)) throw error;
-      await host.events.completionBlocked(tx, record, actor.id, round, [error.message]);
+      const reasons = gateReasonsOf(error, host.reasons.gateLabels);
+      await host.events.completionBlocked(tx, record, actor.id, round, reasons);
     }
   }
 

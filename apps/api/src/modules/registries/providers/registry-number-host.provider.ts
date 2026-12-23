@@ -120,6 +120,20 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     return this.toHostRecord(row, true, projMap, nodeMap);
   }
 
+  async lockAndCheckNumberEmpty(
+    tx: TransactionClient,
+    kind: NumberHostKind,
+    id: string,
+    fieldId: string,
+  ): Promise<boolean> {
+    if (kind !== 'registry_row' || !(await this.isModuleEnabled())) return false;
+    await this.rows.lockManyForUpdate(tx, [id]);
+    const row = await this.rows.findByRowId(id, tx);
+    if (!row) return false;
+    const existing = ((row.customFields ?? {}) as Record<string, unknown>)[fieldId];
+    return typeof existing !== 'string' || existing.length === 0;
+  }
+
   async writeNumber(
     tx: TransactionClient,
     kind: NumberHostKind,
@@ -128,6 +142,7 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     display: string,
   ): Promise<void> {
     if (kind !== 'registry_row' || !(await this.isModuleEnabled())) return;
+    await this.rows.lockManyForUpdate(tx, [id]);
     const row = await this.rows.findByRowId(id, tx);
     if (!row) return;
     const next = {

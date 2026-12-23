@@ -45,7 +45,10 @@ function setup(entries: ReturnType<typeof entry>[], entityKind = 'task') {
       deactivated: 'Сотрудник деактивирован',
       quorumAfterRemoval: 'Кворум собран после снятия участника — нажмите кнопку',
     },
-    events: { completionBlocked: vi.fn(async () => undefined) },
+    events: {
+      updated: vi.fn(async () => undefined),
+      completionBlocked: vi.fn(async () => undefined),
+    },
   };
   const hosts = { get: vi.fn(() => host), has: vi.fn(() => true) };
   const records = { write: vi.fn(async () => undefined) };

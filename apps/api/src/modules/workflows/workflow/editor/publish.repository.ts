@@ -72,10 +72,15 @@ export class WorkflowPublishRepository {
     });
   }
 
-  async archiveStage(tx: TransactionClient, stageId: string, at: Date): Promise<void> {
+  async archiveStage(
+    tx: TransactionClient,
+    stageId: string,
+    at: Date,
+    migratedToStageId: string | null = null,
+  ): Promise<void> {
     await tx.workflowStage.update({
       where: { id: stageId },
-      data: { archivedAt: at, isInitial: false },
+      data: { archivedAt: at, isInitial: false, migratedToStageId },
     });
   }
 

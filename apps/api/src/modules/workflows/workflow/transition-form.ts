@@ -94,6 +94,7 @@ export function checkFormInput(
   sections: readonly EffectiveSection[],
   input: TransitionFormInput,
   allowedStepIds?: ReadonlySet<string>,
+  options?: { allowPressReturn?: boolean },
 ): FormInputCheck {
   const allowed = new Set<string>();
   const missing: string[] = [];
@@ -179,6 +180,10 @@ export function checkFormInput(
   if (input.deliveryMail && !allowed.has('deliveryMail')) unexpected.push('deliveryMail');
   if (input.deliveryOther && !allowed.has('deliveryOther')) unexpected.push('deliveryOther');
   if (input.confirmActor && !allowed.has('confirmActor')) unexpected.push('confirmActor');
+  // Выборочный возврат участников сбора допустим только на переходах в стадию с коллективной кнопкой.
+  if (input.pressReturnUserIds !== undefined && !options?.allowPressReturn) {
+    unexpected.push('pressReturnUserIds');
+  }
   if (input.projectComposition) {
     const canFolders = allowed.has('projectComposition.folders');
     const canWorks = allowed.has('projectComposition.workOverrides');

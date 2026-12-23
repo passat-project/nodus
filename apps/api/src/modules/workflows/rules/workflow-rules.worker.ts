@@ -1,4 +1,5 @@
 import {
+  forwardRef,
   Inject,
   Injectable,
   Optional,
@@ -10,7 +11,6 @@ import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 import {
   RULE_LIMITS,
-  WORKFLOW_EVENTS,
   type WorkflowRule,
   type WorkflowRuleRunReason,
   type WorkflowRuleRunStatus,
@@ -28,26 +28,33 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
-import { createRedisClient } from '../../../core/redis/redis-connection.js';
+import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../../correspondence/ports/letter-ref-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
 import { WORKFLOW_ENGINE, type WorkflowEnginePort } from '../ports/workflow-engine.port.js';
 import { ConditionEvaluator } from '../workflow/conditions/evaluator.service.js';
 import { StepRunner, type StepReportEntry } from '../workflow/steps/step-runner.service.js';
-import {
-  WORKFLOW_RULES_PREFIX,
-  WORKFLOW_RULES_QUEUE,
-  type RuleJobData,
-} from './workflow-rules.queue.js';
+import type { RuleJobData } from './workflow-rules.queue.js';
 import { RuleRunDuplicateError, WorkflowRulesRepository } from './workflow-rules.repository.js';
 import {
   canOwnerRunOnProjectHost,
   conditionHostOf,
+  createRulesWorker,
   eventChainOf,
-  failureReasonOf,
-  safeDisabledOwnerId,
+  isTransientRuleError,
+  lockRuleHost,
+  recordRuleFailure,
+  recordRuleRun,
 } from './workflow-rules.worker.helpers.js';
 
-export { failureReasonOf };
+export { failureReasonOf } from './workflow-rules.worker.helpers.js';
 
 /** Системный актор правила без владельца: прав нет, авторство — система
  *  (канон системных действий модуля, `project-values.writer`). */
@@ -98,42 +105,38 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() @Inject(TASK_REF_READER) private readonly tasks?: TaskRefReader,
+    @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {
     this.logger.setContext(WorkflowRulesWorker.name);
   }
 
   onModuleInit(): void {
-    // В обслуживающих CLI (`NODUS_WORKERS_DISABLED=1`) воркер не поднимаем (#1264).
     if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    // Без heartbeat: соединение занято блокирующими командами BullMQ Worker (#507).
-    this.connection = createRedisClient(
-      url,
-      'api:bull:workflow-rules:worker',
-      { maxRetriesPerRequest: null },
-      { heartbeat: false },
-    );
-    this.worker = new Worker<RuleJobData>(
-      WORKFLOW_RULES_QUEUE,
-      async (job) => void (await this.run(job.data)),
-      { connection: this.connection, prefix: WORKFLOW_RULES_PREFIX, concurrency: 2 },
-    );
-    this.worker.on('failed', (job, error) => {
-      this.logger.warn(
-        { jobId: job?.id, ruleIds: job?.data.ruleIds, err: error },
-        'Запуск правил события упал',
-      );
-    });
-    this.worker.on('error', (error) => {
-      this.logger.warn({ err: error }, 'Ошибка воркера правил автоматизации');
-    });
+    try {
+      const created = createRulesWorker(url, (data, opts) => this.run(data, opts), this.logger);
+      if (!created) return;
+      this.connection = created.connection;
+      this.worker = created.worker;
+    } catch (error) {
+      void this.onModuleDestroy();
+      throw error;
+    }
   }
 
   /** Правила события — по порядку документа, каждое в своей транзакции.
-   *  Сбой одного правила не останавливает следующие: причина уже в журнале
-   *  правила, а задание события не перезапускается (`attempts: 1`). */
-  async run(data: RuleJobData): Promise<readonly RuleRunOutcome[]> {
+   *  Сбой одного правила не останавливает следующие; транзиентные ошибки БД
+   *  на промежуточных попытках пробрасываются в BullMQ retry (`attempts: 3`),
+   *  а на финальной попытке фиксируются в журнале и учитываются автоотключением. */
+  async run(
+    data: RuleJobData,
+    opts?: { isFinalAttempt?: boolean },
+  ): Promise<readonly RuleRunOutcome[]> {
     const rules = new Map(
       (await this.repo.publishedRules(data.workflowId)).map((rule) => [rule.id, rule]),
     );
@@ -148,7 +151,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       try {
         outcomes.push({
           ruleId,
-          status: await this.runRule(data, ruleId, rules.get(ruleId), payload),
+          status: await this.runRule(data, ruleId, rules.get(ruleId), payload, opts),
         });
       } catch (error) {
         // Сбой вне журнала (БД недоступна, deadlock): даём отработать соседям,
@@ -168,6 +171,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     ruleId: string,
     rule: WorkflowRule | undefined,
     payload: Record<string, unknown>,
+    opts?: { isFinalAttempt?: boolean },
   ): Promise<WorkflowRuleRunStatus | 'duplicate'> {
     const { workflowId, recordKind, recordId, eventId } = data;
     // Повтор доставки/задания: запуск уже записан — второй раз не выполняем.
@@ -177,9 +181,18 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       return this.record({ data, ruleId, status: 'skipped', reason: skip, report: [] });
     }
     const enabled = rule!;
-    // Защита секретных проектов (#856): правило с владельцем не исполняется на невидимом ему проекте/папке.
-    if (!(await canOwnerRunOnProjectHost(data, enabled.ownerId, payload, this.hostDeps())))
+    // Проверка активности и видимости хоста для владельца правила (все категории записей).
+    if (
+      !(await canOwnerRunOnProjectHost(
+        data,
+        enabled.ownerId,
+        payload,
+        this.hostDeps(),
+        enabled.event.kind,
+      ))
+    ) {
       return 'skipped';
+    }
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
     const host = conditionHostOf(recordKind, recordId, enabled.event.kind, payload);
     // Цепочка правил (#448/#1108): изменение сделано предыдущим правилом —
@@ -187,80 +200,86 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     // (`via.kind='step', chain`), поэтому мост «правило → шаги кнопки цели →
     // правило» тоже упирается в `RULE_LIMITS.chain`.
     const chain = eventChainOf(payload) + 1;
+    const runTx =
+      typeof this.txRunner.runRetryable === 'function'
+        ? this.txRunner.runRetryable.bind(this.txRunner)
+        : this.txRunner.run.bind(this.txRunner);
     try {
-      const outcome = await this.txRunner.run(
-        async (tx): Promise<WorkflowRuleRunStatus | 'duplicate'> => {
-          // Запись — под замком ДО условий (#463): два одновременных события
-          // одной записи («оба последних поручения закрылись») идут по
-          // очереди — второе видит новый статус и пропускается условием, а не
-          // падает на переходе, засчитывая сбой автоотключения.
-          if (recordKind !== 'node' && recordKind !== 'registry_row') {
-            await this.engine.lock(tx, recordId, recordKind);
-          }
-          if (await this.repo.findRun(ruleId, recordId, eventId, tx)) return 'duplicate';
-          // Правило сработало на конкретной записи-хозяине: формулы условий и шагов
-          // читают сам хост в системном контексте (`trustHost: true`), не падая 404
-          // на закрытых записях и не раскрывая чужие секретные/конфиденциальные источники.
-          const runtime = await this.conditions.runtime(tx, host, actor, { trustHost: true });
-          for (const [index, condition] of enabled.conditions.entries()) {
-            if (await runtime.conditionPasses(condition)) continue;
-            await this.repo.insertRun(tx, {
-              workflowId,
-              ruleId,
-              recordKind,
-              recordId,
-              eventId,
-              status: 'skipped',
-              reason: { kind: 'condition', index },
-              report: [],
-            });
-            return 'skipped';
-          }
-          const report = await this.steps.run(tx, enabled.steps, {
-            host,
-            actor,
-            trustHost: true,
-            owner: { kind: 'rule', id: enabled.id, name: enabled.name },
-            depth: 0,
-            chain,
-            ...(data.eventRecord ? { eventRecord: data.eventRecord } : {}),
-            transition: async (innerTx, record, choice, opts) => {
-              await this.engine.execute(innerTx, record.id, record.kind, actor, choice, {
-                ...(opts.form ? { form: opts.form } : {}),
-                automation: {
-                  depth: opts.depth,
-                  runSteps: opts.runSteps,
-                  ...(opts.chain !== undefined ? { chain: opts.chain } : {}),
-                },
-              });
-            },
-          });
+      const outcome = await runTx(async (tx): Promise<WorkflowRuleRunStatus | 'duplicate'> => {
+        await lockRuleHost(tx, data, enabled.event.kind, {
+          engine: this.engine,
+          projects: this.projects,
+          registries: this.registries,
+        });
+        if (await this.repo.findRun(ruleId, recordId, eventId, tx)) return 'duplicate';
+        // Правило сработало на конкретной записи-хозяине: формулы условий и шагов
+        // читают сам хост в системном контексте (`trustHost: true`), не падая 404
+        // на закрытых записях и не раскрывая чужие секретные/конфиденциальные источники.
+        const runtime = await this.conditions.runtime(tx, host, actor, { trustHost: true });
+        for (const [index, condition] of enabled.conditions.entries()) {
+          if (await runtime.conditionPasses(condition)) continue;
           await this.repo.insertRun(tx, {
             workflowId,
             ruleId,
             recordKind,
             recordId,
             eventId,
-            status: 'done',
-            reason: null,
-            report,
+            status: 'skipped',
+            reason: { kind: 'condition', index },
+            report: [],
           });
-          // Серия сбоев подряд сброшена: следующая ошибка начнёт счёт заново.
-          await this.repo.resetState(tx, workflowId, ruleId);
-          return 'done';
-        },
-      );
+          return 'skipped';
+        }
+        const report = await this.steps.run(tx, enabled.steps, {
+          host,
+          actor,
+          trustHost: true,
+          owner: { kind: 'rule', id: enabled.id, name: enabled.name },
+          depth: 0,
+          chain,
+          ...(data.eventRecord ? { eventRecord: data.eventRecord } : {}),
+          transition: async (innerTx, record, choice, stepOpts) => {
+            await this.engine.execute(innerTx, record.id, record.kind, actor, choice, {
+              ...(stepOpts.form ? { form: stepOpts.form } : {}),
+              automation: {
+                depth: stepOpts.depth,
+                runSteps: stepOpts.runSteps,
+                ...(stepOpts.chain !== undefined ? { chain: stepOpts.chain } : {}),
+                ...(stepOpts.budget ? { budget: stepOpts.budget } : {}),
+                ...(stepOpts.sharedCache ? { sharedCache: stepOpts.sharedCache } : {}),
+              },
+            });
+          },
+        });
+        await this.repo.insertRun(tx, {
+          workflowId,
+          ruleId,
+          recordKind,
+          recordId,
+          eventId,
+          status: 'done',
+          reason: null,
+          report,
+        });
+        // Серия сбоев подряд сброшена: следующая ошибка начнёт счёт заново.
+        await this.repo.resetState(tx, workflowId, ruleId);
+        return 'done';
+      });
       return outcome;
     } catch (error) {
       // Строку запуска уже вставило другое задание: транзакция шагов
       // откатилась — ни эффектов, ни счёта сбоя, ни второй строки журнала.
       if (error instanceof RuleRunDuplicateError) return 'duplicate';
+      // Транзиентные ошибки БД (deadlock, таймаут транзакции, обрыв соединения)
+      // уходят в штатный retry BullMQ; на финальной попытке фиксируем сбой в журнале,
+      // чтобы стабильно падающее правило (например, по таймауту P2028) автоотключалось.
+      if (!opts?.isFinalAttempt && isTransientRuleError(error)) throw error;
       return this.fail(data, ruleId, enabled, error, payload);
     }
   }
 
   /** Почему правило не выполняется (null — выполнять): выключено в документе
-   *  или автоотключением, изменение сделано автоматикой при
+   *  или автоотключением, изменение сделано автоматикой или пересчётом формул при
    *  `onAutomation: false`, цепочка правил длиннее `RULE_LIMITS.chain`. */
   private async skipReason(
     workflowId: string,
@@ -270,7 +289,11 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     if (!rule || rule.enabled === false) return { kind: 'disabled' };
     const state = await this.repo.stateOf(workflowId, rule.id);
     if (state?.disabledAt) return { kind: 'disabled' };
-    if (!rule.onAutomation && payload['via'] !== undefined) return { kind: 'automation' };
+    const isAutomatic =
+      payload['via'] !== undefined ||
+      payload['formulaWrite'] === true ||
+      payload['automatic'] === true;
+    if (!rule.onAutomation && isAutomatic) return { kind: 'automation' };
     // Цепочка длиннее потолка: дальше правило не идёт — иначе правила
     // запускали бы друг друга без конца (unified-model §7).
     if (eventChainOf(payload) >= RULE_LIMITS.chain) return { kind: 'chain' };
@@ -286,85 +309,52 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     reason: WorkflowRuleRunReason | null;
     report: readonly StepReportEntry[];
   }): Promise<WorkflowRuleRunStatus | 'duplicate'> {
-    const { data } = entry;
-    try {
-      await this.txRunner.run(async (tx) => {
-        await this.repo.insertRun(tx, {
-          workflowId: data.workflowId,
-          ruleId: entry.ruleId,
-          recordKind: data.recordKind,
-          recordId: data.recordId,
-          eventId: data.eventId,
-          status: entry.status,
-          reason: entry.reason,
-          report: entry.report,
-        });
-      });
-      return entry.status;
-    } catch (error) {
-      if (error instanceof RuleRunDuplicateError) return 'duplicate';
-      throw error;
-    }
+    return recordRuleRun(this.txRunner, this.repo, entry);
   }
 
-  /** Сбой правила: транзакция шагов уже откатилась. Журнал, счётчик серии и
-   *  автоотключение с событием — одной транзакцией. Строку запуска успело
-   *  вставить другое задание — `duplicate`, без счёта сбоя. */
-  private async fail(
+  /** Сбой правила: транзакция шагов уже откатилась; запись и автоотключение в отдельной tx. */
+  private fail(
     data: RuleJobData,
     ruleId: string,
     rule: WorkflowRule,
     error: unknown,
     payload: Record<string, unknown>,
   ): Promise<'failed' | 'duplicate'> {
-    const reason = failureReasonOf(error);
-    // Журнал получает нейтральную причину, полный текст ошибки — только сюда.
-    this.logger.error(
-      { ruleId, recordId: data.recordId, reason, err: error },
-      'Правило не выполнилось',
+    return recordRuleFailure(
+      {
+        txRunner: this.txRunner,
+        repo: this.repo,
+        events: this.events,
+        logger: this.logger,
+        hostDeps: this.hostDeps(),
+      },
+      data,
+      ruleId,
+      rule,
+      error,
+      payload,
     );
-    const notifyOwnerId = await safeDisabledOwnerId(data, rule.ownerId, payload, this.hostDeps());
-    try {
-      await this.txRunner.run(async (tx) => {
-        await this.repo.insertRun(tx, {
-          workflowId: data.workflowId,
-          ruleId,
-          recordKind: data.recordKind,
-          recordId: data.recordId,
-          eventId: data.eventId,
-          status: 'failed',
-          reason,
-          report: [],
-        });
-        const failures = await this.repo.incrementFailures(tx, data.workflowId, ruleId);
-        if (failures < RULE_LIMITS.failuresToDisable) return;
-        const at = new Date();
-        await this.repo.disable(tx, data.workflowId, ruleId, at);
-        await this.events.emit(
-          tx,
-          WORKFLOW_EVENTS.RULE_DISABLED,
-          {
-            workflowId: data.workflowId,
-            ruleId,
-            ruleName: rule.name,
-            ownerId: notifyOwnerId,
-          },
-          { actorId: null, aggregateType: 'workflow', aggregateId: data.workflowId },
-        );
-      });
-      return 'failed';
-    } catch (failure) {
-      if (failure instanceof RuleRunDuplicateError) return 'duplicate';
-      throw failure;
-    }
   }
 
   private hostDeps() {
-    return { projects: this.projects, roles: this.roles, profiles: this.profiles };
+    return {
+      projects: this.projects,
+      roles: this.roles,
+      profiles: this.profiles,
+      tasks: this.tasks,
+      letters: this.letters,
+      registries: this.registries,
+    };
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
-    this.connection?.disconnect();
+    const [worker, conn] = [this.worker, this.connection];
+    this.worker = undefined;
+    this.connection = undefined;
+    try {
+      await worker?.close();
+    } finally {
+      conn?.disconnect();
+    }
   }
 }

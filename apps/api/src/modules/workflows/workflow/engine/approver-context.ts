@@ -2,6 +2,7 @@ import type { WorkflowActorSubject } from '../../../../core/ports/workflow-entit
 import type { LoadedWorkflow } from '../workflow.repository.js';
 import {
   evaluateValidators,
+  isDataCondition,
   passesConditions,
   type AsyncConditionPass,
   type AsyncValidatorReason,
@@ -38,7 +39,9 @@ export function approverContext(
       if (primaries.length !== 1) return false;
       const primary = primaries[0]!;
       if (primary.intent !== 'action') return false;
-      if (primary.rules.conditions.length === 0) return false;
+      // Коллективная кнопка требует кворума участников и не пропускается по актору.
+      if (primary.press != null) return false;
+      if (primary.rules.conditions.filter((c) => !isDataCondition(c)).length === 0) return false;
       if (windowOf(primary.form, primary.rules).required.length > 0) return false;
       if (
         !passesConditions(

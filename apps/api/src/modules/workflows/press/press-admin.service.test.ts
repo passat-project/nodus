@@ -189,7 +189,7 @@ describe('PressAdminService (#434)', () => {
       'task',
       expect.objectContaining({ id: 'assignee' }),
       { transitionId: 'tr1' },
-      { pressCompletion: true },
+      { pressCompletion: true, lastPressedUserId: 'assignee' },
     );
   });
 
@@ -203,6 +203,10 @@ describe('PressAdminService (#434)', () => {
     });
     repo.findOpenRound.mockResolvedValue({
       ...round,
+      form: {
+        enabled: true,
+        sections: [{ kind: 'result' }, { kind: 'comment', required: false }],
+      },
       entries: [
         pressed('e1', 'assignee', 0, 'Первый', 1),
         pressed('e2', 'u2', 1, 'Второй', 2),
@@ -223,6 +227,7 @@ describe('PressAdminService (#434)', () => {
       { transitionId: 'tr1' },
       {
         pressCompletion: true,
+        lastPressedUserId: 'u2',
         form: {
           result: { text: 'Второй', messageIds: [], attachmentIds: [] },
           comment: 'Комментарий Второй',

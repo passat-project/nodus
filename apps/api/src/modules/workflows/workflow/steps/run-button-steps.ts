@@ -3,11 +3,12 @@ import type { ProcessCategory, ProjectCompositionInput, WorkflowStep } from '@no
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
 import type { WorkflowEnginePort } from '../../ports/workflow-engine.port.js';
+import type { ConditionBatchCache } from '../conditions/evaluator.service.js';
 import type { StepOwner, StepRunContext, StepRunner } from './step-runner.service.js';
 
 /** Шаги кнопки (#634): хозяин — запись, у которой нажали; перевод записей
  *  шагом — тот же движок от имени системы (каскад ограничен глубиной, а
- *  наследованный `chain` сохраняет счётчик цепочки правил при `runTargetSteps`). */
+ *  наследованный `chain`, `budget` и `sharedCache` сохраняются на всю цепочку). */
 export async function runButtonSteps(
   runner: StepRunner,
   engine: Pick<WorkflowEnginePort, 'execute'>,
@@ -21,6 +22,7 @@ export async function runButtonSteps(
   inputs?: StepRunContext['inputs'],
   chain?: number,
   projectComposition?: ProjectCompositionInput,
+  cascade?: { budget?: { opsRemaining: number }; sharedCache?: unknown },
 ): Promise<void> {
   if (category !== 'task' && category !== 'letter' && category !== 'project') return;
   await runner.run(tx, steps, {
@@ -29,6 +31,8 @@ export async function runButtonSteps(
     owner,
     depth,
     ...(chain !== undefined ? { chain } : {}),
+    ...(cascade?.budget ? { budget: cascade.budget } : {}),
+    ...(cascade?.sharedCache ? { sharedCache: cascade.sharedCache as ConditionBatchCache } : {}),
     ...(inputs ? { inputs } : {}),
     ...(projectComposition ? { projectComposition } : {}),
     transition: async (innerTx, record, choice, o) => {
@@ -38,6 +42,8 @@ export async function runButtonSteps(
           depth: o.depth,
           runSteps: o.runSteps,
           ...(o.chain !== undefined ? { chain: o.chain } : {}),
+          ...(o.budget ? { budget: o.budget } : {}),
+          ...(o.sharedCache ? { sharedCache: o.sharedCache } : {}),
         },
       });
     },

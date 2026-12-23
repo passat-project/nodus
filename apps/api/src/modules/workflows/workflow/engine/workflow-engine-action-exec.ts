@@ -77,6 +77,7 @@ export async function executeWorkflowAction(
   const adapter = deps.adapters.get(category);
   await adapter.lock(tx, entityId);
   const subject = await deps.subjectWithPermissions(tx, entityId, category, actor);
+  await deps.workflows.lockForShare?.(tx, subject.workflowId);
   const workflow = await deps.workflows.load(subject.workflowId, tx);
   const conditionGates = await engineGates(
     deps.conditions,
@@ -130,11 +131,12 @@ export async function executeWorkflowAction(
   const subjectAfter = exec.hasApplied(applied)
     ? await deps.subjectWithPermissions(tx, entityId, category, actor)
     : subject;
+  // Данные проверок читаются после окна, но субъект прав обхода — до-оконный `subject`.
   const liveGates = await engineGates(
     deps.conditions,
     tx,
     workflow,
-    subjectAfter,
+    subject,
     entityId,
     category,
     actor,
@@ -143,17 +145,10 @@ export async function executeWorkflowAction(
   // Вакансия решающего проверяется на действиях так же, как на переходах (#1440).
   const gateReasons = [
     ...evaluateValidators(action.rules, subjectAfter.facts, liveGates.validatorReason),
-    ...vacancyReasons(action, subject, conditionGates.conditionsPass),
+    ...vacancyReasons(action, subject),
   ];
   if (gateReasons.length > 0) {
-    assertGateOverride(
-      gateReasons,
-      subjectAfter,
-      actor.id,
-      liveGates,
-      action.rules.validators,
-      opts,
-    );
+    assertGateOverride(gateReasons, subject, actor.id, liveGates, action.rules.validators, opts);
   }
   if (action.form.enabled && action.form.locks?.length) {
     await adapter.applyLocks?.(tx, entityId, actor.id, action.form.locks, {

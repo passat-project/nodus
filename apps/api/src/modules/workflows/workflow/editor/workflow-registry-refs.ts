@@ -1,8 +1,9 @@
-import type {
-  WorkflowCondition,
-  WorkflowProblem,
-  WorkflowStep,
-  WorkflowValidator,
+import {
+  customFieldIdOfKey,
+  type WorkflowCondition,
+  type WorkflowProblem,
+  type WorkflowStep,
+  type WorkflowValidator,
 } from '@nodus/contracts';
 
 import {
@@ -131,6 +132,21 @@ export function collectWorkflowRegistryRefs(source: {
         step.kind === 'delete_registry_row'
       ) {
         stepRefs.push({ kind: step.kind, registryId: step.registryId, owner });
+        // Проверяем целевые реестры колонок `registry_row` в `step.writes` и `step.refField`,
+        // а также показатели папок в фильтрах `step.where`.
+        if ('writes' in step && Array.isArray(step.writes)) {
+          for (const write of step.writes) {
+            const fieldId = customFieldIdOfKey(write.field);
+            if (fieldId) refFieldIds.add(fieldId);
+          }
+        }
+        if ('refField' in step && typeof step.refField === 'string') {
+          const refFieldId = customFieldIdOfKey(step.refField);
+          if (refFieldId) refFieldIds.add(refFieldId);
+        }
+        if ('where' in step && Array.isArray(step.where)) {
+          collectWhereIndicatorIds(step.where, indicatorIds);
+        }
       }
     }
   };
