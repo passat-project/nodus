@@ -180,6 +180,8 @@ export const ErrorCode = {
   CHAT_POLL_FORWARD_FORBIDDEN: 'CHAT_POLL_FORWARD_FORBIDDEN',
   /** Добавление своих вариантов отключено настройкой или анонимностью (#1359). */
   CHAT_POLL_ADD_OPTION_DISABLED: 'CHAT_POLL_ADD_OPTION_DISABLED',
+  /** Опросы не создаются в личных переписках 1:1 (#1793). */
+  CHAT_POLL_DIRECT_FORBIDDEN: 'CHAT_POLL_DIRECT_FORBIDDEN',
   /** Фактический размер файла не совпал с заявленным (обрыв/подмена, #57). */
   FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
   /** Файл помещён в карантин (сканер пометил) и не отдаётся (ADR-0013). */

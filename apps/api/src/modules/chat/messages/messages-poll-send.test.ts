@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CHAT_EVENTS, type SendMessageBody } from '@nodus/contracts';
+import { CHAT_EVENTS, ErrorCode, type SendMessageBody } from '@nodus/contracts';
 
 import { DEFAULT_CONVERSATION_PERMISSIONS } from '../permissions.js';
 import { MessagesService } from './messages.service.js';
@@ -60,7 +60,7 @@ function makeMember(overrides: Partial<MemberRow> = {}): MemberRow {
   };
 }
 
-function setup(withPolls = true) {
+function setup(withPolls = true, conversationType: 'group' | 'direct' = 'group') {
   const repo = {
     findExisting: vi.fn(async () => null),
     findByIdInConversation: vi.fn(async () => null),
@@ -74,7 +74,7 @@ function setup(withPolls = true) {
     findMembership: vi.fn(async () => makeMember()),
     findTypeAndPermissions: vi.fn(async () => ({
       id: CONV,
-      type: 'group',
+      type: conversationType,
       permissions: { ...DEFAULT_CONVERSATION_PERMISSIONS },
     })),
     listMembers: vi.fn(async () => []),
@@ -209,5 +209,14 @@ describe('MessagesService: отправка опроса (#1121)', () => {
     await expect(service.send(ACTOR, CONV, pollBody, 'poll-3')).rejects.toThrow(
       'PollsRepository is not available',
     );
+  });
+
+  it('в личной переписке опрос отклоняется, сообщение не создаётся (#1793)', async () => {
+    const { service, repo, polls } = setup(true, 'direct');
+    await expect(service.send(ACTOR, CONV, pollBody, 'poll-direct')).rejects.toMatchObject({
+      code: ErrorCode.CHAT_POLL_DIRECT_FORBIDDEN,
+    });
+    expect(repo.insertMessage).not.toHaveBeenCalled();
+    expect(polls.createForMessage).not.toHaveBeenCalled();
   });
 });

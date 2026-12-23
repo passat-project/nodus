@@ -15,7 +15,7 @@ const body = {
 
 describe('buildPollDraft (#1121)', () => {
   it('обрезает тексты, выдаёт ID и сохраняет настройки', () => {
-    const draft = buildPollDraft(body, 'group');
+    const draft = buildPollDraft(body);
     expect(draft.question).toBe('Куда поедем?');
     expect(draft.options.map((option) => option.text)).toEqual(['Минск', 'Гомель']);
     expect(new Set(draft.options.map((option) => option.id)).size).toBe(2);
@@ -23,29 +23,23 @@ describe('buildPollDraft (#1121)', () => {
     expect(draft.pollId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('в личной переписке анонимность выключается, allowAddOptions сохраняется', () => {
-    const draft = buildPollDraft(body, 'direct');
-    expect(draft.anonymous).toBe(false);
-    expect(draft.allowAddOptions).toBe(true);
-  });
-
   it('в анонимном опросе allowAddOptions принудительно выключается', () => {
-    const draft = buildPollDraft(body, 'group');
+    const draft = buildPollDraft(body);
     expect(draft.anonymous).toBe(true);
     expect(draft.allowAddOptions).toBe(false);
   });
 
   it('дата закрытия должна быть в будущем', () => {
     expect(() =>
-      buildPollDraft({ ...body, closesAt: new Date(Date.now() - 1000).toISOString() }, 'group'),
+      buildPollDraft({ ...body, closesAt: new Date(Date.now() - 1000).toISOString() }),
     ).toThrow(DomainException);
   });
 
   it('блок payload совпадает с черновиком', () => {
-    const draft = buildPollDraft(
-      { ...body, closesAt: new Date(Date.now() + 60_000).toISOString() },
-      'group',
-    );
+    const draft = buildPollDraft({
+      ...body,
+      closesAt: new Date(Date.now() + 60_000).toISOString(),
+    });
     const block = buildPollBlock(draft);
     expect(block.kind).toBe('poll');
     expect(block.pollId).toBe(draft.pollId);

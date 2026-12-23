@@ -136,8 +136,8 @@ export function ChatComposer({
   disabledPlaceholder?: string | null;
   /** Молния «Важное» (#177): false — кнопки нет (Заметки). */
   urgentEnabled?: boolean;
-  /** Пункт «Опрос» в скрепке (#1121): false — только чат с собой (Заметки)
-   *  и треды. */
+  /** Пункт «Опрос» в скрепке (#1121): false — личные переписки (1:1, включая
+   *  Заметки), треды и хосты без опросов (#1793). */
   pollEnabled?: boolean;
   /** Пикер эмодзи/стикеров: false — в его слоте микрофон. */
   emojiPicker?: boolean;

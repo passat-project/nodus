@@ -1,6 +1,5 @@
 import type { PollCreateBody } from '@nodus/contracts';
 import { cleanPollText, pollTextDuplicateKey, ui } from '@nodus/contracts';
-import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -12,7 +11,6 @@ import {
 } from '@nodus/ui/components/dialog';
 import { Textarea } from '@nodus/ui/components/textarea';
 
-import { cachedConversation } from './chat-queries.js';
 import { usePollDialog, type PollDialogRequest } from './dialog-stores.js';
 import { PollCreateOptionsSection, PollCreateSettingsSection } from './poll-create-sections.js';
 import {
@@ -50,10 +48,8 @@ function PollCreateDialog({
   request: PollDialogRequest;
   onClose: () => void;
 }) {
-  const queryClient = useQueryClient();
   const formId = useId();
   const edit = request.edit?.poll;
-  const isDirect = cachedConversation(queryClient, request.conversationId)?.type === 'direct';
   const send = useSendChatMessage(request.conversationId);
   const editPoll = usePollEdit(request.conversationId);
 
@@ -62,7 +58,7 @@ function PollCreateDialog({
     edit ? edit.options.map((option) => option.text) : ['', ''],
   );
   const [multiple, setMultiple] = useState(edit?.multiple ?? false);
-  const [anonymous, setAnonymous] = useState(isDirect ? false : (edit?.anonymous ?? false));
+  const [anonymous, setAnonymous] = useState(edit?.anonymous ?? false);
   const [revote, setRevote] = useState(edit?.revote ?? true);
   const [allowAddOptions, setAllowAddOptions] = useState(
     edit ? edit.allowAddOptions && !edit.anonymous : false,
@@ -164,14 +160,13 @@ function PollCreateDialog({
       setError(issue);
       return;
     }
-    const effectiveAnonymous = isDirect ? false : anonymous;
     const body: PollCreateBody = {
       question: cleanPollText(question),
       options: options.map((option) => cleanPollText(option)),
       multiple,
-      anonymous: effectiveAnonymous,
+      anonymous,
       revote,
-      allowAddOptions: effectiveAnonymous ? false : allowAddOptions,
+      allowAddOptions: anonymous ? false : allowAddOptions,
       closesAt: closeAtEnabled ? new Date(closeAt).toISOString() : null,
     };
     setBusy(true);
@@ -242,7 +237,6 @@ function PollCreateDialog({
           />
 
           <PollCreateSettingsSection
-            isDirect={isDirect}
             multiple={multiple}
             onMultipleChange={setMultiple}
             anonymous={anonymous}

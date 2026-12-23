@@ -8,19 +8,14 @@ import type { PollDraft } from './poll.types.js';
 /**
  * Сборка черновика опроса (#1121): ID опроса и вариантов выдаются здесь,
  * чтобы payload-снапшот сообщения и строки БД ссылались на одни и те же
- * значения. В личной переписке анонимность принудительно выключена — имён
- * всего двое, режим ничего не скрывает.
+ * значения. Создание в личных переписках запрещено раньше — на входе в send (#1793).
  */
-export function buildPollDraft(
-  body: PollCreateBody,
-  conversationType: string,
-  pollId: string = randomUUID(),
-): PollDraft {
+export function buildPollDraft(body: PollCreateBody, pollId: string = randomUUID()): PollDraft {
   const closesAt = body.closesAt ? new Date(body.closesAt) : null;
   if (closesAt !== null && (Number.isNaN(closesAt.getTime()) || closesAt.getTime() <= Date.now())) {
     throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Poll closesAt must be a future date');
   }
-  const anonymous = conversationType === 'direct' ? false : body.anonymous;
+  const anonymous = body.anonymous;
   return {
     pollId,
     question: cleanPollText(body.question),

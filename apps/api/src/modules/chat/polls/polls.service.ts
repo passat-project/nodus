@@ -209,7 +209,7 @@ export class PollsService {
           'Poll cannot be edited after the first vote',
         );
       }
-      const draft = buildPollDraft(body, poll.conversationType, poll.id);
+      const draft = buildPollDraft(body, poll.id);
       await this.polls.edit(tx, poll.id, draft);
       await this.polls.updateMessageSnapshot(tx, messageId, draft.question, buildPollBlock(draft));
       await this.eventBus.emit(
