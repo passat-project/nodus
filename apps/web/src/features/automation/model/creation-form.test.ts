@@ -46,11 +46,13 @@ describe('слоты формы', () => {
     expect(withSlotAdded(full, KEY)).toBe(full);
   });
 
-  it('подпись: пустая строка — стандартное название (null)', () => {
+  it('подпись: пустая строка — стандартное название (null), хвостовой пробел сохраняется в черновике', () => {
     const form = withSlotPatched(base(), 'description', { label: 'Причина' });
     expect(creationSlots(form)[0]!.label).toBe('Причина');
     const cleared = withSlotPatched(form, 'description', { label: '   ' });
     expect(creationSlots(cleared)[0]!.label).toBeNull();
+    const typing = withSlotPatched(form, 'description', { label: 'Причина отказа ' });
+    expect(creationSlots(typing)[0]!.label).toBe('Причина отказа ');
   });
 
   it('скрытое значение снимает обязательность, обязательность снимает пресет', () => {

@@ -14,6 +14,7 @@ import { TabsStrip } from './tabs-strip.js';
 
 beforeEach(() => {
   window.localStorage.clear();
+  usePortalTabsStore.getState().settlePendingNavigation();
   usePortalTabsStore.setState({
     tabs: [
       { id: 'pin', url: '/home', pinned: true },

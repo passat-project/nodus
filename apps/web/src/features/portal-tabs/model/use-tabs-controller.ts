@@ -89,6 +89,12 @@ export function useTabsController(): void {
           state.activate(id); // активна сразу, но navigate — за вызвавшим
         },
         setActiveTabTitle: (title) => usePortalTabsStore.getState().setTabTitle(title),
+        onNavigationGuardDecision: (decision) => {
+          const state = usePortalTabsStore.getState();
+          if (decision === 'blocked') state.rollbackPendingNavigation();
+          else if (decision === 'proceed') state.applyPendingNavigation();
+          else state.discardPendingNavigation();
+        },
       }),
     [],
   );
@@ -156,6 +162,7 @@ export function useTabsController(): void {
       const href = tabHref(toLocation);
       if (!isValidShellTabUrl(router, href)) return;
       const state = usePortalTabsStore.getState();
+      state.settlePendingNavigation();
       const tab = activeTab(state);
       if (!tab || href === tab.url) return; // «своя» навигация — уже учтена
       state.recordNavigation(href);

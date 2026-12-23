@@ -1,4 +1,10 @@
-import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
@@ -9,6 +15,7 @@ import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
 import { EventBus } from '../../core/events/event-bus.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 import {
@@ -38,6 +45,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
     private readonly eventBus: EventBus,
     private readonly repeats: UrgentRepeatQueue,
     private readonly logger: PinoLogger,
+    @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Optional() private readonly privacy?: WebPushPrivacyService,
   ) {
     this.logger.setContext(UrgentRepeatWorker.name);
@@ -77,6 +85,15 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
     const row = await this.repo.findRaw(notificationId);
     if (!row || row.priority !== 'urgent') return 'stop';
     if (row.ack_at || row.repeats_stopped_at || row.read_at) return 'stop';
+
+    // Уволенный сотрудник не получает повторов (#1786): если отложенный job
+    // успел выполниться в гонке с деактивацией (или снятие из Redis не удалось),
+    // гасим повторы по БД и не эмитим/не перепланируем следующий.
+    const active = await this.users.filterActiveUserIds([row.user_id]);
+    if (!active.includes(row.user_id)) {
+      await this.repo.markRepeatsStopped(notificationId);
+      return 'stop';
+    }
 
     const elapsedSec = (Date.now() - row.created_at.getTime()) / 1000;
     if (elapsedSec >= urgentMaxSec()) {

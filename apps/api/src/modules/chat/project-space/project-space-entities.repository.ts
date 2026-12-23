@@ -6,6 +6,7 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import {
   ACTIVITY_EXPR,
   LIST_SELECT,
+  NOT_CLOSED_ENTITY_QUIET_SQL,
   UNREAD_BUCKETS_LATERAL,
   type ConversationListRow,
 } from '../conversations/conversations-list.select.js';
@@ -97,7 +98,7 @@ export class ProjectSpaceEntitiesRepository {
           COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_urgent,
           COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_important,
           COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_normal,
-          COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_quiet,
+          COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS unread_quiet,
           MAX(lm.created_at) FILTER (WHERE NOT cm.hidden) AS last_activity_at,
           COALESCE(BOOL_OR(
             NOT cm.hidden AND (
@@ -228,11 +229,11 @@ export class ProjectSpaceEntitiesRepository {
         COALESCE(SUM(ub.unread_urgent) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_urgent,
         COALESCE(SUM(ub.unread_important) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_important,
         COALESCE(SUM(ub.unread_normal) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_normal,
-        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_quiet,
+        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS tasks_quiet,
         COALESCE(SUM(ub.unread_urgent) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_urgent,
         COALESCE(SUM(ub.unread_important) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_important,
         COALESCE(SUM(ub.unread_normal) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_normal,
-        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_quiet,
+        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS letters_quiet,
         COALESCE(BOOL_OR(NOT cm.hidden AND c.type = 'letter'), false) AS has_letters,
         COALESCE(BOOL_OR(cm.pinned) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS pinned,
         COALESCE(BOOL_AND(cm.muted) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted

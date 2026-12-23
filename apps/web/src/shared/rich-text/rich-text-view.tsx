@@ -36,6 +36,9 @@ export const NODUS_RICH_TEXT_SANITIZE_SCHEMA: typeof defaultSchema = {
   },
 };
 
+/** Регулярка внутренней ссылки-карточки в rich-text (`?cards=kind:<uuid>`). */
+const CARD_LINK_HREF_RE = /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i;
+
 export interface RichTextViewProps {
   /** Исходный текст в расширенном безопасном Markdown Nodus. */
   markdown: string;
@@ -104,10 +107,8 @@ export const RichTextView = memo(function RichTextView({
   const handleLinkClick = useCallback(
     (href: string, event: React.MouseEvent<HTMLAnchorElement>) => {
       event.stopPropagation();
-      const isCardLink = /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i.test(
-        href,
-      );
-      if (isCardLink) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (CARD_LINK_HREF_RE.test(href)) {
         event.preventDefault();
         const [kind, id] = href.replace('?cards=', '').split(':');
         if (kind && id) openCardViaBridge({ kind: kind as 'task', id });
@@ -254,11 +255,13 @@ export const RichTextView = memo(function RichTextView({
         }
         const isInternal =
           href.startsWith('?cards=') || href.startsWith('/') || href.startsWith('#');
+        const isCardLink = CARD_LINK_HREF_RE.test(href);
         return (
           <a
             href={href}
             target={isInternal ? undefined : '_blank'}
             rel={isInternal ? undefined : 'noopener noreferrer'}
+            data-link-handled={isCardLink ? 'self' : undefined}
             title={href}
             onClick={(event) => handleLinkClick(href, event)}
             className={cn(

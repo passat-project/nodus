@@ -262,6 +262,8 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     expect(screen.getByText('+2 новых')).toBeTruthy();
     expect(screen.getByText('+1 новое')).toBeTruthy();
     const jumpBtn = screen.getByRole('button', { name: 'Есть срочное сообщение' });
+    // На кнопке перехода в «Ленте» счётчик показывается даже для urgent (в дополнение к молнии).
+    expect(jumpBtn.querySelector('[data-slot="feed-unread-badge"]')?.textContent).toBe('1');
     fireEvent.click(jumpBtn);
     expect(onOpen).toHaveBeenCalled();
 

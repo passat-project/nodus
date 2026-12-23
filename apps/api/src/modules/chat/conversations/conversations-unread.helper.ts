@@ -4,6 +4,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
   buildExcludeDirectDeactivatedSql,
+  NOT_CLOSED_ENTITY_QUIET_SQL,
   UNREAD_BUCKETS_LATERAL,
 } from './conversations-list.select.js';
 
@@ -36,15 +37,15 @@ export async function queryUnreadSummaryForUser(
       COALESCE(SUM(ub.unread_urgent) FILTER (WHERE ${chatsFilter}), 0)::int AS chats_urgent,
       COALESCE(SUM(ub.unread_important) FILTER (WHERE ${chatsFilter}), 0)::int AS chats_important,
       COALESCE(SUM(ub.unread_normal) FILTER (WHERE ${chatsFilter}), 0)::int AS chats_normal,
-      COALESCE(SUM(ub.unread_quiet) FILTER (WHERE ${chatsFilter}), 0)::int AS chats_quiet,
+      COALESCE(SUM(ub.unread_quiet) FILTER (WHERE ${chatsFilter} AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS chats_quiet,
       COALESCE(SUM(ub.unread_urgent) FILTER (WHERE ${projectsFilter}), 0)::int AS projects_urgent,
       COALESCE(SUM(ub.unread_important) FILTER (WHERE ${projectsFilter}), 0)::int AS projects_important,
       COALESCE(SUM(ub.unread_normal) FILTER (WHERE ${projectsFilter}), 0)::int AS projects_normal,
-      COALESCE(SUM(ub.unread_quiet) FILTER (WHERE ${projectsFilter}), 0)::int AS projects_quiet,
+      COALESCE(SUM(ub.unread_quiet) FILTER (WHERE ${projectsFilter} AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS projects_quiet,
       COALESCE(SUM(ub.unread_urgent), 0)::int AS total_urgent,
       COALESCE(SUM(ub.unread_important), 0)::int AS total_important,
       COALESCE(SUM(ub.unread_normal), 0)::int AS total_normal,
-      COALESCE(SUM(ub.unread_quiet), 0)::int AS total_quiet
+      COALESCE(SUM(ub.unread_quiet) FILTER (WHERE ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS total_quiet
     FROM conversation_members cm
     JOIN conversations c ON c.id = cm.conversation_id
     ${UNREAD_BUCKETS_LATERAL(userId)}

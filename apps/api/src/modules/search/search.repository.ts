@@ -25,6 +25,7 @@ import {
   buildPageSql,
   type SearchSqlParams,
 } from './search-query.sql.js';
+import { buildTsqExpr } from './search-query-tsq.sql.js';
 import type { SearchDocKey, VectorCandidateChunk } from './search-rrf.js';
 import {
   buildSemanticDocsByKeysSql,
@@ -88,10 +89,11 @@ export class SearchRepository {
   }
 
   /** Есть ли в запросе значимые слова (`numnode`): стоп-словный запрос даёт
-   *  подсказку «уточните запрос», а не пустоту без объяснения. */
+   *  подсказку «уточните запрос», а не пустоту без объяснения; учитывает и
+   *  составные префиксы с `@`/точкой (например `a@in`, #1801). */
   async hasSearchTerms(q: string): Promise<boolean> {
     const rows = await this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
-      SELECT numnode(websearch_to_tsquery('russian', ${q}))::int AS n
+      SELECT numnode(${buildTsqExpr(q)})::int AS n
     `);
     return (rows[0]?.n ?? 0) > 0;
   }

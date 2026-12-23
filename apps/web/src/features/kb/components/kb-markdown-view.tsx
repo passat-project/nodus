@@ -254,15 +254,18 @@ export const KbMarkdownView = memo(function KbMarkdownView({
             if (!href) return <span>{children}</span>;
             const { normalizedHref, kbPage, kbSpaceId, cardRef, isInternal } =
               resolveKbMarkdownLink(href);
+            const selfHandled = Boolean(kbPage || kbSpaceId || cardRef);
             return (
               <a
                 href={normalizedHref}
                 target={isInternal ? undefined : '_blank'}
                 rel={isInternal ? undefined : 'noopener noreferrer'}
+                data-link-handled={selfHandled ? 'self' : undefined}
                 className="text-info underline underline-offset-2 hover:opacity-85"
                 onClick={(event) => {
                   const newTabIntent = event.ctrlKey || event.metaKey || event.shiftKey;
-                  if (kbPage && !newTabIntent) {
+                  if (newTabIntent || event.altKey) return;
+                  if (kbPage) {
                     event.preventDefault();
                     if (kbPage.headingSlug) {
                       openKbPageViaBridge(kbPage.pageId, kbPage.headingSlug);
@@ -273,7 +276,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
                     }
                     return;
                   }
-                  if (kbSpaceId && !newTabIntent) {
+                  if (kbSpaceId) {
                     event.preventDefault();
                     openKbSpaceViaBridge(kbSpaceId);
                     return;

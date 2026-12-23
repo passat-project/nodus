@@ -99,6 +99,9 @@ import { ProjectTransitionsController } from './workflow/project-transitions.con
 import { ProjectTransitionsService } from './workflow/project-transitions.service.js';
 import { ProjectWorkflowAdapter } from './workflow/project-workflow.adapter.js';
 import { ProjectCountersService } from './holders/project-counters.service.js';
+import { ProjectPinsController } from './holders/project-pins.controller.js';
+import { ProjectPinsRepository } from './holders/project-pins.repository.js';
+import { ProjectPinsService } from './holders/project-pins.service.js';
 import {
   ProjectHoldersDirectoryHandler,
   ProjectHoldersHandler,
@@ -164,6 +167,7 @@ import {
     ProjectSchemeController,
     ProjectNodePreviewController,
     ProjectsController,
+    ProjectPinsController,
     ProjectMembersController,
     ProjectCatalogsController,
     ProjectNodeKindsController,
@@ -270,6 +274,9 @@ import {
     ProjectHoldersPublishedHandler,
     ProjectHoldersDirectoryHandler,
     ProjectCountersService,
+    // Персональное закрепление проектов вверху журнала («скрепка»).
+    ProjectPinsRepository,
+    ProjectPinsService,
     // Схема проекта и роли типа проекта (#38, ADR-0065).
     ProjectRoleResolverService,
     ProjectTypeRolesService,

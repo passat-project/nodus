@@ -12,8 +12,10 @@ import { ApiError } from '../../../shared/api-client.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { useDirectConversation } from '../../../shared/chat/chat-queries.js';
 import {
+  peekEmployeeCardTab,
   subscribeEmployeeCardTab,
   takeEmployeeCardTab,
+  useInitialEmployeeCardTab,
   type EmployeeCardStartTab,
 } from '../../../shared/chat/employee-card-nav.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -81,11 +83,9 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // пристойка задаёт «Задачи», а из групповой беседы/канала — «Чат».
   // Пристойка одноразовая (employee-card-nav); счётчик seq нужен мобильной
   // карточке, чтобы повторный внешний переход того же типа тоже переключал вкладку.
+  const initialTab = useInitialEmployeeCardTab(userId);
   const [externalNav, setExternalNav] = useState<{ tab: EmployeeCardStartTab; seq: number } | null>(
-    () => {
-      const initial = takeEmployeeCardTab(userId);
-      return initial ? { tab: initial, seq: 0 } : null;
-    },
+    () => (initialTab ? { tab: initialTab, seq: 0 } : null),
   );
   const [tab, setTab] = useState<EmployeeWorkTab>(() => externalNav?.tab ?? 'chat');
   // Окно профиля — одно на карточку (#923); кнопка в нижней полосе левой зоны.
@@ -99,7 +99,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   const [prevUserId, setPrevUserId] = useState(userId);
   if (prevUserId !== userId) {
     setPrevUserId(userId);
-    const nextStaged = takeEmployeeCardTab(userId);
+    const nextStaged = peekEmployeeCardTab(userId);
     const nextTab = nextStaged ?? 'chat';
     setExternalNav(nextStaged ? { tab: nextStaged, seq: (externalNav?.seq ?? 0) + 1 } : null);
     setTab(nextTab);

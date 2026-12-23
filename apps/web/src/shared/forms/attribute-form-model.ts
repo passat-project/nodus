@@ -142,15 +142,19 @@ export function attributeToBuilder(
   return { items, locks: [] };
 }
 
+const trimmed = (value: string | null | undefined): string | null => value?.trim() || null;
+
 function slotOf(field: BuilderField<AttributeExtra>): FieldFormSlot {
   const fieldId = fieldIdOfAttributeKey(field.key);
   if (fieldId === null) throw new Error(`not an attribute key: ${field.key}`);
+  const label = trimmed(field.label);
+  const hint = trimmed(field.hint);
   return {
     fieldId,
     state: field.extra.state ?? 'optional',
     ...(field.extra.formula ? { formula: field.extra.formula } : {}),
-    label: field.label,
-    ...(field.hint ? { hint: field.hint } : {}),
+    label,
+    ...(hint ? { hint } : {}),
     ...(field.width === 'half' ? { width: 'half' as const } : {}),
     ...(field.height ? { height: field.height } : {}),
   };
@@ -159,10 +163,11 @@ function slotOf(field: BuilderField<AttributeExtra>): FieldFormSlot {
 function systemOf(field: BuilderField<AttributeExtra>): ProjectSystemElement {
   const key = systemKeyOfAttributeKey(field.key);
   if (key === null) throw new Error(`not a system key: ${field.key}`);
+  const label = trimmed(field.label);
   return {
     kind: 'system',
     key: key as ProjectSystemKey,
-    ...(field.label ? { label: field.label } : {}),
+    ...(label ? { label } : {}),
     ...(field.width === 'half' ? { width: 'half' as const } : {}),
     ...(field.height ? { height: field.height } : {}),
   };
@@ -171,11 +176,13 @@ function systemOf(field: BuilderField<AttributeExtra>): ProjectSystemElement {
 function folderNodeOf(field: BuilderField<AttributeExtra>): ProjectFolderNodeElement {
   const treeNodeId = treeNodeIdOfAttributeKey(field.key);
   if (treeNodeId === null) throw new Error(`not a folder node key: ${field.key}`);
+  const label = trimmed(field.label);
+  const hint = trimmed(field.hint);
   return {
     kind: 'folder_node',
     treeNodeId,
-    ...(field.label ? { label: field.label } : {}),
-    ...(field.hint ? { hint: field.hint } : {}),
+    ...(label ? { label } : {}),
+    ...(hint ? { hint } : {}),
     ...(field.width === 'half' ? { width: 'half' as const } : {}),
     ...(field.extra.display ? { display: field.extra.display } : {}),
   };
@@ -185,22 +192,26 @@ export function attributeFromBuilder(value: BuilderValue<AttributeExtra>): Attri
   return value.items.flatMap((item): AttributeElement[] => {
     if (isFormDecor(item)) return [item];
     if (item.kind === 'block' && item.block === 'folder_tree_preview') {
+      const label = trimmed(item.label);
+      const hint = trimmed(item.hint);
       return [
         {
           kind: 'folder_tree_preview',
           id: item.extra.decorId ?? newDecorId(),
-          ...(item.label ? { label: item.label } : {}),
-          ...(item.hint ? { hint: item.hint } : {}),
+          ...(label ? { label } : {}),
+          ...(hint ? { hint } : {}),
         },
       ];
     }
     if (item.kind === 'block' && item.block === 'starter_works') {
+      const label = trimmed(item.label);
+      const hint = trimmed(item.hint);
       return [
         {
           kind: 'starter_works',
           id: item.extra.decorId ?? newDecorId(),
-          ...(item.label ? { label: item.label } : {}),
-          ...(item.hint ? { hint: item.hint } : {}),
+          ...(label ? { label } : {}),
+          ...(hint ? { hint } : {}),
         },
       ];
     }

@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatMinutes } from '../../../shared/lib/format.js';
+import { useActionBarCompact } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import {
   timerElapsedSeconds,
@@ -48,6 +49,7 @@ export function useElapsed(timer: RunningTimer | null | undefined, dataUpdatedAt
  * на паузе — жёлтая плашка, время заморожено.
  */
 export function TaskTimerButton({ task }: { task: TaskDetail }) {
+  const compact = useActionBarCompact();
   const { data: timer, dataUpdatedAt } = useRunningTimer();
   const start = useStartTimer(task.id);
   const pause = usePauseTimer();
@@ -89,13 +91,14 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
           else if (pausedHere) resume.mutate();
           else start.mutate();
         }}
-        title={mainLabel}
+        title={compact ? `${mainLabel}: ${text}` : mainLabel}
         aria-label={mainLabel}
         className={cn(
           'inline-flex h-full items-center gap-2 border border-transparent text-sm font-medium outline-none transition-[color,background-color,border-color,box-shadow,padding,opacity,filter] duration-200 ease-out focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+          compact ? 'w-9 justify-center gap-0 px-0' : activeHere ? 'pr-2 pl-2' : 'px-2.5',
           activeHere
-            ? 'rounded-l-md pr-2 pl-2 hover:brightness-110'
-            : 'rounded-md bg-muted/50 px-2.5 text-muted-foreground hover:bg-accent hover:text-foreground',
+            ? 'rounded-l-md hover:brightness-110'
+            : 'rounded-md bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
         )}
       >
         <span className="relative block size-4 shrink-0">
@@ -113,23 +116,25 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
             )}
           />
         </span>
-        <span
-          style={{ width: `${text.length}ch` }}
-          className="relative overflow-hidden font-mono text-label-sm whitespace-nowrap tabular-nums transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
-        >
-          <span className={cn('transition-opacity duration-200', activeHere && 'opacity-0')}>
-            {spent}
-          </span>
+        {compact ? null : (
           <span
-            className={cn(
-              'absolute top-0 left-0 transition-opacity duration-200',
-              !activeHere && 'opacity-0',
-              pausedHere && 'opacity-60',
-            )}
+            style={{ width: `${text.length}ch` }}
+            className="relative overflow-hidden font-mono text-label-sm whitespace-nowrap tabular-nums transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
           >
-            {elapsed || lastTick.current || '00:00:00'}
+            <span className={cn('transition-opacity duration-200', activeHere && 'opacity-0')}>
+              {spent}
+            </span>
+            <span
+              className={cn(
+                'absolute top-0 left-0 transition-opacity duration-200',
+                !activeHere && 'opacity-0',
+                pausedHere && 'opacity-60',
+              )}
+            >
+              {elapsed || lastTick.current || '00:00:00'}
+            </span>
           </span>
-        </span>
+        )}
       </button>
       {activeHere ? (
         <button
@@ -138,7 +143,10 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
           onClick={() => stop.mutate()}
           title={ui.tasks.timer.stop}
           aria-label={ui.tasks.timer.stop}
-          className="inline-flex h-full items-center rounded-r-md border border-transparent pr-2.5 pl-1.5 outline-none transition-[filter,opacity] duration-200 hover:brightness-110 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:opacity-50"
+          className={cn(
+            'inline-flex h-full items-center rounded-r-md border border-transparent outline-none transition-[filter,opacity] duration-200 hover:brightness-110 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:opacity-50',
+            compact ? 'w-8 justify-center px-0' : 'pr-2.5 pl-1.5',
+          )}
         >
           <Square className="size-3" strokeWidth={1.75} fill="currentColor" />
         </button>

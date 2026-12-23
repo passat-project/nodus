@@ -317,7 +317,11 @@ SET last_seq = last_seq + n RETURNING` в транзакции отправки 
   текущем `last_seq` (и `last_read_at`/`last_feed_read_at = now()`), а в той же
   транзакции под локом `FOR UPDATE` в «Общий чат» (и только в него) пишется
   тихое системное сообщение `company_member_joined` (`unread_quiet` —
-  серая точка в списке и `unreadSummary` без пушей и колокольчика); при
+  серая точка в списке и `unreadSummary` без пушей и колокольчика; агрегаты
+  `unreadSummary`, `projectListAggregates`, `spaceSummary` и `noProjectAggregate`
+  исключают `unread_quiet` у закрытых задач/писем `entity_closed = true` через
+  `NOT_CLOSED_ENTITY_QUIET_SQL`, чтобы скрытые по #1511 тихие переходы не
+  зажигали фантомную серую точку); при
   `USER_DEACTIVATED` / `USER_DELETED` сотрудник исключается тихо без
   системного лога. Обычный
   ручной канал БЕЗ проекта (`systemKey = null`, «Новости компании» не он)

@@ -37,6 +37,29 @@ function Probe({
       <a href="/login">вход</a>
       <a href="mailto:office@nodus.by">почта</a>
       <a href="#content">якорь</a>
+      <a
+        href="/projects"
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+      >
+        внутренняя-стоп
+      </a>
+      <a
+        href="https://example.com/chat"
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+      >
+        внешняя-стоп
+      </a>
+      <a
+        href="/company/kb/pages/11111111-1111-4111-8111-111111111111"
+        data-link-handled="self"
+        onClick={(e) => e.preventDefault()}
+      >
+        своя-ссылка
+      </a>
     </div>
   );
 }
@@ -155,5 +178,42 @@ describe('useLinkInterception', () => {
     mount();
 
     expect(fireEvent.click(screen.getByText('якорь'))).toBe(true);
+  });
+
+  it('десктоп: ссылки с React stopPropagation() (UrlLink/RichTextView) всё равно перехватываются в capture-фазе', () => {
+    const openExternal = vi.fn(async () => undefined);
+    setDesktop(openExternal);
+    const { navigate } = mount();
+
+    expect(fireEvent.click(screen.getByText('внутренняя-стоп'))).toBe(false);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/projects');
+    expect(fireEvent.click(screen.getByText('внешняя-стоп'))).toBe(false);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/chat');
+  });
+
+  it('десктоп: self-handled ссылки (БЗ, чипы, ассистент) не перехватываются на обычном клике, но Ctrl/средний клик открывает вкладку', () => {
+    setDesktop(vi.fn(async () => undefined));
+    const { navigate } = mount();
+    const selfLink = screen.getByText('своя-ссылка');
+
+    expect(fireEvent.click(selfLink)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(openInNewTab).not.toHaveBeenCalled();
+
+    expect(fireEvent.click(selfLink, { ctrlKey: true })).toBe(false);
+    expect(openInNewTab).toHaveBeenCalledWith(
+      '/company/kb/pages/11111111-1111-4111-8111-111111111111',
+    );
+  });
+
+  it('Alt+клик не перехватывается (остаётся нативным действием браузера/десктопа)', () => {
+    const openExternal = vi.fn(async () => undefined);
+    setDesktop(openExternal);
+    const { navigate } = mount();
+
+    expect(fireEvent.click(screen.getByText('внутренняя-стоп'), { altKey: true })).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(openInNewTab).not.toHaveBeenCalled();
   });
 });

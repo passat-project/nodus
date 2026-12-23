@@ -16,12 +16,26 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@nodus/ui/components/tooltip';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@nodus/ui/components/hover-card';
 
 import { SidePanel } from './side-panel.js';
 
 // jsdom не реализует scrollIntoView, вызываемый Radix Select при открытии (gotcha frontend.md).
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = vi.fn();
+}
+if (typeof ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
 }
 
 afterEach(cleanup);
@@ -75,6 +89,22 @@ function PanelWithOverlays({
           <DropdownMenuItem>Пункт меню</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <TooltipProvider delayDuration={0}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button">Открыть подсказку</button>
+          </TooltipTrigger>
+          <TooltipContent>Текст подсказки</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+
+      <HoverCard openDelay={0} closeDelay={0}>
+        <HoverCardTrigger asChild>
+          <button type="button">Открыть карточку</button>
+        </HoverCardTrigger>
+        <HoverCardContent>Содержимое карточки</HoverCardContent>
+      </HoverCard>
     </SidePanel>
   );
 }
@@ -120,5 +150,27 @@ describe('SidePanel: скрытие вложенных поповеров и с�
 
     rerender(<PanelWithOverlays open={false} onControlledChange={onControlledChange} />);
     expect(screen.queryByRole('menuitem', { name: 'Пункт меню' })).toBeNull();
+  });
+
+  it('закрывает Tooltip внутри SidePanel при закрытии панели (#1544)', async () => {
+    const { rerender } = render(<PanelWithOverlays open onControlledChange={vi.fn()} />);
+    const trigger = screen.getByRole('button', { name: 'Открыть подсказку' });
+    fireEvent.focus(trigger);
+
+    expect(await screen.findByText('Текст подсказки')).toBeTruthy();
+
+    rerender(<PanelWithOverlays open={false} onControlledChange={vi.fn()} />);
+    expect(screen.queryByText('Текст подсказки')).toBeNull();
+  });
+
+  it('закрывает HoverCard внутри SidePanel при закрытии панели (#1544)', async () => {
+    const { rerender } = render(<PanelWithOverlays open onControlledChange={vi.fn()} />);
+    const trigger = screen.getByRole('button', { name: 'Открыть карточку' });
+    fireEvent.focus(trigger);
+
+    expect(await screen.findByText('Содержимое карточки')).toBeTruthy();
+
+    rerender(<PanelWithOverlays open={false} onControlledChange={vi.fn()} />);
+    expect(screen.queryByText('Содержимое карточки')).toBeNull();
   });
 });

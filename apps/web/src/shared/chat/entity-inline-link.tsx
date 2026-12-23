@@ -96,6 +96,7 @@ export function EntityInlineLink({
     <a
       href={href}
       data-slot="entity-inline-link"
+      data-link-handled="self"
       aria-label={title}
       onClick={(event) => {
         if (

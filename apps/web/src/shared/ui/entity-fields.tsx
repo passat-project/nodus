@@ -105,6 +105,12 @@ export function FieldRow({
         '-mx-2 flex rounded-md px-2 py-2 transition-colors hover:bg-accent/40',
         stacked ? 'flex-col items-stretch gap-1' : 'items-center gap-3',
         !stacked && (stackedBelow ? 'flex-nowrap' : 'flex-wrap'),
+        // Узкая панель карточки (порог 21rem контейнера): метка сверху, значение
+        // под ней на всю ширину — иначе в диапазоне ~19–21rem значение сжимается
+        // до нескольких пикселей и обрезается, оставаясь «вторым столбцом» (#1539).
+        !stacked &&
+          !stackedBelow &&
+          '@max-[21rem]:flex-col @max-[21rem]:items-stretch @max-[21rem]:gap-1',
         stackedBelow && '@max-[22rem]:flex-col @max-[22rem]:items-stretch @max-[22rem]:gap-1',
         wide && 'items-start @min-[55rem]:col-span-2',
       )}
@@ -116,6 +122,7 @@ export function FieldRow({
           // вместо горизонтальной прокрутки всей колонки (#948).
           'flex min-w-0 shrink items-center gap-2 text-xs font-medium text-muted-foreground',
           stacked ? 'w-full' : 'w-44',
+          !stacked && !stackedBelow && '@max-[21rem]:w-full',
           stackedBelow && '@max-[22rem]:w-full',
           wide && 'min-h-7',
         )}
@@ -149,6 +156,7 @@ export function FieldRow({
           // (#948). На нормальной ширине минимум 10rem держит перенос
           // значения под метку.
           stacked ? 'w-full' : 'min-w-[10rem] flex-1',
+          !stacked && !stackedBelow && '@max-[21rem]:w-full',
           // Employee-профиль (#814): своя ступень — ниже 22rem stacked, поэтому
           // правило 21rem не срабатывает раньше явного порога.
           stackedBelow ? '@max-[22rem]:w-full @max-[22rem]:min-w-0' : '@max-[21rem]:min-w-0',

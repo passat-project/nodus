@@ -4,10 +4,10 @@ import * as React from 'react';
 const OverlayScopeContext = React.createContext<boolean>(true);
 
 /**
- * Область видимости всплывающих слоёв (`Popover`, `Select`, `DropdownMenu`).
- * Когда `active` становится `false` (например, сворачивается `SidePanel`, чьё
+ * Область видимости всплывающих слоёв (`Popover`, `Select`, `DropdownMenu`,
+ * `Tooltip`, `HoverCard`). Когда `active` становится `false` (например, сворачивается `SidePanel`, чьё
  * содержимое остаётся смонтированным в DOM ради плавной анимации ширины), все
- * порталы внутри области мгновенно закрываются и не остаются висеть поверх экрана (#1380).
+ * порталы внутри области мгновенно закрываются и не остаются висеть поверх экрана (#1380, #1544).
  */
 export function OverlayScope({ active, children }: { active: boolean; children: React.ReactNode }) {
   return React.createElement(OverlayScopeContext.Provider, { value: active }, children);
