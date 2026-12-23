@@ -20,6 +20,7 @@ describe('ProcessTypeFormCleanerProvider (#646)', () => {
     const { provider, eventBus, tx } = make();
     tx.$queryRaw
       .mockResolvedValueOnce([{ id: 'w-1' }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: 't-1', name: 'Стандартный' }]);
 
     const changed = await provider.removeFieldFromCreationForms(
@@ -39,18 +40,21 @@ describe('ProcessTypeFormCleanerProvider (#646)', () => {
 
   it('идемпотентен: нет слота — нет события и изменений', async () => {
     const { provider, eventBus, tx } = make();
-    tx.$queryRaw.mockResolvedValueOnce([]);
+    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
     const changed = await provider.removeFieldFromCreationForms('field-1', null, tx as never);
 
     expect(changed).toEqual([]);
     expect(eventBus.emit).not.toHaveBeenCalled();
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
   });
 
   it('событие не эмитится, если у маршрута нет типа процесса', async () => {
     const { provider, eventBus, tx } = make();
-    tx.$queryRaw.mockResolvedValueOnce([{ id: 'w-1' }]).mockResolvedValueOnce([]);
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ id: 'w-1' }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
 
     const changed = await provider.removeFieldFromCreationForms('field-1', 'actor-1', tx as never);
 
