@@ -41,17 +41,20 @@ describe('UrgentRepeatWorker.remind', () => {
   const txRunner = { run: vi.fn((cb: (tx: string) => unknown) => cb(TX)) };
   const eventBus = { emit: vi.fn() };
   const repeats = { reenqueue: vi.fn() };
+  const users = { filterActiveUserIds: vi.fn() };
   let worker: UrgentRepeatWorker;
 
   beforeEach(() => {
     vi.clearAllMocks();
     repo.findRaw.mockResolvedValue(row());
+    users.filterActiveUserIds.mockResolvedValue([USER]);
     worker = new UrgentRepeatWorker(
       repo as never,
       txRunner as never,
       eventBus as never,
       repeats as never,
       { setContext: vi.fn(), warn: vi.fn() } as never,
+      users as never,
     );
   });
 
@@ -76,6 +79,15 @@ describe('UrgentRepeatWorker.remind', () => {
   it('C3: прочтение (вход в чат) — стоп повторов', async () => {
     repo.findRaw.mockResolvedValue(row({ repeats_stopped_at: new Date() }));
     expect(await worker.remind(NOTIF_ID)).toBe('stop');
+  });
+
+  it('#1786: уволенный получатель — стоп по БД без эмита и перепланирования', async () => {
+    users.filterActiveUserIds.mockResolvedValue([]);
+    expect(await worker.remind(NOTIF_ID)).toBe('stop');
+    expect(users.filterActiveUserIds).toHaveBeenCalledWith([USER]);
+    expect(repo.markRepeatsStopped).toHaveBeenCalledWith(NOTIF_ID);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(repeats.reenqueue).not.toHaveBeenCalled();
   });
 
   it('C4: потолок времени — стоп, строка остаётся непрочитанной', async () => {
