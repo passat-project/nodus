@@ -1,4 +1,13 @@
-import { Archive, LogIn, LogOut, MoreHorizontal, Pencil, RotateCcw, UserCog } from 'lucide-react';
+import {
+  Archive,
+  LogIn,
+  LogOut,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  RotateCcw,
+  UserCog,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -10,9 +19,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useJoinProject, useLeaveProject } from '../api/project-member-mutations.js';
 import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations.js';
+import { useTogglePinProject } from '../api/project-pin-mutations.js';
 import { ProjectArchiveDialog } from './project-archive-dialog.js';
 import { ProjectEditDialog } from './project-edit-dialog.js';
 import { ProjectTransferDialog } from './project-transfer-dialog.js';
@@ -29,12 +40,15 @@ import { ProjectTransferDialog } from './project-transfer-dialog.js';
 export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
   const archive = useArchiveProject();
   const unarchive = useUnarchiveProject();
+  const togglePin = useTogglePinProject();
   const join = useJoinProject(project.id);
   const leave = useLeaveProject(project.id);
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
 
+  const pinned = Boolean(project.isPinned);
+  const pinLabel = pinned ? ui.projects.unpinProject : ui.projects.pinProject;
   const hasArchiveAction = project.access.canArchive || project.access.canUnarchive;
   const hasMembershipAction = project.access.canJoin || project.access.canLeave;
   const hasMenu = hasArchiveAction || project.access.canTransfer || hasMembershipAction;
@@ -52,6 +66,23 @@ export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
           </span>
         </span>
       ) : null}
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-pressed={pinned}
+        onClick={() => togglePin.mutate({ id: project.id, pinned: !pinned })}
+        aria-label={pinLabel}
+        title={pinLabel}
+        className={cn(
+          pinned
+            ? 'text-primary hover:text-primary'
+            : 'text-muted-foreground hover:text-foreground',
+        )}
+      >
+        <Pin className={cn('size-[0.7rem]', pinned && 'fill-current')} strokeWidth={1.75} />
+      </Button>
 
       {project.access.canManage ? (
         <Button

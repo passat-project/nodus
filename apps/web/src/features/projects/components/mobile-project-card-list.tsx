@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Calendar, FolderKanban, Lock } from 'lucide-react';
+import { Calendar, FolderKanban, Lock, Pin } from 'lucide-react';
 import { ui, type ProjectListItem } from '@nodus/contracts';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -26,6 +26,8 @@ export interface MobileProjectCardListProps {
   onLoadMore: () => void;
   /** Открытие карточки проекта. */
   onOpenProject: (projectId: string) => void;
+  /** Переключение личного закрепления проекта («скрепка»). */
+  onTogglePin?: (project: ProjectListItem) => void;
   /** Заголовок пустого состояния. */
   emptyTitle: string;
 }
@@ -42,6 +44,7 @@ export function MobileProjectCardList({
   isFetchingNextPage,
   onLoadMore,
   onOpenProject,
+  onTogglePin,
   emptyTitle,
 }: MobileProjectCardListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -84,19 +87,31 @@ export function MobileProjectCardList({
         {projects.map((project) => {
           const hasRole = primaryProjectRole(project.myMembership) !== null;
           const hasFooter = Boolean(project.manager || hasRole || project.endDate);
+          const pinned = Boolean(project.isPinned);
+          const pinLabel = pinned ? ui.projects.unpinProject : ui.projects.pinProject;
           return (
-            <button
+            <article
               key={project.id}
-              type="button"
-              onClick={() => onOpenProject(project.id)}
-              className="relative flex min-h-[68px] w-full flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60"
+              className={cn(
+                'relative flex min-h-[68px] w-full flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60',
+                pinned && 'bg-muted/25',
+              )}
             >
+              <button
+                type="button"
+                aria-label={project.name}
+                onClick={() => onOpenProject(project.id)}
+                className="absolute inset-0 cursor-pointer rounded-[14px] focus-visible:outline-2 focus-visible:outline-ring"
+              />
               <span
                 aria-hidden
-                className={cn('absolute inset-y-0 left-0 w-[4px]', identityTone[project.color].dot)}
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 left-0 w-[4px]',
+                  identityTone[project.color].dot,
+                )}
               />
-              {/* Верхняя строка: иконка, шифр/портфель, замок секретности и статус */}
-              <div className="flex min-w-0 items-center justify-between gap-2">
+              {/* Верхняя строка: иконка, шифр/портфель, замок секретности, скрепка и статус */}
+              <div className="pointer-events-none relative flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ProjectIdentityIcon color={project.color} className="size-5 shrink-0" />
                   {project.code ? (
@@ -120,18 +135,43 @@ export function MobileProjectCardList({
                       className="size-3.5 shrink-0 text-muted-foreground"
                     />
                   ) : null}
+                  {onTogglePin ? (
+                    <button
+                      type="button"
+                      aria-label={pinLabel}
+                      aria-pressed={pinned}
+                      title={pinLabel}
+                      onClick={() => onTogglePin(project)}
+                      className={cn(
+                        'pointer-events-auto relative z-10 inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                        pinned
+                          ? 'text-primary hover:bg-accent'
+                          : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      )}
+                    >
+                      <Pin className={cn('size-3', pinned && 'fill-current')} strokeWidth={1.75} />
+                    </button>
+                  ) : pinned ? (
+                    <span
+                      className="inline-flex shrink-0 items-center text-primary"
+                      aria-label={ui.projects.pinnedLabel}
+                      title={ui.projects.pinnedLabel}
+                    >
+                      <Pin className="size-3 fill-current" strokeWidth={1.75} aria-hidden />
+                    </span>
+                  ) : null}
                 </div>
                 <ProjectStatusChip project={project} />
               </div>
 
               {/* Название проекта */}
-              <p className="order-first text-[17px] leading-snug font-semibold tracking-tight text-foreground wrap-anywhere">
+              <p className="pointer-events-none relative order-first text-[17px] leading-snug font-semibold tracking-tight text-foreground wrap-anywhere">
                 {project.name}
               </p>
 
               {/* Нижняя строка: руководитель, роль и срок — скрываем, если пустая. */}
               {hasFooter ? (
-                <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
+                <div className="pointer-events-none relative flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
                   {project.manager ? (
                     <span className="flex min-w-0 flex-1 items-center gap-1.5">
                       <PersonAvatar
@@ -159,7 +199,7 @@ export function MobileProjectCardList({
                   </div>
                 </div>
               ) : null}
-            </button>
+            </article>
           );
         })}
       </div>

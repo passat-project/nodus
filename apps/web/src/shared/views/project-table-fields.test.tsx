@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { CustomFieldDefinition, CustomFieldRef, ProjectListItem } from '@nodus/contracts';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ui,
+  type CustomFieldDefinition,
+  type CustomFieldRef,
+  type ProjectListItem,
+} from '@nodus/contracts';
 
 import type { AttributeRow } from '../custom-fields/attribute-carrier.js';
 
@@ -185,5 +190,29 @@ describe('makeProjectTableFields: атрибутные колонки (#632, Р9
         (f) => f.group === 'attributes',
       ),
     ).toBe(false);
+  });
+});
+
+describe('makeProjectTableFields: скрепка закрепления проекта', () => {
+  it('рендерит кнопку закрепления, не всплывает кликом и отражает состояние isPinned', () => {
+    const onTogglePin = vi.fn();
+    const onRowClick = vi.fn();
+    const nameCol = makeProjectTableFields({ onTogglePin }).find((f) => f.id === 'name')!;
+    const pinnedProject = projectOf({ isPinned: true, pinnedAt: '2026-12-23T12:00:00.000Z' });
+
+    render(<div onClick={onRowClick}>{nameCol.render(pinnedProject)}</div>);
+
+    const button = screen.getByRole('button', { name: ui.projects.unpinProject });
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(button);
+    expect(onTogglePin).toHaveBeenCalledWith(pinnedProject);
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('без onTogglePin показывает только тихий индикатор закреплённого проекта', () => {
+    const nameCol = makeProjectTableFields().find((f) => f.id === 'name')!;
+    render(<span>{nameCol.render(projectOf({ isPinned: true }))}</span>);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByLabelText(ui.projects.pinnedLabel)).toBeTruthy();
   });
 });

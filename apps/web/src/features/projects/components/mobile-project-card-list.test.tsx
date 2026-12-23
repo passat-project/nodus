@@ -65,4 +65,26 @@ describe('MobileProjectCardList', () => {
     );
     expect(screen.getByText('Проектов не найдено')).toBeTruthy();
   });
+
+  it('скрепка на мобильной карточке переключает закрепление без открытия карточки', () => {
+    const onOpenProject = vi.fn();
+    const onTogglePin = vi.fn();
+    const pinnedProject = makeProject({ isPinned: true });
+    render(
+      <MobileProjectCardList
+        projects={[pinnedProject]}
+        isLoading={false}
+        onLoadMore={vi.fn()}
+        onOpenProject={onOpenProject}
+        onTogglePin={onTogglePin}
+        emptyTitle="Проектов нет"
+      />,
+    );
+
+    const pinButton = screen.getByRole('button', { name: 'Открепить проект' });
+    expect(pinButton.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(pinButton);
+    expect(onTogglePin).toHaveBeenCalledWith(pinnedProject);
+    expect(onOpenProject).not.toHaveBeenCalled();
+  });
 });
