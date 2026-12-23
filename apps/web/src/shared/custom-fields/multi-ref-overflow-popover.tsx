@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { CustomFieldRef, CustomFieldType } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -108,16 +108,14 @@ export function MultiRefOverflowPopover({
     setSearch('');
   };
 
-  const needle = search.trim().toLowerCase();
-  const filteredIds = needle
-    ? ids.filter((id) => {
-        const ref = refs.get(id);
-        return (
-          refLabelOf(ref).toLowerCase().includes(needle) ||
-          (ref?.hint ?? '').toLowerCase().includes(needle)
-        );
-      })
-    : ids;
+  // Фильтруем выбранные ссылки с fallback по раскладке клавиатуры.
+  const filteredIds = filterWithLayoutFallback(ids, search, (id, needle) => {
+    const ref = refs.get(id);
+    return (
+      refLabelOf(ref).toLowerCase().includes(needle) ||
+      (ref?.hint ?? '').toLowerCase().includes(needle)
+    );
+  });
 
   return (
     <Popover

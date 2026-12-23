@@ -6,7 +6,12 @@
  */
 
 import type { ChatMessage, UserListItem, UserRef } from '@nodus/contracts';
-import { CHAT_SYSTEM_AUTHOR_ID, MENTION_ALL_ID, ui } from '@nodus/contracts';
+import {
+  CHAT_SYSTEM_AUTHOR_ID,
+  MENTION_ALL_ID,
+  filterWithLayoutFallback,
+  ui,
+} from '@nodus/contracts';
 
 /** Кандидат автокомплита: участник беседы, сотрудник справочника или
  *  спец-кандидат «Все» (#224). */
@@ -133,9 +138,10 @@ export function extractThreadMentionAuthors(
 /** Слияние кандидатов: «Все» закреплено первой строкой (показ при пустом
  *  запросе или вводе «все»), затем публичные авторы треда (автор поста,
  *  затем свежие авторы ответов — #1753, без скрытых «Следить»), затем
- *  остальные участники беседы (по подстроке query, без регистра), затем
- *  сотрудники поиска справочника, не-участники — с пометкой; дедуп по id,
- *  лимит списка. Пока страницы состава не догружены (`membersSettled === false`),
+ *  остальные участники беседы (по подстроке query, без регистра и с
+ *  поддержкой автосмены раскладки #1807), затем сотрудники поиска
+ *  справочника, не-участники — с пометкой; дедуп по id, лимит списка.
+ *  Пока страницы состава не догружены (`membersSettled === false`),
  *  ставим `membershipPending`, чтобы не мигать ложной плашкой «не в беседе».
  *  Себя не предлагаем: сервер пингует только ≠ автора (канон Slack). */
 export function mergeMentionCandidates(
@@ -148,16 +154,18 @@ export function mergeMentionCandidates(
     membersSettled?: boolean;
   },
 ): MentionCandidate[] {
-  const byId = new Map<string, MentionCandidate>();
-  const lower = query.toLowerCase();
-  const matches = (name: string) => name.toLowerCase().includes(lower);
+  interface CandidateEntry {
+    candidate: MentionCandidate;
+    email?: string;
+    isAll?: boolean;
+  }
+  const byId = new Map<string, CandidateEntry>();
   const membersSettled = opts?.membersSettled ?? true;
   const memberIds = new Set(members.map((m) => m.id));
 
   // «Все» (#224): первая строка панели — канал Slack @channel.
-  const allLabel = ui.chat.mentionAllLabel.toLowerCase();
-  if (lower.length === 0 || allLabel.startsWith(lower)) {
-    byId.set(MENTION_ALL_ID, {
+  byId.set(MENTION_ALL_ID, {
+    candidate: {
       id: MENTION_ALL_ID,
       displayName: ui.chat.mentionAllLabel,
       positionName: ui.chat.mentionAllNote,
@@ -165,63 +173,76 @@ export function mergeMentionCandidates(
       avatarUrl: null,
       inConversation: true,
       isAll: true,
-    });
-  }
+    },
+    isAll: true,
+  });
 
   // Публичные авторы треда (#1753): автор корня и авторы ответов — сразу сверху,
   // даже пока страницы состава >100 участников ещё догружаются.
   for (const author of opts?.threadAuthors ?? []) {
     if (author.id === meId || byId.has(author.id)) continue;
     if (author.status === 'deactivated' || author.status === 'invited') continue;
-    if (!matches(author.displayName)) continue;
     const isMember = memberIds.has(author.id);
     if (!isMember && membersSettled) continue;
     byId.set(author.id, {
-      id: author.id,
-      displayName: author.displayName,
-      positionName: null,
-      departmentName: null,
-      avatarUrl: author.avatarUrl,
-      inConversation: isMember,
-      ...(isMember ? null : { membershipPending: true }),
+      candidate: {
+        id: author.id,
+        displayName: author.displayName,
+        positionName: null,
+        departmentName: null,
+        avatarUrl: author.avatarUrl,
+        inConversation: isMember,
+        ...(isMember ? null : { membershipPending: true }),
+      },
     });
   }
 
   for (const member of members) {
     if (member.id === meId || byId.has(member.id)) continue;
     if (member.status === 'deactivated' || member.status === 'invited') continue;
-    if (!matches(member.displayName)) continue;
     byId.set(member.id, {
-      id: member.id,
-      displayName: member.displayName,
-      positionName: null,
-      departmentName: null,
-      avatarUrl: member.avatarUrl,
-      inConversation: true,
+      candidate: {
+        id: member.id,
+        displayName: member.displayName,
+        positionName: null,
+        departmentName: null,
+        avatarUrl: member.avatarUrl,
+        inConversation: true,
+      },
     });
   }
   for (const person of directory) {
     if (person.status !== 'active') continue;
     const existing = byId.get(person.id);
     if (existing) {
-      existing.positionName = person.positionName;
-      existing.departmentName = person.departmentName;
+      existing.candidate.positionName = person.positionName;
+      existing.candidate.departmentName = person.departmentName;
+      existing.email = person.email;
       continue;
     }
-    if (byId.size >= MENTION_CANDIDATES_MAX) continue;
     if (person.id === meId) continue;
-    if (!matches(person.displayName) && !matches(person.email)) continue;
     byId.set(person.id, {
-      id: person.id,
-      displayName: person.displayName,
-      positionName: person.positionName,
-      departmentName: person.departmentName,
-      avatarUrl: person.avatarUrl,
-      inConversation: false,
-      ...(membersSettled ? null : { membershipPending: true }),
+      candidate: {
+        id: person.id,
+        displayName: person.displayName,
+        positionName: person.positionName,
+        departmentName: person.departmentName,
+        avatarUrl: person.avatarUrl,
+        inConversation: false,
+        ...(membersSettled ? null : { membershipPending: true }),
+      },
+      email: person.email,
     });
   }
-  return [...byId.values()].slice(0, MENTION_CANDIDATES_MAX);
+
+  const allLabel = ui.chat.mentionAllLabel.toLowerCase();
+  const filtered = filterWithLayoutFallback([...byId.values()], query, (entry, needle) => {
+    if (entry.isAll) return allLabel.startsWith(needle);
+    if (entry.candidate.displayName.toLowerCase().includes(needle)) return true;
+    return entry.email ? entry.email.toLowerCase().includes(needle) : false;
+  });
+
+  return filtered.slice(0, MENTION_CANDIDATES_MAX).map((entry) => entry.candidate);
 }
 
 /** Кандидатов в панели автокомплита — до 20 (как лимит запроса справочника),

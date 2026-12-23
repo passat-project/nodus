@@ -34,10 +34,7 @@ const PROCESSES_SIDEBAR_DEFAULT_WIDTH = 400;
 const PROCESSES_SIDEBAR_MIN_WIDTH = 280;
 const PROCESSES_SIDEBAR_MAX_WIDTH = 520;
 
-/** Поиск по названию одного типа: пустой запрос пропускает всё. */
-function nameMatches(name: string, query: string): boolean {
-  return query === '' || name.toLowerCase().includes(query);
-}
+import { filterUnifiedTypes } from './unified-type-filter.js';
 
 export interface UnifiedTypeListProps {
   processTypes: ProcessType[];
@@ -85,66 +82,29 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
   const archiveType = useArchiveProcessType(true);
   const restoreType = useArchiveProcessType(false);
 
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   const isOpen = (id: string) => (q ? true : !collapsed[id]);
   const toggle = (id: string) => setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
 
-  const aliveProjects = useMemo(
-    () => projectTypes.filter((type) => type.archivedAt === null && nameMatches(type.name, q)),
-    [projectTypes, q],
-  );
-  const archivedProjects = useMemo(
-    () => projectTypes.filter((type) => type.archivedAt !== null && nameMatches(type.name, q)),
-    [projectTypes, q],
-  );
-  const aliveTasks = useMemo(
-    () =>
-      processTypes.filter((t) => t.category === 'task' && !t.archivedAt && nameMatches(t.name, q)),
-    [processTypes, q],
-  );
-  // Письма — двумя группами по направлению (#463): «Входящее» и
-  // «Информационное» — разные типы одной оси, а не разные сущности.
-  const aliveIncoming = useMemo(
-    () =>
-      processTypes.filter(
-        (t) =>
-          t.category === 'letter' &&
-          t.direction === 'incoming' &&
-          !t.archivedAt &&
-          nameMatches(t.name, q),
-      ),
-    [processTypes, q],
-  );
-  const aliveOutgoing = useMemo(
-    () =>
-      processTypes.filter(
-        (t) =>
-          t.category === 'letter' &&
-          t.direction === 'outgoing' &&
-          !t.archivedAt &&
-          nameMatches(t.name, q),
-      ),
-    [processTypes, q],
-  );
-  const archivedProcess = useMemo(
-    () => processTypes.filter((t) => t.archivedAt !== null && nameMatches(t.name, q)),
-    [processTypes, q],
-  );
-  const aliveKinds = useMemo(
-    () => kinds.filter((kind) => kind.archivedAt === null && nameMatches(kind.name, q)),
-    [kinds, q],
-  );
-  const archivedKinds = useMemo(
-    () => kinds.filter((kind) => kind.archivedAt !== null && nameMatches(kind.name, q)),
-    [kinds, q],
+  // Единый поиск с fallback по раскладке для всех групп, «Без проекта» и архива (#1807).
+  const {
+    aliveProjects,
+    archivedProjects,
+    aliveTasks,
+    aliveIncoming,
+    aliveOutgoing,
+    archivedProcess,
+    aliveKinds,
+    archivedKinds,
+    noProjectMatch,
+  } = useMemo(
+    () => filterUnifiedTypes(projectTypes, processTypes, kinds, q),
+    [projectTypes, processTypes, kinds, q],
   );
   const metaProjects = useMemo(
     () => projectTypes.filter((type) => type.archivedAt === null),
     [projectTypes],
   );
-  // «Без проекта» — строка группы «Проекты», а не тип: под поиском она
-  // остаётся, только если найдена, и в счётчик группы не входит.
-  const noProjectMatch = nameMatches(ui.automation.entry.noProjectRow, q);
 
   const processRow = (type: ProcessType): ReactNode => (
     <ProcessTypeRow

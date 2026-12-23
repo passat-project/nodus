@@ -37,6 +37,8 @@ export class TaskChatController {
     @Param('taskId', new ZodValidationPipe(z.uuid())) taskId: string,
   ): Promise<ConversationListItem> {
     const conversationId = await this.taskChat.openForUser(taskId, user);
-    return this.conversations.item(conversationId, user.id);
+    // Передаём полный объект `user` (с `permissions`), чтобы `loadReadableConversationRow`
+    // корректно проверил `checkProjectFeedAccess` для читателей проекта (#1794).
+    return this.conversations.item(conversationId, user);
   }
 }

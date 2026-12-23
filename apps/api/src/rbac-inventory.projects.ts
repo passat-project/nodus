@@ -38,6 +38,7 @@ export const PROJECTS_WITHOUT_PERMISSION: Record<string, string> = {
   'PUT /projects/:id/scheme/layout':
     'визуальная раскладка схемы идущего проекта (#1376): та же проверка прав в сервисе — project.setup.manage или руководитель проекта (помощники не допускаются)',
   'GET /projects/:id/members': PROJECT_MEMBERSHIP,
+  'GET /projects/:id/external-task-members': PROJECT_MEMBERSHIP,
   'GET /projects/:id/transitions': PROJECT_VISIBILITY,
   'POST /projects/:id/transitions/:transitionId': PROJECT_VISIBILITY,
   'GET /projects/:id/actions': PROJECT_VISIBILITY,

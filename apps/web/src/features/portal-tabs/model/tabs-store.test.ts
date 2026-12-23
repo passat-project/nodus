@@ -22,6 +22,7 @@ function strip(): string {
 }
 
 function resetStore(): void {
+  usePortalTabsStore.getState().settlePendingNavigation();
   usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
 }
 

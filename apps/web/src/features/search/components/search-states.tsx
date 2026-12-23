@@ -1,8 +1,10 @@
-import { AlertTriangle, Clock, Search, SearchX, Sparkles } from 'lucide-react';
+import { AlertTriangle, Clock, Keyboard, Search, SearchX, Sparkles } from 'lucide-react';
 import type { SearchHint } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Skeleton } from '@nodus/ui/components/skeleton';
+
+import { MobileSmartSearchChip } from './mobile-search-controls.js';
 
 /** Скелетон выдачи при длительном (> 300 мс) ручном запуске умного поиска без скачка высоты. */
 export function SearchSemanticSkeleton() {
@@ -46,6 +48,46 @@ export function SearchDegradedBanner() {
       <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
       <span>{ui.search.mode.degradedBanner}</span>
     </div>
+  );
+}
+
+/** Компактная пометка при автоматическом переключении раскладки клавиатуры (#1807). */
+export function SearchLayoutBanner({ correctedQuery }: { correctedQuery: string }) {
+  return (
+    <div
+      role="status"
+      data-testid="search-layout-banner"
+      className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-muted/35 px-5 py-1.5 text-[12px] text-muted-foreground"
+    >
+      <Keyboard className="size-[0.8rem] shrink-0 text-muted-foreground/80" aria-hidden />
+      <span className="min-w-0 truncate">
+        {ui.search.layoutSwitchedPrefix}{' '}
+        <span className="font-medium text-foreground">«{correctedQuery}»</span>
+      </span>
+    </div>
+  );
+}
+
+/** Базовые классы окна корпоративного поиска Ctrl+K. */
+export const SEARCH_DIALOG_BASE_CLASS =
+  'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(660px_+_18.5rem),94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(660px_+_18.5rem),94vw)]';
+
+export const SEARCH_DIALOG_MOBILE_CLASS =
+  'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 shadow-none pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none';
+
+/** Контейнер статусных баннеров выдачи (деградация умного поиска и автосмена раскладки). */
+export function SearchStatusBanners({
+  showDegraded,
+  correctedQuery,
+}: {
+  showDegraded: boolean;
+  correctedQuery: string | null;
+}) {
+  return (
+    <>
+      {showDegraded ? <SearchDegradedBanner /> : null}
+      {correctedQuery ? <SearchLayoutBanner correctedQuery={correctedQuery} /> : null}
+    </>
   );
 }
 
@@ -150,7 +192,36 @@ export function SearchErrorState({ timeout, onRetry }: { timeout: boolean; onRet
   );
 }
 
-/** Подвал окна с подсказками клавиш (единожды на окно) и сводкой времени ответа. */
+/** Нижняя полоса окна поиска: мобильный чип «Умный поиск» или десктопный подвал. */
+export function SearchCommandFooter(props: {
+  isMobile: boolean;
+  canRunSmart: boolean;
+  smartActive: boolean;
+  smartLoading: boolean;
+  onRunSmart: () => void;
+  semanticAvailable: boolean;
+  total: number;
+  totalCapped: boolean;
+  tookMs: number | null;
+  hasQuery: boolean;
+}) {
+  return props.isMobile ? (
+    <MobileSmartSearchChip
+      available={props.canRunSmart}
+      active={props.smartActive}
+      loading={props.smartLoading}
+      onRun={props.onRunSmart}
+    />
+  ) : (
+    <SearchFooter
+      semanticAvailable={props.semanticAvailable}
+      total={props.total}
+      totalCapped={props.totalCapped}
+      tookMs={props.tookMs}
+      hasQuery={props.hasQuery}
+    />
+  );
+}
 export function SearchFooter({
   semanticAvailable,
   total,

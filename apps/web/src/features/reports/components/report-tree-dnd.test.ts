@@ -211,6 +211,19 @@ describe('report-tree-dnd', () => {
       const empty = filterReportTreeGroups(undefined, 'нет', false);
       expect(empty.hasAnyVisibleReports).toBe(false);
     });
+
+    it('при пустом прямом поиске переключает раскладку клавиатуры (#1807)', () => {
+      // «pfuhe» -> «загру»
+      const byLoad = filterReportTreeGroups(tree, 'pfuhe', false);
+      expect(byLoad.ownReports.map((r) => r.id)).toEqual(['r2']);
+      expect(byLoad.sharedWithMe).toEqual([]);
+
+      // «,.l;tn» -> «бюджет»
+      const byBudget = filterReportTreeGroups(tree, ',.l;tn', false);
+      expect(byBudget.ownReports.map((r) => r.id)).toEqual(['r1']);
+      expect(byBudget.sharedWithMe.map((r) => r.id)).toEqual(['r4']);
+      expect(byBudget.favoriteReports.map((r) => r.id)).toEqual(['r1', 'r4']);
+    });
   });
 
   describe('canMoveReport', () => {

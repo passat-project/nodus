@@ -64,10 +64,11 @@ describe('stripRichTextToPlain', () => {
 describe('escapePlainTextToMarkdown', () => {
   it('экранирует инженерные строки и сохраняет токены упоминаний', () => {
     const input =
-      '> 500 кПа\n- 150 мм\n2*3*4\n@[Иван](user:550e8400-e29b-41d4-a716-446655440000) проверь';
+      '> 500 кПа\n- 150 мм\n# 150 мм\n2*3*4\n@[Иван](user:550e8400-e29b-41d4-a716-446655440000) проверь';
     const escaped = escapePlainTextToMarkdown(input);
     expect(escaped).toContain('\\> 500 кПа');
     expect(escaped).toContain('\\- 150 мм');
+    expect(escaped).toContain('\\# 150 мм');
     expect(escaped).toContain('2\\*3\\*4');
     expect(escaped).toContain('@[Иван](user:550e8400-e29b-41d4-a716-446655440000)');
   });
@@ -122,11 +123,16 @@ describe('stripRichTextToPlain — безопасность и линейная 
     expect(stripRichTextToPlain('A | B\n--- | ---\n1 | 2')).toBe('A B 1 2');
   });
 
-  it('снимает экранирование ведущего плюса без потери знака и без слэша (#1753)', () => {
+  it('снимает экранирование ведущего плюса и # без потери знака и без слэша (#1753, #1790)', () => {
     expect(stripRichTextToPlain('\\+ ещё момент')).toBe('+ ещё момент');
     expect(stripRichTextToPlain('\\+ добавить\nвторая строка')).toBe('+ добавить вторая строка');
     expect(stripRichTextToPlain('> + ещё момент'.replace('+', '\\+'))).toBe('+ ещё момент');
     expect(stripRichTextToPlain('> > \\+ вложенная цитата')).toBe('+ вложенная цитата');
+    expect(stripRichTextToPlain('\\# Заголовок')).toBe('# Заголовок');
+    expect(stripRichTextToPlain('\\## Два')).toBe('## Два');
+    expect(stripRichTextToPlain('> \\# В цитате')).toBe('# В цитате');
     expect(stripRichTextKeepLines('\\+ ещё момент')).toBe('+ ещё момент');
+    expect(stripRichTextKeepLines('\\# Заголовок')).toBe('# Заголовок');
+    expect(stripRichTextKeepLines('\\## Два')).toBe('## Два');
   });
 });

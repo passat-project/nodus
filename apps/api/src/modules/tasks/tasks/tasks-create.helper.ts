@@ -14,6 +14,7 @@ import { audienceIds } from '../access/task-access.js';
 import type { ParticipantRows } from './task-create.tx.js';
 import { participantRows } from './task-create.mapper.js';
 import type { TaskCreationScope } from './task-creation-scope.service.js';
+import { filterActiveTaskAudience } from './task-project-move.guard.js';
 import type { TaskListRow } from './task-row.js';
 
 /** Вспомогательные функции подготовки места создания и публикации удаления задачи в `TasksService`. */
@@ -124,11 +125,14 @@ export async function inheritParentAndValidateCreateTarget(params: {
     if (body.projectId !== input.projectId) {
       await projects.assertTaskProjectVisible(user, body.projectId);
     }
-    await projects.assertMembersAllowed(body.projectId, [
-      user.id,
-      assigneeId,
-      ...participants.map((p) => p.userId),
-    ]);
+    // Право привлекать внешних участников в задачу закрытого проекта (#1794):
+    // только рабочий участник проекта или `project.manage`.
+    const taskMemberIds = [user.id, assigneeId, ...participants.map((p) => p.userId)];
+    if (projects.assertTaskMembersAllowed) {
+      await projects.assertTaskMembersAllowed(user, body.projectId, taskMemberIds);
+    } else {
+      await projects.assertMembersAllowed(body.projectId, taskMemberIds);
+    }
   }
   if (body.nodeId) {
     if (!body.projectId) {
@@ -149,16 +153,18 @@ export async function inheritParentAndValidateCreateTarget(params: {
   return { body, assigneeId, participants };
 }
 
-/** Публикует доменное событие удаления задачи `task.deleted` со всей аудиторией и ролями (#1545). */
+/** Публикует доменное событие удаления задачи `task.deleted` со всей аудиторией и ролями (#1545, #1794). */
 export async function emitTaskDeletedEvent(params: {
   eventBus: EventBus;
+  projects: ProjectReader;
   tx: TransactionClient;
   actorId: string;
   taskId: string;
   row: TaskListRow;
   parentAudience: readonly string[];
 }): Promise<void> {
-  const { eventBus, tx, actorId, taskId, row, parentAudience } = params;
+  const { eventBus, projects, tx, actorId, taskId, row, parentAudience } = params;
+  const audience = await filterActiveTaskAudience(projects, row, audienceIds(row), tx);
   await eventBus.emit(
     tx,
     TASK_EVENTS.DELETED,
@@ -169,7 +175,7 @@ export async function emitTaskDeletedEvent(params: {
       taskId,
       number: row.number,
       title: row.title,
-      audience: audienceIds(row),
+      audience,
       // Роли для уведомления об удалении (#1545): ответственный и
       // соисполнители должны узнать, что задачу сняли; наблюдатели —
       // нет (их канал — чат задачи, по конвенции #996).

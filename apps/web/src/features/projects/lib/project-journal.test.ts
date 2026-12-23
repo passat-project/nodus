@@ -149,9 +149,10 @@ describe('projectJournalParams / projectJournalUrl', () => {
 });
 
 describe('matchesProjectFilters (оптимистичная вставка)', () => {
-  it('поиск по шифру и названию без регистра', () => {
+  it('поиск по шифру и названию без регистра (включая смену раскладки #1807)', () => {
     expect(matchesProjectFilters(project(), filters({ search: 'i001' }))).toBe(true);
     expect(matchesProjectFilters(project(), filters({ search: 'revit' }))).toBe(true);
+    expect(matchesProjectFilters(project(), filters({ search: 'кумше' }))).toBe(true);
     expect(matchesProjectFilters(project(), filters({ search: 'нет' }))).toBe(false);
   });
 

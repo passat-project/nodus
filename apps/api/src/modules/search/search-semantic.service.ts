@@ -306,11 +306,15 @@ export class SearchSemanticService {
     };
   }
 
-  /** Формирует пустой недеградированный результат гибридного поиска с актуальными фасетами. */
+  /** Формирует пустой недеградированный результат гибридного поиска и кэширует его для пагинации (#1807). */
   private emptyOutcome(
     params: SearchSqlParams,
     lexCounts: readonly SearchCountRow[],
   ): SemanticSearchOutcome {
+    this.cache.setRanked(this.embeddings.modelName(), params, {
+      items: [],
+      lexCounts: [...lexCounts],
+    });
     return {
       degraded: false,
       rows: [],

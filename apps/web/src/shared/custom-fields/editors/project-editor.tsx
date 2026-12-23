@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
 import type { CustomFieldRef, ProjectListItem } from '@nodus/contracts';
-import { isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { projectsAvailable } from '../../api/projects-available.js';
 import { useProjectsList } from '../../api/projects-list.js';
@@ -66,22 +66,20 @@ export function ProjectEditor(props: EditorProps) {
   }
 
   const projectById = new Map(projects.map((p) => [p.id, p]));
-  const q = query.trim().toLowerCase();
-  const visible = q
-    ? projects.filter(
-        (project) =>
-          project.name.toLowerCase().includes(q) || (project.code ?? '').toLowerCase().includes(q),
-      )
-    : projects;
-  const filteredSelectedIds = q
-    ? ids.filter((id) => {
-        const live = projectById.get(id);
-        const ref = refsMap.get(id);
-        const name = (live?.name ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
-        const code = (live?.code ?? ref?.hint ?? '').toLowerCase();
-        return name.includes(q) || code.includes(q);
-      })
-    : ids;
+  // Фильтрация списка проектов и выбранных элементов с fallback по раскладке.
+  const visible = filterWithLayoutFallback(
+    projects,
+    query,
+    (project, q) =>
+      project.name.toLowerCase().includes(q) || (project.code ?? '').toLowerCase().includes(q),
+  );
+  const filteredSelectedIds = filterWithLayoutFallback(ids, query, (id, q) => {
+    const live = projectById.get(id);
+    const ref = refsMap.get(id);
+    const name = (live?.name ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
+    const code = (live?.code ?? ref?.hint ?? '').toLowerCase();
+    return name.includes(q) || code.includes(q);
+  });
 
   function toggle(projectId: string, project?: ProjectListItem) {
     if (multiple) {

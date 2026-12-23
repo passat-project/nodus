@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 import type { Editor } from '@tiptap/react';
 
 import { isTouchOrMobile } from '../lib/use-mobile.js';
+import { escapeRichTextMarkers } from '../rich-text/rich-text-markdown-escape.js';
 import { registerComposer, unregisterComposer } from './composer-focus.js';
 import type { useMentionAutocomplete } from './composer-mention-autocomplete.js';
 import type { detectEditorMentionQuery } from './rich-chat-keydown.js';
@@ -122,7 +123,10 @@ export function useRichChatEffects({
   useEffect(() => {
     if (!editor || value === lastEmittedRef.current) return;
     lastEmittedRef.current = value;
-    editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+    editor.commands.setContent(escapeRichTextMarkers(value, 'chat'), {
+      contentType: 'markdown',
+      emitUpdate: false,
+    });
     // На телефоне восстановление черновика при входе не должно выкидывать клавиатуру (#1283).
     if (value.length > 0 && !isTouchOrMobile()) editor.commands.focus('end');
   }, [editor, lastEmittedRef, value]);

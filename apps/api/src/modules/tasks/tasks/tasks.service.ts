@@ -156,7 +156,7 @@ export class TasksService {
 
     // Скрытые значения активной формы важнее введённого (Р4) — до всех проверок тела.
     const withPresets = await this.policy.withPresets(type, input, activeForm);
-    // Подзадача наследует проект и узел структуры родителя; затем проверяются права и область (#467, #665).
+    // Подзадача наследует проект и узел структуры родителя; затем проверяются права и область (#467, #665, #1794).
     const { body, assigneeId, participants } = await inheritParentAndValidateCreateTarget({
       user,
       type,
@@ -294,6 +294,7 @@ export class TasksService {
           : [];
       await emitTaskDeletedEvent({
         eventBus: this.eventBus,
+        projects: this.projects,
         tx,
         actorId: user.id,
         taskId: id,

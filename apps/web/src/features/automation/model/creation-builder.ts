@@ -81,14 +81,16 @@ export function creationToBuilder(form: CreationForm): BuilderValue<CreationExtr
 /** Преобразует элемент редактора формы обратно в слот окна создания без лишних ключей. */
 function slotOf(field: BuilderField<CreationExtra>): CreationFieldSlot {
   const { required, preset, formula, minDate } = field.extra;
+  const label = field.label?.trim() || null;
+  const hint = field.hint?.trim() || null;
   return {
     key: field.key as CreationFieldKey,
-    label: field.label,
+    label,
     required,
     preset,
     ...(formula !== undefined ? { formula } : {}),
     ...(minDate !== undefined ? { minDate } : {}),
-    ...(field.hint ? { hint: field.hint } : {}),
+    ...(hint ? { hint } : {}),
     ...(field.width === 'half' ? { width: 'half' as const } : {}),
     ...(field.height ? { height: field.height } : {}),
   };

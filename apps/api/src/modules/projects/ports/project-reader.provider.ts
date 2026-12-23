@@ -1,13 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- чтения места счёта (#630) держат видимость и дерево в одной точке порта */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import {
-  ErrorCode,
-  Permission,
-  type FilterGroup,
-  type ProjectRef,
-  type ProjectRole,
-} from '@nodus/contracts';
+import { Permission, type FilterGroup, type ProjectRef, type ProjectRole } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -17,13 +11,19 @@ import {
   filterMatchingProjectIds,
   resolveProjectMatchArgs,
 } from './project-filter-match.js';
-import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  checkActorManageTaskParticipants,
+  guardMembersAllowed,
+  guardNodeAllowed,
+  guardProjectAttachable,
+  guardTaskMembersAllowed,
+  guardTaskProjectVisible,
+} from './project-reader-guards.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
   ProjectParticipantsRepository,
@@ -116,6 +116,29 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     return this.toRefs(found.filter((ref) => visible.has(ref.id)));
   }
 
+  /** Ссылки проектов для задач (#1794): видимые проекты отдают полную ссылку,
+   *  а закрытые проекты вне состава актёра — некликабельную ссылку с замком
+   *  без шифра и без формул (`accessible: false`). */
+  async taskProjectRefsFor(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]> {
+    if (ids.length === 0) return [];
+    if (!(await this.enabled())) return [];
+    const scope = await this.buildScope(actor);
+    const visible = new Set(scope.visibleProjectIds);
+    const found = await this.projects.refsByIds([...ids]);
+    const accessibleRows = found.filter((row) => visible.has(row.id));
+    const externalRows = found.filter((row) => !visible.has(row.id));
+    const accessibleRefs = await this.toRefs(accessibleRows);
+    const externalRefs: ProjectRef[] = externalRows.map((row) => ({
+      id: row.id,
+      code: null,
+      name: row.name,
+      color: row.color,
+      visibility: row.visibility,
+      accessible: false,
+    }));
+    return [...accessibleRefs, ...externalRefs];
+  }
+
   /**
    * Ссылки с шифром по ЭФФЕКТИВНОМУ значению (#657): шифр — атрибут (Р9 #631),
    * и формула типа проекта считается на чтении, в `customFields` не лежит.
@@ -145,6 +168,8 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
       code: codeOf(effectiveProjectValues(row, states.get(row.id))),
       name: row.name,
       color: row.color,
+      visibility: row.visibility,
+      accessible: true,
     }));
   }
 
@@ -278,54 +303,27 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     };
   }
 
+  private guardDeps() {
+    return {
+      projects: this.projects,
+      participants: this.participants,
+      nodes: this.nodes,
+      buildScope: (actor: ProjectActor, tx?: TransactionClient) => this.buildScope(actor, tx),
+    };
+  }
+
   async assertTaskProjectVisible(
     actor: ProjectActor,
     projectId: string,
     tx?: TransactionClient,
   ): Promise<void> {
     if (!(await this.enabled())) return;
-    // Валидация записи — БЕЗ кэша; при наличии `tx` читаем внутри транзакции (DATA-02).
-    const scope = await this.buildScope(actor, tx);
-    if (!scope.visibleProjectIds.includes(projectId)) {
-      // Без оракула секретности: скрытый и несуществующий — один ответ (Т1).
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
-        projectId,
-      });
-    }
-    // Архив — заморозка: новые задачи в архивный проект не создаются (Р1).
-    const project = await this.projects.findById(projectId, tx);
-    if (!project || project.status === 'archived') {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
-        projectId,
-      });
-    }
-    // В облачном контуре ИИ операции с секретным проектом отклоняются без раскрытия факта его существования.
-    if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
-        projectId,
-      });
-    }
+    return guardTaskProjectVisible(this.guardDeps(), actor, projectId, tx);
   }
 
   async assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void> {
     if (!(await this.enabled())) return;
-    const project = await this.projects.findById(projectId, tx);
-    if (!project) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
-        projectId,
-      });
-    }
-    if (project.status === 'archived') {
-      // Архив — заморозка: новых привязок нет (Р1).
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
-        projectId,
-      });
-    }
-    if (AiPrivacyContext.shouldExcludeConfidential() && project.visibility !== 'open') {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
-        projectId,
-      });
-    }
+    return guardProjectAttachable(this.guardDeps(), projectId, tx);
   }
 
   async assertMembersAllowed(
@@ -334,36 +332,26 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     tx?: TransactionClient,
   ): Promise<void> {
     if (!(await this.enabled())) return;
-    const project = await this.projects.findById(projectId, tx);
-    if (!project) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
-        projectId,
-      });
-    }
-    if (project.status === 'archived') {
-      // Архив — заморозка: новых задач нет (Р1).
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
-        projectId,
-      });
-    }
-    if (project.visibility !== 'secret') return;
-    const unique = [...new Set(userIds)];
-    if (unique.length === 0) return;
-    const rows = await this.participants.rowsOfProject(projectId, tx);
-    // Наблюдатель секретного проекта — только просмотр (Р2): получать задачи
-    // (и права правки) он не может; участники для назначения — руководство,
-    // member и task-источники.
-    const members = new Set(
-      rows.filter((row) => row.source !== 'observer').map((row) => row.userId),
-    );
-    const outsiders = unique.filter((id) => !members.has(id));
-    if (outsiders.length > 0) {
-      throw new DomainException(
-        ErrorCode.PROJECT_TASK_MEMBERS_INVALID,
-        'Task members must be project participants (secret project)',
-        { projectId, userIds: outsiders },
-      );
-    }
+    return guardMembersAllowed(this.guardDeps(), projectId, userIds, tx);
+  }
+
+  async assertTaskMembersAllowed(
+    actor: ProjectActor,
+    projectId: string,
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (!(await this.enabled())) return;
+    return guardTaskMembersAllowed(this.guardDeps(), actor, projectId, userIds, tx);
+  }
+
+  async canActorManageTaskParticipants(
+    actor: ProjectActor,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!(await this.enabled())) return true;
+    return checkActorManageTaskParticipants(this.guardDeps(), actor, projectId, tx);
   }
 
   async projectTaskRights(
@@ -396,21 +384,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     tx?: TransactionClient,
   ): Promise<void> {
     if (!(await this.enabled())) return;
-    // Архив — заморозка структуры (симметрично loadForStructureManage):
-    // задача не переставляется по зафиксированному дереву. Снятие узла
-    // (nodeId=null) сюда не приходит — вынос из структуры не блокируется.
-    const project = await this.projects.findById(projectId, tx);
-    if (project?.status === 'archived') {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', { projectId });
-    }
-    // Без оракула: чужой проект, чужой узел и несуществующий узел — один
-    // ответ (узел структуры не раскрывает соседние проекты).
-    const node = await this.nodes.findById(nodeId, tx);
-    if (!node || node.projectId !== projectId) {
-      throw new DomainException(ErrorCode.PROJECT_NODE_INVALID, 'Node is not available', {
-        nodeId,
-      });
-    }
+    return guardNodeAllowed(this.guardDeps(), projectId, nodeId, tx);
   }
 
   async visibilityOf(projectId: string, tx?: TransactionClient): Promise<'open' | 'secret' | null> {

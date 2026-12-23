@@ -112,3 +112,46 @@ export function buildRegistryRowsWhereSql(params: {
 
   return Prisma.join(parts, ' AND ');
 }
+
+/** Восстанавливает порядок загруженных строк реестра по массиву идентификаторов `ids`. */
+export function orderRegistryRowsByIds<T extends { id: string }>(
+  ids: readonly string[],
+  rawRows: readonly T[],
+): T[] {
+  const byId = new Map(rawRows.map((row) => [row.id, row]));
+  return ids.map((id) => byId.get(id)).filter((row): row is T => Boolean(row));
+}
+
+/** Приводит сырое агрегированное значение SQL-итога (`bigint | number | string | null`) к JSON-типу. */
+export function normalizeRegistryTotalValue(raw: unknown): string | number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'bigint') return Number(raw);
+  if (typeof raw === 'number' || typeof raw === 'string') return raw;
+  return String(raw);
+}
+
+/** Преобразует сырые SQL-строки групп и итогов реестра в DTO `ListGroupBucket[]` и `ListTotalValue[]`. */
+export function mapRegistryAggregates(
+  totalsSpec: readonly { fn: string }[],
+  groupsRow: readonly { key: string | number | null; count: number; totals: unknown[] }[] | null,
+  totalsRow: Record<string, unknown> | null,
+) {
+  const groups = groupsRow?.map((b) => ({
+    key: b.key,
+    count: b.count,
+    totals: totalsSpec.map((t, i) => ({
+      fn: t.fn,
+      value: normalizeRegistryTotalValue(b.totals[i]),
+    })),
+  }));
+  const totals = totalsRow
+    ? totalsSpec.map((t, i) => ({
+        fn: t.fn,
+        value:
+          t.fn === 'count'
+            ? Number(totalsRow.count ?? 0)
+            : normalizeRegistryTotalValue(totalsRow[`t${i}`]),
+      }))
+    : undefined;
+  return { groups, totals };
+}

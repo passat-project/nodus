@@ -93,4 +93,29 @@ describe('форма атрибутов: ключи и перевод', () => {
     const built = attributeToBuilder(elements);
     expect(attributeFromBuilder(built)).toEqual(elements);
   });
+
+  it('сериализатор обрезает края подписей и подсказок после ввода (#1544)', () => {
+    const built = attributeToBuilder([
+      { fieldId: FIELD_ID, state: 'optional', label: '  Шифр ', hint: '  Подсказка ' },
+      { kind: 'system', key: 'manager', label: '  Руководитель ' },
+      { kind: 'folder_node', treeNodeId: 'node_stage', label: '  Стадии ', hint: '  Текст ' },
+    ]);
+    const builtPadded = {
+      ...built,
+      items: built.items.map((item) =>
+        item.kind === 'field' || item.kind === 'block'
+          ? {
+              ...item,
+              label: item.label ? ` ${item.label} ` : item.label,
+              ...('hint' in item && item.hint ? { hint: ` ${item.hint} ` } : {}),
+            }
+          : item,
+      ),
+    };
+    expect(attributeFromBuilder(builtPadded)).toEqual([
+      { fieldId: FIELD_ID, state: 'optional', label: 'Шифр', hint: 'Подсказка' },
+      { kind: 'system', key: 'manager', label: 'Руководитель' },
+      { kind: 'folder_node', treeNodeId: 'node_stage', label: 'Стадии', hint: 'Текст' },
+    ]);
+  });
 });

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { isCompletedState, isFinalState, TASK_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -8,8 +8,10 @@ import type {
   WorkflowStageChangeCause,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export interface MovableTask {
@@ -17,6 +19,7 @@ export interface MovableTask {
   number: number;
   /** Название задачи на момент перехода (#1626): пробрасывается в stage_changed для уведомлений. */
   title?: string | null;
+  projectId?: string | null;
   stageId: string;
   systemState: string;
   creatorId: string;
@@ -45,6 +48,7 @@ export class StageMover {
   constructor(
     private readonly tasks: TasksRepository,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Смена стадии без проверок маршрута (вызывающий уже проверил).
@@ -80,7 +84,19 @@ export class StageMover {
       : hooks?.resolveRoleActionUserIds
         ? (await hooks.resolveRoleActionUserIds()).slice(0, 200)
         : [];
-    const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      {
+        projectId: task.projectId ?? null,
+        systemState: target.systemState,
+        creatorId: task.creatorId,
+        assigneeId: task.assigneeId,
+        participants: task.participants,
+      },
+      audienceIds(task),
+      tx,
+    );
+    const base = { taskId: task.id, number: task.number, audience };
     const parentAudience =
       task.parentId && typeof this.tasks.parentAudienceIds === 'function'
         ? await this.tasks.parentAudienceIds(tx, task.parentId)
@@ -172,7 +188,19 @@ export class StageMover {
     systemState: string,
     actorId: string | null,
   ): Promise<void> {
-    const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      {
+        projectId: task.projectId ?? null,
+        systemState,
+        creatorId: task.creatorId,
+        assigneeId: task.assigneeId,
+        participants: task.participants,
+      },
+      audienceIds(task),
+      tx,
+    );
+    const base = { taskId: task.id, number: task.number, audience };
     const parentAudience =
       task.parentId && typeof this.tasks.parentAudienceIds === 'function'
         ? await this.tasks.parentAudienceIds(tx, task.parentId)

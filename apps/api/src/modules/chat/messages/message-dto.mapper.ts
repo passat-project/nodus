@@ -46,6 +46,7 @@ import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
 import { PollsRepository, buildPollView, collectPollVoterIds } from '../polls/index.js';
 import { buildForwardedFrom, buildReplyPreview, fallbackRef } from './message-reply-preview.js';
+import { forwardSourceAccessor } from './message-forward-access.js';
 import { readEverMentionedUserIds, readMentionedUserIds } from './message-mentioned.js';
 
 export { readEverMentionedUserIds };
@@ -115,12 +116,10 @@ export class MessageDtoMapper {
     const cursorsFor = (row: MessageRow): readonly ReadCursor[] =>
       resolveRowReadCursors(row, (cid) => membersFor(ctx, cid), threadReaders, feedByConversation);
     // Прочитавшие сообщений (#102, #1569): в не-direct беседах видны всем участникам.
-    const loadTypes =
-      typeof this.messages.findConversationTypesByIds === 'function'
-        ? (missingIds: readonly string[]) => this.messages.findConversationTypesByIds(missingIds)
-        : undefined;
+    const loadTypes = this.messages.findConversationTypesByIds?.bind(this.messages);
     const readByRows = await resolveReadByBatch(rows, ctx, cursorsFor, loadTypes);
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
+    const srcAccess = await forwardSourceAccessor(this.messages, ctx.viewerId, rows);
     // Реакции и снимки опросов читаются ДО refs: их userId попадают в общий батч (#100, #1359).
     const pollMessageIds = rows.filter((r) => r.kind === 'poll').map((r) => r.id);
     const [reactions, polls] = await Promise.all([
@@ -231,7 +230,7 @@ export class MessageDtoMapper {
         editNotifiedAt: row.editNotifiedAt?.toISOString() ?? null,
         deletedAt: row.deletedAt?.toISOString() ?? null,
         pinned: pinnedIds.has(row.id),
-        forwardedFrom: buildForwardedFrom(row, refs),
+        forwardedFrom: buildForwardedFrom(row, refs, srcAccess(row)),
         readAt: computeReadAt(row, cursorsFor(row), ctx.viewerId, {
           soloConversation: isSoloFeedMessage(row, membersFor(ctx, row.conversationId)),
         }),
@@ -323,7 +322,10 @@ export class MessageDtoMapper {
       editNotifiedAt: null,
       deletedAt: null,
       pinned: false,
-      forwardedFrom: buildForwardedFrom(row, refs),
+      // Broadcast без привязки к зрителю: указатели на источник не светим —
+      // участники цели могли не иметь доступа к беседе-источнику (#1560);
+      // персонализированный переход вернёт REST-загрузка ленты (toDtos).
+      forwardedFrom: buildForwardedFrom(row, refs, false),
       readAt: computeFreshReadAt(row, ctx.members, ctx.viewerId),
       readBy: [],
       urgent: row.urgent,

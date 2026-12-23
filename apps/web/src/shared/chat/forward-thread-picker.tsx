@@ -1,7 +1,7 @@
 import { ArrowLeft, Megaphone, Paperclip } from 'lucide-react';
 import { useState } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
@@ -32,10 +32,13 @@ export function ThreadLevel({
 }) {
   const [query, setQuery] = useState('');
   const { data } = useConversationMessages(conversation.id);
-  const roots = (data?.items ?? [])
-    .filter((m) => m.threadRootId === null && m.deletedAt === null)
-    .filter((m) => m.text.toLowerCase().includes(query.trim().toLowerCase()))
-    .toReversed();
+  const activeRoots = (data?.items ?? []).filter(
+    (m) => m.threadRootId === null && m.deletedAt === null,
+  );
+  // Фильтруем корни веток по тексту с поддержкой автосмены раскладки (#1807).
+  const roots = filterWithLayoutFallback(activeRoots, query, (m, q) =>
+    m.text.toLowerCase().includes(q),
+  ).toReversed();
   return (
     <>
       {/* pr-8: запас под абсолютный крестик DialogContent — метка шага

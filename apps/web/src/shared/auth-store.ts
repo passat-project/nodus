@@ -193,9 +193,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch (error) {
         if (isSessionDead(error) && (get().user?.id ?? null) === actorId) {
           set(ANONYMOUS);
-          resetSessionState(actorId);
           void unsubscribeLocalWebPush();
+          // Сбрасываем кэш только у реально вошедшей вкладки: анонимный bootstrap
+          // (`/login`, `/reset`, `/invite`) не должен трогать активные запросы
+          // публичной страницы (W9-16, #1789).
           if (actorId !== null) {
+            resetSessionState(actorId);
             broadcastAuthTabMessage({ type: 'logout', userId: actorId });
           }
         }
@@ -256,7 +259,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         } catch (error) {
           if (isSessionDead(error)) {
             set(ANONYMOUS);
-            resetSessionState(null);
+            // Bootstrap идёт из `unknown` — вошедшей сессии в вкладке не было,
+            // сбрасывать нечего и активные запросы страницы трогать нельзя (#1789).
             void unsubscribeLocalWebPush();
           } else {
             set({ status: 'unknown', accessToken: null, user: null });

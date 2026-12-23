@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, Search, Sparkles } from 'lucide-react';
 import {
+  filterWithLayoutFallback,
   ui,
   type CreateReportBody,
   type ReportFolder,
@@ -94,14 +95,18 @@ export function ReportCreateDialog({
     setScopeKind(tpl.scopeKind);
   }, [initialTemplateId, open, templates]);
 
-  const filteredTemplates = useMemo(() => {
-    const q = templateSearch.trim().toLowerCase();
-    if (!q) return templates;
-    return templates.filter(
-      (tpl) =>
-        tpl.title.toLowerCase().includes(q) || (tpl.description ?? '').toLowerCase().includes(q),
-    );
-  }, [templateSearch, templates]);
+  // Поиск шаблонов отчёта с автоматическим переключением раскладки.
+  const filteredTemplates = useMemo(
+    () =>
+      filterWithLayoutFallback(
+        templates,
+        templateSearch,
+        (tpl, needle) =>
+          tpl.title.toLowerCase().includes(needle) ||
+          (tpl.description ?? '').toLowerCase().includes(needle),
+      ),
+    [templateSearch, templates],
+  );
 
   const trimmedTitle = title.trim();
 

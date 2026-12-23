@@ -163,12 +163,24 @@ describe('projectAccess (#52, вердикты 29.10)', () => {
     expect(observerHolder.canPostToChannel).toBe(true);
   });
 
-  it('project.manage равен управлению, но не передаче; состав — да', () => {
+  it('project.manage даёт управление, состав, перевод в закрытый и передачу руководства (#1794)', () => {
     const admin = projectAccess(facts(), myMembership([], OUTSIDER), [Permission.PROJECT_MANAGE]);
-    expect(admin).toMatchObject({ canManage: true, canTransfer: false, canManageMembers: true });
+    expect(admin).toMatchObject({
+      canManage: true,
+      canMakeSecret: true,
+      canTransfer: true,
+      canManageMembers: true,
+    });
     const adminSecret = projectAccess(facts({ visibility: 'secret' }), myMembership([], OUTSIDER), [
       Permission.PROJECT_MANAGE,
     ]);
-    expect(adminSecret.canManageMembers).toBe(true);
+    expect(adminSecret).toMatchObject({
+      canManageMembers: true,
+      canMakeSecret: true,
+      canTransfer: true,
+    });
+    // Помощник по-прежнему не может перевести проект в закрытый и передать руководство.
+    const assistant = projectAccess(facts(), myMembership(rows('assistant'), ASSISTANT), []);
+    expect(assistant).toMatchObject({ canMakeSecret: false, canTransfer: false });
   });
 });

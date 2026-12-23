@@ -1,7 +1,7 @@
 import { Check, Plus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ContactRef } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
@@ -48,12 +48,13 @@ export function SignerField({
   const addContact = useAddContactPerson(counterpartyId ?? '');
   const canCreate = useCanManageCounterparties();
 
-  const q = text.trim().toLowerCase();
-  const contacts = (card?.contactPersons ?? []).filter(
-    (person) =>
-      person.archivedAt === null &&
-      !person.id.startsWith('temp-') &&
-      (q === '' || person.fullName.toLowerCase().includes(q)),
+  const q = text.trim();
+  const activeContacts = (card?.contactPersons ?? []).filter(
+    (person) => person.archivedAt === null && !person.id.startsWith('temp-'),
+  );
+  // Фильтрация контактов по ФИО с fallback по раскладке клавиатуры.
+  const contacts = filterWithLayoutFallback(activeContacts, q, (person, needle) =>
+    person.fullName.toLowerCase().includes(needle),
   );
   const entries: (ContactRef | 'create')[] = [
     ...contacts.map((p) => ({ id: p.id, fullName: p.fullName, position: p.position })),

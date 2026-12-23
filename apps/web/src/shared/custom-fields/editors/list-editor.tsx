@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import { isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { stageTone } from '../../ui/board/stage-tone.js';
@@ -33,10 +33,12 @@ export function ListEditor(props: EditorProps) {
   const effectiveTab: MultiPickerTab =
     multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
 
-  const q = query.trim().toLowerCase();
   const baseItems =
     effectiveTab === 'selected' ? items.filter((item) => selected.has(item.id)) : items;
-  const visible = q ? baseItems.filter((item) => item.name.toLowerCase().includes(q)) : baseItems;
+  // Фильтрация элементов справочника с поддержкой автосмены раскладки.
+  const visible = filterWithLayoutFallback(baseItems, query, (item, q) =>
+    item.name.toLowerCase().includes(q),
+  );
 
   function refsFor(targetIds: readonly string[]) {
     return items

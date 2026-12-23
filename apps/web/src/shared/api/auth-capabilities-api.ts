@@ -6,6 +6,7 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { PUBLIC_SESSION_QUERY_META } from '../lib/query-client.js';
 
 /** Ключ sessionStorage для передачи почты с `/login` на `/forgot-password` без утечки в URL. */
 const FORGOT_PASSWORD_PREFILL_KEY = 'nodus:forgot-password-prefill';
@@ -23,6 +24,7 @@ export function useAuthCapabilities() {
   return useQuery({
     queryKey: authCapabilitiesKeys.capabilities,
     queryFn: () => api<AuthCapabilities>('/auth/capabilities', { auth: false }),
+    meta: PUBLIC_SESSION_QUERY_META,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: 1,

@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
       edit?: { messageId: string; poll: PollView };
     },
   },
-  conversationType: 'group' as 'group' | 'direct',
 }));
 
 vi.mock('./send-message.js', () => ({
@@ -29,9 +28,6 @@ vi.mock('./dialog-stores.js', () => ({
   usePollDialog: (selector: (state: { request: unknown; close: () => void }) => unknown) =>
     selector({ request: mocks.state.request, close: mocks.close }),
 }));
-vi.mock('./chat-queries.js', () => ({
-  cachedConversation: () => ({ type: mocks.conversationType }),
-}));
 
 import { PollCreateDialogHost } from './poll-create-dialog.js';
 
@@ -43,7 +39,6 @@ afterEach(() => {
 beforeEach(() => {
   mocks.send.mockResolvedValue({});
   mocks.edit.mockResolvedValue({});
-  mocks.conversationType = 'group';
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -218,21 +213,6 @@ describe('окно создания опроса (#1121, #1359)', () => {
 
     expect(mocks.close).toHaveBeenCalledTimes(1);
     expect(mocks.send).not.toHaveBeenCalled();
-  });
-
-  it('личная переписка: анонимность выключена и объяснена', async () => {
-    mocks.conversationType = 'direct';
-    setup({ conversationId: 'direct-1' });
-    expect(screen.getByText(ui.chat.poll.anonymousDirectHint)).toBeTruthy();
-    expect(screen.queryByRole('switch', { name: new RegExp(ui.chat.poll.anonymous) })).toBeNull();
-
-    fillBase();
-    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.send }));
-
-    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
-    expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
-      poll: { anonymous: false },
-    });
   });
 
   it('правка: поля заполнены, срок показан в локальном времени, уходит отдельный запрос', async () => {

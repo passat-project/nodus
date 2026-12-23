@@ -249,7 +249,14 @@ export class ProjectsRepository {
   async refsByIds(ids: readonly string[]): Promise<ProjectRefRow[]> {
     if (ids.length === 0) return [];
     const rows = await this.prisma.project.findMany({
-      select: { id: true, typeId: true, customFields: true, name: true, color: true },
+      select: {
+        id: true,
+        typeId: true,
+        customFields: true,
+        name: true,
+        color: true,
+        visibility: true,
+      },
       where: { id: { in: [...new Set(ids)] } },
     });
     return rows.map((row) => ({
@@ -258,6 +265,7 @@ export class ProjectsRepository {
       values: row.customFields,
       name: row.name,
       color: row.color as ProjectRef['color'],
+      visibility: row.visibility as 'open' | 'secret',
     }));
   }
 

@@ -1,0 +1,68 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Server } from 'socket.io';
+import type { RealtimeEnvelope } from '@nodus/contracts';
+
+import { routeEnvelope } from './route-envelope.js';
+import type { MembershipStore } from './membership.js';
+
+const USER_A = '00000000-0000-4000-8000-0000000000a1';
+const USER_B = '00000000-0000-4000-8000-0000000000a2';
+
+/** Создаёт мок Socket.IO для фиксации WS-отправок по комнатам. */
+function fakeIo() {
+  const calls: { room: string; type: string; envelope: RealtimeEnvelope }[] = [];
+  const io = {
+    to(target: string | string[]) {
+      const rooms = Array.isArray(target) ? target : [target];
+      return {
+        emit(type: string, envelope: RealtimeEnvelope) {
+          for (const room of rooms) calls.push({ room, type, envelope });
+        },
+      };
+    },
+  } as unknown as Server;
+  return { io, calls };
+}
+
+/** Unit-тесты WS-маршрутизации `routeTaskEvent` для закрытых проектов (#1794). */
+describe('routeTaskEvent: маскировка nodeId/previousNodeId в WS (#1794)', () => {
+  it('вырезает nodeId и previousNodeId из WS-пакетов task.updated, task.created и task.deleted', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(io, store, {
+      type: 'task.updated',
+      payload: {
+        taskId: 't-1',
+        fields: ['title', 'nodeId'],
+        nodeId: 'n-secret-2',
+        previousNodeId: 'n-secret-1',
+        audience: [USER_A, USER_B],
+      },
+      seq: 1,
+      ts: '2026-12-23T12:00:00.000Z',
+    });
+    await routeEnvelope(io, store, {
+      type: 'task.created',
+      payload: { taskId: 't-2', nodeId: 'n-secret-2', audience: [USER_A] },
+      seq: 2,
+      ts: '2026-12-23T12:00:01.000Z',
+    });
+    await routeEnvelope(io, store, {
+      type: 'task.deleted',
+      payload: { taskId: 't-3', nodeId: 'n-secret-2', audience: [USER_A] },
+      seq: 3,
+      ts: '2026-12-23T12:00:02.000Z',
+    });
+
+    expect(calls).toHaveLength(4);
+    for (const call of calls.slice(0, 2)) {
+      expect(call.envelope.payload).toEqual({ taskId: 't-1', fields: ['title', 'nodeId'] });
+      expect(call.envelope.payload).not.toHaveProperty('nodeId');
+      expect(call.envelope.payload).not.toHaveProperty('previousNodeId');
+    }
+    expect(calls[2]!.envelope.payload).toEqual({ taskId: 't-2' });
+    expect(calls[2]!.envelope.payload).not.toHaveProperty('nodeId');
+    expect(calls[3]!.envelope.payload).toEqual({ taskId: 't-3' });
+    expect(calls[3]!.envelope.payload).not.toHaveProperty('nodeId');
+  });
+});

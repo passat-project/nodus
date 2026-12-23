@@ -4,6 +4,8 @@ import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
+import { projectsKeys } from '../../../shared/api/projects-list.js';
+import { markStale } from '../../../shared/api/task-invalidate.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { fieldLockedText } from '../../../shared/forms/field-lock-ui.js';
@@ -27,6 +29,8 @@ function useSettle(taskId: string) {
     void queryClient.invalidateQueries({ queryKey: tasksKeys.listPages() });
     void queryClient.invalidateQueries({ queryKey: tasksKeys.kanbanAll() });
     void queryClient.invalidateQueries({ queryKey: chatKeys.byTask(taskId) });
+    void markStale(queryClient, projectsKeys.externalTaskMembersAll());
+    void markStale(queryClient, projectsKeys.membersAll());
   };
 }
 

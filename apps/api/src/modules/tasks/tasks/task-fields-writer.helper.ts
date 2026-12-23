@@ -9,7 +9,10 @@ import { audienceIds } from '../access/task-access.js';
 import { assertPatchedDatesNotInPast } from './task-create.policy.js';
 import type { assertFieldLocks } from './task-field-locks.guard.js';
 import type { TaskFieldsRow, TaskFieldsWrite } from './task-fields.writer.js';
-import { filterSecretProjectAudience } from './task-project-move.guard.js';
+import {
+  filterActiveTaskAudience,
+  filterSecretProjectAudience,
+} from './task-project-move.guard.js';
 import { buildTaskUpdatedPayload } from './task-updated-payload.helper.js';
 import type { TaskFieldsPatch, TasksRepository } from './tasks.repository.js';
 
@@ -113,11 +116,11 @@ export async function emitTaskFieldWriteEvents(params: {
     lockResult,
     lockReason,
   } = params;
-  // Актёр правки — в аудитории СВОЕЙ записи (#632); для секретного проекта
-  // внешние наблюдатели исключаются через filterSecretProjectAudience.
-  const audience = await filterSecretProjectAudience(
+  // Актёр правки — в аудитории СВОЕЙ записи (#632); для закрытого проекта
+  // аудитория активной задачи отбирается через filterActiveTaskAudience (#1794).
+  const audience = await filterActiveTaskAudience(
     projects,
-    after.projectId,
+    after,
     audienceIds(after, foreignWrite ? [row.assigneeId] : [row.assigneeId, actorId]),
     tx,
     foreignWrite ? [] : [actorId],
@@ -140,37 +143,40 @@ export async function emitTaskFieldWriteEvents(params: {
   }
   const changedKeys = fieldChanges.map((change) => `cf.${change.fieldId}`);
   const eventFields = [...fields, ...changedKeys, ...(lockResult ? ['locks'] : [])];
+  const onlyNodeMove = eventFields.length > 0 && eventFields.every((f) => f === 'nodeId');
+  // Чистый перенос папки в закрытом проекте уходит только участникам проекта; при совмещённой
+  // правке `nodeId`/`previousNodeId` остаются для бэкенд-подписчиков и режутся в WS-шлюзе (#1794).
+  const updatedBase = onlyNodeMove
+    ? {
+        ...base,
+        audience: await filterSecretProjectAudience(projects, after.projectId, audience, tx),
+      }
+    : base;
   const parentChanged = row.parentId !== after.parentId;
-  const parentAudience =
-    parentChanged && after.parentId && typeof repo.parentAudienceIds === 'function'
-      ? await repo.parentAudienceIds(tx, after.parentId)
-      : [];
-  const previousParentAudience =
-    parentChanged && row.parentId && typeof repo.parentAudienceIds === 'function'
-      ? await repo.parentAudienceIds(tx, row.parentId)
-      : [];
-  await eventBus.emit(
-    tx,
-    TASK_EVENTS.UPDATED,
-    {
-      ...buildTaskUpdatedPayload({
-        base,
-        row,
-        before,
-        after,
-        patch,
-        eventFields,
-        fieldChanges,
-        deadlineChanged,
-        projectChanged,
-        nodeReset,
-        formulaWrite,
-        lockResult,
-        lockReason,
-      }),
-      ...(parentAudience.length > 0 ? { parentAudience } : {}),
-      ...(previousParentAudience.length > 0 ? { previousParentAudience } : {}),
-    },
-    meta,
-  );
+  const readParent = (pid: string | null) =>
+    parentChanged && pid && typeof repo.parentAudienceIds === 'function'
+      ? repo.parentAudienceIds(tx, pid)
+      : Promise.resolve<string[]>([]);
+  const [parentAudience, previousParentAudience] = await Promise.all([
+    readParent(after.parentId),
+    readParent(row.parentId),
+  ]);
+  const payload = buildTaskUpdatedPayload({
+    base: updatedBase,
+    row,
+    before,
+    after,
+    patch,
+    eventFields,
+    fieldChanges,
+    deadlineChanged,
+    projectChanged,
+    nodeReset,
+    formulaWrite,
+    lockResult,
+    lockReason,
+  });
+  if (parentAudience.length > 0) payload.parentAudience = parentAudience;
+  if (previousParentAudience.length > 0) payload.previousParentAudience = previousParentAudience;
+  await eventBus.emit(tx, TASK_EVENTS.UPDATED, payload, meta);
 }

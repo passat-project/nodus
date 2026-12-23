@@ -59,4 +59,20 @@ describe('ComposerClipMenu (мобильная шторка)', () => {
 
     clickSpy.mockRestore();
   });
+
+  it('pollEnabled=false (личная переписка): пункта «Опрос» в шторке нет (#1793)', () => {
+    render(
+      <ComposerClipMenu
+        draftKey="c-1"
+        conversationId="c-1"
+        pollEnabled={false}
+        disabled={false}
+        align=""
+        islandRef={{ current: null }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.attachFile }));
+    expect(screen.queryByRole('button', { name: ui.mobile.chat.createPoll })).toBeNull();
+  });
 });

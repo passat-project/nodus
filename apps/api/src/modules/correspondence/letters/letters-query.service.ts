@@ -66,6 +66,7 @@ import {
   buildSearchWhere,
   collectRequiresMyAction,
   confidentialityWhere,
+  fetchLetterRowsWithLayout,
   filterCloudLetterRows,
   filterVisibleLetterIds,
   outgoingVisibilityWhere,
@@ -121,25 +122,24 @@ export class LettersQueryService {
     }
     const excludeConfidential = AiPrivacyContext.shouldExcludeConfidential();
     const secretProjectFilter = excludeConfidential ? await this.excludeSecretProjectsWhere() : [];
-    const where = {
-      AND: [
-        boxWhere(q),
-        ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
-        ...(q.box === 'outgoing' ? [outgoingVisibilityWhere(user)] : []),
-        ...(excludeConfidential
-          ? [{ confidential: false }]
-          : q.box === 'new'
-            ? []
-            : [confidentialityWhere(user)]),
-        ...secretProjectFilter,
-        ...(await this.searchWhere(q.search)),
-      ],
-    };
+    const baseWhere = [
+      boxWhere(q),
+      ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
+      ...(q.box === 'outgoing' ? [outgoingVisibilityWhere(user)] : []),
+      ...(excludeConfidential
+        ? [{ confidential: false }]
+        : q.box === 'new'
+          ? []
+          : [confidentialityWhere(user)]),
+      ...secretProjectFilter,
+    ];
+    const axis = listOrderOf(q.box);
     const after = q.cursor ? (decodeCursor(q.cursor, cursorSchema) as LetterCursor) : undefined;
-    const rows = await this.repo.list(where, listOrderOf(q.box), after, q.limit);
+    const rows = await fetchLetterRowsWithLayout(q.search, after, q.limit, async (s, c, lim) =>
+      this.repo.list({ AND: [...baseWhere, ...(await this.searchWhere(s))] }, axis, c, lim),
+    );
     const page = rows.slice(0, q.limit);
     const last = page[page.length - 1];
-    const axis = listOrderOf(q.box);
     return {
       items: await this.pageItems(user, page),
       nextCursor:

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import type { FormulaAggregate } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { getLayoutFallbackQuery, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { SourceGroup, SourceLeaf, SourceNode } from './formula-sources.js';
 
+/** Проверяет подстрочное совпадение подписи узла с нормализованным запросом. */
 function matches(label: string, query: string): boolean {
   return query.length === 0 || label.toLowerCase().includes(query.toLowerCase());
 }
@@ -29,6 +30,15 @@ function filterNodes(items: readonly SourceNode[], query: string): SourceNode[] 
   return result;
 }
 
+/** Фильтрует группы источников по заданной строке поиска. */
+function filterGroups(groups: readonly SourceGroup[], query: string): SourceGroup[] {
+  return groups
+    .map((group) => ({
+      ...group,
+      items: matches(group.label, query) ? group.items : filterNodes(group.items, query),
+    }))
+    .filter((group) => group.items.length > 0);
+}
 /** Заголовок группы палитры: плотный вариант NodeLabel (11px semibold
  *  uppercase, трекинг 0.08em) — дерево источника читается секциями, но не
  *  спорит с пунктами по весу. */
@@ -55,16 +65,13 @@ export function FormulaPalette({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const trimmedQuery = query.trim();
   const hasQuery = trimmedQuery.length > 0;
+  // Рекурсивно фильтруем дерево с fallback по раскладке клавиатуры при 0 совпадений (#1807, #1808).
   const filtered = useMemo(() => {
     if (!hasQuery) return groups;
-    return groups
-      .map((group) => ({
-        ...group,
-        items: matches(group.label, trimmedQuery)
-          ? group.items
-          : filterNodes(group.items, trimmedQuery),
-      }))
-      .filter((group) => group.items.length > 0);
+    const direct = filterGroups(groups, trimmedQuery);
+    if (direct.length > 0) return direct;
+    const fallback = getLayoutFallbackQuery(trimmedQuery);
+    return fallback ? filterGroups(groups, fallback) : direct;
   }, [groups, hasQuery, trimmedQuery]);
 
   const toggle = (key: string) => {

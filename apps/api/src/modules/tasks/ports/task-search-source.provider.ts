@@ -21,6 +21,7 @@ const taskSelect = {
   id: true,
   number: true,
   typeId: true,
+  systemState: true,
   title: true,
   description: true,
   projectId: true,
@@ -180,11 +181,14 @@ function toDocument(
       sourceUpdatedAt: row.deletedAt,
     };
   }
-  const projectCode = row.projectId ? (projectCodeById?.get(row.projectId) ?? null) : null;
+  const isSecretProject = row.projectId !== null && Boolean(secretProjectIds?.has(row.projectId));
+  // Для задач закрытых проектов не индексируем шифр проекта: иначе внешний участник
+  // задачи сможет подобрать шифр закрытого проекта через prefix-поиск (#1794).
+  const projectCode =
+    !isSecretProject && row.projectId ? (projectCodeById?.get(row.projectId) ?? null) : null;
   const keywords = [`ПП-${row.number}`, projectCode, extractedAttrs?.keywords]
     .filter(Boolean)
     .join(' ');
-  const isSecretProject = row.projectId !== null && Boolean(secretProjectIds?.has(row.projectId));
   return {
     type: 'task',
     id: row.id,
@@ -207,6 +211,7 @@ function toDocument(
     payload: {
       number: row.number,
       typeId: row.typeId,
+      systemState: row.systemState,
       deadline: row.deadline?.toISOString() ?? null,
       projectId: row.projectId,
       // Пробрасываем шифр родительского проекта в `payload.code` для быстрого поиска задач

@@ -119,7 +119,7 @@ export type ProjectListItem = z.infer<typeof projectListItemSchema>;
 export const projectAccessSchema = z.object({
   /** Правка полей, статусы, состав (руководитель, помощники, project.manage). */
   canManage: z.boolean(),
-  /** Управление составом (секретный: добавить/снять участника и наблюдателя). */
+  /** Управление составом (закрытый: добавить/снять участника и наблюдателя). */
   canManageMembers: z.boolean(),
   /** «Присоединиться» (открытый, не-участник). */
   canJoin: z.boolean(),
@@ -127,7 +127,9 @@ export const projectAccessSchema = z.object({
   canLeave: z.boolean(),
   /** Публикация в канал проекта. */
   canPostToChannel: z.boolean(),
-  /** Передача руководства (только действующий руководитель). */
+  /** Перевод открытого проекта в закрытый (руководитель или `project.manage`, #1794). */
+  canMakeSecret: z.boolean(),
+  /** Передача руководства (действующий руководитель или `project.manage`, #1794). */
   canTransfer: z.boolean(),
   /** Перенос в системный архив: только у завершённого неархивного проекта (#856). */
   canArchive: z.boolean(),
@@ -307,9 +309,32 @@ export const projectMemberSchema = z.object({
   source: projectParticipantSourceSchema,
   observerKind: projectObserverKindSchema.nullable(),
   joinedAt: z.iso.datetime(),
+  /** Число незакрытых задач проекта, в которых участвует сотрудник (для предупреждения при снятии из закрытого проекта, #1794). */
+  activeTaskCount: z.number().int().min(0).optional(),
 });
 
 export type ProjectMember = z.infer<typeof projectMemberSchema>;
+
+/** Короткая ссылка на активную задачу, в которой участвует внешний сотрудник закрытого проекта (#1794). */
+export const projectExternalTaskRefSchema = z.object({
+  id: z.uuid(),
+  number: z.number().int(),
+  title: z.string(),
+});
+export type ProjectExternalTaskRef = z.infer<typeof projectExternalTaskRefSchema>;
+
+/** Сотрудник вне состава закрытого проекта, привлечённый к одной или нескольким активным задачам (#1794). */
+export const projectExternalTaskMemberSchema = z.object({
+  user: userRefSchema,
+  tasks: z.array(projectExternalTaskRefSchema),
+});
+export type ProjectExternalTaskMember = z.infer<typeof projectExternalTaskMemberSchema>;
+
+/** Список внешних сотрудников с точечным доступом по активным задачам закрытого проекта (#1794). */
+export const projectExternalTaskMembersSchema = z.object({
+  items: z.array(projectExternalTaskMemberSchema),
+});
+export type ProjectExternalTaskMembers = z.infer<typeof projectExternalTaskMembersSchema>;
 
 /** Ручное добавление руководством: в секретный — участник или наблюдатель,
  *  в открытый — только наблюдатель (участники открытого живут из задач). */

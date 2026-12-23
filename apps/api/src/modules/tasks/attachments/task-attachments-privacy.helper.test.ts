@@ -61,6 +61,7 @@ describe('task-attachments-privacy.helper (#495)', () => {
     const confTask = {
       confidential: true,
       projectId: null,
+      systemState: 'active',
       creatorId: 'creator',
       assigneeId: 'assignee',
       participants: [],
@@ -80,6 +81,7 @@ describe('task-attachments-privacy.helper (#495)', () => {
     const secretTask = {
       confidential: false,
       projectId: P_SECRET,
+      systemState: 'active',
       creatorId: 'creator',
       assigneeId: 'assignee',
       participants: [],
@@ -90,6 +92,17 @@ describe('task-attachments-privacy.helper (#495)', () => {
     await expect(
       assertTaskVisibleInTx(projects, makeUser('member'), secretTask, TX),
     ).resolves.toBeUndefined();
+    await expect(
+      assertTaskVisibleInTx(projects, makeUser('assignee'), secretTask, TX),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertTaskVisibleInTx(
+        projects,
+        makeUser('assignee'),
+        { ...secretTask, systemState: 'closed' },
+        TX,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
     await expect(
       assertTaskVisibleInTx(
         projects,

@@ -32,3 +32,23 @@ export async function completeProjectViaTransitions<K extends string>(
   }
   throw new Error('Failed to complete project via workflow transitions');
 }
+
+/** Проверяет, что внешний сотрудник не попал в состав закрытого проекта и видит задачу с замком (#1794). */
+export async function expectExternalTaskOnly<K extends string>(
+  fx: ChatTestFixture<K>,
+  secretId: string,
+  user: ChatUser,
+  taskId: string,
+): Promise<void> {
+  const members = await fx.prisma.projectParticipant.findMany({
+    where: { projectId: secretId },
+    select: { userId: true },
+  });
+  expect(members.map((m) => m.userId)).not.toContain(user.id);
+  const res = await fx.api(user, 'GET', `/tasks/${taskId}`);
+  expect(res.status).toBe(200);
+  const detail = (await res.json()) as {
+    project: { id: string; code: string | null; accessible?: boolean } | null;
+  };
+  expect(detail.project).toMatchObject({ id: secretId, code: null, accessible: false });
+}

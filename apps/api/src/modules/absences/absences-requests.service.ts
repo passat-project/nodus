@@ -27,6 +27,7 @@ import { EventBus } from '../../core/events/event-bus.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { companyDate } from '../../core/time/company-time.js';
+import { findInboxRequestsWithLayout } from './absence-inbox-search.helper.js';
 import { AbsenceAccessService } from './absence-access.service.js';
 import {
   buildInboxRangeFilter,
@@ -137,28 +138,19 @@ export class AbsencesRequestsService {
       const afterRaw = query.cursor ? decodeCursor(query.cursor, inboxCursorSchema) : undefined;
       const departmentUserIds = await this.resolveDepartmentUserIds(query.departmentId);
       if (departmentUserIds?.length === 0) return { items: [], nextCursor: null };
-      const rows = await this.requestsRepo.findInboxRequests({
-        userIds: scope.all ? undefined : [...scope.subordinateIds],
-        departmentUserIds,
-        noDepartmentOnly: query.departmentId === 'no-department',
-        status,
-        type: query.type,
-        search: query.search,
-        rangeFilter: buildInboxRangeFilter(query.range, settings, today),
-        after: afterRaw,
-        take: limit + 1,
-      });
-      const hasMore = rows.length > limit;
-      const slice = hasMore ? rows.slice(0, limit) : rows;
-      const last = slice.at(-1);
-      const nextCursor =
-        hasMore && last ? encodeCursor({ startDate: last.startDate, id: last.id }) : null;
-      if (slice.length === 0) return { items: [], nextCursor };
-      const page: PreparedRequestRow[] = slice.map((row) => ({
-        row,
-        urgency: classifyAbsenceUrgency(row, settings, today),
-        unread: false,
-      }));
+      const { page, nextCursor } = await findInboxRequestsWithLayout(
+        this.requestsRepo,
+        {
+          userIds: scope.all ? undefined : [...scope.subordinateIds],
+          departmentUserIds,
+          noDepartmentOnly: query.departmentId === 'no-department',
+          status,
+          type: query.type,
+          rangeFilter: buildInboxRangeFilter(query.range, settings, today),
+        },
+        { search: query.search, after: afterRaw, limit, settings, today },
+      );
+      if (page.length === 0) return { items: [], nextCursor };
       return { items: await this.enrichPage(page, 'inbox', scope, today), nextCursor };
     }
 

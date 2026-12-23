@@ -5,6 +5,7 @@ import {
   type ConversationListItem,
 } from '@nodus/contracts';
 
+import { encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { ProjectSpaceEntitiesService } from './project-space-entities.service.js';
 
 const USER_ID = '00000000-0000-4000-8000-000000000001';
@@ -212,5 +213,81 @@ describe('ProjectSpaceEntitiesService — «Без проекта» и маск�
     expect(feed.items).toHaveLength(1);
     expect(feed.items[0]?.projectLabel).toBe('ОП-1 · Открытый проект');
     expect(feed.nextCursor).toBeTruthy();
+  });
+
+  it('listConversations (#1807): успешный поиск — 1 вызов; 0 результатов → fallback и probe на 2-й странице', async () => {
+    const entitiesRepo = { listEntityConversations: vi.fn() };
+    const projects = {
+      canView: vi.fn().mockResolvedValue(true),
+      roster: vi.fn().mockResolvedValue({ managerId: USER_ID, memberIds: [] }),
+    };
+    const taskChat = { searchIds: vi.fn() };
+    const itemMapper = {
+      toItems: vi.fn().mockResolvedValue([{ id: 'conv-1', type: 'task', project: null }]),
+    };
+    const service = new ProjectSpaceEntitiesService(
+      entitiesRepo as never,
+      {} as never,
+      { listMembers: vi.fn().mockResolvedValue([]) } as never,
+      itemMapper as never,
+      projects as never,
+      { findRefs: vi.fn().mockResolvedValue([]) } as never,
+      undefined,
+      taskChat as never,
+    );
+
+    // Обычный успешный поиск — ровно 1 вызов.
+    taskChat.searchIds.mockResolvedValueOnce(['t-1']);
+    entitiesRepo.listEntityConversations.mockResolvedValueOnce([{ id: 'conv-1' }]);
+    const direct = await service.listConversations({ id: USER_ID, permissions: [] }, PROJ_A, {
+      kind: 'task',
+      search: 'кровля',
+      limit: 20,
+      includeClosed: false,
+      unreadOnly: false,
+    });
+    expect(direct.items).toHaveLength(1);
+    expect(taskChat.searchIds).toHaveBeenCalledTimes(1);
+
+    // Пустая 1-я выдача → fallback раскладки ('rhjdkz' → 'кровля').
+    vi.clearAllMocks();
+    projects.canView.mockResolvedValue(true);
+    projects.roster.mockResolvedValue({ managerId: USER_ID, memberIds: [] });
+    taskChat.searchIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['t-1']);
+    entitiesRepo.listEntityConversations
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'conv-1' }]);
+    const fallback = await service.listConversations({ id: USER_ID, permissions: [] }, PROJ_A, {
+      kind: 'task',
+      search: 'rhjdkz',
+      limit: 20,
+      includeClosed: false,
+      unreadOnly: false,
+    });
+    expect(fallback.items).toHaveLength(1);
+    expect(taskChat.searchIds).toHaveBeenNthCalledWith(1, 'rhjdkz', 200);
+    expect(taskChat.searchIds).toHaveBeenNthCalledWith(2, 'кровля', 200);
+
+    // 2-я страница с курсором: probe проверяет offset=0, limit=1 и блокирует fallback, если исходные записи есть.
+    vi.clearAllMocks();
+    projects.canView.mockResolvedValue(true);
+    projects.roster.mockResolvedValue({ managerId: USER_ID, memberIds: [] });
+    taskChat.searchIds.mockResolvedValue(['t-1']);
+    entitiesRepo.listEntityConversations
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'conv-1' }]);
+    const page2 = await service.listConversations({ id: USER_ID, permissions: [] }, PROJ_A, {
+      kind: 'task',
+      search: 'rhjdkz',
+      cursor: encodeCursor({ offset: 20 }),
+      limit: 20,
+      includeClosed: false,
+      unreadOnly: false,
+    });
+    expect(page2.items).toEqual([]);
+    expect(entitiesRepo.listEntityConversations).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ offset: 0, limit: 1 }),
+    );
   });
 });

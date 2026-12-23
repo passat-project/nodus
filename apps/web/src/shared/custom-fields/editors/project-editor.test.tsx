@@ -143,4 +143,25 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
     expect(screen.getByText('Тендер УП')).toBeTruthy();
     expect(screen.queryByText(ui.customFields.block.unavailable)).toBeNull();
   });
+
+  it('поиск проекта поддерживает автосмену раскладки клавиатуры (#1807)', () => {
+    render(
+      <ProjectEditor
+        definition={definition}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="inline"
+        onCommit={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
+    // 'jab' в QWERTY = 'офи' в ЙЦУКЕН.
+    fireEvent.change(screen.getByLabelText(ui.common.search), {
+      target: { value: 'jab' },
+    });
+    expect(screen.getByText('Офис')).toBeTruthy();
+    expect(screen.queryByText('Тендер УП')).toBeNull();
+  });
 });

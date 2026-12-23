@@ -1,4 +1,5 @@
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
+import { filterWithLayoutFallback } from '@nodus/contracts';
 
 /**
  * Группы правой панели подразделения (#768, вердикт владельца 03.12.2026):
@@ -65,15 +66,32 @@ export function structurePanelGroups(
     return true;
   });
 
-  const q = opts.query?.trim().toLowerCase();
-  const matches = (user: UserListItem) =>
-    !q ||
-    user.displayName.toLowerCase().includes(q) ||
-    (user.positionName ?? '').toLowerCase().includes(q);
+  const q = opts.query?.trim() ?? '';
+  if (!q) {
+    return { head, deputies, subordinates };
+  }
+
+  // Предикат совпадения участника по ФИО или должности.
+  const matchesUser = (user: UserListItem, needle: string) =>
+    user.displayName.toLowerCase().includes(needle) ||
+    (user.positionName ?? '').toLowerCase().includes(needle);
+
+  // Единый fallback по раскладке на всю панель: при наличии прямого совпадения
+  // хотя бы в одной группе переключённая раскладка не срабатывает.
+  const tagged = [
+    ...(head ? [{ role: 'head' as const, user: head }] : []),
+    ...deputies.map((user) => ({ role: 'deputy' as const, user })),
+    ...subordinates.map((user) => ({ role: 'subordinate' as const, user })),
+  ];
+  const matched = filterWithLayoutFallback(tagged, q, (entry, needle) =>
+    matchesUser(entry.user, needle),
+  );
 
   return {
-    head: head && matches(head) ? head : null,
-    deputies: deputies.filter(matches),
-    subordinates: subordinates.filter(matches),
+    head: matched.find((entry) => entry.role === 'head')?.user ?? null,
+    deputies: matched.filter((entry) => entry.role === 'deputy').map((entry) => entry.user),
+    subordinates: matched
+      .filter((entry) => entry.role === 'subordinate')
+      .map((entry) => entry.user),
   };
 }

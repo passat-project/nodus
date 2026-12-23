@@ -1,6 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { ProcessType, ProjectType } from '@nodus/contracts';
-import { allowedNodeKinds, typeConfigOf, ui, withProjectTypeAllowed } from '@nodus/contracts';
+import {
+  allowedNodeKinds,
+  filterWithLayoutFallback,
+  typeConfigOf,
+  ui,
+  withProjectTypeAllowed,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 import { Plus } from 'lucide-react';
@@ -57,9 +63,11 @@ export function ProcessTypeCreationTab({ type, canSave }: { type: ProcessType; c
     [projectTypes.data, connectedTo],
   );
   const [pickerOpen, setPickerOpen] = useState(false);
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Фильтрация подключённых типов проектов с fallback по раскладке клавиатуры.
   const filtered = useMemo(
-    () => rows.filter((item) => !q || item.name.toLowerCase().includes(q)),
+    () =>
+      filterWithLayoutFallback(rows, q, (item, needle) => item.name.toLowerCase().includes(needle)),
     [rows, q],
   );
   const connectable = useMemo(

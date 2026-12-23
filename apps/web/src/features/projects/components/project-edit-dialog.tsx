@@ -45,15 +45,15 @@ import {
   VisibilityField,
 } from './project-form-fields.js';
 import { ProjectFormGrid, PROJECT_SYSTEM_LABELS } from './project-form-grid.js';
-import { ProjectSecretPreviewBlock } from './project-secret-preview.js';
+import { ProjectMakeOpenDialog, ProjectMakeSecretDialog } from './project-secret-preview.js';
 
 /**
  * «Поля проекта»: правка системных полей руководством (руководитель,
  * помощники, project.manage). Атрибуты — слотами формы типа проекта
  * (Р10 #631: шифр и заказчик среди них, значения едут в customFields),
  * обязательные слоты блокируют «Сохранить». Передача руководства и статусы
- * — отдельные действия карточки; смена видимости на секретный доступна
- * только руководителю (сервер — истина, I8).
+ * — отдельные действия карточки; смена видимости на закрытый доступна
+ * руководителю и `project.manage` (`project.access.canMakeSecret`, #1794).
  */
 export function ProjectEditDialog({
   project,
@@ -84,19 +84,21 @@ export function ProjectEditDialog({
     project.assistants.map((assistant) => assistant.id),
   );
   const [visibility, setVisibility] = useState<ProjectVisibility>(project.visibility);
-  // Перевод в секретный (#541): предпросмотр состава и явное подтверждение.
-  const [secretConfirmed, setSecretConfirmed] = useState(false);
-  const needsSecretPreview = project.visibility === 'open' && visibility === 'secret';
-  const secretPreview = useProjectSecretPreview(project.id, needsSecretPreview);
+  // Перевод видимости (#541, #1794): отдельное окно подтверждения поверх
+  // «Полей проекта» при нажатии «Сохранить» — и для open→secret, и для secret→open.
+  const [confirmSecretOpen, setConfirmSecretOpen] = useState(false);
+  const [confirmOpenDialog, setConfirmOpenDialog] = useState(false);
+  const needsSecretConfirm = project.visibility === 'open' && visibility === 'secret';
+  const needsOpenConfirm = project.visibility === 'secret' && visibility === 'open';
+  const secretPreview = useProjectSecretPreview(project.id, confirmSecretOpen);
   const [endDate, setEndDate] = useState<string | null>(project.endDate);
   const [error, setError] = useState<string | null>(null);
   // Попытка отправки: обязательные слоты показывают ошибку у поля (§4c).
   const [attempted, setAttempted] = useState(false);
 
-  const canMakeSecret = project.access.canTransfer || project.visibility === 'secret';
+  const canMakeSecret = project.access.canMakeSecret || project.visibility === 'secret';
   const missing = missingProjectFields(form, { customFields: values });
-  const secretReady = !needsSecretPreview || (secretPreview.data !== undefined && secretConfirmed);
-  const canSubmit = name.trim().length > 0 && !update.isPending && secretReady;
+  const canSubmit = name.trim().length > 0 && !update.isPending;
 
   function onField(fieldId: string, value: CustomFieldValue | null, picked?: CustomFieldRef[]) {
     setValues((prev) => {
@@ -109,11 +111,8 @@ export function ProjectEditDialog({
     if (fieldId === SYSTEM_FIELD_IDS.projectClient) setClient(counterpartyRefOf(picked?.[0]));
   }
 
-  function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!canSubmit) return;
-    setAttempted(true);
-    if (missing.length > 0) return;
+  /** Собирает валидированный патч полей и отправляет сохранение на сервер. */
+  function commitSave() {
     setError(null);
     // Патч значений — только изменившиеся ключи (null очищает): нетронутое
     // не едет, скрытые слоты формы типа не трогаются.
@@ -132,6 +131,8 @@ export function ProjectEditDialog({
       ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
     });
     if (!parsed.success) {
+      setConfirmSecretOpen(false);
+      setConfirmOpenDialog(false);
       setError(errorMessages[ErrorCode.VALIDATION_FAILED]);
       return;
     }
@@ -143,133 +144,162 @@ export function ProjectEditDialog({
     update.mutate(
       { body: parsed.data, client: clientShown ? client : undefined },
       {
-        onSuccess: onClose,
-        onError: (failure) =>
+        onSuccess: () => {
+          setConfirmSecretOpen(false);
+          setConfirmOpenDialog(false);
+          onClose();
+        },
+        onError: (failure) => {
+          setConfirmSecretOpen(false);
+          setConfirmOpenDialog(false);
           setError(
             failure instanceof ApiError
               ? (errorMessages[failure.code as ErrorCode] ?? ui.common.saveError)
               : ui.common.saveError,
-          ),
+          );
+        },
       },
     );
   }
 
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        className="max-w-2xl gap-0 p-0 sm:max-w-2xl"
-        aria-describedby={undefined}
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
-      >
-        <DialogHeader className="px-5 pt-4 pb-0">
-          <DialogTitle className="text-base font-semibold">{ui.projects.editTitle}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
-          <div
-            data-mobile-form-body=""
-            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
-          >
-            <Input
-              autoFocus={!isMobile}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={ui.projects.fieldName}
-              aria-label={ui.projects.fieldName}
-              className="h-8 shrink-0"
-            />
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setAttempted(true);
+    if (missing.length > 0) return;
+    if (needsSecretConfirm) {
+      setConfirmSecretOpen(true);
+      return;
+    }
+    if (needsOpenConfirm) {
+      setConfirmOpenDialog(true);
+      return;
+    }
+    commitSave();
+  }
 
-            {/* Окно проекта — на общей сетке (#496): атрибуты типа, системные
+  return (
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => !open && !confirmSecretOpen && !confirmOpenDialog && onClose()}
+      >
+        <DialogContent
+          className="max-w-2xl gap-0 p-0 sm:max-w-2xl"
+          aria-describedby={undefined}
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogHeader className="px-5 pt-4 pb-0">
+            <DialogTitle className="text-base font-semibold">{ui.projects.editTitle}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
+            <div
+              data-mobile-form-body=""
+              className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
+            >
+              <Input
+                autoFocus={!isMobile}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={ui.projects.fieldName}
+                aria-label={ui.projects.fieldName}
+                className="h-8 shrink-0"
+              />
+
+              {/* Окно проекта — на общей сетке (#496): атрибуты типа, системные
                 строки и оформление в порядке редактора окна. Руководитель
                 меняется отдельным действием карточки — здесь не показывается. */}
-            <ProjectFormGrid
-              type={type}
-              definitions={boundDefinitions}
-              values={values}
-              refs={refs}
-              errors={attempted ? new Set(missing) : undefined}
-              onChange={onField}
-              systemLabel={(key) => PROJECT_SYSTEM_LABELS[key]}
-              renderSystem={(key) => {
-                switch (key) {
-                  case 'assistants':
-                    return (
-                      <PeopleMultiField
-                        value={assistantIds}
-                        label={ui.projects.assistants}
-                        excludeIds={project.manager ? [project.manager.id] : []}
-                        onChange={setAssistantIds}
-                      />
-                    );
-                  case 'observers':
-                    return null;
-                  case 'portfolio':
-                    return (
-                      <PortfolioField
-                        value={portfolioId}
-                        label={ui.projects.filterPortfolio}
-                        onChange={setPortfolioId}
-                      />
-                    );
-                  case 'visibility':
-                    return (
-                      <VisibilityField
-                        value={visibility}
-                        label={ui.projects.fieldVisibility}
-                        canMakeSecret={canMakeSecret}
-                        onChange={(next) => {
-                          setVisibility(next);
-                          // Подтверждение относится к конкретному переводу:
-                          // уход с «секретного» сбрасывает отметку.
-                          if (next !== 'secret') setSecretConfirmed(false);
-                        }}
-                      />
-                    );
-                  case 'endDate':
-                    return <ProjectDeadlineField value={endDate} onChange={setEndDate} />;
-                  case 'description':
-                    return (
-                      <RichTextEditor
-                        value={description}
-                        onChange={setDescription}
-                        placeholder={ui.projects.fieldDescription}
-                        ariaLabel={ui.projects.fieldDescription}
-                        maxLength={2000}
-                        minHeightClass="min-h-24"
-                      />
-                    );
-                  default:
-                    return null;
-                }
-              }}
-            />
-
-            {needsSecretPreview ? (
-              <ProjectSecretPreviewBlock
-                preview={secretPreview.data}
-                loading={secretPreview.isPending}
-                error={secretPreview.isError}
-                confirmed={secretConfirmed}
-                onConfirmChange={setSecretConfirmed}
+              <ProjectFormGrid
+                type={type}
+                definitions={boundDefinitions}
+                values={values}
+                refs={refs}
+                errors={attempted ? new Set(missing) : undefined}
+                onChange={onField}
+                systemLabel={(key) => PROJECT_SYSTEM_LABELS[key]}
+                renderSystem={(key) => {
+                  switch (key) {
+                    case 'assistants':
+                      return (
+                        <PeopleMultiField
+                          value={assistantIds}
+                          label={ui.projects.assistants}
+                          excludeIds={project.manager ? [project.manager.id] : []}
+                          onChange={setAssistantIds}
+                        />
+                      );
+                    case 'observers':
+                      return null;
+                    case 'portfolio':
+                      return (
+                        <PortfolioField
+                          value={portfolioId}
+                          label={ui.projects.filterPortfolio}
+                          onChange={setPortfolioId}
+                        />
+                      );
+                    case 'visibility':
+                      return (
+                        <VisibilityField
+                          value={visibility}
+                          label={ui.projects.fieldVisibility}
+                          canMakeSecret={canMakeSecret}
+                          onChange={setVisibility}
+                        />
+                      );
+                    case 'endDate':
+                      return <ProjectDeadlineField value={endDate} onChange={setEndDate} />;
+                    case 'description':
+                      return (
+                        <RichTextEditor
+                          value={description}
+                          onChange={setDescription}
+                          placeholder={ui.projects.fieldDescription}
+                          ariaLabel={ui.projects.fieldDescription}
+                          maxLength={2000}
+                          minHeightClass="min-h-24"
+                        />
+                      );
+                    default:
+                      return null;
+                  }
+                }}
               />
-            ) : null}
 
-            {error ? (
-              <p role="alert" className="text-sm text-danger">
-                {error}
-              </p>
-            ) : null}
-          </div>
-          <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-5 pt-2 pb-4">
-            <Button type="button" variant="ghost" onClick={onClose}>
-              {ui.common.cancel}
-            </Button>
-            <Button type="submit" disabled={!canSubmit}>
-              {ui.common.save}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+              {error ? (
+                <p role="alert" className="text-sm text-danger">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+            <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-5 pt-2 pb-4">
+              <Button type="button" variant="ghost" onClick={onClose}>
+                {ui.common.cancel}
+              </Button>
+              <Button type="submit" disabled={!canSubmit}>
+                {ui.common.save}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <ProjectMakeSecretDialog
+        open={confirmSecretOpen}
+        preview={secretPreview.data}
+        loading={secretPreview.isPending}
+        error={secretPreview.isError}
+        submitting={update.isPending}
+        onCancel={() => setConfirmSecretOpen(false)}
+        onConfirm={commitSave}
+      />
+      <ProjectMakeOpenDialog
+        open={confirmOpenDialog}
+        projectName={project.name}
+        submitting={update.isPending}
+        onCancel={() => setConfirmOpenDialog(false)}
+        onConfirm={commitSave}
+      />
+    </>
   );
 }

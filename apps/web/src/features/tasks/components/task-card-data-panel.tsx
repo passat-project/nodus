@@ -1,11 +1,13 @@
 import type { Ref } from 'react';
-import { Waypoints } from 'lucide-react';
+import { Lock, Waypoints } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { FileDropOverlay, useFileDrop } from '../../../shared/chat/feed-dropzone.js';
+import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { ActionBarCompactProvider } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { CardDataColumn } from '../../../shared/ui/entity-card/card-data-column.js';
 import { TaskActionBar } from './task-stage-controls.js';
 import { TaskChecklist } from './task-checklist.js';
@@ -40,6 +42,8 @@ type TaskCardDataPanelProps = {
   onFileRemoved?: (fileId: string) => void;
   /** Необязательный ref на контейнер нижнего бара действий для измерения требуемой ширины. */
   actionBarRef?: Ref<HTMLDivElement>;
+  /** Компактный режим бара (#1539): вторичные кнопки и таймер — иконками. */
+  compact?: boolean;
   /** Необязательный обработчик перехода в чат задачи (зарезервировано для совместимости). */
   onOpenChat?: () => void;
 };
@@ -63,6 +67,7 @@ function TaskCardDataPanelBody({
   onToggleBranch,
   onFileRemoved,
   actionBarRef,
+  compact = false,
 }: TaskCardDataPanelProps) {
   const isMobile = useIsMobile();
   const filesVisible = layout.blockVisible('files');
@@ -91,6 +96,7 @@ function TaskCardDataPanelBody({
             ) : null
           }
         >
+          <TaskExternalAccessNotice task={task} />
           {layout.blockVisible('description') ? <TaskDescription task={task} /> : null}
           {filesVisible ? (
             <TaskFilesBlock
@@ -129,12 +135,45 @@ function TaskCardDataPanelBody({
           isMobile ? 'min-h-16 px-3 py-2.5 has-[[data-mobile-action-empty]]:hidden' : 'h-16 px-5',
         )}
       >
-        <TaskActionBar
-          task={task}
-          showTime={layout.blockVisible('time')}
-          onOpenSubtask={onOpenSubtask}
-        />
+        <ActionBarCompactProvider compact={compact}>
+          <TaskActionBar
+            task={task}
+            showTime={layout.blockVisible('time')}
+            onOpenSubtask={onOpenSubtask}
+          />
+        </ActionBarCompactProvider>
       </div>
     </TaskTimePanelProvider>
+  );
+}
+
+/** Спокойная инфо-плашка о точечном доступе в задаче закрытого проекта (#1794):
+ *  показывается только участникам закрытого проекта, когда к задаче привлечены
+ *  люди вне состава проекта (самому внешнему достаточно замка в поле «Проект»). */
+function TaskExternalAccessNotice({ task }: { task: TaskDetail }) {
+  if (task.project?.accessible === false) return null;
+  const externalIds = task.externalParticipantIds ?? [];
+  if (externalIds.length === 0) return null;
+  const peopleById = new Map(
+    [
+      task.creator,
+      ...(task.assignee ? [task.assignee] : []),
+      ...task.participants,
+      ...task.observers,
+    ].map((person) => [person.id, withoutPatronymic(person.displayName)]),
+  );
+  const names = externalIds
+    .map((id) => peopleById.get(id))
+    .filter((name): name is string => Boolean(name));
+  if (names.length === 0) return null;
+  return (
+    <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      <Lock className="mt-0.5 size-[0.8rem] shrink-0" strokeWidth={1.75} aria-hidden />
+      <span>
+        {ui.tasks.externalBannerPrefix}{' '}
+        <strong className="font-medium text-foreground">{names.join(', ')}</strong> —{' '}
+        {ui.tasks.externalBannerTail}
+      </span>
+    </div>
   );
 }

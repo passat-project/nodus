@@ -156,8 +156,9 @@ function QuoteSnippet({
 }
 
 /** «Переслано от X» (канон Telegram lng_forwarded): имя источника —
- *  ПЕРСОНАЛЬНЫЙ цвет автора пересылки (#180, identity в любом хосте
- *  имени; было info-тон); клик — переход к оригиналу (с учётом прав). */
+ *  ПЕРСОНАЛЬНЫЙ цвет автора пересылки (#180); клик — переход к оригиналу,
+ *  при недоступности источника — тост без экрана «Выберите беседу» (#1560,
+ *  решение владельца 19.12: карточку сотрудника отсюда не открываем). */
 export function ForwardedHeader({ from, onClick }: { from: ForwardedFrom; onClick?: () => void }) {
   return (
     <span className="flex min-w-0 items-center gap-1 text-xs">
@@ -168,7 +169,7 @@ export function ForwardedHeader({ from, onClick }: { from: ForwardedFrom; onClic
           type="button"
           onClick={onClick}
           className={cn(
-            'min-w-0 truncate font-semibold transition-opacity hover:opacity-80',
+            'min-w-0 truncate cursor-pointer font-semibold transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40',
             personTone(from.author.id),
           )}
         >

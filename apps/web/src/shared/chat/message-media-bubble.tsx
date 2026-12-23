@@ -5,10 +5,11 @@ import { ui } from '@nodus/contracts';
 import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatTime, shortPersonName } from '../lib/format.js';
+import { formatTime } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
 import { snapDevicePx } from '../ui/ui-scale.js';
 import { mediaBubbleWidth, MessageAttachments } from './attachments.js';
+import { AuthorMentionButton } from './chat-message-author.js';
 import { BubbleOutline, SelectSilhouetteRing } from './bubble-outline.js';
 import { useFavoriteIds, useNotesConversationId } from './favorites-api.js';
 import { ForwardedHeader, ReplyHeader } from './message-headers.js';
@@ -63,6 +64,7 @@ export function MediaMessage({
   /** Сторона хвостовика у нижней части (последнее сообщение серии). */
   finSide: 'left' | 'right' | null;
   onJumpToReply: (replyId: string) => void;
+  /** Клик по имени в «Переслано от» — переход к оригиналу/тост (#1560). */
   onJumpToForwardSource: () => void;
   /** Замена ряда реакций (карточки избранного: личные метки вместо публичных
    *  чипов — #215; в обычных чатах не передаётся). */
@@ -112,14 +114,13 @@ export function MediaMessage({
             className="flex flex-col gap-[2px] rounded-t-xl px-2.5 pt-2.5 pb-[9px] leading-tight"
           >
             {showName ? (
-              <span
+              <AuthorMentionButton
+                message={message}
                 className={cn(
-                  '-mt-[3px] text-sm leading-[19px] font-semibold',
+                  '-mt-[3px] self-start max-w-full truncate text-sm leading-[19px] font-semibold',
                   personTone(message.author.id),
                 )}
-              >
-                {shortPersonName(message.author.displayName)}
-              </span>
+              />
             ) : null}
             {message.forwardedFrom ? (
               <ForwardedHeader from={message.forwardedFrom} onClick={onJumpToForwardSource} />

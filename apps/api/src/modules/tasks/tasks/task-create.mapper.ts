@@ -1,6 +1,9 @@
 import type { CreateTaskBody } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { filterActiveTaskAudience } from './task-project-move.guard.js';
 import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { TasksRepository } from './tasks.repository.js';
 
@@ -111,5 +114,36 @@ export function taskCreatedPayload(
     nodeId: task.nodeId,
     source: task.source,
     sourceId: task.sourceId,
+  };
+}
+
+/** Собирает payload `task.created` с фильтрацией WS-аудитории и ролевых держателей
+ *  для закрытой задачи закрытого проекта (#1794). */
+export async function filteredTaskCreatedPayload(
+  projects: ProjectReader | undefined,
+  tx: TransactionClient,
+  task: Pick<
+    CreatedTaskRow,
+    'id' | 'number' | 'title' | 'projectId' | 'parentId' | 'nodeId' | 'source' | 'sourceId'
+  >,
+  args: {
+    creatorId: string;
+    assigneeId: string;
+    participants: ReturnType<typeof participantRows>;
+    systemState: string;
+    roleActionUserIds?: readonly string[];
+  },
+) {
+  const payload = taskCreatedPayload(task, args);
+  const taskCtx = { projectId: task.projectId, ...args };
+  const audience = await filterActiveTaskAudience(projects, taskCtx, payload.audience, tx);
+  const filteredRoleActions =
+    args.roleActionUserIds && args.roleActionUserIds.length > 0
+      ? await filterActiveTaskAudience(projects, taskCtx, args.roleActionUserIds, tx)
+      : [];
+  return {
+    ...payload,
+    audience,
+    ...(filteredRoleActions.length > 0 ? { roleActionUserIds: filteredRoleActions } : {}),
   };
 }

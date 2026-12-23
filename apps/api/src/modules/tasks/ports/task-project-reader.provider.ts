@@ -10,6 +10,12 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { ViewerResolver, visibleTasksSql, visibleTasksWhere } from '../access/task-visibility.js';
 import { ProjectStaffingProvider } from './project-staffing.provider.js';
+import {
+  queryActiveParticipantTaskIds,
+  queryActiveParticipantTaskIdsByProjects,
+  queryActiveTaskCountsByUsers,
+  queryExternalActiveTaskHolders,
+} from './task-project-active.queries.js';
 import type {
   ProjectTaskStaffing,
   TaskNodeRollup,
@@ -89,6 +95,49 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     userIds: readonly string[],
   ): Promise<void> {
     return this.staffing.detachObservers(tx, projectId, userIds);
+  }
+
+  async activeTaskCountsByUsers(
+    projectId: string,
+    userIds: readonly string[],
+    actor?: { id: string; permissions: readonly string[] },
+  ) {
+    const visibilitySql =
+      actor && this.viewers
+        ? visibleTasksSql(await this.viewers.resolve(actor), 'all', 't')
+        : Prisma.empty;
+    return queryActiveTaskCountsByUsers(this.prisma, projectId, userIds, visibilitySql);
+  }
+
+  activeParticipantTaskIds(projectId: string, userIds: readonly string[]) {
+    return queryActiveParticipantTaskIds(this.prisma, projectId, userIds);
+  }
+
+  activeParticipantTaskIdsByProjects(projectIds: readonly string[], userIds: readonly string[]) {
+    return queryActiveParticipantTaskIdsByProjects(this.prisma, projectIds, userIds);
+  }
+
+  async externalActiveTaskHolders(
+    projectId: string,
+    projectMemberIds: readonly string[],
+    actor: { id: string; permissions: readonly string[] },
+  ) {
+    const visibilityWhere: Prisma.TaskWhereInput = this.viewers
+      ? visibleTasksWhere(await this.viewers.resolve(actor), 'all')
+      : {
+          OR: [
+            { confidential: false },
+            { creatorId: actor.id },
+            { assigneeId: actor.id },
+            { participants: { some: { userId: actor.id } } },
+          ],
+        };
+    return queryExternalActiveTaskHolders(
+      this.prisma,
+      projectId,
+      projectMemberIds,
+      visibilityWhere,
+    );
   }
 
   async roleTasksOf(

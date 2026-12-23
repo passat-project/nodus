@@ -107,7 +107,6 @@ export function PollCreateOptionsSection({
 
 /** Секция переключателей настроек и быстрых пресетов срока автозакрытия (#1359). */
 export function PollCreateSettingsSection({
-  isDirect,
   multiple,
   onMultipleChange,
   anonymous,
@@ -123,7 +122,6 @@ export function PollCreateSettingsSection({
   closeAt,
   onCloseAtChange,
 }: {
-  isDirect: boolean;
   multiple: boolean;
   onMultipleChange: (value: boolean) => void;
   anonymous: boolean;
@@ -155,17 +153,13 @@ export function PollCreateSettingsSection({
         title={ui.chat.poll.multiple}
         hint={ui.chat.poll.multipleHint}
       />
-      {isDirect ? (
-        <p className="text-xs text-muted-foreground">{ui.chat.poll.anonymousDirectHint}</p>
-      ) : (
-        <SettingRow
-          id="poll-anonymous"
-          checked={anonymous}
-          onCheckedChange={onAnonymousChange}
-          title={ui.chat.poll.anonymous}
-          hint={ui.chat.poll.anonymousHint}
-        />
-      )}
+      <SettingRow
+        id="poll-anonymous"
+        checked={anonymous}
+        onCheckedChange={onAnonymousChange}
+        title={ui.chat.poll.anonymous}
+        hint={ui.chat.poll.anonymousHint}
+      />
       <SettingRow
         id="poll-revote"
         checked={revote}

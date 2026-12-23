@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { filtersStrings } from '@nodus/contracts';
+import { filterWithLayoutFallback, filtersStrings } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
@@ -27,10 +27,15 @@ export function AddFilterFieldPopover<T>({
   const s = filtersStrings.panel;
 
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
-  const q = search.trim().toLowerCase();
+  const q = search.trim();
 
   const { systemFields, customFields } = useMemo(() => {
-    const eligible = defs.filter((d) => !d.hidden && (!q || d.label.toLowerCase().includes(q)));
+    const visibleDefs = defs.filter((d) => !d.hidden);
+    const eligible = q
+      ? filterWithLayoutFallback(visibleDefs, q, (d, needle) =>
+          d.label.toLowerCase().includes(needle),
+        )
+      : visibleDefs;
     const sys: FilterFieldDef<T>[] = [];
     const cf: FilterFieldDef<T>[] = [];
     for (const d of eligible) {

@@ -80,6 +80,36 @@ export interface TaskProjectReader {
     actor?: { id: string; permissions: readonly string[] },
   ): Promise<{ id: string; number: number; title: string }[]>;
 
+  /** Батч-подсчёт числа активных (незакрытых) видимых актёру задач проекта по списку
+   *  пользователей — для предупреждения при снятии из закрытого проекта (#1794). */
+  activeTaskCountsByUsers?(
+    projectId: string,
+    userIds: readonly string[],
+    actor?: { id: string; permissions: readonly string[] },
+  ): Promise<Record<string, number>>;
+
+  /** Карта `userId -> Set<taskId>` активных (незакрытых) задач проекта,
+   *  где пользователь — прямой участник (`creator`, `assignee`, `task_participants`),
+   *  чтобы при снятии с закрытого проекта не стирать уведомления по ним (#1794). */
+  activeParticipantTaskIds?(
+    projectId: string,
+    userIds: readonly string[],
+  ): Promise<Map<string, Set<string>>>;
+
+  /** Батч-карта `projectId -> userId -> Set<taskId>` активных задач по массиву закрытых проектов (#1794). */
+  activeParticipantTaskIdsByProjects?(
+    projectIds: readonly string[],
+    userIds: readonly string[],
+  ): Promise<Map<string, Map<string, Set<string>>>>;
+
+  /** Внешние сотрудники (не входящие в `projectMemberIds`), участвующие в активных
+   *  видимых актёру задачах закрытого проекта — для секции «Только в задачах» (#1794). */
+  externalActiveTaskHolders?(
+    projectId: string,
+    projectMemberIds: readonly string[],
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<{ userId: string; tasks: { id: string; number: number; title: string }[] }[]>;
+
   /** projectId живой задачи; null — задачи нет (или удалена). */
   projectIdOf(taskId: string): Promise<string | null>;
 

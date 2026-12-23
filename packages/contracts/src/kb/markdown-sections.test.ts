@@ -75,6 +75,17 @@ describe('markdown-sections (#1208)', () => {
     expect(extractPlainTextFromMarkdown(md, 20).length).toBeLessThanOrEqual(20);
   });
 
+  it('сохраняет экранированные ведущие # и + в plain-text и снимает обычную разметку (#1790)', () => {
+    expect(extractPlainTextFromMarkdown('\\# Заголовок')).toBe('# Заголовок');
+    expect(extractPlainTextFromMarkdown('\\## Два')).toBe('## Два');
+    expect(extractPlainTextFromMarkdown('\\+ Пункт')).toBe('+ Пункт');
+    expect(extractPlainTextFromMarkdown('\\#### Четыре')).toBe('#### Четыре');
+    expect(extractPlainTextFromMarkdown('> \\# В цитате')).toBe('# В цитате');
+    expect(extractPlainTextFromMarkdown('# Заголовок')).toBe('Заголовок');
+    expect(extractPlainTextFromMarkdown('## Раздел')).toBe('Раздел');
+    expect(extractPlainTextFromMarkdown('+ Пункт')).toBe('Пункт');
+  });
+
   it('работает за линейное время O(N) без ReDoS на adversarial-строках большого размера', () => {
     const samples = [
       `# ${'#'.repeat(200_000)}x`,

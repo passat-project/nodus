@@ -19,7 +19,21 @@ export function routeTaskEvent(
     ? payload.deciderIds.filter((id): id is string => typeof id === 'string')
     : [];
   const primaryRecipients = new Set([...memberIdsOf(payload.audience), ...deciderIds]);
-  emitToUsers(io, envelope, [...primaryRecipients]);
+  // В WS-доставке `task.*` вырезаем `nodeId` и `previousNodeId` (#1794):
+  // клиентская инвалидация их не читает, а доменное outbox-событие сохраняет их
+  // для бэкенд-подписчиков (индикаторы папок, формулы, реестры).
+  let primaryEnvelope = envelope;
+  if (
+    envelope.payload &&
+    typeof envelope.payload === 'object' &&
+    ('nodeId' in envelope.payload || 'previousNodeId' in envelope.payload)
+  ) {
+    const clean = { ...(envelope.payload as Record<string, unknown>) };
+    delete clean.nodeId;
+    delete clean.previousNodeId;
+    primaryEnvelope = { ...envelope, payload: clean };
+  }
+  emitToUsers(io, primaryEnvelope, [...primaryRecipients]);
 
   const emitParentSignal = (parentId: unknown, rawParentAudience: unknown) => {
     if (typeof parentId !== 'string') return;

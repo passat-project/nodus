@@ -45,4 +45,38 @@ describe('TaskProjectReaderProvider (project/task lookup)', () => {
     );
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
   });
+
+  it('делегирует activeTaskCountsByUsers, activeParticipantTaskIds и externalActiveTaskHolders с учётом видимости', async () => {
+    const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      task: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+    const viewers = {
+      resolve: vi.fn().mockResolvedValue({
+        id: 'u-mgr',
+        permissions: [],
+        subordinateIds: [],
+        visibleProjectIds: ['p-1'],
+        hiddenProjectIds: [],
+      }),
+    };
+    const actor = { id: 'u-mgr', permissions: [] };
+    const providerWithViewers = new TaskProjectReaderProvider(
+      prisma as never,
+      {} as never,
+      viewers as never,
+    );
+    const providerWithoutViewers = new TaskProjectReaderProvider(prisma as never, {} as never);
+
+    await providerWithViewers.activeTaskCountsByUsers('p-1', ['u-1'], actor);
+    await providerWithoutViewers.activeTaskCountsByUsers('p-1', ['u-1']);
+    await providerWithViewers.activeParticipantTaskIds('p-1', ['u-1']);
+    await providerWithViewers.activeParticipantTaskIdsByProjects(['p-1'], ['u-1']);
+    await providerWithViewers.externalActiveTaskHolders('p-1', ['u-mgr'], actor);
+    await providerWithoutViewers.externalActiveTaskHolders('p-1', ['u-mgr'], actor);
+
+    expect(viewers.resolve).toHaveBeenCalledTimes(2);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(4);
+    expect(prisma.task.findMany).toHaveBeenCalledTimes(2);
+  });
 });

@@ -19,6 +19,7 @@ import {
 
 import { FormDecorView, FormFieldShell, FormGrid, type FormGridItem } from '../forms/form-grid.js';
 import { WillLockNotice } from '../forms/lock-notice.js';
+import type { PeoplePickerProjectContext } from '../ui/people-picker.js';
 import { SlotControl } from './task-create-fields.js';
 
 /** Высота многострочного поля (#496, Р1): описание и длинный текст. */
@@ -47,6 +48,7 @@ export function TaskCreateFormBody({
   invalidKeys,
   companyToday,
   descriptionFooter,
+  projectContext,
 }: {
   type: ProcessType | null;
   form: CreationForm;
@@ -58,6 +60,8 @@ export function TaskCreateFormBody({
   companyToday?: string;
   /** Полоса прикреплённых файлов, встраиваемая в нижнюю часть поля «Описание» (#495). */
   descriptionFooter?: ReactNode;
+  /** Контекст закрытого проекта для пикеров людей (#1794). */
+  projectContext?: PeoplePickerProjectContext | null;
 }) {
   const roleLabels: RoleLabels = type ? typeConfigOf(type).card.roleLabels : {};
   const excludedProjectTypeIds = type
@@ -105,6 +109,7 @@ export function TaskCreateFormBody({
               minDate={element.minDate === 'today' ? companyToday : undefined}
               excludedProjectTypeIds={excludedProjectTypeIds}
               descriptionFooter={element.key === 'description' ? descriptionFooter : undefined}
+              projectContext={projectContext}
               onChange={(value) => onChange(element.key, value)}
             />
           </FormFieldShell>

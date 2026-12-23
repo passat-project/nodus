@@ -140,19 +140,22 @@ export class TaskDtoMapper {
     rows: TaskListRow[],
     tx?: TransactionClient,
     actor?: ProjectActor,
+    visibleParentIds?: ReadonlySet<string>,
   ): Promise<TaskListItem[]> {
+    const projectIds = [
+      ...new Set(rows.map((r) => r.projectId).filter((id): id is string => Boolean(id))),
+    ];
     const [map, catalog, projectMap] = await Promise.all([
       this.refs(this.userIdsOf(rows), tx),
       this.catalogOf(rows),
-      actor
-        ? this.projects
-            .refsFor(actor, [
-              ...new Set(rows.map((r) => r.projectId).filter((id): id is string => Boolean(id))),
-            ])
-            .then((refs) => new Map(refs.map((ref) => [ref.id, ref])))
+      actor && projectIds.length > 0
+        ? (this.projects.taskProjectRefsFor
+            ? this.projects.taskProjectRefsFor(actor, projectIds)
+            : this.projects.refsFor(actor, projectIds)
+          ).then((refs) => new Map(refs.map((ref) => [ref.id, ref])))
         : Promise.resolve(new Map<string, ProjectRef>()),
     ]);
-    return rows.map((r) => this.toListItem(r, map, catalog, projectMap));
+    return rows.map((r) => this.toListItem(r, map, catalog, projectMap, visibleParentIds));
   }
 
   toListItem(
@@ -160,7 +163,15 @@ export class TaskDtoMapper {
     map: RefMap,
     catalog: CatalogMaps,
     projects: ReadonlyMap<string, ProjectRef> = new Map(),
+    visibleParentIds?: ReadonlySet<string>,
   ): TaskListItem {
+    const project = r.projectId ? (projects.get(r.projectId) ?? null) : null;
+    // Внешний участник задачи закрытого проекта (`accessible === false`) не видит
+    // структуру папок проекта — `nodeId` маскируется в `null` (#1794).
+    const canSeeProjectStructure =
+      !r.projectId || (project !== null && project.accessible !== false);
+    const parentId =
+      r.parentId && (!visibleParentIds || visibleParentIds.has(r.parentId)) ? r.parentId : null;
     return {
       id: r.id,
       number: r.number,
@@ -176,12 +187,11 @@ export class TaskDtoMapper {
       participants: r.participants
         .filter((p) => p.role === 'coexecutor')
         .map((p) => this.ref(map, p.userId)),
-      // Секретный проект без участия смотрящего — null, без оракула (Т1).
-      project: r.projectId ? (projects.get(r.projectId) ?? null) : null,
-      parentId: r.parentId,
-      // Узел структуры проекта (#467): null — «Без узла»; дерево собирает
-      // клиент (ADR-0030 п.7).
-      nodeId: r.nodeId,
+      // Видимый проект — полная ссылка; закрытый проект внешнего участника — некликабельный реф (`accessible: false`).
+      project,
+      parentId,
+      // Узел структуры проекта (#467): null — «Без узла» или скрытая структура закрытого проекта (#1794).
+      nodeId: canSeeProjectStructure ? r.nodeId : null,
       spentMinutes: r.spentMinutes,
       plannedMinutes: r.plannedMinutes,
       commentsCount: r.commentsCount,

@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   effectiveTaskCreationForm,
   ErrorCode,
-  TASK_EVENTS,
   type AuthUser,
   type CustomFieldValue,
 } from '@nodus/contracts';
@@ -10,7 +9,6 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { audienceIds } from '../access/task-access.js';
 import { ParticipantsRepository } from '../participants/participants.repository.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -25,7 +23,6 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
 import { assertTaskRequiredFieldsKept } from './task-create.policy.js';
-import { filterSecretProjectAudience } from './task-project-move.guard.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
   assertFieldLocks,
@@ -38,6 +35,7 @@ import {
   assertChangedTaskDatesValid,
   emitTaskFieldWriteEvents,
 } from './task-fields-writer.helper.js';
+import { emitTaskStageReorder } from './task-updated-payload.helper.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
  *  поля формы создания, #432) и текущих значений, которые пишут события
@@ -296,25 +294,20 @@ export class TaskFieldsWriter {
   }
 
   /** Публикует `task.updated` после перестановки карточки внутри той же стадии канбана (#1452). */
-  async emitStageReorder(
+  emitStageReorder(
     tx: TransactionClient,
     actor: Pick<AuthUser, 'id'>,
     taskId: string,
     stageId: string,
   ): Promise<void> {
-    const task = await this.repo.findWithParticipants(taskId, tx);
-    const audience = await filterSecretProjectAudience(
+    return emitTaskStageReorder(
+      this.repo,
       this.projects,
-      task.projectId,
-      audienceIds(task, [actor.id]),
+      this.eventBus,
       tx,
-      [actor.id],
-    );
-    await this.eventBus.emit(
-      tx,
-      TASK_EVENTS.UPDATED,
-      { taskId: task.id, number: task.number, audience, fields: ['stageOrder'], stageId },
-      { actorId: actor.id, aggregateType: 'task', aggregateId: task.id },
+      actor,
+      taskId,
+      stageId,
     );
   }
 
@@ -334,6 +327,7 @@ export class TaskFieldsWriter {
       taskId,
       previousNodeId,
       nextNodeId,
+      this.projects,
     );
   }
 }

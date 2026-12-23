@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { FilterGroup, UserListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { FilterGroup, ProjectVisibility, UserListItem } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -26,6 +26,13 @@ import {
 import { MobilePeopleChoice } from './mobile-people-choice.js';
 import { PersonAvatar } from './person-avatar.js';
 
+/** Контекст закрытого проекта для пикера людей (#1794): разделяет список на
+ *  «Участники проекта» и «Другие сотрудники» с тихой меткой «Не в проекте». */
+export interface PeoplePickerProjectContext {
+  visibility: ProjectVisibility;
+  memberIds: ReadonlySet<string>;
+}
+
 /**
  * Выбор сотрудника (модель Битрикс24 «Добавить»): поповер со строкой
  * поиска по справочнику (серверный фильтр, ввод не блокирует — deferred) и
@@ -45,6 +52,7 @@ export function PeoplePicker({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   footer,
+  projectContext,
 }: {
   selectedIds: readonly string[];
   /** Кого нельзя выбрать в этом поле (постановщик/ответственный и т.п.). */
@@ -65,6 +73,8 @@ export function PeoplePicker({
   onOpenChange?: (open: boolean) => void;
   /** Нижняя панель поповера (например, «Выбрано: N» и «Очистить» для мульти-атрибута). */
   footer?: ReactNode;
+  /** Контекст закрытого проекта (#1794): секции «Участники проекта» / «Другие сотрудники». */
+  projectContext?: PeoplePickerProjectContext | null;
 }) {
   const [innerOpen, setInnerOpen] = useState(false);
   const open = controlledOpen ?? innerOpen;
@@ -90,15 +100,14 @@ export function PeoplePicker({
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
   const mobileSource = hasFilter ? filteredMobileUsers : activeUsers;
-  // Локальная фильтрация на телефоне работает мгновенно без задержки debounce (#1431).
-  const q = text.trim().toLocaleLowerCase();
+  // Локальная фильтрация на телефоне работает мгновенно с автосменой раскладки (#1431, #1807).
   const people = isMobile
-    ? (mobileSource.data?.items ?? []).filter(
-        (u) =>
-          !excluded.has(u.id) &&
-          (!q ||
-            u.displayName.toLocaleLowerCase().includes(q) ||
-            (u.positionName?.toLocaleLowerCase().includes(q) ?? false)),
+    ? filterWithLayoutFallback(
+        (mobileSource.data?.items ?? []).filter((u) => !excluded.has(u.id)),
+        text,
+        (u, needle) =>
+          u.displayName.toLocaleLowerCase().includes(needle) ||
+          (u.positionName?.toLocaleLowerCase().includes(needle) ?? false),
       )
     : (desktopSearch.data?.items ?? []).filter((u) => !excluded.has(u.id));
 
@@ -140,6 +149,7 @@ export function PeoplePicker({
             query={text}
             multiple={multiple}
             loading={mobileSource.isPending && people.length === 0}
+            projectContext={projectContext}
             onQuery={setText}
             onPick={(u) => {
               onToggle(u.id, u);
@@ -157,6 +167,49 @@ export function PeoplePicker({
         </DialogContent>
       </Dialog>
     );
+  const splitByProject =
+    projectContext?.visibility === 'secret' && projectContext.memberIds.size > 0;
+  const projectMembers = splitByProject
+    ? people.filter((u) => projectContext.memberIds.has(u.id))
+    : people;
+  const otherUsers = splitByProject
+    ? people.filter((u) => !projectContext.memberIds.has(u.id))
+    : [];
+
+  /** Рендерит одну строку выбора сотрудника с опциональной тихой меткой «Не в проекте». */
+  function renderOption(u: UserListItem, outsideProject: boolean) {
+    const on = selected.has(u.id);
+    return (
+      <EntityPickerOption
+        key={u.id}
+        selected={on}
+        onSelect={() => {
+          onToggle(u.id, u);
+          if (!multiple) setOpen(false);
+        }}
+      >
+        <PersonAvatar name={u.displayName} avatarUrl={u.avatarUrl} className="size-6 shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{withoutPatronymic(u.displayName)}</span>
+          {/* Отсутствует или уходит на днях — статус вместо должности (#1097). */}
+          <AbsenceStatusOr userId={u.id} className="text-label-sm">
+            {u.positionName ? (
+              <span className="block truncate text-label-sm text-muted-foreground">
+                {u.positionName}
+              </span>
+            ) : null}
+          </AbsenceStatusOr>
+        </span>
+        {outsideProject ? (
+          <span className="shrink-0 text-label-sm text-muted-foreground">
+            {ui.tasks.pickerOutsideProject}
+          </span>
+        ) : null}
+        {on ? <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} /> : null}
+      </EntityPickerOption>
+    );
+  }
+
   return (
     <EntityPickerPopover
       open={open}
@@ -175,37 +228,28 @@ export function PeoplePicker({
       trigger={children}
       footer={footer}
     >
-      {people.map((u) => {
-        const on = selected.has(u.id);
-        return (
-          <EntityPickerOption
-            key={u.id}
-            selected={on}
-            onSelect={() => {
-              onToggle(u.id, u);
-              if (!multiple) setOpen(false);
-            }}
-          >
-            <PersonAvatar
-              name={u.displayName}
-              avatarUrl={u.avatarUrl}
-              className="size-6 shrink-0"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate">{withoutPatronymic(u.displayName)}</span>
-              {/* Отсутствует или уходит на днях — статус вместо должности (#1097). */}
-              <AbsenceStatusOr userId={u.id} className="text-label-sm">
-                {u.positionName ? (
-                  <span className="block truncate text-label-sm text-muted-foreground">
-                    {u.positionName}
-                  </span>
-                ) : null}
-              </AbsenceStatusOr>
-            </span>
-            {on ? <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} /> : null}
-          </EntityPickerOption>
-        );
-      })}
+      {splitByProject ? (
+        <>
+          {projectMembers.length > 0 ? (
+            <>
+              <div className="px-2 pt-1.5 pb-1 text-label-sm font-semibold tracking-wide text-muted-foreground uppercase">
+                {ui.tasks.pickerProjectMembers}
+              </div>
+              {projectMembers.map((u) => renderOption(u, false))}
+            </>
+          ) : null}
+          {otherUsers.length > 0 ? (
+            <>
+              <div className="px-2 pt-2 pb-1 text-label-sm font-semibold tracking-wide text-muted-foreground uppercase">
+                {ui.tasks.pickerOtherUsers}
+              </div>
+              {otherUsers.map((u) => renderOption(u, true))}
+            </>
+          ) : null}
+        </>
+      ) : (
+        people.map((u) => renderOption(u, false))
+      )}
     </EntityPickerPopover>
   );
 }

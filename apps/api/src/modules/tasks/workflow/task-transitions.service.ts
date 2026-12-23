@@ -27,6 +27,7 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 
@@ -267,13 +268,14 @@ export class TaskTransitionsService {
       });
       // Журнал и лента задачи видят нажатие как событие (I3): статус тот же,
       // поэтому отдельное событие, а не stage_changed.
+      const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
       await this.events.emit(
         tx,
         TASK_EVENTS.ACTION_PRESSED,
         {
           taskId,
           number: row.number,
-          audience: audienceIds(row),
+          audience,
           actionId,
           actionName: pressed.actionName,
           stageName: pressed.stageName,

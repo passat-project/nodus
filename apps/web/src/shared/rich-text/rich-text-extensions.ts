@@ -14,10 +14,12 @@ import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-mark
 
 export { NodusEntityLink } from './nodus-entity-link.js';
 export {
+  escapeLeadingHeadingLines,
   escapeLeadingPlusListLines,
-  NODUS_BULLET_LIST_INPUT_REGEX,
-  NodusBulletList,
-} from './rich-text-lists.js';
+  escapeRichTextMarkers,
+  type RichTextMarkdownProfile,
+} from './rich-text-markdown-escape.js';
+export { NODUS_BULLET_LIST_INPUT_REGEX, NodusBulletList } from './rich-text-lists.js';
 export { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 declare module '@tiptap/react' {

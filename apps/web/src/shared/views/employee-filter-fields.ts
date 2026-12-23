@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { CustomFieldValues, UserListItem } from '@nodus/contracts';
-import { listSystemFieldLabel, ui } from '@nodus/contracts';
+import { listSystemFieldLabel, matchesWithLayout, ui } from '@nodus/contracts';
 
 import { useDepartmentsList } from '../api/departments-list.js';
 import { usePositions } from '../api/positions.js';
@@ -125,15 +125,13 @@ export function useEmployeeFilterDefs(
         id: 'fullName',
         label: listSystemFieldLabel('employee', 'fullName'),
         type: 'text',
-        match: (u, v) =>
-          typeof v === 'string' ? u.displayName.toLowerCase().includes(v.toLowerCase()) : true,
+        match: (u, v) => (typeof v === 'string' ? matchesWithLayout(u.displayName, v) : true),
       },
       {
         id: 'email',
         label: listSystemFieldLabel('employee', 'email'),
         type: 'text',
-        match: (u, v) =>
-          typeof v === 'string' ? u.email.toLowerCase().includes(v.toLowerCase()) : true,
+        match: (u, v) => (typeof v === 'string' ? matchesWithLayout(u.email, v) : true),
       },
       {
         id: 'createdAt',

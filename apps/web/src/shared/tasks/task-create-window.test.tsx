@@ -60,6 +60,7 @@ vi.mock('./use-creation-formula-prefill.js', () => ({
 }));
 vi.mock('../api/projects-list.js', () => ({
   useProjectsList: () => ({ data: { items: [h.project] } }),
+  useProjectMemberIds: () => ({ memberIds: null, isLoading: false }),
 }));
 vi.mock('../api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: [{ id: 'u-1', displayName: 'Иванов И.' }] } }),

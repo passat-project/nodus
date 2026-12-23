@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Tooltip as TooltipPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
+import { useScopedOverlayOpen } from '#lib/overlay-scope';
 
 function TooltipProvider({
   delayDuration = 0,
@@ -16,8 +17,26 @@ function TooltipProvider({
   );
 }
 
-function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />;
+/**
+ * Тултип уважает `OverlayScope`: при сворачивании/закрытии правой панели
+ * (`SidePanel`) портал подсказки сразу закрывается, а не висит поверх экрана
+ * до следующего наведения (#1544).
+ */
+function Tooltip({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+  const scoped = useScopedOverlayOpen({ open, defaultOpen, onOpenChange });
+  return (
+    <TooltipPrimitive.Root
+      data-slot="tooltip"
+      {...props}
+      open={scoped.open}
+      onOpenChange={scoped.onOpenChange}
+    />
+  );
 }
 
 function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {

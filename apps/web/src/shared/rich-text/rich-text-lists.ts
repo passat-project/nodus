@@ -34,28 +34,3 @@ export const NodusBulletList = BulletList.extend({
     return [rule];
   },
 });
-
-const LEADING_PLUS_LIST_RE = /^(\s*(?:>\s?)*)\+([ \t])/;
-const FENCE_RE = /^\s*(?:```|~~~)/;
-
-/**
- * Экранирует буквальный маркер `+ ` в начале строки или внутри цитаты `> + `
- * (вне fenced-блоков кода) при сериализации Markdown (`+ текст` → `\+ текст`, #1753),
- * чтобы `remark-gfm` при показе и `marked` при повторной правке не превратили строку
- * в `<ul>`. Двойной плюс (`++текст++`, `++задача`) не затрагивается.
- */
-export function escapeLeadingPlusListLines(markdown: string): string {
-  if (!markdown || !markdown.includes('+')) return markdown;
-  const lines = markdown.split('\n');
-  let inFence = false;
-  return lines
-    .map((line) => {
-      if (FENCE_RE.test(line)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence) return line;
-      return line.replace(LEADING_PLUS_LIST_RE, '$1\\+$2');
-    })
-    .join('\n');
-}

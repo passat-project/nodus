@@ -6,6 +6,7 @@ import {
   registerComposerInsert,
   unregisterComposerInsert,
   type EntityLinkInsertPayload,
+  type MentionInsertPayload,
 } from './composer-insert-registry.js';
 import {
   entityMentionChipLabel,
@@ -103,6 +104,24 @@ export function useRichChatEntityMentions({
         } else {
           editor.chain().focus().insertContent(content).run();
         }
+      },
+      // Упоминание по клику на имя автора в пузыре (#1560): в позицию курсора.
+      // ПЕРЕД чипом — ведущий пробел, если слева от курсора есть непробельный
+      // символ («Привет,@Имя» → «Привет, @Имя», ревью #1656 п.7).
+      // NodeSelection на чипе сводится в каретку (selection.to) — иначе вставка
+      // по диапазону чипа заменила бы его (ревью #1656, волна 2). Все команды —
+      // в ОДНОЙ цепочке: одна транзакция, Ctrl+Z откатывает одним нажатием
+      // (ревью #1656 п.7 ТЗ). Пробел после чипа вставляет сама insertMention.
+      insertMention: (payload: MentionInsertPayload) => {
+        const { selection } = editor.state;
+        const caret = selection.empty ? selection.from : selection.to;
+        const $from = editor.state.doc.resolve(caret);
+        const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
+        const chain = editor.chain().focus().setTextSelection(caret);
+        if (textBefore.length > 0 && !/\s$/.test(textBefore)) {
+          chain.insertContent(' ');
+        }
+        chain.insertMention({ id: payload.id, label: payload.label }).run();
       },
     };
     registerComposerInsert(focusId, target);

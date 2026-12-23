@@ -1,6 +1,6 @@
 import { Check, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -16,15 +16,15 @@ export interface ReferenceOption {
   secondary?: string | null;
 }
 
-/** Фильтр по названию и уточнению (регистронезависимо, ru-локаль). */
+/** Фильтр по названию и уточнению (регистронезависимо, ru-локаль) с fallback по раскладке. */
 export function filterReferenceOptions(
   options: readonly ReferenceOption[],
   text: string,
 ): ReferenceOption[] {
-  const q = text.trim().toLocaleLowerCase('ru');
-  if (!q) return [...options];
-  return options.filter(
-    (option) =>
+  return filterWithLayoutFallback(
+    options,
+    text,
+    (option, q) =>
       option.label.toLocaleLowerCase('ru').includes(q) ||
       (option.secondary ?? '').toLocaleLowerCase('ru').includes(q),
   );

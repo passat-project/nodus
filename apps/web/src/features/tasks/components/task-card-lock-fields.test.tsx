@@ -57,6 +57,9 @@ vi.mock('../api/participants-api.js', () => ({
 vi.mock('../api/task-custom-field-api.js', () => ({
   useUpdateTaskCustomField: () => ({ mutate: spies.customUpdate }),
 }));
+vi.mock('../../../shared/api/projects-list.js', () => ({
+  useProjectMemberIds: () => ({ memberIds: null, isLoading: false }),
+}));
 vi.mock('../../../shared/custom-fields/custom-fields-block.js', () => ({
   CustomFieldsBlock: ({ onChange }: { onChange: (fieldId: string, value: string) => void }) => (
     <button

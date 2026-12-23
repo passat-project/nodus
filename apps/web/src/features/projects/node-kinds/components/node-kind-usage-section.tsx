@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { NodeKind, ProjectType } from '@nodus/contracts';
-import { kindAllowedByType, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, kindAllowedByType, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 import { Plus } from 'lucide-react';
@@ -63,12 +63,14 @@ export function NodeKindUsageSection({
     setPendingId(null);
   }, [pending, aliveKinds, kind.id, updateType]);
 
-  const q = toolbar.query.trim().toLowerCase();
-  const rows = allowed.filter(
-    (type) =>
-      !q ||
-      type.name.toLowerCase().includes(q) ||
-      kindsSummary(type, kinds).toLowerCase().includes(q),
+  const q = toolbar.query.trim();
+  // Поиск типов проектов в «Где используется» с fallback по раскладке клавиатуры.
+  const rows = filterWithLayoutFallback(
+    allowed,
+    toolbar.query,
+    (type, needle) =>
+      type.name.toLowerCase().includes(needle) ||
+      kindsSummary(type, kinds).toLowerCase().includes(needle),
   );
   const emptyTitle = q
     ? ui.automation.entry.searchEmpty

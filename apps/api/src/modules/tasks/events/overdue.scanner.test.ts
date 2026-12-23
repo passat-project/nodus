@@ -123,11 +123,12 @@ describe('OverdueScanner.runOnce (#37, #1676)', () => {
     // В пятницу 18.12 граница soonEnd = конец понедельника 21.12 (20:59:59.999Z).
     const soonEnd = (tasks.findDeadlineSoonToNotify.mock.calls[0] as unknown[])[2] as Date;
     expect(soonEnd.toISOString()).toBe('2026-12-21T20:59:59.999Z');
-    // Внешний наблюдатель исключён из WS-аудитории секретного проекта в обоих событиях.
+    // В активных (незакрытых) задачах закрытого проекта прямые участники,
+    // включая привлечённых вне проекта, сохраняют уведомления о сроках (#1794).
     expect(eventBus.emit).toHaveBeenCalledWith(
       'tx',
       TASK_EVENTS.OVERDUE,
-      expect.objectContaining({ taskId: 't-over', audience: ['cr', 'as'] }),
+      expect.objectContaining({ taskId: 't-over', audience: ['cr', 'as', 'ext-obs'] }),
       expect.anything(),
     );
     expect(eventBus.emit).toHaveBeenCalledWith(
@@ -135,7 +136,7 @@ describe('OverdueScanner.runOnce (#37, #1676)', () => {
       TASK_EVENTS.DEADLINE_SOON,
       expect.objectContaining({
         taskId: 't-soon',
-        audience: ['cr', 'as', 'co1'],
+        audience: ['cr', 'as', 'co1', 'ext-obs'],
         assigneeId: 'as',
         coexecutorIds: ['co1'],
       }),

@@ -113,6 +113,26 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
     expect(payload.text).toContain('{c:red}срочно{/c}');
   });
 
+  it('сохраняет ведущие # и + при загрузке черновика и экранирует их при отправке (#1790)', async () => {
+    const onSubmit = vi.fn();
+    useChatDrafts.getState().setText(KEY, '# Заголовок\n+ Плюс\n- Минус');
+    mountRichComposer(onSubmit);
+
+    const textbox = await screen.findByRole('textbox');
+    await waitFor(() => expect(textbox.textContent).toContain('# Заголовок'));
+    expect(textbox.textContent).toContain('+ Плюс');
+    expect(textbox.textContent).toContain('Минус');
+    expect(textbox.querySelector('h1')).toBeNull();
+
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const payload = onSubmit.mock.calls[0]![0] as ComposerSubmit;
+    expect(payload.textFormat).toBe('markdown');
+    expect(payload.text).toContain('\\# Заголовок');
+    expect(payload.text).toContain('\\+ Плюс');
+    expect(payload.text).toContain('- Минус');
+  });
+
   it('«вечный курсор» фокусирует contentEditable Tiptap-поле через focusComposerWhenFree', async () => {
     mountRichComposer();
     const textbox = await screen.findByRole('textbox');

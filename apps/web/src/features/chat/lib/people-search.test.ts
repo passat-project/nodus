@@ -56,4 +56,18 @@ describe('filterPeopleForChat (#1589)', () => {
       }).map((u) => u.id),
     ).toEqual(['u-2']);
   });
+
+  it('при пустой прямой выдаче выполняет fallback по раскладке с сохранением ранжирования', () => {
+    // «fyyf» → «анна»
+    expect(filterPeopleForChat(users, { query: 'fyyf', meId: 'me' }).map((u) => u.id)).toEqual([
+      'u-4',
+      'u-1',
+      'u-2',
+    ]);
+
+    // «thvf» → «ерма»
+    expect(filterPeopleForChat(users, { query: 'thvf', meId: 'me' }).map((u) => u.id)).toEqual([
+      'u-1',
+    ]);
+  });
 });

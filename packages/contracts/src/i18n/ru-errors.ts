@@ -86,6 +86,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.CHAT_POLL_USER_OPTIONS_LIMIT]: 'Вы уже добавили 3 варианта в этот опрос',
   [ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN]: 'Опрос нельзя переслать',
   [ErrorCode.CHAT_POLL_ADD_OPTION_DISABLED]: 'В этом опросе нельзя добавлять свои варианты',
+  [ErrorCode.CHAT_POLL_DIRECT_FORBIDDEN]: 'В личной переписке опросы недоступны',
   [ErrorCode.FILE_SIZE_MISMATCH]: 'Файл передался не полностью — попробуйте ещё раз',
   [ErrorCode.FILE_QUARANTINED]: 'Файл заблокирован проверкой безопасности',
   [ErrorCode.FILE_RANGE_NOT_SATISFIABLE]:
@@ -163,7 +164,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROJECT_NODE_KIND_ARCHIVED]: 'Этот тип папки в архиве — выберите другой',
   [ErrorCode.PROJECT_NODE_KIND_NAME_TAKEN]: 'Тип папки с таким названием уже есть',
   [ErrorCode.PROJECT_NODE_FIELDS_REQUIRED]: 'Заполните обязательные поля папки',
-  [ErrorCode.PROJECT_TASK_MEMBERS_INVALID]: 'У сотрудников нет доступа к секретному проекту',
+  [ErrorCode.PROJECT_TASK_MEMBERS_INVALID]: 'У сотрудников нет доступа к закрытому проекту',
   [ErrorCode.PROJECT_MEMBER_HAS_TASKS]:
     'Сотрудник назначен в задачах проекта — сначала снимите его с задач',
   [ErrorCode.PROJECT_MEMBER_ALREADY_PARTICIPANT]: 'Сотрудник уже участвует в проекте из задач',

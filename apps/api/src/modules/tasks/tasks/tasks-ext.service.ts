@@ -6,7 +6,6 @@ import {
   type ListFilter,
   type ListGroupBucket,
   type ListResult,
-  type ListSort,
   type ListTasksQuery,
   type ListTotalValue,
   type TaskListItem,
@@ -14,18 +13,17 @@ import {
 } from '@nodus/contracts';
 
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { runExtPageWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   FILTER_ACTOR_RESOLVER,
   type FilterActorResolver,
 } from '../../../core/ports/filter-actor-resolver.port.js';
-import { encodeCursor, decodeCursor } from '../../../core/pagination/cursor.util.js';
-import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
+import { encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   assertListField,
   buildStageFlagIndex,
   filterSql,
-  type ListExtCursor,
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -37,8 +35,12 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { type Viewer, ViewerResolver } from '../access/task-visibility.js';
-import { visibleTasksSql } from '../access/task-visibility.js';
+import {
+  type Viewer,
+  ViewerResolver,
+  visibleTasksSql,
+  visibleTasksWhere,
+} from '../access/task-visibility.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
   SAVED_VIEW_READER,
@@ -48,7 +50,11 @@ import { TaskDtoMapper } from './task-dto.mapper.js';
 import { taskFilterSqlSpec } from './task-filter-sql.js';
 import { withFormulaState } from './task-formula-state.js';
 import type { TaskListRow } from './task-row.js';
-import { buildMyOverdueTasksSql, normalizeTaskTotalValue } from './tasks-ext-sql.helper.js';
+import {
+  buildMyOverdueTasksSql,
+  normalizeTaskTotalValue,
+  resolveTaskExtOrderAndCursor,
+} from './tasks-ext-sql.helper.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
@@ -79,7 +85,7 @@ export class TasksExtService {
       this.customFields.definitions(),
       this.catalog.liveStageFlags('task'),
     ]);
-    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])), viewer.hiddenProjectIds);
     this.assertFields(ext, ctx);
 
     const stages = buildStageFlagIndex(stageFlags);
@@ -111,8 +117,9 @@ export class TasksExtService {
         )`,
       );
     }
+    const now = new Date();
     if (isMyOverdue) {
-      whereParts.push(buildMyOverdueTasksSql(user.id, new Date()));
+      whereParts.push(buildMyOverdueTasksSql(user.id, now));
     }
     if (q.role === 'decider') {
       const deciderIds = viewer.deciderTaskIds ?? [];
@@ -127,10 +134,16 @@ export class TasksExtService {
         whereParts.push(Prisma.sql`(t.id IN (${ids}))`);
       }
     }
-    whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date()));
-    if (ext.filter.length > 0) whereParts.push(filterSql(ext.filter, ctx, stages));
+    if (q.parentId && typeof this.repo.visibleTaskIds === 'function') {
+      const visibleParents = await this.repo.visibleTaskIds(
+        [q.parentId],
+        visibleTasksWhere(viewer, 'all'),
+      );
+      if (!visibleParents.has(q.parentId)) whereParts.push(Prisma.sql`FALSE`);
+    }
+    const afterFeedParts: Prisma.Sql[] = [];
+    if (ext.filter.length > 0) afterFeedParts.push(filterSql(ext.filter, ctx, stages));
     if (q.viewId || q.filterTree) {
-      const now = new Date();
       const viewTree: FilterGroup | null =
         q.viewId && this.savedViews
           ? await this.savedViews.resolveFilterTree(q.viewId, 'task', user, {
@@ -144,64 +157,52 @@ export class TasksExtService {
           : EMPTY_RESOLVED_ACTORS;
       const filterSpec = taskFilterSqlSpec(ctx.defs, stages, viewer.hiddenProjectIds);
       if (viewTree) {
-        whereParts.push(
+        afterFeedParts.push(
           filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
             tolerateUnknownCustomFields: true,
           }),
         );
       }
       if (q.filterTree) {
-        whereParts.push(
+        afterFeedParts.push(
           filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
             tolerateUnknownCustomFields: false,
           }),
         );
       }
     }
-    const where = Prisma.join(whereParts, ' AND ');
+    /** Сборка единого `WHERE` с подстановкой поисковой строки (для fallback раскладки, #1807). */
+    const buildWhere = (search: string | undefined): Prisma.Sql =>
+      Prisma.join(
+        [
+          ...whereParts,
+          ...this.repo.feedFiltersSql(
+            search ? { ...q, search } : { ...q, search: undefined },
+            user.id,
+            now,
+            viewer.hiddenProjectIds,
+          ),
+          ...afterFeedParts,
+        ],
+        ' AND ',
+      );
 
     // Группировка задаёт неявную первую сортировку; при пустом `ext.sort` сохраняем
     // дефолтный порядок канбана/списка (C5 #1319: activity / stage / number DESC).
-    const isKanbanFeed = Boolean(q.stageId || (q.stageIds && q.stageIds.length > 0));
-    const defaultOrder: 'activity' | 'stage' | undefined =
-      ext.sort.length === 0 && !ext.group && isKanbanFeed
-        ? q.mode !== undefined
-          ? 'activity'
-          : 'stage'
-        : undefined;
-    const baseSorts: ListSort[] =
-      ext.sort.length > 0
-        ? ext.sort
-        : !ext.group && !isKanbanFeed
-          ? [{ field: 'number', dir: 'desc' }]
-          : [];
-    const sorts: ListSort[] = ext.group
-      ? [{ field: ext.group.field, dir: 'asc' }, ...baseSorts]
-      : baseSorts;
-    const cursor = q.cursor
-      ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
-      : undefined;
-    if (cursor) {
-      const defaultCasts =
-        defaultOrder === 'activity'
-          ? (['timestamptz'] as const)
-          : defaultOrder === 'stage'
-            ? (['text'] as const)
-            : ([] as const);
-      validateExtCursor(cursor, defaultOrder ? [] : sorts, ctx, defaultCasts);
-    }
+    const { defaultOrder, sorts, cursor } = resolveTaskExtOrderAndCursor(q, ext, ctx);
 
-    // Группы и итоги считаем только на первой странице (без курсора): клиент
-    // читает pages[0], повторные GROUP BY на догрузке — лишний full scan.
-    const [page, groupsRow, totalsRow] = await Promise.all([
-      this.repo.page(where, sorts, cursor, q.limit, ctx, defaultOrder),
-      !cursor && ext.group
-        ? this.repo.groups(where, ext.group.field, ext.totals, ctx)
-        : Promise.resolve(null),
-      !cursor && ext.totals.length > 0
-        ? this.repo.totals(where, ext.totals, ctx)
-        : Promise.resolve(null),
-    ]);
+    // Группы и итоги считаем только на первой странице; при пустой выдаче fallback обновляет всё вместе (#1807).
+    const { page, groupsRow, totalsRow } = await runExtPageWithLayoutFallback({
+      search: q.search,
+      hasCursor: Boolean(cursor),
+      buildWhere,
+      loadPage: (where) => this.repo.page(where, sorts, cursor, q.limit, ctx, defaultOrder),
+      loadGroups: async (where) =>
+        !cursor && ext.group ? this.repo.groups(where, ext.group.field, ext.totals, ctx) : null,
+      loadTotals: async (where) =>
+        !cursor && ext.totals.length > 0 ? this.repo.totals(where, ext.totals, ctx) : null,
+      probePage: (where) => this.repo.page(where, sorts, undefined, 1, ctx, defaultOrder),
+    });
 
     const hasMore = page.ids.length > q.limit;
     const ids = page.ids.slice(0, q.limit);
@@ -248,11 +249,16 @@ export class TasksExtService {
       this.customFields.definitions(),
       this.catalog.liveStageFlags('task'),
     ]);
-    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const ctx = taskListSqlContext(new Map(defs.map((d) => [d.id, d])), viewer.hiddenProjectIds);
     const stages = buildStageFlagIndex(stageFlags);
     const parts: Prisma.Sql[] = [visibleTasksSql(viewer, 'all')];
     if (scope.kind === 'project') {
-      parts.push(Prisma.sql`t.project_id = ${scope.projectId}::uuid`);
+      // Рамка скрытого закрытого проекта не возвращает задачи внешнему участнику (#1794).
+      parts.push(
+        viewer.hiddenProjectIds.includes(scope.projectId)
+          ? Prisma.sql`FALSE`
+          : Prisma.sql`t.project_id = ${scope.projectId}::uuid`,
+      );
     }
     if (scope.kind === 'type_default') {
       // Список типа по умолчанию — записи этого типа (рамка типа).
@@ -288,7 +294,14 @@ export class TasksExtService {
     const ordered = ids
       .map((id) => byId.get(id))
       .filter((row): row is TaskListRow => row !== undefined);
-    let items = await this.mapper.toListItems(ordered, undefined, user);
+    const parentIds = ordered
+      .map((row) => row.parentId)
+      .filter((pid): pid is string => pid !== null);
+    const visibleParentIds =
+      parentIds.length > 0 && typeof this.repo.visibleTaskIds === 'function'
+        ? await this.repo.visibleTaskIds(parentIds, visibleTasksWhere(viewer, 'all'))
+        : undefined;
+    let items = await this.mapper.toListItems(ordered, undefined, user, visibleParentIds);
     items = await withFormulaState(this.formulas, items, {
       registry: this.customFields,
       actor: user,

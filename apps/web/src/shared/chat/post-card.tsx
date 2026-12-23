@@ -5,6 +5,7 @@ import { withoutPatronymic } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
 import { snapDevicePx } from '../ui/ui-scale.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
+import { AuthorMentionButton } from './chat-message-author.js';
 import { MessageReactions } from './chat-message.js';
 import { useChatHostNavigation } from './chat-host.js';
 import { jumpToForwardSource } from './forward-source-jump.js';
@@ -93,6 +94,7 @@ export function PostCard({
   onToggleThread: () => void;
 }) {
   const surface = messageSurface(mine);
+  // Хозяин чата: переход к оригиналу пересланных постов (#1072/#1560).
   const host = useChatHostNavigation();
   const sticker = stickerAttachmentOf(message);
   const layout = attachmentsLayout(message.attachments);
@@ -209,21 +211,29 @@ export function PostCard({
             чата (pb-9px, раунд 6 п.2 — консистентность хостов); текстовый пост
             держит плотный ритм (2px несёт блок текста ниже). */}
           {showName ? (
-            <span
+            <div
               className={cn(
-                '-mt-[3px] block px-2.5 pt-2.5 text-sm leading-[19px] font-semibold',
+                '-mt-[3px] px-2.5 pt-2.5',
                 media && !message.forwardedFrom && 'pb-[9px]',
-                personTone(message.author.id),
               )}
             >
-              {withoutPatronymic(message.author.displayName)}
-            </span>
+              {/* Кликабельна ТОЛЬКО строка имени, не пустота справа (ревью #1656 п.2):
+                  w-full растягивал фокус-кольцо на всю ширину поста. */}
+              <AuthorMentionButton
+                message={message}
+                className={cn(
+                  'block max-w-full truncate text-sm leading-[19px] font-semibold',
+                  personTone(message.author.id),
+                )}
+              />
+            </div>
           ) : (
             <span className="sr-only">{message.author.displayName}: </span>
           )}
-          {/* Атрибуция пересылки (#1072): у корневого поста канала — та же
-              пометка «Переслано от», что в пузырях чата; клик — переход к
-              оригиналу (мост карточек при чужой беседе-источнике). */}
+          {/* Атрибуция пересылки (#1072 → #1560): у корневого поста канала — та же
+              пометка «Переслано от», что в пузырях чата; имя автора — вставка
+              упоминания в ответ; клик по «Переслано от» — переход к оригиналу
+              (тост, если источник недоступен). */}
           {message.forwardedFrom ? (
             <span
               className={cn(
@@ -234,7 +244,7 @@ export function PostCard({
             >
               <ForwardedHeader
                 from={message.forwardedFrom}
-                onClick={() => jumpToForwardSource(message, host)}
+                onClick={() => void jumpToForwardSource(message, host)}
               />
             </span>
           ) : null}

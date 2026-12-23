@@ -1,11 +1,13 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 /**
@@ -24,6 +26,7 @@ export class TaskCommentsCounter {
     private readonly featureFlags: FeatureFlagService,
     private readonly tasks: TasksRepository,
     @Inject(CHAT_MESSAGE_ACCESS) private readonly chat: ChatMessageAccess,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async recount(event: DomainEvent<{ conversationId?: string }>): Promise<void> {
@@ -36,13 +39,14 @@ export class TaskCommentsCounter {
       const task = await this.tasks.findLiveRoster(discussion.taskId, tx);
       if (!task) return;
       await this.tasks.setCommentsCount(tx, task.id, discussion.count);
+      const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.COMMENTS_COUNTED,
         {
           taskId: task.id,
           number: task.number,
-          audience: audienceIds(task),
+          audience,
           commentsCount: discussion.count,
         },
         { actorId: event.actorId, aggregateType: 'task', aggregateId: task.id },

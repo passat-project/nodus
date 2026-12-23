@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import type { Position, UserListItem } from '@nodus/contracts';
-import { ErrorCode, ui } from '@nodus/contracts';
+import { ErrorCode, filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 
@@ -63,12 +63,13 @@ export function PositionsSettingsSection({
 
   const pending = create.isPending || update.isPending || remove.isPending || reassign.isPending;
   const targets = reassignFor ? positions.filter((position) => position.id !== reassignFor.id) : [];
-  const search = query.trim().toLocaleLowerCase('ru');
+  const search = query.trim();
+  // Фильтрация должностей по названию с fallback по раскладке клавиатуры.
   const rows = useMemo(
     () =>
-      search
-        ? positions.filter((position) => position.name.toLocaleLowerCase('ru').includes(search))
-        : positions,
+      filterWithLayoutFallback(positions, search, (position, needle) =>
+        position.name.toLocaleLowerCase('ru').includes(needle),
+      ),
     [positions, search],
   );
   const existingNames = useMemo(

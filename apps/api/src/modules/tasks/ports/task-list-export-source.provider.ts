@@ -97,10 +97,16 @@ export class TaskListExportSource implements ListExportSource {
       this.catalog.liveStageFlags('task'),
     ]);
     const defOf = new Map(defs.map((d) => [d.id, d]));
-    const ctx = taskListSqlContext(defOf);
+    // Маскируем скрытые закрытые проекты и в контексте SQL-фильтра/сортировки выгрузки (#1794).
+    const ctx = taskListSqlContext(defOf, viewer.hiddenProjectIds);
     const parts: Prisma.Sql[] = [visibleTasksSql(viewer, 'all')];
     if (query.scope.kind === 'project') {
-      parts.push(Prisma.sql`t.project_id = ${query.scope.projectId}::uuid`);
+      // Рамка скрытого закрытого проекта для внешнего участника даёт пустой набор (#1794).
+      parts.push(
+        viewer.hiddenProjectIds.includes(query.scope.projectId)
+          ? Prisma.sql`FALSE`
+          : Prisma.sql`t.project_id = ${query.scope.projectId}::uuid`,
+      );
     }
     if (query.scope.kind === 'type_default') {
       parts.push(Prisma.sql`t.type_id = ${query.scope.typeId}::uuid`);
@@ -129,7 +135,7 @@ export class TaskListExportSource implements ListExportSource {
     rows: Awaited<ReturnType<TasksExtRepository['exportPage']>>['rows'],
     defOf: ReadonlyMap<string, CustomFieldDefinition>,
   ): AsyncGenerator<ListExportRow, void, void> {
-    const [stages, types, users, projects, nodes, cfRefs] = await Promise.all([
+    const [stages, types, users, projects, cfRefs] = await Promise.all([
       this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))]),
       this.catalog.typeRefs([...new Set(rows.map((r) => r.typeId))]),
       this.mapper.refs([
@@ -139,10 +145,6 @@ export class TaskListExportSource implements ListExportSource {
         actor,
         rows.map((r) => r.projectId).filter((id): id is string => id !== null),
       ),
-      this.projects.numberContext(
-        [],
-        rows.map((r) => r.nodeId).filter((id): id is string => id !== null),
-      ),
       this.customFields.refsMany(
         rows.map((r) => (r.customFields ?? {}) as Record<string, never>),
         actor,
@@ -151,10 +153,20 @@ export class TaskListExportSource implements ListExportSource {
     const stageNames = new Map(stages.map((s) => [s.id, s.name]));
     const typeNames = new Map(types.map((t) => [t.id, t.name]));
     const projectNames = new Map(projects.map((p) => [p.id, p.name]));
+    // Структура папок закрытого проекта скрыта от внешних участников задач (#1794):
+    // запрашиваем имена только для узлов видимых актёру проектов.
+    const visibleNodeIds = rows
+      .filter((r) => r.nodeId !== null && (!r.projectId || projectNames.has(r.projectId)))
+      .map((r) => r.nodeId!);
+    const nodes =
+      visibleNodeIds.length > 0
+        ? await this.projects.numberContext([], visibleNodeIds)
+        : { projects: [], nodes: [] };
     const nodeNames = new Map(nodes.nodes.map((n) => [n.id, n.name]));
     const refNames = new Map<string, string | null>(cfRefs.map((ref) => [ref.id, ref.name]));
 
     for (const row of rows) {
+      const canSeeFolder = !row.projectId || projectNames.has(row.projectId);
       const values: Record<string, string | number | null> = {
         number: `ПП-${row.number}`,
         title: row.title,
@@ -164,7 +176,7 @@ export class TaskListExportSource implements ListExportSource {
         assignee: row.assigneeId ? (users.get(row.assigneeId)?.displayName ?? null) : null,
         type: typeNames.get(row.typeId) ?? null,
         project: row.projectId ? (projectNames.get(row.projectId) ?? null) : null,
-        folder: row.nodeId ? (nodeNames.get(row.nodeId) ?? null) : null,
+        folder: canSeeFolder && row.nodeId ? (nodeNames.get(row.nodeId) ?? null) : null,
         decidedBy: row.decidedBy ? (users.get(row.decidedBy)?.displayName ?? null) : null,
         decidedAt: row.decidedAt?.toISOString() ?? null,
       };

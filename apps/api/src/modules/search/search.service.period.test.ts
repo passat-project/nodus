@@ -21,9 +21,13 @@ describe('SearchService: разбор границ периода from/to и fal
           excludeConfidential?: boolean;
         }) => Promise<{
           rows: never[];
-          counts: never[];
+          counts: Array<{ source_type: string; cnt: number }>;
         }>
-      >(async () => ({ rows: [], counts: [] })),
+      >(async () => ({
+        rows: [],
+        // Ненулевой фасет имитирует успешную выдачу, чтобы не запускать fallback раскладки (#1807).
+        counts: [{ source_type: 'task', cnt: 1 }],
+      })),
       hasDocuments: vi.fn(async () => true),
       hasSearchTerms: vi.fn(async () => true),
       sourceRefs: vi.fn(async () => []),

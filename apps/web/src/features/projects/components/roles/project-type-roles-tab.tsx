@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pencil, Plus, Shield, Trash2, UserCheck, Users } from 'lucide-react';
 import type { ProjectType, ProjectTypeRole } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Badge } from '@nodus/ui/components/badge';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -60,17 +60,19 @@ export function ProjectTypeRolesTab({ type, canSetup }: { type: ProjectType; can
     return kindLabel;
   }
 
-  const q = toolbar.query.trim().toLowerCase();
+  const q = toolbar.query.trim();
+  // Поиск проектных ролей по названию и источнику с fallback по раскладке клавиатуры.
   const filtered = useMemo(
     () =>
-      roles.filter(
-        (role) =>
-          !q ||
-          role.name.toLowerCase().includes(q) ||
-          describeSource(role).toLowerCase().includes(q),
+      filterWithLayoutFallback(
+        roles,
+        toolbar.query,
+        (role, needle) =>
+          role.name.toLowerCase().includes(needle) ||
+          describeSource(role).toLowerCase().includes(needle),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deptById/userById меняются вместе с данными запросов
-    [roles, q, deptById, userById],
+    [roles, toolbar.query, deptById, userById],
   );
 
   const builtinRoles = [

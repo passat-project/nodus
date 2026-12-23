@@ -80,4 +80,19 @@ describe('структура: главная карточка и поиск (#76
 
     expect(searchStructure(tree(), users, '   ')).toEqual({ departments: [], employees: [] });
   });
+
+  it('поддерживает автосмену раскладки (QWERTY ↔ ЙЦУКЕН) при пустой прямой выдаче', () => {
+    const users = [
+      person('Иванов Иван', 'active', { positionName: 'ГИП' }),
+      person('Сидоров', 'active', { positionName: 'Инженер' }),
+    ];
+
+    // Латиница вместо кириллицы: «ubg» → «гип»
+    const byPosition = searchStructure(tree(), users, 'ubg');
+    expect(byPosition.employees.map((user) => user.displayName)).toEqual(['Иванов Иван']);
+
+    // Кириллица вместо латиницы: «ишь» → «bim»
+    const byDepartment = searchStructure(tree(), users, 'ишь');
+    expect(byDepartment.departments.map((item) => item.id)).toEqual(['bim']);
+  });
 });

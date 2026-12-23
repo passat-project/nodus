@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Funnel, Search, X } from 'lucide-react';
+import { ArrowLeft, Funnel, Keyboard, Search, X } from 'lucide-react';
 import { SEARCH_LIMITS, ui, type SearchRequest } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { SEARCH_PAGE_SIZE, searchHits, useSearchHits } from '../api/search.js';
+import { SEARCH_PAGE_SIZE, searchHits, searchMeta, useSearchHits } from '../api/search.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import { formatDayLabel } from './message-groups.js';
 import { FavoriteHitRow } from './favorite-hit-row.js';
@@ -142,6 +142,13 @@ export function ChatSearchPanel({
       debounced.length >= SEARCH_LIMITS.queryMin,
   });
   const messageHits = useMemo(() => searchHits(messageSearch.data), [messageSearch.data]);
+  const correctedQuery = useMemo(
+    () =>
+      !isFavorites && !messageSearch.isPlaceholderData && debounced === needle
+        ? searchMeta(messageSearch.data).correctedQuery
+        : null,
+    [isFavorites, messageSearch.isPlaceholderData, messageSearch.data, debounced, needle],
+  );
   const favoriteIds = useFavoriteIds();
 
   const results = useMemo<SearchHit[]>(() => {
@@ -422,6 +429,19 @@ export function ChatSearchPanel({
           </span>
         ) : (
           <>
+            {correctedQuery ? (
+              <div
+                role="status"
+                data-testid="chat-search-layout-banner"
+                className="mb-1 flex items-center gap-1.5 rounded-md bg-muted/45 px-2 py-1 text-[11.5px] text-muted-foreground"
+              >
+                <Keyboard className="size-[0.8rem] shrink-0 text-muted-foreground/80" aria-hidden />
+                <span className="min-w-0 truncate">
+                  {ui.search.layoutSwitchedPrefix}{' '}
+                  <span className="font-medium text-foreground">«{correctedQuery}»</span>
+                </span>
+              </div>
+            ) : null}
             {shown.map((entry, index) => {
               const prev = shown[index - 1];
               const day = formatDayLabel(entry.date);

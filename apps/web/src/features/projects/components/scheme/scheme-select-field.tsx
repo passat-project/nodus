@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, ui } from '@nodus/contracts';
 import {
   Select,
   SelectContent,
@@ -53,14 +53,18 @@ export function SchemeSelectField({
     () => options.find((opt) => opt.value === value) ?? null,
     [options, value],
   );
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter(
-      (opt) =>
-        opt.label.toLowerCase().includes(q) || (opt.hint?.toLowerCase().includes(q) ?? false),
-    );
-  }, [options, query]);
+  // Поиск опций в пикере с fallback по раскладке клавиатуры.
+  const filtered = useMemo(
+    () =>
+      filterWithLayoutFallback(
+        options,
+        query,
+        (opt, needle) =>
+          opt.label.toLowerCase().includes(needle) ||
+          (opt.hint?.toLowerCase().includes(needle) ?? false),
+      ),
+    [options, query],
+  );
 
   if (options.length <= COMPACT_SELECT_LIMIT) {
     return (

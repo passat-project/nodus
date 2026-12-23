@@ -5,7 +5,11 @@ import type {
   FormulaNode,
   FormulaValidationIssue,
 } from '@nodus/contracts';
-import { isEmployeeOnlyCard, isMultipleCustomField } from '@nodus/contracts';
+import {
+  filterWithLayoutFallback,
+  isEmployeeOnlyCard,
+  isMultipleCustomField,
+} from '@nodus/contracts';
 import { validateFormula, type FormulaFieldMeta } from '@nodus/formula-engine';
 
 import { wordBeforeCaret } from './formula-dom.js';
@@ -91,7 +95,7 @@ export function sourceLeafToChip(leaf: SourceLeaf): FormulaChip | null {
   return chip;
 }
 
-/** Подбирает до 8 собственных атрибутов по текущему слову перед кареткой. */
+/** Подбирает до 8 собственных атрибутов по слову перед кареткой с fallback по раскладке (#1807). */
 export function findTypeFormulaAutocomplete(
   root: HTMLDivElement | null,
   ownDefinitions: readonly CustomFieldDefinition[],
@@ -101,8 +105,8 @@ export function findTypeFormulaAutocomplete(
   if (word.length < 1) {
     return { open: false, word: '', items: [] };
   }
-  const items = ownDefinitions
-    .filter((entry) => entry.name.toLowerCase().includes(word.toLowerCase()))
-    .slice(0, 8);
+  const items = filterWithLayoutFallback(ownDefinitions, word, (entry, query) =>
+    entry.name.toLowerCase().includes(query),
+  ).slice(0, 8);
   return { open: items.length > 0, word, items };
 }

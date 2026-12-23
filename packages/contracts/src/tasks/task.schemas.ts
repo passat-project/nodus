@@ -245,6 +245,9 @@ export const taskDetailSchema = taskListItemSchema.extend({
   press: pressRoundViewSchema.nullable().optional(),
   /** Вложения карточки задачи (#495; макс 20; в списках не отдаётся). */
   attachments: z.array(taskAttachmentSchema).default([]),
+  /** ID участников задачи (постановщик, ответственный, соисполнители, наблюдатели),
+   *  привлечённых вне закрытого проекта — для информационной плашки в карточке (#1794). */
+  externalParticipantIds: z.array(z.uuid()).optional(),
   createdAt: z.iso.datetime(),
 });
 

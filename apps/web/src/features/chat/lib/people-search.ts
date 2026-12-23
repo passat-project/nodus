@@ -1,4 +1,5 @@
 import type { UserListItem } from '@nodus/contracts';
+import { getLayoutFallbackQuery } from '@nodus/contracts';
 
 /** Разбивает текст на слова в нижнем регистре (скобки вокруг двойных фамилий учитываются как разделитель). */
 function wordsOf(value: string | null | undefined): string[] {
@@ -36,22 +37,11 @@ export function sortActivePeople(
     .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru') || a.id.localeCompare(b.id));
 }
 
-/**
- * Подбирает и ранжирует ВСЕХ активных сотрудников для поиска в мессенджере (#1589):
- * не исключает тех, с кем уже есть личный чат — чтобы все одноимённые коллеги
- * шли единым списком по релевантности (начало слова выше вхождения внутри слова).
- */
-export function filterPeopleForChat(
-  users: readonly UserListItem[],
-  options: {
-    query: string;
-    meId?: string | null;
-  },
+/** Фильтрует и ранжирует активных сотрудников по токенному набору. */
+function matchPeopleByTokens(
+  active: readonly UserListItem[],
+  tokens: readonly string[],
 ): UserListItem[] {
-  const active = sortActivePeople(users, options.meId);
-  const tokens = options.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return active;
-
   return active
     .filter((user) => {
       const haystack = [user.displayName, user.positionName, user.departmentName]
@@ -66,4 +56,32 @@ export function filterPeopleForChat(
         a.displayName.localeCompare(b.displayName, 'ru') ||
         a.id.localeCompare(b.id),
     );
+}
+
+/**
+ * Подбирает и ранжирует ВСЕХ активных сотрудников для поиска в мессенджере (#1589):
+ * не исключает тех, с кем уже есть личный чат — чтобы все одноимённые коллеги
+ * шли единым списком по релевантности (начало слова выше вхождения внутри слова).
+ * При пустой прямой выдаче выполняет fallback на переключённую раскладку клавиатуры.
+ */
+export function filterPeopleForChat(
+  users: readonly UserListItem[],
+  options: {
+    query: string;
+    meId?: string | null;
+  },
+): UserListItem[] {
+  const active = sortActivePeople(users, options.meId);
+  const trimmed = options.query.trim();
+  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return active;
+
+  const direct = matchPeopleByTokens(active, tokens);
+  if (direct.length > 0) return direct;
+
+  const fallback = getLayoutFallbackQuery(trimmed);
+  if (!fallback) return direct;
+
+  const fallbackTokens = fallback.toLowerCase().split(/\s+/).filter(Boolean);
+  return fallbackTokens.length > 0 ? matchPeopleByTokens(active, fallbackTokens) : direct;
 }

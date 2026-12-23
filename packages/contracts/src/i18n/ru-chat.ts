@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- словарь UI-строк мессенджера (I15) */
 /** UI-строки мессенджера: секция вынесена из ru.ts (лимит 500 строк, #91). */
 import { chatFavoritesStrings } from './ru-chat-favorites.js';
 import { entityMentionsChatStrings } from './ru-chat-mentions.js';
@@ -433,6 +434,8 @@ export const chatStrings = {
   filterChannels: 'Каналы',
   forwardedFrom: 'Переслано от',
   jumpNotFound: 'Сообщение недоступно',
+  /** «Переслано от» ведёт к оригиналу, но зритель не участник беседы-источника (#1560). */
+  forwardedSourceUnavailable: 'Исходная беседа недоступна',
   quotePhoto: 'Фото',
   quoteVideo: 'Видео',
   quoteFile: 'Файл',
@@ -524,6 +527,8 @@ export const chatStrings = {
   mentionApply: 'Применить',
   mentionCancel: 'Отмена',
   mentionRemove: 'Удалить упоминание',
+  /** Клик по имени автора в пузыре — упомянуть в ответе (#1560). */
+  mentionAuthorHint: 'Упомянуть автора в ответе',
   /** Превью ссылок (#212): карточка-цитата первой ссылки сообщения. */
   linkPreviewOpen: 'Открыть ссылку',
   /** Блок перехода задачи в ленте (#380): причина и итог окна перехода. */
@@ -561,7 +566,7 @@ export const chatStrings = {
       'Уведомление не отправлено: попросите постановщика или ответственного добавить в наблюдатели',
     noRightsLetter:
       'Уведомление не отправлено: попросите адресата, исполнителя или канцелярию добавить в наблюдатели',
-    secretProjectError: 'Сотрудник не состоит в секретном проекте задачи',
+    secretProjectError: 'Сотрудник не состоит в закрытом проекте задачи',
     lockedError: 'Состав наблюдателей закреплён — добавьте в карточке с указанием причины',
     partialError: 'Не всех сотрудников удалось добавить в наблюдатели',
   },

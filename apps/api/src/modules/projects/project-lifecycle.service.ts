@@ -119,15 +119,16 @@ export class ProjectLifecycleService {
     return this.queries.detail(user, id);
   }
 
-  /** Передача руководства (Т5): прежний руководитель без иных источников —
-   *  наблюдатель-создатель. */
+  /** Передача руководства (Т5, #1794): действующий руководитель или `project.manage`;
+   *  прежний руководитель без иных источников становится наблюдателем-создателем. */
   async transfer(user: AuthUser, id: string, managerId: string): Promise<ProjectDetail> {
     const { row } = await this.projects.loadForManage(user, id);
-    if (row.managerId !== user.id) {
-      throw DomainException.forbidden('Only the manager can transfer management');
+    const hasManagePerm = user.permissions.includes(Permission.PROJECT_MANAGE);
+    if (row.managerId !== user.id && !hasManagePerm) {
+      throw DomainException.forbidden('Only the manager or project admin can transfer management');
     }
     // Архив — заморозка: смена руководства — тоже правка поля проекта.
-    if (row.status === 'archived' && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
+    if (row.status === 'archived' && !hasManagePerm) {
       throw DomainException.forbidden('Archived project fields are managed by project.manage');
     }
     if ((await this.profiles.filterActiveUserIds([managerId])).length === 0) {
@@ -138,30 +139,34 @@ export class ProjectLifecycleService {
       // снимком и транзакцией руководство могли передать параллельно.
       const fresh = await this.lockFresh(tx, id);
       await this.assertManagement(tx, user, fresh);
-      if (fresh.managerId !== user.id) {
-        throw DomainException.forbidden('Only the manager can transfer management');
+      if (fresh.managerId !== user.id && !hasManagePerm) {
+        throw DomainException.forbidden(
+          'Only the manager or project admin can transfer management',
+        );
       }
-      if (fresh.status === 'archived' && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
+      if (fresh.status === 'archived' && !hasManagePerm) {
         throw DomainException.forbidden('Archived project fields are managed by project.manage');
       }
+      const previousManagerId = fresh.managerId;
+      if (previousManagerId === managerId) return;
       const assistantIds = (fresh.assistantIds as string[]).filter((aid) => aid !== managerId);
       await this.repo.update(tx, id, {
         managerId,
         assistantIds: assistantIds as Prisma.InputJsonValue,
       });
-      // Прежний руководитель без иных источников — наблюдатель-создатель;
-      // создатель (если это другое лицо) уже держит свою строку.
+      // Прежний руководитель без иных источников — наблюдатель-создатель
+      // (используем `previousManagerId`, а не `user.id`, т.к. передавать может админ, #1794).
       const rows = await this.participantsRepo.rowsOfProject(id, tx);
-      if (!previousManagerKeepsRole(rows, user.id)) {
+      if (!previousManagerKeepsRole(rows, previousManagerId)) {
         await this.participantsRepo.add(tx, [
-          { projectId: id, userId: user.id, source: 'observer', observerKind: 'creator' },
+          { projectId: id, userId: previousManagerId, source: 'observer', observerKind: 'creator' },
         ]);
       }
       await this.members.syncManagement(
         tx,
         id,
         { managerId, assistantIds },
-        { extraChanged: [user.id, managerId] },
+        { extraChanged: [previousManagerId, managerId] },
       );
       await this.eventBus.emit(
         tx,
@@ -173,6 +178,7 @@ export class ProjectLifecycleService {
             ...new Set([
               ...(await projectAudience(this.participantsRepo, fresh, tx)),
               managerId,
+              previousManagerId,
               user.id,
             ]),
           ],

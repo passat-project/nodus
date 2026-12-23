@@ -2,6 +2,7 @@ import { isFormDecor, isTitleHidden, ui } from '@nodus/contracts';
 import type { CreationForm, CustomFieldDefinition, ProcessType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
+export { resolveTaskCreatePagination } from './task-create-pagination.js';
 import {
   withNode,
   withTitle,
@@ -11,6 +12,7 @@ import {
 import type { CreateFailure } from './task-create-errors.js';
 import { TaskCreateChips } from './task-create-chips.js';
 import { TaskCreateBodyAlerts, TaskCreateResolveAlert } from './task-create-dialog-parts.js';
+import type { PeoplePickerProjectContext } from '../ui/people-picker.js';
 import { TaskCreateFilesStrip, type PendingCreateFile } from './task-create-files.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { TaskCreateHead } from './task-create-head.js';
@@ -25,8 +27,6 @@ import {
   type TaskCreatePreview,
   type TaskCreateTrackingRefs,
 } from './task-create-window-model.js';
-
-export { resolveTaskCreatePagination } from './task-create-dialog-parts.js';
 
 /** Прокручиваемое тело окна создания задачи (`TaskCreateWindow`) с учётом текущей страницы (#468). */
 export function TaskCreateDialogBody({
@@ -48,6 +48,7 @@ export function TaskCreateDialogBody({
   draft,
   prefill,
   projectId,
+  projectContext,
   projectPlaces,
   fieldDefs,
   shownInvalidKeys,
@@ -95,6 +96,7 @@ export function TaskCreateDialogBody({
   draft: TaskCreateDraft;
   prefill: TaskCreatePrefill | null;
   projectId: string | undefined;
+  projectContext?: PeoplePickerProjectContext | null;
   projectPlaces: readonly ProjectPlaceRef[];
   fieldDefs: readonly CustomFieldDefinition[];
   shownInvalidKeys: ReadonlySet<string>;
@@ -198,6 +200,7 @@ export function TaskCreateDialogBody({
           invalidKeys={shownInvalidKeys}
           companyToday={companyToday}
           descriptionFooter={embeddedFilesNode}
+          projectContext={projectContext}
           onChange={(key, value) =>
             editDraft(applyManualFieldChange(draft, key, value, trackingRef.current))
           }

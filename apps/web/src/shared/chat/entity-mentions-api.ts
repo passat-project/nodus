@@ -8,6 +8,7 @@ import {
 import {
   ENTITY_MENTION_KINDS,
   SEARCH_LIMITS,
+  matchesWithLayout,
   type EntityMentionKind,
   type LetterDetail,
   type MentionSuggestionsResponse,
@@ -65,29 +66,28 @@ export const entityMentionsKeys = {
     ] as const,
 };
 
-/** Локальная проверка совпадения для односимвольного запроса (`query.length === 1`),
- *  чтобы не бить в `GET /search` с `q.min(2)` и не получать `400` (Р5 #1395). */
+/** Локальная проверка совпадения для короткого запроса с поддержкой смены раскладки,
+ *  чтобы не бить в `GET /search` с `q.min(2)` и не получать `400` (Р5 #1395, #1807). */
 function matchesSingleChar(hit: EntityMentionHit, needle: string): boolean {
-  const lower = needle.toLowerCase();
-  if (hit.title.toLowerCase().includes(lower)) return true;
-  if (hit.matchedAttr?.value.toLowerCase().includes(lower)) return true;
+  if (matchesWithLayout(hit.title, needle)) return true;
+  if (hit.matchedAttr && matchesWithLayout(hit.matchedAttr.value, needle)) return true;
   switch (hit.type) {
     case 'task':
       return (
-        String(hit.meta.number ?? '').includes(lower) ||
-        (hit.meta.projectName?.toLowerCase().includes(lower) ?? false)
+        matchesWithLayout(String(hit.meta.number ?? ''), needle) ||
+        (hit.meta.projectName ? matchesWithLayout(hit.meta.projectName, needle) : false)
       );
     case 'letter':
       return (
-        (hit.meta.regNumber?.toLowerCase().includes(lower) ?? false) ||
-        (hit.meta.counterpartyName?.toLowerCase().includes(lower) ?? false)
+        (hit.meta.regNumber ? matchesWithLayout(hit.meta.regNumber, needle) : false) ||
+        (hit.meta.counterpartyName ? matchesWithLayout(hit.meta.counterpartyName, needle) : false)
       );
     case 'project':
-      return hit.meta.code?.toLowerCase().includes(lower) ?? false;
+      return hit.meta.code ? matchesWithLayout(hit.meta.code, needle) : false;
     case 'project_node':
       return (
-        (hit.meta.code?.toLowerCase().includes(lower) ?? false) ||
-        (hit.meta.projectName?.toLowerCase().includes(lower) ?? false)
+        (hit.meta.code ? matchesWithLayout(hit.meta.code, needle) : false) ||
+        (hit.meta.projectName ? matchesWithLayout(hit.meta.projectName, needle) : false)
       );
   }
 }

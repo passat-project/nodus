@@ -1,7 +1,7 @@
 import { Plus, Search } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Role } from '@nodus/contracts';
-import { Permission, ui } from '@nodus/contracts';
+import { Permission, filterWithLayoutFallback, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -56,9 +56,10 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
     [memberUsersList, activeUsersList, text],
   );
   const departmentGroups = useMemo(() => {
-    const q = text.trim().toLocaleLowerCase();
-    const visible = flattenDepartments(tree.data ?? []).filter(
-      (dep) => dep.isActive && (!q || dep.name.toLocaleLowerCase().includes(q)),
+    const active = flattenDepartments(tree.data ?? []).filter((dep) => dep.isActive);
+    // Локальная фильтрация отделов с fallback по раскладке клавиатуры.
+    const visible = filterWithLayoutFallback(active, text, (dep, q) =>
+      dep.name.toLocaleLowerCase().includes(q),
     );
     return {
       selected: visible.filter((dep) => memberDepartments.has(dep.id)),

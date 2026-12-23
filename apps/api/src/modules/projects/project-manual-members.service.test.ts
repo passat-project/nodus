@@ -114,7 +114,7 @@ describe('ProjectManualMembersService (#52/Р2, #714)', () => {
     );
   });
 
-  it('понижение участника до наблюдателя при ролях в задачах — 422 PROJECT_MEMBER_HAS_TASKS', async () => {
+  it('понижение участника закрытого проекта до наблюдателя не блокируется задачами (#1794)', async () => {
     projects.findById.mockResolvedValue(projectRow({ visibility: 'secret' }));
     participants.rowsOfProject.mockResolvedValue([
       ...managementRows(),
@@ -126,12 +126,11 @@ describe('ProjectManualMembersService (#52/Р2, #714)', () => {
         createdAt: new Date(),
       },
     ]);
-    tasks.roleTasksOf.mockResolvedValueOnce([{ id: 't1', number: 12, title: 'Задача' }]);
-    await expect(service.addManual(user(MANAGER), ID, WORKER, 'observer')).rejects.toMatchObject({
-      code: ErrorCode.PROJECT_MEMBER_HAS_TASKS,
-      details: { userId: WORKER, tasks: [{ id: 't1', number: 12, title: 'Задача' }] },
-    });
-    expect(participants.add).not.toHaveBeenCalled();
+    await service.addManual(user(MANAGER), ID, WORKER, 'observer');
+    expect(participants.remove).toHaveBeenCalledWith({}, ID, [WORKER], 'member');
+    expect(participants.add).toHaveBeenCalledWith({}, [
+      { projectId: ID, userId: WORKER, source: 'observer', observerKind: 'invited' },
+    ]);
   });
 
   it('открытый: наблюдатель участнику из задач отклоняется (#714)', async () => {
@@ -273,7 +272,7 @@ describe('ProjectManualMembersService (#52/Р2, #714)', () => {
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
-  it('secret: снятие держателя ролей в задачах — 422 PROJECT_MEMBER_HAS_TASKS (#714)', async () => {
+  it('secret: снятие участника закрытого проекта разрешено даже при наличии задач (#1794)', async () => {
     projects.findById.mockResolvedValue(projectRow({ visibility: 'secret' }));
     participants.rowsOfProject.mockResolvedValue([
       ...managementRows(),
@@ -285,11 +284,16 @@ describe('ProjectManualMembersService (#52/Р2, #714)', () => {
         createdAt: new Date(),
       },
     ]);
-    tasks.roleTasksOf.mockResolvedValueOnce([{ id: 't1', number: 12, title: 'Задача' }]);
-    await expect(service.removeManual(user(MANAGER), ID, WORKER)).rejects.toMatchObject({
-      code: ErrorCode.PROJECT_MEMBER_HAS_TASKS,
-      details: { userId: WORKER, tasks: [{ id: 't1', number: 12, title: 'Задача' }] },
-    });
-    expect(participants.remove).not.toHaveBeenCalled();
+    await service.removeManual(user(MANAGER), ID, WORKER);
+    expect(participants.remove).toHaveBeenCalledWith({}, ID, [WORKER], 'member');
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      PROJECT_EVENTS.PARTICIPANTS_CHANGED,
+      expect.objectContaining({
+        reason: 'manual',
+        changes: [{ userId: WORKER, action: 'removed', from: 'member', to: null }],
+      }),
+      expect.anything(),
+    );
   });
 });

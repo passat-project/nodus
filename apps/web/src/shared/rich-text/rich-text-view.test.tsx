@@ -147,6 +147,48 @@ describe('RichTextView (расширенный безопасный Markdown + X
     expect(performance.now() - t1).toBeLessThan(5000);
   });
 
+  it('не трактует ведущие # и + как скрытую разметку в чате и карточке (#1790)', () => {
+    const chat = render(
+      <RichTextView markdown={'# Заголовок\n\n## Второй\n\n+ Плюс\n\n- Минус'} density="chat" />,
+    );
+    expect(chat.container.querySelector('h1')).toBeNull();
+    expect(chat.container.querySelector('h2')).toBeNull();
+    expect(chat.container.textContent).toContain('# Заголовок');
+    expect(chat.container.textContent).toContain('## Второй');
+    expect(chat.container.textContent).toContain('+ Плюс');
+    expect(chat.container.querySelectorAll('ul li')).toHaveLength(1);
+    expect(chat.container.querySelector('ul li')?.textContent).toBe('Минус');
+    cleanup();
+
+    const card = render(
+      <RichTextView
+        markdown={'# H1\n\n## H2\n\n### H3\n\n#### H4\n\n+ Плюс\n\n- Минус'}
+        density="card"
+      />,
+    );
+    expect(card.container.querySelector('h1')).toBeNull();
+    expect(card.container.querySelector('h2')?.textContent).toBe('H2');
+    expect(card.container.querySelector('h3')?.textContent).toBe('H3');
+    expect(card.container.textContent).toContain('# H1');
+    expect(card.container.textContent).toContain('#### H4');
+    expect(card.container.textContent).toContain('+ Плюс');
+    expect(card.container.querySelectorAll('ul li')).toHaveLength(1);
+    expect(card.container.querySelector('ul li')?.textContent).toBe('Минус');
+  });
+
+  it('рендерит экранированные \\# и \\+ из сохранённого Markdown без слэша и потерь (#1790)', () => {
+    const { container } = render(
+      <RichTextView markdown={'\\# Заголовок\n\n\\+ Пункт\n\n\\## Два'} density="chat" />,
+    );
+    expect(container.querySelector('h1')).toBeNull();
+    expect(container.querySelector('h2')).toBeNull();
+    expect(container.querySelector('ul')).toBeNull();
+    expect(container.textContent).toContain('# Заголовок');
+    expect(container.textContent).toContain('+ Пункт');
+    expect(container.textContent).toContain('## Два');
+    expect(container.textContent).not.toContain('\\');
+  });
+
   it('рендерит два маркера подряд внутри одного слова без пробела и без горизонтального padding (#1296)', () => {
     const { container } = render(
       <RichTextView markdown="{bg:yellow}при{/bg}{bg:green}вет{/bg}" density="chat" />,

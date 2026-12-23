@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { PinoLogger } from 'nestjs-pino';
 import { Prisma } from '../../generated/prisma/client.js';
 
+import type { EmbeddingProvider } from '../../core/ports/embedding-provider.port.js';
+import type { RerankerProvider } from '../../core/ports/reranker-provider.port.js';
 import type { SearchSqlParams } from './search-query.sql.js';
 import {
   hydrateCachedSemanticRows,
   SearchSemanticCache,
   toRankedSemanticCacheItems,
 } from './search-semantic-cache.js';
+import { SearchSemanticService } from './search-semantic.service.js';
 
 function baseParams(overrides: Partial<SearchSqlParams> = {}): SearchSqlParams {
   return {
@@ -127,5 +131,58 @@ describe('SearchSemanticCache (#1431)', () => {
     expect(hydrated[0]?.source_id).toBe('t2');
     expect(hydrated[0]?.title).toBe('Открытая (свежая)');
     expect(hydrated[0]?.score_int).toBe(80_000);
+  });
+
+  it('кэширует пустой результат SearchSemanticService (emptyOutcome), исключая повторный GPU/SQL на 2-й странице fallback (#1807)', async () => {
+    const repo = {
+      search: vi.fn(async () => ({ rows: [], counts: [] })),
+      findVectorCandidates: vi.fn(async () => []),
+      findSemanticDocsByKeys: vi.fn(async () => []),
+    };
+    const embeddings: EmbeddingProvider = {
+      isAvailable: () => true,
+      modelName: () => 'bge-m3',
+      dimensions: () => 2,
+      embedDocuments: vi.fn(),
+      embedQuery: vi.fn(async () => [1, 0]),
+    };
+    const reranker: RerankerProvider = {
+      isAvailable: () => true,
+      modelName: () => 'bge-reranker',
+      rerank: vi.fn(async () => []),
+    };
+    const logger = { setContext: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as PinoLogger;
+    const service = new SearchSemanticService(repo as never, embeddings, reranker, logger);
+
+    const first = await service.search(baseParams({ q: 'тщв' }));
+    expect(first).toEqual({
+      degraded: false,
+      rows: [],
+      total: 0,
+      facetCounts: { task: 0, letter: 0 },
+    });
+    expect(embeddings.embedQuery).toHaveBeenCalledTimes(1);
+    expect(repo.search).toHaveBeenCalledTimes(1);
+
+    // Повторный запрос (например, 2-я страница с курсором) берёт пустой исход из кэша за 0 SQL и 0 GPU.
+    const second = await service.search(
+      baseParams({
+        q: 'тщв',
+        cursor: {
+          kind: 'relevance',
+          scoreInt: 50_000,
+          type: 'task',
+          id: '11111111-1111-4111-8111-111111111111',
+        },
+      }),
+    );
+    expect(second).toEqual({
+      degraded: false,
+      rows: [],
+      total: 0,
+      facetCounts: { task: 0, letter: 0 },
+    });
+    expect(embeddings.embedQuery).toHaveBeenCalledTimes(1);
+    expect(repo.search).toHaveBeenCalledTimes(1);
   });
 });

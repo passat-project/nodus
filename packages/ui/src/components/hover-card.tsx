@@ -2,6 +2,7 @@ import * as React from 'react';
 import { HoverCard as HoverCardPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
+import { useScopedOverlayOpen } from '#lib/overlay-scope';
 
 /**
  * Карточка быстрого предпросмотра при наведении (`HoverCard`) — плавающая панель
@@ -9,16 +10,22 @@ import { cn } from '#lib/utils';
  * Не требует внешнего провайдера; стиль повторяет `PopoverContent` темы «Инструмент».
  */
 function HoverCard({
+  open,
+  defaultOpen,
+  onOpenChange,
   openDelay = 350,
   closeDelay = 120,
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Root>) {
+  const scoped = useScopedOverlayOpen({ open, defaultOpen, onOpenChange });
   return (
     <HoverCardPrimitive.Root
       data-slot="hover-card"
       openDelay={openDelay}
       closeDelay={closeDelay}
       {...props}
+      open={scoped.open}
+      onOpenChange={scoped.onOpenChange}
     />
   );
 }

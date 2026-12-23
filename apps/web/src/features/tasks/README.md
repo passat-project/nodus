@@ -1,6 +1,6 @@
 # features/tasks
 
-**Форматирование описаний и результатов (#720, ADR-0063):** описание и результат задачи (`TaskDescription`, `TaskResultSection`, `TaskResultView`, `TaskCreateFields`, окно переходов `FieldsSection`/`ResultSection`) используют единый визуальный редактор `RichTextEditor` (`profile="document"`) и безопасный рендерер `RichTextView` из `shared/rich-text/`.
+**Форматирование описаний и результатов (#720, ADR-0063):** описание и результат задачи (`TaskDescription`, `TaskResultSection`, `TaskResultView`, `TaskCreateFields`, окно переходов `FieldsSection`/`ResultSection`) используют единый визуальный редактор `RichTextEditor` (`profile="document"`) и безопасный рендерер `RichTextView` из `shared/rich-text/`. Ведущие литеральные `# ` (H1 и H4–H6) и `+ ` остаются видимым текстом (экранируются `\# ` / `\+ ` при сериализации и загрузке), H2–H3 — штатные заголовки, `- `/`* ` — маркированный список (#1753, #1790).
 
 Задачи в теме «Инструмент»: компактный селект роли «Все мои ▾» (`TaskModeSwitch`, `components/task-mode-switch.tsx`: Все мои / Делаю / Поручил / Помогаю / Наблюдаю), селект типа «Все типы ▾» со счётчиками по типам (`TaskTypePicker`, `components/task-type-picker.tsx`) и счётчик требующих действия задач в левой рейке (`useTaskCounters`, `shared/api/tasks-counters.ts`), единый канбан по системным состояниям для «Все типы» и по реальным статусам маршрута для выбранного типа (`shared/lib/board/merged-columns.ts` — личная доска «Мой план» снята в #438), список с **графом вложенности** слева (уровни подзадач — сквозные вертикали, локти, порты; ветки сворачиваются «−»/«+», как папки в проводнике), карточка-слайдер с вкладками правой зоны (постоянный «Чат» + вложения ONLYOFFICE) и обсуждением, стек-слайдер до проекта.
 
@@ -37,6 +37,11 @@
   Переходы видимы целиком (подпись до 16rem, полное имя — в `title`): при
   нехватке ширины первым сжимается слот действий. Бар не переносится
   (`flex-nowrap`); высота всех кнопок бара и таймера одна — `h-9`.
+  **Компактный режим (#1539):** главная кнопка не сжимается и не усекается —
+  минимальная ширина левой панели считается по ней (полная подпись + отступы
+  бара); при сужении ниже полной ширины вторичные кнопки слотов и таймер
+  автоматически сворачиваются в иконки с `title`/`aria-label` (тултип таймера
+  содержит время), а при возврате ширины подписи возвращаются.
   **Значки кнопок и учёт времени (#1374):** медиа-значки `Play`/`PauseGlyph`/`Square`
   принадлежат только таймеру (`TaskTimerButton`, `RunningTimerChip`, мобильный таймер);
   кнопки переходов маршрута (`shared/workflow/transition-icon.ts`) используют `Rocket`
@@ -59,11 +64,12 @@
   пустым, карточка не падает.
 
 - Контракты: `TaskListItem` (+`parentId`, +`primaryAction`), `TaskDetail`
-  (+`chain`, +`attachments: TaskAttachment[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired }`), `TaskChainNode`,
+  (+`chain`, +`attachments: TaskAttachment[]`, +`externalParticipantIds?: string[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired }`), `TaskChainNode`,
   `TaskBranch` (дерево ветки навигатора),
   `CreateTaskBody` (+поля экспресс-формы: description/assigneeId/deadline/
   checklist), `ChecklistItemCreate/UpdateBody`,
   `ChatMessage` (`@nodus/contracts`).
+- **Закрытые проекты и внешние участники (#1794):** `TaskProjectField` и колонка `project` (`task-fields.tsx`, `shared/views/task-table-fields.tsx`) отображают иконку замка для закрытых проектов; при `project.accessible === false` проект некликабелен (без перехода и смены). `TaskCardDataPanel` показывает спокойную инфо-плашку о привлечённых внешних участниках (`externalParticipantIds`) только участникам закрытого проекта (для самого внешнего участника `accessible === false` плашка не выводится — достаточно замка в поле «Проект»). `PeoplePicker` / `TaskPeopleField` / `TaskAssigneeField` и окно создания задачи (`task-create-closed-project.tsx`) разделяют список на «Участники проекта» / «Другие сотрудники» с пометкой «Не в проекте» и запрашивают подтверждение (`ExternalInviteConfirmDialog`) перед привлечением внешнего сотрудника в создании, карточке и переносе задачи.
 - **Файлы карточки задачи (#495):**
   - В окне создания (`shared/tasks/task-create-files.tsx`, `use-task-create-files.ts`, чип `files` в `CreationForm`): компактный горизонтальный ряд квадратных миниатюр `TaskFileTile` прямо внутри поля «Описание» снизу; после `POST /tasks` файлы загружаются пакетно с `source='create'` (чат молчит 5 мин) и поддержкой повтора при частичном сбое без дубля задачи; при закрытии окна `ObjectURL` освобождаются и незавершённые XHR отменяются (`AbortController`).
   - В карточке (`components/task-files-block.tsx`, `shared/tasks/task-file-tile.tsx`, `shared/api/task-attachments-api.ts`): единый блок «Файлы» под описанием (квадратные плитки `96×96` с «×» и меню «⋯», оптимистичное удаление по I4), drop-зона на всю левую половину карточки (`task-card-data-panel.tsx`), лимиты 200 МБ / 20 файлов; эндпоинты `POST /tasks/:id/attachments` и `DELETE /tasks/:id/attachments/:attachmentId`.

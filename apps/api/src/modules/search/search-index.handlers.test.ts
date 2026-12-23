@@ -54,10 +54,12 @@ describe('обработчики outbox → проекция поиска (#952)
   it('подписки групп событий: каждая группа покрывает свои типы', () => {
     expect(SearchIndexTaskHandler.eventTypes).toEqual([
       TASK_EVENTS.CREATED,
-      TASK_EVENTS.UPDATED,
       TASK_EVENTS.ASSIGNED,
       TASK_EVENTS.PARTICIPANTS_CHANGED,
+      TASK_EVENTS.STAGE_CHANGED,
+      TASK_EVENTS.STATUS_CHANGED,
       TASK_EVENTS.TYPE_CHANGED,
+      TASK_EVENTS.UPDATED,
       TASK_EVENTS.DELETED,
     ]);
     expect(SearchIndexMessageHandler.eventTypes).toContain(CHAT_EVENTS.MESSAGE_SENT);

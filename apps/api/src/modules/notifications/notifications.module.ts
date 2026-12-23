@@ -27,6 +27,8 @@ import {
   TaskAccessLostWriter,
   TaskAssigneeAccessLostHandler,
   TaskParticipantsAccessLostHandler,
+  TaskStageChangedAccessLostHandler,
+  TaskStatusChangedAccessLostHandler,
   TaskUpdatedAccessLostHandler,
 } from './events/task-access-lost.handler.js';
 import { ProjectStageNotifyHandler } from './events/project-events.handler.js';
@@ -73,6 +75,7 @@ import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler
 import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsController } from './notifications.controller.js';
+import { NotificationsDeactivationRepository } from './notifications-deactivation.repository.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
 import { BackgroundRetentionJob } from './retention.job.js';
@@ -85,6 +88,7 @@ import {
   PushRevokeOnSessionRevokedHandler,
   PushRevokeOnSessionsRevokedHandler,
 } from './events/push-revoke.handler.js';
+import { UserDeactivatedUrgentRepeatHandler } from './events/user-deactivated-urgent-repeat.handler.js';
 import { WebPushController } from './web-push.controller.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 import { WebPushQueue } from './web-push.queue.js';
@@ -121,6 +125,7 @@ import { WebPushWorker } from './web-push.worker.js';
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     NotificationsRepository,
+    NotificationsDeactivationRepository,
     NotificationsAccessRepository,
     NotificationsService,
     WebPushRepository,
@@ -195,13 +200,16 @@ import { WebPushWorker } from './web-push.worker.js';
     CalendarNotificationsHandler,
     // Уведомления о заявках и напоминаниях об отсутствиях (#1485): absence.*.
     AbsenceNotificationsHandler,
-    // Снят с задачи или задача перенесена в секретный проект (#311, #1710).
+    // Снят с задачи, задача перенесена в закрытый проект или закрыта (#311, #1710, #1794).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,
     TaskAssigneeAccessLostHandler,
     TaskUpdatedAccessLostHandler,
+    TaskStageChangedAccessLostHandler,
+    TaskStatusChangedAccessLostHandler,
     UrgentRepeatQueue,
     UrgentRepeatWorker,
+    UserDeactivatedUrgentRepeatHandler,
     BackgroundRetentionJob,
   ],
 })

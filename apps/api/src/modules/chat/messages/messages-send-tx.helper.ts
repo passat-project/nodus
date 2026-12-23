@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type SendMessageBody } from '@nodus/contracts';
+import { ErrorCode, type SendMessageBody } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -128,8 +128,15 @@ export async function executeSendInTx(
   if (!conversation) throw DomainException.notFound('Conversation not found');
   // В личном чате с уволенным сотрудником отправка новых сообщений заблокирована (#1686).
   await assertDirectPeerActive(deps, conversationId, conversation.type, userId, tx);
+  // Опросы — инструмент группы: в личной переписке 1:1 создавать их нельзя (#1793).
+  if (body.poll && conversation.type === 'direct') {
+    throw new DomainException(
+      ErrorCode.CHAT_POLL_DIRECT_FORBIDDEN,
+      'Polls are not allowed in direct conversations',
+    );
+  }
   const entityRef = resolveConversationEntityRef(conversation);
-  const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
+  const pollDraft = body.poll ? buildPollDraft(body.poll) : null;
   const threadRootId = pollDraft === null ? (body.threadRootId ?? null) : null;
   const urgent = pollDraft === null ? (body.urgent ?? false) : false;
   if (urgent) {

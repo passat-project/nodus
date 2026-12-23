@@ -1,4 +1,9 @@
-import type { ProjectNode, ProjectNodeRollup, TaskListItem } from '@nodus/contracts';
+import {
+  getLayoutFallbackQuery,
+  type ProjectNode,
+  type ProjectNodeRollup,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 /** Сборка дерева структуры проекта (#467) в плоские строки таблицы: узлы-
  *  папки с агрегатами поддерева, задачи-листья внутри раскрытых узлов и
@@ -177,15 +182,8 @@ export function filterVisibleRows(
   return visible;
 }
 
-/**
- * Поиск по структуре: оставляет совпавшие узлы/задачи и их предков (путь
- * виден), «Без узла» — только при совпадениях среди её задач. Узел-совпадение
- * не раскрывает всё поддерево — поиск показывает место, а не всё содержимое.
- * Пустой запрос возвращает исходный список.
- */
-export function filterStructureRows(rows: StructureRow[], query: string): StructureRow[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return rows;
+/** Фильтрует строки дерева структуры проекта по нормализованному поисковому токену в нижнем регистре. */
+function filterStructureByNeedle(rows: StructureRow[], needle: string): StructureRow[] {
   const matches = (row: StructureRow): boolean => {
     if (row.kind === 'node') {
       return (
@@ -227,6 +225,22 @@ export function filterStructureRows(rows: StructureRow[], query: string): Struct
     if (keep.has(index)) out.push(row);
   });
   return out;
+}
+
+/**
+ * Поиск по структуре: оставляет совпавшие узлы/задачи и их предков (путь
+ * виден), «Без узла» — только при совпадениях среди её задач. Узел-совпадение
+ * не раскрывает всё поддерево — поиск показывает место, а не всё содержимое.
+ * При пустом прямом результате пробует запрос в переключённой раскладке.
+ * Пустой запрос возвращает исходный список.
+ */
+export function filterStructureRows(rows: StructureRow[], query: string): StructureRow[] {
+  const trimmed = query.trim();
+  if (!trimmed) return rows;
+  const direct = filterStructureByNeedle(rows, trimmed.toLowerCase());
+  if (direct.length > 0) return direct;
+  const fallback = getLayoutFallbackQuery(trimmed);
+  return fallback ? filterStructureByNeedle(rows, fallback.toLowerCase()) : direct;
 }
 
 /** Все id узлов поддерева (сам узел + потомки) — блок циклов DnD. */

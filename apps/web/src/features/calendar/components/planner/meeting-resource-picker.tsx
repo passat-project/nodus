@@ -1,6 +1,7 @@
 import { Check, ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
+  getLayoutFallbackQuery,
   ui,
   type CreateMeetingBody,
   type Meeting,
@@ -56,23 +57,31 @@ export function MeetingResourcePicker({
   }
   const used = busySlots(bookings.data ?? [], exclude);
   const known = valid && !!bookings.data && !bookings.isPlaceholderData && !bookings.isError;
-  const query = search.toLowerCase().trim();
-  const groups = types
-    .filter((type) => type.viewer.canBook && !type.archivedAt)
-    .map((type) => ({
-      type,
-      items: resources.filter(
-        (r) =>
-          r.typeId === type.id &&
-          bookingAllowed(r, types) &&
-          !linked.has(r.id) &&
-          `${type.name} ${r.name} ${r.subtitle ?? ''}`.toLowerCase().includes(query),
-      ),
-    }))
-    .filter(({ items }) => items.length)
-    .sort(
-      (a, b) => Number(b.type.code === 'meeting_rooms') - Number(a.type.code === 'meeting_rooms'),
-    );
+  const trimmed = search.trim();
+  const bookableTypes = types.filter((type) => type.viewer.canBook && !type.archivedAt);
+  // Фильтрация сгруппированных ресурсов; при пустом общем результате повторяем в переключённой раскладке.
+  const buildGroups = (needle: string) =>
+    bookableTypes
+      .map((type) => ({
+        type,
+        items: resources.filter(
+          (r) =>
+            r.typeId === type.id &&
+            bookingAllowed(r, types) &&
+            !linked.has(r.id) &&
+            (!needle ||
+              `${type.name} ${r.name} ${r.subtitle ?? ''}`.toLowerCase().includes(needle)),
+        ),
+      }))
+      .filter(({ items }) => items.length)
+      .sort(
+        (a, b) => Number(b.type.code === 'meeting_rooms') - Number(a.type.code === 'meeting_rooms'),
+      );
+  let groups = buildGroups(trimmed.toLowerCase());
+  if (trimmed && groups.length === 0) {
+    const fallback = getLayoutFallbackQuery(trimmed);
+    if (fallback) groups = buildGroups(fallback.toLowerCase());
+  }
   const active = groups.find(({ type }) => type.id === typeId) ?? groups[0];
   return (
     <EntityPickerPopover

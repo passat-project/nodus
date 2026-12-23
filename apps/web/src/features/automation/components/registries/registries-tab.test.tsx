@@ -107,4 +107,22 @@ describe('вкладка «Реестры» (#636)', () => {
     expect(screen.queryByRole('button', { name: ui.registries.create })).toBeNull();
     expect(screen.getByTestId('registry-table').textContent).toBe('Журнал выдачи');
   });
+
+  it('поиск реестров поддерживает автосмену раскладки (QWERTY ↔ ЙЦУКЕН)', () => {
+    mocks.registries = [
+      REGISTRY_FIXTURE,
+      {
+        ...REGISTRY_FIXTURE,
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Сводка проектов',
+      },
+    ];
+    renderTab();
+
+    const search = screen.getByLabelText(ui.registries.searchRegistries);
+    // «;ehyf» → «журна»
+    fireEvent.change(search, { target: { value: ';ehyf' } });
+    expect(screen.getAllByText('Журнал выдачи').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Сводка проектов')).toBeNull();
+  });
 });

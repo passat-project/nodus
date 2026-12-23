@@ -9,6 +9,7 @@ import {
 } from '@nodus/contracts';
 
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { notifyNavigationGuardDecision } from '../../../shared/lib/tab-bridge.js';
 import { pickDefaultKbPageId, pickFirstKbPageInFolder } from '../lib/kb-tree-utils.js';
 import type { KbVersionConflictInfo } from './kb-editor.js';
 import type { KbNodeDialogState } from './kb-space-overview.js';
@@ -294,7 +295,15 @@ function KbRouterBlocker({
       if (!dirtyRef.current) return false;
       if (current.pathname === next.pathname) return false;
       const confirmed = window.confirm(t.unsavedConfirm);
-      if (confirmed) dirtyRef.current = false;
+      if (confirmed) {
+        dirtyRef.current = false;
+        // Уведомляем полосу вкладок до разрешения перехода (#1544).
+        notifyNavigationGuardDecision('proceed');
+      } else {
+        // Переход заблокирован: откатываем оптимистичную активацию вкладки
+        // и очищаем снимок намерения, иначе полоса останется на чужой вкладке.
+        notifyNavigationGuardDecision('cancel');
+      }
       return !confirmed;
     },
     [dirtyRef],

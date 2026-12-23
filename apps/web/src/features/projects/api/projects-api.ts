@@ -9,6 +9,7 @@ import type {
   ListResult,
   Paginated,
   ProjectDetail,
+  ProjectExternalTaskMembers,
   ProjectHistoryEntry,
   ProjectListItem,
   ProjectMember,
@@ -191,6 +192,15 @@ export function useProjectMembers(id: string, enabled = true) {
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
+    enabled: enabled && id.length > 0,
+  });
+}
+
+/** Сотрудники вне состава закрытого проекта, привлечённые к его активным задачам (#1794). */
+export function useProjectExternalTaskMembers(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: projectsKeys.externalTaskMembers(id),
+    queryFn: () => api<ProjectExternalTaskMembers>(`/projects/${id}/external-task-members`),
     enabled: enabled && id.length > 0,
   });
 }

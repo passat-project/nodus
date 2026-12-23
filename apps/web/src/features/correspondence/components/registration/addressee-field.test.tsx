@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { UserRef } from '@nodus/contracts';
 
 import { AddresseeField } from './addressee-field.js';
@@ -55,5 +55,18 @@ describe('AddresseeField: Enter и открытость списка', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: RESOLVER.id }));
+  });
+
+  it('фильтрует принимающих решения с поддержкой автосмены раскладки', async () => {
+    render(<AddresseeField value={null} onChange={vi.fn()} />);
+
+    const input = screen.getByRole('combobox');
+    fireEvent.click(input);
+    // «bdfyjd» → «иванов»
+    fireEvent.change(input, { target: { value: 'bdfyjd' } });
+
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /Иванов Иван/ })).toBeTruthy();
+    });
   });
 });

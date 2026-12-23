@@ -235,6 +235,39 @@ describe('RoleMembersPopover (#1632, #1639)', () => {
     expect(checkboxes[0]?.getAttribute('aria-checked')).toBe('true');
   });
 
+  it('поиск сотрудников и подразделений поддерживает автосмену раскладки (#1807)', async () => {
+    const users = [
+      makeUser(1, { id: 'u-1', displayName: 'Антонов Антон' }),
+      makeUser(2, { id: 'u-2', displayName: 'Яковлев Антон' }),
+      makeUser(3, { id: 'u-3', displayName: 'Петров Пётр' }),
+    ];
+
+    await renderPopover({
+      usersPage1: users,
+      memberUsers: [{ id: 'u-2', displayName: 'Яковлев Антон', avatarUrl: null }],
+    });
+
+    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(3));
+    const input = screen.getByRole('textbox', { name: ui.access.searchPlaceholder });
+    // 'fynjy' в QWERTY = 'антон' в ЙЦУКЕН.
+    fireEvent.change(input, { target: { value: 'fynjy' } });
+
+    expect(screen.getAllByRole('checkbox').map((cb) => cb.getAttribute('aria-label'))).toEqual([
+      'Яковлев Антон',
+      'Антонов Антон',
+    ]);
+
+    fireEvent.click(await screen.findByText(ui.access.tabDepartments));
+    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
+    // 'fh[bn' в QWERTY = 'архит' в ЙЦУКЕН.
+    fireEvent.change(screen.getByRole('textbox', { name: ui.access.searchPlaceholder }), {
+      target: { value: 'fh[bn' },
+    });
+    expect(screen.getAllByRole('checkbox').map((cb) => cb.getAttribute('aria-label'))).toEqual([
+      'Архитектурный отдел',
+    ]);
+  });
+
   it('состав роли «Администратор» недоступен для правки сотруднику без core.admin (#1639)', async () => {
     await renderPopover({
       role: ADMIN_ROLE,

@@ -228,7 +228,7 @@ NotificationPriority>` не даст собрать код без строки.
   (`chat.conversation_deleted`, #1688) чистит её уведомления у всех участников
   (`events/chat-conversation-deleted.handler.ts`). Удаление письма
   (`correspondence.letter_deleted`) убирает уведомления письма у всех
-  получателей (источник — `letter`), а `LetterAccessLostHandler` очищает уведомления писем при смене конфиденциальности, ролей, снятии участников и изменении ролевых прав (`ROLE_ACCESS_CHANGED`). `ProjectAccessLostWriter` и `TaskAccessLostWriter` очищают уведомления секретного проекта и его задач при смене видимости `open → secret`, снятии участников и переносе задачи в секретный проект. Каждому затронутому эмитится
+  получателей (источник — `letter`), а `LetterAccessLostHandler` очищает уведомления писем при смене конфиденциальности, ролей, снятии участников и изменении ролевых прав (`ROLE_ACCESS_CHANGED`). `ProjectAccessLostWriter` и `TaskAccessLostWriter` очищают уведомления закрытого проекта и его задач при смене видимости `open → secret`, снятии участников и переносе задачи в закрытый проект; при снятии участника из закрытого проекта уведомления его оставшихся активных задач с точечным доступом сохраняются (#1794). Каждому затронутому эмитится
   `notification.read`, счётчик «Требуют внимания» пересчитывается штатно.
 - **Доставка**: для 1 получателя и повторов срочных — `notification.dispatch_requested` → outbox → RedisStreamPublisher (`STREAM_MAXLEN = 10_000`, #1281) → gateway → комната `user:{id}` (хендлер `DispatchHandler` пишет `deliveries` и планирует повторы). Для > 1 получателя (#1278, #1281) — пакетная проверка DND (`shouldDeliverBatch`), один multi-row `recordDeliveriesBatch` в той же транзакции и компактный `notification.dispatch_batch` (`{ shared, recipients }` пачками по 200, ~5–6× экономия в `events` и Redis Stream) → `RedisStreamPublisher` → `gateway` разворачивает получателей в штатные `notification.dispatch_requested` по комнатам `user:{id}` (без 1:N нагрузки на `EventDispatcher`). Для `urgent` из пакетного пути повторы ставятся в `UrgentRepeatQueue` после коммита транзакции.
 - **Повторы важного (#177, ревизия 05.10)**: BullMQ `notification-repeat`,
@@ -236,7 +236,12 @@ NotificationPriority>` не даст собрать код без строки.
   (3600 = пуш каждые 5 минут в течение часа, максимум 12 повторов); повтор —
   тот же пуш (тост), строка журнала ОДНА (в центре не накапливается); стоп:
   прочтение (вход в чат/кнопка «Прочитать»), ответ, реакция или потолок —
-  «увидел где угодно». Лимит отправителя `NOTIFY_URGENT_DAILY_LIMIT` (3) и
+  «увидел где угодно». При увольнении получателя (`directory.user.deactivated`)
+  `UserDeactivatedUrgentRepeatHandler` в транзакции гасит все открытые urgent-строки
+  (`repeats_stopped_at`) и best-effort снимает их задания из `UrgentRepeatQueue`, а
+  `UrgentRepeatWorker.remind()` дополнительно проверяет активность получателя через
+  `USER_PROFILE_READER` и при неактивном статусе останавливает повтор без эмита и
+  перепланирования (#1786). Лимит отправителя `NOTIFY_URGENT_DAILY_LIMIT` (3) и
   потолок группы `NOTIFY_URGENT_GROUP_MAX` (20) — в chat при отправке.
 - **Аналитика прочтений** (#177): кто прочитал/не прочитал за цикл повторов —
   `notifications.read_at` + журнал доставок `notification_deliveries`

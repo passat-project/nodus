@@ -11,10 +11,10 @@ import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import {
   PROCESS_SLOT_MENU_CLASS,
   ProcessButtonSlot,
-  ProcessSlotRow,
   processSlotLabels,
   type ProcessSlotItem,
 } from '../../../shared/workflow/process-button-slot.js';
+import { ProcessSlotRow } from '../../../shared/workflow/process-slot-row.js';
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
 
 /** Преобразует переход проекта в элемент слота десктопной панели маршрута (#1453):

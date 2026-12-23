@@ -11,10 +11,10 @@ import { toast } from 'sonner';
 import { KbBubbleMenu } from './kb-bubble-menu.js';
 import { KbCallout } from './kb-callout-extension.js';
 import {
-  hydrateKbFileUrls as hydrateFileUrls,
+  hydrateKbEditorMarkdown,
   KbEditorFooter,
   KbVersionConflictBanner,
-  normalizeKbFileUrls as normalizeFileUrls,
+  normalizeKbEditorMarkdown,
   type KbVersionConflictInfo,
 } from './kb-editor-helpers.js';
 import { KbEditorToolbar } from './kb-editor-toolbar.js';
@@ -26,6 +26,7 @@ import {
   NodusTextColor,
   NodusUnderline,
 } from '../../../shared/rich-text/rich-text-extensions.js';
+import { NodusBulletList } from '../../../shared/rich-text/rich-text-lists.js';
 import '../../../shared/rich-text/rich-text.css';
 import './kb-editor.css';
 
@@ -104,7 +105,7 @@ export function KbEditor({
   );
 
   const initialHydrated = useMemo(
-    () => hydrateFileUrls(initialMarkdown, attachments),
+    () => hydrateKbEditorMarkdown(initialMarkdown, attachments),
     // Инициализируемся только один раз при входе в режим редактирования статьи
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -150,11 +151,13 @@ export function KbEditor({
     extensions: [
       StarterKit.configure({
         underline: false,
+        bulletList: false,
         link: {
           openOnClick: false,
           autolink: true,
         },
       }),
+      NodusBulletList,
       Markdown.configure({
         markedOptions: { gfm: true, breaks: false },
       }),
@@ -183,7 +186,7 @@ export function KbEditor({
     },
     onUpdate: ({ editor: current, transaction }) => {
       if (transaction.docChanged) setBodyEdited(true);
-      const md = normalizeFileUrls(current.getMarkdown(), [
+      const md = normalizeKbEditorMarkdown(current.getMarkdown(), [
         ...attachmentsRef.current,
         ...uploadedAttachmentsRef.current,
       ]);
@@ -201,10 +204,10 @@ export function KbEditor({
     if (nextMode === mode || !editor) return;
     setSlashState(null);
     if (nextMode === 'markdown') {
-      const md = normalizeFileUrls(editor.getMarkdown(), allAttachments);
+      const md = normalizeKbEditorMarkdown(editor.getMarkdown(), allAttachments);
       setRawMarkdown(md);
     } else {
-      const hydrated = hydrateFileUrls(rawMarkdown, allAttachments);
+      const hydrated = hydrateKbEditorMarkdown(rawMarkdown, allAttachments);
       editor.commands.setContent(hydrated, { contentType: 'markdown', emitUpdate: false });
     }
     setMode(nextMode);
@@ -215,7 +218,7 @@ export function KbEditor({
       const trimmedTitle = title.trim();
       if (!trimmedTitle) return;
       const rawSource = mode === 'visual' && editor ? editor.getMarkdown() : rawMarkdown;
-      const contentMarkdown = normalizeFileUrls(rawSource, [
+      const contentMarkdown = normalizeKbEditorMarkdown(rawSource, [
         ...attachmentsRef.current,
         ...uploadedAttachmentsRef.current,
       ]);

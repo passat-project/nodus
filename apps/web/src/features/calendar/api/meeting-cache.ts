@@ -1,15 +1,16 @@
 import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query';
-import type {
-  CancelMeetingBody,
-  CreateMeetingBody,
-  ListMeetingsQuery,
-  ListMeetingsResponse,
-  Meeting,
-  MeetingDetail,
-  MeetingItem,
-  MeetingSummary,
-  RespondMeetingBody,
-  UpdateMeetingBody,
+import {
+  matchesWithLayout,
+  type CancelMeetingBody,
+  type CreateMeetingBody,
+  type ListMeetingsQuery,
+  type ListMeetingsResponse,
+  type Meeting,
+  type MeetingDetail,
+  type MeetingItem,
+  type MeetingSummary,
+  type RespondMeetingBody,
+  type UpdateMeetingBody,
 } from '@nodus/contracts';
 
 import { calendarKeys } from '../../../shared/calendar/calendar-keys.js';
@@ -22,12 +23,13 @@ export type MeetingCommand =
 type Pages = InfiniteData<ListMeetingsResponse>;
 type Existing = Exclude<MeetingCommand, { kind: 'create' }>;
 
+/** Проверяет, подходит ли встреча под параметры кэша списка (включая поиск с поддержкой смены раскладки). */
 function matches(item: MeetingSummary, query: ListMeetingsQuery) {
   return (
     item.startsAt < query.to &&
     item.endsAt > query.from &&
     (item.isCompanyEvent ? query.includeCompany !== false : query.includeMine !== false) &&
-    (!query.search || item.title.toLowerCase().includes(query.search.toLowerCase()))
+    (!query.search || matchesWithLayout(item.title, query.search))
   );
 }
 

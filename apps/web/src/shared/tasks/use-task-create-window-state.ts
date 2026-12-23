@@ -9,13 +9,12 @@ import { useAuthStore } from '../auth-store.js';
 import { useFileDrop } from '../chat/feed-dropzone.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { useIsMobile } from '../lib/use-mobile.js';
-import { resolveTaskCreatePagination } from './task-create-dialog-body.js';
+import { resolveTaskCreatePagination } from './task-create-pagination.js';
+import { useTaskCreateGuards } from './task-create-closed-project.js';
 import { emptyDraft, type TaskCreateDraft, type TaskCreatePrefill } from './task-create-draft.js';
 import type { CreateFailure } from './task-create-errors.js';
 import { syncDraftPlace } from './task-create-scope.js';
-import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { useTaskCreateStructure } from './task-create-structure.js';
-import { taskCreateSubmit } from './task-create-submit.js';
 import {
   EMPTY_FORM,
   computeTaskCreateState,
@@ -205,7 +204,8 @@ export function useTaskCreateWindowState({
   const filesEnabled = !preview && form.chips.includes('files');
   const fileDrop = useFileDrop(createFiles.addFiles, !filesEnabled || createFiles.uploading);
 
-  const { submit, retryCreate, editDraft } = taskCreateSubmit({
+  const guards = useTaskCreateGuards({
+    projectId: preview ? undefined : (formulaProjectId ?? undefined),
     create,
     draft,
     prefill,
@@ -218,12 +218,9 @@ export function useTaskCreateWindowState({
     onClose,
     uploadFiles:
       filesEnabled && createFiles.files.length > 0 ? createFiles.uploadToTask : undefined,
-  });
-
-  const { fixable, notice, fixing, fixAndCreate } = useTaskCreateSecretFix({
     failure,
-    create,
-    retryCreate,
+    closeConfirm,
+    setCloseConfirm,
   });
 
   const isMobile = useIsMobile();
@@ -261,8 +258,6 @@ export function useTaskCreateWindowState({
     setExpanded,
     setPageIndex,
     setInvalidKeys,
-    closeConfirm,
-    setCloseConfirm,
     projectId,
     projectPlaces,
     trackingRef,
@@ -281,13 +276,8 @@ export function useTaskCreateWindowState({
     missingCount,
     dirty,
     fileDrop,
-    submit,
-    editDraft,
     failure,
-    fixable,
-    notice,
-    fixing,
-    fixAndCreate,
+    guards,
     isMobile,
     compact,
     pages,

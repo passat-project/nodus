@@ -96,8 +96,8 @@ function blockExtra(section: TransitionFormSectionDraft): TransitionExtra {
 function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSectionDraft {
   const kind = block.block as TransitionFormSectionKind;
   const base = defaultWindowSection(kind);
-  const label = block.label ?? undefined;
-  const hint = block.hint ?? undefined;
+  const label = block.label?.trim() || undefined;
+  const hint = block.hint?.trim() || undefined;
   switch (base.kind) {
     case 'time':
       return {
@@ -190,13 +190,14 @@ export function transitionToBuilder(form: Form, rules?: Rules): BuilderValue<Tra
 
 function elementOf(field: BuilderField<TransitionExtra>): TransitionWindowElement {
   const key = field.key as TransitionWindowFieldKey;
-  const plain =
-    field.label === null && field.hint === null && field.width !== 'half' && !field.height;
+  const label = field.label?.trim() || null;
+  const hint = field.hint?.trim() || null;
+  const plain = label === null && hint === null && field.width !== 'half' && !field.height;
   if (plain) return key;
   return {
     key,
-    ...(field.label !== null ? { label: field.label } : {}),
-    ...(field.hint !== null ? { hint: field.hint } : {}),
+    ...(label !== null ? { label } : {}),
+    ...(hint !== null ? { hint } : {}),
     ...(field.width === 'half' ? { width: 'half' as const } : {}),
     ...(field.height ? { height: field.height } : {}),
   };
