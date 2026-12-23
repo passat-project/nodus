@@ -1,9 +1,11 @@
 import {
   DEFAULT_GATE_OVERRIDE,
   workflowRuleSchema,
+  workflowStartBranchSchema,
   type WorkflowDocument,
   type WorkflowDraftAction,
   type WorkflowRule,
+  type WorkflowStartBranch,
 } from '@nodus/contracts';
 import { z } from 'zod';
 
@@ -19,6 +21,25 @@ function publishedRulesOf(raw: unknown): WorkflowRule[] {
   return parsed.success ? parsed.data : [];
 }
 
+/** Опубликованные условные ветки старта (#1808): толерантный разбор JSONB. */
+export function publishedStartBranchesOf(raw: unknown): WorkflowStartBranch[] {
+  const parsed = z.array(workflowStartBranchSchema).safeParse(raw ?? []);
+  return parsed.success ? parsed.data : [];
+}
+
+/** Маскировка скрытых пресетов в custom-формах веток старта без `workflow.manage` (#1808 Р5). */
+function maskStartBranches(
+  branches: readonly WorkflowStartBranch[],
+  maskPresets?: boolean,
+): WorkflowStartBranch[] {
+  if (!maskPresets) return [...branches];
+  return branches.map((branch) =>
+    branch.formMode === 'custom' && branch.form
+      ? { ...branch, form: maskCreationForm(branch.form) }
+      : branch,
+  );
+}
+
 /** Документ живого маршрута → документ контракта (+ раскладка холста).
  *  `maskPresets` — читателю без `workflow.manage`: значения скрытых полей
  *  формы не отдаются (признак «поле скрыто» сохраняется, #432 security).
@@ -31,8 +52,13 @@ export function documentOf(
   creation?: unknown,
   opts: { maskPresets?: boolean; maskOverride?: boolean } = {},
   rules?: unknown,
+  startBranchesRaw?: unknown,
 ): WorkflowDocument {
   const form = creation as WorkflowDocument['creation'];
+  const startBranches = maskStartBranches(
+    publishedStartBranchesOf(startBranchesRaw),
+    opts.maskPresets,
+  );
   const rulesOf = <
     R extends { validators: WorkflowDocument['transitions'][number]['rules']['validators'] },
   >(
@@ -52,6 +78,7 @@ export function documentOf(
     ...(creation === null || creation === undefined
       ? {}
       : { creation: opts.maskPresets && form ? maskCreationForm(form) : form }),
+    ...(startBranches.length > 0 ? { startBranches } : {}),
     stages: row.stages.map((s) => ({
       id: s.id,
       code: s.code,
@@ -94,6 +121,7 @@ export function documentOf(
     layout: liveLayout(layout, {
       stageIds: new Set(row.stages.map((s) => s.id)),
       transitionIds: new Set(row.transitions.map((t) => t.id)),
+      branchIds: new Set(startBranches.map((b) => b.id)),
     }),
     // Правила процесса (#448) — часть документа: редактор видит их и
     // публикует вместе с маршрутом (пустой раздел — явное «правил нет»).

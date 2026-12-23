@@ -117,10 +117,15 @@ export class FormulaTitleService implements FormulaTitleEvaluator {
     const userNames = new Map(userRefs.map((user) => [user.id, user.displayName]));
 
     const nextSystem = { ...hostData.system };
+    // Сохраняем исходные UUID `creator`/`assignee` в `systemRefs` до подмены на ФИО (#1808 Р4):
+    // так в `titleFormula` одновременно работают `{Автор}` (ФИО) и `{Автор · Должность}` (`record_user`).
+    const systemRefs: Record<string, string | null> = { ...(hostData.systemRefs ?? {}) };
     if (typeof nextSystem.creator === 'string') {
+      systemRefs.creator = nextSystem.creator;
       nextSystem.creator = userNames.get(nextSystem.creator) ?? null;
     }
     if (typeof nextSystem.assignee === 'string') {
+      systemRefs.assignee = nextSystem.assignee;
       nextSystem.assignee = userNames.get(nextSystem.assignee) ?? null;
     }
 
@@ -146,6 +151,7 @@ export class FormulaTitleService implements FormulaTitleEvaluator {
     return {
       ...hostData,
       system: nextSystem,
+      systemRefs,
       values: nextValues as CustomFieldValues,
     };
   }

@@ -90,12 +90,12 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Process type not found');
     }
     const workflowId = await this.types.workflowIdOf(type.id);
-    const creation = await this.workflows.creationOf(workflowId);
+    const { creation, startBranches } = await this.workflows.creationAndBranchesOf(workflowId);
     if (!opts.actorId) {
       if (opts.requireCreatable && !type.creatable) {
         throw new DomainException(ErrorCode.CONFLICT, 'Process type is not available for creation');
       }
-      return processTypeDto(type, workflowId, { creation });
+      return processTypeDto(type, workflowId, { creation, startBranches });
     }
     const subject = await typeSubjectOf(this.membership, opts.actorId);
     const viewer = typeAccessFor(
@@ -114,15 +114,17 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         reason: 'not_creatable',
       });
     }
-    return processTypeDto(type, workflowId, { creation, subject });
+    return processTypeDto(type, workflowId, { creation, startBranches, subject });
   }
 
   async typeById(id: string): Promise<ProcessType | null> {
     const type = await this.types.findById(id);
     if (!type) return null;
     const workflowId = await this.types.workflowIdOf(type.id).catch(() => '');
-    const creation = workflowId ? await this.workflows.creationOf(workflowId) : null;
-    return processTypeDto(type, workflowId, { creation });
+    const { creation, startBranches } = workflowId
+      ? await this.workflows.creationAndBranchesOf(workflowId)
+      : { creation: null, startBranches: [] };
+    return processTypeDto(type, workflowId, { creation, startBranches });
   }
 
   async resolveTypeByCode(
@@ -132,8 +134,8 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     const type = await this.types.findByCode(code);
     if (!type || type.archivedAt || type.category !== opts.category) return null;
     const workflowId = await this.types.workflowIdOf(type.id);
-    const creation = await this.workflows.creationOf(workflowId);
-    return processTypeDto(type, workflowId, { creation });
+    const { creation, startBranches } = await this.workflows.creationAndBranchesOf(workflowId);
+    return processTypeDto(type, workflowId, { creation, startBranches });
   }
 
   async typeRefs(ids: readonly string[], opts: { live?: boolean } = {}): Promise<ProcessTypeRef[]> {

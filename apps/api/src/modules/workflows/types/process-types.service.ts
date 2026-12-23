@@ -65,7 +65,11 @@ export class ProcessTypesService {
       this.repo.workflowMap(),
       this.subjectOf(user.id),
     ]);
-    const creations = await this.repo.creationMap([...workflowMap.values()]);
+    const workflowIds = [...workflowMap.values()];
+    const [creations, startBranchesByWorkflow] = await Promise.all([
+      this.repo.creationMap(workflowIds),
+      this.repo.startBranchesMap(workflowIds),
+    ]);
     const series = await this.seriesMap(rows.map((row) => row.config));
     const manage = user.permissions.includes(Permission.WORKFLOW_MANAGE);
     return rows
@@ -73,6 +77,7 @@ export class ProcessTypesService {
         const workflowId = workflowMap.get(row.id) ?? '';
         const type = processTypeDto(row, workflowId, {
           creation: creations.get(workflowId),
+          startBranches: startBranchesByWorkflow.get(workflowId),
           subject,
           numbering: series.get(seriesIdOf(row.config) ?? '') ?? null,
         });
@@ -306,13 +311,16 @@ export class ProcessTypesService {
     workflowId: string,
   ): Promise<ProcessType> {
     const seriesId = seriesIdOf(type.config);
-    const [creation, subject, series] = await Promise.all([
-      workflowId ? this.workflows.creationOf(workflowId) : Promise.resolve(null),
+    const [wfData, subject, series] = await Promise.all([
+      workflowId
+        ? this.workflows.creationAndBranchesOf(workflowId)
+        : Promise.resolve({ creation: null, startBranches: [] }),
       this.subjectOf(userId),
       seriesId ? this.repo.seriesRefs([seriesId]) : Promise.resolve([]),
     ]);
     return processTypeDto(type, workflowId, {
-      creation,
+      creation: wfData.creation,
+      startBranches: wfData.startBranches,
       subject,
       numbering: series[0] ?? null,
     });

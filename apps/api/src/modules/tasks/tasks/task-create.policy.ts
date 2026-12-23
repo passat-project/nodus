@@ -41,10 +41,14 @@ import { companyTimeZone } from '../../../core/time/company-time.js';
 export class TaskCreatePolicy {
   constructor(@Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader) {}
 
-  /** Тело после скрытых значений формы; недействительный пресет — 422. */
-  async withPresets(type: ProcessType, body: CreateTaskBody): Promise<CreateTaskBody> {
-    const form = formOf(type);
-    const invalid = await this.invalidPresetFields(form);
+  /** Тело после скрытых значений формы (с учётом выбранной ветки старта #1808); недействительный пресет — 422. */
+  async withPresets(
+    type: ProcessType,
+    body: CreateTaskBody,
+    form?: CreationForm,
+  ): Promise<CreateTaskBody> {
+    const effective = form ?? formOf(type);
+    const invalid = await this.invalidPresetFields(effective);
     if (invalid.length > 0) {
       throw new DomainException(
         ErrorCode.PROCESS_TYPE_PRESET_INVALID,
@@ -52,18 +56,18 @@ export class TaskCreatePolicy {
         { typeId: type.id, fields: invalid },
       );
     }
-    return applyCreationPresets(form, body);
+    return applyCreationPresets(effective, body);
   }
 
-  /** Обязательные поля формы (и название, если оно не скрыто), которых нет после умолчаний (#432, #437). */
-  assertComplete(type: ProcessType, body: CreateTaskBody): void {
-    const form = formOf(type);
-    if (!isTitleHidden(form) && body.title.trim().length === 0) {
+  /** Обязательные поля формы (и название, если оно не скрыто), которых нет после умолчаний (#432, #437, #1808). */
+  assertComplete(type: ProcessType, body: CreateTaskBody, form?: CreationForm): void {
+    const effective = form ?? formOf(type);
+    if (!isTitleHidden(effective) && body.title.trim().length === 0) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Task title is required', {
         field: 'title',
       });
     }
-    const missing = missingCreateFields(form, body, {
+    const missing = missingCreateFields(effective, body, {
       // Ответственного ставит сервер (постановщик), если форма его не задала.
       defaultsFilled: new Set(['assignee']),
     });
@@ -76,17 +80,18 @@ export class TaskCreatePolicy {
   }
 
   /**
-   * Правило поля-даты «не раньше сегодня» (#437): проверяется только при
-   * создании по часовому поясу компании (`COMPANY_TIMEZONE`), чтобы одобрение
-   * на следующий день не ломало уже поданную заявку.
+   * Правило поля-даты «не раньше сегодня» (#437, #1808): проверяется при
+   * создании по часовому поясу компании (`COMPANY_TIMEZONE`) для активной формы,
+   * чтобы одобрение на следующий день не ломало уже поданную заявку.
    */
   assertDatesNotInPast(
     type: ProcessType,
     body: CreateTaskBody,
     now: Date = new Date(),
     timeZone: string = companyTimeZone(),
+    form?: CreationForm,
   ): void {
-    const past = pastDateCreateFields(formOf(type), body, now, timeZone);
+    const past = pastDateCreateFields(form ?? formOf(type), body, now, timeZone);
     if (past.length === 0) return;
     throw new DomainException(
       ErrorCode.PROCESS_TYPE_DATE_IN_PAST,
@@ -137,9 +142,10 @@ export function assertPatchedDatesNotInPast(
   changed: { deadline?: string | null; customFields?: Record<string, unknown> },
   now: Date = new Date(),
   timeZone: string = companyTimeZone(),
+  form?: CreationForm,
 ): void {
   const past = pastDateCreateFields(
-    formOf(type),
+    form ?? formOf(type),
     {
       title: '',
       ...(changed.deadline ? { deadline: changed.deadline } : {}),
@@ -158,7 +164,7 @@ export function assertPatchedDatesNotInPast(
   );
 }
 
-/** Обязательное при создании поле нельзя очистить (#432, Р5). */
+/** Обязательное при создании поле нельзя очистить (#432, Р5; с учётом ветки старта #1808). */
 export function assertTaskRequiredFieldsKept(
   type: ProcessType,
   patch: {
@@ -167,6 +173,7 @@ export function assertTaskRequiredFieldsKept(
     projectId?: string | null;
     customFields?: Record<string, unknown>;
   },
+  form?: CreationForm,
 ): void {
   const values: Record<string, unknown> = {};
   if (patch.description !== undefined) values.description = patch.description;
@@ -176,7 +183,7 @@ export function assertTaskRequiredFieldsKept(
     values[`cf.${fieldId}`] = value;
   }
   if (Object.keys(values).length === 0) return;
-  const required: CreationFieldKey[] = requiredCreateKeys(formOf(type));
+  const required: CreationFieldKey[] = requiredCreateKeys(form ?? formOf(type));
   const cleared = clearedRequiredKeys(required, values);
   if (cleared.length === 0) return;
   throw new DomainException(

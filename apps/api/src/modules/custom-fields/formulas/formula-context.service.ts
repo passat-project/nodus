@@ -5,6 +5,11 @@ import type { FormulaRecord, FormulaResolver } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';
+import {
+  EMPLOYEE_FORMULA_VALUES,
+  type EmployeeFormulaRecord,
+  type EmployeeFormulaValues,
+} from '../../directory/ports/employee-formula-values.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import {
   REGISTRY_FORMULA_VALUES,
@@ -23,6 +28,7 @@ import {
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { buildDepKeys, type FormulaDepKey } from './formula-dep-keys.js';
+import { preloadEmployeeSources } from './formula-context.employees.js';
 import {
   collectContextRecords,
   companyRecord,
@@ -70,6 +76,8 @@ export interface FormulaContextCache {
   registryLookups?: Map<string, Promise<{ rows: FormulaRecordData[]; overflowed: boolean }>>;
   dictionaryItems?: Map<string, Promise<DictionaryItemRef[]>>;
   activeUsers?: Map<string, boolean>;
+  /** Кэш профилей сотрудников на время операции (1 батч-запрос без N+1, #1808 Р4). */
+  employees?: Map<string, EmployeeFormulaRecord | null>;
 }
 
 export function createFormulaCache(): FormulaContextCache {
@@ -80,6 +88,7 @@ export function createFormulaCache(): FormulaContextCache {
     registryLookups: new Map(),
     dictionaryItems: new Map(),
     activeUsers: new Map(),
+    employees: new Map(),
   };
 }
 
@@ -120,6 +129,9 @@ export class FormulaContextService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registryReader?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => EMPLOYEE_FORMULA_VALUES))
+    private readonly employeeValues?: EmployeeFormulaValues,
   ) {}
 
   /** Контекст хоста; null — записи нет или она не видна актору (404). */
@@ -226,10 +238,25 @@ export class FormulaContextService {
       related.set(key, rows);
     }
 
+    // Профили сотрудников (`current_user`, `record_user`, одиночные `ref_field(user)`, #1808 Р4) —
+    // загружаем одним батчем ДО загрузки `enum`-справочников.
+    cache.employees ??= new Map();
+    const employees = await preloadEmployeeSources({
+      employeeValues: this.employeeValues,
+      host,
+      actingUserId,
+      needed,
+      deps,
+      snapshot,
+      employeeCache: cache.employees,
+      tx,
+    });
+
     // Цели атрибутов-ссылок — предзагружаем ДО пачки справочников (иначе
     // enum/multienum у целевой записи не попадут в items и отдадутся UUID).
     const refCache = new Map<number, FormulaRecordData | null>();
     const refRecord = async (number: number): Promise<FormulaRecordData | null> => {
+      if (employees.refEmployeeCache.has(number)) return null;
       const cached = refCache.get(number);
       if (cached !== undefined) return cached;
       const target = await resolveRefSource(
@@ -285,10 +312,13 @@ export class FormulaContextService {
       registryLookupCache,
       refCache,
       company,
+      employees: employees.all,
     });
     const items = await this.values.loadItems(records, snapshot.byId, tx, cache.items);
 
     const toRecord = (data: FormulaRecordData | null): FormulaRecord | null =>
+      data ? this.values.toRecord(data, snapshot.byNumber, items) : null;
+    const toEmployeeRecord = (data: EmployeeFormulaRecord | null): FormulaRecord | null =>
       data ? this.values.toRecord(data, snapshot.byNumber, items) : null;
     const hostRecord = this.values.toRecord(host, snapshot.byNumber, items);
 
@@ -303,9 +333,13 @@ export class FormulaContextService {
       project,
       company: this.values.toRecord(company, snapshot.byNumber, items),
       refCache,
+      refEmployeeCache: employees.refEmployeeCache,
+      currentUser: employees.currentUser,
+      recordUsers: employees.recordUsers,
       related,
       registryLookupCache,
       toRecord,
+      toEmployeeRecord,
     });
 
     return {

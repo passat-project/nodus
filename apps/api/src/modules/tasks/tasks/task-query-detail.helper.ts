@@ -1,6 +1,7 @@
 import {
   attachmentPreviewKind,
   customFieldIdOfKey,
+  effectiveTaskCreationForm,
   extractActorTokens,
   isLockableKey,
   isPdfDerivativeCandidate,
@@ -149,7 +150,9 @@ export async function assembleTaskDetail(
   const layout = {
     hiddenBlocks: cardConfig.card.hiddenBlocks,
     roleLabels: cardConfig.card.roleLabels,
-    requiredKeys: type ? requiredCreateKeys(type.creationForm) : [],
+    requiredKeys: type
+      ? requiredCreateKeys(effectiveTaskCreationForm(type, row.creationBranchId))
+      : [],
     defaultTabs,
   };
   const origin = [

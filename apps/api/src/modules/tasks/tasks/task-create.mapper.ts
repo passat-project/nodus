@@ -42,6 +42,12 @@ export function taskCreateData(
     fieldLocks: TaskCreateData['fieldLocks'];
     /** Конфиденциальность поручения (#463): задаёт только шаг кнопки/правила. */
     confidential?: boolean;
+    /** Выбранная ветка старта маршрута (`null` — базовая «По умолчанию», #1808 Р6). */
+    creationBranchId?: string | null;
+    /** Момент закрытия при старте напрямую в статус фазы `closed` (#1808 Р8). */
+    completedAt?: Date | null;
+    /** Момент выдачи результата при старте в статус с `resultIssued: true` (#1808 Р8). */
+    resultIssuedAt?: Date | null;
   },
 ): TaskCreateData {
   return {
@@ -72,6 +78,10 @@ export function taskCreateData(
     // Поручение из конфиденциального письма (#463): только явное «да» шага;
     // остальные двери колонку не пишут — умолчание БД (false).
     ...(args.confidential ? { confidential: true } : {}),
+    // Закрепление ветки старта и временные метки статуса `closed`/`resultIssued` (#1808 Р6, Р8).
+    ...(args.creationBranchId !== undefined ? { creationBranchId: args.creationBranchId } : {}),
+    ...(args.completedAt !== undefined ? { completedAt: args.completedAt } : {}),
+    ...(args.resultIssuedAt !== undefined ? { resultIssuedAt: args.resultIssuedAt } : {}),
   };
 }
 

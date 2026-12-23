@@ -21,6 +21,7 @@ import type {
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
 import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import type { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
+import type { ResolveCreationService } from '../../types/resolve-creation.service.js';
 import type { ConditionRuntime } from '../conditions/evaluator.service.js';
 import type { StepPickOptions } from './step-pick-options.service.js';
 import { EMPTY_RECORD } from './step-runner.helpers.js';
@@ -77,9 +78,12 @@ export interface CreateTasksDeps extends TemplateValuesSource {
   heads(departmentIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Значение папки из поля-ссылки исходной записи. */
   refNode(field: string): Promise<string | null>;
-  /** Форма создания типа шаблона (`effectiveCreationForm` — тот же расчёт,
-   *  что у окна дозаполнения): по ней фильтруется ввод формы `task` (#463). */
-  creationForm(template: TaskTemplate): Promise<CreationForm>;
+  /** Форма создания типа шаблона (с учётом pre-open веток старта #1808 — тот же
+   *  расчёт, что у окна дозаполнения): по ней фильтруется ввод формы `task` (#463). */
+  creationForm(
+    template: TaskTemplate,
+    place?: { nodeId: string | null; parentId: string | null },
+  ): Promise<CreationForm>;
   creatorId: string;
   origin: Pick<StepTaskCreateInput['origin'], 'ownerKind' | 'ownerId' | 'ownerName'>;
   fail(reason: StepFailureReason, record?: { id: string; name: string } | null): Promise<Error>;
@@ -162,9 +166,9 @@ export async function runCreateTasks(
   };
   const templateValues = await templateValuesOf(deps, template);
   const baseTitle = templateValues.title;
-  // Форма создания в окне (#463): только у шага с `form: true` в режиме «одна
+  // Форма создания в окне (#463, #1808): только у шага с `form: true` в режиме «одна
   // задача» — у остальных ввод `task` не доверяем.
-  const overrides = await formOverrides(step, input, template, deps);
+  const overrides = await formOverrides(step, input, template, place, deps);
   const priority = overrides?.priority ?? templateValues.priority;
   // Описание: форма окна перекрывает значение шаблона (#463); пусто — без описания.
   const description = overrides?.description ?? templateValues.description;
@@ -245,13 +249,14 @@ async function formOverrides(
   step: CreateTasksStep,
   input: CreateTasksInput | undefined,
   template: TaskTemplate,
+  place: { nodeId: string | null; parentId: string | null },
   deps: CreateTasksDeps,
 ): Promise<StepTaskInput | null> {
   if (step.form !== true || step.mode.kind !== 'single') return null;
   const task = input?.task;
   if (!task) return null;
   const editable = new Set(
-    creationSlots(await deps.creationForm(template))
+    creationSlots(await deps.creationForm(template, place))
       .filter((slot) => slot.preset === null)
       .map((slot) => slot.key),
   );
@@ -412,6 +417,8 @@ export interface CreateTasksServices {
   /** Каталог типов (#463): форма создания типа шаблона для фильтра ввода
    *  формы окна — тот же порт, что у окна (`StepInputs.formOf`). */
   catalog: Pick<ProcessCatalogReader, 'typeById'>;
+  /** Подбор pre-open ветки старта для формы создания (#1808). */
+  resolveCreation?: ResolveCreationService;
 }
 
 /** Создать задачи по шаблону (#436) — логика в `runCreateTasks`, здесь —
@@ -456,12 +463,23 @@ export async function createTasksStep(
       const value = source.values[field.replace(/^cf\./, '')];
       return typeof value === 'string' ? value : null;
     },
-    // Форма создания типа шаблона — тот же расчёт, что у окна (StepInputs):
-    // тип, который шаг создать не может (нет/архивный), даёт умолчание
-    // категории — нажатие всё равно откажет, а ввод формы уже отфильтрован.
-    creationForm: async (template) => {
+    // Форма создания типа шаблона — тот же расчёт, что у окна (StepInputs, #1808):
+    // учитывает pre-open ветки старта по контексту места; тип, который шаг создать
+    // не может (нет/архивный), даёт умолчание категории — нажатие всё равно откажет.
+    creationForm: async (template, place) => {
       const type = await services.catalog.typeById(template.typeId);
-      return effectiveCreationForm(type?.creationForm ?? null, type?.category ?? 'task');
+      if (!type) return effectiveCreationForm(null, 'task');
+      if (services.resolveCreation) {
+        return services.resolveCreation.resolveFormForContext(type, {
+          actor: ctx.owner.kind === 'rule' ? undefined : ctx.actor,
+          trustHost: true,
+          projectId: source.projectId,
+          nodeId: place?.nodeId ?? null,
+          parentId: place?.parentId ?? null,
+          tx,
+        });
+      }
+      return effectiveCreationForm(type.creationForm, type.category);
     },
     creatorId,
     origin: { ownerKind: ctx.owner.kind, ownerId: ctx.owner.id, ownerName: ctx.owner.name },

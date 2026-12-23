@@ -52,6 +52,7 @@ import { WorkflowPressProvider } from './press/workflow-press.provider.js';
 import { WorkflowRecordWriterProvider } from './ports/workflow-record-writer.provider.js';
 import { WORKFLOW_RECORD_WRITER } from './ports/workflow-record-writer.port.js';
 import { ProcessTypesRepository } from './types/process-types.repository.js';
+import { ResolveCreationService } from './types/resolve-creation.service.js';
 import { FOLDER_WORKFLOW_BRIDGE } from './ports/folder-workflow-bridge.port.js';
 import { FolderWorkflowBridgeProvider } from './ports/folder-workflow-bridge.provider.js';
 import { PROJECT_WORKFLOW_BRIDGE } from './ports/project-workflow-bridge.port.js';
@@ -122,6 +123,8 @@ import { ProjectWorkflowBridgeProvider } from './ports/project-workflow-bridge.p
     ProcessCatalogReaderProvider,
     { provide: WORKFLOW_ENGINE, useExisting: WorkflowEngine },
     { provide: PROCESS_CATALOG_READER, useExisting: ProcessCatalogReaderProvider },
+    // Пре-резолв ветки старта и формы создания (#1808 Р7): общий для HTTP и шага `create_tasks`.
+    ResolveCreationService,
     WorkflowFieldUsageProvider,
     { provide: WORKFLOW_FIELD_USAGE_READER, useExisting: WorkflowFieldUsageProvider },
     ProcessTypeFormCleanerProvider,
@@ -176,6 +179,7 @@ import { ProjectWorkflowBridgeProvider } from './ports/project-workflow-bridge.p
     WorkflowEntityRegistry,
     WorkflowRepository,
     ProcessTypesRepository,
+    ResolveCreationService,
     // Шаблоны задач (#436): настройка типа, публикация (живой шаблон шага
     // «Создать задачи по шаблону») и исполнитель шагов — свои сервисы модуля.
     TaskTemplatesRepository,

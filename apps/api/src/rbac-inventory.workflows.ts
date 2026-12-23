@@ -15,4 +15,6 @@ export const WORKFLOWS_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /workflows/:workflowId/rules/states': PROJECT_OR_WORKFLOW_MANAGE,
   'GET /workflows/:workflowId/rules/:ruleId/runs': PROJECT_OR_WORKFLOW_MANAGE,
   'POST /workflows/:workflowId/rules/:ruleId/enable': PROJECT_OR_WORKFLOW_MANAGE,
+  'POST /workflows/types/:id/resolve-creation':
+    'доступ и право создания типа проверяет resolveType, видимость контекста — FORMULA_CELLS.evaluateBatch (#1808)',
 };

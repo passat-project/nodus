@@ -44,6 +44,7 @@ import { TaskTemplatesRepository } from '../../templates/task-templates.reposito
 import { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 import { WorkflowRepository } from '../workflow.repository.js';
+import { ResolveCreationService } from '../../types/resolve-creation.service.js';
 import { StepPickOptions, type PickOption } from './step-pick-options.service.js';
 import { StepRunner } from './step-runner.service.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
@@ -89,6 +90,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() private readonly resolveCreation?: ResolveCreationService,
   ) {}
 
   private get schemeButtons(): ProjectSchemeButtonsPort | null {
@@ -230,11 +232,11 @@ export class StepInputs implements WorkflowStepInputsReader {
       // дерево окну показать нечего — шаг откажет на нажатии понятной
       // причиной (публикация проекта не знает).
       const folder = step.place.kind === 'window_folder' && source.projectId !== null;
-      // Форма создания типа в окне (#463): только режим «одна задача» —
-      // публикация такую настройку без него не пропускает.
+      // Форма создания типа в окне (#463, с учётом веток старта #1808):
+      // только режим «одна задача» — публикация такую настройку без него не пропускает.
       const form =
         step.form === true && step.mode.kind === 'single'
-          ? await this.formOf(tx, entity, actor, template, defaults, step.id)
+          ? await this.formOf(tx, entity, actor, template, defaults, step, source)
           : null;
       if (picks === null && assignee === null && !folder && !pickPeople && !rows && form === null) {
         continue;
@@ -257,11 +259,11 @@ export class StepInputs implements WorkflowStepInputsReader {
   }
 
   /**
-   * Форма создания типа шаблона для окна (#463): форма типа и значения
-   * шаблона по записи-источнику — тот же расчёт, что на нажатии
-   * (`runnerTemplateValues`), поэтому предзаполнение не разъезжается с
-   * созданием. Тип, который шаг создать не может (архивный, чужая
-   * категория), форму не показывает: нажатие откажет 404.
+   * Форма создания типа шаблона для окна (#463, #1808): форма типа (с учётом
+   * pre-open ветки старта по контексту места и нажавшего) и значения шаблона
+   * по записи-источнику — тот же расчёт, что на нажатии (`runnerTemplateValues`),
+   * поэтому предзаполнение не разъезжается с созданием. Тип, который шаг создать
+   * не может (архивный, чужая категория), форму не показывает: нажатие откажет 404.
    */
   private async formOf(
     tx: TransactionClient,
@@ -269,15 +271,38 @@ export class StepInputs implements WorkflowStepInputsReader {
     actor: WorkflowActor,
     template: TaskTemplate,
     defaults: ReadonlyMap<string, StepDefaultAssignee>,
-    stepId: string,
+    step: CreateTasksStep,
+    source: ConditionRecordData,
   ): Promise<StepInputDescriptor['form']> {
     const type = await this.catalog.typeById(template.typeId);
     if (!type || type.archivedAt !== null || type.category !== 'task') return null;
-    const values = await runnerTemplateValues(this.runner, tx, entity, actor, template, stepId);
+    const values = await runnerTemplateValues(this.runner, tx, entity, actor, template, step.id);
     const assigneeId = defaults.get('')?.id;
+    const projectId = entity.kind === 'project' ? entity.id : source.projectId;
+    const nodeId =
+      step.place.kind === 'same_folder'
+        ? entity.kind === 'node'
+          ? entity.id
+          : source.nodeId
+        : step.place.kind === 'ref_field'
+          ? typeof source.values[step.place.field.replace(/^cf\./, '')] === 'string'
+            ? (source.values[step.place.field.replace(/^cf\./, '')] as string)
+            : null
+          : null;
+    const parentId = step.place.kind === 'subtask' && entity.kind === 'task' ? entity.id : null;
+    const creation = this.resolveCreation
+      ? await this.resolveCreation.resolveFormForContext(type, {
+          actor,
+          trustHost: false,
+          projectId,
+          nodeId,
+          parentId,
+          tx,
+        })
+      : effectiveCreationForm(type.creationForm, type.category);
     return {
       typeId: template.typeId,
-      creation: effectiveCreationForm(type.creationForm, type.category),
+      creation,
       defaults: {
         title: values.title,
         ...(values.description ? { description: values.description } : {}),

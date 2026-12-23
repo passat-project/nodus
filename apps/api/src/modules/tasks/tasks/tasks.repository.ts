@@ -214,13 +214,15 @@ export class TasksRepository {
     await tx.task.update({ where: { id }, data: move });
   }
 
-  /** Смена типа задачи и её маршрута (#378; стадия — отдельно StageMover). */
+  /** Смена типа задачи и её маршрута (#378; стадия — отдельно StageMover).
+   *  Сбрасывает `creationBranchId` (#1808 Р6): ветка прежнего маршрута
+   *  не должна диктовать форму новому типу. */
   async setType(
     tx: TransactionClient,
     id: string,
     type: { typeId: string; workflowId: string },
   ): Promise<void> {
-    await tx.task.update({ where: { id }, data: type });
+    await tx.task.update({ where: { id }, data: { ...type, creationBranchId: null } });
   }
 
   /** Пересчёт состояния без смены стадии (стадия сменила группу, #378). */

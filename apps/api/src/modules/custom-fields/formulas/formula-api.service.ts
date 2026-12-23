@@ -14,8 +14,8 @@ import { ErrorCode, FORMULA_LIMITS, isMultipleCustomField } from '@nodus/contrac
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
-import type { FormulaRecordData } from '../ports/record-values.port.js';
 import { createFormulaCache, FormulaContextService } from './formula-context.service.js';
+import { buildCreationHostData } from './formula-evaluate.js';
 import { FormulaMetaService } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
 
@@ -48,13 +48,17 @@ export class FormulaApiService {
     targetType?: CustomFieldType;
     targetMultiple?: boolean;
     typeDefault?: boolean;
+    allowCurrentUser?: boolean;
   }): Promise<FormulaValidateResponse> {
     const snapshot = await this.meta.snapshot();
     let targetFieldType = body.targetType;
     let targetFieldMultiple = body.targetMultiple;
     if (body.targetFieldId) {
       const definition = snapshot.byId.get(body.targetFieldId);
-      if (!definition) throw DomainException.notFound('Custom field not found');
+      // `FormulaHostKind` не включает карточку сотрудника — `employeeOnly`-цель отклоняем 404 (#1808 Р11).
+      if (!definition || (definition.employeeCard && definition.bindings.length === 0)) {
+        throw DomainException.notFound('Custom field not found');
+      }
       targetFieldType = definition.type as CustomFieldType;
       targetFieldMultiple = isMultipleCustomField({
         type: definition.type,
@@ -67,6 +71,7 @@ export class FormulaApiService {
       ...(targetFieldType ? { targetFieldType } : {}),
       ...(targetFieldMultiple ? { targetFieldMultiple: true } : {}),
       ...(body.typeDefault ? { typeDefault: true } : {}),
+      ...(body.allowCurrentUser ? { allowCurrentUser: true } : {}),
     });
     return {
       ok: result.ok,
@@ -86,6 +91,12 @@ export class FormulaApiService {
     const creation = ctx.creation ?? null;
     const hostKind = creation?.hostKind ?? ctx.hostKind!;
     const definition = body.targetFieldId ? snapshot.byId.get(body.targetFieldId) : undefined;
+    if (
+      body.targetFieldId &&
+      (!definition || (definition.employeeCard && definition.bindings.length === 0))
+    ) {
+      throw DomainException.notFound('Custom field not found');
+    }
     const targetType = (definition?.type as CustomFieldType | undefined) ?? body.targetType;
     const targetMultiple = definition
       ? isMultipleCustomField({
@@ -95,11 +106,13 @@ export class FormulaApiService {
       : body.targetMultiple;
     // Форма AST (лимиты, матрица источников) проверяется и в превью:
     // иначе evaluate обходил бы запреты матрицы и лимиты языка (Р2/Р7).
+    // Для окна создания (`creation`) и явного превью кнопок/окон (`allowCurrentUser`) допускаем `current_user` (#1808).
     const shape = this.engine.validate(body.ast, {
       hostKind,
       meta: snapshot.meta,
       ...(targetType ? { targetFieldType: targetType } : {}),
       ...(targetMultiple ? { targetFieldMultiple: true } : {}),
+      ...(creation || body.allowCurrentUser ? { allowCurrentUser: true } : {}),
     });
     const blocking = shape.issues.filter((issue) => issue.blocking);
     if (blocking.length > 0) {
@@ -164,58 +177,22 @@ export class FormulaApiService {
     actor: AuthUser,
   ) {
     const cache = createFormulaCache();
-    const requestedProjectId = creation.projectId ?? null;
-    // Узел — без актора (его видимость определяется проектом): сначала
-    // дочитываем проект узла, иначе creation без projectId обходил бы Р7.
-    let nodeProjectId: string | null = null;
-    if (creation.nodeId) {
-      const node = await this.context.record('node', creation.nodeId, undefined, undefined, cache);
-      if (!node) throw DomainException.notFound('Formula host not found');
-      nodeProjectId = node.projectId;
-      if (requestedProjectId !== null && node.projectId !== requestedProjectId) {
-        throw DomainException.notFound('Formula host not found');
-      }
-    }
-    let parent: FormulaRecordData | null = null;
-    if (creation.parentId) {
-      parent = await this.context.record('task', creation.parentId, actor, undefined, cache);
-      if (!parent) throw DomainException.notFound('Formula host not found');
-    }
-    // Подзадача наследует место родителя (как POST /tasks): иначе префилл
-    // расходится с тем, что будет у созданной записи (Р12).
-    const effectiveProjectId = requestedProjectId ?? nodeProjectId ?? parent?.projectId ?? null;
-    if (effectiveProjectId) {
-      const project = await this.context.record(
-        'project',
-        effectiveProjectId,
-        actor,
-        undefined,
-        cache,
-      );
-      if (!project) throw DomainException.notFound('Formula host not found');
-    }
-    if (parent && effectiveProjectId !== null && parent.projectId !== effectiveProjectId) {
-      throw DomainException.notFound('Formula host not found');
-    }
-    const hostData: FormulaRecordData = {
-      kind: hostKind,
-      id: '00000000-0000-0000-0000-000000000000',
-      values: {},
-      system: {},
-      projectId: effectiveProjectId,
-      parentId: creation.parentId ?? null,
-      nodeId: creation.nodeId ?? parent?.nodeId ?? null,
-      placeId: null,
-      confidential: false,
-    };
-    return this.context.build({
-      hostKind,
-      hostId: hostData.id,
-      asts: [ast],
-      snapshot,
-      hostData,
+    const hostData = await buildCreationHostData(this.context, hostKind, creation, {
       actor,
+      cache,
     });
+    return this.context.build(
+      {
+        hostKind,
+        hostId: hostData.id,
+        asts: [ast],
+        snapshot,
+        hostData,
+        actor,
+      },
+      undefined,
+      cache,
+    );
   }
 }
 

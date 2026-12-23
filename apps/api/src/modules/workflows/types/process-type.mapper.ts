@@ -1,14 +1,17 @@
+import { z } from 'zod';
 import type {
   LetterDirection,
   ProcessCategory,
   ProcessType,
   ProcessTypeIcon,
   StageColor,
+  WorkflowStartBranch,
 } from '@nodus/contracts';
 import {
   effectiveCreationForm,
   normalizeTypeConfig,
   typeAccessFor,
+  workflowStartBranchSchema,
   type CreationForm,
   type TypeAccessSubject,
   isCreationSlot,
@@ -32,18 +35,24 @@ export interface ProcessTypeRow {
   config: unknown;
 }
 
+/** Безопасный разбор опубликованных веток старта маршрута из JSONB (#1808 Р5). */
+function parseStartBranches(raw: unknown): WorkflowStartBranch[] {
+  const parsed = z.array(workflowStartBranchSchema).safeParse(raw ?? []);
+  return parsed.success ? parsed.data : [];
+}
+
 /**
  * Строка `process_types` → DTO контракта (+ маршрут из схемы по умолчанию).
  * `creation` — опубликованная форма создания маршрута (#432); без неё форма
- * по умолчанию. `subject` — роли смотрящего: `viewer` считает `typeAccessFor`
- * (одна функция с вебом и моками); без субъекта (внутренние вызовы, где
- * доступ уже проверен) тип считается видимым и создаваемым по `creatable`.
+ * по умолчанию. `startBranches` — опубликованные ветки старта (#1808). `subject` —
+ * роли смотрящего: `viewer` считает `typeAccessFor` (одна функция с вебом и моками).
  */
 export function processTypeDto(
   row: ProcessTypeRow,
   workflowId: string,
   opts: {
     creation?: unknown;
+    startBranches?: unknown;
     subject?: TypeAccessSubject;
     /** Серия нумерации типа (#55), гидрируется сервисом из `number_series`:
      *  префикс живёт там, а config хранит только id. Без серии — null. */
@@ -52,6 +61,7 @@ export function processTypeDto(
 ): ProcessType {
   const category = row.category as ProcessCategory;
   const config = normalizeTypeConfig(row.config);
+  const startBranches = category === 'task' ? parseStartBranches(opts.startBranches) : [];
   const numbering =
     config.numbering && opts.numbering?.id === config.numbering.seriesId
       ? {
@@ -76,6 +86,7 @@ export function processTypeDto(
     workflowId,
     config,
     creationForm: effectiveCreationForm(opts.creation, category),
+    ...(startBranches.length > 0 ? { startBranches } : {}),
     viewer: opts.subject
       ? typeAccessFor({ config, creatable: row.creatable }, opts.subject)
       : { canView: true, canCreate: row.creatable },
@@ -84,18 +95,24 @@ export function processTypeDto(
 }
 
 /**
- * Скрытые значения формы и конфигурация вкладок по умолчанию — служебные
- * (#432, #637, security-ревью): значения пресета ставит СЕРВЕР, а
- * `defaultTabs` отдаются карточке уже отфильтрованными по правам источников
- * (в `GET /tasks/:id` и `GET /letters/:id`). Смотрящему без `workflow.manage`
- * пресеты заменяются пустой строкой, а `config.defaultTabs` очищается, чтобы
- * `GET /workflows/types` не раскрывал названия и UUID закрытых реестров/видов.
+ * Скрытые значения формы (основной и вариантов веток старта) и конфигурация вкладок
+ * по умолчанию — служебные (#432, #637, #1808, security-ревью): смотрящему без
+ * `workflow.manage` пресеты заменяются пустой строкой, а `config.defaultTabs` очищается.
  */
 export function maskCreationPresets(type: ProcessType): ProcessType {
   return {
     ...type,
     config: { ...type.config, defaultTabs: [] },
     creationForm: maskCreationForm(type.creationForm),
+    ...(type.startBranches && type.startBranches.length > 0
+      ? {
+          startBranches: type.startBranches.map((branch) =>
+            branch.formMode === 'custom' && branch.form
+              ? { ...branch, form: maskCreationForm(branch.form) }
+              : branch,
+          ),
+        }
+      : {}),
   };
 }
 

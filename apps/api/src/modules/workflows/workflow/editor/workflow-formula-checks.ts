@@ -9,7 +9,14 @@ import type {
   WorkflowDraftDocument,
   WorkflowProblem,
 } from '@nodus/contracts';
-import { customFieldIdOfKey, slotLabel, ui, creationSlots } from '@nodus/contracts';
+import {
+  checkFormulaShape,
+  customFieldIdOfKey,
+  isEmployeeOnlyCard,
+  slotLabel,
+  ui,
+  creationSlots,
+} from '@nodus/contracts';
 import {
   validateFormula,
   type FormulaFieldMeta,
@@ -59,8 +66,10 @@ const CREATION_SLOT_TYPES: Readonly<Partial<Record<TaskCreationSystemKey, Custom
 /** Множественные системные слоты формы создания (#1748). */
 const CREATION_MULTI_SLOTS = new Set<string>(['coexecutors', 'observers']);
 
-/** Есть ли в документе формулы слотов: без них реестр атрибутов не читается. */
+/** Есть ли в документе формулы слотов, веток старта или названия: без них реестр не читается. */
 export function hasSlotFormulas(doc: WorkflowDraftDocument): boolean {
+  if ((doc.startBranches?.length ?? 0) > 0) return true;
+  if (doc.creation?.titleFormula) return true;
   for (const t of doc.transitions) {
     if (!t.form?.enabled) continue;
     const withFormulas = t.form.sections.some(
@@ -88,6 +97,13 @@ interface SlotTarget {
   multiple?: boolean;
   /** Формула типа/вида: без related и цепочки папок (у создания записи нет). */
   typeDefault: boolean;
+  /** Разрешён ли источник `current_user` (true для окон/форм/веток/кнопок, false для правил, #1808). */
+  allowCurrentUser: boolean;
+  /** Уровень проблемы (`warning` для `titleFormula` обратной совместимости, #1808 Р5). */
+  severity?: 'error' | 'warning';
+  /** Пропускать ошибки, уже пойманные `checkFormulaShape` в общей грамматике (`checkFormulaSlots`/`checkRuleProblems`),
+   *  чтобы не дублировать одну и ту же плашку проблемы (#632, #1808). */
+  dedupShape?: boolean;
 }
 
 /**
@@ -110,23 +126,40 @@ export function checkWorkflowFormulas(
   const check = (
     ast: FormulaNode,
     target: SlotTarget,
-    refs: Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'creationField' | 'ruleId'>,
+    refs: Pick<
+      WorkflowProblem,
+      'transitionId' | 'actionId' | 'creationField' | 'ruleId' | 'branchId'
+    >,
   ): void => {
+    const shapeIssues =
+      target.dedupShape === false
+        ? []
+        : checkFormulaShape(ast, hostKind, {
+            typeDefault: target.typeDefault,
+            allowCurrentUser: target.allowCurrentUser,
+          });
     const validation = validateFormula(ast, {
       hostKind,
       meta,
       typeDefault: target.typeDefault,
+      allowCurrentUser: target.allowCurrentUser,
       ...(target.type ? { targetFieldType: target.type } : {}),
       ...(target.multiple ? { targetFieldMultiple: true } : {}),
     });
-    const blocking = validation.issues.filter((issue) => issue.blocking);
-    if (blocking.length === 0) return;
-    if (blocking.some((issue) => issue.code !== 'type_mismatch')) return;
+    // Ошибки формы AST и матрицы источников, уже показанные общей грамматикой, пропускаем;
+    // семантические отказы от `meta` (`type_mismatch`, `source_forbidden` для `employeeOnly`/не-`employeeCard`/multiple `ref_field`)
+    // и не проверенные грамматикой условия кнопок репортим здесь (#632, #1808).
+    const extra = validation.issues.slice(shapeIssues.length);
+    const semantic = extra.find(
+      (issue) =>
+        issue.blocking && (issue.code === 'type_mismatch' || issue.code === 'source_forbidden'),
+    );
+    if (!semantic) return;
     problems.push({
       code: 'formula_invalid',
-      severity: 'error',
+      severity: target.severity ?? 'error',
       ...refs,
-      detail: detailOf(target),
+      detail: detailOf(target, semantic.code),
     });
   };
 
@@ -135,8 +168,7 @@ export function checkWorkflowFormulas(
     for (const section of t.form.sections) {
       if (section.kind !== 'fields') continue;
       for (const [key, ast] of Object.entries(section.formulas ?? {})) {
-        // Окно открывается у существующей записи: related разрешён (как в
-        // редакторе, `WindowFieldFormulas` → allowRelated).
+        // Окно открывается у существующей записи: related и current_user разрешены.
         check(
           ast,
           {
@@ -144,6 +176,7 @@ export function checkWorkflowFormulas(
             type: slotFieldType(key, definitions, WINDOW_SLOT_TYPES),
             multiple: slotFieldMultiple(key, definitions),
             typeDefault: false,
+            allowCurrentUser: true,
           },
           { transitionId: t.id },
         );
@@ -153,8 +186,7 @@ export function checkWorkflowFormulas(
   for (const slot of doc.creation ? creationSlots(doc.creation) : []) {
     const ast = slot.formula;
     if (ast === null || ast === undefined) continue;
-    // Запись ещё не создана: related и цепочка папок недоступны (как в
-    // редакторе, `CreationSlotSection` → typeDefault).
+    // Запись ещё не создана: related и цепочка папок недоступны, current_user разрешён.
     check(
       ast,
       {
@@ -162,19 +194,81 @@ export function checkWorkflowFormulas(
         type: slotFieldType(slot.key, definitions, CREATION_SLOT_TYPES),
         multiple: slotFieldMultiple(slot.key, definitions, true),
         typeDefault: true,
+        allowCurrentUser: true,
       },
       { creationField: slot.key },
     );
   }
-  // Формулы-условия и проверки общей выборки (#635): кнопка существует, число
-  // записей — существующее, поэтому related разрешён (typeDefault: false);
-  // результат обязан быть истиной/ложью (тип bool).
+  // Формула скрытого названия основной формы: предупреждение для совместимости со старыми маршрутами (#1808 Р5).
+  if (doc.creation?.titleFormula) {
+    check(
+      doc.creation.titleFormula,
+      {
+        label: ui.automation.creation.title,
+        type: 'text',
+        typeDefault: true,
+        allowCurrentUser: true,
+        severity: 'warning',
+      },
+      { creationField: 'title' },
+    );
+  }
+  // Условные ветки старта маршрута (#1808 Р5): условие `bool` + слоты и `titleFormula` custom-форм.
+  for (const branch of doc.startBranches ?? []) {
+    check(
+      branch.condition,
+      {
+        label: branch.name || ui.automation.panel.kindStartBranch,
+        type: 'bool',
+        typeDefault: true,
+        allowCurrentUser: true,
+      },
+      { branchId: branch.id },
+    );
+    if (branch.formMode === 'custom' && branch.form) {
+      for (const slot of creationSlots(branch.form)) {
+        if (!slot.formula) continue;
+        check(
+          slot.formula,
+          {
+            label: slotLabel(slot, { definitions }),
+            type: slotFieldType(slot.key, definitions, CREATION_SLOT_TYPES),
+            multiple: slotFieldMultiple(slot.key, definitions, true),
+            typeDefault: true,
+            allowCurrentUser: true,
+          },
+          { branchId: branch.id, creationField: slot.key },
+        );
+      }
+      if (branch.form.titleFormula) {
+        check(
+          branch.form.titleFormula,
+          {
+            label: ui.automation.creation.title,
+            type: 'text',
+            typeDefault: true,
+            allowCurrentUser: true,
+            severity: 'warning',
+          },
+          { branchId: branch.id, creationField: 'title' },
+        );
+      }
+    }
+  }
+  // Формулы-условия и проверки общей выборки (#635): кнопки и действия интерактивны (`allowCurrentUser: true`);
+  // общая грамматика `checkConditionRules` их через `checkFormulaShape` не прогоняет (`dedupShape: false`).
   for (const t of doc.transitions) {
     for (const condition of t.rules.conditions) {
       if (condition.kind !== 'formula') continue;
       check(
         condition.formula,
-        { label: t.name, type: 'bool', typeDefault: false },
+        {
+          label: t.name,
+          type: 'bool',
+          typeDefault: false,
+          allowCurrentUser: true,
+          dedupShape: false,
+        },
         { transitionId: t.id },
       );
     }
@@ -182,7 +276,13 @@ export function checkWorkflowFormulas(
       if (validator.kind !== 'formula') continue;
       check(
         validator.formula,
-        { label: validator.title, type: 'bool', typeDefault: false },
+        {
+          label: validator.title,
+          type: 'bool',
+          typeDefault: false,
+          allowCurrentUser: true,
+          dedupShape: false,
+        },
         { transitionId: t.id },
       );
     }
@@ -192,7 +292,13 @@ export function checkWorkflowFormulas(
       if (condition.kind !== 'formula') continue;
       check(
         condition.formula,
-        { label: a.name, type: 'bool', typeDefault: false },
+        {
+          label: a.name,
+          type: 'bool',
+          typeDefault: false,
+          allowCurrentUser: true,
+          dedupShape: false,
+        },
         { actionId: a.id },
       );
     }
@@ -200,19 +306,24 @@ export function checkWorkflowFormulas(
       if (validator.kind !== 'formula') continue;
       check(
         validator.formula,
-        { label: validator.title, type: 'bool', typeDefault: false },
+        {
+          label: validator.title,
+          type: 'bool',
+          typeDefault: false,
+          allowCurrentUser: true,
+          dedupShape: false,
+        },
         { actionId: a.id },
       );
     }
   }
-  // Правила процесса (#448): формула-условие тоже обязана давать истину/ложь —
-  // её считает тот же вычислитель условий, что у шага и кнопки.
+  // Правила процесса (#448): фоновый контекст — `current_user` запрещён (`allowCurrentUser: false`, #1808 Р2).
   for (const rule of doc.rules ?? []) {
     for (const condition of rule.conditions) {
       if (condition.kind !== 'formula') continue;
       check(
         condition.formula,
-        { label: rule.name, type: 'bool', typeDefault: false },
+        { label: rule.name, type: 'bool', typeDefault: false, allowCurrentUser: false },
         { ruleId: rule.id },
       );
     }
@@ -253,22 +364,29 @@ function slotFieldMultiple(
   return isCreation && CREATION_MULTI_SLOTS.has(key);
 }
 
-/** Мета реестра для тайпинга: номер → тип, справочник и множественность (как `metaOf`). */
+/** Мета реестра для тайпинга: номер → тип, справочник, множественность и флаги сотрудника (#1808). */
 function registryMetaOf(definitions: readonly CustomFieldDefinition[]): FormulaRegistryMeta {
   const byNumber = new Map<number, FormulaFieldMeta>();
   for (const definition of definitions) {
+    const employeeCard = definition.bindings.employeeCard === true;
+    const employeeOnly = isEmployeeOnlyCard(definition);
     byNumber.set(definition.number, {
       number: definition.number,
       type: definition.type,
       dictionaryId: definition.dictionary?.id ?? definition.settings.dictionaryId ?? null,
       ...(definition.settings.multiple ? { multiple: true } : {}),
+      ...(employeeCard ? { employeeCard: true } : {}),
+      ...(employeeOnly ? { employeeOnly: true } : {}),
     });
   }
   return { byNumber };
 }
 
-/** Деталь проблемы: слот и тип поля — «что именно не подходит». */
-function detailOf(target: SlotTarget): string {
+/** Деталь проблемы: слот и причина — тип значения или запрещённый источник (#632, #1808). */
+function detailOf(target: SlotTarget, code: string): string {
+  if (code === 'source_forbidden') {
+    return `«${target.label}»: ${ui.formulas.shapeIssues.source_forbidden}`;
+  }
   const type = target.type ? ` — ${ui.customFields.types[target.type]}` : '';
   return `«${target.label}»: ${ui.formulas.errors.type_mismatch}${type}`;
 }

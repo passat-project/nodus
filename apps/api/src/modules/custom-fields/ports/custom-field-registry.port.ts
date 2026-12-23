@@ -97,8 +97,11 @@ export interface PrepareUpdateArgs extends RegistryScoping {
   trustedFieldIds?: ReadonlySet<string>;
 }
 
-/** Что читать из реестра: без `target` — весь реестр (карточки, фильтры). */
-export type RegistryQuery = RegistryScoping;
+/** Что читать из реестра: без `target` — весь реестр записей; `includeEmployeeOnly` — включая employee-only (#1808 Р2). */
+export interface RegistryQuery extends RegistryScoping {
+  /** Включать определения, привязанные только к карточке сотрудника (для проверки формул на публикации). */
+  includeEmployeeOnly?: boolean;
+}
 
 export interface CustomFieldRegistry {
   /** Определения (весь реестр или место сущности). Порядок — карточки. */

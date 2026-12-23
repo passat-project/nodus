@@ -3,11 +3,14 @@ import {
   buildCreationLocks,
   effectiveCreationForm,
   ErrorCode,
+  isPreOpenBranchCondition,
   TASK_EVENTS,
   type AuthUser,
   type CreateTaskBody,
   type TaskListItem,
+  type WorkflowStartBranch,
 } from '@nodus/contracts';
+import { PinoLogger } from 'nestjs-pino';
 
 import {
   TransactionRunner,
@@ -19,6 +22,10 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  NIL_SYNTHETIC_HOST_ID,
+  selectMatchingStartBranch,
+} from '../../../core/workflows/start-branch-select.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
@@ -45,7 +52,6 @@ import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
 import { participantRows } from './task-create.mapper.js';
 import { resolveCreateStage } from './task-create.stage.js';
-import { assertInitialStageReadOnlyFields } from './task-field-locks.guard.js';
 import {
   createTaskInTx,
   taskNumberTarget,
@@ -95,7 +101,10 @@ export class TasksService {
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
     @Optional() private readonly deciders?: TaskDeciders,
-  ) {}
+    @Optional() private readonly logger?: PinoLogger,
+  ) {
+    this.logger?.setContext(TasksService.name);
+  }
 
   /** Подзадача/перепривязка: родителя правят только те, кто может править
    *  его самого (наблюдатель или руководитель не блокируют чужую задачу
@@ -127,21 +136,88 @@ export class TasksService {
       requireCreatable: input.typeId !== undefined,
       actorId: user.id,
     });
-    // Скрытые значения формы важнее введённого (Р4) — до всех проверок тела.
-    let body = await this.policy.withPresets(type, input);
-    // Подзадача живёт там же, где родитель: проект и узел структуры
-    // наследуются, если вход их не задал (#467). Иначе подзадача молча
-    // выпадала из проекта и из дерева.
-    if (body.parentId) {
-      const parent = await this.assertCanEditParent(user, body.parentId);
+    // Ранняя проверка родителя и места ДО Фазы A (#1808 Р8), чтобы сохранять
+    // исходные 422/409/403 коды и не прогонять формулы по невидимому месту.
+    let parent: Awaited<ReturnType<TasksService['assertCanEditParent']>> | null = null;
+    if (input.parentId) {
+      parent = await this.assertCanEditParent(user, input.parentId);
       // Закрытая задача фиксирована (#557): подзадачи к ней добавлять нельзя.
       if (parent.systemState === 'closed') {
         throw new DomainException(
           ErrorCode.TASK_PARENT_CLOSED,
           'Cannot add subtask to a closed task',
-          { parentId: body.parentId },
+          { parentId: input.parentId },
           409,
         );
+      }
+    }
+    const preProjectId = input.projectId ?? parent?.projectId ?? null;
+    const preNodeId =
+      input.nodeId ?? (parent?.nodeId && preProjectId === parent.projectId ? parent.nodeId : null);
+    if (input.nodeId && !preProjectId) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'nodeId requires projectId', {
+        nodeId: input.nodeId,
+      });
+    }
+    if (input.projectId) {
+      await this.projects.assertTaskProjectVisible(user, input.projectId);
+    }
+    if (input.nodeId && preProjectId) {
+      await this.projects.assertNodeAllowed(preProjectId, input.nodeId);
+    }
+
+    // Фаза A (#1808 Р8): вычисляем pre-open ветки старта до `withPresets`,
+    // чтобы применить скрытые значения и замки именно активной формы ветки.
+    const preOpenBranches = (type.startBranches ?? []).filter((branch) =>
+      isPreOpenBranchCondition(branch.condition),
+    );
+    let preBranch: WorkflowStartBranch | null = null;
+    if (preOpenBranches.length > 0 && this.formulas.evaluateBatch) {
+      const outcomes = await this.formulas.evaluateBatch(
+        'task',
+        NIL_SYNTHETIC_HOST_ID,
+        preOpenBranches.map((branch) => branch.condition),
+        {
+          actor: user,
+          trustHost: false,
+          hostData: {
+            kind: 'task',
+            id: NIL_SYNTHETIC_HOST_ID,
+            values: {},
+            system: { creator: user.id, assignee: user.id },
+            projectId: preProjectId,
+            parentId: input.parentId ?? null,
+            nodeId: preNodeId,
+            placeId: type.id,
+            confidential: false,
+          },
+        },
+      );
+      preBranch = selectMatchingStartBranch(preOpenBranches, outcomes, {
+        workflowId: type.workflowId,
+        logger: this.logger,
+      });
+    }
+    const activeForm =
+      preBranch?.formMode === 'custom' && preBranch.form
+        ? preBranch.form
+        : effectiveCreationForm(type.creationForm, type.category);
+
+    // Скрытые значения активной формы важнее введённого (Р4) — до всех проверок тела.
+    let body = await this.policy.withPresets(type, input, activeForm);
+    // Подзадача живёт там же, где родитель: проект и узел структуры
+    // наследуются, если вход и пресет формы их не задали (#467).
+    if (body.parentId) {
+      if (!parent) {
+        parent = await this.assertCanEditParent(user, body.parentId);
+        if (parent.systemState === 'closed') {
+          throw new DomainException(
+            ErrorCode.TASK_PARENT_CLOSED,
+            'Cannot add subtask to a closed task',
+            { parentId: body.parentId },
+            409,
+          );
+        }
       }
       if (!body.projectId && parent.projectId) body = { ...body, projectId: parent.projectId };
       // Узел структуры наследуется только внутри того же проекта: если пресет
@@ -157,7 +233,9 @@ export class TasksService {
     // секретного (все люди задачи — участники) и не-архивность. Одна точка
     // закрывает и явный ввод, и пресет формы типа (#432).
     if (body.projectId) {
-      await this.projects.assertTaskProjectVisible(user, body.projectId);
+      if (body.projectId !== input.projectId) {
+        await this.projects.assertTaskProjectVisible(user, body.projectId);
+      }
       await this.projects.assertMembersAllowed(body.projectId, [
         user.id,
         assigneeId,
@@ -172,7 +250,9 @@ export class TasksService {
           nodeId: body.nodeId,
         });
       }
-      await this.projects.assertNodeAllowed(body.projectId, body.nodeId);
+      if (body.nodeId !== input.nodeId || body.projectId !== preProjectId) {
+        await this.projects.assertNodeAllowed(body.projectId, body.nodeId);
+      }
     }
     // «Где создаётся» (#665): тип проекта, папка и «без проекта» проверяются
     // ПОСЛЕ наследования проекта/узла от родителя — проверяется фактическое
@@ -190,21 +270,16 @@ export class TasksService {
       if (existing) return existing;
     }
     const workflowStages = await this.catalog.liveStages(type.workflowId);
-    // Новая задача рождается только в открытой стадии; если указан stageId —
-    // выполняется переход маршрута с проверкой условий (#402).
+    // Новая задача по умолчанию рождается в открытой стадии; если сработает
+    // условная ветка старта — `createTaskInTx` подменит стартовую стадию (#1808 Р8).
     const { initial, requested, targetIsInitial } = resolveCreateStage(
       workflowStages,
       null,
       body.stageId,
     );
-    const creationForm = effectiveCreationForm(type.creationForm, type.category);
-    // Запрещаем передачу служебных полей `readOnlyFields` начальной стадии в `POST /tasks`
-    // (значения, перекрытые скрытыми пресетами формы создания, не блокируются).
-    assertInitialStageReadOnlyFields(initial.readOnlyFields, input, creationForm);
-    // Замки окна создания (#496, Р4): «Закрепить после создания» ставится в
-    // строку той же транзакцией, что и сама задача. Ключи проверены
-    // публикацией формы; снять замок может только правка с причиной.
-    const fieldLocks = buildCreationLocks(creationForm, user.id, new Date().toISOString());
+    // Замки окна создания (#496, Р4; по активной форме ветки #1808):
+    // «Закрепить после создания» ставится в строку той же транзакцией.
+    const fieldLocks = buildCreationLocks(activeForm, user.id, new Date().toISOString());
 
     // Ядро создания — одно на все двери (#436): обычное создание и шаг
     // «Создать задачи по шаблону» пишут задачу одним порядком.
@@ -220,14 +295,20 @@ export class TasksService {
       ...(this.holders ? { holders: this.holders } : {}),
       ...(this.deciders ? { deciders: this.deciders } : {}),
       ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
+      ...(this.logger ? { logger: this.logger } : {}),
       formulas: this.formulas,
       events: this.eventBus,
     };
     const plan: TaskCreatePlan = {
       authorId: user.id,
       actor: user,
+      branchActor: user,
       type,
       body,
+      rawInput: input,
+      activeForm,
+      preBranch,
+      workflowStages,
       assigneeId,
       participants,
       fieldLocks,

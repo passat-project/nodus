@@ -28,7 +28,12 @@ import { formulaPlaceRejection } from './formula-cells.policy.js';
 import { recalcCell } from './formula-cells.recalc.js';
 import { asCellError, errorCodeOf, refOf } from './formula-cells.support.js';
 import { computeFormula } from './formula-compute.js';
-import { evaluateFormula, type FormulaEvaluateOptions } from './formula-evaluate.js';
+import {
+  evaluateFormula,
+  evaluateFormulaBatch,
+  type FormulaBatchEvaluateOptions,
+  type FormulaEvaluateOptions,
+} from './formula-evaluate.js';
 import { previewCells } from './formula-preview.js';
 import { applyTypeFormulas } from './formula-type-formulas.js';
 import { createFormulaCache, FormulaContextService } from './formula-context.service.js';
@@ -276,6 +281,16 @@ export class FormulaCellsService implements FormulaCells {
     opts: FormulaEvaluateOptions = {},
   ): Promise<FormulaComputation> {
     return evaluateFormula(this.formulaDeps(), hostKind, hostId, ast, opts);
+  }
+
+  /** Пакетное вычисление формул на одном общем контексте (ветки старта маршрута, #1808 Р4). */
+  async evaluateBatch(
+    hostKind: FormulaHostKind,
+    hostId: string,
+    asts: readonly FormulaNode[],
+    opts: FormulaBatchEvaluateOptions = {},
+  ): Promise<FormulaComputation[]> {
+    return evaluateFormulaBatch(this.formulaDeps(), hostKind, hostId, asts, opts);
   }
 
   async cleanupHost(

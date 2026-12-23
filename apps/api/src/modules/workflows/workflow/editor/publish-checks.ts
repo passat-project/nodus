@@ -102,6 +102,15 @@ export function serverChecksOf(
       );
     }
   }
+  // Ветки старта (#1808 Р5): цель каждой ветки обязана принадлежать этому документу.
+  for (const branch of document.startBranches ?? []) {
+    if (!docStageIds.has(branch.toStageId)) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_INVALID,
+        'Start branch target is not a stage of the document',
+      );
+    }
+  }
 }
 
 /**
@@ -174,6 +183,7 @@ export async function checkDocumentForPublish(
       actor: ctx.actor,
       projects: deps.projects,
       creationScopes: ctx.creationScopes,
+      startBranches: ctx.document.startBranches,
     },
   );
   // Сначала проверяем границы прав редактора маршрута проекта и ссылки на реестры (403 до загрузки фактов, #856).
@@ -230,7 +240,8 @@ export async function checkDocumentForPublish(
   // атрибутов (номер → тип). Без формул лишнего чтения реестра нет.
   // Формулы-условия/проверки (#635) проверяет тот же движок (результат — истина).
   if (hasSlotFormulas(ctx.document) || hasConditionFormulas(ctx.document)) {
-    const definitions = await deps.registry.definitions({}, ctx.tx);
+    // Включаем `employeeOnly`-атрибуты, чтобы формулы с полями карточки сотрудника типизировались (#1808 Р2).
+    const definitions = await deps.registry.definitions({ includeEmployeeOnly: true }, ctx.tx);
     problems.push(...checkWorkflowFormulas(ctx.document, { category: ctx.category, definitions }));
   }
   problems.push(...registryProblems);

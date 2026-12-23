@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, TASK_EVENTS, type AuthUser, type CustomFieldValue } from '@nodus/contracts';
+import {
+  effectiveTaskCreationForm,
+  ErrorCode,
+  TASK_EVENTS,
+  type AuthUser,
+  type CustomFieldValue,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -164,10 +170,16 @@ export class TaskFieldsWriter {
     if (projectChanged) nodeReset = true;
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
     // не должны блокировать сохранение формулы проверкой обязательных полей
-    // (Р13: ошибка живёт в ячейке, а не отменяет действие).
+    // (Р13: ошибка живёт в ячейке, а не отменяет действие). Учитываем форму ветки старта (#1808 Р6).
     if (!opts.formulaWrite) {
       const type = await this.catalog.typeById(row.typeId);
-      if (type) assertTaskRequiredFieldsKept(type, patch);
+      if (type) {
+        assertTaskRequiredFieldsKept(
+          type,
+          patch,
+          effectiveTaskCreationForm(type, before.creationBranchId),
+        );
+      }
     }
     const data: TaskFieldsPatch = {};
     // Накопитель замков после разрешённой ручной правки (lastChange, Р4).
@@ -258,10 +270,18 @@ export class TaskFieldsWriter {
       if ((deadlineChanged && data.deadline) || Object.keys(changedDates).length > 0) {
         const type = await this.catalog.typeById(row.typeId);
         if (type) {
-          assertPatchedDatesNotInPast(type, {
-            ...(deadlineChanged && data.deadline ? { deadline: data.deadline.toISOString() } : {}),
-            ...(Object.keys(changedDates).length > 0 ? { customFields: changedDates } : {}),
-          });
+          assertPatchedDatesNotInPast(
+            type,
+            {
+              ...(deadlineChanged && data.deadline
+                ? { deadline: data.deadline.toISOString() }
+                : {}),
+              ...(Object.keys(changedDates).length > 0 ? { customFields: changedDates } : {}),
+            },
+            undefined,
+            undefined,
+            effectiveTaskCreationForm(type, before.creationBranchId),
+          );
         }
       }
     }

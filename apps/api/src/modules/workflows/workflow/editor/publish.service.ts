@@ -1,4 +1,3 @@
-import type { WorkflowDraftDocument } from '@nodus/contracts';
 /* eslint-disable nodus-internal/max-lines-warn -- публикация маршрута (#635): одна транзакция плана и применения */
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
@@ -53,15 +52,21 @@ import {
   type WorkflowPressRoundsReader,
 } from '../../ports/workflow-press-rounds.port.js';
 import { assertLetterCatalogEditable } from '../../catalog/letter-lock.js';
-import { documentOf } from './document-of.js';
+import { documentOf, publishedStartBranchesOf } from './document-of.js';
 import { applyActionPlan } from './publish-actions.js';
 import { assertPressPublishAllowed } from './press-publish-guard.js';
 import {
   assertProjectEditorRegistryAccess,
   collectWorkflowRegistryRefs,
 } from './publish-registry-checks.js';
-import { liveLayout, resolveLayout } from './layout.js';
+import { liveLayout } from './layout.js';
 import { assertPublishable } from './publish-checks.js';
+import {
+  assertCanEditWorkflow,
+  assertHasAnyWorkflowManagePermission,
+  resolveBranchesAndLayout,
+  resolveRuleRefs,
+} from './publish.helpers.js';
 import { publishSnapshot } from './publish-snapshot.js';
 import {
   missingMigrations,
@@ -176,6 +181,7 @@ export class WorkflowEditorService {
           maskOverride: reader,
         },
         workflow.rules,
+        workflow.startBranches,
       ),
       stageEntityCounts,
     };
@@ -301,21 +307,13 @@ export class WorkflowEditorService {
 
       const now = new Date();
       const created = await this.apply(tx, workflowId, body.document, plan, now);
-      const live = {
-        stageIds: new Set(body.document.stages.map((s) => created.resolve(s.id)!)),
-        transitionIds: new Set(
-          body.document.transitions.map((t) => created.transitions.get(t.id) ?? t.id),
-        ),
-      };
-      // Места уже стоящих элементов — у сервера: их пишет PUT .../layout (и
-      // чужие правки, пока этот редактор был открыт, — ревью #378); из
-      // документа — места новых элементов и пробелы без сохранённой записи.
-      const fromDocument = resolveLayout(body.document.layout, created, live);
-      const saved = liveLayout(workflow.layout, live);
-      const layout = {
-        stages: { ...fromDocument.stages, ...saved.stages },
-        transitions: { ...fromDocument.transitions, ...saved.transitions },
-      };
+      // Резолв `new:*` веток старта и слияние раскладки холста (#378, #1808 Р5).
+      const { startBranchIds, resolvedBranches, layout } = resolveBranchesAndLayout({
+        document: body.document,
+        savedLayout: workflow.layout,
+        savedStartBranches: workflow.startBranches,
+        created,
+      });
       const version = await this.writes.bumpVersion(tx, workflowId, {
         userId: user.id,
         at: now,
@@ -323,6 +321,10 @@ export class WorkflowEditorService {
         // Форма создания — часть документа: публикуется тем же шагом, что
         // стадии и кнопки (ADR-0024 п.5). null — форма по умолчанию.
         creation: (body.document.creation ?? null) as Prisma.InputJsonValue | null,
+        // Ветки старта (#1808): без раздела («старый» клиент) опубликованные не трогаем.
+        ...(resolvedBranches === undefined
+          ? {}
+          : { startBranches: resolvedBranches as unknown as Prisma.InputJsonValue }),
         // Правила процесса (#448) — тоже часть документа: без раздела
         // («старый» клиент, скрипт по API) опубликованные правила не трогаем.
         ...(body.document.rules === undefined
@@ -371,6 +373,7 @@ export class WorkflowEditorService {
           stages: Object.fromEntries(created.stages),
           transitions: Object.fromEntries(created.transitions),
           actions: Object.fromEntries(created.actions),
+          ...(startBranchIds.size > 0 ? { startBranches: Object.fromEntries(startBranchIds) } : {}),
         },
       };
     });
@@ -405,12 +408,23 @@ export class WorkflowEditorService {
       const live = {
         stageIds: new Set(loaded.stages.map((s) => s.id)),
         transitionIds: new Set(loaded.transitions.map((t) => t.id)),
+        branchIds: new Set(publishedStartBranchesOf(workflow.startBranches).map((b) => b.id)),
       };
       const current = liveLayout(workflow.layout, live);
+      const mergedStartBranches = {
+        ...(current.startBranches ?? {}),
+        ...(body.layout.startBranches ?? {}),
+      };
       const layout = liveLayout(
         {
           stages: { ...current.stages, ...body.layout.stages },
           transitions: { ...current.transitions, ...body.layout.transitions },
+          ...((body.layout.start ?? current.start)
+            ? { start: body.layout.start ?? current.start }
+            : {}),
+          ...(Object.keys(mergedStartBranches).length > 0
+            ? { startBranches: mergedStartBranches }
+            : {}),
         },
         live,
       );
@@ -517,54 +531,4 @@ export class WorkflowEditorService {
     }
     return workflow;
   }
-}
-
-/**
- * Ранняя проверка до транзакции и запросов в БД (#856): без хотя бы одного
- * права настройки процессов (`workflow.manage` или `project.setup.manage`)
- * немедленно возвращаем 403 без захвата `FOR UPDATE` и без 403/404-оракула.
- */
-function assertHasAnyWorkflowManagePermission(user: Pick<AuthUser, 'permissions'>): void {
-  if (
-    !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
-    !user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)
-  ) {
-    throw DomainException.forbidden('Missing workflow management permission');
-  }
-}
-
-/** Проверяет право редактирования маршрута по его категории (#856): для скрытых
- *  маршрутов задач/писем без `workflow.manage` отвечает 404 (без 403/404-оракула). */
-function assertCanEditWorkflow(
-  category: 'task' | 'letter' | 'project',
-  user: Pick<AuthUser, 'permissions'>,
-): void {
-  if (category === 'project') {
-    if (!user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) {
-      throw DomainException.forbidden(
-        `Missing required permission: ${Permission.PROJECT_SETUP_MANAGE}`,
-      );
-    }
-    return;
-  }
-  if (!user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-    throw DomainException.notFound('Workflow not found');
-  }
-}
-
-/** Ссылки правил на новые статусы черновика (`new:*`) → созданные id: иначе
- *  правило «статус достигнут» на только что добавленный статус не сработает
- *  (#448). Шаги правила ссылок на статусы не несут (ветвления у правила нет). */
-function resolveRuleRefs(
-  rules: NonNullable<WorkflowDraftDocument['rules']>,
-  resolve: (docId: string) => string | undefined,
-): NonNullable<WorkflowDraftDocument['rules']> {
-  return rules.map((rule) =>
-    rule.event.kind === 'stage_reached'
-      ? {
-          ...rule,
-          event: { ...rule.event, stageId: resolve(rule.event.stageId) ?? rule.event.stageId },
-        }
-      : rule,
-  );
 }

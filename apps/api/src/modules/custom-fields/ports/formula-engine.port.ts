@@ -25,6 +25,8 @@ export interface FormulaValidateOptions {
   targetFieldMultiple?: boolean;
   /** Формула типа/вида: запрещены related и цепочка папок (Р6). */
   typeDefault?: boolean;
+  /** Разрешён ли источник `current_user` (интерактивные окна/ветки/кнопки, #1808 Р2). */
+  allowCurrentUser?: boolean;
 }
 
 export interface FormulaEngine {
