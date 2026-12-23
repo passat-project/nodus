@@ -57,4 +57,18 @@ describe('окно создания в редакторе', () => {
     expect(builder.items[0]).toMatchObject({ kind: 'field', extra: { minDate: 'today' } });
     expect(creationFromBuilder(withMinDate, builder)).toEqual(withMinDate);
   });
+
+  it('сериализатор обрезает края подписи слота и подсказки (#1544)', () => {
+    const builder = creationToBuilder(legacy);
+    const items = builder.items.map((item) =>
+      item.kind === 'field' && item.key === 'assignee'
+        ? { ...item, label: '  Исполнитель ', hint: '  Кто делает ' }
+        : item,
+    );
+    const next = creationFromBuilder(legacy, { ...builder, items });
+    expect(next.fields.find((field) => 'key' in field && field.key === 'assignee')).toMatchObject({
+      label: 'Исполнитель',
+      hint: 'Кто делает',
+    });
+  });
 });

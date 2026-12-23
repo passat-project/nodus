@@ -16,7 +16,16 @@ vi.mock('./task-custom-fields.js', () => ({ TaskCustomFields: () => <div>атр�
 vi.mock('./task-checklist.js', () => ({ TaskChecklist: () => <div>чек-лист</div> }));
 vi.mock('./task-subtasks.js', () => ({ TaskSubtasks: () => <div>подзадачи</div> }));
 vi.mock('./task-result.js', () => ({ TaskResultSection: () => <div>результат</div> }));
-vi.mock('./task-stage-controls.js', () => ({ TaskActionBar: () => <div>бар</div> }));
+vi.mock('./task-stage-controls.js', async () => {
+  const { useActionBarCompact } =
+    await import('../../../shared/ui/entity-card/action-bar-compact.js');
+  return {
+    TaskActionBar: () => {
+      const compact = useActionBarCompact();
+      return <div data-testid="task-bar-compact">{String(compact)}</div>;
+    },
+  };
+});
 
 const task = { id: 'task-1' } as unknown as TaskDetail;
 const layout = {
@@ -39,9 +48,35 @@ describe('левая панель данных задачи', () => {
         onToggleBranch={vi.fn()}
       />,
     );
-    const bar = screen.getByText('бар').parentElement;
+    const bar = screen.getByTestId('task-bar-compact').parentElement;
     expect(bar?.className).toContain('min-w-0');
     expect(bar?.className).toContain('overflow-hidden');
+  });
+
+  it('передаёт компактный режим в контекст бара действий (#1539)', () => {
+    const { rerender } = render(
+      <TaskCardDataPanel
+        task={task}
+        layout={layout}
+        onOpenSubtask={vi.fn()}
+        showBranch={false}
+        branchOpen={false}
+        onToggleBranch={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('task-bar-compact').textContent).toBe('false');
+    rerender(
+      <TaskCardDataPanel
+        task={task}
+        layout={layout}
+        onOpenSubtask={vi.fn()}
+        showBranch={false}
+        branchOpen={false}
+        onToggleBranch={vi.fn()}
+        compact
+      />,
+    );
+    expect(screen.getByTestId('task-bar-compact').textContent).toBe('true');
   });
 
   it('рисует данные и кнопку ветки в фиксированном отступе', () => {

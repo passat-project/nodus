@@ -173,9 +173,9 @@ export const TaskFields = memo(function TaskFields({
           <PersonAvatar
             name={task.creator.displayName}
             avatarUrl={task.creator.avatarUrl}
-            className="size-6"
+            className="size-6 shrink-0"
           />
-          <span>{task.creator.displayName}</span>
+          <span className="min-w-0 break-words whitespace-normal">{task.creator.displayName}</span>
           <UserDeactivatedBadge user={task.creator} />
         </>
       ),

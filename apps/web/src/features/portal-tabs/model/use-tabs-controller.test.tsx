@@ -67,6 +67,7 @@ function setStateShell(on: boolean): void {
 }
 
 function resetStore(): void {
+  usePortalTabsStore.getState().settlePendingNavigation();
   usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
 }
 

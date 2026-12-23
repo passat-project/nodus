@@ -41,7 +41,7 @@ describe('редактор окна: список элементов', () => {
     expect(keys(moveItem(items, 1, 2))).toEqual(['f:a', 'f:b', 'f:c']);
   });
 
-  it('правка поля: пустые подпись и подсказка — стандартные; extra сливается', () => {
+  it('правка поля сохраняет ввод как набран (хвостовой пробел не теряется), пустое — null; extra сливается', () => {
     const patched = patchField(items, 'b', {
       label: '  Кому выдаём ',
       hint: '   ',
@@ -49,12 +49,16 @@ describe('редактор окна: список элементов', () => {
       extra: { required: true },
     });
     expect(patched[1]).toMatchObject({
-      label: 'Кому выдаём',
+      label: '  Кому выдаём ',
       hint: null,
       width: 'half',
       extra: { required: true },
     });
+    expect(patchField(patched, 'b', { label: 'Кому выдаём второй ' })[1]).toMatchObject({
+      label: 'Кому выдаём второй ',
+    });
     expect(patchField(patched, 'b', { label: '' })[1]).toMatchObject({ label: null });
+    expect(patchField(patched, 'b', { label: '   ' })[1]).toMatchObject({ label: null });
   });
 
   it('оформление: id по контракту, текст правится, отступ без текста, удаление по id', () => {

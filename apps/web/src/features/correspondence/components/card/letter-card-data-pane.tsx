@@ -3,6 +3,7 @@ import { Waypoints } from 'lucide-react';
 import { ui, type LetterDetail } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { ActionBarCompactProvider } from '../../../../shared/ui/entity-card/action-bar-compact.js';
 import { CardDataColumn } from '../../../../shared/ui/entity-card/card-data-column.js';
 import { LetterActionBar } from './letter-action-bar.js';
 import { LetterAttachedRefsBlock } from './letter-attached-refs.js';
@@ -56,7 +57,7 @@ export function LetterCardDataPane({
   activeFileId,
   onOpenAttachment,
   actionBarRef,
-  autoFitWidth,
+  compact = false,
   onInvite,
   onDeleteSpam,
 }: {
@@ -66,7 +67,7 @@ export function LetterCardDataPane({
   activeFileId: string | null;
   onOpenAttachment: (attachmentId: string) => void;
   actionBarRef?: Ref<HTMLDivElement>;
-  autoFitWidth: boolean;
+  compact?: boolean;
   onInvite: () => void;
   onDeleteSpam: () => void;
 }) {
@@ -99,12 +100,9 @@ export function LetterCardDataPane({
         ref={actionBarRef}
         className="flex h-16 min-w-0 shrink-0 items-center overflow-hidden border-t border-border bg-card px-5"
       >
-        <LetterActionBar
-          letter={letter}
-          autoFitWidth={autoFitWidth}
-          onInvite={onInvite}
-          onDeleteSpam={onDeleteSpam}
-        />
+        <ActionBarCompactProvider compact={compact}>
+          <LetterActionBar letter={letter} onInvite={onInvite} onDeleteSpam={onDeleteSpam} />
+        </ActionBarCompactProvider>
       </div>
     </>
   );

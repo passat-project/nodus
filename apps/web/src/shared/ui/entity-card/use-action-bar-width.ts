@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
+import { actionBarRow, actionBarSignature } from './action-bar-signature.js';
 import { CARD_TAB_WIDTH } from './card-tabs-width.js';
 
 /**
@@ -44,14 +45,7 @@ export function measureActionBarWidth(containerEl: HTMLElement): number {
   // Если внутри контейнера лежит один flex-ряд (как в `TaskActionBar` и `LetterActionBar`),
   // измеряем его детей и его `columnGap`; иначе (как в `CounterpartyBottomBar`) —
   // дети лежат напрямую в контейнере.
-  const firstChild = containerEl.firstElementChild as HTMLElement | null;
-  const isWrappedRow =
-    firstChild !== null &&
-    containerEl.children.length === 1 &&
-    getComputedStyle(firstChild).display.includes('flex') &&
-    !firstChild.hasAttribute('data-bar-item');
-
-  const rowEl = isWrappedRow ? firstChild : containerEl;
+  const rowEl = actionBarRow(containerEl);
   const rowStyle = rowEl === containerEl ? containerStyle : getComputedStyle(rowEl);
   const gap = Number.parseFloat(rowStyle.columnGap) || 0;
   const rowPadLeft = rowEl === containerEl ? 0 : Number.parseFloat(rowStyle.paddingLeft) || 0;
@@ -79,16 +73,71 @@ export function measureActionBarWidth(containerEl: HTMLElement): number {
 }
 
 /**
- * Реактивно отслеживает требуемую ширину левой панели под все кнопки нижнего бара.
- * Возвращает callback `ref` (корректно срабатывает даже после скелетона, когда
- * DOM-узел появляется не на первом рендере) и `requiredWidth`.
+ * Минимальная ширина левой панели, при которой primary-кнопка (#1539)
+ * помещается целиком: её полная ширина + горизонтальные отступы бара + запас 8 px.
+ * Primary не усекается (`shrink-0`, без truncate), поэтому offsetWidth — натуральная.
  */
-export function useActionBarWidth(enabled: boolean): {
+export function measurePrimaryActionMinWidth(containerEl: HTMLElement): number {
+  const primary = containerEl.querySelector<HTMLElement>('[data-action-primary]');
+  if (!primary) return 0;
+  const containerStyle = getComputedStyle(containerEl);
+  let padding =
+    (Number.parseFloat(containerStyle.paddingLeft) || 0) +
+    (Number.parseFloat(containerStyle.paddingRight) || 0);
+  const firstChild = containerEl.firstElementChild as HTMLElement | null;
+  if (
+    firstChild !== null &&
+    containerEl.children.length === 1 &&
+    getComputedStyle(firstChild).display.includes('flex')
+  ) {
+    const rowStyle = getComputedStyle(firstChild);
+    padding +=
+      (Number.parseFloat(rowStyle.paddingLeft) || 0) +
+      (Number.parseFloat(rowStyle.paddingRight) || 0);
+  }
+  const width = primary.offsetWidth || primary.getBoundingClientRect().width;
+  if (width <= 0) return 0;
+  return Math.ceil(padding + width + 8);
+}
+
+/**
+ * Реактивно отслеживает требуемую ширину левой панели под все кнопки нижнего бара
+ * и компактный режим (#1539). Возвращает callback `ref` (корректно срабатывает
+ * даже после скелетона, когда DOM-узел появляется не на первом рендере), `requiredWidth`
+ * (полная ширина с подписями), `compactWidth` (ширина с иконками) и `primaryMinWidth`.
+ *
+ * `paused` (drag перегородки): замеры и смена compact откладываются до pointerup,
+ * чтобы ререндер карточки не перезаписал императивный `style.width` под курсором.
+ */
+export function useActionBarWidth(
+  enabled: boolean,
+  { paused = false }: { paused?: boolean } = {},
+): {
   ref: (node: HTMLElement | null) => void;
   requiredWidth: number | undefined;
+  primaryMinWidth: number | undefined;
+  compactWidth: number | undefined;
+  compact: boolean;
 } {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const [requiredWidth, setRequiredWidth] = useState<number | undefined>(undefined);
+  const [primaryMinWidth, setPrimaryMinWidth] = useState<number | undefined>(undefined);
+  const [compactWidth, setCompactWidth] = useState<number | undefined>(undefined);
+  const [compact, setCompact] = useState(false);
+  const compactRef = useRef(false);
+  const requiredRef = useRef<number | undefined>(undefined);
+  const fullSignatureRef = useRef<string | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const updateRef = useRef<() => void>(() => undefined);
+  const prevCompactRef = useRef(compact);
+  const prevPausedRef = useRef(paused);
+
+  const applyCompact = useCallback((next: boolean) => {
+    if (compactRef.current === next) return;
+    compactRef.current = next;
+    setCompact(next);
+  }, []);
 
   const ref = useCallback((node: HTMLElement | null) => {
     setEl(node);
@@ -96,17 +145,50 @@ export function useActionBarWidth(enabled: boolean): {
 
   useLayoutEffect(() => {
     if (!enabled || !el) {
+      updateRef.current = () => undefined;
+      requiredRef.current = undefined;
+      fullSignatureRef.current = null;
+      compactRef.current = false;
       setRequiredWidth(undefined);
+      setPrimaryMinWidth(undefined);
+      setCompactWidth(undefined);
+      setCompact(false);
       return;
     }
 
-    /** Пересчитывает требуемую ширину и обновляет состояние только при изменении. */
+    /** Пересчитывает ширины и обновляет состояние только при изменении. */
     const update = () => {
-      const next = measureActionBarWidth(el);
-      const normalized = next > 0 ? next : undefined;
-      setRequiredWidth((prev) => (prev === normalized ? prev : normalized));
+      if (pausedRef.current) return;
+      const available = el.clientWidth || el.getBoundingClientRect().width;
+      const rawPrimary = measurePrimaryActionMinWidth(el);
+      const nextPrimary = rawPrimary > 0 ? rawPrimary : undefined;
+      setPrimaryMinWidth((prev) => (prev === nextPrimary ? prev : nextPrimary));
+
+      const measured = measureActionBarWidth(el);
+      const normalized = measured > 0 ? measured : undefined;
+      if (!compactRef.current) {
+        fullSignatureRef.current = actionBarSignature(el);
+        requiredRef.current = normalized;
+        setRequiredWidth((prev) => (prev === normalized ? prev : normalized));
+        if (normalized && available > 0 && normalized > available + 1) {
+          applyCompact(true);
+        }
+        return;
+      }
+
+      setCompactWidth((prev) => (prev === normalized ? prev : normalized));
+      if (actionBarSignature(el) !== fullSignatureRef.current) {
+        // Кнопки/подписи сменились в compact: показываем полный бар на один
+        // рендер и заново измеряем порог выхода из compact.
+        applyCompact(false);
+        return;
+      }
+      if (requiredRef.current && available > 0 && available >= requiredRef.current) {
+        applyCompact(false);
+      }
     };
 
+    updateRef.current = update;
     update();
 
     const resizeObserver =
@@ -129,37 +211,82 @@ export function useActionBarWidth(enabled: boolean): {
     return () => {
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
+      updateRef.current = () => undefined;
     };
-  }, [el, enabled]);
+  }, [el, enabled, applyCompact]);
 
-  return { ref, requiredWidth };
+  // Пересчёт после смены compact/paused: DOM бара уже обновлён, а observer'ы
+  // не пересоздаются на каждый замер (derived from refs).
+  useLayoutEffect(() => {
+    if (prevCompactRef.current === compact && prevPausedRef.current === paused) return;
+    prevCompactRef.current = compact;
+    prevPausedRef.current = paused;
+    updateRef.current();
+  }, [compact, paused]);
+
+  return { ref, requiredWidth, primaryMinWidth, compactWidth, compact };
 }
 
 /**
- * Вычисляет `dataPref` и `dataMin` для `solveCardWidths`:
+ * Вычисляет `dataPref`, `dataMin` для `solveCardWidths` и `minWidth` для
+ * ручного ресайза:
+ * - пол под подписи: `CARD_TAB_WIDTH.dataMin` и ширина primary-кнопки (#1539),
+ *   чтобы primary никогда не резалась; компактная ширина в пол не входит —
+ *   иначе она скачком поднимала бы панель при включении compact во время drag;
+ * - `minWidth` — всегда этот пол: до него панель можно сузить вручную, чтобы
+ *   включился компактный режим (в авто-режиме `dataMin` для solver выше — он
+ *   защищает панель от сжатия на величину `requiredActionW`, но не забирает у
+ *   чата его минимум `CARD_TAB_WIDTH.chatMin`);
  * - если пользователь уже задал ширину вручную (`userWidth !== undefined`),
- *   используются его предпочтение и базовый минимум `CARD_TAB_WIDTH.dataMin`;
- * - иначе левая панель защищается от сжатия на величину `requiredActionW`,
- *   но не забирает у чата его минимум (`CARD_TAB_WIDTH.chatMin`).
+ *   его предпочтение сохраняется, но не ниже пола.
  */
 export function resolveAutoDataWidths({
   requiredActionW,
+  primaryMinWidth,
   rowWidth,
   userWidth,
 }: {
   requiredActionW: number | undefined;
+  primaryMinWidth?: number | undefined;
   rowWidth: number;
   userWidth: number | undefined;
-}): { dataPref: number; dataMin: number } {
+}): { dataPref: number; dataMin: number; minWidth: number } {
+  const floor = Math.max(CARD_TAB_WIDTH.dataMin, primaryMinWidth ?? 0);
   if (userWidth !== undefined) {
-    return { dataPref: userWidth, dataMin: CARD_TAB_WIDTH.dataMin };
+    return { dataPref: Math.max(floor, userWidth), dataMin: floor, minWidth: floor };
   }
   const autoDataW = requiredActionW
-    ? Math.max(CARD_TAB_WIDTH.dataPref, requiredActionW)
-    : CARD_TAB_WIDTH.dataPref;
+    ? Math.max(CARD_TAB_WIDTH.dataPref, requiredActionW, floor)
+    : Math.max(CARD_TAB_WIDTH.dataPref, floor);
   const dataMin =
     rowWidth > 0
-      ? Math.min(autoDataW, Math.max(CARD_TAB_WIDTH.dataMin, rowWidth - CARD_TAB_WIDTH.chatMin))
+      ? Math.min(autoDataW, Math.max(floor, rowWidth - CARD_TAB_WIDTH.chatMin))
       : autoDataW;
-  return { dataPref: autoDataW, dataMin };
+  return { dataPref: autoDataW, dataMin, minWidth: floor };
+}
+
+/**
+ * Единая связка для левой панели карточки (#1539): измерение бара, компактный
+ * режим и расчёт `dataPref`/`dataMin` с полом под primary-кнопку (`minWidth`
+ * для ручного ресайза).
+ */
+export function useCardActionBarWidth({
+  enabled,
+  rowWidth,
+  userWidth,
+  paused = false,
+}: {
+  enabled: boolean;
+  rowWidth: number;
+  userWidth: number | undefined;
+  paused?: boolean;
+}) {
+  const { ref, requiredWidth, primaryMinWidth, compact } = useActionBarWidth(enabled, { paused });
+  const { dataPref, dataMin, minWidth } = resolveAutoDataWidths({
+    requiredActionW: requiredWidth,
+    primaryMinWidth,
+    rowWidth,
+    userWidth,
+  });
+  return { actionBarRef: ref, requiredWidth, dataPref, dataMin, minWidth, compact };
 }
