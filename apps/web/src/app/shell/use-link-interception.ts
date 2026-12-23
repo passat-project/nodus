@@ -25,11 +25,12 @@ import { resolveLinkTarget, type LinkTarget } from './link-target.js';
  *    намерение «новая вкладка», не отнимаем; адреса портала встречает мост
  *    «браузер → приложение» (`browser-handoff.ts`).
  *
- * Bubble-фаза на document (W16-08): выполняется ПОСЛЕ React-обработчиков на
- * `#root`, поэтому честно уважает React `e.preventDefault()` (диалоги, меню,
- * кастомные `<Link>` и `TopBar.onAuxClick`), при этом перехватывает `UrlLink`
- * (React `stopPropagation()` не останавливает всплытие нативного DOM-события до
- * `document`). Если событие уже отменено или ссылка `download` — не вмешиваемся.
+ * Capture-фаза на document (issue #644, #1126): обязательна в React 19, потому что
+ * `SyntheticEvent.stopPropagation()` вызывает `nativeEvent.stopPropagation()` на
+ * контейнере `#root` (потомке `document`), и в bubble-фазе клики по `UrlLink`,
+ * `LinkPreviewCard` и `RichTextView` не доходят до `document` — WebView2 уводит их
+ * через `on_new_window` в системный браузер. Если событие уже отменено нативной
+ * логикой (диалог/меню/TopBar) или ссылка `download` — не вмешиваемся.
  */
 export function useLinkInterception(
   openCards: (refs: readonly CardRef[]) => void,
@@ -109,13 +110,13 @@ export function useLinkInterception(
       if (event.button === 1 && newTabUrlUnder(event) !== null) event.preventDefault();
     }
 
-    document.addEventListener('click', onClick, false);
-    document.addEventListener('auxclick', onAuxClick, false);
-    document.addEventListener('mousedown', onMouseDown, false);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('auxclick', onAuxClick, true);
+    document.addEventListener('mousedown', onMouseDown, true);
     return () => {
-      document.removeEventListener('click', onClick, false);
-      document.removeEventListener('auxclick', onAuxClick, false);
-      document.removeEventListener('mousedown', onMouseDown, false);
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('auxclick', onAuxClick, true);
+      document.removeEventListener('mousedown', onMouseDown, true);
     };
   }, [navigate, openCards]);
 }

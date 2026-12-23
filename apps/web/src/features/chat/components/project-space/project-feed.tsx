@@ -162,7 +162,14 @@ export function ProjectFeed({
     );
   }
 
-  const badgeCount = importantUnreadCount > 0 ? importantUnreadCount : unreadCards.length;
+  const badgeCount =
+    urgentUnreadCount > 0
+      ? urgentUnreadCount
+      : importantUnreadCount > 0
+        ? importantUnreadCount
+        : unreadCards.length;
+  const badgeTone =
+    urgentUnreadCount > 0 ? 'primary' : importantUnreadCount > 0 ? 'danger' : 'muted';
 
   return (
     <div
@@ -204,7 +211,7 @@ export function ProjectFeed({
         <Button
           type="button"
           variant="secondary"
-          size="icon-sm"
+          size="icon-lg"
           data-slot="message-scroller-button"
           data-mode={urgentUnreadCount > 0 ? 'urgent-feed' : 'unread-feed'}
           data-direction={direction}
@@ -219,30 +226,26 @@ export function ProjectFeed({
               : ui.chat.projectSpace.feedScrollToUnread
           }
           onClick={jumpToUnread}
-          className="absolute bottom-4 inset-e-4 border-border bg-background text-foreground shadow-sm transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground"
+          className="absolute inset-e-4 bottom-4 size-[40px] rounded-full border border-[var(--card-border)] bg-surface-raised text-foreground shadow-md transition-[translate,scale,opacity,background-color,border-color] duration-200 hover:border-[var(--card-border-hover)] hover:bg-accent hover:text-foreground dark:border-foreground/25 dark:shadow-none dark:hover:border-foreground/40 [&_svg:not([class*='size-'])]:size-[20px]"
         >
           {urgentUnreadCount > 0 ? (
             <Zap
-              className="size-[16px] text-primary"
+              className="size-[20px] text-primary"
               fill="currentColor"
               strokeWidth={0}
               aria-hidden
             />
+          ) : direction === 'up' ? (
+            <ArrowUpIcon />
           ) : (
-            <>
-              {direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
-              <span
-                data-slot="feed-unread-badge"
-                className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
-              >
-                <CountBadge
-                  count={badgeCount}
-                  size="xs"
-                  tone={importantUnreadCount > 0 ? 'danger' : 'muted'}
-                />
-              </span>
-            </>
+            <ArrowDownIcon />
           )}
+          <span
+            data-slot="feed-unread-badge"
+            className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+          >
+            <CountBadge count={badgeCount} size="sm" tone={badgeTone} />
+          </span>
           <span className="sr-only">
             {urgentUnreadCount > 0
               ? ui.chat.projectSpace.urgentUnreadHint

@@ -1,8 +1,8 @@
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
-import { ui } from '@nodus/contracts';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { CountBadge } from '@nodus/ui/components/count-badge';
+import { CountBadge, type CountBadgeTone } from '@nodus/ui/components/count-badge';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
 import {
@@ -39,15 +39,25 @@ import type { FeedWindowApi } from './use-feed-window.js';
  * preventDefault выключает встроенный мгновенный scrollToEnd примитива во
  * всех ветках — прокрутку в конец ведёт наша анимация.
  */
+/** Выбирает тон бейджа на стрелке навигации согласованно с 4-уровневой моделью внимания (#1511). */
+function resolveScrollerBadgeTone(unread: UnreadBuckets | null | undefined): CountBadgeTone {
+  if (!unread) return 'bubble';
+  if (unread.urgent > 0) return 'primary';
+  if (unread.important > 0) return 'danger';
+  if (unread.normal > 0) return 'bubble';
+  if (unread.quiet > 0) return 'muted';
+  return 'bubble';
+}
+
 /** Цифровой бейдж-счётчик непрочитанных по центру верхней кромки кнопки (#132, #236, #1195). */
-function UnreadCountBadge({ count }: { count: number }) {
+function UnreadCountBadge({ count, tone = 'bubble' }: { count: number; tone?: CountBadgeTone }) {
   if (count <= 0) return null;
   return (
     <span
       data-slot="feed-unread-badge"
       className="absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-1/2"
     >
-      <CountBadge count={count} size="xs" tone="bubble" />
+      <CountBadge count={count} size="sm" tone={tone} />
     </span>
   );
 }
@@ -56,6 +66,7 @@ export function FeedScrollerButton({
   firstUnreadId = null,
   viewportRef,
   unreadCount = 0,
+  unread = null,
   onBeforeNavigate,
   feedWindow = null,
   threadUnread = null,
@@ -65,6 +76,8 @@ export function FeedScrollerButton({
   firstUnreadId?: string | null;
   viewportRef: RefObject<HTMLElement | null>;
   unreadCount?: number;
+  /** Четырёхуровневые бакеты беседы для цвета счётчика на кнопке (включая `quiet`). */
+  unread?: UnreadBuckets | null;
   /** Перед навигацией (к первому непрочитанному или в конец): плашка
    *  непрочитанных переставляется на живую границу — её движение скрывает
    *  начинающаяся анимация прокрутки (#845). Цель скролла берётся из DOM-якоря
@@ -87,23 +100,24 @@ export function FeedScrollerButton({
 
   // В канале при отсутствии непрочитанных корневых постов и наличии непрочитанных
   // обсуждений кнопка активна всегда (даже у самого низа ленты, #1297).
+  const badgeTone = resolveScrollerBadgeTone(unread);
   if (!firstUnreadId && threadUnread && threadUnread.count > 0) {
     return (
       <Button
         type="button"
         variant="secondary"
-        size="icon-sm"
+        size="icon-lg"
         data-slot="message-scroller-button"
         data-mode="unread-thread"
         data-direction={threadUnread.direction}
         data-active="true"
         title={ui.chat.scrollToUnreadThread}
         onClick={threadUnread.onNavigate}
-        className="absolute bottom-4 inset-e-4 border-border bg-background text-foreground transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground"
+        className="absolute inset-e-4 bottom-4 size-[40px] rounded-full border border-[var(--card-border)] bg-surface-raised text-foreground shadow-md transition-[translate,scale,opacity,background-color,border-color] duration-200 hover:border-[var(--card-border-hover)] hover:bg-accent hover:text-foreground dark:border-foreground/25 dark:shadow-none dark:hover:border-foreground/40 [&_svg:not([class*='size-'])]:size-[20px]"
       >
         {threadUnread.direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
         <span className="sr-only">{ui.chat.scrollToUnreadThread}</span>
-        <UnreadCountBadge count={threadUnread.count} />
+        <UnreadCountBadge count={threadUnread.count} tone={badgeTone} />
       </Button>
     );
   }
@@ -112,7 +126,7 @@ export function FeedScrollerButton({
     <>
       <ArrowDownIcon />
       <span className="sr-only">{ui.chat.scrollToUnread}</span>
-      <UnreadCountBadge count={unreadCount} />
+      <UnreadCountBadge count={unreadCount} tone={badgeTone} />
     </>
   );
   return (
