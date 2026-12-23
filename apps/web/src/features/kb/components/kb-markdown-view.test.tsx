@@ -215,4 +215,16 @@ describe('KbMarkdownView', () => {
       rafSpy.mockRestore();
     }
   });
+
+  it('оставляет ведущий «+ » видимым текстом, а «- » и «# » штатной разметкой БЗ (#1790)', () => {
+    const md = ['+ Плюс', '', '\\+ Экранированный плюс', '', '- Минус', '', '# Глава'].join('\n');
+    const { container } = render(<KbMarkdownView markdown={md} />);
+
+    expect(container.querySelector('h1')?.textContent).toBe('Глава');
+    expect(container.querySelectorAll('ul li')).toHaveLength(1);
+    expect(container.querySelector('ul li')?.textContent).toBe('Минус');
+    expect(container.textContent).toContain('+ Плюс');
+    expect(container.textContent).toContain('+ Экранированный плюс');
+    expect(container.textContent).not.toContain('\\+');
+  });
 });
