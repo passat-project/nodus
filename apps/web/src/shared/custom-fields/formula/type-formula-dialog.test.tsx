@@ -57,4 +57,30 @@ describe('TypeFormulaDialog: отображение исходной форму�
       expect(textbox.textContent).toContain('Подразделение');
     });
   });
+
+  it('поддерживает переопределение заголовка и подсказок для условия ветки старта (#1808)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TypeFormulaDialog
+          open
+          hostKind="task"
+          targetType="bool"
+          label="Неполная ставка"
+          dialogTitle="Условие ветки старта"
+          dialogHint="Проверяется при создании задачи"
+          dialogPreviewHint="Результат условия: «Истина» или «Ложь»"
+          ownDefinitions={[DEPT_DEF]}
+          initial={{ kind: 'literal', value: true }}
+          allowCurrentUser
+          onSave={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Условие ветки старта')).toBeTruthy();
+    expect(screen.getByText('Проверяется при создании задачи')).toBeTruthy();
+    expect(screen.getByText('Результат условия: «Истина» или «Ложь»')).toBeTruthy();
+  });
 });

@@ -11,6 +11,24 @@ function matches(label: string, query: string): boolean {
   return query.length === 0 || label.toLowerCase().includes(query.toLowerCase());
 }
 
+/** Рекурсивно фильтрует узлы дерева источников по поисковому запросу:
+ *  если совпала сама ветка — оставляем её целиком; иначе оставляем только
+ *  совпавшие листья/агрегаты и ветки с совпавшими потомками. */
+function filterNodes(items: readonly SourceNode[], query: string): SourceNode[] {
+  const result: SourceNode[] = [];
+  for (const item of items) {
+    if (matches(item.label, query)) {
+      result.push(item);
+      continue;
+    }
+    if (item.children?.length) {
+      const children = filterNodes(item.children, query);
+      if (children.length > 0) result.push({ ...item, children });
+    }
+  }
+  return result;
+}
+
 /** Заголовок группы палитры: плотный вариант NodeLabel (11px semibold
  *  uppercase, трекинг 0.08em) — дерево источника читается секциями, но не
  *  спорит с пунктами по весу. */
@@ -18,10 +36,11 @@ const GROUP_CLASS =
   'px-2 pt-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase';
 
 /**
- * Дерево источников редактора формул: раскрытие ветвей, поиск по подписям,
- * вставка плашки. Плотность — строки 13px с шагом 1.5; недоступный источник
- * (нет родителя/проекта/ссылок) — ПОЯСНЕНИЕ без шеврона: пункт, который
- * ничего не раскрывает, не должен выглядеть раскрывающимся.
+ * Дерево источников редактора формул: раскрытие ветвей, рекурсивный поиск
+ * по подписям с авто-раскрытием совпавших веток, вставка плашки. Плотность —
+ * строки 13px с шагом 1.5; недоступный источник (нет родителя/проекта/ссылок)
+ * — ПОЯСНЕНИЕ без шеврона: пункт, который ничего не раскрывает, не должен
+ * выглядеть раскрывающимся.
  */
 export function FormulaPalette({
   groups,
@@ -34,21 +53,19 @@ export function FormulaPalette({
 }) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const filtered = useMemo(
-    () =>
-      groups
-        .map((group) => ({
-          ...group,
-          items: group.items.filter(
-            (item) =>
-              matches(item.label, query) ||
-              item.children?.some((child) => matches(child.label, query)) ||
-              item.leaf !== undefined,
-          ),
-        }))
-        .filter((group) => group.items.length > 0),
-    [groups, query],
-  );
+  const trimmedQuery = query.trim();
+  const hasQuery = trimmedQuery.length > 0;
+  const filtered = useMemo(() => {
+    if (!hasQuery) return groups;
+    return groups
+      .map((group) => ({
+        ...group,
+        items: matches(group.label, trimmedQuery)
+          ? group.items
+          : filterNodes(group.items, trimmedQuery),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [groups, hasQuery, trimmedQuery]);
 
   const toggle = (key: string) => {
     setExpanded((current) => {
@@ -60,7 +77,7 @@ export function FormulaPalette({
   };
 
   const renderItem = (item: SourceNode, depth: number) => {
-    const indent = depth > 0 ? 'pl-6' : undefined;
+    const indent = depth >= 2 ? 'pl-9' : depth === 1 ? 'pl-6' : undefined;
     if (item.leaf) {
       return (
         <button
@@ -115,7 +132,7 @@ export function FormulaPalette({
         </p>
       );
     }
-    const open = expanded.has(item.key);
+    const open = hasQuery || expanded.has(item.key);
     return (
       <div key={item.key}>
         <button

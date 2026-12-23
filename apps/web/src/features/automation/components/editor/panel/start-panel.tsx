@@ -55,6 +55,7 @@ export function StartPanel({
                       <ReorderButtons
                         index={index}
                         count={branches.length}
+                        alwaysVisible
                         onMove={(to) => store().moveStartBranch(branch.id, to)}
                       />
                     ) : undefined

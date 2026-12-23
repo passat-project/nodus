@@ -104,17 +104,78 @@ function hasObstacleBetween(
   return false;
 }
 
+/** Минимальный вертикальный вылет обходной стрелки ветки старта сверху или снизу,
+ *  чтобы горизонтальный участок с чипом подписи гарантированно огибал все
+ *  промежуточные статусы (включая перетащенные пользователем вверх/вниз). */
+function computeBranchDetourOffset(
+  startBox: FlowBox,
+  target: FlowBox,
+  targetId: string,
+  side: 't' | 'b',
+  boxes: ReadonlyMap<string, FlowBox>,
+  baseOffset: number,
+): number {
+  const CLEARANCE = 32;
+  const minX = Math.min(startBox.x + startBox.w, target.x) - 12;
+  const maxX = Math.max(startBox.x + startBox.w, target.x + target.w) + 12;
+  let required = baseOffset;
+  // Повторяем проход, пока сдвиг коридора цепляет следующую карточку (если их поставили стопкой).
+  for (let pass = 0; pass < boxes.size; pass += 1) {
+    let raised = false;
+    for (const [id, box] of boxes) {
+      if (id === targetId || transitionOfAnyNode(id) !== null) continue;
+      const overlapsX = box.x + box.w > minX && box.x < maxX;
+      if (!overlapsX) continue;
+      if (side === 't') {
+        const corridorY = target.y - required;
+        const hitsCorridor = box.y - CLEARANCE < corridorY && box.y + box.h + 8 > corridorY;
+        if (hitsCorridor) {
+          const next = Math.ceil(target.y - (box.y - CLEARANCE));
+          if (next > required) {
+            required = next;
+            raised = true;
+          }
+        }
+      } else {
+        const corridorY = target.y + target.h + required;
+        const hitsCorridor = box.y + box.h + CLEARANCE > corridorY && box.y - 8 < corridorY;
+        if (hitsCorridor) {
+          const next = Math.ceil(box.y + box.h + CLEARANCE - (target.y + target.h));
+          if (next > required) {
+            required = next;
+            raised = true;
+          }
+        }
+      }
+    }
+    if (!raised) break;
+  }
+  return required;
+}
+
 /** Выбор свободного порта цели для условной ветки старта без прохода сквозь промежуточные статусы. */
 function pickBranchTargetHandle(
   startBox: FlowBox,
   target: FlowBox,
+  targetId: string,
+  boxes: ReadonlyMap<string, FlowBox>,
   isInitialTarget: boolean,
   blockedDirectly: boolean,
   usedSlots: Set<string>,
   branchIndex: number,
+  baseOffset: number,
 ): FlowHandleId {
   if (blockedDirectly) {
-    const preferTop = branchIndex % 2 === 0;
+    const topOffset = computeBranchDetourOffset(startBox, target, targetId, 't', boxes, baseOffset);
+    const bottomOffset = computeBranchDetourOffset(
+      startBox,
+      target,
+      targetId,
+      'b',
+      boxes,
+      baseOffset,
+    );
+    const preferTop = topOffset !== bottomOffset ? topOffset < bottomOffset : branchIndex % 2 === 0;
     const detour: readonly FlowHandleId[] = preferTop
       ? ['t2', 'b2', 't1', 'b1', 't3', 'b3']
       : ['b2', 't2', 'b1', 't1', 'b3', 't3'];
@@ -285,22 +346,37 @@ export function resolveRoute(
       const used = usedByStage.get(branch.toStageId) ?? new Set<string>();
       usedByStage.set(branch.toStageId, used);
       const blocked = hasObstacleBetween(startBox, target, branch.toStageId, boxes);
+      const baseDetour = blocked ? 40 + Math.floor(detourIndex / 2) * 32 : U_BASE;
       const targetHandle =
         saved?.targetHandle ??
         pickBranchTargetHandle(
           startBox,
           target,
+          branch.toStageId,
+          boxes,
           branch.toStageId === initial?.id,
           blocked,
           used,
           detourIndex,
+          baseDetour,
         );
       used.add(targetHandle);
       branchHandles.set(branch.id, { sourceHandle: 'r', targetHandle });
 
       const peerIndex = branchCountByStage.get(branch.toStageId) ?? 0;
       branchCountByStage.set(branch.toStageId, peerIndex + 1);
-      const detourOffset = blocked ? 40 + Math.floor(detourIndex / 2) * 32 : U_BASE;
+      const targetSide = handleSide(targetHandle);
+      const detourOffset =
+        targetSide === 't' || targetSide === 'b'
+          ? computeBranchDetourOffset(
+              startBox,
+              target,
+              branch.toStageId,
+              targetSide,
+              boxes,
+              baseDetour,
+            )
+          : baseDetour;
       if (blocked) detourIndex += 1;
       const spreadEntry = {
         offset: saved?.offset ?? detourOffset,

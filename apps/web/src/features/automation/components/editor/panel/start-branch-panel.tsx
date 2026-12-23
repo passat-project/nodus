@@ -65,6 +65,7 @@ export function StartBranchPanel({
 }) {
   const store = useRouteDocStore.getState;
   const [revertOpen, setRevertOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { data: definitions } = useCustomFieldDefinitions('task');
   const ownDefinitions = useMemo(
     () => (definitions ?? []).filter((entry) => bindingsOf(entry).processTypeIds.includes(type.id)),
@@ -131,7 +132,10 @@ export function StartBranchPanel({
         <TypeFormulaControl
           hostKind="task"
           targetType="bool"
-          label={p.startBranchCondition}
+          label={branch.name.trim() || p.kindStartBranch}
+          dialogTitle={p.startBranchConditionDialogTitle}
+          dialogHint={p.startBranchConditionDialogHint}
+          dialogPreviewHint={p.startBranchConditionPreviewHint}
           ownDefinitions={ownDefinitions}
           value={branch.condition}
           readOnly={readOnly}
@@ -158,7 +162,7 @@ export function StartBranchPanel({
             {
               value: 'custom',
               label: p.startBranchFormCustom,
-              hint: preOpen ? p.startBranchCustomFormBadge : p.startBranchFormCustomSelfHint,
+              hint: preOpen ? p.startBranchFormCustomHint : p.startBranchFormCustomSelfHint,
             },
           ]}
           onChange={handleModeChange}
@@ -169,10 +173,36 @@ export function StartBranchPanel({
       </PanelField>
 
       {!readOnly ? (
-        <PanelDanger onClick={() => store().removeStartBranch(branch.id)}>
-          {p.startBranchDelete}
-        </PanelDanger>
+        <PanelDanger onClick={() => setDeleteOpen(true)}>{p.startBranchDelete}</PanelDanger>
       ) : null}
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent className="nokey sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{p.startBranchDeleteTitle}</DialogTitle>
+            <DialogDescription>
+              {branch.formMode === 'custom'
+                ? p.startBranchDeleteCustomHint
+                : p.startBranchDeleteHint}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setDeleteOpen(false)}>
+              {ui.common.cancel}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setDeleteOpen(false);
+                store().removeStartBranch(branch.id);
+              }}
+            >
+              {p.startBranchDelete}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={revertOpen} onOpenChange={setRevertOpen}>
         <DialogContent className="nokey sm:max-w-md">

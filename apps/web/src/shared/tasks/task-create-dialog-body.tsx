@@ -202,7 +202,7 @@ export function TaskCreateDialogBody({
   return (
     <div
       data-mobile-form-body=""
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3 [overflow-anchor:none]"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-5 [overflow-anchor:none]"
     >
       {safePageIndex === 0 ? (
         <>

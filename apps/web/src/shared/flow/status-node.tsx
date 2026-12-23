@@ -81,16 +81,16 @@ export const StatusNode = memo(function StatusNode({
           <span className="truncate pt-px text-[13px] leading-none font-medium" title={data.name}>
             {data.name}
           </span>
-          <span className="truncate text-[10px] leading-none font-medium tracking-[0.08em] text-muted-foreground uppercase">
-            {stateLabel[data.systemState]}
+          <span className="flex min-w-0 items-center gap-1 text-[10px] leading-none font-medium tracking-[0.08em] text-muted-foreground uppercase">
+            <span className="truncate">{stateLabel[data.systemState]}</span>
+            {data.isInitial ? (
+              <span className="shrink-0 text-[9px] font-semibold tracking-[0.1em]">
+                · {ui.automation.initialMark}
+              </span>
+            ) : null}
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end justify-center gap-1 pr-2.5">
-          {data.isInitial ? (
-            <span className="text-[9px] leading-none font-semibold tracking-[0.1em] text-muted-foreground uppercase">
-              {ui.automation.initialMark}
-            </span>
-          ) : null}
           <span className="flex items-center gap-1 text-muted-foreground">
             {data.actions && data.actions.length > 0 ? (
               <span

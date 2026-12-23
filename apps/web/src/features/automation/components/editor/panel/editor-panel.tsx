@@ -105,13 +105,16 @@ export function EditorPanel({
     (stage !== null || transition !== null || isStart || startBranch !== null);
 
   const closeSide = useCallback(() => useRouteDocStore.getState().select(null), []);
-  const title = isStart
-    ? ui.automation.panel.kindStart
-    : startBranch
-      ? ui.automation.panel.kindStartBranch
-      : stage
-        ? ui.automation.panel.kindStage
-        : ui.automation.panel.kindTransition;
+  // Заголовок определяем по `shown.kind`, чтобы при закрытии панели после
+  // удаления ветки/статуса на анимации ширины не мелькал запасной `kindTransition`.
+  const title =
+    shown?.kind === 'start'
+      ? ui.automation.panel.kindStart
+      : shown?.kind === 'start_branch'
+        ? ui.automation.panel.kindStartBranch
+        : shown?.kind === 'stage' || shown?.kind === 'action'
+          ? ui.automation.panel.kindStage
+          : ui.automation.panel.kindTransition;
   const backStageId = transition?.fromStageId ?? null;
   const backToStage = useCallback(() => {
     if (backStageId) useRouteDocStore.getState().select({ kind: 'stage', id: backStageId });

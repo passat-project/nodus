@@ -28,6 +28,9 @@ export function TypeFormulaControl({
   allowRelated = false,
   allowCurrentUser = false,
   removable = true,
+  dialogTitle,
+  dialogHint,
+  dialogPreviewHint,
   onChange,
 }: {
   hostKind: FormulaHostKind;
@@ -49,6 +52,12 @@ export function TypeFormulaControl({
   /** «Убрать формулу»: у правил маршрута (условие, проверка) формула — само
    *  правило, его удаляет карточка — кнопка была бы пустышкой (#1076). */
   removable?: boolean;
+  /** Переопределение заголовка диалога (для условий веток/правил, не формул ячеек). */
+  dialogTitle?: string;
+  /** Переопределение плашки-пояснения в диалоге конструктора. */
+  dialogHint?: string;
+  /** Переопределение текста предпросмотра в строке формулы. */
+  dialogPreviewHint?: string;
   onChange: (formula: FormulaNode | null) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -77,9 +86,15 @@ export function TypeFormulaControl({
           </Button>
         ) : null}
       </div>
-      <p className="min-w-0 text-xs break-words text-muted-foreground">
-        {value ? formulaToText(value, labelOf, systemLabelOf) : ui.formulas.typeFormula.none}
-      </p>
+      {value ? (
+        <p className="min-w-0 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 text-xs break-words text-foreground">
+          {formulaToText(value, labelOf, systemLabelOf)}
+        </p>
+      ) : (
+        <p className="min-w-0 text-xs break-words text-muted-foreground">
+          {ui.formulas.typeFormula.none}
+        </p>
+      )}
       {open ? (
         <TypeFormulaDialog
           open={open}
@@ -88,6 +103,9 @@ export function TypeFormulaControl({
           {...(targetType ? { targetType } : {})}
           {...(targetMultiple ? { targetMultiple: true } : {})}
           {...(label ? { label } : {})}
+          {...(dialogTitle ? { dialogTitle } : {})}
+          {...(dialogHint ? { dialogHint } : {})}
+          {...(dialogPreviewHint ? { dialogPreviewHint } : {})}
           ownDefinitions={ownDefinitions}
           initial={value}
           allowRelated={allowRelated}
