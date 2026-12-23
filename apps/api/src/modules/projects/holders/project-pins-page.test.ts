@@ -42,7 +42,8 @@ describe('findPageWithPins', () => {
   it('продолжает keyset-выборку внутри закреплённых строк при cursor.pinnedAt !== null', async () => {
     const queryRaw = vi
       .fn()
-      .mockResolvedValueOnce([{ id: P2, pinned_at: '2026-12-22T12:00:00.654321Z' }]);
+      .mockResolvedValueOnce([{ id: P2, pinned_at: '2026-12-22T12:00:00.654321Z' }])
+      .mockResolvedValueOnce([]);
     const findMany = vi.fn().mockResolvedValue([{ id: P2 }]);
     const repo = new ProjectsRepository({
       $queryRaw: queryRaw,
