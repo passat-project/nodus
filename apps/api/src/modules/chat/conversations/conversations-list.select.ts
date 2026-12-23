@@ -289,14 +289,10 @@ export function buildConversationSearchSql(
   const searchTaskIds = opts.searchTaskIds ?? [];
   const searchLetterIds = opts.searchLetterIds ?? [];
   const directParts: Prisma.Sql[] = [Prisma.sql`c.title ILIKE ${like}`];
+  // «Избранное» (direct с собой, #171): title в БД NULL, название отображается из i18n (#1800).
   if (opts.searchNotes) {
-    // «Избранное» (direct с собой, #171): title в БД NULL, название отображается из i18n.
     directParts.push(
-      Prisma.sql`(
-        c.type = 'direct'
-        AND c.user_min = ${userId}::uuid
-        AND c.user_max = ${userId}::uuid
-      )`,
+      Prisma.sql`(c.type = 'direct' AND c.user_min = ${userId}::uuid AND c.user_max = ${userId}::uuid)`,
     );
   }
   if (searchDirectUserIds.length > 0) {
