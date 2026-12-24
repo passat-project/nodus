@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PERSONAL_LABOR_TEMPLATE_CODE } from '@nodus/contracts';
+import { PERSONAL_LABOR_TEMPLATE_CODE, defaultPersonalLaborReportDocument } from '@nodus/contracts';
 
 import type {
   TransactionClient,
@@ -76,5 +76,93 @@ describe('ReportsPersonalSeederService (#1843)', () => {
     const seeder2 = new ReportsPersonalSeederService(repoRace, txRunner);
     expect(await seeder2.ensurePersonalDefaultReports(USER_ID)).toBe(false);
     expect(createReport).not.toHaveBeenCalled();
+  });
+
+  it('пропускает автопосев при достижении квоты 200 личных отчётов и не фиксирует метку (#1843)', async () => {
+    const createReport = vi.fn();
+    const claimPersonalSeed = vi.fn();
+    const repo = {
+      hasPersonalSeed: vi.fn(async () => false),
+      countPersonalByOwnerLocked: vi.fn(async () => 200),
+      claimPersonalSeed,
+      createReport,
+    } as unknown as ReportsRepository;
+
+    const seeder = new ReportsPersonalSeederService(repo, txRunner);
+    expect(await seeder.ensurePersonalDefaultReports(USER_ID)).toBe(false);
+    expect(claimPersonalSeed).not.toHaveBeenCalled();
+    expect(createReport).not.toHaveBeenCalled();
+  });
+
+  it('при наличии системного шаблона берёт lockReport и клонирует привязки медиа report_files (#1843)', async () => {
+    const fileId = '00000000-0000-4000-8000-000000009999';
+    const findMany = vi.fn(async () => [{ fileId }]);
+    const createMany = vi.fn(async () => ({ count: 1 }));
+    const txWithMedia = {
+      run: vi.fn(async <T>(fn: (tx: TransactionClient) => Promise<T>) =>
+        fn({ reportFile: { findMany, createMany } } as unknown as TransactionClient),
+      ),
+    } as unknown as TransactionRunner;
+    const lockReport = vi.fn(async () => ({ id: 'tpl-1' }));
+    const baseDoc = defaultPersonalLaborReportDocument();
+    const docWithMedia = {
+      ...baseDoc,
+      pages: [
+        {
+          ...baseDoc.pages[0]!,
+          widgets: [
+            ...baseDoc.pages[0]!.widgets,
+            {
+              id: 'w-img',
+              kind: 'media' as const,
+              title: 'Баннер',
+              layout: { x: 0, y: 20, w: 4, h: 3 },
+              displayMode: 'single' as const,
+              fit: 'cover' as const,
+              autoPlaySeconds: 0,
+              items: [{ id: 'm-1', source: 'file' as const, fileId }],
+            },
+          ],
+        },
+      ],
+    };
+    const repo = {
+      hasPersonalSeed: vi.fn(async () => false),
+      countPersonalByOwnerLocked: vi.fn(async () => 0),
+      claimPersonalSeed: vi.fn(async () => true),
+      findReportBySystemCode: vi.fn(async () => ({ id: 'tpl-1' })),
+      lockReport,
+      findReportById: vi.fn(async () => ({
+        id: 'tpl-1',
+        title: 'Мои трудозатраты (ред.)',
+        description: 'Обновлённое описание',
+        icon: 'clock',
+      })),
+      findDashboard: vi.fn(async () => ({ document: docWithMedia })),
+      createReport: vi.fn(async () => ({ id: 'rep-cloned-1' })),
+      upsertDashboard: vi.fn(async () => ({ id: 'dash-1', revision: 1 })),
+    } as unknown as ReportsRepository;
+
+    const seeder = new ReportsPersonalSeederService(repo, txWithMedia);
+    expect(await seeder.ensurePersonalDefaultReports(USER_ID)).toBe(true);
+    expect(lockReport).toHaveBeenCalledWith(expect.anything(), 'tpl-1');
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ ownerScope: 'report', ownerId: 'tpl-1' }),
+      }),
+    );
+    expect(createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({
+            ownerScope: 'report',
+            ownerId: 'rep-cloned-1',
+            fileId,
+            uploadedById: USER_ID,
+          }),
+        ],
+        skipDuplicates: true,
+      }),
+    );
   });
 });

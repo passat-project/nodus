@@ -12,7 +12,11 @@ import { computeDeltaPercent, type PeriodBounds } from '../../../core/ports/dash
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { Viewer } from '../access/task-visibility.js';
-import { buildClosedTimeWhere, type TimeEntriesAccessScope } from './tasks-dashboard-filters.js';
+import {
+  buildClosedTimeWhere,
+  buildTaskPlanRlsWhere,
+  type TimeEntriesAccessScope,
+} from './tasks-dashboard-filters.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
 
 /** Разрешает `scopeContext` (`project` / `portfolio`) в ограничение по `projectId[]` строго поверх RLS. */
@@ -175,10 +179,11 @@ export async function executeTasksExtendedMetric(params: {
   metric: string;
   taskWhere: Prisma.TaskWhereInput;
   timeWhere: Prisma.TimeEntryWhereInput;
+  timeAccess?: TimeEntriesAccessScope;
   bounds: PeriodBounds;
   generatedAt: string;
 }): Promise<WidgetQueryResult | null> {
-  const { prisma, metric, taskWhere, timeWhere, bounds, generatedAt } = params;
+  const { prisma, metric, taskWhere, timeWhere, timeAccess, bounds, generatedAt } = params;
 
   if (metric === 'tasks_plan_hours_total') {
     const agg = await prisma.task.aggregate({
@@ -199,19 +204,31 @@ export async function executeTasksExtendedMetric(params: {
   }
 
   if (metric === 'labor_plan_vs_fact') {
-    const grouped = await prisma.task.groupBy({
-      by: ['assigneeId'],
-      where: {
-        AND: [taskWhere, { OR: [{ plannedMinutes: { gt: 0 } }, { spentMinutes: { gt: 0 } }] }],
-      },
-      _sum: { plannedMinutes: true, spentMinutes: true },
-    });
-    if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
-    const sorted = grouped
-      .map((g): [string, { plan: number; fact: number }] => [
-        g.assigneeId,
-        { plan: g._sum.plannedMinutes ?? 0, fact: g._sum.spentMinutes ?? 0 },
-      ])
+    // Факт считается строго из `time_entries` поверх 4-уровневой RLS, план — по тому же контуру (#1843, I8).
+    const planWhere = buildTaskPlanRlsWhere(taskWhere, timeAccess);
+    const [planGrouped, factGrouped] = await Promise.all([
+      prisma.task.groupBy({
+        by: ['assigneeId'],
+        where: { AND: [planWhere, { plannedMinutes: { gt: 0 } }] },
+        _sum: { plannedMinutes: true },
+      }),
+      prisma.timeEntry.groupBy({
+        by: ['userId'],
+        where: timeWhere,
+        _sum: { minutes: true },
+      }),
+    ]);
+    const merged = new Map<string, { plan: number; fact: number }>();
+    for (const g of planGrouped) {
+      merged.set(g.assigneeId, { plan: g._sum.plannedMinutes ?? 0, fact: 0 });
+    }
+    for (const g of factGrouped) {
+      const cur = merged.get(g.userId) ?? { plan: 0, fact: 0 };
+      cur.fact += g._sum.minutes ?? 0;
+      merged.set(g.userId, cur);
+    }
+    if (merged.size === 0) return { status: 'empty', generatedAt, data: null };
+    const sorted = [...merged.entries()]
       .sort((a, b) => b[1].fact + b[1].plan - (a[1].fact + a[1].plan))
       .slice(0, 8);
     const refs = await params.profiles.findRefs(sorted.map(([id]) => id));

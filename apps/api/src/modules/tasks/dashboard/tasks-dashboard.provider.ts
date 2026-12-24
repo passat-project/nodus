@@ -41,8 +41,11 @@ import {
   executeTaskChartMetric,
 } from './tasks-dashboard-charts.provider.js';
 import {
+  TIME_ENTRY_METRICS,
   applyTaskCrossFilters,
   buildClosedTimeWhere,
+  needsSupervisedProjectsForBuilder,
+  needsSupervisedProjectsForDrilldown,
   type TimeEntriesAccessScope,
 } from './tasks-dashboard-filters.js';
 import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
@@ -138,11 +141,12 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       viewer,
       typeNames,
     } = await this.visibleWhere(actor, personalOnly ? 'mine' : 'all');
+    const needSupervised = !personalOnly && TIME_ENTRY_METRICS.has(query.metric);
     const [scopeProjectIds, supervisedProjectIds] = await Promise.all([
       resolveScopeProjectIds(query.scopeContext, actor, this.projectReader),
-      personalOnly
-        ? Promise.resolve<string[]>([])
-        : resolveSupervisedProjectIds(actor, viewer, this.projectReader),
+      needSupervised
+        ? resolveSupervisedProjectIds(actor, viewer, this.projectReader)
+        : Promise.resolve<string[]>([]),
     ]);
     const rbacWhere: Prisma.TaskWhereInput =
       scopeProjectIds !== null
@@ -197,6 +201,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       metric: query.metric,
       taskWhere: where,
       timeWhere: closedTimeFor(bounds.from, bounds.to),
+      timeAccess,
       bounds,
       generatedAt,
     });
@@ -271,11 +276,12 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
     const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
     const personalOnly = scopeContext?.kind === 'personal';
+    const needSupervised = !personalOnly && needsSupervisedProjectsForBuilder(query);
     const [scopeProjectIds, supervisedProjectIds] = await Promise.all([
       resolveScopeProjectIds(scopeContext, actor, this.projectReader),
-      personalOnly
-        ? Promise.resolve<string[]>([])
-        : resolveSupervisedProjectIds(actor, viewer, this.projectReader),
+      needSupervised
+        ? resolveSupervisedProjectIds(actor, viewer, this.projectReader)
+        : Promise.resolve<string[]>([]),
     ]);
     return executeTasksBuilder(
       this.prisma,
@@ -296,9 +302,9 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     const personalOnly = scopeContext?.kind === 'personal';
     const [scopeProjectIds, supervisedProjectIds] = await Promise.all([
       resolveScopeProjectIds(scopeContext, actor, this.projectReader),
-      personalOnly
-        ? Promise.resolve<string[]>([])
-        : resolveSupervisedProjectIds(actor, viewer, this.projectReader),
+      !personalOnly && needsSupervisedProjectsForDrilldown(body.query)
+        ? resolveSupervisedProjectIds(actor, viewer, this.projectReader)
+        : Promise.resolve<string[]>([]),
     ]);
     return executeTasksDrilldown(
       this.prisma,

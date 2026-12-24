@@ -8,8 +8,12 @@ import {
 } from '@nodus/contracts';
 
 import type { Prisma } from '../../generated/prisma/client.js';
+import {
+  cloneReportFileBindings,
+  extractDashboardMediaFileIds,
+} from '../../core/dashboard/dashboard-media.helper.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
-import { ReportsRepository } from './reports.repository.js';
+import { MAX_PERSONAL_REPORTS_PER_USER, ReportsRepository } from './reports.repository.js';
 
 const SEEDED_CACHE_MAX = 2_000;
 const DEFAULT_PERSONAL_TITLE = 'Мои трудозатраты';
@@ -52,48 +56,70 @@ export class ReportsPersonalSeederService {
         return false;
       }
 
-      const created = await this.txRunner.run(async (tx) => {
-        const claimed = await this.repo.claimPersonalSeed(tx, userId, code);
-        if (!claimed) return false;
+      const outcome = await this.txRunner.run<'created' | 'already_seeded' | 'quota_exceeded'>(
+        async (tx) => {
+          // Проверяем квоту личных отчётов (200) ДО фиксации метки посева (#1843).
+          if (typeof this.repo.countPersonalByOwnerLocked === 'function') {
+            const owned = await this.repo.countPersonalByOwnerLocked(tx, userId);
+            if (owned >= MAX_PERSONAL_REPORTS_PER_USER) return 'quota_exceeded';
+          }
+          const claimed = await this.repo.claimPersonalSeed(tx, userId, code);
+          if (!claimed) return 'already_seeded';
 
-        const tplRef = await this.repo.findReportBySystemCode(code, tx);
-        const tplRecord = tplRef ? await this.repo.findReportById(tplRef.id, tx) : null;
-        const tplDash = tplRecord
-          ? await this.repo.findDashboard('report', tplRecord.id, tx)
-          : null;
-        const parsed = tplDash ? dashboardDocumentSchema.safeParse(tplDash.document) : null;
-        const doc: DashboardDocumentV2 =
-          parsed && parsed.success
-            ? normalizeDashboardDocument(parsed.data)
-            : defaultPersonalLaborReportDocument();
+          const tplRef = await this.repo.findReportBySystemCode(code, tx);
+          // Берём лок шаблона ДО чтения его документа и клонирования `report_files` (порядок локов reports → dashboards).
+          if (tplRef && typeof this.repo.lockReport === 'function') {
+            await this.repo.lockReport(tx, tplRef.id);
+          }
+          const tplRecord = tplRef ? await this.repo.findReportById(tplRef.id, tx) : null;
+          const tplDash = tplRecord
+            ? await this.repo.findDashboard('report', tplRecord.id, tx)
+            : null;
+          const parsed = tplDash ? dashboardDocumentSchema.safeParse(tplDash.document) : null;
+          const doc: DashboardDocumentV2 =
+            parsed && parsed.success
+              ? normalizeDashboardDocument(parsed.data)
+              : defaultPersonalLaborReportDocument();
 
-        const report = await this.repo.createReport(
-          {
-            section: 'personal',
-            scopeKind: 'personal',
-            projectId: null,
-            portfolioId: null,
-            folderId: null,
-            ownerId: userId,
-            title: tplRecord?.title || DEFAULT_PERSONAL_TITLE,
-            description: tplRecord?.description || DEFAULT_PERSONAL_DESCRIPTION,
-            icon: tplRecord?.icon || 'clock',
-            isSystem: false,
-          },
-          tx,
-        );
-        await this.repo.upsertDashboard(tx, {
-          reportId: report.id,
-          schemaVersion: doc.schemaVersion,
-          revision: 1,
-          document: doc as unknown as Prisma.InputJsonValue,
-          updatedBy: userId,
-        });
-        return true;
-      });
+          const report = await this.repo.createReport(
+            {
+              section: 'personal',
+              scopeKind: 'personal',
+              projectId: null,
+              portfolioId: null,
+              folderId: null,
+              ownerId: userId,
+              title: tplRecord?.title || DEFAULT_PERSONAL_TITLE,
+              description: tplRecord?.description || DEFAULT_PERSONAL_DESCRIPTION,
+              icon: tplRecord?.icon || 'clock',
+              isSystem: false,
+            },
+            tx,
+          );
+          await this.repo.upsertDashboard(tx, {
+            reportId: report.id,
+            schemaVersion: doc.schemaVersion,
+            revision: 1,
+            document: doc as unknown as Prisma.InputJsonValue,
+            updatedBy: userId,
+          });
+          // Сохраняем ref-counting `report_files`, если администратор добавил изображения в системный шаблон.
+          if (tplRecord) {
+            await cloneReportFileBindings(
+              tx,
+              'report',
+              tplRecord.id,
+              report.id,
+              userId,
+              extractDashboardMediaFileIds(doc),
+            );
+          }
+          return 'created';
+        },
+      );
 
-      this.rememberSeeded(cacheKey);
-      return created;
+      if (outcome !== 'quota_exceeded') this.rememberSeeded(cacheKey);
+      return outcome === 'created';
     } catch (error) {
       // Никогда не роняем открытие «Моих отчётов», если таблица ещё не мигрирована или БД занята.
       this.logger.warn(

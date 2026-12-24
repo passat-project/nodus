@@ -14,8 +14,13 @@ import {
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
 import { buildBiEntitySchema } from '../../../core/lists/bi-query-sql.js';
-import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
+import {
+  resolvePeriodBounds,
+  resolveWeekBounds,
+  toCompanyDateBounds,
+} from '../../../core/ports/dashboard-period.js';
 import { visibleTasksSql, type Viewer } from '../access/task-visibility.js';
+import { TIME_ENTRY_METRICS } from './tasks-dashboard-filters.js';
 import {
   buildTasksSqlSpec,
   buildTimeEntriesSqlSpec,
@@ -134,7 +139,7 @@ export async function executeTasksBuilder(
 
   if (bq?.entity === 'time_entries') {
     const allTasksRbac = buildTasksRbacSql(viewer, visibleTypeIds, scopeProjectIds, 'all');
-    const spec = buildTimeEntriesSqlSpec();
+    const spec = buildTimeEntriesSqlSpec(viewer.hiddenProjectIds);
     const teRbac = buildTimeEntriesRbacSql(
       viewer,
       allTasksRbac,
@@ -152,7 +157,11 @@ export async function executeTasksBuilder(
     personalOnly ? 'mine' : 'all',
   );
   const cfDefs = await loadTaskCfDefs(prisma);
-  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds);
+  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds, {
+    viewer,
+    supervisedProjectIds,
+    personalOnly,
+  });
   return executeBiBuilderQuery(prisma, query, spec, rbacSql, bounds);
 }
 
@@ -174,11 +183,16 @@ export async function executeTasksDrilldown(
         : undefined;
   const period = 'period' in body.query ? body.query.period : '30d';
   const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
-  const bounds = resolvePeriodBounds(period, new Date(), customRange);
+  const filters = 'filters' in body.query ? body.query.filters : undefined;
+  const bounds = filters?.weekStart
+    ? resolveWeekBounds(filters.weekStart)
+    : resolvePeriodBounds(period, new Date(), customRange);
+  const isTimeEntriesPreset =
+    !bq && 'metric' in body.query && TIME_ENTRY_METRICS.has(body.query.metric);
 
-  if (bq?.entity === 'time_entries') {
+  if (bq?.entity === 'time_entries' || isTimeEntriesPreset) {
     const allTasksRbac = buildTasksRbacSql(viewer, visibleTypeIds, scopeProjectIds, 'all');
-    const spec = buildTimeEntriesSqlSpec();
+    const spec = buildTimeEntriesSqlSpec(viewer.hiddenProjectIds);
     const teRbac = buildTimeEntriesRbacSql(
       viewer,
       allTasksRbac,
@@ -187,9 +201,38 @@ export async function executeTasksDrilldown(
       personalOnly,
     );
     // В drill-down (`drilldownEntityKind = 'task'`) исключаем записи без `task_id`, чтобы не было пустой карточки.
-    return executeBiDrilldown(prisma, body, spec, teRbac, bounds, [
-      Prisma.sql`te."task_id" IS NOT NULL`,
-    ]);
+    const extra: Prisma.Sql[] = [Prisma.sql`te."task_id" IS NOT NULL`];
+    if (isTimeEntriesPreset && body.bucketKey) {
+      if (body.dimension === 'userId') {
+        extra.push(Prisma.sql`te."user_id"::text = ${body.bucketKey}`);
+      } else if (body.dimension === 'projectId') {
+        const hiddenSet = new Set(viewer.hiddenProjectIds.map((id) => id.toLowerCase()));
+        extra.push(
+          hiddenSet.has(body.bucketKey.toLowerCase())
+            ? Prisma.sql`false`
+            : Prisma.sql`COALESCE(te."project_id", t."project_id")::text = ${body.bucketKey}`,
+        );
+      } else if (body.dimension === 'departmentId') {
+        extra.push(
+          body.bucketKey === 'no-department'
+            ? Prisma.sql`u."department_id" IS NULL`
+            : Prisma.sql`u."department_id"::text = ${body.bucketKey}`,
+        );
+      } else if (body.dimension === 'weekStart') {
+        const weekBounds = resolveWeekBounds(body.bucketKey);
+        const dateBounds = toCompanyDateBounds(weekBounds.from, weekBounds.to);
+        if (dateBounds.from) {
+          const fromIso = dateBounds.from.toISOString().slice(0, 10);
+          const toIso = dateBounds.to.toISOString().slice(0, 10);
+          extra.push(Prisma.sql`te."date" >= ${fromIso}::date AND te."date" <= ${toIso}::date`);
+        }
+      } else if (body.dimension === 'taskStatus') {
+        extra.push(Prisma.sql`t."system_state" = ${body.bucketKey}`);
+      } else if (body.dimension === 'taskPriority') {
+        extra.push(Prisma.sql`t."priority" = ${body.bucketKey}`);
+      }
+    }
+    return executeBiDrilldown(prisma, body, spec, teRbac, bounds, extra);
   }
 
   const rbacSql = buildTasksRbacSql(
@@ -199,7 +242,11 @@ export async function executeTasksDrilldown(
     personalOnly ? 'mine' : 'all',
   );
   const cfDefs = await loadTaskCfDefs(prisma);
-  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds);
+  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds, {
+    viewer,
+    supervisedProjectIds,
+    personalOnly,
+  });
   const hasBuilderQuery = body.query.kind === 'pivot' || body.query.kind === 'table' || Boolean(bq);
   const extra: Prisma.Sql[] = [];
   if (!hasBuilderQuery && body.bucketKey) {
@@ -210,7 +257,12 @@ export async function executeTasksDrilldown(
     } else if (body.dimension === 'userId') {
       extra.push(Prisma.sql`t."assignee_id"::text = ${body.bucketKey}`);
     } else if (body.dimension === 'projectId') {
-      extra.push(Prisma.sql`t."project_id"::text = ${body.bucketKey}`);
+      const hiddenSet = new Set(viewer.hiddenProjectIds.map((id) => id.toLowerCase()));
+      extra.push(
+        hiddenSet.has(body.bucketKey.toLowerCase())
+          ? Prisma.sql`false`
+          : Prisma.sql`t."project_id"::text = ${body.bucketKey}`,
+      );
     }
   }
   return executeBiDrilldown(prisma, body, spec, rbacSql, bounds, extra);

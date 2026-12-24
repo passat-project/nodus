@@ -1,8 +1,45 @@
-import { Permission, type DashboardCrossFilters } from '@nodus/contracts';
+import { Permission, type DashboardCrossFilters, type WidgetQueryBody } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { toCompanyDateBounds } from '../../../core/ports/dashboard-period.js';
 import type { Viewer } from '../access/task-visibility.js';
+
+/** Готовые BI-метрики, читающие фактические списания `time_entries` (требуют 4-уровневую RLS и `supervisedProjectIds`, #1843). */
+export const TIME_ENTRY_METRICS: ReadonlySet<string> = new Set([
+  'labor_hours_total',
+  'labor_hours_trend',
+  'labor_by_user',
+  'overtime_by_user',
+  'projects_top_hours',
+  'department_load_vs_norm',
+  'labor_plan_vs_fact',
+]);
+
+/** Проверяет, нужен ли `resolveSupervisedProjectIds` для builder-запроса (`time_entries` или `tasks.spentHours`, #1843). */
+export function needsSupervisedProjectsForBuilder(query: WidgetQueryBody): boolean {
+  const bq =
+    query.kind === 'pivot' || query.kind === 'table'
+      ? query.builderQuery
+      : 'builderQuery' in query
+        ? query.builderQuery
+        : undefined;
+  if (!bq) return false;
+  if (bq.entity === 'time_entries') return true;
+  if (bq.entity !== 'tasks') return false;
+  if (bq.groupBy?.field === 'spentHours' || bq.seriesBy?.field === 'spentHours') return true;
+  if (bq.measures.some((m) => m.field === 'spentHours')) return true;
+  if (bq.columns?.includes('spentHours')) return true;
+  if (bq.where.some((c) => 'field' in c && String(c.field) === 'spentHours')) return true;
+  return false;
+}
+
+/** Проверяет, нужен ли `resolveSupervisedProjectIds` для drill-down по виджету (#1843). */
+export function needsSupervisedProjectsForDrilldown(query: WidgetQueryBody): boolean {
+  return (
+    needsSupervisedProjectsForBuilder(query) ||
+    ('metric' in query && TIME_ENTRY_METRICS.has(query.metric))
+  );
+}
 
 /** Контекст 4-уровневой видимости списаний времени `time_entries` (Harvest/Tempo/Clockify, #1843). */
 export interface TimeEntriesAccessScope {
@@ -132,4 +169,30 @@ export function buildClosedTimeWhere(
   if (ownership) andParts.push(ownership);
 
   return { AND: andParts };
+}
+
+/**
+ * Ограничивает плановые задачи в метрике `labor_plan_vs_fact` тем же 4-уровневым
+ * контуром, что и фактические списания `time_entries` (#1843, I8):
+ * при `personalOnly` — строго исполнитель `viewer.id`, без `task.view_all` —
+ * свои/подчинённые задачи или управляемые проекты (ГИП/помощник).
+ */
+export function buildTaskPlanRlsWhere(
+  taskWhere: Prisma.TaskWhereInput,
+  access?: TimeEntriesAccessScope,
+): Prisma.TaskWhereInput {
+  if (!access) return taskWhere;
+  if (access.personalOnly) {
+    return { AND: [taskWhere, { assigneeId: access.viewer.id }] };
+  }
+  if (access.viewer.permissions.includes(Permission.TASK_VIEW_ALL)) {
+    return taskWhere;
+  }
+  const allowedUserIds = [access.viewer.id, ...access.viewer.subordinateIds];
+  const branches: Prisma.TaskWhereInput[] = [{ assigneeId: { in: allowedUserIds } }];
+  if (access.supervisedProjectIds.length > 0) {
+    branches.push({ projectId: { in: [...access.supervisedProjectIds] } });
+  }
+  const ownership = branches.length === 1 ? branches[0]! : { OR: branches };
+  return { AND: [taskWhere, ownership] };
 }

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   Permission,
@@ -10,7 +11,9 @@ import {
   type ReportTreeResponse,
 } from '@nodus/contracts';
 
+import { reportKeys } from '../../../shared/api/reports-keys.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useUpdateReportShares } from '../api/reports-queries.js';
 import { ReportsWorkspacePage } from './reports-workspace-page.js';
 
 const mockApi = vi.fn();
@@ -185,15 +188,26 @@ describe('ReportsWorkspacePage (#1466)', () => {
       canCreateFolder: true,
       canCreateReport: true,
     };
-    const detail: ReportDetail = {
+    let currentSharesCount = 0;
+    const makeDetail = (): ReportDetail => ({
       ...personalSummary,
+      sharesCount: currentSharesCount,
       revision: 1,
       document: personalTpl.document(),
-    };
+    });
     mockApi.mockImplementation(async (path: string) => {
       if (path.startsWith('/reports/tree')) return tree;
-      if (path === `/reports/${REPORT_ID}`) return detail;
+      if (path === `/reports/${REPORT_ID}/shares`) {
+        currentSharesCount = 1;
+        return {
+          reportId: REPORT_ID,
+          rules: [{ subjectKind: 'user', subjectId: 'u-colleague', level: 'view' }],
+        };
+      }
+      if (path === `/reports/${REPORT_ID}`) return makeDetail();
       if (path.startsWith('/reports?')) return { items: [personalSummary] };
+      if (path.startsWith('/workflows/types')) return [];
+      if (path.startsWith('/projects')) return { items: [] };
       if (path === '/reports/builder/schema') return { entities: [], registries: [] };
       if (path === '/home/sources') return { enabledSources: [], metrics: [], openChannels: [] };
       if (path.endsWith('/widgets/query')) {
@@ -216,6 +230,19 @@ describe('ReportsWorkspacePage (#1466)', () => {
     await waitFor(() => {
       expect(screen.getByText(ui.reports.header.onlyYouBadge)).toBeTruthy();
       expect(screen.getByText(ui.reports.header.personalScopeBadge)).toBeTruthy();
+    });
+
+    // Сохранение правила шаринга синхронно обновляет sharesCount в кэше детали и снимает бейдж «Только вы» без F5.
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: qc }, children);
+    const { result } = renderHook(() => useUpdateReportShares(), { wrapper });
+    await result.current.mutateAsync({
+      id: REPORT_ID,
+      body: { rules: [{ subjectKind: 'user', subjectId: 'u-colleague', level: 'view' }] },
+    });
+    expect(qc.getQueryData<ReportDetail>(reportKeys.detail(REPORT_ID))?.sharesCount).toBe(1);
+    await waitFor(() => {
+      expect(screen.queryByText(ui.reports.header.onlyYouBadge)).toBeNull();
     });
   });
 });

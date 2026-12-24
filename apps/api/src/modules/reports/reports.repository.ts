@@ -8,6 +8,9 @@ export type ReportRecord = Prisma.ReportGetPayload<{ include: { shares: true } }
 export type ReportFolderRecord = Prisma.ReportFolderGetPayload<object>;
 export type ReportShareRecord = Prisma.ReportShareGetPayload<object>;
 
+/** Максимум личных отчётов на одного сотрудника (общий лимит создания и автопосева, #1466, #1843). */
+export const MAX_PERSONAL_REPORTS_PER_USER = 200;
+
 /**
  * Единственная точка доступа к таблицам модуля «Отчёты» (`report_folders`, `reports`,
  * `report_shares`, `report_favorites`, `report_files` и `dashboards` со `scope = 'report'`, #1466).

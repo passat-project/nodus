@@ -75,7 +75,7 @@ export function ReportHeader({
 }: ReportHeaderProps) {
   const Icon = WIDGET_ICON_MAP[report.icon] ?? WIDGET_ICON_MAP.chart;
   const isPrivatePersonal =
-    report.section === 'personal' && !report.sharedWithMe && (report.sharesCount ?? 0) === 0;
+    report.section === 'personal' && !report.sharedWithMe && report.sharesCount === 0;
 
   return (
     <header className="@container flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 print:border-b-0">

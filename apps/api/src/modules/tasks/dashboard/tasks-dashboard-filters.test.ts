@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '@nodus/contracts';
 
 import { resolveWeekBounds } from '../../../core/ports/dashboard-period.js';
-import { applyTaskCrossFilters, buildClosedTimeWhere } from './tasks-dashboard-filters.js';
+import {
+  applyTaskCrossFilters,
+  buildClosedTimeWhere,
+  buildTaskPlanRlsWhere,
+  needsSupervisedProjectsForBuilder,
+} from './tasks-dashboard-filters.js';
+import { executeTasksExtendedMetric } from './tasks-dashboard-metrics.provider.js';
 import { TasksDashboardProvider } from './tasks-dashboard.provider.js';
 
 /** Юнит-тесты кросс-фильтров задач, трудозатрат, отделов и недель (#1201, I8). */
@@ -161,5 +167,93 @@ describe('tasks-dashboard-filters (#1201)', () => {
     expect(serialized).toContain('type-arch-pub');
     expect(serialized).toContain('type-arch-role-ok');
     expect(serialized).not.toContain('type-arch-hidden');
+  });
+
+  it('needsSupervisedProjectsForBuilder пропускает обычные запросы tasks и включает только time_entries / spentHours (#1843)', () => {
+    expect(
+      needsSupervisedProjectsForBuilder({
+        kind: 'table',
+        period: '30d',
+        limit: 10,
+        builderQuery: {
+          entity: 'tasks',
+          measures: [{ fn: 'count' }],
+          columns: ['title', 'status'],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      needsSupervisedProjectsForBuilder({
+        kind: 'table',
+        period: '30d',
+        limit: 10,
+        builderQuery: {
+          entity: 'tasks',
+          measures: [{ fn: 'count' }],
+          columns: ['title', 'spentHours'],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+        },
+      }),
+    ).toBe(true);
+    expect(
+      needsSupervisedProjectsForBuilder({
+        kind: 'chart',
+        source: 'tasks',
+        metric: 'labor_by_user',
+        period: '30d',
+        builderQuery: {
+          entity: 'time_entries',
+          groupBy: { field: 'date' },
+          measures: [{ fn: 'sum', field: 'minutes' }],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it('labor_plan_vs_fact считает факт из time_entries с 4-уровневой RLS и ограничивает план по buildTaskPlanRlsWhere (#1843)', async () => {
+    const taskGroupBy = vi
+      .fn()
+      .mockResolvedValue([{ assigneeId: 'u-self', _sum: { plannedMinutes: 240 } }]);
+    const timeGroupBy = vi.fn().mockResolvedValue([{ userId: 'u-self', _sum: { minutes: 180 } }]);
+    const access = {
+      viewer: {
+        id: 'u-self',
+        permissions: [],
+        subordinateIds: [],
+        visibleProjectIds: ['p-open'],
+        hiddenProjectIds: [],
+      },
+      supervisedProjectIds: [],
+      personalOnly: true,
+    };
+    const planWhere = buildTaskPlanRlsWhere({ deletedAt: null }, access);
+    expect(JSON.stringify(planWhere)).toContain('"assigneeId":"u-self"');
+
+    const res = await executeTasksExtendedMetric({
+      prisma: { task: { groupBy: taskGroupBy }, timeEntry: { groupBy: timeGroupBy } } as never,
+      profiles: {
+        findRefs: vi.fn().mockResolvedValue([{ id: 'u-self', displayName: 'Сотрудник' }]),
+      } as never,
+      metric: 'labor_plan_vs_fact',
+      taskWhere: { deletedAt: null },
+      timeWhere: { userId: 'u-self' },
+      timeAccess: access,
+      bounds: resolveWeekBounds('2026-12-21'),
+      generatedAt: '2026-12-24T10:00:00.000Z',
+    });
+
+    expect(res?.status).toBe('ok');
+    expect(timeGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ by: ['userId'], where: { userId: 'u-self' } }),
+    );
+    expect(JSON.stringify(taskGroupBy.mock.calls[0]?.[0])).toContain('"assigneeId":"u-self"');
   });
 });
