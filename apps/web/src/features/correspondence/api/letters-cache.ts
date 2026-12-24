@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import type {
   ExecuteLetterTransitionResult,
   ExecuteTransitionBody,
@@ -16,24 +16,41 @@ import { mapLetterInPages, type LettersPages } from '../../../shared/api/letters
 /** Кэш писем (#55): строка из карточки, правка/удаление во всех списках,
  *  разбор ошибок регистрации по `ErrorCode` (не по тексту). */
 
-/** Снимок строки письма во всех списках (точечный откат, patterns.md:108).
- *  При параллельных мутациях снапшот всех списков затирает чужие изменения —
- *  поэтому onError восстанавливает ТОЛЬКО свою строку через syncLetterInLists. */
-export function snapshotLetterInList(queryClient: QueryClient, id: string): LetterListItem | null {
+/** Точечный снимок строки письма в конкретном кэшированном списке. */
+export interface LetterListEntrySnapshot {
+  queryKey: QueryKey;
+  pageIndex: number;
+  itemIndex: number;
+  item: LetterListItem;
+}
+
+/** Снимки строки письма по всем кэшированным спискам, в которых она присутствовала. */
+export type LetterListsSnapshot = LetterListEntrySnapshot[];
+
+/** Снимок строки письма по точным `QueryKey` всех списков, где она была (patterns.md:108).
+ *  При откате ошибки запись возвращается строго в исходные списки и на своё место,
+ *  не засоряя отфильтрованные списки и не затирая параллельные мутации других писем. */
+export function snapshotLetterLists(queryClient: QueryClient, id: string): LetterListsSnapshot {
+  const snapshots: LetterListsSnapshot = [];
   const allQueries = queryClient.getQueriesData<LettersPages>({
     queryKey: lettersKeys.lists(),
   });
-  for (const [, data] of allQueries) {
+  for (const [queryKey, data] of allQueries) {
     if (!data) continue;
-    for (const page of data.pages) {
-      for (const item of page.items) {
-        if (item.id === id) return item;
+    for (let pageIndex = 0; pageIndex < data.pages.length; pageIndex += 1) {
+      const page = data.pages[pageIndex];
+      if (!page) continue;
+      const itemIndex = page.items.findIndex((item) => item.id === id);
+      if (itemIndex !== -1) {
+        snapshots.push({ queryKey, pageIndex, itemIndex, item: page.items[itemIndex]! });
+        break;
       }
     }
   }
-  return null;
+  return snapshots;
 }
 
+/** Преобразует детальную карточку письма в строку списка с сохранением атрибутов и формул. */
 export function listItemOf(letter: LetterDetail): LetterListItem {
   return {
     id: letter.id,
@@ -73,7 +90,24 @@ export function listItemOf(letter: LetterDetail): LetterListItem {
     // Карточку открыли — письмо просмотрено (карточка всегда «я открывал»).
     viewed: letter.viewed,
     confidential: letter.confidential,
+    ...(letter.customFields !== undefined ? { customFields: letter.customFields } : {}),
+    ...(letter.customFieldRefs !== undefined ? { customFieldRefs: letter.customFieldRefs } : {}),
+    ...(letter.customFieldFormulas !== undefined
+      ? { customFieldFormulas: letter.customFieldFormulas }
+      : {}),
+    ...(letter.requiresMyAction !== undefined ? { requiresMyAction: letter.requiresMyAction } : {}),
+    ...(letter.hasUnreadChat !== undefined ? { hasUnreadChat: letter.hasUnreadChat } : {}),
   };
+}
+
+/** Мержит свежую строку из карточки поверх прежней строки списка, сохраняя list-only поля
+ *  (`requiresMyAction`, `hasUnreadChat` и др.), если они отсутствуют (`undefined`) в `next`. */
+function mergeListItem(prev: LetterListItem, next: LetterListItem): LetterListItem {
+  const merged: Record<string, unknown> = { ...prev };
+  for (const [key, value] of Object.entries(next)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged as LetterListItem;
 }
 
 /** Вкладка, которой принадлежит письмо (null — ни одной: входящее закрыто без регистрации). */
@@ -86,8 +120,8 @@ export function boxOfLetter(
   return letter.stage.systemState === 'backlog' ? 'new' : null;
 }
 
-/** Письмо во всех списках: строка обновляется, а где вкладка больше не
- *  совпадает (зарегистрировали из «Новых») — уходит из списка. */
+/** Письмо во всех списках: строка обновляется с сохранением list-only полей, а где вкладка
+ *  больше не совпадает (зарегистрировали из «Новых») — уходит из списка. */
 export function syncLetterInLists(
   queryClient: QueryClient,
   id: string,
@@ -98,48 +132,39 @@ export function syncLetterInLists(
   })) {
     const box = key[2] as LetterBox | 'registered';
     queryClient.setQueryData<LettersPages>(key, (data) =>
-      mapLetterInPages(data, id, () => {
+      mapLetterInPages(data, id, (prev) => {
         if (!next) return null;
-        const own = boxOfLetter(next);
-        const fits = box === 'registered' ? next.registeredAt !== null : own === box;
-        return fits ? next : null;
+        const merged = mergeListItem(prev, next);
+        const own = boxOfLetter(merged);
+        const fits = box === 'registered' ? merged.registeredAt !== null : own === box;
+        return fits ? merged : null;
       }),
     );
   }
 }
 
-/** Точечный откат: восстанавливает строку письма (или удаляет, если null)
- *  во всех списках. В отличие от syncLetterInLists, ДОБАВЛЯЕТ строку обратно,
- *  если она была удалена (#522 — mapLetterInPages не вставляет новые строки). */
+/** Точечный откат: восстанавливает строку письма строго в тех кэшированных списках
+ *  (`QueryKey`), из которых был снят снимок `snapshotLetterLists` (#522). */
 export function restoreLetterInLists(
   queryClient: QueryClient,
   id: string,
-  item: LetterListItem | null,
+  snapshot: LetterListsSnapshot | null,
 ) {
-  for (const [key] of queryClient.getQueriesData<LettersPages>({
-    queryKey: lettersKeys.lists(),
-  })) {
-    const box = key[2] as LetterBox | 'registered';
-    const current = queryClient.getQueryData<LettersPages>(key);
-    if (!current) continue;
-    const pages = current.pages.map((page) => ({
-      ...page,
-      items: page.items.filter((letter) => letter.id !== id),
-    }));
-    if (item) {
-      const own = boxOfLetter(item);
-      const fits = box === 'registered' ? item.registeredAt !== null : own === box;
-      if (fits) {
-        queryClient.setQueryData<LettersPages>(key, {
-          ...current,
-          pages: pages.map((page, index) =>
-            index === 0 ? { ...page, items: [item, ...page.items] } : page,
-          ),
-        });
-        continue;
-      }
-    }
-    queryClient.setQueryData<LettersPages>(key, { ...current, pages });
+  if (!snapshot || snapshot.length === 0) return;
+  for (const entry of snapshot) {
+    const current = queryClient.getQueryData<LettersPages>(entry.queryKey);
+    if (!current || current.pages.length === 0) continue;
+    const targetPageIndex = Math.min(entry.pageIndex, current.pages.length - 1);
+    const pages = current.pages.map((page, index) => {
+      const cleaned = page.items.filter((letter) => letter.id !== id);
+      if (index !== targetPageIndex) return { ...page, items: cleaned };
+      const insertAt = Math.min(entry.itemIndex, cleaned.length);
+      return {
+        ...page,
+        items: [...cleaned.slice(0, insertAt), entry.item, ...cleaned.slice(insertAt)],
+      };
+    });
+    queryClient.setQueryData<LettersPages>(entry.queryKey, { ...current, pages });
   }
 }
 

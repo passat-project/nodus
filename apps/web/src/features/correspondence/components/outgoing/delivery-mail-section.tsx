@@ -92,14 +92,26 @@ export function DeliveryMailSection({
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     sendableFiles.filter((a) => a.role === 'signed_scan' || a.role === 'main').map((a) => a.id),
   );
+  // Идентификатор последнего известного скана подписи: позволяет снять чекбокс без возврата.
+  const knownScanIdRef = useRef<string | null>(
+    sendableFiles.find((a) => a.role === 'signed_scan')?.id ?? null,
+  );
 
-  // При загрузке нового скана подписи прямо из окна — автоматически включаем его в отправку.
+  // При загрузке нового скана подписи включаем его один раз и вычищаем удалённые вложения.
   useEffect(() => {
+    const validIds = new Set(sendableFiles.map((a) => a.id));
     const scan = sendableFiles.find((a) => a.role === 'signed_scan');
-    if (scan && !selectedIds.includes(scan.id)) {
-      setSelectedIds((prev) => [scan.id, ...prev]);
-    }
-  }, [sendableFiles, selectedIds]);
+    const isNewScan = Boolean(scan && scan.id !== knownScanIdRef.current);
+    knownScanIdRef.current = scan?.id ?? null;
+
+    setSelectedIds((prev) => {
+      const pruned = prev.filter((id) => validIds.has(id));
+      if (isNewScan && scan && !pruned.includes(scan.id)) {
+        return [scan.id, ...pruned];
+      }
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [sendableFiles]);
 
   const totalBytes = useMemo(
     () =>

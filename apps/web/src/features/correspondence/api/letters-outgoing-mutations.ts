@@ -69,9 +69,9 @@ export function useUploadLetterAttachments(letterId: string) {
     },
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letterId) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letterId) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letterId) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letter.id) });
       listsStale(queryClient);
     },
     onError: (error) => toast.error(letterErrorText(error)),
@@ -89,9 +89,9 @@ export function useDeleteLetterAttachment(letterId: string) {
       }),
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letterId) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letterId) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letterId) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letter.id) });
       listsStale(queryClient);
     },
     onError: (error) => toast.error(letterErrorText(error)),

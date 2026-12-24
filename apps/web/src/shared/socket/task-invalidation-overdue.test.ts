@@ -85,4 +85,48 @@ describe('pushTaskKeys: обновление доски board:my_overdue без 
     });
     expect(keys).toEqual([]);
   });
+
+  it('task.updated с fields:["projectId"] при !onBoard обновляет открытый проектный канбан без nextCursor', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const projectBoard = tasksKeys.kanban('project:p-1');
+    client.setQueryData(kanbanColumnKey(projectBoard, 'st-1'), emptyPage);
+    client.setQueryData(kanbanColumnKey(regularBoard, 'system:active'), emptyPage);
+
+    const { batcher, keys } = recordingBatcher();
+    pushTaskKeys(batcher, client, TASK_EVENTS.UPDATED, {
+      taskId: 't-moved-in',
+      fields: ['projectId'],
+    });
+    expect(kanbanKeys(keys)).toEqual([JSON.stringify(kanbanColumnKey(projectBoard, 'st-1'))]);
+  });
+
+  it('task.updated с фильтруемыми полями при !onBoard обновляет доски с фильтром и поиском, но не реагирует на stageOrder', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const filteredBoard = tasksKeys.kanban('board:all_mine|flt:[{"priority":"high"}]');
+    const searchBoard = tasksKeys.kanban('board:all_mine', 'Смета');
+    client.setQueryData(kanbanColumnKey(filteredBoard, 'system:active'), emptyPage);
+    client.setQueryData(kanbanColumnKey(searchBoard, 'system:active'), emptyPage);
+    client.setQueryData(kanbanColumnKey(regularBoard, 'system:active'), emptyPage);
+
+    // Фильтруемое кастомное поле (cf.*) обновляет обе отфильтрованные доски, не трогая обычную.
+    const cf = recordingBatcher();
+    pushTaskKeys(cf.batcher, client, TASK_EVENTS.UPDATED, {
+      taskId: 't-matching-filter',
+      fields: ['cf.field-1'],
+    });
+    expect(kanbanKeys(cf.keys).sort()).toEqual(
+      [
+        JSON.stringify(kanbanColumnKey(filteredBoard, 'system:active')),
+        JSON.stringify(kanbanColumnKey(searchBoard, 'system:active')),
+      ].sort(),
+    );
+
+    // Смена порядка stageOrder не влияет на условия фильтра/поиска.
+    const order = recordingBatcher();
+    pushTaskKeys(order.batcher, client, TASK_EVENTS.UPDATED, {
+      taskId: 't-matching-filter',
+      fields: ['stageOrder'],
+    });
+    expect(kanbanKeys(order.keys)).toEqual([]);
+  });
 });

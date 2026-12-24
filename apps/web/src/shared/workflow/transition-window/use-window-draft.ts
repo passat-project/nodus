@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type {
   CustomFieldRef,
   CustomFieldValue,
@@ -184,6 +184,12 @@ export function useWindowDraft(
   );
 
   const patch = (next: Partial<WindowDraft>) => setDraft((prev) => ({ ...prev, ...next }));
+  /** Стабильный сеттер раздела «Регистрация» (безопасен в зависимостях `useEffect`). */
+  const setRegistration = useCallback(
+    (registration: LetterRegistrationInput | null) =>
+      setDraft((prev) => ({ ...prev, registration })),
+    [],
+  );
 
   return {
     draft,
@@ -191,7 +197,7 @@ export function useWindowDraft(
     setTime: (time: TimeEntryDraft) => patch({ time }),
     setResultText: (resultText: string) => patch({ resultText }),
     setComment: (comment: string) => patch({ comment }),
-    setRegistration: (registration: LetterRegistrationInput | null) => patch({ registration }),
+    setRegistration,
     setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
     setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
     setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),

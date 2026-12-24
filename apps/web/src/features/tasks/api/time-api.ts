@@ -140,17 +140,47 @@ export function timerElapsedSeconds(
   return Math.max(0, Math.floor((now - Date.parse(timer.startedAt)) / 1000));
 }
 
+/** Общий scope сериализует параллельные мутации таймера из разных виджетов. */
+const TIMER_MUTATION_SCOPE = { id: 'tasks-timer' } as const;
+
+/** Снапшот кэша таймера для отката ошибки без потери клиентского дрейфа `dataUpdatedAt`. */
+interface TimerSnapshot {
+  previous: RunningTimer | null;
+  previousUpdatedAt: number | undefined;
+}
+
+/** Снимает текущее состояние и метку обновления кэша таймера перед оптимистичной правкой. */
+function captureTimerSnapshot(queryClient: ReturnType<typeof useQueryClient>): TimerSnapshot {
+  return {
+    previous: queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null,
+    previousUpdatedAt: queryClient.getQueryState(tasksKeys.timer())?.dataUpdatedAt,
+  };
+}
+
+/** Восстанавливает прежнее состояние таймера с исходным `updatedAt`, чтобы табло не сбрасывалось в 00:00:00. */
+function restoreTimerSnapshot(
+  queryClient: ReturnType<typeof useQueryClient>,
+  context: TimerSnapshot | undefined,
+): void {
+  if (!context) return;
+  queryClient.setQueryData(
+    tasksKeys.timer(),
+    context.previous,
+    context.previousUpdatedAt ? { updatedAt: context.previousUpdatedAt } : undefined,
+  );
+}
+
 export function useStartTimer(taskId: string) {
   const queryClient = useQueryClient();
   const settle = useSettleTime();
   return useMutation({
+    scope: TIMER_MUTATION_SCOPE,
     mutationFn: () => api<RunningTimer>(`/tasks/${taskId}/timer/start`, { method: 'POST' }),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: tasksKeys.timer() });
-      const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
+      const snapshot = captureTimerSnapshot(queryClient);
       // Оптимистичный старт: кнопка/чип раскрываются с клика, без ожидания
-      // ответа; ошибка откатывает к previous. Деталь задачи в кэше есть
-      // всегда — кнопка живёт на её карточке; нет — ждём сервер как раньше.
+      // ответа; ошибка откатывает к previous с прежним dataUpdatedAt.
       const detail = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId));
       if (detail) {
         queryClient.setQueryData(tasksKeys.timer(), {
@@ -166,18 +196,19 @@ export function useStartTimer(taskId: string) {
           elapsedSeconds: 0,
         });
       }
-      return previous;
+      return snapshot;
     },
-    onSuccess: (timer, _vars, previous) => {
+    onSuccess: (timer, _vars, context) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       // Таймер один на сотрудника: прежний остановлен — его минуты записаны.
-      if (previous && previous.task.id !== taskId) {
-        if (!isMobileViewport()) toast.info(`${ui.tasks.timerSwitched}${previous.task.number}`);
-        settle(previous.task.id);
+      if (context?.previous && context.previous.task.id !== taskId) {
+        if (!isMobileViewport())
+          toast.info(`${ui.tasks.timerSwitched}${context.previous.task.number}`);
+        settle(context.previous.task.id);
       }
     },
-    onError: (error, _vars, previous) => {
-      queryClient.setQueryData(tasksKeys.timer(), previous);
+    onError: (error, _vars, context) => {
+      restoreTimerSnapshot(queryClient, context);
       toast.error(errorText(error));
     },
     onSettled: () => settle(taskId),
@@ -188,18 +219,19 @@ export function useStopTimer() {
   const queryClient = useQueryClient();
   const settle = useSettleTime();
   return useMutation({
+    scope: TIMER_MUTATION_SCOPE,
     mutationFn: () => api<void>('/tasks/timer/stop', { method: 'POST' }),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: tasksKeys.timer() });
-      const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
+      const snapshot = captureTimerSnapshot(queryClient);
       queryClient.setQueryData(tasksKeys.timer(), null);
-      return previous;
+      return snapshot;
     },
-    onError: (error, _vars, previous) => {
-      queryClient.setQueryData(tasksKeys.timer(), previous);
+    onError: (error, _vars, context) => {
+      restoreTimerSnapshot(queryClient, context);
       toast.error(errorText(error));
     },
-    onSettled: (_data, _error, _vars, previous) => settle(previous?.task.id),
+    onSettled: (_data, _error, _vars, context) => settle(context?.previous?.task.id),
   });
 }
 
@@ -217,23 +249,23 @@ function useSettleTimerToggle() {
 
 /** Пауза таймера (#1049): табло замирает на видимом числе с клика, плашка
  *  НЕ пропадает — из паузы выходят продолжением или остановкой. Ошибка
- *  откатывает к снапшоту. */
+ *  откатывает к снапшоту с сохранением `dataUpdatedAt`. */
 export function usePauseTimer() {
   const queryClient = useQueryClient();
   const settle = useSettleTimerToggle();
   return useMutation({
+    scope: TIMER_MUTATION_SCOPE,
     mutationFn: () => api<RunningTimer>('/tasks/timer/pause', { method: 'POST' }),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: tasksKeys.timer() });
-      const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
-      if (previous) {
+      const snapshot = captureTimerSnapshot(queryClient);
+      if (snapshot.previous) {
         const now = Date.now();
-        const dataUpdatedAt = queryClient.getQueryState(tasksKeys.timer())?.dataUpdatedAt ?? 0;
         // Заморозка на том числе, что видит пользователь: без пересчёта
         // табло «прыгало» бы назад на серверную базу ответа (#1049).
-        const frozen = timerElapsedSeconds(previous, dataUpdatedAt, now);
+        const frozen = timerElapsedSeconds(snapshot.previous, snapshot.previousUpdatedAt ?? 0, now);
         queryClient.setQueryData<RunningTimer>(tasksKeys.timer(), {
-          ...previous,
+          ...snapshot.previous,
           state: 'paused',
           pausedAt: new Date(now).toISOString(),
           elapsedSeconds: frozen,
@@ -242,18 +274,18 @@ export function usePauseTimer() {
           accumulatedSeconds: frozen,
         });
       }
-      return previous;
+      return snapshot;
     },
     onSuccess: (timer) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       // На мобильном статус виден на самой капсуле/кнопке — лишние тосты снизу отключены (#1283).
       if (!isMobileViewport()) toast.success(ui.tasks.timerPaused);
     },
-    onError: (error, _vars, previous) => {
-      queryClient.setQueryData(tasksKeys.timer(), previous);
+    onError: (error, _vars, context) => {
+      restoreTimerSnapshot(queryClient, context);
       toast.error(errorText(error));
     },
-    onSettled: (_data, _error, _vars, previous) => settle(previous?.task.id),
+    onSettled: (_data, _error, _vars, context) => settle(context?.previous?.task.id),
   });
 }
 
@@ -263,30 +295,31 @@ export function useResumeTimer() {
   const queryClient = useQueryClient();
   const settle = useSettleTimerToggle();
   return useMutation({
+    scope: TIMER_MUTATION_SCOPE,
     mutationFn: () => api<RunningTimer>('/tasks/timer/resume', { method: 'POST' }),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: tasksKeys.timer() });
-      const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
-      if (previous) {
+      const snapshot = captureTimerSnapshot(queryClient);
+      if (snapshot.previous) {
         const now = Date.now();
         queryClient.setQueryData<RunningTimer>(tasksKeys.timer(), {
-          ...previous,
+          ...snapshot.previous,
           state: 'running',
           pausedAt: null,
           // Новый рабочий сегмент — с момента клика (как сделает сервер).
           startedAt: new Date(now).toISOString(),
         });
       }
-      return previous;
+      return snapshot;
     },
     onSuccess: (timer) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       if (!isMobileViewport()) toast.success(ui.tasks.timerResumed);
     },
-    onError: (error, _vars, previous) => {
-      queryClient.setQueryData(tasksKeys.timer(), previous);
+    onError: (error, _vars, context) => {
+      restoreTimerSnapshot(queryClient, context);
       toast.error(errorText(error));
     },
-    onSettled: (_data, _error, _vars, previous) => settle(previous?.task.id),
+    onSettled: (_data, _error, _vars, context) => settle(context?.previous?.task.id),
   });
 }

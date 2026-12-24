@@ -112,7 +112,13 @@ export function invalidateAfterReconnect(queryClient: QueryClient): void {
   invalidateConversationLists(queryClient);
   invalidateOpenConversations(queryClient);
   void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-  void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+  // Догон активных кэшей задач после обрыва WS без шторма неактивных экранов (`refetchType: 'active'`).
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.timer(), refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.counters(), refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.stages(), refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.listPages(), refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.kanbanAll(), refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.detailsAll(), refetchType: 'active' });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });

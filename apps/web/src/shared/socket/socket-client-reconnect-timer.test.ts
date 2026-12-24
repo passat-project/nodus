@@ -57,13 +57,37 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
     vi.advanceTimersByTime(6_500);
     expect(invalidate).not.toHaveBeenCalled();
 
-    // Повторный connect (реконнект после разрыва) сглаживается джиттером до 6 с и перечитывает таймер.
+    // Повторный connect (реконнект после разрыва) сглаживается джиттером до 6 с
+    // и перечитывает активные кэши задач (без шторма неактивных) и таймер.
     handlers.get('connect')!();
     vi.advanceTimersByTime(6_500);
     const keys = invalidate.mock.calls.map(
       (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
     );
-    expect(keys).toContainEqual(tasksKeys.timer());
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.timer(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.counters(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.stages(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.listPages(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.kanbanAll(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.detailsAll(),
+      refetchType: 'active',
+    });
     expect(keys).toContainEqual(absencesKeys.current());
     expect(keys).toContainEqual(absencesKeys.windows());
     expect(keys).toContainEqual(absencesKeys.counters());

@@ -4,43 +4,42 @@ import type { TaskListItem } from '@nodus/contracts';
 import { registerSessionReset } from '../session-reset.js';
 
 /**
- * Оверлей досок (#1051): правки строки задачи поверх ЛОКАЛЬНОГО состояния
+ * Оверлей досок (#1051): стек правок строки задачи поверх ЛОКАЛЬНОГО состояния
  * борда. Борд канбана живёт в `useState` движка и иначе узнаёт о правках
  * только из перезапрошенных страниц колонок (сеть): имя и приоритет на
  * карточке отставали от карточки задачи на два круга.
  *
- * Два вида записей:
- * - патч полей (`publishTaskPatch`) — оптимистичная правка: накладывается на
- *   ту строку, что уже лежит в борде, в том числе на карточку, догруженную
- *   sentinel-ом (её нет ни в одном кэше). Строку целиком оверлей не приносит:
- *   в кэше журнала задача могла остаться в прежней колонке, и цельная строка
- *   уводила карточку обратно;
- * - строка сервера (`publishTaskItem`) — ответ мутации: заменяет поля карточки.
- * Размещение (колонка, личная колонка) всегда остаётся за бордом и страницами
- * колонок — оверлей не может вернуть карточку в прежнюю колонку, пока перенос
- * в полёте.
+ * Слои хранятся стеком по `taskId` (`Map<taskId, OverlayLayer[]>`) с
+ * уникальным `tokenId` на каждую мутацию:
+ * - патч полей (`publishTaskPatch`) добавляет оптимистичный слой;
+ * - подтверждение (`confirmTaskOverlay` / `publishTaskItem` с токеном)
+ *   переводит конкретный слой в `optimistic: false`, не затрагивая соседние
+ *   параллельные мутации;
+ * - откат ошибки (`restoreTaskOverlay`) удаляет ТОЛЬКО слой своего `tokenId`,
+ *   поэтому падение второй мутации не откатывает первую и не возвращает её в
+ *   `optimistic: true`.
  *
- * Запись живёт, пока свежая страница колонки не принесёт задачу (доска
- * вызывает `consumeTaskItems`). Оптимистичную запись свежая страница НЕ
- * снимает: перезапрос, летящий во время мутации, вернул старое значение — оно
- * не должно мигнуть. Ответ сервера заменяет оптимистичную запись, ошибка
- * мутации возвращает прежнюю (`restoreTaskOverlay`).
+ * При композиции подтверждённые слои (`optimistic: false`) применяются раньше
+ * оптимистичных (`optimistic: true`), а размещение (колонка, личная колонка)
+ * всегда остаётся за бордом. Свежая страница колонки (`consumeTaskItems`)
+ * снимает только подтверждённые слои, оставляя активные оптимистичные.
  */
 export type TaskFacePatch = Partial<TaskListItem>;
 
-type OverlayEntry =
-  | { kind: 'patch'; patch: TaskFacePatch; optimistic: boolean }
-  | { kind: 'row'; task: TaskListItem };
+type OverlayLayer =
+  | { tokenId: number; kind: 'patch'; patch: TaskFacePatch; optimistic: boolean }
+  | { tokenId: number; kind: 'row'; task: TaskListItem; optimistic: false };
 
-/** Прежняя запись задачи — для отката (`restoreTaskOverlay`). */
+/** Идентификатор слоя оверлея — для подтверждения или точечного отката мутации. */
 export interface OverlayToken {
   readonly id: string;
-  readonly entry: OverlayEntry | undefined;
+  readonly tokenId: number;
 }
 
-const entries = new Map<string, OverlayEntry>();
+const layersByTask = new Map<string, OverlayLayer[]>();
 const listeners = new Set<() => void>();
 let version = 0;
+let nextTokenId = 0;
 
 function bump(): void {
   version += 1;
@@ -54,57 +53,108 @@ const subscribe = (listener: () => void) => {
 };
 const getSnapshot = () => version;
 
-function replace(id: string, entry: OverlayEntry): OverlayToken {
-  const previous = entries.get(id);
-  entries.set(id, entry);
-  bump();
-  return { id, entry: previous };
+/** Дополняет патч меткой `updatedAt`, чтобы карточка сразу поднялась в колонке (#438). */
+function stampPatch(patch: TaskFacePatch): TaskFacePatch {
+  return patch.updatedAt ? patch : { ...patch, updatedAt: new Date().toISOString() };
 }
 
-/** Патч полей строки на досках; `optimistic = false` — итоговое значение без
- *  ответа сервера (сервер вернул не строку задачи, а часть: пункт чек-листа):
- *  такую запись снимает следующая свежая страница колонки. */
+/** Патч полей строки на досках: `optimistic = true` добавляет новый слой в стек,
+ *  `optimistic = false` без токена фиксирует итоговый подтверждённый слой. */
 export function publishTaskPatch(
   taskId: string,
   patch: TaskFacePatch,
   optimistic = true,
 ): OverlayToken {
-  // Любая правка задачи освежает её активность, чтобы карточка сразу
-  // поднялась наверх колонки канбана, не дожидаясь круга по сети (#438).
-  const stamped: TaskFacePatch = patch.updatedAt
-    ? patch
-    : { ...patch, updatedAt: new Date().toISOString() };
-  return replace(taskId, { kind: 'patch', patch: stamped, optimistic });
+  const tokenId = ++nextTokenId;
+  const layer: OverlayLayer = { tokenId, kind: 'patch', patch: stampPatch(patch), optimistic };
+  if (optimistic) {
+    const existing = layersByTask.get(taskId);
+    layersByTask.set(taskId, existing ? [...existing, layer] : [layer]);
+  } else {
+    layersByTask.set(taskId, [layer]);
+  }
+  bump();
+  return { id: taskId, tokenId };
 }
 
-/** Строка сервера (ответ мутации) — во все доски, где задача лежит. */
-export function publishTaskItem(task: TaskListItem): OverlayToken {
-  const current = entries.get(task.id);
-  if (current?.kind === 'row' && current.task === task) return { id: task.id, entry: current };
-  return replace(task.id, { kind: 'row', task });
-}
-
-/** Откат: вернуть прежнюю запись (или её отсутствие). */
-export function restoreTaskOverlay(token: OverlayToken | undefined): void {
+/** Переводит конкретный оптимистичный слой в подтверждённый (`optimistic: false`),
+ *  который `consumeTaskItems` снимет после свежей серверной страницы. */
+export function confirmTaskOverlay(token: OverlayToken | undefined, patch?: TaskFacePatch): void {
   if (!token) return;
-  if (token.entry) entries.set(token.id, token.entry);
-  else entries.delete(token.id);
+  const layers = layersByTask.get(token.id);
+  if (!layers) return;
+  const idx = layers.findIndex((layer) => layer.tokenId === token.tokenId);
+  if (idx < 0) return;
+  const current = layers[idx]!;
+  const nextLayer: OverlayLayer =
+    patch !== undefined
+      ? { tokenId: token.tokenId, kind: 'patch', patch: stampPatch(patch), optimistic: false }
+      : current.kind === 'patch'
+        ? { ...current, optimistic: false }
+        : current;
+  const next = [...layers];
+  next[idx] = nextLayer;
+  layersByTask.set(token.id, next);
   bump();
 }
 
-/** Серверские страницы пришли в борд — их записи оверлея больше не нужны. */
+/** Строка сервера (ответ мутации) — во все доски, где задача лежит. При передаче
+ *  `token` заменяет только слой этой мутации, сохраняя параллельные оптимистичные слои. */
+export function publishTaskItem(task: TaskListItem, token?: OverlayToken): OverlayToken {
+  if (token) {
+    const layers = layersByTask.get(token.id);
+    if (!layers || token.id !== task.id) return token;
+    const idx = layers.findIndex((layer) => layer.tokenId === token.tokenId);
+    if (idx < 0) return token;
+    const next = [...layers];
+    next[idx] = { tokenId: token.tokenId, kind: 'row', task, optimistic: false };
+    layersByTask.set(task.id, next);
+    bump();
+    return token;
+  }
+  const existing = layersByTask.get(task.id);
+  if (existing?.length === 1 && existing[0]?.kind === 'row' && existing[0].task === task) {
+    return { id: task.id, tokenId: existing[0].tokenId };
+  }
+  const tokenId = ++nextTokenId;
+  const rowLayer: OverlayLayer = { tokenId, kind: 'row', task, optimistic: false };
+  const activeOptimistic = existing?.filter((layer) => layer.optimistic) ?? [];
+  layersByTask.set(task.id, [rowLayer, ...activeOptimistic]);
+  bump();
+  return { id: task.id, tokenId };
+}
+
+/** Точечный откат: удаляет только слой указанного `token`, не затрагивая
+ *  параллельные мутации той же задачи. */
+export function restoreTaskOverlay(token: OverlayToken | undefined): void {
+  if (!token) return;
+  const layers = layersByTask.get(token.id);
+  if (!layers) return;
+  const next = layers.filter((layer) => layer.tokenId !== token.tokenId);
+  if (next.length === layers.length) return;
+  if (next.length === 0) layersByTask.delete(token.id);
+  else layersByTask.set(token.id, next);
+  bump();
+}
+
+/** Серверные страницы пришли в борд — подтверждённые слои больше не нужны,
+ *  а активные оптимистичные слои сохраняются до ответа своих мутаций. */
 export function consumeTaskItems(ids: Iterable<string>): void {
   let changed = false;
   for (const id of ids) {
-    const entry = entries.get(id);
-    const optimistic = entry?.kind === 'patch' && entry.optimistic;
-    if (entry && !optimistic && entries.delete(id)) changed = true;
+    const layers = layersByTask.get(id);
+    if (!layers) continue;
+    const remaining = layers.filter((layer) => layer.optimistic);
+    if (remaining.length === layers.length) continue;
+    changed = true;
+    if (remaining.length === 0) layersByTask.delete(id);
+    else layersByTask.set(id, remaining);
   }
   if (changed) bump();
 }
 
 export function hasTaskOverlay(id: string): boolean {
-  return entries.has(id);
+  return layersByTask.has(id);
 }
 
 /** Версия оверлея: подписка доски (ре-рендер только на реальную публикацию). */
@@ -112,23 +162,40 @@ export function useTaskOverlayVersion(): number {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-/** Чистое применение: борд + оверлей (та же ссылка, когда накладывать нечего). */
+/** Применяет один слой к строке задачи, сохраняя размещение колонки за бордом. */
+function applyLayer(
+  task: TaskListItem,
+  layer: OverlayLayer,
+  placement: Pick<TaskListItem, 'stage' | 'personalStageId'>,
+): TaskListItem {
+  return layer.kind === 'patch'
+    ? { ...task, ...layer.patch, ...placement }
+    : { ...layer.task, ...placement };
+}
+
+/** Чистое применение: борд + стек слоёв оверлея (та же ссылка, когда накладывать нечего). */
 export function applyTaskOverlay(items: readonly TaskListItem[]): TaskListItem[] {
-  if (entries.size === 0) return items as TaskListItem[];
+  if (layersByTask.size === 0) return items as TaskListItem[];
   return items.map((task) => {
-    const entry = entries.get(task.id);
-    if (!entry) return task;
+    const layers = layersByTask.get(task.id);
+    if (!layers || layers.length === 0) return task;
     const placement = { stage: task.stage, personalStageId: task.personalStageId };
-    return entry.kind === 'patch'
-      ? { ...task, ...entry.patch, ...placement }
-      : { ...entry.task, ...placement };
+    let current = task;
+    // Сначала подтверждённые слои (база ответа сервера), поверх — оптимистичные.
+    for (const layer of layers) {
+      if (!layer.optimistic) current = applyLayer(current, layer, placement);
+    }
+    for (const layer of layers) {
+      if (layer.optimistic) current = applyLayer(current, layer, placement);
+    }
+    return current;
   });
 }
 
 /** Тесты; сессия — через `registerSessionReset` ниже. */
 export function resetTaskOverlay(): void {
-  if (entries.size === 0) return;
-  entries.clear();
+  if (layersByTask.size === 0) return;
+  layersByTask.clear();
   bump();
 }
 
