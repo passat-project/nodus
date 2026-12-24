@@ -161,15 +161,19 @@ export class TaskDeciderRecipients {
   }
 
   /** Видимость задачи для читателя-решающего: конфиденциальная — только
-   *  участники; секретный проект — только участники проекта. */
+   *  участники; секретный проект — дополнительно проверяется членство в проекте
+   *  конъюнктивно (AND, W3-07), без раннего возврата. */
   async visibleReader(
     tx: TransactionClient | undefined,
     task: DeciderTaskRow,
     userId: string,
   ): Promise<boolean> {
     if (task.confidential) {
-      if (userId === task.creatorId || userId === task.assigneeId) return true;
-      return (await this.repository.participantIds(task.id, tx)).includes(userId);
+      const isDirect =
+        userId === task.creatorId ||
+        userId === task.assigneeId ||
+        (await this.repository.participantIds(task.id, tx)).includes(userId);
+      if (!isDirect) return false;
     }
     if (!task.projectId) return true;
     // Передаём `tx`, чтобы видеть незакоммиченный секретный проект (схема работ); fail-closed при null (#1616).
@@ -180,28 +184,30 @@ export class TaskDeciderRecipients {
     return Object.keys(roles).length > 0;
   }
 
-  /** Адресаты уведомлений — те же гейты, что у видимости (без утечек). */
+  /** Адресаты уведомлений — те же гейты, что у видимости (AND для confidential и секретного проекта, W3-07). */
   private async filterVisibleRecipients(
     tx: TransactionClient | undefined,
     task: DeciderTaskRow,
     ids: readonly string[],
   ): Promise<string[]> {
     if (ids.length === 0) return [];
+    let filtered = [...ids];
     if (task.confidential) {
       const allowed = new Set([
         task.creatorId,
         task.assigneeId,
         ...(await this.repository.participantIds(task.id, tx)),
       ]);
-      return ids.filter((id) => allowed.has(id));
+      filtered = filtered.filter((id) => allowed.has(id));
+      if (filtered.length === 0) return [];
     }
-    if (!task.projectId) return [...ids];
+    if (!task.projectId) return filtered;
     // Передаём `tx` + fail-closed: незакоммиченный или недоступный проект не пропускает внешних решающих (#1616).
     const visibility = await this.projects.visibilityOf(task.projectId, tx);
-    if (visibility === 'open') return [...ids];
+    if (visibility === 'open') return filtered;
     if (visibility !== 'secret') return [];
     const allowed = new Set(await this.projects.usersWithRoles(task.projectId, PROJECT_ROLES, tx));
-    return ids.filter((id) => allowed.has(id));
+    return filtered.filter((id) => allowed.has(id));
   }
 }
 

@@ -11,6 +11,10 @@ import {
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
 import { actorRoles, taskAccess } from './task-access.js';
@@ -27,8 +31,8 @@ import { ViewerResolver, visibleTasksWhere } from './task-visibility.js';
  *   закрытии задачи, и при снятии соисполнителя с сохранённой видимостью;
  * - `deny: true` при отсутствии видимой живой задачи перекрывает `FileObject.ownerId`
  *   (ушедший/чужой автор файла получает 404);
- * - `textDenied` / `isTextDenied`: fail-closed при удалённой/конфиденциальной задаче
- *   или задаче секретного проекта.
+ * - `textDenied` / `isTextDenied`: fail-closed при удалённой/конфиденциальной задаче,
+ *   задаче непубличного типа (`nonPublicTaskTypeIds`) или задаче секретного проекта.
  */
 @Injectable()
 export class TaskFileAccess implements FileAccessContributor {
@@ -43,6 +47,7 @@ export class TaskFileAccess implements FileAccessContributor {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() private readonly featureFlags?: FeatureFlagService,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
@@ -105,10 +110,18 @@ export class TaskFileAccess implements FileAccessContributor {
     if (unique.length === 0) return new Set();
     const links = await this.attachments.findAllByFileIdsForStorage(unique, tx);
     if (links.length === 0) return new Set();
+    const nonPublicTypeIds = await this.loadNonPublicTypeIds();
     const denied = new Set<string>();
     const projectIdsToCheck: string[] = [];
     for (const link of links) {
-      if (link.detachedAt !== null || link.task.deletedAt !== null || link.task.confidential) {
+      const isNonPublicType =
+        typeof link.task.typeId === 'string' && nonPublicTypeIds.has(link.task.typeId);
+      if (
+        link.detachedAt !== null ||
+        link.task.deletedAt !== null ||
+        link.task.confidential ||
+        isNonPublicType
+      ) {
         denied.add(link.fileId);
       } else if (link.task.projectId !== null) {
         projectIdsToCheck.push(link.task.projectId);
@@ -129,10 +142,25 @@ export class TaskFileAccess implements FileAccessContributor {
     return denied;
   }
 
+  /** Непубличные типы задач (`restricted` или `access.view !== null`, включая архивные). */
+  private async loadNonPublicTypeIds(): Promise<ReadonlySet<string>> {
+    const ids = this.catalog?.nonPublicTaskTypeIds
+      ? await this.catalog.nonPublicTaskTypeIds()
+      : this.catalog?.restrictedTaskTypeIds
+        ? await this.catalog.restrictedTaskTypeIds()
+        : [];
+    return new Set(ids);
+  }
+
   private async computeTextDenied(
     links: readonly {
       detachedAt: Date | null;
-      task: { deletedAt: Date | null; confidential: boolean; projectId: string | null };
+      task: {
+        deletedAt: Date | null;
+        confidential: boolean;
+        projectId: string | null;
+        typeId?: string;
+      };
     }[],
     tx?: TransactionClient,
   ): Promise<boolean> {
@@ -140,6 +168,15 @@ export class TaskFileAccess implements FileAccessContributor {
       links.some(
         (link) =>
           link.detachedAt !== null || link.task.deletedAt !== null || link.task.confidential,
+      )
+    ) {
+      return true;
+    }
+    const nonPublicTypeIds = await this.loadNonPublicTypeIds();
+    if (
+      nonPublicTypeIds.size > 0 &&
+      links.some(
+        (link) => typeof link.task.typeId === 'string' && nonPublicTypeIds.has(link.task.typeId),
       )
     ) {
       return true;

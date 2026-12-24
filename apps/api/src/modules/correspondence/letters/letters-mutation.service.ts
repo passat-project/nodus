@@ -19,10 +19,13 @@ import { companyDate } from '../../../core/time/company-time.js';
 import {
   canInviteLetterParticipants,
   canRegisterLetters,
-  canViewLetter,
   letterAccessOf,
 } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
+import {
+  TASK_ORIGIN_READER,
+  type TaskOriginReader,
+} from '../../tasks/ports/task-origin-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import {
   LetterAttachedRefsRepository,
@@ -38,8 +41,12 @@ import {
   registrationValuesOf,
 } from './letter-query-where.js';
 import {
+  assertConfidentialRemovalAllowed,
+  assertJoinableSecretProject,
   assertLetterUpdateGuards,
+  assertProjectChangeAllowed,
   emitLetterParticipantsAdded,
+  lockVisibleLetter,
   syncOutgoingRoundParticipants,
 } from './letter-mutation.helpers.js';
 import { LettersQueryService } from './letters-query.service.js';
@@ -67,6 +74,7 @@ export class LettersMutationService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() private readonly audience?: LetterAudienceService,
     @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
+    @Optional() @Inject(TASK_ORIGIN_READER) private readonly origins?: TaskOriginReader,
   ) {}
 
   /** `PATCH /letters/:id` — правка реквизитов письма канцелярией или автором черновика. */
@@ -84,25 +92,19 @@ export class LettersMutationService {
     }
     const today = companyDate(new Date());
     await this.txRunner.run(async (tx) => {
-      await this.repo.lock(tx, id);
-      const fresh = await this.repo.findDetailById(id, tx);
-      if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
-      const freshParticipants = await this.repo.participants(id, tx);
-      // Повторная проверка видимости под FOR UPDATE (защита от TOCTOU, ADR-0050, #1275):
-      // пока запрос ждал замок, другой регистратор мог зарегистрировать письмо как
-      // конфиденциальное — посторонний регистратор обязан получить 404, а не снять гриф.
-      const freshParticipantIds = fresh.confidential
-        ? new Set(freshParticipants.map((participant) => participant.userId))
-        : undefined;
-      if (!canViewLetter(user, fresh, freshParticipantIds)) {
-        throw DomainException.notFound('Letter not found');
-      }
+      const { fresh, participants: freshParticipants } = await lockVisibleLetter(
+        this.repo,
+        tx,
+        user,
+        id,
+      );
       if (!canEditLetterRow(user, fresh, freshParticipants)) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
       }
       if (body.addresseeId !== undefined && fresh.registeredAt !== null) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
       }
+      await assertProjectChangeAllowed(this.origins, id, fresh.projectId, body.projectId, tx);
       const { data, changes } = await this.validator.patch(
         registrationValuesOf(fresh),
         (fresh.customFields ?? {}) as Record<string, unknown>,
@@ -118,13 +120,15 @@ export class LettersMutationService {
         fresh,
         data,
         body.customFields,
+        freshParticipants,
+        user,
       );
       // «Приложенные письма» (#461, Р3): правка набором; история — счётчиком
       // строк, только если набор реально изменился.
       let attachedRows: LetterAttachedRefInput[] | null = null;
       if (body.attachedRefs !== undefined) {
         const next = await this.attachedValidator.validate(body.attachedRefs);
-        const before = await this.attached.attachedRefs(id);
+        const before = await this.attached.attachedRefs(id, tx);
         // Набор не изменился (правились другие поля, окно прислало то же) —
         // строки не пересоздаём: delete+insert менял бы id и писал лишнее.
         if (!sameAttachedRefs(before, next)) {
@@ -143,24 +147,7 @@ export class LettersMutationService {
         body.confidential !== undefined && body.confidential !== fresh.confidential;
       if (confidentialChanged) {
         if (body.confidential === false) {
-          const isOutgoingDraft =
-            fresh.direction === 'outgoing' &&
-            fresh.systemState === 'backlog' &&
-            fresh.registeredAt === null;
-          if (!isOutgoingDraft && !canRegisterLetters(user)) {
-            throw DomainException.forbidden('Only registrar can remove confidential flag');
-          }
-          if (fresh.direction === 'outgoing') {
-            const replyRef = await this.repo.replyTo(id, tx);
-            if (replyRef) {
-              const parent = await this.repo.findDetailById(replyRef.id, tx);
-              if (parent?.confidential) {
-                throw DomainException.forbidden(
-                  'Cannot remove confidential flag from reply to confidential letter',
-                );
-              }
-            }
-          }
+          await assertConfidentialRemovalAllowed(this.repo, tx, user, id, fresh);
         }
         changes.push({
           field: 'confidential',
@@ -242,22 +229,21 @@ export class LettersMutationService {
     assertDeletable(await this.query.visibleRow(user, id));
     const fileIds = await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
-      // Перечитываем и перепроверяем право удаления под FOR UPDATE: защита от
-      // гонки TOCTOU, когда соседний секретарь успел зарегистрировать письмо.
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
       assertDeletable(fresh);
       const ids = await this.repo.fileIds(id, tx);
-      // Закрываем открытый раунд сбора отметок, чтобы он не остался осиротевшим после удаления письма.
       await this.press?.cancelForRecord(tx, 'letter', id);
       await this.repo.tombstone(tx, id);
       const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
-      const payload = { letterId: id, fileIds: ids, ...routing };
-      const meta = { actorId: user.id, aggregateType: 'letter', aggregateId: id };
-      await this.eventBus.emit(tx, CORRESPONDENCE_EVENTS.LETTER_DELETED, payload, meta);
+      await this.eventBus.emit(
+        tx,
+        CORRESPONDENCE_EVENTS.LETTER_DELETED,
+        { letterId: id, fileIds: ids, ...routing },
+        { actorId: user.id, aggregateType: 'letter', aggregateId: id },
+      );
       return ids;
     });
-    // После коммита: файлы письма больше никому не нужны (best-effort).
     await this.storage.remove(fileIds).catch(() => undefined);
   }
 
@@ -283,19 +269,13 @@ export class LettersMutationService {
   /** Личное присоединение — одиночная вставка (join) с перепроверкой под FOR UPDATE. */
   private async addOneParticipant(user: AuthUser, id: string, userId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      await this.repo.lock(tx, id);
-      const fresh = await this.repo.findDetailById(id, tx);
-      if (!fresh || fresh.deletedAt !== null) {
-        throw DomainException.notFound('Letter not found');
-      }
-      const participants = await this.repo.participants(id, tx);
-      const isParticipant =
-        participants.some((participant) => participant.userId === user.id) ||
-        fresh.addresseeId === user.id;
-      // Повторная проверка под замком строки: защита от гонки с включением `confidential` или удалением.
+      const { fresh, participantIds } = await lockVisibleLetter(this.repo, tx, user, id);
+      const isParticipant = participantIds.has(user.id) || fresh.addresseeId === user.id;
       if (!letterAccessOf(user, fresh, isParticipant).canJoin) {
         throw DomainException.notFound('Letter is not joinable');
       }
+      // Проверка членства в секретном проекте письма без раскрытия факта секретности.
+      await assertJoinableSecretProject(this.validator, fresh.projectId, userId, tx);
       if (await this.repo.addParticipant(tx, id, userId)) {
         await emitLetterParticipantsAdded(
           { eventBus: this.eventBus, audience: this.audience },
@@ -328,19 +308,18 @@ export class LettersMutationService {
     }
     const added: string[] = [];
     await this.txRunner.run(async (tx) => {
-      await this.repo.lock(tx, id);
-      // Повторная проверка под замком (TOCTOU, #464/#440): состояние письма и
-      // конфиденциальность могли измениться между чтением и блокировкой.
-      const fresh = await this.repo.findDetailById(id, tx);
-      if (!fresh || fresh.deletedAt !== null) {
-        throw DomainException.notFound('Letter not found');
-      }
+      const { fresh } = await lockVisibleLetter(this.repo, tx, user, id);
       if (!canInviteLetterParticipants(user, fresh, role)) {
         throw DomainException.forbidden('Letter participant invite not allowed');
       }
+      // Повторная проверка активности приглашаемых внутри транзакции.
+      const activeInTx = await this.profiles.filterActiveUserIds(userIds, tx);
+      if (activeInTx.length !== userIds.length) {
+        throw DomainException.notFound('User not found');
+      }
       // BIZ-06.1 (решение A1): в секретный проект нельзя пригласить внешнего сотрудника.
       if (fresh.projectId) {
-        await this.validator.assertSecretProjectMembers?.(fresh.projectId, userIds, tx);
+        await this.validator.assertSecretProjectMembers?.(fresh.projectId, userIds, tx, user);
       }
       for (const userId of userIds) {
         if (await this.repo.addParticipant(tx, id, userId, role)) added.push(userId);

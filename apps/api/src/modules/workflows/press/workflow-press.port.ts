@@ -92,8 +92,14 @@ export interface WorkflowPress {
     result: PressEntryResult,
   ): Promise<void>;
 
-  /** Есть ли открытый раунд (fallback коллективной кнопки в движке). */
-  hasOpenRound(tx: TransactionClient, category: PressCategory, recordId: string): Promise<boolean>;
+  /** Есть ли открытый раунд (fallback коллективной кнопки в движке). При передаче
+   *  `stageId` игнорирует раунд на паузе от другой стадии (W3-17). */
+  hasOpenRound(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    stageId?: string,
+  ): Promise<boolean>;
 
   /** Является ли актор действующим участником открытого раунда (`waiting |
    *  pressed | returned`, #464) — для условия `press_participant`. Если
@@ -107,12 +113,14 @@ export interface WorkflowPress {
     stageId?: string,
   ): Promise<boolean>;
 
-  /** Коллективная кнопка, которую актор вправе нажать сейчас. */
+  /** Коллективная кнопка, которую актор вправе нажать сейчас. При передаче
+   *  `stageId` игнорирует раунд на паузе от другой стадии (W3-17). */
   submittableTransitionIds(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
     actorId: string,
+    stageId?: string,
   ): Promise<Set<string>>;
 
   /** Батч-состояние открытых раундов для страницы записей (PERF-01): 1 SQL вместо 2×N. */

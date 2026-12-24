@@ -31,7 +31,11 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
-import { canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import {
+  canRegisterLetters,
+  canViewLetter,
+  hasConfidentialRegistrarAccess,
+} from '../access/letter-access.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import { LetterPressEvents } from './letter-press-events.js';
@@ -95,11 +99,16 @@ export class LetterPressHost implements WorkflowPressHost {
   }
 
   /** Управлять сбором может расписавший (входящее), автор (исходящее, #464)
-   *  или держатель права регистрации. */
+   *  или держатель права регистрации — строго при видимости письма и без мягкого удаления. */
   async canManage(tx: TransactionClient, record: PressRecord, user: AuthUser): Promise<boolean> {
-    if (canRegisterLetters(user)) return true;
     const letter = await this.letters.findDetailById(record.id, tx);
-    if (!letter) return false;
+    if (!letter || letter.deletedAt !== null) return false;
+    const needMembers = letter.confidential || letter.direction === 'outgoing';
+    const participants = needMembers
+      ? new Set((await this.letters.participants(record.id, tx)).map((p) => p.userId))
+      : undefined;
+    if (!canViewLetter(user, letter, participants)) return false;
+    if (canRegisterLetters(user) && hasConfidentialRegistrarAccess(user, letter)) return true;
     return (
       letter.resolverId === user.id ||
       (letter.direction === 'outgoing' && letter.createdBy === user.id)
@@ -115,7 +124,7 @@ export class LetterPressHost implements WorkflowPressHost {
     source: PressSource,
   ): Promise<string[] | null> {
     const letter = await this.letters.findDetailById(record.id, tx);
-    if (!letter) return [];
+    if (!letter || letter.deletedAt !== null) return [];
     switch (source.kind) {
       case 'role': {
         const participants = await this.letters.participants(record.id, tx);
@@ -150,7 +159,8 @@ export class LetterPressHost implements WorkflowPressHost {
   ): Promise<string[]> {
     if (userIds.length === 0) return userIds;
     const letter = await this.letters.findDetailById(record.id, tx);
-    if (!letter) return userIds;
+    // Строгий fail-closed: если письмо отсутствует или удалено, никто не попадает в раунд.
+    if (!letter || letter.deletedAt !== null) return [];
     // Право, которое решает видимость этого письма: до регистрации — канцелярия
     // (для исходящего также видят автор и участники `participants`, #464; для
     // конфиденциального незарегистрированного исходящего нужны оба права), у

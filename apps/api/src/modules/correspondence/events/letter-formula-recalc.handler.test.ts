@@ -68,7 +68,9 @@ describe('LetterFormulaRecalcHandler: letter_updated (#632, Р4)', () => {
       }),
     );
     expect(cells.numberByDefinitionId).toHaveBeenCalledWith(FIELD, {});
-    expect(formulas.recalcCells).toHaveBeenCalledWith({}, null, LETTER, [7], 3);
+    expect(formulas.recalcCells).toHaveBeenCalledWith({}, null, LETTER, [7], 3, {
+      onlyDependentOwn: true,
+    });
   });
 
   it('системное поле (тема) — пересчёт ячеек письма без номеров атрибутов', async () => {
@@ -86,10 +88,12 @@ describe('LetterFormulaRecalcHandler: letter_updated (#632, Р4)', () => {
       }),
     );
     expect(cells.numberByDefinitionId).not.toHaveBeenCalled();
-    expect(formulas.recalcCells).toHaveBeenCalledWith({}, null, LETTER, [], 1);
+    expect(formulas.recalcCells).toHaveBeenCalledWith({}, null, LETTER, [], 1, {
+      onlyDependentOwn: false,
+    });
   });
 
-  it('ключ не-uuid и невалидный payload игнорируются', async () => {
+  it('ключ не-uuid и невалидный payload игнорируются без лишнего пересчёта', async () => {
     const { formulas, cells, txRunner } = setup();
     const handler = new LetterFormulaRecalcHandler(
       txRunner as never,
@@ -105,7 +109,7 @@ describe('LetterFormulaRecalcHandler: letter_updated (#632, Р4)', () => {
     );
     await handler.handle(event('correspondence.letter_updated', { letterId: 'не-uuid' }));
     expect(cells.numberByDefinitionId).not.toHaveBeenCalled();
-    expect(formulas.recalcCells).toHaveBeenCalledTimes(1);
+    expect(formulas.recalcCells).not.toHaveBeenCalled();
   });
 });
 

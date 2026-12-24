@@ -69,7 +69,7 @@ export class LetterStepTarget implements WorkflowStepTarget {
     // Замок строки цели до чтения JSONB: защита от lost update при параллельных шагах.
     await this.letters.lock(tx, recordId);
     const letter = await this.letters.findDetailById(recordId, tx);
-    if (!letter) throw DomainException.notFound('Letter not found');
+    if (!letter || letter.deletedAt != null) throw DomainException.notFound('Letter not found');
     // Системные поля письма (#463): текст резолюции, исполнитель письма,
     // расписавший, адресат и срок — единым писателем реквизитов.
     if (hasSystem) {
@@ -123,7 +123,7 @@ export class LetterStepTarget implements WorkflowStepTarget {
   ): Promise<string[]> {
     if (source.kind === 'users') return this.activeInOrder(source.userIds, tx);
     const letter = await this.letters.findDetailById(recordId, tx);
-    if (!letter) return [];
+    if (!letter || letter.deletedAt != null) return [];
     switch (source.kind) {
       case 'field': {
         const fieldId = customFieldIdOfKey(source.field);

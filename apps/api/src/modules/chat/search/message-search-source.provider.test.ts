@@ -55,7 +55,7 @@ describe('MessageSearchSourceProvider (#1241)', () => {
     expect('deleted' in doc).toBe(false);
     if (!('deleted' in doc)) {
       expect(doc.body).toContain('Согласовали армирование плиты по разделу КР.');
-      expect(doc.body).toContain('voice.webm');
+      expect(doc.keywords).toContain('voice.webm');
       expect(doc.conversationId).toBe('conv-1');
     }
   });
@@ -140,8 +140,8 @@ describe('MessageSearchSourceProvider (#1241)', () => {
     if (!('deleted' in doc)) {
       expect(doc.attachmentFileIds).toEqual([pdfId, pngId]);
       expect(doc.attachmentFileIds).not.toContain(stickerId);
-      expect(doc.body).toContain('Ведомость рабочих чертежей марки КЖ');
-      expect(doc.body).toContain('Шифр 72-18П-ПТ согласован');
+      expect(doc.keywords).toContain('Ведомость рабочих чертежей марки КЖ');
+      expect(doc.keywords).toContain('Шифр 72-18П-ПТ согласован');
     }
 
     // ADR-0050 fail-closed: без FileAccessRegistry или при неизвестном типе / пустом letterId OCR-вложения не индексируются.

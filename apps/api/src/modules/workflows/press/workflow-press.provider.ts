@@ -87,8 +87,13 @@ export class WorkflowPressProvider implements WorkflowPress {
     return this.roster.syncResult(tx, category, recordId, userId, result);
   }
 
-  hasOpenRound(tx: TransactionClient, category: PressCategory, recordId: string): Promise<boolean> {
-    return this.rounds.hasOpenRound(tx, category, recordId);
+  hasOpenRound(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    stageId?: string,
+  ): Promise<boolean> {
+    return this.rounds.hasOpenRound(tx, category, recordId, stageId);
   }
 
   isParticipantInOpenRound(
@@ -106,8 +111,9 @@ export class WorkflowPressProvider implements WorkflowPress {
     category: PressCategory,
     recordId: string,
     actorId: string,
+    stageId?: string,
   ): Promise<Set<string>> {
-    return this.rounds.submittableTransitionIds(tx, category, recordId, actorId);
+    return this.rounds.submittableTransitionIds(tx, category, recordId, actorId, stageId);
   }
 
   async openRoundStatesBatch(

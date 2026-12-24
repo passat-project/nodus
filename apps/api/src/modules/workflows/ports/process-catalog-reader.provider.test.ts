@@ -175,4 +175,35 @@ describe('ProcessCatalogReader (#428)', () => {
     types.findById.mockResolvedValueOnce({ ...restrictedRow, archivedAt: new Date() });
     await expect(reader.isTypeVisibleFor(restrictedRow.id, 'u-2')).resolves.toBe(false);
   });
+
+  it('archivedVisibleTaskTypeIds возвращает видимые архивные типы задач по config.access.view (W3-29)', async () => {
+    const ROLE_OK = '11111111-1111-4111-8111-111111111111';
+    const ROLE_OTHER = '22222222-2222-4222-8222-222222222222';
+    const archivedRows = [
+      { ...TYPE, id: 'arch-pub', archivedAt: new Date(), config: {}, creatable: false },
+      {
+        ...TYPE,
+        id: 'arch-role-ok',
+        archivedAt: new Date(),
+        config: { access: { view: [ROLE_OK], create: null } },
+        creatable: false,
+      },
+      {
+        ...TYPE,
+        id: 'arch-hidden',
+        archivedAt: new Date(),
+        config: { access: { view: [ROLE_OTHER], create: null } },
+        creatable: false,
+      },
+    ];
+    const { reader, types, membership } = setup();
+    types.list.mockResolvedValue(archivedRows as never);
+    membership.effectiveRoles.mockResolvedValue([{ id: ROLE_OK, code: 'engineer' }]);
+
+    await expect(reader.archivedVisibleTaskTypeIds('u-1')).resolves.toEqual([
+      'arch-pub',
+      'arch-role-ok',
+    ]);
+    expect(types.list).toHaveBeenCalledWith('only', 'task');
+  });
 });

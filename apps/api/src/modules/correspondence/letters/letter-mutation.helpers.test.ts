@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, ErrorCode, OUTGOING_FIELD_IDS } from '@nodus/contracts';
 
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
+  assertConfidentialRemovalAllowed,
+  assertJoinableSecretProject,
   assertLetterUpdateGuards,
+  assertProjectChangeAllowed,
   emitLetterParticipantsAdded,
   syncOutgoingRoundParticipants,
 } from './letter-mutation.helpers.js';
@@ -97,5 +101,43 @@ describe('letter-mutation.helpers (BIZ-05, BIZ-06.1)', () => {
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED });
     expect(validator.assertSecretProjectMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it('assertJoinableSecretProject маскирует отказ секретного проекта в 404 (W2-03)', async () => {
+    const validator = {
+      assertSecretProjectMembers: vi.fn(async () => {
+        throw DomainException.forbidden('not a member');
+      }),
+    };
+    await expect(
+      assertJoinableSecretProject(validator as never, 'p-sec', 'u-out', {} as never),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  });
+
+  it('assertProjectChangeAllowed блокирует смену проекта при наличии поручений (W2-03)', async () => {
+    const origins = { countCreatedFrom: vi.fn(async () => 2) };
+    await expect(
+      assertProjectChangeAllowed(origins as never, 'l-1', 'p-old', 'p-new', {} as never),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    // Если проект не меняется — проверка не мешает.
+    await expect(
+      assertProjectChangeAllowed(origins as never, 'l-1', 'p-old', 'p-old', {} as never),
+    ).resolves.toBeUndefined();
+  });
+
+  it('assertConfidentialRemovalAllowed запрещает снятие грифа с ответа на конфиденциальное письмо', async () => {
+    const repo = {
+      replyTo: vi.fn(async () => ({ id: 'l-parent' })),
+      findDetailById: vi.fn(async () => ({ id: 'l-parent', confidential: true })),
+    };
+    await expect(
+      assertConfidentialRemovalAllowed(
+        repo as never,
+        {} as never,
+        { id: 'u-1', permissions: [] } as never,
+        'l-child',
+        { direction: 'outgoing', systemState: 'backlog', registeredAt: null } as never,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 });

@@ -33,6 +33,7 @@ const TYPE_WEIGHT: Record<SearchSourceType, number> = {
   task: 1.05,
   letter: 1.05,
   kb_page: 1.05,
+  file: 1.0,
   message: 0.95,
 };
 
@@ -197,6 +198,21 @@ export function buildMockSearchHit(
           spaceKind: doc.spaceKind ?? 'corporate',
           projectId: doc.projectId,
           pathLabel: doc.pathLabel ?? '',
+        },
+      };
+    case 'file':
+      return {
+        ...base,
+        type: 'file',
+        meta: {
+          ext: null,
+          mime: 'application/octet-stream',
+          size: 0,
+          contextType: null,
+          contextId: null,
+          contextLabel: null,
+          projectId: doc.projectId,
+          projectName: doc.projectName,
         },
       };
   }

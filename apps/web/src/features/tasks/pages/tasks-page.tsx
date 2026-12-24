@@ -421,7 +421,11 @@ function TasksSection({
                   effectiveView === 'kanban' ? (
                     <KanbanViewSettings viewKey={viewKey} defs={cardFields} />
                   ) : (
-                    <ViewSettings viewKey={viewKey} defs={grouped ? flatFields : taskListFields} />
+                    <ViewSettings
+                      viewKey={viewKey}
+                      defs={grouped ? flatFields : taskListFields}
+                      supportsWrap={grouped}
+                    />
                   )
                 ) : null}
               </>

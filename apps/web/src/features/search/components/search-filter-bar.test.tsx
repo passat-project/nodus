@@ -40,20 +40,32 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const facets = { task: 1, letter: 2, project: 4, kb_page: 3 };
+const facets = { task: 1, letter: 2, project: 4, kb_page: 3, file: 5 };
 
-describe('горизонтальная полоса фильтров поиска (#1259)', () => {
-  it('показывает 6 круглых пилюль источников с фасетами и без truncate', () => {
+describe('горизонтальная полоса фильтров поиска (#1259, #1833)', () => {
+  it('показывает 8 круглых пилюль источников (включая Файлы) с фасетами, без truncate и без горизонтального скролла', () => {
     render(<SearchFilterBar facets={facets} />);
-    for (const type of ['task', 'letter', 'message', 'project', 'employee', 'kb_page'] as const) {
+    const toolbar = screen.getByRole('toolbar', { name: ui.search.filters.panel });
+    expect(toolbar.className).toContain('flex-wrap');
+    expect(toolbar.className).not.toContain('overflow-x-auto');
+    for (const type of [
+      'task',
+      'letter',
+      'message',
+      'project',
+      'project_node',
+      'file',
+      'employee',
+      'kb_page',
+    ] as const) {
       const pill = screen.getByRole('checkbox', { name: new RegExp(ui.search.types[type]) });
       expect(pill).toBeTruthy();
       expect(pill.className).not.toContain('truncate');
     }
-    const taskPill = screen.getByRole('checkbox', { name: /Задачи/ });
-    fireEvent.click(taskPill);
-    expect(useSearchStore.getState().types).toEqual(['task']);
-    expect(taskPill.getAttribute('aria-checked')).toBe('true');
+    const filePill = screen.getByRole('checkbox', { name: /Файлы/ });
+    fireEvent.click(filePill);
+    expect(useSearchStore.getState().types).toEqual(['file']);
+    expect(filePill.getAttribute('aria-checked')).toBe('true');
   });
 
   it('поповер «Фильтры»: выбор проекта через живой поиск и выбор периода, сброс фильтров', () => {
@@ -89,7 +101,7 @@ describe('горизонтальная полоса фильтров поиск�
   it('поповер «Сортировка» переключает порядок и отображает выбранную сортировку на пилюле', () => {
     render(<SearchFilterBar facets={facets} />);
     const toolbar = screen.getByRole('toolbar', { name: ui.search.filters.panel });
-    expect(toolbar.hasAttribute('data-no-scrollbar')).toBe(true);
+    expect(toolbar.className).toContain('flex-wrap');
 
     const trigger = screen.getByTestId('search-sort-trigger');
     expect(trigger.textContent).toBe(ui.search.filters.sort);

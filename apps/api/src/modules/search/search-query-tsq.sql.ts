@@ -36,6 +36,31 @@ export function buildTsqExpr(query: string): Prisma.Sql {
 }
 
 /**
+ * Точный (не-префиксный) `tsquery` для бонуса за совпадение целой словоформы
+ * поверх префиксного `:*` (#1833).
+ */
+export function buildExactTsqExpr(query: string): Prisma.Sql {
+  return Prisma.sql`websearch_to_tsquery('russian', ${query})`;
+}
+
+/**
+ * Фразовый `tsquery` (`phraseto_tsquery`) для 2–4 обычных слов без операторов websearch (#1833):
+ * даёт приоритет документам, где слова запроса стоят подряд (например, «подтверждающие материалы»).
+ * Для одиночных слов, длинных фраз и запросов с кавычками/`OR`/`-` возвращает `NULL::tsquery`.
+ */
+export function buildPhraseTsqExpr(query: string): Prisma.Sql {
+  const trimmed = query.trim();
+  if (trimmed.includes('"') || /\bOR\b/u.test(trimmed) || /(?:^|\s)-/u.test(trimmed)) {
+    return Prisma.sql`NULL::tsquery`;
+  }
+  const words = trimmed.match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length < 2 || words.length > 4) {
+    return Prisma.sql`NULL::tsquery`;
+  }
+  return Prisma.sql`phraseto_tsquery('russian', ${trimmed})`;
+}
+
+/**
  * Формирует `tsquery` для постраничного текста вложений `file_text_pages` (#1774, #1801):
  * префиксное расширение `:*` включается только для токенов с ≥ 3 буквенно-цифровыми символами,
  * чтобы короткие 2-буквенные запросы («Ша») не матчили десятки тысяч страниц PDF,

@@ -67,6 +67,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Поиск по порталу (#952, #1395): невидимое отсекается pre-filter в сервисе.
   'GET /search': SEARCH_VISIBILITY,
   'GET /search/mention-suggestions': SEARCH_VISIBILITY,
+  // Просмотр файла по ID из единого поиска (#1833): доступ проверяется через resolveAccess.
+  'GET /files/:id/view': FILE_ACCESS,
   // Списки и фильтры (#435, #1319): права уровней (вкл. SystemRole.ADMIN для company/apply) — в сервисе views.
   'GET /views': SAVED_VIEWS_READ,
   'GET /views/workspace': SAVED_VIEWS_READ,

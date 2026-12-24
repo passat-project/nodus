@@ -181,6 +181,43 @@ describe('TasksDashboardBuilder (#1466)', () => {
     }
   });
 
+  it('executeTasksDrilldown поддерживает entity: time_entries через buildTimeEntriesSqlSpec (drilldownIdExpr = t.id) и buildTimeEntriesRbacSql (W3-29)', async () => {
+    const { prisma, queries, findMany } = makePrismaSpy([
+      { id: 'task-1', title: 'Задача', subtitle: 'Иван', _total: 1 },
+    ]);
+    const teQuery: WidgetQueryBody = {
+      kind: 'chart',
+      source: 'tasks',
+      metric: 'labor_by_user',
+      period: '30d',
+      builderQuery: {
+        entity: 'time_entries',
+        groupBy: { field: 'userId' },
+        measures: [{ fn: 'sum', field: 'minutes' }],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+
+    const res = await executeTasksDrilldown(
+      prisma,
+      { query: teQuery, dimension: 'userId', bucketKey: REGULAR_VIEWER.id, limit: 20 },
+      REGULAR_VIEWER,
+      [T_VISIBLE],
+      [P_VISIBLE],
+    );
+
+    expect(findMany).not.toHaveBeenCalled();
+    expect(res.title).toBe('Трудозатраты');
+    expect(res.items).toEqual([
+      { id: 'task-1', entityKind: 'task', title: 'Задача', subtitle: 'Иван' },
+    ]);
+    expect(queries[0]?.sql).toContain('"time_entries" te');
+    expect(queries[0]?.sql).toContain('te."task_id" IS NULL');
+    expect(queries[0]?.sql).toContain('DISTINCT ON (t."id")');
+  });
+
   it('describeTasksSchemas возвращает схемы tasks (с cf.*) и time_entries', async () => {
     const { prisma } = makePrismaSpy();
     const schemas = await describeTasksSchemas(prisma);
@@ -190,5 +227,50 @@ describe('TasksDashboardBuilder (#1466)', () => {
     expect(taskFields).toContain('spentHours');
     const teFields = schemas[1]?.fields.map((f) => f.key) ?? [];
     expect(teFields).toContain('minutes');
+    expect(teFields).toContain('taskId');
+    expect(teFields).toContain('status');
+    expect(teFields).toContain('typeId');
+    expect(teFields).toContain('comment');
+  });
+
+  it('buildTimeEntriesRbacSql изолирует чужие списания открытых проектов и поддерживает ГИП/personalOnly (#1843)', () => {
+    const baseTasksRbac = buildTasksRbacSql(REGULAR_VIEWER, null, null);
+    // Обычный сотрудник без подчинённых и без проектов руководства: открытый проект P_VISIBLE не открывает чужие часы.
+    const memberSql = buildTimeEntriesRbacSql(
+      { ...REGULAR_VIEWER, subordinateIds: [] },
+      baseTasksRbac,
+      null,
+      [],
+      false,
+    )
+      .map((s) => s.sql)
+      .join(' AND ');
+    expect(memberSql).toContain('te."user_id" = ANY(');
+    expect(memberSql).not.toContain('COALESCE(te."project_id", t."project_id") = ANY(');
+
+    // ГИП проекта P_VISIBLE видит списания участников своего проекта.
+    const gipSql = buildTimeEntriesRbacSql(
+      { ...REGULAR_VIEWER, subordinateIds: [] },
+      baseTasksRbac,
+      null,
+      [P_VISIBLE],
+      false,
+    )
+      .map((s) => s.sql)
+      .join(' AND ');
+    expect(gipSql).toContain('COALESCE(te."project_id", t."project_id") = ANY(');
+
+    // Рамка personalOnly принудительно фильтрует строго по viewer.id.
+    const personalSql = buildTimeEntriesRbacSql(
+      { ...REGULAR_VIEWER, permissions: ['task.view_all'] },
+      baseTasksRbac,
+      null,
+      [P_VISIBLE],
+      true,
+    )
+      .map((s) => s.sql)
+      .join(' AND ');
+    expect(personalSql).toContain('te."user_id" =');
+    expect(personalSql).toContain('::uuid');
   });
 });

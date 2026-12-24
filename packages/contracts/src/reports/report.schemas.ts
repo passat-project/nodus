@@ -24,8 +24,8 @@ export type ReportSection = z.infer<typeof reportSectionSchema>;
 export const reportFolderSectionSchema = z.enum(['shared', 'personal', 'templates']);
 export type ReportFolderSection = z.infer<typeof reportFolderSectionSchema>;
 
-/** Рамка данных отчёта (компания / проект / портфель). */
-export const reportScopeKindSchema = z.enum(['company', 'project', 'portfolio']);
+/** Рамка данных отчёта (компания / только мои данные / проект / портфель). */
+export const reportScopeKindSchema = z.enum(['company', 'personal', 'project', 'portfolio']);
 export type ReportScopeKind = z.infer<typeof reportScopeKindSchema>;
 
 /** Тип субъекта правила шаринга отчёта. */
@@ -76,6 +76,8 @@ export const reportSummarySchema = z.object({
   canEdit: z.boolean(),
   canShare: z.boolean(),
   canDelete: z.boolean(),
+  /** Число правил доступа к отчёту; передаётся только держателям права `canShare` (без утечки ACL, C6). */
+  sharesCount: z.number().int().min(0).optional(),
   updatedAt: z.string(),
 });
 export type ReportSummary = z.infer<typeof reportSummarySchema>;

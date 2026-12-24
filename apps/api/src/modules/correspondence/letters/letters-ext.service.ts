@@ -6,7 +6,6 @@ import {
   type AuthUser,
   type FilterGroup,
   type LetterListItem,
-  type ListFilter,
   type ListGroupBucket,
   type ListLettersQuery,
   type ListResult,
@@ -16,6 +15,7 @@ import {
 } from '@nodus/contracts';
 
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { resolveVisibleRefIdsForFilters } from '../../../core/lists/filter-ref-visibility.helper.js';
 import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { runExtPageWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
@@ -127,7 +127,22 @@ export class LettersExtService {
       excludeConfidential && allSecretProjectIds
         ? [...new Set([...projectScope.hiddenProjectIds, ...allSecretProjectIds])]
         : projectScope.hiddenProjectIds;
-    const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])), hiddenProjectIds);
+    const defMap = new Map(defs.map((d) => [d.id, d]));
+    const viewTree: FilterGroup | null =
+      q.viewId && this.savedViews
+        ? await this.savedViews.resolveFilterTree(q.viewId, 'letter', user, {
+            ...(q.projectId ? { projectId: q.projectId } : {}),
+          })
+        : null;
+    // Проверяем видимость ссылочных `cf.*` UUID до генерации SQL (I8).
+    const visibleRefIdsByType = await resolveVisibleRefIdsForFilters(
+      this.customFields,
+      defMap,
+      user,
+      ext.filter,
+      [viewTree, q.filterTree],
+    );
+    const ctx = letterListSqlContext(defMap, hiddenProjectIds, visibleRefIdsByType);
     this.assertFields(ext, ctx);
     const stages = buildStageFlagIndex(stageFlags);
     const journalStages = extractJournalStages(stageFlags);
@@ -159,20 +174,14 @@ export class LettersExtService {
     }
     const afterSearchParts: Prisma.Sql[] = [];
     if (ext.filter.length > 0) afterSearchParts.push(filterSql(ext.filter, ctx, stages));
-    if (q.viewId || q.filterTree) {
+    if (viewTree || q.filterTree) {
       const now = new Date();
-      const viewTree: FilterGroup | null =
-        q.viewId && this.savedViews
-          ? await this.savedViews.resolveFilterTree(q.viewId, 'letter', user, {
-              ...(q.projectId ? { projectId: q.projectId } : {}),
-            })
-          : null;
       const tokens = extractActorTokens([viewTree, q.filterTree]);
       const resolvedActors =
         tokens.length > 0 && this.actorResolver
           ? await this.actorResolver.resolveTokens(user, tokens)
           : EMPTY_RESOLVED_ACTORS;
-      const filterSpec = letterFilterSqlSpec(ctx.defs, hiddenProjectIds);
+      const filterSpec = letterFilterSqlSpec(ctx.defs, hiddenProjectIds, visibleRefIdsByType);
       if (viewTree) {
         afterSearchParts.push(
           filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
@@ -202,6 +211,7 @@ export class LettersExtService {
     };
 
     const useDefaultOrder = ext.sort.length === 0 && !ext.group;
+    const preserveRegNumberText = ext.group?.field === 'regNumber';
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;
@@ -212,7 +222,7 @@ export class LettersExtService {
         ) as ListExtCursor)
       : undefined;
     if (cursor && !useDefaultOrder) {
-      validateExtCursor(cursor, sorts, letterSortSqlContext(ctx), []);
+      validateExtCursor(cursor, sorts, letterSortSqlContext(ctx, { preserveRegNumberText }), []);
     }
     const prioritySql =
       useDefaultOrder && (q.box === 'incoming' || q.box === 'outgoing')
@@ -227,7 +237,7 @@ export class LettersExtService {
       loadPage: (where) =>
         useDefaultOrder
           ? this.ext.defaultJournalPage(where, prioritySql, cursor, q.limit)
-          : this.ext.page(where, sorts, cursor, q.limit, ctx),
+          : this.ext.page(where, sorts, cursor, q.limit, ctx, { preserveRegNumberText }),
       loadGroups: (where) =>
         !cursor && ext.group
           ? this.ext.groups(where, ext.group.field, ext.totals, ctx)
@@ -239,7 +249,7 @@ export class LettersExtService {
       probePage: (where) =>
         useDefaultOrder
           ? this.ext.defaultJournalPage(where, prioritySql, undefined, 1)
-          : this.ext.page(where, sorts, undefined, 1, ctx),
+          : this.ext.page(where, sorts, undefined, 1, ctx, { preserveRegNumberText }),
     });
 
     const hasMore = page.ids.length > q.limit;
@@ -274,38 +284,6 @@ export class LettersExtService {
         }))
       : undefined;
     return { items, nextCursor, ...(groups ? { groups } : {}), ...(totals ? { totals } : {}) };
-  }
-
-  /** WHERE выгрузки CSV (#435): та же видимость (без box — зарегистрированные
-   * обоих направлений, как общий список) + неснимаемая рамка + фильтр. */
-  async exportWhere(
-    user: AuthUser,
-    scope:
-      | { kind: 'journal' }
-      | { kind: 'project'; projectId: string }
-      | { kind: 'type_default'; typeId: string },
-    filter: ListFilter,
-  ): Promise<{ where: Prisma.Sql; ctx: ListSqlContext }> {
-    const [defs, stageFlags] = await Promise.all([
-      this.customFields.definitions(),
-      this.catalog.liveStageFlags('letter'),
-    ]);
-    const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])));
-    const stages = buildStageFlagIndex(stageFlags);
-    const parts: Prisma.Sql[] = this.ext.frameSql(
-      {} as ListLettersQuery,
-      user.id,
-      canViewConfidential(user),
-      canRegisterLetters(user),
-    );
-    if (scope.kind === 'project') {
-      parts.push(Prisma.sql`l.project_id = ${scope.projectId}::uuid`);
-    }
-    if (scope.kind === 'type_default') {
-      parts.push(Prisma.sql`l.type_id = ${scope.typeId}::uuid`);
-    }
-    if (filter.length > 0) parts.push(filterSql(filter, ctx, stages));
-    return { where: Prisma.join(parts, ' AND '), ctx };
   }
 
   private assertFields(ext: ReturnType<typeof toListQueryExt>, ctx: ListSqlContext): void {

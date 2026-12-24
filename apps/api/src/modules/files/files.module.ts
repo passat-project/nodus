@@ -74,6 +74,7 @@ import { FileTextController } from './text/file-text.controller.js';
 import { FileTextPagesRepository } from './text/file-text-pages.repository.js';
 import { FileTextQueryService } from './text/file-text-query.service.js';
 import { FileTextService } from './text/file-text.service.js';
+import { FileSearchSourceProvider } from './search/file-search-source.provider.js';
 
 /**
  * Модуль files (M9, #57 ADR-0013 + #138 движок просмотра + #139 конвейер
@@ -125,6 +126,7 @@ import { FileTextService } from './text/file-text.service.js';
     { provide: FILE_TEXT_PURGER, useExisting: FileTextPurgerProvider },
     FileTextService,
     FileTextQueryService,
+    FileSearchSourceProvider,
     FileOcrQueue,
     FileOcrService,
     FileOcrWorker,

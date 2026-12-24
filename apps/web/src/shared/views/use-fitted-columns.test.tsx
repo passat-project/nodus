@@ -334,7 +334,7 @@ describe('useFittedColumnWidths', () => {
     vi.unstubAllGlobals();
   });
 
-  it('сохраняет ручную ширину > авто-max при перезагрузке и правке (#1764)', async () => {
+  it('сохраняет ручную ширину > авто-max до VIEW_FIELD_MAX_WIDTH при перезагрузке и правке (#1764, #1836)', async () => {
     mockGeometry(1000);
     const content = { title: 200, stage: 120 };
     const mk = (width: number) => [
@@ -346,7 +346,10 @@ describe('useFittedColumnWidths', () => {
       <Harness fields={mk(1400)} content={content} widthSet={widthSet} />,
     );
     await waitFor(() => expect(widthsOf(getByTestId).title).toBe(1400));
-    rerender(<Harness fields={mk(1650)} content={content} widthSet={widthSet} />);
-    await waitFor(() => expect(widthsOf(getByTestId).title).toBe(1650));
+    rerender(<Harness fields={mk(1550)} content={content} widthSet={widthSet} />);
+    await waitFor(() => expect(widthsOf(getByTestId).title).toBe(1550));
+    // Попытка превысить технический потолок VIEW_FIELD_MAX_WIDTH (1600) зажимается.
+    rerender(<Harness fields={mk(2200)} content={content} widthSet={widthSet} />);
+    await waitFor(() => expect(widthsOf(getByTestId).title).toBe(1600));
   });
 });

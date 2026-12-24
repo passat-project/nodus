@@ -153,7 +153,8 @@ describe('buildNotificationPath и buildDeclarativePushPayload', () => {
     expect(payload.web_push).toBe(8030);
     expect(payload.notification.title).toBe('Проект АЭС');
     expect(payload.notification.body).toBe('Петров Пётр: Срочно Иванов Иван проверь смету');
-    expect(payload.notification.navigate).toBe('https://nodus.by/chat/c-1');
+    expect(payload.notification.navigate).toBe('https://nodus.by/chat/c-1?nodus_push_open=1');
+    expect(payload.notification.data.url).toBe('/chat/c-1?nodus_push_open=1');
     expect(payload.notification.tag).toBe('chat:c-1');
     expect(payload.notification.app_badge).toBe('5');
   });
@@ -308,7 +309,10 @@ describe('buildNotificationPath и buildDeclarativePushPayload', () => {
     );
     expect(rejectedPush.notification.body).not.toContain('Некому замещать');
     expect(rejectedPush.notification.navigate).toBe(
-      'https://nodus.by/company?view=absences&requests=mine&requestId=abs-2',
+      'https://nodus.by/company?view=absences&requests=mine&requestId=abs-2&nodus_push_open=1',
+    );
+    expect(rejectedPush.notification.data.url).toBe(
+      '/company?view=absences&requests=mine&requestId=abs-2&nodus_push_open=1',
     );
   });
 });

@@ -181,8 +181,9 @@ export class LettersExtRepository {
     cursor: ListExtCursor | undefined,
     limit: number,
     ctx: ListSqlContext,
+    options?: { preserveRegNumberText?: boolean },
   ): Promise<{ ids: string[]; sortValues: (string | number | null)[][] }> {
-    const sortCtx = letterSortSqlContext(ctx);
+    const sortCtx = letterSortSqlContext(ctx, options);
     const order = orderSql(sorts, sortCtx);
     const keyset = cursor ? keysetAfterSql(cursor, sorts, sortCtx) : null;
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`

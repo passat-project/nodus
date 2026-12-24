@@ -39,6 +39,7 @@ const ACL_BY_TYPE = {
   project_node: 'project',
   employee: 'portal',
   kb_page: 'kb',
+  file: 'file',
 } as const;
 
 describe('SearchSourceDocument (контракт провайдера источников)', () => {
@@ -61,7 +62,9 @@ describe('SearchSourceDocument (контракт провайдера источ
   });
 
   it('отвергает неизвестный тип и aclKind — закрытые множества', () => {
-    expect(searchSourceRowSchema.safeParse({ ...baseRow, type: 'file' }).success).toBe(false);
+    expect(searchSourceRowSchema.safeParse({ ...baseRow, type: 'unknown_type' }).success).toBe(
+      false,
+    );
     expect(searchSourceRowSchema.safeParse({ ...baseRow, aclKind: 'public' }).success).toBe(false);
   });
 

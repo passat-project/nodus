@@ -61,6 +61,7 @@ function setup(
     applyFormulaValues: vi.fn(
       async (): Promise<{ fieldId: string; from: unknown; to: unknown }[]> => [],
     ),
+    applyValues: vi.fn(async (): Promise<{ fieldId: string; from: unknown; to: unknown }[]> => []),
   };
   // Сбор отметок «Кнопку жмут несколько» (#463): цикл живёт в движке —
   // адаптер спрашивает порт (кнопка актора и открытый раунд).
@@ -288,20 +289,20 @@ describe('окно письма (#634, #463)', () => {
     });
   });
 
-  it('атрибуты окна пишет штатный писатель значений письма', async () => {
+  it('атрибуты окна пишет штатный писатель значений письма с trusted: false и правами актёра', async () => {
     const { adapter, fields } = setup();
-    fields.applyFormulaValues.mockResolvedValueOnce([
-      { fieldId: 'cf-1', from: null, to: 'значение' },
-    ]);
+    fields.applyValues.mockResolvedValueOnce([{ fieldId: 'cf-1', from: null, to: 'значение' }]);
     const applied = await adapter.applyForm({} as never, LETTER, actor, {
       fields: { customFields: { 'cf-1': 'значение' } },
     });
-    expect(fields.applyFormulaValues).toHaveBeenCalledWith(
+    expect(fields.applyValues).toHaveBeenCalledWith(
       {},
       {
         letterId: LETTER,
         values: { 'cf-1': 'значение' },
-        actorId: ACTOR,
+        actor: { id: ACTOR, permissions: actor.permissions },
+        trusted: false,
+        formulaWrite: false,
       },
     );
     expect(applied.fields).toEqual({ 'cf.cf-1': { from: null, to: 'значение' } });
@@ -318,7 +319,7 @@ describe('окно письма (#634, #463)', () => {
       code: ErrorCode.FORMULA_CELL_LOCKED,
       details: { fields: ['cf-1'] },
     });
-    expect(fields.applyFormulaValues).not.toHaveBeenCalled();
+    expect(fields.applyValues).not.toHaveBeenCalled();
   });
 
   it('повтор того же значения формулу не проверяет', async () => {

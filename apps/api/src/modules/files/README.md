@@ -73,7 +73,18 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
     (`file-text.normalize.ts`: переносы строк и омоглифы), дедупликацией по SHA-256
     и проверкой приватности `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
   - Новые маршруты: `GET /api/v1/files/:id/text/search` и `GET /api/v1/files/:id/text/pages`
-    (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`).
+    (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`), а также
+    авторизованный `GET /api/v1/files/:id/view` (`FileViewResponse`, #1833) для открытия
+    файла из вкладки «Файлы» единого поиска (проверка прав через `OfficeSessionService.resolveAccess`,
+    `410 FILE_QUARANTINED` на заражённые, `Cache-Control: no-store`, короткий 30-мин TTL с
+    привязкой к версии `?v=N` по SEC-07 и `pdfUrl` при готовом PDF-деривате).
+  - **Поисковая проекция файлов (`search/file-search-source.provider.ts`, #1833):**
+    `FileSearchSourceProvider` (`source_type = 'file'`, `aclKind = 'file'`) индексирует живые
+    незаражённые корневые объекты `file_objects` (без системных `avatars/`/`stickers/`/`exports/`/`link-previews/`),
+    разбирает имя файла на токены и расширение (`buildFileNameKeywords`), подмешивает выдержку
+    текста для неконфиденциальных файлов (fail-closed через `FileAccessRegistry.filterTextDenied`, ADR-0050)
+    и сканирует таблицу линейно по PK `id`. Видимость файлов в поиске режется строго через
+    таблицу связей `search_document_files` и права на родительские сущности.
   - CLI-бэкфилл существующих вложений писем, БЗ и чатов: `pnpm --filter @nodus/api ocr:backfill -- --dry-run [--include-chat] [--include-kb] [--include-failed] [--after-id=<uuid>]`.
 - **Производные писем:** обработчик `correspondence.letter_received`
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь

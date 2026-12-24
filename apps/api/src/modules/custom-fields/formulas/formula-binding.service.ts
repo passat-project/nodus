@@ -24,6 +24,7 @@ import { emitDefinitionChanged } from '../definitions/definition-events.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { formulaErrorCodeOf } from './formula-api.service.js';
+import { findBindingFormulaCycle } from './formula-binding-cycle.helper.js';
 import { assertFormulaRegistriesAccessible } from './formula-cells.support.js';
 import { FormulaMetaService } from './formula-meta.service.js';
 
@@ -100,6 +101,7 @@ export class FormulaBindingService {
         }),
         tx,
         actor,
+        { targetId: binding.targetId, definitionId: row.id },
       );
     }
     for (const binding of fresh.bindings) {
@@ -169,6 +171,7 @@ export class FormulaBindingService {
           }),
           tx,
           actor,
+          { targetId, definitionId },
         );
       }
       const updated = await this.definitions.setBindingFormula(
@@ -226,7 +229,7 @@ export class FormulaBindingService {
     }
   }
 
-  /** Формула места — без related и цепочки папок (стоимость on-read, Р6). */
+  /** Формула места — без related, цепочки папок и межполевых циклов (Р6). */
   private async assertValid(
     ast: FormulaNode,
     hostKind: FormulaHostKind,
@@ -234,6 +237,7 @@ export class FormulaBindingService {
     fieldMultiple: boolean,
     tx?: TransactionClient,
     actor?: ProjectActor,
+    bindingTarget?: { targetId: string; definitionId: string },
   ): Promise<void> {
     const snapshot = await this.meta.snapshot(tx);
     const validation = this.engine.validate(ast, {
@@ -248,6 +252,26 @@ export class FormulaBindingService {
       throw new DomainException(formulaErrorCodeOf(blocking[0]!.code), 'Formula is invalid', {
         issues: blocking,
       });
+    }
+    if (bindingTarget && snapshot.bindingFormulas) {
+      const existing = snapshot.bindingFormulas.get(bindingTarget.targetId) ?? [];
+      const candidateSlots = [
+        ...existing.filter((slot) => slot.definitionId !== bindingTarget.definitionId),
+        { definitionId: bindingTarget.definitionId, ast },
+      ];
+      const cycle = findBindingFormulaCycle(candidateSlots, snapshot, this.engine);
+      if (cycle) {
+        throw new DomainException(
+          formulaErrorCodeOf('cycle'),
+          'Formula cycle detected in place bindings',
+          {
+            definitionId: bindingTarget.definitionId,
+            targetId: bindingTarget.targetId,
+            cycle,
+          },
+          422,
+        );
+      }
     }
     await assertFormulaRegistriesAccessible(this.registries, ast, actor, tx);
   }

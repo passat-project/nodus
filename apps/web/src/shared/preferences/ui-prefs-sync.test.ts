@@ -15,7 +15,7 @@ describe('ui-prefs-sync: гидратация не затирает неотпр
     const { useAuthStore } = await import('../auth-store.js');
     useAuthStore.setState({ user: { id: USER } } as never);
     vi.useFakeTimers();
-  });
+  }, 30_000);
 
   afterEach(() => {
     vi.useRealTimers();

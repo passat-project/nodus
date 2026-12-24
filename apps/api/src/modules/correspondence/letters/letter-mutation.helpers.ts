@@ -9,7 +9,13 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { TaskOriginReader } from '../../tasks/ports/task-origin-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import {
+  canRegisterLetters,
+  canViewLetter,
+  hasConfidentialRegistrarAccess,
+} from '../access/letter-access.js';
 import type { LetterAudienceService } from '../events/letter-audience.service.js';
 import type { LetterFieldsValidator } from './letter-fields.validator.js';
 import type { LetterFieldsWriter } from './letter-fields.writer.js';
@@ -108,6 +114,8 @@ export async function assertLetterUpdateGuards(
   fresh: LetterDetailRow,
   data: Record<string, unknown>,
   requestedCustomFields: Record<string, unknown> | undefined,
+  freshParticipants: readonly { userId: string }[] = [],
+  actor?: { id: string; permissions: readonly string[] },
 ): Promise<void> {
   const effectiveProjectId =
     data.projectId !== undefined ? (data.projectId as string | null) : fresh.projectId;
@@ -118,15 +126,20 @@ export async function assertLetterUpdateGuards(
     >;
     const nextAddressee =
       data.addresseeId !== undefined ? (data.addresseeId as string | null) : fresh.addresseeId;
+    // Полный круг участников письма, обязанных состоять в секретном проекте.
     await deps.validator.assertSecretProjectMembers?.(
       effectiveProjectId,
       [
         nextAddressee,
         fresh.executorId,
         fresh.resolverId,
+        fresh.signedById,
+        fresh.direction === 'outgoing' ? fresh.createdBy : null,
+        ...freshParticipants.map((participant) => participant.userId),
         ...roundParticipantIdsFromCustomFields(nextCfForCheck),
       ],
       tx,
+      actor,
     );
   }
   const requested = requestedCustomFields ?? {};
@@ -150,6 +163,102 @@ export async function assertLetterUpdateGuards(
       'Formula cell value is computed by its formula',
       { fields: [...locked] },
       422,
+    );
+  }
+}
+
+/**
+ * Блокирует строку письма под `FOR UPDATE`, перечитывает свежую запись и участников,
+ * проверяя отсутствие soft-delete и право просмотра `canViewLetter` (I5).
+ */
+export async function lockVisibleLetter(
+  repo: LettersRepository,
+  tx: TransactionClient,
+  user: AuthUser,
+  id: string,
+): Promise<{
+  fresh: LetterDetailRow;
+  participants: Awaited<ReturnType<LettersRepository['participants']>>;
+  participantIds: Set<string>;
+}> {
+  await repo.lock(tx, id);
+  const fresh = await repo.findDetailById(id, tx);
+  if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+  const participants = await repo.participants(id, tx);
+  const participantIds = new Set(participants.map((participant) => participant.userId));
+  if (!canViewLetter(user, fresh, participantIds)) {
+    throw DomainException.notFound('Letter not found');
+  }
+  return { fresh, participants, participantIds };
+}
+
+/**
+ * Проверяет допустимость снятия грифа конфиденциальности на письме:
+ * нельзя снимать на ответе к конфиденциальному письму и вне черновика без права регистрации (I5).
+ */
+export async function assertConfidentialRemovalAllowed(
+  repo: LettersRepository,
+  tx: TransactionClient,
+  user: AuthUser,
+  id: string,
+  fresh: LetterDetailRow,
+): Promise<void> {
+  const isOutgoingDraft =
+    fresh.direction === 'outgoing' &&
+    fresh.systemState === 'backlog' &&
+    fresh.registeredAt === null;
+  if (
+    !isOutgoingDraft &&
+    !(canRegisterLetters(user) && hasConfidentialRegistrarAccess(user, fresh))
+  ) {
+    throw DomainException.forbidden('Only registrar can remove confidential flag');
+  }
+  if (fresh.direction === 'outgoing') {
+    const replyRef = await repo.replyTo(id, tx);
+    if (replyRef) {
+      const parent = await repo.findDetailById(replyRef.id, tx);
+      if (parent?.confidential) {
+        throw DomainException.forbidden(
+          'Cannot remove confidential flag from reply to confidential letter',
+        );
+      }
+    }
+  }
+}
+
+/** Проверяет членство сотрудника в секретном проекте письма при join без раскрытия факта секретности. */
+export async function assertJoinableSecretProject(
+  validator: LetterFieldsValidator,
+  projectId: string | null,
+  userId: string,
+  tx: TransactionClient,
+): Promise<void> {
+  if (!projectId || !validator.assertSecretProjectMembers) return;
+  try {
+    await validator.assertSecretProjectMembers(projectId, [userId], tx);
+  } catch (error) {
+    if (error instanceof DomainException) {
+      throw DomainException.notFound('Letter is not joinable');
+    }
+    throw error;
+  }
+}
+
+/** Проверяет, что проект письма не заблокирован созданными из него поручениями. */
+export async function assertProjectChangeAllowed(
+  origins: TaskOriginReader | undefined,
+  id: string,
+  currentProjectId: string | null,
+  nextProjectId: string | null | undefined,
+  tx: TransactionClient,
+): Promise<void> {
+  if (nextProjectId === undefined || nextProjectId === currentProjectId || !origins) return;
+  const assignments = await origins.countCreatedFrom({ kind: 'letter', id }, tx);
+  if (assignments > 0) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Letter project is locked: assignments exist',
+      { field: 'project' },
     );
   }
 }

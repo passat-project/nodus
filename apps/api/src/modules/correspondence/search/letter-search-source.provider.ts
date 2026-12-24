@@ -248,6 +248,7 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     const fileNames = row.attachments
       .map((attachment) => names.get(attachment.fileId))
       .filter((name): name is string => Boolean(name));
+    const linkedFileIds = [...new Set(row.attachments.map((a) => a.fileId))];
     const attachmentFileIds = isAiExcluded
       ? []
       : row.attachments.map((a) => a.fileId).filter((fileId) => allowedAttachmentIds.has(fileId));
@@ -261,25 +262,29 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     ]
       .filter((part): part is string => Boolean(part))
       .join(' · ');
-    const body = [metadataBody, ...attachmentTexts]
-      .filter((part): part is string => Boolean(part))
-      .join(' · ');
     // Новое входящее до регистрации видит только канцелярия: authorId и
     // participantIds пусты. Незарегистрированное исходящее видят автор,
     // участники (согласующие/подписанты/обсуждение), подписавший и канцелярия.
     const isUnregisteredIncoming = row.direction === 'incoming' && row.registeredAt === null;
     const isOutgoing = row.direction === 'outgoing';
+    // В `body` (вес B) держим метаданные письма и имена файлов, а OCR-выдержки —
+    // в `keywords` (вес C), чтобы заголовок/метаданные не тонули под длинным PDF (#1833).
+    const keywords = [
+      isOutgoing ? 'исходящее' : 'входящее',
+      extractedAttrs?.keywords,
+      ...attachmentTexts,
+    ]
+      .filter(Boolean)
+      .join(' ');
     return {
       type: 'letter',
       id: row.id,
       title: [row.regNumber, row.subject].filter(Boolean).join(' '),
-      body,
+      body: metadataBody,
       // Для чанкера `search_chunks` (#1251) передаём метаданные без OCR-выдержек:
       // страницы вложений векторизуются отдельно по `file_id` без дублирования.
       chunkPrimaryText: metadataBody,
-      keywords: [isOutgoing ? 'исходящее' : 'входящее', extractedAttrs?.keywords]
-        .filter(Boolean)
-        .join(' '),
+      keywords,
       projectId: row.projectId,
       conversationId: null,
       counterpartyId: row.counterpartyId,
@@ -301,6 +306,7 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
             ),
           ],
       attachmentFileIds,
+      linkedFileIds,
       // Не перегружаем `confidential` секретным проектом, чтобы не скрыть обычное письмо в `mode=instant`;
       // от ИИ, векторов и реранкера защищает `aiExcluded` (W11-01, #1709).
       confidential: row.confidential,

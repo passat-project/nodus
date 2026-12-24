@@ -101,15 +101,15 @@ describe('LetterHoldersPublishedHandler (#463)', () => {
     expect(kit.holders.recompute).not.toHaveBeenCalled();
   });
 
-  it('маршрут письма — все живые письма пачками по 100, своя транзакция на пачку', async () => {
-    const first = Array.from({ length: 100 }, (_, index) => ({ id: `l-${index}` }));
+  it('маршрут письма — все живые письма пачками по 25, своя транзакция на пачку', async () => {
+    const first = Array.from({ length: 25 }, (_, index) => ({ id: `l-${index}` }));
     const second = [{ id: 'l-last' }];
     const kit = setupPublished([first, second]);
     await kit.handler.handle(published());
-    expect(kit.letters.liveByWorkflowPage).toHaveBeenNthCalledWith(1, WORKFLOW, null, 100);
-    expect(kit.letters.liveByWorkflowPage).toHaveBeenNthCalledWith(2, WORKFLOW, 'l-99', 100);
+    expect(kit.letters.liveByWorkflowPage).toHaveBeenNthCalledWith(1, WORKFLOW, null, 25);
+    expect(kit.letters.liveByWorkflowPage).toHaveBeenNthCalledWith(2, WORKFLOW, 'l-24', 25);
     expect(kit.txRunner.run).toHaveBeenCalledTimes(2);
-    expect(kit.holders.recompute).toHaveBeenCalledTimes(101);
+    expect(kit.holders.recompute).toHaveBeenCalledTimes(26);
     expect(kit.holders.recompute).toHaveBeenLastCalledWith({}, 'l-last');
   });
 

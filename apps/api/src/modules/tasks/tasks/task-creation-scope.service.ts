@@ -55,6 +55,7 @@ export class TaskCreationScope {
   async assertChange(
     task: { typeId: string; projectId: string | null; nodeId: string | null },
     patch: { typeId?: string; projectId?: string | null; nodeId?: string | null },
+    tx?: TransactionClient,
   ): Promise<void> {
     const projectChanged = patch.projectId !== undefined && patch.projectId !== task.projectId;
     const nodeChanged = patch.nodeId !== undefined && patch.nodeId !== task.nodeId;
@@ -67,10 +68,14 @@ export class TaskCreationScope {
     if (patch.typeId !== undefined && patch.typeId !== task.typeId && !type) return;
     const target: ProcessType | null = type ?? (await this.catalog.typeById(task.typeId));
     if (!target) return;
-    await this.assertPlace(target, {
-      projectId: projectChanged ? patch.projectId! : task.projectId,
-      nodeId: projectChanged ? null : patch.nodeId !== undefined ? patch.nodeId : task.nodeId,
-    });
+    await this.assertPlace(
+      target,
+      {
+        projectId: projectChanged ? patch.projectId! : task.projectId,
+        nodeId: projectChanged ? null : patch.nodeId !== undefined ? patch.nodeId : task.nodeId,
+      },
+      tx,
+    );
   }
 
   /** Проверяет допустимость типа задачи в выбранном проекте и папке (внутри `tx`, если передана). */

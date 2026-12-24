@@ -156,7 +156,9 @@ export function useLetterTransitionRunner(
   const { data: customFieldDefinitions = [] } = useCustomFieldDefinitions('letter');
   const [open, setOpen] = useState<WorkflowTransition | null>(null);
   const [blocked, setBlocked] = useState<WorkflowTransition | null>(null);
+  const windowError = letterWindowError(execute.error);
   const issue = registrationIssueOf(execute.error);
+  const registrationMissing = windowError?.missing?.includes('registration') ?? false;
 
   function close() {
     setOpen(null);
@@ -202,7 +204,7 @@ export function useLetterTransitionRunner(
           transition={prefill ? { ...open, formPrefill: prefill } : open}
           context={letterWindowContextOf(letter, customFieldDefinitions)}
           submitting={execute.isPending}
-          error={letterWindowError(execute.error)}
+          error={windowError}
           onCancel={close}
           onSubmit={(body, override) => {
             const payload = override ? { ...body, ...override } : body;
@@ -229,7 +231,14 @@ export function useLetterTransitionRunner(
           }}
           renderSection={(section, ctl) => {
             if (section.kind === 'registration') {
-              return <RegistrationSection letter={letter} ctl={ctl} serverIssue={issue} />;
+              return (
+                <RegistrationSection
+                  letter={letter}
+                  ctl={ctl}
+                  serverIssue={issue}
+                  attempted={registrationMissing}
+                />
+              );
             }
             if (section.kind === 'confirm_actor') {
               return <ConfirmActorSection letter={letter} ctl={ctl} pickActor />;

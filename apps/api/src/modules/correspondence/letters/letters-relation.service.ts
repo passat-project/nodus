@@ -16,17 +16,15 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { canManageRelations, canRegisterLetters } from '../access/letter-access.js';
-import {
-  LetterAudienceService,
-  type LetterEventRouting,
-} from '../events/letter-audience.service.js';
+import { canManageRelations, canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { emitLetterRelationEvents } from './letter-relation-events.helper.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 import { LettersTreeService } from './letters-tree.service.js';
 
-/** Кап подъёма по цепочке при проверке цикла (защита от испорченных данных). */
+/** Кап подъёма по цепочке для fallback-обхода в unit-тестах (fail-closed при превышении). */
 const MAX_CYCLE_WALK = 64;
 
 function relationFail(reason: LetterRelationReason): never {
@@ -34,24 +32,6 @@ function relationFail(reason: LetterRelationReason): never {
     field: 'relatedLetterId',
     reason,
   });
-}
-
-/**
- * Ограничивает маршрутизацию зеркального WS-события второй стороны видимостью
- * исходного письма (#1454, security): конфиденциальное письмо и черновик исходящего
- * не шлют broadcast в PRESENCE_ROOM, даже если вторая сторона открыта всем.
- */
-function scopeCounterpartRouting(
-  sourceRouting: LetterEventRouting,
-  otherRouting: LetterEventRouting,
-): LetterEventRouting | null {
-  if (sourceRouting.realtimeBroadcast) return otherRouting;
-  const sourceIds = sourceRouting.audience ?? [];
-  if (sourceIds.length === 0) return null;
-  if (otherRouting.realtimeBroadcast) return { audience: [...sourceIds] };
-  const otherSet = new Set(otherRouting.audience ?? []);
-  const intersection = sourceIds.filter((id) => otherSet.has(id));
-  return intersection.length > 0 ? { audience: intersection } : null;
 }
 
 /**
@@ -92,28 +72,50 @@ export class LettersRelationService {
     if (target.id === letterId) relationFail('cycle');
 
     await this.txRunner.run(async (tx) => {
-      // Порядок блокировок — по id (deadlock-free): встречные связи A→B и
-      // B→A сериализуются, вторая транзакция видит свежую цепочку.
+      // Advisory-лок на граф связей до блокировки строк сериализует непересекающиеся
+      // пары писем и исключает образование циклов в READ COMMITTED.
+      await this.relations.lockRelationGraph?.(tx);
       await this.relations.lockLetters(tx, [letterId, target.id]);
-      // Повторная проверка права под замком (TOCTOU, #464): пока запрос шёл,
-      // черновик исходящего мог выйти на согласование.
+      // Повторная проверка видимости и прав исходного письма под FOR UPDATE.
       const fresh = await this.repo.findDetailById(letterId, tx);
       if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!(await this.canViewInTx(user, fresh, tx))) {
         throw DomainException.notFound('Letter not found');
       }
       if (!canManageRelations(user, fresh)) {
         throw DomainException.forbidden('Letter relation management is forbidden');
       }
+      // Повторная проверка целевого письма под FOR UPDATE: могло быть удалено,
+      // стать конфиденциальным или не соответствовать требованиям цели.
+      const freshTarget = await this.repo.findDetailById(target.id, tx);
+      if (!freshTarget || freshTarget.deletedAt !== null) relationFail('not_found');
+      if (!(await this.canViewInTx(user, freshTarget, tx))) relationFail('not_found');
+      if (freshTarget.registeredAt === null) relationFail('not_registered');
+
       if (await this.reaches(tx, target.id, letterId)) relationFail('cycle');
       const existing = await this.relations.relationOf(tx, letterId, body.kind);
       if (existing?.relatedLetterId === target.id) return;
-      // Существующая связь на невидимую актору цель (авто-связь на
-      // конфиденциальное) не раскрывается: ни «уже связана», ни молчаливой
-      // заменой — для актора её «нет» (404-семантика, #461, Р4).
-      if (existing && !(await this.visibleToActor(user, existing.relatedLetterId))) {
-        relationFail('not_found');
+      // Существующая связь на невидимую актору цель проверяется строго через tx.
+      if (existing) {
+        const existingParent = await this.repo.findDetailById(existing.relatedLetterId, tx);
+        if (!existingParent || existingParent.deletedAt !== null) relationFail('not_found');
+        if (!(await this.canViewInTx(user, existingParent, tx))) relationFail('not_found');
+        if (!body.replace) relationFail('already_linked');
+        // Монотонность грифа: автор черновика исходящего без права регистрации
+        // не может заменить `reply_to` от конфиденциального родителя.
+        if (
+          body.kind === 'reply_to' &&
+          fresh.direction === 'outgoing' &&
+          !canRegisterLetters(user) &&
+          existingParent.confidential
+        ) {
+          throw DomainException.forbidden(
+            'Only registrar can replace reply to confidential letter',
+          );
+        }
       }
-      if (existing && !body.replace) relationFail('already_linked');
       const action = existing ? 'replaced' : 'linked';
       if (existing) await this.relations.replaceRelation(tx, existing.id, target.id);
       else {
@@ -125,13 +127,10 @@ export class LettersRelationService {
         });
       }
       // Монотонность грифа: исходящий ответ (`direction === 'outgoing'`, `reply_to`)
-      // на конфиденциальное письмо обязан автоматически унаследовать `confidential: true`.
-      // Открытое входящее по канону #461 Р4 остаётся видимым с маскировкой поля `replyTo`.
-      const freshTarget =
-        body.kind === 'reply_to' && fresh.direction === 'outgoing'
-          ? await this.repo.findDetailById(target.id, tx)
-          : null;
-      if (freshTarget?.confidential && !fresh.confidential) {
+      // на конфиденциальное письмо автоматически наследует `confidential: true`.
+      const inheritedConfidential =
+        body.kind === 'reply_to' && fresh.direction === 'outgoing' && freshTarget.confidential;
+      if (inheritedConfidential && !fresh.confidential) {
         await this.repo.update(tx, letterId, { confidential: true });
         const fileIds = await this.repo.fileIds(letterId, tx);
         const updRouting = this.audience
@@ -150,46 +149,27 @@ export class LettersRelationService {
           { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
         );
       }
-      const routing = this.audience
-        ? await this.audience.routingFor(
-            freshTarget?.confidential ? { ...fresh, confidential: true } : fresh,
-            tx,
-          )
-        : {};
-      await this.eventBus.emit(
+      const effectiveFresh = inheritedConfidential ? { ...fresh, confidential: true } : fresh;
+      const routing = this.audience ? await this.audience.routingFor(effectiveFresh, tx) : {};
+      const counterparts: { id: string; action: 'linked' | 'replaced' | 'unlinked' }[] = [
+        { id: target.id, action },
+        ...(existing && existing.relatedLetterId !== target.id
+          ? [{ id: existing.relatedLetterId, action: 'unlinked' as const }]
+          : []),
+      ];
+      await emitLetterRelationEvents(
+        { repo: this.repo, eventBus: this.eventBus, audience: this.audience },
         tx,
-        CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-        { letterId, relatedLetterId: target.id, kind: body.kind, action, ...routing },
-        { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
+        {
+          actorId: user.id,
+          letterId,
+          relatedLetterId: target.id,
+          kind: body.kind,
+          action,
+          routing,
+          counterparts,
+        },
       );
-      // Обновляем в реальном времени и вторую сторону связи (а при замене — и прежнюю, #1454).
-      // Помечаем `counterpart: true`, чтобы история цели не инвертировала направление связи,
-      // и сужаем маршрутизацию видимостью исходного письма (без утечки конфиденциальных/черновиков).
-      const counterpartIds = new Set<string>([target.id]);
-      if (existing && existing.relatedLetterId !== target.id) {
-        counterpartIds.add(existing.relatedLetterId);
-      }
-      for (const otherId of counterpartIds) {
-        const other = await this.repo.findDetailById(otherId, tx);
-        if (!other || other.deletedAt !== null) continue;
-        const otherRouting = this.audience
-          ? scopeCounterpartRouting(routing, await this.audience.routingFor(other, tx))
-          : {};
-        if (!otherRouting) continue;
-        await this.eventBus.emit(
-          tx,
-          CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-          {
-            letterId: otherId,
-            relatedLetterId: letterId,
-            kind: body.kind,
-            action: otherId === target.id ? action : 'unlinked',
-            counterpart: true,
-            ...otherRouting,
-          },
-          { actorId: user.id, aggregateType: 'letter', aggregateId: otherId },
-        );
-      }
     });
     return this.query.detail(user, letterId);
   }
@@ -203,9 +183,12 @@ export class LettersRelationService {
     }
     await this.txRunner.run(async (tx) => {
       await this.relations.lockLetters(tx, [letterId]);
-      // Повторная проверка права под замком (TOCTOU, #464).
+      // Повторная проверка видимости и права под замком строки.
       const fresh = await this.repo.findDetailById(letterId, tx);
       if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!(await this.canViewInTx(user, fresh, tx))) {
         throw DomainException.notFound('Letter not found');
       }
       if (!canManageRelations(user, fresh)) {
@@ -213,56 +196,48 @@ export class LettersRelationService {
       }
       const link = await this.relations.relationById(tx, letterId, relationId);
       if (!link) return;
+      const related = await this.repo.findDetailById(link.relatedLetterId, tx);
+      // Проверяем видимость связанного письма, чтобы нельзя было снять связь с недоступным конфиденциальным.
+      if (related && related.deletedAt === null && !(await this.canViewInTx(user, related, tx))) {
+        throw DomainException.notFound('Letter not found');
+      }
       // Монотонность грифа: автор черновика исходящего без права регистрации не может
       // отвязать `reply_to` от конфиденциального письма (иначе потом снимет гриф).
       if (link.kind === 'reply_to' && fresh.direction === 'outgoing' && !canRegisterLetters(user)) {
-        const related = await this.repo.findDetailById(link.relatedLetterId, tx);
         if (related?.confidential) {
           throw DomainException.forbidden('Only registrar can unlink reply to confidential letter');
         }
       }
       await this.relations.unlinkRelation(tx, relationId);
       const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
-      await this.eventBus.emit(
+      await emitLetterRelationEvents(
+        { repo: this.repo, eventBus: this.eventBus, audience: this.audience },
         tx,
-        CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
         {
+          actorId: user.id,
           letterId,
           relatedLetterId: link.relatedLetterId,
           kind: link.kind as LetterRelationKind,
           action: 'unlinked',
-          ...routing,
+          routing,
+          counterparts: [{ id: link.relatedLetterId, action: 'unlinked' }],
         },
-        { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
-      const other = await this.repo.findDetailById(link.relatedLetterId, tx);
-      if (other && other.deletedAt === null) {
-        const otherRouting = this.audience
-          ? scopeCounterpartRouting(routing, await this.audience.routingFor(other, tx))
-          : {};
-        if (otherRouting) {
-          await this.eventBus.emit(
-            tx,
-            CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-            {
-              letterId: link.relatedLetterId,
-              relatedLetterId: letterId,
-              kind: link.kind as LetterRelationKind,
-              action: 'unlinked',
-              counterpart: true,
-              ...otherRouting,
-            },
-            { actorId: user.id, aggregateType: 'letter', aggregateId: link.relatedLetterId },
-          );
-        }
-      }
     });
   }
 
-  /** Видимо ли письмо актору (единая проверка через `LettersQueryService.visibleIds` с учётом облачного ИИ). */
-  private async visibleToActor(user: AuthUser, id: string): Promise<boolean> {
-    const visible = await this.query.visibleIds(user, [id]);
-    return visible.has(id);
+  /** Проверка видимости письма внутри транзакции `tx`. */
+  private async canViewInTx(
+    user: AuthUser,
+    row: NonNullable<Awaited<ReturnType<LettersRepository['findDetailById']>>>,
+    tx: TransactionClient,
+  ): Promise<boolean> {
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const members =
+      needMembers && typeof this.repo.participants === 'function'
+        ? new Set((await this.repo.participants(row.id, tx)).map((p) => p.userId))
+        : undefined;
+    return canViewLetter(user, row, members);
   }
 
   /** Цель связи: живое зарегистрированное письмо, видимое актору (с учётом облачной политики ИИ). */
@@ -276,9 +251,12 @@ export class LettersRelationService {
   }
 
   /** Достижим ли `targetId`, поднимаясь от `from` по родителям обоих видов:
-   *  связь `targetId → … → letterId` замкнула бы круг. */
+   *  использует рекурсивный CTE репозитория; fallback в unit-тестах fail-closed. */
   private async reaches(tx: TransactionClient, from: string, targetId: string): Promise<boolean> {
     if (from === targetId) return true;
+    if (typeof this.relations.reaches === 'function') {
+      return this.relations.reaches(tx, from, targetId);
+    }
     const visited = new Set([from]);
     let frontier = [from];
     for (let step = 0; step < MAX_CYCLE_WALK && frontier.length > 0; step += 1) {
@@ -292,6 +270,7 @@ export class LettersRelationService {
       }
       frontier = next;
     }
-    return false;
+    // Fail-closed: если цепочка длиннее MAX_CYCLE_WALK и не исчерпана, запрещаем связь.
+    return frontier.length > 0;
   }
 }

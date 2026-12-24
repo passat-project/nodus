@@ -28,6 +28,7 @@ import {
   assertTaskProjectEditGuards,
   lockAffectedProjects,
 } from './task-project-move.guard.js';
+import { lockEditTargets } from './task-lock.helper.js';
 import type { TaskDetailRow, TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -81,7 +82,12 @@ export class TaskEditService {
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
-    const row = await this.query.visibleRow(user, id);
+    // Вычисляем контекст видимости ОДИН раз до транзакции, чтобы внутри tx не делать запросов мимо tx.
+    const viewer =
+      typeof this.query.viewer === 'function'
+        ? await this.query.viewer(user, { freshProjects: true })
+        : undefined;
+    const row = await this.query.visibleRow(user, id, undefined, viewer);
     // Руководство проекта — уровень постановщика на его задачи (Р12):
     // «менять поля» и «закрывать забытые» любой задачи проекта.
     const roles = await this.projectRights.supplement(
@@ -107,61 +113,58 @@ export class TaskEditService {
     if (body.parentId === id) {
       throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
     }
+    const parentClosed = (parentId: string) =>
+      new DomainException(ErrorCode.TASK_PARENT_CLOSED, 'Parent task is closed', { parentId }, 409);
     if (body.parentId !== undefined && body.parentId !== row.parentId) {
       if (body.parentId) {
-        const nextParent = await this.tasks.assertCanEditParent(user, body.parentId);
-        if (nextParent.systemState === 'closed') {
-          throw new DomainException(
-            ErrorCode.TASK_PARENT_CLOSED,
-            'Parent task is closed',
-            { parentId: body.parentId },
-            409,
-          );
-        }
+        const nextParent = await this.tasks.assertCanEditParent(
+          user,
+          body.parentId,
+          undefined,
+          viewer,
+        );
+        if (nextParent.systemState === 'closed') throw parentClosed(body.parentId);
       }
-      if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
+      if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId, undefined, viewer);
     }
 
     // Повтор на deadlock (#1109): внутри только БД и outbox, а DnD-перенос зовёт `engine.execute`.
     await this.txRunner.runRetryable(async (tx) => {
-      const lockedProjects = await lockAffectedProjects(this.projects, tx, [
-        row.projectId,
-        body.projectId,
-      ]);
-      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи при смене
-      // `parentId` или `nodeId` (каскад подзадач) — исключает AB-BA deadlock 40P01.
-      if (body.parentId !== undefined || body.nodeId !== undefined) await this.repo.lockTree(tx);
-      // При привязке к родителю блокируем текущую задачу и родителя в порядке `id ASC`
-      // и перепроверяем `parent.systemState === 'closed'` под замком (защита от TOCTOU).
-      if (
-        body.parentId &&
-        body.parentId !== row.parentId &&
-        typeof this.repo.lockMany === 'function'
-      ) {
-        await this.repo.lockMany(tx, [id, body.parentId]);
-        if (typeof this.repo.findWithParticipants === 'function') {
-          const freshParent = await this.repo.findWithParticipants(body.parentId, tx);
-          if (freshParent.systemState === 'closed') {
-            throw new DomainException(
-              ErrorCode.TASK_PARENT_CLOSED,
-              'Parent task is closed',
-              { parentId: body.parentId },
-              409,
-            );
-          }
-        }
-      } else {
-        // Смена ответственного при открытом раунде (#434, security): проверка
-        // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
-        // раунда оставит старого ответственного в сборе.
-        await this.repo.lock(tx, id);
+      const lockedProjects = await lockEditTargets(
+        tx,
+        { projects: this.projects, repo: this.repo },
+        id,
+        row,
+        body,
+        lockAffectedProjects,
+        parentClosed,
+        () => DomainException.notFound('Parent task not found'),
+      );
+      const fresh = await this.query.visibleRow(user, id, tx, viewer);
+      if (fresh.projectId !== row.projectId) {
+        throw DomainException.conflict('Task project changed, retry');
       }
-      const fresh = await this.query.visibleRow(user, id);
+      // Перепроверка прав под FOR UPDATE внутри tx (W3-11).
+      const freshRoles = await this.projectRights.supplement(
+        actorRoles(fresh, user.id),
+        user.id,
+        fresh.projectId,
+        tx,
+      );
+      const freshAccess = taskAccess(freshRoles, user.permissions);
+      if ((fields.length > 0 || hasCustomFields) && !freshAccess.canEdit) {
+        throw DomainException.forbidden('Task edit not allowed');
+      }
+      if (body.parentId !== undefined && body.parentId !== fresh.parentId) {
+        if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId, tx, viewer);
+        if (fresh.parentId) await this.tasks.assertCanEditParent(user, fresh.parentId, tx, viewer);
+      }
       // «Где создаётся» (#665): перенос в проект/папку проверяется по
       // итоговому месту — до записи; смена проекта узел обнуляет.
       await this.scope.assertChange(
         { typeId: fresh.typeId, projectId: fresh.projectId, nodeId: fresh.nodeId },
         { projectId: body.projectId, nodeId: body.nodeId },
+        tx,
       );
       const targetProjectId = body.projectId === undefined ? fresh.projectId : body.projectId;
       const changingProject = body.projectId !== undefined && body.projectId !== fresh.projectId;
@@ -188,7 +191,7 @@ export class TaskEditService {
         // Каскадный перенос живых подзадач в целевую папку с проверкой прав, замков, scope и аудитом (#557).
         if (body.nodeId !== undefined && body.nodeId !== fresh.nodeId && !changingProject) {
           const isProjectManagement = targetProjectId
-            ? (await this.projectRights.supplement(new Set(), user.id, targetProjectId)).has(
+            ? (await this.projectRights.supplement(new Set(), user.id, targetProjectId, tx)).has(
                 'creator',
               )
             : false;
@@ -204,7 +207,10 @@ export class TaskEditService {
               isProjectManagement,
               catalog: this.catalog,
               ...(typeof this.query.visibleIdsAmong === 'function'
-                ? { visibleIds: (childIds) => this.query.visibleIdsAmong(user, childIds) }
+                ? {
+                    visibleIds: (childIds) =>
+                      this.query.visibleIdsAmong(user, childIds, tx, viewer),
+                  }
                 : {}),
               emitMoved: (innerTx, childId, prevNodeId, nextId) =>
                 this.writer.emitCascadeNodeMove(innerTx, user, childId, prevNodeId, nextId),
@@ -213,18 +219,15 @@ export class TaskEditService {
         }
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
-        // Сначала добавляем нового ответственного, затем снимаем прежнего (DATA-08),
-        // чтобы открытый сбор с одним участником не закрылся преждевременно как пустой.
+        // Сначала добавляем нового ответственного, затем снимаем прежнего и нового
+        // (бывший соисполнитель, ставший ответственным, снимается из сбора `coexecutors`, W3-10).
         await this.press.syncAdded(tx, 'task', id, body.assigneeId);
-        // Прежний ответственный уходит из сбора, если его больше не даёт
-        // источник кнопки; если он остался соисполнителем — останется.
-        await this.press.syncRemoved(tx, 'task', id, [fresh.assigneeId], user);
+        await this.press.syncRemoved(tx, 'task', id, [fresh.assigneeId, body.assigneeId], user);
       }
-      // Смена стадии не должна обходить сбор (#434): раунд по настройке
-      // текущей стадии стартует здесь, в мутации, а не при чтении карточки.
-      if (body.stageId) await this.press.ensureForStage(tx, 'task', id);
+      // Переход по глобальной оси (W3-12): не зовём `press.ensureForStage` напрямую,
+      // чтобы не перезапускать завершённый раунд в `completionBlocked` при DnD/переносе.
       if (body.stageId)
-        await this.moveGlobal(tx, user, fresh, body.stageId, body.index, access.canEdit);
+        await this.moveGlobal(tx, user, fresh, body.stageId, body.index, freshAccess.canEdit);
       // #438: синхронный пересчёт держателей «Моих действий» в транзакции правки
       // (смена ответственного, кастомных полей решающего или стадии).
       if (this.holders) await this.holders.recompute(tx, id);
@@ -309,7 +312,7 @@ export class TaskEditService {
     if (currentStageId !== stageId) {
       const execution = await this.engine.execute(tx, row.id, 'task', user, { stageId });
       if (execution.stage.id !== stageId) {
-        const current = await this.catalog.findLiveStage(currentStageId);
+        const current = await this.catalog.findLiveStage(currentStageId, tx);
         throw new DomainException(
           ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
           'Transition not allowed',

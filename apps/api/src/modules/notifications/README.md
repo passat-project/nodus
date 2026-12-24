@@ -85,7 +85,10 @@ NotificationPriority>` не даст собрать код без строки.
   и личных встреч календаря (`WebPushPrivacyService`, `CALENDAR_PRIVACY_READER`, `isPublicToProject` независимо от `projectId`, fail-closed), удаляет протухшие подписки (`404`/`410`/битые
   ключи) и отзывает подписки сотрудника по событиям деактивации, `logout-all`,
   отзыва отдельной сессии (`USER_SESSION_REVOKED`), сброса и смены пароля (`PushRevoke*Handler`). Иконка уведомления — подписанный
-  same-origin аватар актора; без фото/при маске — логотип Nodus (#1325).
+  same-origin аватар актора; без фото/при маске — логотип Nodus (#1325). URL
+  перехода (`navigate` и `data.url`) помечается одноразовым параметром
+  `nodus_push_open=1` (`web-push-payload.ts`, #1837/#1844), чтобы клиент при
+  клике по Web Push сразу отмечал видимые сообщения прочитанными.
   Эндпоинты: `/api/v1/notifications/push/{vapid-key,subscriptions,subscriptions/:id}`.
 
 ## Механика

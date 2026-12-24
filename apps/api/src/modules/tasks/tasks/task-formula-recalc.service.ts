@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { CustomFieldValue, FormulaHostKind } from '@nodus/contracts';
-import { CUSTOM_FIELD_EVENTS } from '@nodus/contracts';
+import { CUSTOM_FIELD_EVENTS, FORMULA_LIMITS } from '@nodus/contracts';
 
 import { isTransientPgError, withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -228,9 +228,15 @@ export class TaskFormulaRecalcService {
     tx: TransactionClient,
     actorId: string | null,
     taskId: string,
-    opts: { placeId?: string | null; includeActor?: boolean } = {},
+    opts: { placeId?: string | null; includeActor?: boolean; depth?: number } = {},
   ): Promise<void> {
     if (!this.cells.computeBindingValues) return;
+    const depth = opts.depth ?? 1;
+    // Защита от бесконечного каскада `defaultFormula` (W3-03).
+    if (depth > FORMULA_LIMITS.cascadeDepth) {
+      this.log.warn(`Прерван каскад формул привязки задачи ${taskId}: глубина ${depth}`);
+      return;
+    }
     const row0 = await this.liveRowOrNull(tx, taskId);
     if (!row0) return;
     await this.repo.lock(tx, taskId);
@@ -258,6 +264,7 @@ export class TaskFormulaRecalcService {
       await withSavepoint(tx, `tbf_${taskId.slice(0, 8)}`, () =>
         this.writer.apply(tx, actor, row, { customFields: computed.values }, ['customFields'], {
           formulaWrite: true,
+          formulaDepth: depth,
           foreignWrite: opts.includeActor !== true,
         }),
       );

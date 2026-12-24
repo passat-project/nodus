@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { maxSeenSeq } from './use-viewport-read.js';
+import { createReadReceiptScheduler } from './viewport-read-scheduler.js';
 
 /** Честная видимость (раунд 3): строка просмотрена ⇔ её НИЖНИЙ КРАЙ виден —
  *  «верхушка пузыря» не считается просмотром (замечание владельца 4). */
@@ -53,5 +54,28 @@ describe('maxSeenSeq (геометрия просмотренности)', () =>
         fold,
       ),
     ).toBe(4);
+  });
+});
+
+describe('ReadReceiptScheduler.flush({ forceDwell: true }) (#1844)', () => {
+  it('досылает увиденное при мгновенном закрытии окна после перехода по пушу даже после потери canRead', () => {
+    vi.useFakeTimers();
+    let active = true;
+    const sent: number[] = [];
+    const scheduler = createReadReceiptScheduler({
+      canRead: () => active,
+      send: (seq, done) => {
+        sent.push(seq);
+        done(true);
+      },
+    });
+    scheduler.observe(12);
+    // Пользователь сразу нажал [×] (в трей) — внимание пропало через 10 мс (< 250 мс выдержки).
+    vi.advanceTimersByTime(10);
+    active = false;
+    scheduler.flush({ forceDwell: true });
+    expect(sent).toEqual([12]);
+    scheduler.dispose();
+    vi.useRealTimers();
   });
 });

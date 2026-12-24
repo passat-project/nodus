@@ -1,13 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  effectiveTaskCreationForm,
-  ErrorCode,
-  fieldLocksAfterChange,
-  fieldLocksOf,
-  lockActorOf,
-  lockDenialOf,
-  participantLockKey,
-  requiredCreateKeys,
   TASK_EVENTS,
   type AuthUser,
   type TaskDetail,
@@ -25,9 +17,16 @@ import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
+import { runTaskTx } from '../tasks/task-lock.helper.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
+import { stopOpenTimersForTaskUsers } from '../time/task-timer-stop.helper.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
+import {
+  checkParticipantLocked,
+  checkRequiredParticipantKept,
+  checkStageParticipantMutable,
+} from './participants-guards.helper.js';
 import { ParticipantsRepository } from './participants.repository.js';
 import {
   PROCESS_CATALOG_READER,
@@ -69,14 +68,15 @@ export class ParticipantsService {
       projectId: string | null;
       participants: readonly { userId: string; role: string }[];
     },
+    tx?: TransactionClient,
   ): Promise<boolean> {
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
-      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId, tx)
       : baseRoles;
     if (!taskAccess(roles, user.permissions).canManageParticipants) return false;
     if (row.projectId && this.projects.canActorManageTaskParticipants) {
-      return this.projects.canActorManageTaskParticipants(user, row.projectId);
+      return this.projects.canActorManageTaskParticipants(user, row.projectId, tx);
     }
     return true;
   }
@@ -103,7 +103,7 @@ export class ParticipantsService {
         await this.projects.assertMembersAllowed(row.projectId, [body.userId]);
       }
     }
-    await this.txRunner.run(async (tx) => {
+    await runTaskTx(this.txRunner, async (tx) => {
       // Единый порядок блокировок (#541, security): проект → задача.
       // Обратный порядок с правкой задачи давал deadlock 40P01.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
@@ -111,17 +111,23 @@ export class ParticipantsService {
       // «Закрепить после нажатия» не должен потеряться (security #496).
       await this.tasksRepo.lock(tx, taskId);
       const fresh = await this.tasksRepo.findWithParticipants(taskId, tx);
+      if ('deletedAt' in fresh && fresh.deletedAt != null) {
+        throw DomainException.notFound('Task not found');
+      }
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
       }
-      // Перепроверяем право управлять составом и привлечения под локом проекта в той же tx (#541, #1794).
+      // Перепроверка прав, ролей и привлечения под FOR UPDATE внутри tx (W3-11).
+      if (!(await this.canManageParticipants(user, fresh, tx))) {
+        throw DomainException.forbidden('Participants change not allowed');
+      }
+      if (body.userId === fresh.assigneeId) {
+        throw DomainException.conflict('Assignee is already on the task');
+      }
+      if (body.userId === fresh.creatorId && body.role === 'observer') {
+        throw DomainException.conflict('Creator is already on the task');
+      }
       if (fresh.projectId) {
-        if (
-          this.projects.canActorManageTaskParticipants &&
-          !(await this.projects.canActorManageTaskParticipants(user, fresh.projectId, tx))
-        ) {
-          throw DomainException.forbidden('Participants change not allowed');
-        }
         if (this.projects.assertTaskMembersAllowed) {
           await this.projects.assertTaskMembersAllowed(user, fresh.projectId, [body.userId], tx);
         } else {
@@ -136,9 +142,9 @@ export class ParticipantsService {
       if (currentRole === body.role) return;
       // Поле «Соисполнители»/«Наблюдатели» может быть заморожено на текущей стадии (#557):
       // при переводе участника между ролями проверяем и новую, и снимаемую `currentRole`.
-      await this.assertStageParticipantMutable(fresh.stageId, body.role);
+      await this.assertStageParticipantMutable(fresh.stageId, body.role, tx);
       if (currentRole && currentRole !== body.role) {
-        await this.assertStageParticipantMutable(fresh.stageId, currentRole);
+        await this.assertStageParticipantMutable(fresh.stageId, currentRole, tx);
       }
       // Замок записи (#496, Р4): закреплённые «Соисполнители»/«Наблюдатели»
       // меняет только постановщик (или task.edit_locked) с причиной.
@@ -156,11 +162,31 @@ export class ParticipantsService {
           currentRole as 'coexecutor' | 'observer',
           fresh.creationBranchId,
         );
+      }
+      // Открытый раунд сбора (#434, W3-10): сначала добираем по новой роли, затем снимаем по старой.
+      await this.press.syncAdded(tx, 'task', taskId, body.userId);
+      if (currentRole && currentRole !== body.role) {
         await this.press.syncRemoved(tx, 'task', taskId, [body.userId], user);
       }
-      // Открытый раунд сбора (#434): добавленный участник входит в снимок
-      // отметкой «ждём», если источник кнопки его теперь включает.
-      await this.press.syncAdded(tx, 'task', taskId, body.userId);
+      // При переводе соисполнителя в наблюдатели останавливаем его открытый таймер (W3-20).
+      if (
+        currentRole === 'coexecutor' &&
+        body.role === 'observer' &&
+        typeof tx.timeEntry?.findMany === 'function'
+      ) {
+        await stopOpenTimersForTaskUsers(
+          tx,
+          {
+            eventBus: this.eventBus,
+            projects: this.projects,
+            alreadyLockedTask: true,
+            hidden: false,
+          },
+          taskId,
+          [body.userId],
+          user.id,
+        );
+      }
       await this.afterChange(
         tx,
         user.id,
@@ -181,56 +207,67 @@ export class ParticipantsService {
   ): Promise<TaskDetail | null> {
     const row = await this.query.visibleRow(user, taskId);
     const manager = await this.canManageParticipants(user, row);
-    // Самоснятие — только наблюдателю; соисполнителя снимает постановщик/
-    // ответственный (спека #37).
-    const selfObserver = userId === user.id && !manager;
     if (userId !== user.id && !manager) {
       throw DomainException.forbidden('Participants change not allowed');
     }
-    await this.txRunner.run(async (tx) => {
+    await runTaskTx(this.txRunner, async (tx) => {
       // Единый порядок блокировок (#541): проект → задача.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
       // Замок строки — как у писателя полей и движка переходов: карта
       // замков читается и пишется только под ним (security #496).
       await this.tasksRepo.lock(tx, taskId);
       const fresh = await this.tasksRepo.findWithParticipants(taskId, tx);
+      if ('deletedAt' in fresh && fresh.deletedAt != null) {
+        throw DomainException.notFound('Task not found');
+      }
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
       }
-      // Против TOCTOU (#1794): если актёра успели снять с закрытого проекта до лока,
-      // он не может удалять других участников задачи (самоснятие наблюдателя разрешено).
-      if (
-        !selfObserver &&
-        fresh.projectId &&
-        this.projects.canActorManageTaskParticipants &&
-        !(await this.projects.canActorManageTaskParticipants(user, fresh.projectId, tx))
-      ) {
+      // Против TOCTOU (#1794, W3-11): перепроверяем права на управление составом под FOR UPDATE.
+      const freshManager = await this.canManageParticipants(user, fresh, tx);
+      const freshSelfObserver = userId === user.id && !freshManager;
+      if (userId !== user.id && !freshManager) {
         throw DomainException.forbidden('Participants change not allowed');
       }
-      const role = selfObserver
+      const role = freshSelfObserver
         ? 'observer'
         : (fresh.participants.find((p) => p.userId === userId)?.role as
             'coexecutor' | 'observer' | undefined);
-      await this.assertStageParticipantMutable(fresh.stageId, role);
+      await this.assertStageParticipantMutable(fresh.stageId, role, tx);
       // Замок записи (#496, Р4): снятие закреплённых участников — с причиной.
       await this.assertParticipantLocked(tx, fresh, role, user, lockReason);
       const count = await this.repo.remove(
         tx,
         taskId,
         userId,
-        selfObserver ? 'observer' : undefined,
+        freshSelfObserver ? 'observer' : undefined,
       );
-      if (count === 0 && selfObserver) {
+      if (count === 0 && freshSelfObserver) {
         throw DomainException.forbidden('Only observer can leave the task');
       }
       // Как у чек-листа и связей: снимать некого — 404, а не тихий успех.
       if (count === 0) throw DomainException.notFound('Participant not found');
       // Обязательные при создании участники (#432, Р5; с учётом ветки старта #1808):
       // снятие последнего соисполнителя/наблюдателя запрещено — форма требует хотя бы одного.
-      await this.assertRequiredKept(tx, row.typeId, taskId, role, fresh.creationBranchId);
+      await this.assertRequiredKept(tx, fresh.typeId, taskId, role, fresh.creationBranchId);
       // Открытый раунд: снятый уходит из кворума, не сохраняя доступ к
       // карточке через участие в сборе (#965).
       await this.press.syncRemoved(tx, 'task', taskId, [userId], user);
+      // При снятии участника с задачи останавливаем его открытый таймер (W3-20).
+      if (typeof tx.timeEntry?.findMany === 'function') {
+        await stopOpenTimersForTaskUsers(
+          tx,
+          {
+            eventBus: this.eventBus,
+            projects: this.projects,
+            alreadyLockedTask: true,
+            hidden: true,
+          },
+          taskId,
+          [userId],
+          user.id,
+        );
+      }
       await this.afterChange(tx, user.id, taskId, [], [userId], lockReason);
     });
     // Снявший себя наблюдатель может потерять видимость — тогда ответ пустой.
@@ -253,60 +290,33 @@ export class ParticipantsService {
     user: { id: string; permissions: readonly string[] },
     reason?: string,
   ): Promise<void> {
-    if (role !== 'coexecutor' && role !== 'observer') return;
-    const key = participantLockKey(role);
-    const locks = fieldLocksOf(task.fieldLocks);
-    const denial = lockDenialOf(locks, [key], lockActorOf(user, task.creatorId), reason);
-    if (denial) {
-      throw new DomainException(ErrorCode.FIELD_LOCKED, 'Field is locked', denial, 422);
-    }
-    if (locks[key] === undefined) return;
-    const next = fieldLocksAfterChange(locks, [key], {
-      at: new Date().toISOString(),
-      by: user.id,
-      reason: reason ?? '',
-    });
-    if (next !== locks) await this.tasksRepo.updateFields(tx, task.id, { fieldLocks: next });
+    return checkParticipantLocked(this.tasksRepo, tx, task, role, user, reason);
   }
 
-  /**
-   * Запрещает изменение соисполнителей/наблюдателей, если ключ в `readOnlyFields` стадии (#557).
-   * Публичный: используется и шагом `set_participants` (`TaskStepTarget`) для соблюдения запрета стадии.
-   */
-  async assertStageParticipantMutable(stageId: string, role: string | undefined): Promise<void> {
-    if (role !== 'coexecutor' && role !== 'observer') return;
-    if (typeof this.catalog.stagesByIds !== 'function') return;
-    const key = participantLockKey(role);
-    const [stage] = await this.catalog.stagesByIds([stageId]);
-    if (stage?.readOnlyFields?.includes(key)) {
-      throw new DomainException(
-        ErrorCode.STAGE_FIELD_READ_ONLY,
-        'Field is read-only on the current stage',
-        { fields: [key] },
-        422,
-      );
-    }
+  /** Запрещает изменение соисполнителей/наблюдателей, если ключ в `readOnlyFields` стадии (#557). */
+  async assertStageParticipantMutable(
+    stageId: string,
+    role: string | undefined,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    return checkStageParticipantMutable(this.catalog, stageId, role, tx);
   }
 
   /** Последний обязательный участник не снимается (#432, Р5; форма ветки старта #1808 Р6). */
-  private async assertRequiredKept(
+  private assertRequiredKept(
     tx: TransactionClient,
     typeId: string,
     taskId: string,
     role: 'coexecutor' | 'observer' | undefined,
     creationBranchId?: string | null,
   ): Promise<void> {
-    const key = role === 'coexecutor' ? 'coexecutors' : role === 'observer' ? 'observers' : null;
-    if (!key) return;
-    const type = await this.catalog.typeById(typeId);
-    if (!type) return;
-    const required = requiredCreateKeys(effectiveTaskCreationForm(type, creationBranchId));
-    if (!required.includes(key)) return;
-    if ((await this.repo.countRole(tx, taskId, role!)) > 0) return;
-    throw new DomainException(
-      ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
-      'Required participant cannot be removed',
-      { typeId, fields: [key], reason: 'clear' },
+    return checkRequiredParticipantKept(
+      { catalog: this.catalog, repo: this.repo },
+      tx,
+      typeId,
+      taskId,
+      role,
+      creationBranchId,
     );
   }
 

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   DESKTOP_BRIDGE_EVENTS,
   TIMER_WIDGET_DEFAULT_SETTINGS,
@@ -18,6 +18,7 @@ import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import { getDesktopBridge, isDesktopShell } from '../../../shared/desktop/desktop-bridge-global.js';
 import { onDesktopEvent } from '../../../shared/desktop/desktop-bridge.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
 
 /**
  * Синхронизация плашки таймера оболочки (#1049): следит за идущим таймером
@@ -52,13 +53,14 @@ export function useTimerWidgetBridge(): void {
   const pauseTimer = usePauseTimer();
   const resumeTimer = useResumeTimer();
   const stopTimer = useStopTimer();
+  /** Ключ последнего отправленного состояния (дедуп между ререндерами и рефетчами без модульного состояния). */
+  const lastPushRef = useRef('');
 
   // Пуш состояния в оболочку: смена таймера/настроек/темы. Тема живёт в
   // dataset корня (app-shell применяет её туда) — MutationObserver даёт
   // сигнал без импорта app-слоя из shared (направление слоёв, аудит #45).
   useEffect(() => {
     if (!isDesktopShell()) return;
-    let lastPush = '';
     const push = () => {
       const bridge = getDesktopBridge();
       if (!bridge || typeof bridge.setTimerWidgetState !== 'function') return;
@@ -84,8 +86,8 @@ export function useTimerWidgetBridge(): void {
         payload = parsed.data;
       }
       // Дедуп по смыслу состояния: якорь elapsedSeconds+updatedAt всегда
-      // свежий и в сравнение не входит — повторные рендеры каркаса без смены
-      // задачи/состояния/настроек/темы IPC не дёргают.
+      // свежий и в сравнение не входит — повторные рендеры каркаса и фоновые
+      // рефетчи без смены задачи/состояния/настроек/темы IPC не дёргают.
       const key = JSON.stringify(
         payload && {
           entryId: payload.entryId,
@@ -95,8 +97,8 @@ export function useTimerWidgetBridge(): void {
           settings: payload.settings,
         },
       );
-      if (key === lastPush) return;
-      lastPush = key;
+      if (key === lastPushRef.current) return;
+      lastPushRef.current = key;
       void bridge.setTimerWidgetState(payload).catch(() => {
         // Старая оболочка/гонка закрытия — плашка best-effort, не роняем веб.
       });
@@ -110,13 +112,20 @@ export function useTimerWidgetBridge(): void {
     return () => observer.disconnect();
   }, [timer, dataUpdatedAt, prefExpanded, prefShowSeconds]);
 
-  // При размонтировании (выход/смена аккаунта, W15-10) гарантированно скрываем плашку.
+  // При сбросе сессии (выход/смена аккаунта) и при размонтировании гарантированно
+  // скрываем плашку и сбрасываем дедуп, чтобы новая сессия отправила свежее состояние.
   useEffect(() => {
     if (!isDesktopShell()) return;
-    return () => {
+    const clearWidget = () => {
+      lastPushRef.current = '';
       void getDesktopBridge()
         ?.setTimerWidgetState?.(null)
         ?.catch(() => undefined);
+    };
+    const unregisterSessionReset = registerSessionReset(clearWidget);
+    return () => {
+      unregisterSessionReset();
+      clearWidget();
     };
   }, []);
 

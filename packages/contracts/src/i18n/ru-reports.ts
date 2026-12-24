@@ -41,6 +41,7 @@ export const reportsStrings = {
     systemBadge: 'Системный',
     scopeBadges: {
       company: 'Компания',
+      personal: 'Только мои данные',
       project: 'Проект',
       portfolio: 'Портфель',
     },
@@ -59,6 +60,12 @@ export const reportsStrings = {
     exportingToast: 'Готовим Excel-файл…',
     exportedToast: 'Отчёт выгружен в Excel',
     exportError: 'Не удалось выгрузить отчёт',
+    onlyYouBadge: 'Только вы',
+    onlyYouTooltip: 'Личный отчёт виден только вам — коллеги и администраторы его не видят',
+    sharedCountPrefix: 'Доступ открыт',
+    personalScopeBadge: 'Только мои данные',
+    personalScopeTooltip:
+      'Показатели этого отчёта автоматически рассчитываются только по вашим задачам и трудозатратам',
   },
   dialogs: {
     createTitle: 'Новый отчёт',

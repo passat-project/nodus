@@ -10,6 +10,10 @@ import { biBuilderQuerySchema } from './dashboard-builder.schemas.js';
 /** Период конкретного виджета: наследовать глобальный или переопределить. */
 export const widgetPeriodSchema = z.enum([
   'inherit',
+  'today',
+  'yesterday',
+  'this_week',
+  'prev_week',
   '7d',
   '30d',
   'this_month',

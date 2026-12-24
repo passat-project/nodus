@@ -13,7 +13,12 @@ import {
   FILE_OBJECT_READER,
   type FileObjectReader,
 } from '../../../core/ports/file-object-reader.port.js';
-import { canRegisterLetters } from '../access/letter-access.js';
+import {
+  canRegisterLetters,
+  canViewLetter,
+  hasConfidentialRegistrarAccess,
+  letterAccessOf,
+} from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -43,49 +48,22 @@ export class LettersMainDocumentService {
    *  (вложения и PDF-копия тела); текст почты кандидатом не является.
    *  Повтор того же выбора — не ошибка (идемпотентность). */
   async set(user: AuthUser, id: string, attachmentId: string): Promise<LetterDetail> {
-    const row = await this.query.visibleRow(user, id);
     if (!canRegisterLetters(user)) {
+      // Без права регистрации проверяем видимость, чтобы не раскрывать существование письма.
+      await this.query.visibleRow(user, id);
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
     }
-    if (row.registeredAt !== null) {
-      throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
-    }
-    if (row.direction === 'outgoing' && row.systemState !== 'backlog') {
-      throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
-    }
-    const attachments = await this.repo.attachments(id);
-    const target = attachments.find((a) => a.id === attachmentId);
-    if (
-      !target ||
-      target.inline ||
-      (target.role !== 'attachment' && target.role !== 'body_pdf' && target.role !== 'main')
-    ) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Attachment is not a main document candidate',
-      );
-    }
-    const mainBefore = attachments.find((a) => a.role === 'main') ?? null;
-    const bodyPdfBefore = attachments.find((a) => a.role === 'body_pdf') ?? null;
-    const effectiveBefore = mainBefore ?? bodyPdfBefore;
-    // Звезда на PDF-копии тела: роль body_pdf неизменна — главным текст
-    // становится де-факто (main сбрасывается); на файле — файл становится
-    // main, прежний main уходит в приложения.
-    const effectiveAfter = target;
-    if (effectiveBefore?.id === effectiveAfter.id) {
-      return this.query.detail(user, id);
-    }
-    const names = new Map(
-      (await this.files.refs(attachments.map((a) => a.fileId))).map((f) => [f.id, f.name]),
-    );
-    const displayName = (a: (typeof attachments)[number]): string =>
-      a.role === 'body_pdf' ? 'Текст письма.pdf' : (names.get(a.fileId) ?? 'Документ');
-    const promoteId = target.role === 'attachment' ? target.id : undefined;
-    const demoteIds = mainBefore ? [mainBefore.id] : [];
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      // Перепроверяем видимость под замком строки с учётом участников.
+      const freshParticipants =
+        typeof this.repo.participants === 'function' ? await this.repo.participants(id, tx) : [];
+      const participantIds = new Set(freshParticipants.map((p) => p.userId));
+      if (!canViewLetter(user, fresh, participantIds)) {
         throw DomainException.notFound('Letter not found');
       }
       if (
@@ -94,7 +72,47 @@ export class LettersMainDocumentService {
       ) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
       }
+      // Для черновика исходящего менять основной документ вправе только автор/участник обсуждения
+      // (`canEditFiles`), для входящего — регистратор с полномочиями на это письмо.
+      if (fresh.direction === 'outgoing') {
+        const isParticipant = participantIds.has(user.id) || fresh.addresseeId === user.id;
+        const isDiscussionMember = freshParticipants.some(
+          (p) => p.userId === user.id && p.role === 'participant',
+        );
+        if (!letterAccessOf(user, fresh, isParticipant, isDiscussionMember).canEditFiles) {
+          throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is not editable');
+        }
+      } else if (!hasConfidentialRegistrarAccess(user, fresh)) {
+        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is not editable');
+      }
+      // Читаем вложения и вычисляем роли строго под FOR UPDATE (защита от гонки смены main).
+      const attachments = await this.repo.attachments(id, tx);
+      const target = attachments.find((a) => a.id === attachmentId);
+      if (
+        !target ||
+        target.inline ||
+        (target.role !== 'attachment' && target.role !== 'body_pdf' && target.role !== 'main')
+      ) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Attachment is not a main document candidate',
+        );
+      }
+      const mainBefore = attachments.find((a) => a.role === 'main') ?? null;
+      const bodyPdfBefore = attachments.find((a) => a.role === 'body_pdf') ?? null;
+      const effectiveBefore = mainBefore ?? bodyPdfBefore;
+      if (effectiveBefore?.id === target.id) {
+        return;
+      }
+      const promoteId = target.role === 'attachment' ? target.id : undefined;
+      const demoteIds = mainBefore ? [mainBefore.id] : [];
       await this.repo.setMainRoles(tx, id, { promoteId, demoteIds });
+      const fileIdsForNames = [...(effectiveBefore ? [effectiveBefore.fileId] : []), target.fileId];
+      const names = new Map(
+        (await this.files.refs(fileIdsForNames, tx)).map((f) => [f.id, f.name]),
+      );
+      const displayName = (a: (typeof attachments)[number]): string =>
+        a.role === 'body_pdf' ? 'Текст письма.pdf' : (names.get(a.fileId) ?? 'Документ');
       const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
@@ -105,7 +123,7 @@ export class LettersMainDocumentService {
             {
               field: 'mainDocument',
               from: effectiveBefore ? displayName(effectiveBefore) : null,
-              to: displayName(effectiveAfter),
+              to: displayName(target),
             },
           ],
           ...routing,

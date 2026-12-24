@@ -19,9 +19,13 @@ import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
-import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
 import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
+import {
+  resolveConfidentialTaskIdsForChat,
+  resolveVisibleTaskIdsForChat,
+  TASK_CHAT_CAN_VIEW_SELECT,
+} from './task-chat-can-view.helper.js';
 import { joinTaskAsObserverTx } from './task-chat-join.helper.js';
 import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
 
@@ -109,8 +113,36 @@ export class TaskChatReaderProvider implements TaskChatReader {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<boolean> {
-    const viewer = await this.viewers.resolve(user);
-    return this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
+    if (!this.prisma) {
+      // Совместимость с unit-моками без Prisma: свежий scope проектов (0 мс отзыв).
+      const viewer = await this.viewers.resolve(user, { freshProjects: true });
+      return this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
+    }
+    return (await this.canViewMany([taskId], user)).has(taskId);
+  }
+
+  /** Батчевая проверка видимости задач без загрузки всех проектов компании (#1714). */
+  canViewMany(
+    taskIds: readonly string[],
+    user: { id: string; permissions: readonly string[] },
+  ): Promise<Set<string>> {
+    const prisma = this.prisma;
+    return resolveVisibleTaskIdsForChat(
+      {
+        loadRows: prisma
+          ? (ids) =>
+              prisma.task.findMany({
+                where: { id: { in: [...ids] } },
+                select: TASK_CHAT_CAN_VIEW_SELECT,
+              })
+          : undefined,
+        reads: this.reads,
+        viewers: this.viewers,
+        projects: this.projects,
+      },
+      taskIds,
+      user,
+    );
   }
 
   /** Решающий текущего шага (#433): видимость уже включает его, но чат и
@@ -159,29 +191,8 @@ export class TaskChatReaderProvider implements TaskChatReader {
    * Возвращает id конфиденциальных, удалённых, отсутствующих задач ИЛИ задач секретных проектов
    * из пачки (fail-closed, ADR-0050, #1251, #1264, #1709).
    */
-  async confidentialTaskIds(
-    taskIds: readonly string[],
-    tx?: TransactionClient,
-  ): Promise<Set<string>> {
-    const unique = [...new Set(taskIds)];
-    if (unique.length === 0) return new Set();
-    if (typeof this.reads.findNonConfidentialWithProject !== 'function') {
-      return tx
-        ? this.reads.findConfidentialIds(unique, tx)
-        : this.reads.findConfidentialIds(unique);
-    }
-    const nonConf = await this.reads.findNonConfidentialWithProject(unique, tx);
-    const secretProjectIds = await loadSecretProjectIdsFailClosed(
-      this.projects,
-      nonConf.map((row) => row.projectId),
-      tx,
-    );
-    const allowedIds = new Set(
-      nonConf
-        .filter((row) => row.projectId === null || !secretProjectIds.has(row.projectId))
-        .map((row) => row.id),
-    );
-    return new Set(unique.filter((id) => !allowedIds.has(id)));
+  confidentialTaskIds(taskIds: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
+    return resolveConfidentialTaskIdsForChat(this.reads, this.projects, taskIds, tx);
   }
 
   /** Возвращает id мягко удалённых или отсутствующих задач из пачки (#1264). */
@@ -297,9 +308,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     const byId = new Map(rows.map((r) => [r.id, r]));
     for (const id of remaining) {
       const row = byId.get(id);
-      if (!row || row.confidential || restrictedSet.has(row.typeId)) {
-        denied.add(id);
-      }
+      if (!row || row.confidential || restrictedSet.has(row.typeId)) denied.add(id);
     }
     return denied;
   }
@@ -313,19 +322,19 @@ export class TaskChatReaderProvider implements TaskChatReader {
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
     if (!this.catalog?.restrictedTaskTypeIds) return 'forbidden';
     const viewer = await this.viewers.resolve(actor);
-    const visible = await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
-    if (!visible) return 'forbidden';
+    if (!(await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all')))) return 'forbidden';
     const restrictedTypeIds = new Set(await this.catalog.restrictedTaskTypeIds());
-    // Блокируем строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711).
+    // Блокируем проект и строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711, W3-06).
     return this.prisma.$transaction((tx) =>
       joinTaskAsObserverTx(
         tx,
         this.eventBus,
         taskId,
-        actor.id,
+        actor,
         restrictedTypeIds,
         expectedProjectId,
         this.projects,
+        this.catalog,
       ),
     );
   }

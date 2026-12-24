@@ -96,19 +96,27 @@ export function useKanbanFeeds({
   const boardSignature = `${queryKeySignature}::${stageSignature}`;
   const boardSignatureRef = useRef(boardSignature);
   boardSignatureRef.current = boardSignature;
-  /** Эпоха сессии доски: инкрементируется при смене доски/полной пересборке, чтобы отбросить устаревший `loadMore` (W16-27). */
+  /** Эпоха сессии доски: инкрементируется при смене доски/полной пересборке, чтобы отбросить устаревший `loadMore`. */
   const sessionEpochRef = useRef(0);
+  /** Активные контроллеры отмены сетевых догрузок `loadMore` (отменяются при смене фильтра/режима и unmount). */
+  const loadMoreControllersRef = useRef(new Set<AbortController>());
+  const abortLoadMore = useCallback(() => {
+    for (const controller of loadMoreControllersRef.current) controller.abort();
+    loadMoreControllersRef.current.clear();
+  }, []);
   const stageListRef = useRef(stageList);
   stageListRef.current = stageList;
   /** Подпись доски, данные которой уже применены в `board` (для бесшовного перехода). */
   const [committedSignature, setCommittedSignature] = useState<string | null>(null);
 
   useEffect(() => {
+    abortLoadMore();
     sessionEpochRef.current += 1;
     failedRef.current = {};
     loadingMoreRef.current = {};
     setLoadingMore({});
-  }, [boardSignature]);
+    return abortLoadMore;
+  }, [boardSignature, abortLoadMore]);
 
   const columns = useQueries({
     queries: stageList.map((s) => ({
@@ -194,7 +202,8 @@ export function useKanbanFeeds({
     });
     if (fresh.size === 0) return;
     if (full) {
-      // Полная пересборка новой доски/фильтра отменяет незавершённые догрузки прошлой доски (W16-27).
+      // Полная пересборка новой доски/фильтра отменяет незавершённые догрузки прошлой доски.
+      abortLoadMore();
       sessionEpochRef.current += 1;
       failedRef.current = {};
       loadingMoreRef.current = {};
@@ -215,7 +224,7 @@ export function useKanbanFeeds({
     // Строки из свежих страниц — серверные: записи оверлея доски больше не нужны.
     consumeTaskItems(serverItems.map((t) => t.id));
     if (hadNewError) toast.error(ui.common.loadError);
-  }, [updatedSignature, boardSignature, lockRef, lockTick, setBoard]);
+  }, [updatedSignature, boardSignature, lockRef, lockTick, setBoard, abortLoadMore]);
 
   /** Подгрузка следующей страницы колонки (sentinel в скролл-контейнере).
    *  Стабильная идентичность: уходит в колонки как проп, новая стрелка на
@@ -231,8 +240,12 @@ export function useKanbanFeeds({
       if (!url) return;
       const startedSignature = boardSignatureRef.current;
       const startedEpoch = sessionEpochRef.current;
+      const controller = new AbortController();
+      loadMoreControllersRef.current.add(controller);
       const isStale = () =>
-        boardSignatureRef.current !== startedSignature || sessionEpochRef.current !== startedEpoch;
+        controller.signal.aborted ||
+        boardSignatureRef.current !== startedSignature ||
+        sessionEpochRef.current !== startedEpoch;
       setLoadingMore((prev) => ({ ...prev, [stageId]: true }));
       loadingMoreRef.current = { ...loadingMoreRef.current, [stageId]: true };
       const settle = () => {
@@ -240,14 +253,21 @@ export function useKanbanFeeds({
         setLoadingMore((prev) => ({ ...prev, [stageId]: false }));
         loadingMoreRef.current = { ...loadingMoreRef.current, [stageId]: false };
       };
-      api<Paginated<TaskListItem>>(url).then(
+      api<Paginated<TaskListItem>>(url, { signal: controller.signal }).then(
         (page) => {
+          loadMoreControllersRef.current.delete(controller);
           if (isStale()) return;
-          // Дедупликация по `id` защищает от дублей карточек при пересечении курсора и WS/переноса (W16-27).
+          // Дедупликация по `Set` ID защищает `SortableContext` от дубликатов ключей
+          // при пересечении курсора, WS-обновления или повторов внутри страницы.
           setBoard((prev) => {
             const base = prev ?? [];
             const seen = new Set(base.map((item) => item.id));
-            const unique = page.items.filter((item) => !seen.has(item.id));
+            const unique: TaskListItem[] = [];
+            for (const item of page.items) {
+              if (seen.has(item.id)) continue;
+              seen.add(item.id);
+              unique.push(item);
+            }
             return unique.length > 0 ? [...base, ...unique] : base;
           });
           consumeTaskItems(page.items.map((t) => t.id));
@@ -256,6 +276,7 @@ export function useKanbanFeeds({
           settle();
         },
         () => {
+          loadMoreControllersRef.current.delete(controller);
           if (isStale()) return;
           // Ошибка догрузки: флаг сбрасывается (иначе вечный скелетон и
           // unhandled rejection), колонка помечается сбойной — sentinel

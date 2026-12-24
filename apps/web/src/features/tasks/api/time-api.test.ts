@@ -12,7 +12,7 @@ vi.mock('../../../shared/api-client.js', () => ({
   ApiError: class ApiError extends Error {},
 }));
 
-import { useTimeEntries } from './time-api.js';
+import { useAddTimeEntry, useTimeEntries } from './time-api.js';
 
 const ENTRY = (id: string): TimeEntry =>
   ({
@@ -57,5 +57,15 @@ describe('useTimeEntries: пагинация (#1032)', () => {
     await waitFor(() => expect(result.current.hasNextPage).toBe(false));
     const ids = result.current.data?.pages.flatMap((page) => page.items.map((e) => e.id));
     expect(ids).toEqual(['e-1', 'e-2']);
+  });
+
+  it('useAddTimeEntry инвалидирует кэш BI-виджетов dashboard-widget для обновления отчётов без F5 (#1843)', async () => {
+    api.mockResolvedValueOnce(ENTRY('e-new'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useAddTimeEntry('task-1'), { wrapper: wrapper(client) });
+
+    await result.current.mutateAsync({ minutes: 60, date: '2026-12-24' });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['dashboard-widget'] });
   });
 });

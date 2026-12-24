@@ -544,6 +544,7 @@ export function ChatComposer({
                       setRichText(focusId, md);
                       setRichPlainCaret({ plain, caret });
                     }}
+                    onExternalChange={(plain, caret) => setRichPlainCaret({ plain, caret })}
                     onSubmit={triggerSubmit}
                     onPasteFiles={handleRichPasteFiles}
                     onEditLast={onEditLast}

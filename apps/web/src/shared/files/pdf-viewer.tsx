@@ -41,12 +41,15 @@ export function PdfViewer({
   url,
   fileName,
   fit,
+  initialPage,
   onFailed,
   onFullscreen,
 }: {
   url: string;
   fileName: string;
   fit?: 'width';
+  /** Целевая страница (1-based) для автоматической прокрутки после загрузки (#1833). */
+  initialPage?: number;
   /** Документ не открылся (битый файл, 404): хост решает, чем заменить
    *  тупик «Не удалось открыть документ» (например, карточкой скачивания). */
   onFailed?: () => void;
@@ -95,6 +98,21 @@ export function PdfViewer({
   const zoomOut = useCallback(() => {
     setZoom((z) => [...ZOOM_STEPS].reverse().find((step) => step < z - 0.01) ?? z);
   }, []);
+
+  // Автопереход к найденной странице PDF при открытии из поиска (#1833).
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !doc || !initialPage || initialPage <= 1 || initialPage > doc.numPages)
+      return;
+    const frame = requestAnimationFrame(() => {
+      const targetEl = container.querySelector<HTMLElement>(`[data-pdf-page="${initialPage}"]`);
+      if (targetEl) {
+        container.scrollTo({ top: Math.max(0, targetEl.offsetTop - 16), behavior: 'auto' });
+        setPageNumber(initialPage);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [doc, initialPage]);
 
   // Номер страницы по верхней видимой странице.
   useEffect(() => {
@@ -151,7 +169,10 @@ export function PdfViewer({
           ) : undefined
         }
       />
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-auto bg-muted/40 px-4 py-4">
+      <div
+        ref={containerRef}
+        className="relative min-h-0 flex-1 overflow-auto bg-muted/40 px-4 py-4"
+      >
         {failed ? (
           <p className="py-16 text-center text-sm text-muted-foreground">{ui.files.pdfOpenError}</p>
         ) : !doc ? (
@@ -247,7 +268,12 @@ function PdfPage({
     <div
       data-pdf-page={pageNumber}
       className="mx-auto shrink-0 overflow-hidden rounded-[8px] border bg-card shadow-none"
-      style={{ aspectRatio: `${aspect}`, ...(fit ? { width: `${zoom * 100}%` } : {}) }}
+      style={{
+        aspectRatio: `${aspect}`,
+        // Зарезервированная ширина в обоих режимах исключает скачок геометрии при ленивой подгрузке
+        // и обеспечивает точный переход к `initialPage >= 4` на многостраничных PDF (#1833).
+        width: fit ? `${zoom * 100}%` : `${BASE_WIDTH * zoom}px`,
+      }}
     >
       <canvas ref={canvasRef} className="block size-full" />
     </div>

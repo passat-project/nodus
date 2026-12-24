@@ -96,7 +96,7 @@ export class MessagesController {
   @ApiOkResponse({ standardSchema: messageLookupResultSchema })
   @ApiErrors(400, 401, 404)
   async lookup(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Query({
       schema: lookupMessagesQuerySchema,
@@ -104,7 +104,7 @@ export class MessagesController {
     })
     query: LookupMessagesQuery,
   ): Promise<MessageLookupResult> {
-    const result = await this.messages.lookup(user.id, conversationId, query.ids);
+    const result = await this.messages.lookup(user, conversationId, query.ids);
     return {
       items: await this.mapper.toDtos(result.messages, {
         viewerId: user.id,
@@ -151,7 +151,7 @@ export class MessagesController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   async edit(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Body({
@@ -160,7 +160,7 @@ export class MessagesController {
     })
     dto: EditMessageBody,
   ): Promise<ChatMessage> {
-    const result = await this.messages.edit(user.id, conversationId, messageId, dto);
+    const result = await this.messages.edit(user, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, {
       viewerId: user.id,
       members: result.members,

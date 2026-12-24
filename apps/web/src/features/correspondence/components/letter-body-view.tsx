@@ -41,14 +41,16 @@ export function LetterBodyView({
 
   if (attachmentId) {
     const attachment = byId(attachmentId);
-    return attachment ? <AttachmentView attachment={attachment} canEdit={canEditDraft} /> : null;
+    return attachment ? (
+      <AttachmentView key={attachment.id} attachment={attachment} canEdit={canEditDraft} />
+    ) : null;
   }
   if (letter.body.kind === 'none') {
     return <>{empty ?? <BodyEmpty title={ui.letters.body.none} />}</>;
   }
   const main = byId(letter.body.attachmentId);
   if (!main) return <>{empty ?? <BodyEmpty title={ui.letters.body.none} />}</>;
-  return <AttachmentView attachment={main} canEdit={canEditDraft} />;
+  return <AttachmentView key={main.id} attachment={main} canEdit={canEditDraft} />;
 }
 
 function AttachmentView({

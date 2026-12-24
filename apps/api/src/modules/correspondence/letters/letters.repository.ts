@@ -485,10 +485,10 @@ export class LettersRepository {
     return counts;
   }
 
-  /** Пачка писем стадии для фонового переноса (keyset по id). */
+  /** Пачка живых писем стадии для фонового переноса (keyset по id). */
   byStagePage(stageId: string, afterId: string | null, limit: number) {
     return this.prisma.letter.findMany({
-      where: { stageId, ...(afterId ? { id: { gt: afterId } } : {}) },
+      where: { stageId, deletedAt: null, ...(afterId ? { id: { gt: afterId } } : {}) },
       orderBy: { id: 'asc' },
       take: limit,
       select: { id: true, workflowId: true },
@@ -504,7 +504,7 @@ export class LettersRepository {
 
   async restateStage(stageId: string, systemState: string): Promise<number> {
     const result = await this.prisma.letter.updateMany({
-      where: { stageId, systemState: { not: systemState } },
+      where: { stageId, deletedAt: null, systemState: { not: systemState } },
       data: { systemState, stateChangedAt: new Date() },
     });
     return result.count;

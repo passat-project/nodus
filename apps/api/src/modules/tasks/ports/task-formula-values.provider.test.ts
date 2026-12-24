@@ -64,26 +64,34 @@ function task(id: string, over: Partial<Row> = {}): Row {
 
 /** Prisma-фейк: `findMany` фильтрует по `projectId` — ровно тот столбец, из-за
  *  которого возможна утечка между проектами (A7-1/A7-2). */
-function make(host: { projectId: string | null } | null, rows: Row[] = []) {
+function make(
+  host: { projectId: string | null } | null,
+  rows: Row[] = [],
+  catalogOver: Record<string, unknown> = {},
+) {
   const findMany = vi.fn(async (args: { where: { projectId?: string | null } }) =>
     rows.filter(
       (item) => args.where.projectId === undefined || item.projectId === args.where.projectId,
     ),
   );
   const prisma = {
-    task: { findUnique: vi.fn(async () => host), findMany },
+    task: {
+      findUnique: vi.fn(async () => host),
+      findFirst: vi.fn(async () => rows[0] ?? null),
+      findMany,
+    },
     taskRelation: {
       findMany: vi.fn(async () => [] as { fromTaskId: string; toTaskId: string }[]),
     },
   };
   const viewers = { resolve: vi.fn(async () => VIEWER) };
-  const catalog = { stagesByIds: vi.fn(async () => []) };
+  const catalog = { stagesByIds: vi.fn(async () => []), ...catalogOver };
   const provider = new TaskFormulaValuesProvider(
     prisma as never,
     viewers as never,
     catalog as never,
   );
-  return { provider, prisma, findMany, viewers };
+  return { provider, prisma, findMany, viewers, catalog };
 }
 
 describe('TaskFormulaValuesProvider.subtasks: безпроектный хост (A7-1)', () => {
@@ -111,17 +119,53 @@ describe('TaskFormulaValuesProvider.subtasks: безпроектный хост 
   });
 });
 
-describe('TaskFormulaValuesProvider.subtasks: хост своего проекта', () => {
-  it('фильтр проекта, зона актора не нужна (проект проверен хостом)', async () => {
-    const { provider, findMany, viewers } = make({ projectId: 'p1' }, [
-      task(CHILD, { projectId: 'p1' }),
-    ]);
+describe('TaskFormulaValuesProvider.subtasks: хост своего проекта (W3-24)', () => {
+  it('с актором всегда применяет visibleTasksWhere даже при пустом списке непубличных типов', async () => {
+    const { provider, findMany, viewers } = make(
+      { projectId: 'p1' },
+      [task(CHILD, { projectId: 'p1' })],
+      { nonPublicTaskTypeIds: vi.fn(async () => []) },
+    );
     const rows = await provider.subtasks(HOST, { actor: ACTOR });
     expect(rows.map((row) => row.id)).toEqual([CHILD]);
-    expect(viewers.resolve).not.toHaveBeenCalled();
+    expect(viewers.resolve).toHaveBeenCalledWith(ACTOR);
     const where = findMany.mock.calls[0]![0].where;
     expect(where).toMatchObject({ parentId: HOST, projectId: 'p1' });
-    expect(where).not.toHaveProperty('OR');
+    expect(where).toMatchObject(visibleTasksWhere(VIEWER, 'all'));
+  });
+
+  it('без актора исключает все непубличные типы через nonPublicTaskTypeIds (с фолбэком на restrictedTaskTypeIds)', async () => {
+    const nonPublicTaskTypeIds = vi.fn(async () => ['type-private-view']);
+    const { provider, findMany, viewers } = make(
+      { projectId: 'p1' },
+      [task(CHILD, { projectId: 'p1', typeId: 'type-private-view' })],
+      { nonPublicTaskTypeIds },
+    );
+    const rows = await provider.subtasks(HOST);
+    expect(viewers.resolve).not.toHaveBeenCalled();
+    expect(nonPublicTaskTypeIds).toHaveBeenCalled();
+    expect(findMany.mock.calls[0]![0].where).toMatchObject({
+      parentId: HOST,
+      projectId: 'p1',
+      typeId: { notIn: ['type-private-view'] },
+    });
+    expect(rows[0]?.restricted).toBe(true);
+
+    // Фолбэк для старых моков без nonPublicTaskTypeIds.
+    const restrictedTaskTypeIds = vi.fn(async () => ['type-legacy']);
+    const legacy = make(
+      { projectId: 'p1' },
+      [task(CHILD, { projectId: 'p1', typeId: 'type-legacy' })],
+      {
+        restrictedTaskTypeIds,
+      },
+    );
+    const legacyRows = await legacy.provider.subtasks(HOST);
+    expect(restrictedTaskTypeIds).toHaveBeenCalled();
+    expect(legacy.findMany.mock.calls[0]![0].where).toMatchObject({
+      typeId: { notIn: ['type-legacy'] },
+    });
+    expect(legacyRows[0]?.restricted).toBe(true);
   });
 });
 
@@ -165,5 +209,34 @@ describe('TaskFormulaValuesProvider.nodeTasks: проект папки (A7-2)', 
     const { provider, prisma } = make(null, [task(CHILD, { nodeId: 'n1' })]);
     expect(await provider.nodeTasks('n1', null)).toEqual([]);
     expect(prisma.task.findMany).not.toHaveBeenCalled();
+  });
+
+  it('nodeTasks, record и conditionTasks используют nonPublicTaskTypeIds (W3-24)', async () => {
+    const nonPublicTaskTypeIds = vi.fn(async () => ['type-hidden']);
+    const { provider, findMany, prisma } = make(
+      null,
+      [task(CHILD, { nodeId: 'n1', projectId: 'p1', typeId: 'type-hidden' })],
+      { nonPublicTaskTypeIds },
+    );
+
+    await provider.nodeTasks('n1', 'p1');
+    expect(findMany.mock.calls[0]![0].where).toMatchObject({
+      typeId: { notIn: ['type-hidden'] },
+    });
+
+    const single = await provider.record(CHILD);
+    expect(single?.restricted).toBe(true);
+
+    const cond = await provider.conditionTasks({ kind: 'one', id: CHILD });
+    expect(cond.records[0]?.restricted).toBe(true);
+
+    prisma.taskRelation.findMany.mockResolvedValueOnce([{ fromTaskId: HOST, toTaskId: CHILD }]);
+    const relCond = await provider.conditionTasks({
+      kind: 'related_of',
+      taskId: HOST,
+      relation: 'blocks',
+      direction: 'out',
+    });
+    expect(relCond.records[0]?.restricted).toBe(true);
   });
 });

@@ -25,7 +25,6 @@ import {
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
 import { MobileFab } from '../../../../shared/ui/mobile-fab.js';
 import { EdgeHints } from '../../../../shared/ui/board/board-scroller.js';
-import { useBoardEdgeScroll } from '../../../../shared/ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../../../../shared/ui/ui-scale.js';
 import { DataTableHeader } from '../../../../shared/views/data-table-header.js';
 import {
@@ -35,6 +34,7 @@ import {
   type FilterValue,
 } from '../../../../shared/views/list-filters.js';
 import { LEADING_COL_W } from '../../../../shared/views/row-menu.js';
+import { useTableScrollAndSticky } from '../../../../shared/views/table-sticky.js';
 import { useTableColumnLayout } from '../../../../shared/views/use-table-column-layout.js';
 import { structureKeys, useMoveNode } from '../api/structure-api.js';
 import { useMoveTaskNode, useSetTasksNode } from '../api/structure-task-mutations.js';
@@ -167,10 +167,6 @@ export function StructureTab({
     disabled: isMobile,
   });
   const hasContent = model.nodes.length > 0 || model.tasks.length > 0;
-  const edge = useBoardEdgeScroll(containerRef, {
-    pan: false,
-    mounted: !model.isLoading && hasContent,
-  });
 
   const propertiesNode = propertiesId
     ? (model.nodes.find((node) => node.id === propertiesId) ?? null)
@@ -208,15 +204,22 @@ export function StructureTab({
   const noNodeRow = attributeView ? null : model.noNodeRow;
   const noNodeTasks = attributeView ? [] : model.noNodeTasks;
 
-  // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
+  // Единая раскладка, ручной ресайз (в т.ч. Shift+drag) и Excel-автоподбор (#937, #1490, #1836).
   const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
     fields: model.visibleFields,
     widthSet: model.widthSet,
     setWidth: model.setWidth,
+    setWidths: model.setWidths,
     fixedTracksPx: LEADING_COL_W,
     fixedTracksCount: 1,
-    hasRows: (attributeView ?? model.filtered).length > 0,
+    hasRows: !model.isLoading && !isMobile && (attributeView ?? model.filtered).length > 0,
+    viewKey: model.viewKey,
+  });
+  const { edge, stickyLayout } = useTableScrollAndSticky({
+    containerRef,
+    fields: layoutFields,
+    mounted: !model.isLoading && hasContent && !isMobile,
   });
   const gridTemplateColumns = useMemo(
     () => `${LEADING_COL_W}px ${layoutFields.map((f) => `${f.width ?? uiPx(120)}px`).join(' ')}`,
@@ -365,13 +368,19 @@ export function StructureTab({
                 ) : (attributeView ?? model.filtered).length === 0 ? (
                   <StructureSearchEmpty onReset={resetStructureSearch} />
                 ) : (
-                  <>
+                  <div data-table-sheet="" role="presentation" className="w-max min-w-full">
                     <DataTableHeader
+                      inSheet
                       fields={layoutFields}
                       sort={model.sort}
                       headerChecked={model.selection.headerChecked}
                       hasActions={false}
                       showSelection={canEdit}
+                      stickyLayout={stickyLayout}
+                      hasManualWidths={model.hasManualWidths}
+                      onTogglePin={model.togglePin}
+                      onResetWidths={model.resetWidths}
+                      onHideColumn={(fieldId) => model.toggleField(fieldId, false)}
                       style={{ gridTemplateColumns }}
                       headerPaddingLeft={{ name: uiPx(28) }}
                       onToggleAll={model.selection.toggleAll}
@@ -407,13 +416,21 @@ export function StructureTab({
                       }
                       onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
                       onRemoveFromStructure={(id) => moveTasks([id], null)}
+                      wrapText={model.tablePrefs.wrapText}
+                      stickyLayout={stickyLayout}
                       projectId={projectId}
                       onRunFolderAction={folderActionRunner.run}
                     />
-                  </>
+                  </div>
                 )}
               </div>
-              <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
+              <EdgeHints
+                room={edge.room}
+                hot={edge.hot}
+                show={hovered}
+                insetLeft={stickyLayout.pinnedWidthPx}
+                onScrollSide={edge.scrollPage}
+              />
               <StructureBulkIsland
                 selectedNodeIds={model.selectedNodeIds}
                 selectedTaskIds={model.selectedTaskIds}

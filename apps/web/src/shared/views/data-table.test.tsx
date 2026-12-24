@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DataTable, type DataTableField } from './data-table.js';
+import { useViewStore } from './view-store.js';
 
 /**
  * A6-4 (#632): таблица-канон всех журналов — ОДНА компонента, и любой её
@@ -156,5 +157,82 @@ describe('DataTable: выбор строк (#962)', () => {
   it('по умолчанию выбор предлагается (чекбоксы есть)', () => {
     render(table(countingDefs(new Map())));
     expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0);
+  });
+});
+
+describe('DataTable: перенос текста и ручка на последней колонке (#1836)', () => {
+  it('рендерит ручку ресайза на всех видимых колонках, включая последнюю', () => {
+    useViewStore.setState({ views: {}, sorts: {}, tablePrefs: {} });
+    const defs: DataTableField<Row>[] = [
+      {
+        id: 'title',
+        label: 'Название',
+        defaultVisible: true,
+        defaultWidth: 260,
+        render: (r) => r.title,
+      },
+      { id: 'code', label: 'Шифр', defaultVisible: true, defaultWidth: 120, render: (r) => r.id },
+    ];
+    render(table(defs));
+    const separators = screen.getAllByRole('separator');
+    expect(separators).toHaveLength(2);
+    expect(separators[1]?.className).toContain('right-0');
+  });
+
+  it('режим wrapText снимает жёсткую высоту h-12 и включает перенос текста в ячейках', () => {
+    useViewStore.setState({
+      views: {},
+      sorts: {},
+      tablePrefs: { 'test.rows': { wrapText: true } },
+    });
+    render(table(countingDefs(new Map())));
+    const dataRows = screen.getAllByRole('row').slice(1);
+    expect(dataRows[0]?.className).toContain('min-h-12');
+    expect(dataRows[0]?.className).not.toContain('h-12 ');
+    const cell = dataRows[0]?.querySelector('[data-cell-field="title"]');
+    expect(cell?.className).toContain('[&_.truncate]:whitespace-normal');
+  });
+
+  it('закрепление колонки показывает синюю булавку в заголовке, клик по ней открепляет (#1836)', () => {
+    useViewStore.setState({
+      views: { 'test.rows': { title: { visible: true, pinned: true } } },
+      sorts: {},
+      tablePrefs: {},
+    });
+    render(table(countingDefs(new Map())));
+    const unpinBtn = screen.getByRole('button', { name: 'Открепить: Название' });
+    fireEvent.click(unpinBtn);
+    expect(useViewStore.getState().views['test.rows']?.title?.pinned).toBeUndefined();
+  });
+
+  it('ПКМ по заголовку открывает меню колонки: закрепление, автоподбор и скрытие (#1836)', async () => {
+    useViewStore.setState({ views: {}, sorts: {}, tablePrefs: {} });
+    const defs: DataTableField<Row>[] = [
+      {
+        id: 'title',
+        label: 'Название',
+        defaultVisible: true,
+        defaultWidth: 260,
+        locked: true,
+        render: (r) => r.title,
+      },
+      { id: 'code', label: 'Шифр', defaultVisible: true, defaultWidth: 120, render: (r) => r.id },
+    ];
+    render(table(defs));
+    const codeHeader = screen.getByRole('columnheader', { name: /Шифр/ });
+
+    // ПКМ → «Закрепить слева».
+    fireEvent.contextMenu(codeHeader);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Закрепить слева' }));
+    expect(useViewStore.getState().views['test.rows']?.code?.pinned).toBe(true);
+
+    // ПКМ → «Подогнать ширину».
+    fireEvent.contextMenu(screen.getByRole('columnheader', { name: /Шифр/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Подогнать ширину' }));
+
+    // ПКМ → «Скрыть колонку».
+    fireEvent.contextMenu(screen.getByRole('columnheader', { name: /Шифр/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скрыть колонку' }));
+    expect(useViewStore.getState().views['test.rows']?.code?.visible).toBe(false);
   });
 });

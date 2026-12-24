@@ -65,4 +65,28 @@ describe('routeTaskEvent: маскировка nodeId/previousNodeId в WS (#179
     expect(calls[3]!.envelope.payload).toEqual({ taskId: 't-3' });
     expect(calls[3]!.envelope.payload).not.toHaveProperty('nodeId');
   });
+
+  it('при task.timer_stopped { hidden: true } вырезает taskId, number и верхнеуровневый actorId', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(io, store, {
+      type: 'task.timer_stopped',
+      actorId: USER_B,
+      payload: {
+        taskId: 't-secret',
+        number: 77,
+        hidden: true,
+        audience: [USER_A],
+      },
+      seq: 4,
+      ts: '2026-12-24T12:00:00.000Z',
+    });
+
+    expect(calls).toHaveLength(1);
+    const sent = calls[0]!.envelope;
+    expect(sent.actorId).toBeUndefined();
+    expect(sent.payload).toEqual({ hidden: true });
+    expect(sent.payload).not.toHaveProperty('taskId');
+    expect(sent.payload).not.toHaveProperty('number');
+  });
 });

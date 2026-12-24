@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LetterDetail, LetterRegistrationField } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
 import type { WindowSectionControl } from '../../../../shared/workflow/transition-window/window-sections.js';
 import { useReceiptMethods } from '../../api/letters-queries.js';
@@ -8,6 +9,9 @@ import {
   defaultReceiptMethodId,
   draftIssues,
   initialDraft,
+  missingFields,
+  registrationErrorText,
+  registrationFieldLabel,
   registrationInputOf,
   registrationReasonText,
   type RegistrationDraft,
@@ -18,34 +22,62 @@ import { RegistrationSummary } from './registration-summary.js';
 
 /**
  * Раздел «Регистрация» окна перехода карточки (#55, Р1): та же форма, что
- * в конвейере; окно получает только валидный ввод (`ctl.setRegistration`) —
- * главная кнопка окна активна, когда форма готова. Ошибка сервера (422)
- * подсвечивает поле.
+ * в конвейере; окно получает актуальный ввод (`ctl.setRegistration`) при
+ * монтировании, догрузке справочников, правках полей и выборе основного
+ * документа. Ошибка сервера (422) подсвечивает незаполненные и проблемные поля.
  */
 export function RegistrationSection({
   letter,
   ctl,
   serverIssue,
+  attempted: attemptedProp = false,
 }: {
   letter: LetterDetail;
   ctl: WindowSectionControl;
   serverIssue: { field: string; reason: string } | null;
+  /** Признак 422-ответа сервера на секцию регистрации (в т.ч. `missing: ['registration']`). */
+  attempted?: boolean;
 }) {
   const { data: methods = [] } = useReceiptMethods();
   const [draft, setDraft] = useState<RegistrationDraft>(() => initialDraft(letter, methods));
   // Справочник мог прийти позже черновика — умолчание способа по источнику (Р14).
-  const value =
-    draft.receiptMethodId === null && methods.length > 0
-      ? { ...draft, receiptMethodId: defaultReceiptMethodId(letter.source, methods) }
-      : draft;
+  const value = useMemo(
+    () =>
+      draft.receiptMethodId === null && methods.length > 0
+        ? { ...draft, receiptMethodId: defaultReceiptMethodId(letter.source, methods) }
+        : draft,
+    [draft, letter.source, methods],
+  );
+  // Ключ выбранного основного документа — синхронизирует форму после клика по звёздочке.
+  const mainDocumentId = letter.body.kind === 'document' ? letter.body.attachmentId : null;
+  const { setRegistration } = ctl;
+
+  // Синхронизируем ввод с окном перехода на монтировании, после догрузки справочника
+  // способов поступления, при правках полей и после выбора основного документа.
+  useEffect(() => {
+    setRegistration(registrationInputOf(value, todayIso()));
+  }, [setRegistration, value, mainDocumentId]);
 
   // Рамки полей — только ПОСЛЕ попытки регистрации (сервер вернул 422):
   // до попытки обязательность несут звёздочки, поля спокойны (28.10).
-  const attempted = serverIssue !== null;
+  const attempted = serverIssue !== null || attemptedProp;
   const invalidKeys: Partial<Record<LetterRegistrationField, string>> = {};
+  let unmappedError: string | null = null;
   if (attempted) {
+    for (const field of missingFields(value)) {
+      invalidKeys[field] = registrationReasonText.required;
+    }
     for (const issue of draftIssues(value, todayIso())) {
       invalidKeys[issue.field] = registrationReasonText[issue.reason];
+    }
+    if (serverIssue) {
+      const text =
+        registrationErrorText(serverIssue.field, serverIssue.reason) ?? ui.letters.form.invalid;
+      if (serverIssue.field in registrationFieldLabel) {
+        invalidKeys[serverIssue.field as LetterRegistrationField] = text;
+      } else {
+        unmappedError = text;
+      }
     }
   }
 
@@ -56,12 +88,10 @@ export function RegistrationSection({
         value={value}
         invalidKeys={invalidKeys}
         autoFocus
-        onChange={(next) => {
-          setDraft(next);
-          ctl.setRegistration(registrationInputOf(next, todayIso()));
-        }}
+        onChange={setDraft}
       />
-      <MainDocumentSection letter={letter} />
+      <MainDocumentSection letter={letter} error={invalidKeys.mainDocument} />
+      {unmappedError ? <p className="text-xs text-danger">{unmappedError}</p> : null}
       <RegistrationSummary letter={letter} />
     </div>
   );

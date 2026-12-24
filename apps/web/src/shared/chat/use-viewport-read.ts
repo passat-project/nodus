@@ -3,7 +3,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage, ReadConversationResult } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
-import { isUserActive, subscribeAttention } from '../attention/attention-store.js';
+import {
+  isPushImmediateReadActive,
+  isPushTargetMismatch,
+  isUserActive,
+  subscribeAttention,
+} from '../attention/attention-store.js';
 import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
@@ -86,10 +91,16 @@ function useReadReceiptScheduler(
       schedulerRef.current = null;
       return;
     }
+    const pushTarget = { conversationId, threadRootId };
     const scheduler = createReadReceiptScheduler({
-      // Право ставить «прочитано» (#770, #1516): окно на виду + не «Отошёл» +
-      // осмысленный ввод за 30 с + поверхность не накрыта и не перекрыта модалкой.
-      canRead: () => isUserActive() && surfaceVisibleRef.current && !coveredRef.current,
+      // Право ставить «прочитано» (#770, #1516, #1844): окно на виду + не «Отошёл» +
+      // осмысленный ввод за 60 с + поверхность не накрыта и не перекрыта модалкой +
+      // не идёт переход по десктоп-попапу в другую беседу/тред.
+      canRead: () =>
+        isUserActive() &&
+        !isPushTargetMismatch(conversationId, threadRootId) &&
+        surfaceVisibleRef.current &&
+        !coveredRef.current,
       // Догон правок (#880): есть непрочитанное — квитанция на том же seq
       // гасит правку (edited_at > last_read_at). Кэш списка — источник счётчика.
       unread: () => cachedConversation(queryClient, conversationId)?.unreadCount ?? null,
@@ -140,21 +151,32 @@ function useReadReceiptScheduler(
     });
     schedulerRef.current = scheduler;
 
-    // Модель внимания (#770, #1516): потеря внимания (blur, крестик в трей,
-    // сворачивание, Alt+Tab, Win+L, простой 30 с, модальный слой) — СБРАСЫВАЕМ
-    // невыдержанный pending без отправки, чтобы жест ухода не ставил фантомное
-    // «Просмотрено» (увиденное ≥ 500 мс уже отправлено штатным таймером).
+    // Модель внимания (#770, #1516, #1844): при обычной потере внимания сбрасываем
+    // невыдержанный pending без отправки; если же пользователь только что перешёл
+    // по пуш-уведомлению и уже увидел сообщение на экране, досылаем квитанцию перед уходом.
     const unsubAttention = subscribeAttention(() => {
-      if (!isUserActive() || !surfaceVisibleRef.current || coveredRef.current) {
+      if (isPushTargetMismatch(conversationId, threadRootId)) {
         scheduler.cancelPending();
+        return;
+      }
+      if (!isUserActive() || !surfaceVisibleRef.current || coveredRef.current) {
+        if (isPushImmediateReadActive(pushTarget)) {
+          scheduler.flush({ forceDwell: true });
+        } else {
+          scheduler.cancelPending();
+        }
       }
     });
 
     return () => {
       unsubAttention();
-      // Смена беседы/треда при активном внимании: `flush()` сам проверит
-      // `canRead()` и минимальную выдержку `minFlushDwellMs`, отбрасывая мисклики.
-      scheduler.flush();
+      // Смена беседы/треда: если уходим из-за клика по попапу ДРУГОЙ беседы — не досылаем чужое,
+      // иначе при активном внимании (или сразу после перехода по пушу в эту беседу) досылаем.
+      if (isPushTargetMismatch(conversationId, threadRootId)) {
+        scheduler.cancelPending();
+      } else {
+        scheduler.flush(isPushImmediateReadActive(pushTarget) ? { forceDwell: true } : undefined);
+      }
       scheduler.dispose();
       schedulerRef.current = null;
     };
@@ -221,10 +243,11 @@ export function useFeedViewportRead(
     const elSeq = new Map<Element, number>();
     const visibleEls = new Set<Element>();
 
+    const pushTarget = { conversationId, threadRootId };
     /** Решение по живой геометрии: низ каждой пересекающейся строки против сгиба (#1516, #1638).
      *  `scanAll` обходит все смонтированные строки (fallback, конец FLIP-анимации, ввод в композер). */
     const recompute = (scanAll = false, immediate = false): void => {
-      if (!isUserActive()) return;
+      if (!isUserActive() || isPushTargetMismatch(conversationId, threadRootId)) return;
       const containerRect = container.getBoundingClientRect();
       if (containerRect.width <= 0 || containerRect.height <= 0) return;
       const foldBottom = containerRect.bottom;
@@ -272,18 +295,30 @@ export function useFeedViewportRead(
         observer.observe(el);
       }
     }
-    // Первичная квитанция (#254 зомби-бейдж, #1638): если IO на старте не дал
-    // entries или FLIP-анимация входящего сдвинула строку, обходим все строки elSeq.
-    const initial = setTimeout(() => recompute(true), 350);
-    const unsubAppend = subscribeFeedAppendEnd(container, () => recompute(true));
+    // Первичная квитанция (#254 зомби-бейдж, #1638, #1844): после клика по пушу
+    // прочитываем видимые сообщения немедленно (без 350+500 мс ожидания), иначе — через 350 мс.
+    let pushFrame = 0;
+    if (isPushImmediateReadActive(pushTarget)) {
+      pushFrame = requestAnimationFrame(() => {
+        pushFrame = 0;
+        recompute(true, true);
+      });
+    }
+    const initial = setTimeout(() => recompute(true, isPushImmediateReadActive(pushTarget)), 350);
+    const unsubAppend = subscribeFeedAppendEnd(container, () =>
+      recompute(true, isPushImmediateReadActive(pushTarget)),
+    );
     // Набор ответа в композере беседы/треда — осознанное действие: сразу шлём квитанцию (#1638).
     const unsubTyping = subscribeLocalTyping((cid, rootId) => {
       if (cid === conversationId && rootId === threadRootId) recompute(true, true);
     });
     const unsubAttention = subscribeAttention(() => {
-      if (isUserActive()) recompute(true);
+      if (isUserActive() && !isPushTargetMismatch(conversationId, threadRootId)) {
+        recompute(true, isPushImmediateReadActive(pushTarget));
+      }
     });
     return () => {
+      if (pushFrame !== 0) cancelAnimationFrame(pushFrame);
       clearTimeout(initial);
       unsubAppend();
       unsubTyping();
