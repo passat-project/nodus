@@ -84,6 +84,24 @@ class ResizeObserverStub {
   disconnect(): void {}
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+// Полифилы геометрии для ProseMirror (Tiptap) в jsdom.
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({
+      length: 0,
+      item: () => null,
+      [Symbol.iterator]: [][Symbol.iterator],
+    }) as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({
+      length: 0,
+      item: () => null,
+      [Symbol.iterator]: [][Symbol.iterator],
+    }) as unknown as DOMRectList;
+}
 
 beforeAll(() => {
   // jsdom не реализует scrollIntoView (подсветка стрелками проматывает ряд).
@@ -97,7 +115,11 @@ function draftText(): string {
 
 const STRIP = `[role="listbox"][aria-label="${ui.chat.stickerSuggestLabel}"]`;
 
-function mountComposer(onSubmit: (s: ComposerSubmit) => void, stickersEnabled = true) {
+function mountComposer(
+  onSubmit: (s: ComposerSubmit) => void,
+  stickersEnabled = true,
+  formattingEnabled = false,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   apiMock.mockImplementation((url: string) => {
     if (String(url).includes('/chat/stickers/packs')) return Promise.resolve(PACKS);
@@ -112,7 +134,7 @@ function mountComposer(onSubmit: (s: ComposerSubmit) => void, stickersEnabled = 
         focusId: `conversation:${CONV}`,
         conversationId: CONV,
         stickersEnabled,
-        formattingEnabled: false,
+        formattingEnabled,
         onSubmit,
       }),
     ),
@@ -220,5 +242,31 @@ describe('плашка стикеров при вводе соло-эмодзи 
     await waitFor(() => {
       expect(view.container.querySelector(STRIP)).toBeNull();
     });
+  });
+
+  it('rich-композер (Tiptap): выбор стикера закрывает плашку сразу (#1823)', async () => {
+    const submitted: ComposerSubmit[] = [];
+    const view = mountComposer((s) => submitted.push(s), true, true);
+    const textbox = await view.findByRole('textbox');
+    fireEvent.paste(textbox, {
+      clipboardData: {
+        files: [],
+        getData: (type: string) => (type === 'text/plain' ? '🙂' : ''),
+      },
+    });
+    await waitStrip(view);
+
+    const option = view.container.querySelector<HTMLElement>('[role="option"]');
+    expect(option).not.toBeNull();
+    fireEvent.mouseDown(option!);
+    await waitFor(() => {
+      expect(submitted).toHaveLength(1);
+      expect(submitted[0]!.sticker?.stickerId).toBe(S_CORP);
+    });
+    await waitFor(() => {
+      expect(view.container.querySelector(STRIP)).toBeNull();
+    });
+    expect(draftText()).toBe('');
+    expect(textbox.textContent ?? '').toBe('');
   });
 });

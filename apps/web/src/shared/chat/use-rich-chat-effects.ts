@@ -56,6 +56,10 @@ export interface RichChatFieldProps {
   typingThreadRootId?: string | null;
   value: string;
   onChange: (markdown: string, plainText: string, caretOffset: number) => void;
+  /** Внешняя синхронизация `value` (очистка/восстановление черновика): идёт
+   *  с `emitUpdate: false`, поэтому plain/caret сообщаем отдельно — иначе
+   *  производные состояния (плашка стикеров-подсказок) видят старый текст (#1823). */
+  onExternalChange?: (plainText: string, caretOffset: number) => void;
   onSubmit: () => void;
   onPasteFiles?: (files: File[]) => void;
   onEditLast?: () => void;
@@ -110,6 +114,7 @@ export function useRichChatEffects({
     onEditorReady?: (editor: Editor | null) => void;
     registerHandle?: (handle: RichChatFieldHandle | null) => void;
     onMentionOpenChange?: (open: boolean) => void;
+    onExternalChange?: (plainText: string, caretOffset: number) => void;
   }>;
 }) {
   const dismissRef = useRef(onDismissMention);
@@ -129,7 +134,12 @@ export function useRichChatEffects({
     });
     // На телефоне восстановление черновика при входе не должно выкидывать клавиатуру (#1283).
     if (value.length > 0 && !isTouchOrMobile()) editor.commands.focus('end');
-  }, [editor, lastEmittedRef, value]);
+    // emitUpdate=false не зовёт onUpdate — синхронизируем plain/caret вручную (#1823).
+    const caret = editor.state.selection.empty
+      ? editor.state.doc.textBetween(0, editor.state.selection.from, '\n').length
+      : -1;
+    callbacksRef.current.onExternalChange?.(editor.getText(), caret);
+  }, [editor, lastEmittedRef, value, callbacksRef]);
 
   // Передаём экземпляр редактора и императивный handle родителю только при смене editor (#1294).
   useEffect(() => {
