@@ -79,6 +79,8 @@ restore navigate replace на активную, useLayoutEffect — до кра�
 
 - Моно-вкладки раздела в топбаре: средний клик + ПКМ `tabOpenInNew`
   (`app/shell/top-bar.tsx`, только в оболочке — в браузере штатные ссылки).
+- Модули левой рейки в десктоп-оболочке: ПКМ `tabOpenInNew`
+  (`app/shell/node-rail-rows.tsx`, `RailRowLink`; в браузере штатное меню браузера).
 - Строки списка бесед мессенджера: средний клик → вкладка `/chat/<id>` с
   вкладкой по типу беседы (`?tab=tasks` для задачи/письма, #1062;
   `features/chat/components/conversation-list.tsx`).

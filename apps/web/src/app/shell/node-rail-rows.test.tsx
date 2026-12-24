@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MessageSquare } from 'lucide-react';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
+import { ui } from '@nodus/contracts';
 
 import type { NavModuleDef } from './nav-registry.js';
 import { RailRowLink } from './node-rail-rows.js';
 import { useShellStore } from './shell-store.js';
 import { UrgentRailGradient } from './urgent-rail-gradient.js';
+import { openInNewTab } from '../../shared/lib/tab-bridge.js';
+
+vi.mock('../../shared/lib/tab-bridge.js', () => ({
+  openInNewTab: vi.fn(),
+  openOrFocusTab: vi.fn(),
+}));
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, ...props }: { to: string; children: ReactNode; [k: string]: unknown }) => (
@@ -30,6 +38,8 @@ const sampleModule: NavModuleDef = {
 afterEach(() => {
   cleanup();
   useShellStore.setState({ theme: 'light', backdrop: 'default' });
+  delete window.nodusDesktop;
+  vi.mocked(openInNewTab).mockReset();
 });
 
 describe('RailRowLink и UrgentRailGradient (#1566)', () => {
@@ -92,5 +102,45 @@ describe('RailRowLink и UrgentRailGradient (#1566)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('RailRowLink — ПКМ по модулю в десктоп-оболочке (#1821)', () => {
+  const setDesktop = () => {
+    window.nodusDesktop = { shellVersion: '1.0.26', platform: 'windows' } as never;
+  };
+
+  it('в десктопе ПКМ показывает «Открыть в новой вкладке» и открывает фоновую вкладку', () => {
+    setDesktop();
+    const { container } = render(
+      <RailRowLink module={sampleModule} collapsed={false} active={false} />,
+    );
+    const link = container.querySelector('a');
+    expect(link).toBeTruthy();
+    fireEvent.contextMenu(link!, { button: 2, clientX: 10, clientY: 10 });
+    const item = screen.getByText(ui.desktop.tabOpenInNew);
+    fireEvent.click(item);
+    expect(openInNewTab).toHaveBeenCalledWith('/chat', { focus: false });
+  });
+
+  it('в свёрнутой рейке (с тултипом) ПКМ-меню тоже работает', () => {
+    setDesktop();
+    const { container } = render(
+      <TooltipProvider>
+        <RailRowLink module={sampleModule} collapsed active={false} />
+      </TooltipProvider>,
+    );
+    fireEvent.contextMenu(container.querySelector('a')!, { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByText(ui.desktop.tabOpenInNew));
+    expect(openInNewTab).toHaveBeenCalledWith('/chat', { focus: false });
+  });
+
+  it('в браузере своё меню не появляется — остаётся штатное меню браузера', () => {
+    const { container } = render(
+      <RailRowLink module={sampleModule} collapsed={false} active={false} />,
+    );
+    fireEvent.contextMenu(container.querySelector('a')!, { button: 2, clientX: 10, clientY: 10 });
+    expect(screen.queryByText(ui.desktop.tabOpenInNew)).toBeNull();
+    expect(openInNewTab).not.toHaveBeenCalled();
   });
 });
