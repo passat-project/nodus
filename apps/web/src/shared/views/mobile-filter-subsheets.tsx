@@ -16,6 +16,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { operatorsForFieldType } from './advanced-filter-rule-row.js';
 import { AdvancedFilterRulesBuilder } from './advanced-filter-rules-builder.js';
+import { sanitizeFilterTree } from './advanced-filter-sanitize.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
@@ -230,7 +231,8 @@ export function MobileAdvancedFilterSheet<T>({
             type="button"
             className="h-11 flex-1"
             onClick={() => {
-              workspace.applyAdvancedTree(tree.items.length > 0 ? tree : null);
+              const cleaned = sanitizeFilterTree(tree);
+              workspace.applyAdvancedTree(cleaned.items.length > 0 ? cleaned : null);
               onApplied();
             }}
           >

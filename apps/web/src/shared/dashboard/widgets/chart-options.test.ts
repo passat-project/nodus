@@ -7,6 +7,7 @@ import type { EChartsThemePalette } from './echarts-canvas.js';
 const palette: EChartsThemePalette = {
   charts: ['#4b57c8', '#2a8f6f', '#c98520', '#7e4eb3', '#2383a8', '#c65d3b'],
   foreground: '#16233a',
+  muted: '#f1f3f5',
   mutedForeground: '#6b7280',
   border: '#e5e7eb',
   popover: '#fbfaf8',

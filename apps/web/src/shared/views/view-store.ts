@@ -27,6 +27,9 @@ interface ViewState {
    *  текущая из реестра (урок 15.09.2026: дефолт visible:true воскрешал
    *  все скрытые по умолчанию поля на первом drag колонки). */
   applyOrder: (view: string, entries: { id: string; visible: boolean }[]) => void;
+  /** Атомарно применяет и порядок, и явную видимость колонок за одну запись в `localStorage`
+   *  (переключение сохранённого вида с колонками и откат к базовому набору). */
+  applyColumnsLayout: (view: string, entries: { id: string; visible: boolean }[]) => void;
   setSort: (view: string, sort: ViewSort) => void;
   resetView: (view: string) => void;
 }
@@ -82,6 +85,25 @@ export const useViewStore = create<ViewState>()(
                   {
                     visible: e.visible,
                     ...s.views[view]?.[e.id],
+                    order: i,
+                  } satisfies ViewFieldPrefs,
+                ]),
+              ),
+            },
+          },
+        })),
+      applyColumnsLayout: (view, entries) =>
+        set((s) => ({
+          views: {
+            ...s.views,
+            [view]: {
+              ...s.views[view],
+              ...Object.fromEntries(
+                entries.map((e, i) => [
+                  e.id,
+                  {
+                    ...s.views[view]?.[e.id],
+                    visible: e.visible,
                     order: i,
                   } satisfies ViewFieldPrefs,
                 ]),

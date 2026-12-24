@@ -49,6 +49,9 @@ export type ReportTreePaneProps = Omit<
 > & {
   tree: ReportTreeResponse | undefined;
   loading: boolean;
+  /** Признак ошибки загрузки дерева (показывает «Повторить» вместо пустого состояния). */
+  isError?: boolean;
+  onRetry?: () => void;
 };
 
 /**
@@ -63,6 +66,8 @@ export function ReportTreePane(props: ReportTreePaneProps) {
     section,
     tree,
     loading,
+    isError = false,
+    onRetry,
     canCreateReport,
     canCreateFolder,
     onCreateReport,
@@ -217,6 +222,15 @@ export function ReportTreePane(props: ReportTreePaneProps) {
               ))}
             </div>
           ) : null
+        ) : isError && !tree ? (
+          <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground">
+            <p>{ui.reports.tree.loadError}</p>
+            {onRetry ? (
+              <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+                {ui.home.dashboard.retry}
+              </Button>
+            ) : null}
+          </div>
         ) : !hasAnyVisibleReports && folders.length === 0 ? (
           <div className="p-4 text-center text-xs text-muted-foreground">
             <p className="font-medium text-foreground">

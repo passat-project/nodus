@@ -1,7 +1,6 @@
 import { useCallback, useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import type {
-  CreateSavedViewBody,
   FilterGroup,
   FilterWorkspaceResponse,
   ListEntity,
@@ -19,6 +18,7 @@ import {
   type ApplyDefaultsConfirmOptions,
 } from './apply-defaults-target.js';
 export { PartialApplyDefaultError };
+import { buildCreateSavedViewBody, isSamePinRef } from './filter-workspace-helpers.js';
 import {
   savedViewsKeys,
   useApplyCompanyFilterDefaults,
@@ -94,45 +94,50 @@ export function useFilterWorkspaceMutations({
     [entity, prefsMutation, projectId, registryId, viewKey],
   );
 
-  /** Добавляет поле в список видимых полей быстрого поповера. */
+  /** Читает актуальное кэшированное состояние рабочего пространства для серии быстрых кликов. */
+  const readCachedWorkspace = useCallback(
+    () =>
+      queryClient?.getQueryData<FilterWorkspaceResponse>(
+        savedViewsKeys.workspace(viewKey, entity, projectId, registryId),
+      ),
+    [entity, projectId, queryClient, registryId, viewKey],
+  );
+
+  /** Добавляет поле в список видимых полей быстрого поповера (от актуального кэша). */
   const addVisibleField = useCallback(
     (fieldId: string) => {
-      if (!visibleFieldIds.includes(fieldId)) setVisibleFields([...visibleFieldIds, fieldId]);
+      const current = readCachedWorkspace()?.effectiveVisibleFields ?? visibleFieldIds;
+      if (!current.includes(fieldId)) setVisibleFields([...current, fieldId]);
     },
-    [setVisibleFields, visibleFieldIds],
+    [readCachedWorkspace, setVisibleFields, visibleFieldIds],
   );
 
-  /** Скрывает поле из быстрого поповера и очищает его активное значение. */
+  /** Скрывает поле из быстрого поповера и очищает его активное значение (от актуального кэша). */
   const hideVisibleField = useCallback(
     (fieldId: string) => {
-      setVisibleFields(visibleFieldIds.filter((id) => id !== fieldId));
+      const current = readCachedWorkspace()?.effectiveVisibleFields ?? visibleFieldIds;
+      setVisibleFields(current.filter((id) => id !== fieldId));
       setFilter(fieldId, undefined);
     },
-    [setFilter, setVisibleFields, visibleFieldIds],
+    [readCachedWorkspace, setFilter, setVisibleFields, visibleFieldIds],
   );
 
-  /** Переключает закреплённый по умолчанию фильтр или пресет. */
+  /** Переключает закреплённый по умолчанию фильтр или пресет (от актуального кэша). */
   const togglePinRef = useCallback(
     (ref: PinRef) => {
-      const isSame =
-        effectivePin?.kind === ref.kind &&
-        ((ref.kind === 'view' &&
-          effectivePin.kind === 'view' &&
-          ref.viewId === effectivePin.viewId) ||
-          (ref.kind === 'builtin' &&
-            effectivePin.kind === 'builtin' &&
-            ref.builtinId === effectivePin.builtinId));
+      const cached = readCachedWorkspace();
+      const currentPin = cached !== undefined ? cached.effectivePin : effectivePin;
       prefsMutation.mutate({
         viewKey,
         body: {
           entity,
           ...(projectId ? { projectId } : {}),
           ...(registryId ? { registryId } : {}),
-          pinned: isSame ? null : ref,
+          pinned: isSamePinRef(currentPin, ref) ? null : ref,
         },
       });
     },
-    [effectivePin, entity, prefsMutation, projectId, registryId, viewKey],
+    [effectivePin, entity, prefsMutation, projectId, readCachedWorkspace, registryId, viewKey],
   );
 
   /** Создаёт новое сохранённое представление на сервере и активирует его. */
@@ -151,38 +156,18 @@ export function useFilterWorkspaceMutations({
         columns: ListViewColumn[];
       };
     }) => {
-      const extSnap = opts.extOverride ?? extBridge?.getExtSnapshot();
-      const tree = opts.treeOverride !== undefined ? opts.treeOverride : fullTree;
-      const scope = projectId
-        ? ({ kind: 'project', projectId } as const)
-        : registryId
-          ? ({ kind: 'registry', registryId } as const)
-          : ({ kind: 'journal', viewKey } as const);
-      // В журнале `forAll` создаёт общий фильтр компании, в проекте — проектный, в реестре — личный.
-      const level =
-        opts.forAll && scope.kind === 'journal'
-          ? 'company'
-          : opts.forAll && scope.kind === 'project'
-            ? 'project'
-            : 'personal';
-      const body: CreateSavedViewBody = {
-        name: opts.name.trim(),
+      const body = buildCreateSavedViewBody({
+        name: opts.name,
         entity,
-        scope,
-        level,
-        filter: [],
-        ...(tree ? { filterTree: tree } : {}),
-        includeColumns: opts.includeColumns ?? false,
-        sort: extSnap?.sort ?? [],
-        ...(extSnap?.group ? { group: extSnap.group } : {}),
-        totals: extSnap?.totals ?? [],
-        columns:
-          opts.includeColumns && columnsBridge
-            ? columnsBridge
-                .snapshotColumns()
-                .map((field) => ({ field: field as ListViewColumn['field'] }))
-            : (extSnap?.columns ?? []),
-      };
+        viewKey,
+        projectId,
+        registryId,
+        includeColumns: opts.includeColumns,
+        forAll: opts.forAll,
+        tree: opts.treeOverride !== undefined ? opts.treeOverride : fullTree,
+        extSnap: opts.extOverride ?? extBridge?.getExtSnapshot(),
+        snappedColumns: opts.includeColumns ? columnsBridge?.snapshotColumns() : undefined,
+      });
       const created = await createMutation.mutateAsync(body);
       setActiveViewId(created.id);
       setActiveBuiltinId(null);

@@ -57,6 +57,8 @@ interface DashboardToolbarProps {
   /** Кнопка «Скопировать в Мои отчёты» (в меню `...`). */
   onCopyToMyReports?: () => void;
   copyPending?: boolean;
+  /** Идёт ли выгрузка отчёта в Excel (блокирует повторный запуск). */
+  exportPending?: boolean;
   /** Экспорт всего отчёта в Excel (в меню `...`). */
   onExportExcel?: () => void;
   /** Печать / сохранение в PDF (в меню `...`). */
@@ -107,6 +109,7 @@ export function DashboardToolbar({
   onSave,
   onCopyToMyReports,
   copyPending = false,
+  exportPending = false,
   onExportExcel,
   onPrint,
   hideViewActions = false,
@@ -239,6 +242,7 @@ export function DashboardToolbar({
               canEdit={canEdit}
               hasMoreMenu={hasMoreMenu}
               copyPending={copyPending}
+              exportPending={exportPending}
               showWidthToggle={showWidthToggle}
               widthMode={widthMode}
               onEnterEdit={onEnterEdit}

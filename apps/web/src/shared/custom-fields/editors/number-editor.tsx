@@ -33,15 +33,16 @@ export function NumberEditor(props: EditorProps) {
         ? formatNumber(numberValue, precision)
         : '';
 
+  const initialCurrencyId = moneyValue?.currencyId ?? props.definition.settings.currencyId ?? '';
   const [editing, setEditing] = useState(props.variant === 'form');
   const [text, setText] = useState(initial);
-  const [currencyId, setCurrencyId] = useState(
-    moneyValue?.currencyId ?? props.definition.settings.currencyId ?? '',
-  );
+  const [currencyId, setCurrencyId] = useState(initialCurrencyId);
   const [error, setError] = useState<string | null>(null);
   // Список валют открыт: правка суммы не должна завершаться на его открытии
   // (иначе селект размонтируется и валюту не сменить — баг 25.10.2026).
   const [selectOpen, setSelectOpen] = useState(false);
+  /** Синхронный ref открытости списка валют, чтобы не перезапускать эффект синхронизации пропов. */
+  const selectOpenRef = useRef(false);
   const skipBlur = useRef(false);
   const committedText = useRef(initial);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -52,12 +53,14 @@ export function NumberEditor(props: EditorProps) {
   const errorId = `cf-error-${props.definition.id}`;
 
   useEffect(() => {
-    if (props.variant !== 'form') return;
+    if (props.variant === 'inline' && editing) return;
+    if (!selectOpenRef.current) setCurrencyId(initialCurrencyId);
     if (props.commitOnChange && inputRef.current && document.activeElement === inputRef.current) {
       return;
     }
     setText(initial);
-  }, [initial, props.commitOnChange, props.variant]);
+    committedText.current = initial;
+  }, [editing, initial, initialCurrencyId, props.commitOnChange, props.variant]);
 
   useEffect(() => {
     if (editing && props.autoFocus !== false) inputRef.current?.focus();
@@ -109,8 +112,9 @@ export function NumberEditor(props: EditorProps) {
 
   function cancel() {
     setText(initial);
+    setCurrencyId(initialCurrencyId);
     setError(null);
-    setEditing(false);
+    if (props.variant === 'inline') setEditing(false);
   }
 
   if (!editing) {
@@ -119,7 +123,14 @@ export function NumberEditor(props: EditorProps) {
         variant={props.variant}
         disabled={props.disabled}
         ariaLabel={props.definition.name}
-        onClick={() => !props.disabled && setEditing(true)}
+        onClick={() => {
+          if (props.disabled) return;
+          setText(initial);
+          setCurrencyId(initialCurrencyId);
+          committedText.current = initial;
+          setError(null);
+          setEditing(true);
+        }}
       >
         <CustomFieldValueView
           definition={props.definition}
@@ -198,6 +209,7 @@ export function NumberEditor(props: EditorProps) {
             value={effectiveCurrency || undefined}
             disabled={props.disabled || activeCurrencies.length === 0}
             onOpenChange={(open) => {
+              selectOpenRef.current = open;
               setSelectOpen(open);
               if (!open) finishAfterSelect();
             }}

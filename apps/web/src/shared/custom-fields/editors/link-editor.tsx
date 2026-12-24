@@ -22,12 +22,13 @@ export function LinkEditor(props: EditorProps) {
   const errorId = `cf-error-${props.definition.id}`;
 
   useEffect(() => {
-    if (props.variant !== 'form') return;
+    if (props.variant === 'inline' && editing) return;
     if (props.commitOnChange && inputRef.current && document.activeElement === inputRef.current) {
       return;
     }
     setText(current);
-  }, [current, props.commitOnChange, props.variant]);
+    setError(false);
+  }, [current, editing, props.commitOnChange, props.variant]);
 
   useEffect(() => {
     if (editing && props.autoFocus !== false) inputRef.current?.focus();
@@ -71,7 +72,12 @@ export function LinkEditor(props: EditorProps) {
             variant={props.variant}
             disabled={props.disabled}
             ariaLabel={props.definition.name}
-            onClick={() => !props.disabled && setEditing(true)}
+            onClick={() => {
+              if (props.disabled) return;
+              setText(current);
+              setError(false);
+              setEditing(true);
+            }}
           >
             <PathText path={current || ui.customFields.value.empty} stacked={inline} />
           </EditorTrigger>
@@ -84,7 +90,12 @@ export function LinkEditor(props: EditorProps) {
         variant={props.variant}
         disabled={props.disabled}
         ariaLabel={props.definition.name}
-        onClick={() => !props.disabled && setEditing(true)}
+        onClick={() => {
+          if (props.disabled) return;
+          setText(current);
+          setError(false);
+          setEditing(true);
+        }}
       >
         <CustomFieldValueView
           definition={props.definition}
@@ -130,7 +141,7 @@ export function LinkEditor(props: EditorProps) {
             e.preventDefault();
             setText(current);
             setError(false);
-            setEditing(false);
+            if (props.variant === 'inline') setEditing(false);
           }
           if (e.key === 'Enter') {
             e.preventDefault();

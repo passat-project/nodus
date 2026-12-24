@@ -47,6 +47,8 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
         section={section}
         tree={ws.treeQuery.data}
         loading={ws.treeQuery.isPending && !ws.treeQuery.data}
+        isError={ws.treeQuery.isError}
+        onRetry={() => void ws.treeQuery.refetch()}
         selectedReportId={ws.effectiveReportId}
         canCreateReport={ws.canCreateReport}
         canCreateFolder={ws.canCreateFolder}
@@ -60,7 +62,9 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
         onDeleteFolder={(folder) => dialogs.setDeleteFolderTarget(folder)}
         onRenameReport={(rep) => dialogs.setNameDialog({ kind: 'rename_report', report: rep })}
         onDuplicateReport={(rep) => void ws.handleDuplicate(rep)}
-        onShareReport={(rep) => dialogs.setShareTarget({ id: rep.id, title: rep.title })}
+        onShareReport={(rep) =>
+          dialogs.setShareTarget({ id: rep.id, title: rep.title, section: rep.section })
+        }
         onDeleteReport={(rep) => dialogs.setDeleteReportTarget(rep)}
         onToggleFavorite={(rep) => void ws.toggleFavorite(rep.id, !rep.isFavorite)}
         onMoveReportToFolder={(rep, folderId) => void ws.moveReportToFolder(rep.id, folderId)}
@@ -68,7 +72,19 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">
-        {!ws.effectiveReportId && !ws.treeQuery.isPending && !ws.treeQuery.isPlaceholderData ? (
+        {!ws.effectiveReportId && ws.treeQuery.isError && !ws.treeQuery.data ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-sm text-muted-foreground">{ui.reports.tree.loadError}</p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void ws.treeQuery.refetch()}
+            >
+              {ui.home.dashboard.retry}
+            </Button>
+          </div>
+        ) : !ws.effectiveReportId && !ws.treeQuery.isPending && !ws.treeQuery.isPlaceholderData ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
             <span className="flex size-12 items-center justify-center rounded-xl border border-border bg-card text-primary">
               <BarChart3 className="size-6" />
@@ -130,6 +146,8 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                 ? () => void ws.handleDuplicate(report, 'personal')
                 : undefined
             }
+            copyPending={ws.copyPending}
+            exportPending={ws.exportPending}
             renderHeader={(actions) => (
               <ReportHeader
                 report={report}
@@ -137,6 +155,8 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                 canUndo={actions.canUndo}
                 canRedo={actions.canRedo}
                 saving={actions.saving}
+                copyPending={ws.copyPending}
+                exportPending={ws.exportPending}
                 widthMode={actions.widthMode}
                 showWidthToggle={actions.showWidthToggle}
                 onWidthModeChange={actions.onWidthModeChange}
@@ -147,7 +167,13 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                 onCancelEdit={actions.onCancel}
                 onSaveEdit={actions.onSave}
                 onToggleFavorite={() => void ws.toggleFavorite(report.id, !report.isFavorite)}
-                onShare={() => dialogs.setShareTarget({ id: report.id, title: report.title })}
+                onShare={() =>
+                  dialogs.setShareTarget({
+                    id: report.id,
+                    title: report.title,
+                    section: report.section,
+                  })
+                }
                 onDuplicate={() => void ws.handleDuplicate(report)}
                 onCopyToMyReports={
                   report.section !== 'personal'

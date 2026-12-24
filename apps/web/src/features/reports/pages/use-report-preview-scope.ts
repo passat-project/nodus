@@ -1,5 +1,4 @@
-import { useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ui,
   type BiBuilderSchemaResponse,
@@ -11,6 +10,7 @@ import {
 
 import { useProjectGroups, useProjectsList } from '../../../shared/api/projects-list.js';
 import { openDashboardEntityCard, useSignedMediaUrls } from '../../../shared/dashboard/index.js';
+import { useSessionXlsxExport } from '../../../shared/lib/use-session-xlsx-export.js';
 import {
   drilldownReportWidget,
   exportReportXlsx,
@@ -102,8 +102,20 @@ export function useReportCanvasRuntime({
     [report?.canEdit, report?.id],
   );
   const media = useSignedMediaUrls(report?.mediaUrls, rawUploadMedia);
+  const runReportExport = useCallback(
+    (options?: ExportReportBody) =>
+      exportReportXlsx(report!.id, report!.title, {
+        ...(options?.widgetId ? { widgetId: options.widgetId } : {}),
+        ...(options?.period ? { period: options.period } : {}),
+        ...(options?.customRange ? { customRange: options.customRange } : {}),
+        ...(options?.filters ? { filters: options.filters } : {}),
+        scopeContext,
+      }),
+    [report, scopeContext],
+  );
+  const { exportXlsx, exportPending } = useSessionXlsxExport(report ? runReportExport : undefined);
 
-  return useMemo(
+  const runtime = useMemo(
     () => ({
       queryPrefix: `report:${report?.id ?? 'none'}`,
       queriesEnabled: !waitingForProjectScope,
@@ -114,23 +126,7 @@ export function useReportCanvasRuntime({
       uploadMedia: media.uploadMedia,
       resolveFileUrl: media.resolveFileUrl,
       onOpenEntityCard: openDashboardEntityCard,
-      exportXlsx: report
-        ? async (options?: ExportReportBody) => {
-            try {
-              toast.message(ui.reports.header.exportingToast);
-              await exportReportXlsx(report.id, report.title, {
-                ...(options?.widgetId ? { widgetId: options.widgetId } : {}),
-                ...(options?.period ? { period: options.period } : {}),
-                ...(options?.customRange ? { customRange: options.customRange } : {}),
-                ...(options?.filters ? { filters: options.filters } : {}),
-                scopeContext,
-              });
-              toast.success(ui.reports.header.exportedToast);
-            } catch {
-              toast.error(ui.reports.header.exportError);
-            }
-          }
-        : undefined,
+      exportXlsx,
       sources,
       builderSchema,
       scopeContext,
@@ -138,6 +134,7 @@ export function useReportCanvasRuntime({
     }),
     [
       builderSchema,
+      exportXlsx,
       media.resolveFileUrl,
       media.uploadMedia,
       report,
@@ -146,4 +143,6 @@ export function useReportCanvasRuntime({
       waitingForProjectScope,
     ],
   );
+
+  return { runtime, exportPending };
 }

@@ -14,6 +14,7 @@ import type {
 
 import { homeKeys } from '../../../shared/api/home-keys.js';
 import { reportKeys } from '../../../shared/api/reports-keys.js';
+import { clearDashboardDraft } from '../../../shared/dashboard/index.js';
 import {
   createReport,
   createReportFolder,
@@ -148,13 +149,36 @@ export function useSaveReportDocument() {
   });
 }
 
-/** Удаление отчёта / шаблона. */
+/** Удаление отчёта / шаблона с синхронной очисткой кэшей дерева, списков и черновика. */
 export function useDeleteReport() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteReport(id),
     onSuccess: (_res, id) => {
       qc.removeQueries({ queryKey: reportKeys.detail(id) });
+      qc.removeQueries({ queryKey: reportKeys.shares(id) });
+      qc.removeQueries({ queryKey: reportKeys.usage(id) });
+      clearDashboardDraft(id);
+      for (const [key, tree] of qc.getQueriesData<ReportTreeResponse>({
+        queryKey: reportKeys.trees(),
+      })) {
+        if (!tree) continue;
+        qc.setQueryData<ReportTreeResponse>(key, {
+          ...tree,
+          reports: tree.reports.filter((item) => item.id !== id),
+          sharedWithMe: tree.sharedWithMe.filter((item) => item.id !== id),
+          favorites: tree.favorites.filter((item) => item.id !== id),
+        });
+      }
+      for (const [key, list] of qc.getQueriesData<{ items: ReportSummary[] }>({
+        queryKey: reportKeys.lists(),
+      })) {
+        if (!list || !Array.isArray(list.items)) continue;
+        qc.setQueryData(key, {
+          ...list,
+          items: list.items.filter((item) => item.id !== id),
+        });
+      }
       void qc.invalidateQueries({ queryKey: reportKeys.trees() });
       void qc.invalidateQueries({ queryKey: reportKeys.lists() });
     },

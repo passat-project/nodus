@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { toast } from 'sonner';
@@ -29,13 +29,12 @@ import {
   useUpdateReportMeta,
 } from '../api/reports-queries.js';
 import { prefetchReportDetail } from '../api/reports-prefetch.js';
+import {
+  buildDuplicateReportBody,
+  collectReportTreeItems,
+  REPORT_SECTION_PATH,
+} from './report-copy-title.js';
 import { useReportCanvasRuntime, useReportPreviewScope } from './use-report-preview-scope.js';
-
-const SECTION_PATH: Record<'shared' | 'personal' | 'templates', string> = {
-  shared: '/reports/shared',
-  personal: '/reports/my',
-  templates: '/reports/templates',
-};
 
 export type NameDialogState =
   | { kind: 'create_folder'; parentId: string | null }
@@ -63,10 +62,16 @@ export function useReportWorkspaceActions(
   const [createTemplateId, setCreateTemplateId] = useState<string | null>(null);
   const [createSectionOverride, setCreateSectionOverride] = useState<ReportSection | null>(null);
   const [freshCreatedId, setFreshCreatedId] = useState<string | null>(null);
-  const [shareTarget, setShareTarget] = useState<{ id: string; title: string } | null>(null);
+  const [shareTarget, setShareTarget] = useState<{
+    id: string;
+    title: string;
+    section: ReportSection;
+  } | null>(null);
   const [deleteReportTarget, setDeleteReportTarget] = useState<ReportSummary | null>(null);
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<ReportFolder | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null);
+  /** Синхронная защита от повторной отправки мутаций создания/копирования/переименования до ответа сервера. */
+  const submitInFlightRef = useRef({ create: false, duplicate: false, name: false });
 
   const createSection = createSectionOverride ?? section;
   const treeQuery = useReportTree(section);
@@ -76,18 +81,7 @@ export function useReportWorkspaceActions(
   );
   const templatesQuery = useReportsList({ section: 'templates' }, createOpen);
 
-  // Объединяем собственные отчёты, «Поделились со мной» и избранные — чтобы не терять выбор при пустом `reports`.
-  const allTreeReports = useMemo(() => {
-    const map = new Map<string, ReportSummary>();
-    for (const item of [
-      ...(treeQuery.data?.reports ?? []),
-      ...(treeQuery.data?.sharedWithMe ?? []),
-      ...(treeQuery.data?.favorites ?? []),
-    ]) {
-      if (!map.has(item.id)) map.set(item.id, item);
-    }
-    return [...map.values()];
-  }, [treeQuery.data]);
+  const allTreeReports = useMemo(() => collectReportTreeItems(treeQuery.data), [treeQuery.data]);
   const effectiveReportId =
     selectedReportId ?? (!treeQuery.isPlaceholderData ? allTreeReports[0]?.id : undefined);
 
@@ -115,7 +109,7 @@ export function useReportWorkspaceActions(
   const firstReportId = allTreeReports[0]?.id;
   const navigateToReport = useCallback(
     (targetSection: 'shared' | 'personal' | 'templates', id?: string, replace = false) => {
-      const base = SECTION_PATH[targetSection];
+      const base = REPORT_SECTION_PATH[targetSection];
       void navigate({ to: (id ? `${base}/${id}` : base) as never, replace });
     },
     [navigate],
@@ -123,7 +117,7 @@ export function useReportWorkspaceActions(
   useEffect(() => {
     // Авторедирект срабатывает ТОЛЬКО на точном корне текущей вкладки и на свежих данных секции —
     // исключает перехват ухода пользователя на другой раздел портала (урок #1466).
-    const onSectionRoot = currentPathname === SECTION_PATH[section];
+    const onSectionRoot = currentPathname === REPORT_SECTION_PATH[section];
     if (onSectionRoot && !selectedReportId && !treeQuery.isPlaceholderData && firstReportId) {
       navigateToReport(section, firstReportId, true);
     }
@@ -149,7 +143,7 @@ export function useReportWorkspaceActions(
     scopeContext,
   } = useReportPreviewScope(report);
 
-  const runtime = useReportCanvasRuntime({
+  const { runtime, exportPending } = useReportCanvasRuntime({
     report,
     scopeContext,
     waitingForProjectScope,
@@ -158,6 +152,8 @@ export function useReportWorkspaceActions(
   });
 
   const handleCreateReport = async (body: CreateReportBody) => {
+    if (submitInFlightRef.current.create) return;
+    submitInFlightRef.current.create = true;
     try {
       const created = await createReportMut.mutateAsync(body);
       setCreateOpen(false);
@@ -170,22 +166,19 @@ export function useReportWorkspaceActions(
       navigateToReport(targetSec, created.id);
     } catch {
       toast.error(ui.reports.labels.actionErrorToast);
+    } finally {
+      submitInFlightRef.current.create = false;
     }
   };
 
   const handleDuplicate = async (target: ReportSummary, forceSection?: 'personal') => {
+    if (submitInFlightRef.current.duplicate) return;
+    submitInFlightRef.current.duplicate = true;
     try {
       const targetSec = forceSection ?? (canCreateReport ? section : 'personal');
-      const created = await createReportMut.mutateAsync({
-        title: `${target.title} ${ui.reports.labels.copySuffix}`,
-        description: target.description ?? undefined,
-        section: targetSec,
-        scopeKind: target.scopeKind,
-        icon: target.icon,
-        folderId: targetSec === section ? target.folderId : null,
-        sourceReportId: target.id,
-        visibleToAll: targetSec === 'shared',
-      });
+      const created = await createReportMut.mutateAsync(
+        buildDuplicateReportBody(target, targetSec),
+      );
       toast.success(
         targetSec === 'personal'
           ? ui.reports.tree.copiedToMyToast
@@ -194,6 +187,8 @@ export function useReportWorkspaceActions(
       navigateToReport(targetSec, created.id);
     } catch {
       toast.error(ui.reports.labels.actionErrorToast);
+    } finally {
+      submitInFlightRef.current.duplicate = false;
     }
   };
 
@@ -220,7 +215,8 @@ export function useReportWorkspaceActions(
   };
 
   const handleNameSubmit = async (name: string) => {
-    if (!nameDialog) return;
+    if (!nameDialog || submitInFlightRef.current.name) return;
+    submitInFlightRef.current.name = true;
     try {
       if (nameDialog.kind === 'create_folder') {
         await createFolderMut.mutateAsync({ section, parentId: nameDialog.parentId, name });
@@ -232,6 +228,8 @@ export function useReportWorkspaceActions(
       setNameDialog(null);
     } catch {
       toast.error(ui.reports.labels.actionErrorToast);
+    } finally {
+      submitInFlightRef.current.name = false;
     }
   };
 
@@ -257,6 +255,8 @@ export function useReportWorkspaceActions(
     report,
     freshCreatedId,
     runtime,
+    copyPending: createReportMut.isPending,
+    exportPending,
     needsProjectPicker,
     needsPortfolioPicker,
     previewProjects,

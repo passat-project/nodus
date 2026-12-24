@@ -30,8 +30,10 @@ export function DeleteReportDialog({
   onClose,
   onConfirm,
 }: DeleteReportDialogProps) {
-  const usageQuery = useReportUsage(report?.section === 'templates' ? report.id : null);
+  const isTemplate = report?.section === 'templates';
+  const usageQuery = useReportUsage(isTemplate && report ? report.id : null);
   const usedTypes = usageQuery.data?.projectTypes ?? [];
+  const waitingForUsage = Boolean(isTemplate && usageQuery.isPending);
 
   return (
     <Dialog open={report !== null} onOpenChange={(v) => !v && onClose()}>
@@ -43,7 +45,24 @@ export function DeleteReportDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {usedTypes.length > 0 ? (
+        {waitingForUsage ? (
+          <div className="h-12 animate-pulse rounded-lg bg-muted/60" />
+        ) : isTemplate && usageQuery.isError ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
+            <div className="flex items-center gap-1.5 text-foreground">
+              <AlertTriangle className="size-4 shrink-0 text-warning" />
+              <span>{ui.reports.dialogs.deleteUsageLoadError}</span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void usageQuery.refetch()}
+            >
+              {ui.home.dashboard.retry}
+            </Button>
+          </div>
+        ) : usedTypes.length > 0 ? (
           <div className="space-y-1.5 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
             <div className="flex items-center gap-1.5 font-semibold text-warning">
               <AlertTriangle className="size-4 shrink-0" />
@@ -65,7 +84,7 @@ export function DeleteReportDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={pending || !report}
+            disabled={pending || !report || waitingForUsage}
             onClick={() => report && onConfirm(report)}
           >
             {ui.reports.tree.delete}

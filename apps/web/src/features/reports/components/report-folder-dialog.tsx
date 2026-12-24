@@ -50,7 +50,7 @@ export function ReportNameDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (trimmed) onSubmit(trimmed);
+            if (trimmed && !pending) onSubmit(trimmed);
           }}
           className="space-y-4"
         >

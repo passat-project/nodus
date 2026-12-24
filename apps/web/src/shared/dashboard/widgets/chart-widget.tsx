@@ -14,7 +14,11 @@ import {
   type ActiveCrossFilter,
 } from '../model/cross-filter.js';
 import { buildChartOption } from './chart-options.js';
-import { EChartsCanvas, useEChartsThemePalette } from './echarts-canvas.js';
+import {
+  EChartsCanvas,
+  useEChartsThemePalette,
+  type EChartsItemEventMeta,
+} from './echarts-canvas.js';
 import { HorizontalBarChart } from './horizontal-bar-chart.js';
 
 type ChartConfig = Extract<DashboardWidget, { kind: 'chart' }>;
@@ -94,23 +98,57 @@ export function ChartWidget({
     [canCrossFilter, filterDimension, onToggleCrossFilter, widget.id],
   );
 
-  const handleItemClick = useCallback(
-    (dataIndex: number, multiSelect: boolean) => {
-      const point = points[dataIndex];
-      if (point) handleSelectPoint(point, multiSelect);
-    },
-    [handleSelectPoint, points],
-  );
-
-  const handleItemDoubleClick = useCallback(
-    (dataIndex: number, seriesIndex?: number) => {
-      if (isEditing || !onDrilldownPoint) return;
+  /** Сопоставляет событие клика ECharts с реальной точкой и серией (с учётом `treemap` и `heatmap`). */
+  const resolveInteraction = useCallback(
+    (
+      dataIndex: number,
+      seriesIndex?: number,
+      meta?: EChartsItemEventMeta,
+    ): { point: ChartPoint | undefined; seriesKey: string | undefined } => {
+      if (widget.chartType === 'treemap') {
+        const raw = meta?.data as { pointKey?: unknown } | undefined;
+        const point =
+          typeof raw?.pointKey === 'string'
+            ? points.find((p) => p.key === raw.pointKey)
+            : undefined;
+        return { point, seriesKey: undefined };
+      }
+      if (widget.chartType === 'heatmap') {
+        const tuple = Array.isArray(meta?.value) ? meta.value : undefined;
+        const xi = typeof tuple?.[0] === 'number' ? tuple[0] : undefined;
+        const yi = typeof tuple?.[1] === 'number' ? tuple[1] : undefined;
+        const point = xi !== undefined ? points[xi] : undefined;
+        const seriesKey = yi !== undefined && data.series ? data.series[yi]?.key : undefined;
+        return { point, seriesKey };
+      }
       const point = points[dataIndex];
       const seriesKey =
         seriesIndex !== undefined && data.series ? data.series[seriesIndex]?.key : undefined;
-      onDrilldownPoint(point?.key, point?.label, seriesKey);
+      return { point, seriesKey };
     },
-    [data.series, isEditing, onDrilldownPoint, points],
+    [data.series, points, widget.chartType],
+  );
+
+  const handleItemClick = useCallback(
+    (
+      dataIndex: number,
+      multiSelect: boolean,
+      seriesIndex?: number,
+      meta?: EChartsItemEventMeta,
+    ) => {
+      const { point } = resolveInteraction(dataIndex, seriesIndex, meta);
+      if (point) handleSelectPoint(point, multiSelect);
+    },
+    [handleSelectPoint, resolveInteraction],
+  );
+
+  const handleItemDoubleClick = useCallback(
+    (dataIndex: number, seriesIndex?: number, meta?: EChartsItemEventMeta) => {
+      if (isEditing || !onDrilldownPoint) return;
+      const { point, seriesKey } = resolveInteraction(dataIndex, seriesIndex, meta);
+      if (point || seriesKey) onDrilldownPoint(point?.key, point?.label, seriesKey);
+    },
+    [isEditing, onDrilldownPoint, resolveInteraction],
   );
 
   const option = useMemo(

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Plus, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  Permission,
   ui,
+  type ReportSection,
   type ReportShareLevel,
   type ReportShareRule,
   type ReportShareSubjectKind,
@@ -27,11 +29,15 @@ import {
 import { useDepartmentsList } from '../../../shared/api/departments-list.js';
 import { useRoles } from '../../../shared/api/roles.js';
 import { useActiveUsersList } from '../../../shared/api/users-list.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { useReportShares, useUpdateReportShares } from '../api/reports-queries.js';
+import { ReportShareRulesList } from './report-share-rules-list.js';
 
 interface ReportShareDialogProps {
   reportId: string | null;
   reportTitle: string;
+  /** Раздел отчёта: для личного без прав `reports.manage_shared`/`manage_all` опция «Вся компания» скрыта. */
+  reportSection?: ReportSection;
   onClose: () => void;
 }
 
@@ -47,13 +53,19 @@ const KIND_LABELS: Record<ReportShareSubjectKind, string> = {
  * выбор конкретного субъекта (Вся компания / Роль / Подразделение / Сотрудник)
  * и уровня (`view`/`edit`) с напоминанием о Viewer-Scoped RLS.
  */
-export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShareDialogProps) {
+export function ReportShareDialog({
+  reportId,
+  reportTitle,
+  reportSection,
+  onClose,
+}: ReportShareDialogProps) {
   if (reportId === null) return null;
   return (
     <ReportShareDialogInner
       key={reportId}
       reportId={reportId}
       reportTitle={reportTitle}
+      reportSection={reportSection}
       onClose={onClose}
     />
   );
@@ -62,10 +74,12 @@ export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShar
 function ReportShareDialogInner({
   reportId,
   reportTitle,
+  reportSection,
   onClose,
 }: {
   reportId: string;
   reportTitle: string;
+  reportSection?: ReportSection;
   onClose: () => void;
 }) {
   const sharesQuery = useReportShares(reportId);
@@ -73,9 +87,16 @@ function ReportShareDialogInner({
   const rolesQuery = useRoles();
   const departments = useDepartmentsList();
   const usersQuery = useActiveUsersList({ enabled: true });
+  const permissions = useAuthStore((s) => s.user?.permissions);
+  const canManageShared =
+    (permissions?.includes(Permission.REPORTS_MANAGE_SHARED) ?? false) ||
+    (permissions?.includes(Permission.REPORTS_MANAGE_ALL) ?? false);
+  const canShareWithAll = reportSection !== 'personal' || canManageShared;
 
   const [rules, setRules] = useState<ReportShareRule[]>([]);
-  const [subjectKind, setSubjectKind] = useState<ReportShareSubjectKind>('all');
+  const [subjectKind, setSubjectKind] = useState<ReportShareSubjectKind>(
+    canShareWithAll ? 'all' : 'user',
+  );
   const [subjectId, setSubjectId] = useState<string>('');
   const [level, setLevel] = useState<ReportShareLevel>('view');
   const initializedRef = useRef(false);
@@ -210,7 +231,7 @@ function ReportShareDialogInner({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="all">{KIND_LABELS.all}</SelectItem>
+                  {canShareWithAll ? <SelectItem value="all">{KIND_LABELS.all}</SelectItem> : null}
                   <SelectItem value="role">{KIND_LABELS.role}</SelectItem>
                   <SelectItem value="department">{KIND_LABELS.department}</SelectItem>
                   <SelectItem value="user">{KIND_LABELS.user}</SelectItem>
@@ -229,7 +250,7 @@ function ReportShareDialogInner({
                 type="button"
                 variant="ghost"
                 size="icon"
-                disabled={!canAdd || sharesQuery.isPending}
+                disabled={!canAdd || sharesQuery.isPending || sharesQuery.isError}
                 aria-label={ui.reports.dialogs.shareAddRule}
                 onClick={handleAddRule}
               >
@@ -253,55 +274,19 @@ function ReportShareDialogInner({
             ) : null}
           </div>
 
-          {sharesQuery.isPending ? (
-            <div className="h-14 animate-pulse rounded-lg bg-muted/60" />
-          ) : rules.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
-              {ui.reports.dialogs.shareEmpty}
-            </p>
-          ) : (
-            <div className="space-y-1.5">
-              {rules.map((rule, idx) => (
-                <div
-                  key={`${rule.subjectKind}-${rule.subjectId ?? idx}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
-                >
-                  <span className="min-w-0 truncate font-medium text-foreground">
-                    {formatRuleLabel(rule)}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Select
-                      value={rule.level}
-                      onValueChange={(v) =>
-                        setRules((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, level: v as ReportShareLevel } : item,
-                          ),
-                        )
-                      }
-                    >
-                      <SelectTrigger className="h-7 w-36 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        <SelectItem value="view">{ui.reports.dialogs.shareLevelView}</SelectItem>
-                        <SelectItem value="edit">{ui.reports.dialogs.shareLevelEdit}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={ui.reports.aria.removeRule}
-                      onClick={() => setRules((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <ReportShareRulesList
+            rules={rules}
+            isPending={sharesQuery.isPending}
+            isError={sharesQuery.isError}
+            onRetry={() => void sharesQuery.refetch()}
+            formatRuleLabel={formatRuleLabel}
+            onChangeLevel={(idx, nextLevel) =>
+              setRules((prev) =>
+                prev.map((item, i) => (i === idx ? { ...item, level: nextLevel } : item)),
+              )
+            }
+            onRemoveRule={(idx) => setRules((prev) => prev.filter((_, i) => i !== idx))}
+          />
         </div>
 
         <DialogFooter>

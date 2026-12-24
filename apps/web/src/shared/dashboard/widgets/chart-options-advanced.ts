@@ -175,7 +175,7 @@ export function buildAdvancedChartOption(
         min: 0,
         max: maxVal,
         show: false,
-        inRange: { color: [palette.border, primaryColor] },
+        inRange: { color: [palette.muted, primaryColor] },
       },
       series: [
         {
@@ -215,6 +215,7 @@ export function buildAdvancedChartOption(
           },
           data: points.map((p, idx) => ({
             name: p.label,
+            pointKey: p.key,
             value: Math.max(0.01, p.value),
             itemStyle: {
               color: palette.charts[idx % palette.charts.length] ?? primaryColor,

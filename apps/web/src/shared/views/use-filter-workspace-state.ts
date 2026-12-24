@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BUILTIN_TASK_RECENT_14D_ID,
-  builtinFilterTreeById,
   effectiveFilterTree,
   systemBuiltinDefaultForViewKey,
   type FilterGroup,
@@ -14,15 +12,14 @@ import {
   filterTreeToFilterState,
   isComplexFilterTree,
 } from './filter-tree-codec.js';
-import { computeInitialFilterState } from './filter-workspace-helpers.js';
+import {
+  computeInitialFilterState,
+  resolveBuiltinFilterState,
+  savedViewContentSig,
+} from './filter-workspace-helpers.js';
 import { isActiveFilter, type FilterState } from './list-filters.js';
 import type { FilterColumnsBridge, FilterExtBridge } from './use-filter-workspace.js';
 import type { FilterPreset } from './use-list-toolbar.js';
-
-/** Сигнатура содержимого сохранённого вида для переприменения при обновлении с сервера без F5. */
-function savedViewContentSig(view: SavedView): string {
-  return `${JSON.stringify(view.filterTree ?? null)}|${view.includeColumns}|${JSON.stringify(view.columns)}`;
-}
 
 /**
  * Внутренний хук локального состояния фильтров рабочего пространства (#1319):
@@ -67,7 +64,11 @@ export function useFilterWorkspaceState({
     return !cachedInitial ? systemBuiltinDefaultForViewKey(viewKey) : null;
   });
 
-  const baseColumnsRef = useRef<string[] | null>(null);
+  /** Снапшот исходных колонок и привязанная функция отката того скоупа, где он был снят. */
+  const baseColumnsRef = useRef<{
+    ids: string[];
+    restore: (ids: readonly string[]) => void;
+  } | null>(null);
   /** Эпоха корпоративных дефолтов, применённая для текущего контекста. */
   const lastDefaultsEpochRef = useRef<number | null>(null);
   /** `scopeKey`, для которого уже прошла первичная синхронизация с живым ответом сервера (`dataUpdatedAt > 0`). */
@@ -79,22 +80,27 @@ export function useFilterWorkspaceState({
   const prevScopeKeyRef = useRef(effectiveScopeKey);
   const appliedViewSigRef = useRef<{ id: string; sig: string } | null>(null);
 
-  /** Восстанавливает исходный набор колонок таблицы, если он был временно подменён сохранённым видом. */
+  /** Восстанавливает исходный набор колонок таблицы через захваченный мост того же скоупа. */
   const restoreBaseColumnsIfNeeded = useCallback(() => {
-    if (baseColumnsRef.current && columnsBridge) {
-      const restore = columnsBridge.restoreLocalColumns ?? columnsBridge.applyColumns;
-      restore(baseColumnsRef.current);
+    const saved = baseColumnsRef.current;
+    if (saved) {
       baseColumnsRef.current = null;
+      saved.restore(saved.ids);
     }
-  }, [columnsBridge]);
+  }, []);
 
-  /** Внутреннее применение сохранённого вида без пометки `userTouchedRef`. */
-  const applySavedViewInternal = useCallback(
-    (view: SavedView) => {
-      appliedViewSigRef.current = { id: view.id, sig: savedViewContentSig(view) };
-      const tree = effectiveFilterTree(view);
-      setActiveViewId(view.id);
-      setActiveBuiltinId(null);
+  const restoreBaseColumnsRef = useRef(restoreBaseColumnsIfNeeded);
+  restoreBaseColumnsRef.current = restoreBaseColumnsIfNeeded;
+  useEffect(() => () => restoreBaseColumnsRef.current(), []);
+
+  /** Общая синхронизация дерева условий в локальный `advancedTree` / `filters`. */
+  const applyTreeToLocalState = useCallback(
+    (tree: FilterGroup | null) => {
+      if (!tree || tree.items.length === 0) {
+        setAdvancedTree(null);
+        setFiltersState({});
+        return;
+      }
       if (isComplexFilterTree(tree)) {
         setAdvancedTree(tree);
         setFiltersState({});
@@ -102,18 +108,31 @@ export function useFilterWorkspaceState({
         setAdvancedTree(null);
         setFiltersState(filterTreeToFilterState(tree, reverseKeyMap));
       }
+    },
+    [reverseKeyMap],
+  );
+
+  /** Внутреннее применение сохранённого вида без пометки `userTouchedRef`. */
+  const applySavedViewInternal = useCallback(
+    (view: SavedView) => {
+      appliedViewSigRef.current = { id: view.id, sig: savedViewContentSig(view) };
+      setActiveViewId(view.id);
+      setActiveBuiltinId(null);
+      applyTreeToLocalState(effectiveFilterTree(view));
       if (extBridge) extBridge.applyViewExt(view);
       if (view.includeColumns && columnsBridge && view.columns.length > 0) {
         if (!baseColumnsRef.current) {
-          baseColumnsRef.current =
-            columnsBridge.snapshotLocalColumns?.() ?? columnsBridge.snapshotColumns();
+          baseColumnsRef.current = {
+            ids: columnsBridge.snapshotLocalColumns?.() ?? columnsBridge.snapshotColumns(),
+            restore: columnsBridge.restoreLocalColumns ?? columnsBridge.applyColumns,
+          };
         }
         columnsBridge.applyColumns(view.columns.map((c) => c.field));
       } else {
         restoreBaseColumnsIfNeeded();
       }
     },
-    [columnsBridge, extBridge, restoreBaseColumnsIfNeeded, reverseKeyMap],
+    [applyTreeToLocalState, columnsBridge, extBridge, restoreBaseColumnsIfNeeded],
   );
 
   /** Внутреннее применение встроенного пресета без пометки `userTouchedRef`. */
@@ -124,16 +143,7 @@ export function useFilterWorkspaceState({
       setActiveViewId(null);
       setActiveBuiltinId(builtinId);
       setAdvancedTree(null);
-      if (builtinId === BUILTIN_TASK_RECENT_14D_ID) {
-        setFiltersState({ [CLOSED_SLICE_FIELD_ID]: '14' });
-        return;
-      }
-      const preset = builtinPresets.find((p) => p.id === builtinId);
-      if (preset) setFiltersState({ ...preset.state });
-      else {
-        const tree = builtinFilterTreeById(builtinId);
-        setFiltersState(tree ? filterTreeToFilterState(tree, reverseKeyMap) : {});
-      }
+      setFiltersState(resolveBuiltinFilterState(builtinId, builtinPresets, reverseKeyMap));
     },
     [builtinPresets, restoreBaseColumnsIfNeeded, reverseKeyMap],
   );
@@ -152,7 +162,6 @@ export function useFilterWorkspaceState({
     [extBridge, restoreBaseColumnsIfNeeded],
   );
 
-  /** Применяет сохранённое представление по действию пользователя и фиксирует `userTouchedRef`. */
   const applySavedView = useCallback(
     (v: SavedView) => {
       userTouchedRef.current = true;
@@ -160,7 +169,6 @@ export function useFilterWorkspaceState({
     },
     [applySavedViewInternal],
   );
-  /** Применяет встроенный пресет по действию пользователя и фиксирует `userTouchedRef`. */
   const applyBuiltin = useCallback(
     (id: string) => {
       userTouchedRef.current = true;
@@ -168,7 +176,6 @@ export function useFilterWorkspaceState({
     },
     [applyBuiltinInternal],
   );
-  /** Сбрасывает фильтры, активный вид и ext-настройки по действию пользователя. */
   const resetAll = useCallback(() => {
     userTouchedRef.current = true;
     resetAllInternal();
@@ -183,7 +190,7 @@ export function useFilterWorkspaceState({
       lastLiveWorkspaceRef.current = null;
       userTouchedRef.current = false;
       setQuery('');
-      baseColumnsRef.current = null;
+      // Сначала откатываем временно подменённые колонки старого скоупа, затем очищаем состояние.
       resetAllInternal(false);
     }
     if (!workspace || isPlaceholderData) return;
@@ -264,20 +271,24 @@ export function useFilterWorkspaceState({
     workspace,
   ]);
 
-  /** Обновляет одно поле быстрого фильтра и сбрасывает привязку к активному виду. */
-  const setFilter = useCallback((id: string, value: FilterState[string]) => {
-    userTouchedRef.current = true;
-    appliedViewSigRef.current = null;
-    setActiveViewId(null);
-    if (id === CLOSED_SLICE_FIELD_ID && !isActiveFilter(value)) setActiveBuiltinId(null);
-    setAdvancedTree(null);
-    setFiltersState((prev) => {
-      const next = { ...prev };
-      if (!isActiveFilter(value)) delete next[id];
-      else next[id] = value;
-      return next;
-    });
-  }, []);
+  /** Обновляет одно поле быстрого фильтра, сбрасывает привязку к активному виду и возвращает базовые колонки. */
+  const setFilter = useCallback(
+    (id: string, value: FilterState[string]) => {
+      userTouchedRef.current = true;
+      restoreBaseColumnsIfNeeded();
+      appliedViewSigRef.current = null;
+      setActiveViewId(null);
+      if (id === CLOSED_SLICE_FIELD_ID && !isActiveFilter(value)) setActiveBuiltinId(null);
+      setAdvancedTree(null);
+      setFiltersState((prev) => {
+        const next = { ...prev };
+        if (!isActiveFilter(value)) delete next[id];
+        else next[id] = value;
+        return next;
+      });
+    },
+    [restoreBaseColumnsIfNeeded],
+  );
 
   /** Полностью заменяет состояние быстрых фильтров (сброс активного вида и сложного дерева). */
   const setFilters = useCallback(
@@ -297,23 +308,13 @@ export function useFilterWorkspaceState({
   const applyAdvancedTree = useCallback(
     (tree: FilterGroup | null) => {
       userTouchedRef.current = true;
+      restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
       setActiveViewId(null);
       setActiveBuiltinId(null);
-      if (!tree || tree.items.length === 0) {
-        setAdvancedTree(null);
-        setFiltersState({});
-        return;
-      }
-      if (isComplexFilterTree(tree)) {
-        setAdvancedTree(tree);
-        setFiltersState({});
-      } else {
-        setAdvancedTree(null);
-        setFiltersState(filterTreeToFilterState(tree, reverseKeyMap));
-      }
+      applyTreeToLocalState(tree);
     },
-    [reverseKeyMap],
+    [applyTreeToLocalState, restoreBaseColumnsIfNeeded],
   );
 
   return {

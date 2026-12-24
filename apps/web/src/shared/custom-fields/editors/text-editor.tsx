@@ -28,13 +28,14 @@ export function TextEditor(props: EditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (props.variant !== 'form') return;
+    // В inline-режиме не перетираем активный ввод; вне редактирования и в форме держим текст синхронным.
+    if (props.variant === 'inline' && editing) return;
     // При commitOnChange не перезатираем текст в активном поле (например,
     // хвостовой пробел между словами до завершения набора).
     const node = multiline ? textareaRef.current : inputRef.current;
     if (props.commitOnChange && node && document.activeElement === node) return;
     setText(current);
-  }, [current, multiline, props.commitOnChange, props.variant]);
+  }, [current, editing, multiline, props.commitOnChange, props.variant]);
 
   useEffect(() => {
     if (!editing || props.autoFocus === false) return;
@@ -63,7 +64,7 @@ export function TextEditor(props: EditorProps) {
 
   const cancel = () => {
     setText(current);
-    setEditing(false);
+    if (props.variant === 'inline') setEditing(false);
   };
 
   if (!editing) {
@@ -74,7 +75,11 @@ export function TextEditor(props: EditorProps) {
         ariaLabel={props.definition.name}
         multiline={multiline}
         onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => !props.disabled && setEditing(true)}
+        onClick={() => {
+          if (props.disabled) return;
+          setText(current);
+          setEditing(true);
+        }}
       >
         <CustomFieldValueView
           definition={props.definition}

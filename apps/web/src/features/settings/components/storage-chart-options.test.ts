@@ -10,6 +10,7 @@ import {
 
 const PALETTE: EChartsThemePalette = {
   foreground: '#111',
+  muted: '#f1f3f5',
   mutedForeground: '#666',
   border: '#ddd',
   card: '#fff',

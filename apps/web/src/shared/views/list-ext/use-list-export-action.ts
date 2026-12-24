@@ -3,6 +3,7 @@ import type { CreateListExportBody } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { currentSessionEpoch } from '../../lib/session-epoch.js';
 import { createListExport, downloadByUrl } from './list-export-flow.js';
 
 /**
@@ -13,10 +14,15 @@ import { createListExport, downloadByUrl } from './list-export-flow.js';
  */
 export function useListExportAction() {
   return useCallback(async (body: CreateListExportBody) => {
+    const startEpoch = currentSessionEpoch();
     const t = ui.lists.export;
     const toastId = toast.loading(t.preparing);
     try {
       const result = await createListExport(body);
+      if (result.kind === 'aborted' || currentSessionEpoch() !== startEpoch) {
+        toast.dismiss(toastId);
+        return;
+      }
       if (result.kind === 'done') {
         downloadByUrl(result.url);
         toast.success(t.ready, { id: toastId, description: t.downloadHint });
@@ -24,6 +30,10 @@ export function useListExportAction() {
       }
       toast.error(t.failed, { id: toastId, description: result.error });
     } catch {
+      if (currentSessionEpoch() !== startEpoch) {
+        toast.dismiss(toastId);
+        return;
+      }
       toast.error(t.failed, { id: toastId });
     }
   }, []);

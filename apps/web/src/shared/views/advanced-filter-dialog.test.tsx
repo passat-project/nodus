@@ -194,12 +194,15 @@ describe('AdvancedFilterDialog (#1319)', () => {
     expect(screen.queryAllByLabelText(adv.removeRule)).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: adv.addRule }));
+    fireEvent.change(screen.getByPlaceholderText(adv.enterValue), {
+      target: { value: 'Смета' },
+    });
     fireEvent.click(screen.getByRole('button', { name: adv.apply }));
     expect(applyAdvancedTree).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'group',
         logic: 'or',
-        items: [{ kind: 'rule', field: 'title', op: 'contains' }],
+        items: [{ kind: 'rule', field: 'title', op: 'contains', value: 'Смета' }],
       }) satisfies FilterGroup,
     );
     expect(onOpenChange).toHaveBeenCalledWith(false);

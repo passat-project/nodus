@@ -28,6 +28,8 @@ import {
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { buildCopyReportTitle } from '../pages/report-copy-title.js';
+
 const NO_FOLDER = '__root__';
 
 interface ReportCreateDialogProps {
@@ -79,7 +81,7 @@ export function ReportCreateDialog({
     setFolderId(initialFolderId);
     setSourceTemplateId(initialTemplateId);
     const tpl = initialTemplateId ? templates.find((t) => t.id === initialTemplateId) : null;
-    setTitle(tpl ? `${tpl.title} ${ui.reports.labels.copySuffix}` : '');
+    setTitle(tpl ? buildCopyReportTitle(tpl.title, ui.reports.labels.copySuffix) : '');
     setDescription(tpl?.description ?? '');
     setScopeKind(tpl?.scopeKind ?? 'company');
     setVisibleToAll(true);
@@ -90,7 +92,9 @@ export function ReportCreateDialog({
     if (!open || !initialTemplateId || titleDirtyRef.current) return;
     const tpl = templates.find((t) => t.id === initialTemplateId);
     if (!tpl) return;
-    setTitle((prev) => (prev ? prev : `${tpl.title} ${ui.reports.labels.copySuffix}`));
+    setTitle((prev) =>
+      prev ? prev : buildCopyReportTitle(tpl.title, ui.reports.labels.copySuffix),
+    );
     setDescription((prev) => (prev ? prev : (tpl.description ?? '')));
     setScopeKind(tpl.scopeKind);
   }, [initialTemplateId, open, templates]);
@@ -123,7 +127,7 @@ export function ReportCreateDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!trimmedTitle) return;
+            if (!trimmedTitle || pending) return;
             onSubmit({
               title: trimmedTitle,
               description: description.trim() || undefined,
