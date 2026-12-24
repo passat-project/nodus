@@ -121,13 +121,14 @@ export async function routeEnvelope(
   store: MembershipStore,
   incoming: RealtimeEnvelope,
   localRevocations?: LocalRevocationCache,
+  onUserRevoked?: (userId: string) => void,
 ): Promise<void> {
   // Адресация читается из исходного payload, клиенту уходит envelope без
   // служебного `audience` (#328, #318): список адресатов — для gateway.
   const payload = (incoming.payload ?? {}) as Record<string, unknown>;
   const envelope = withoutAudience(incoming, payload);
 
-  if (routeRevocationEvent(io, envelope, payload, localRevocations)) {
+  if (routeRevocationEvent(io, envelope, payload, localRevocations, onUserRevoked)) {
     return;
   }
 

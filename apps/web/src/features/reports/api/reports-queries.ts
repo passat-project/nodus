@@ -229,6 +229,11 @@ export function useUpdateReportShares() {
       updateReportShares(id, body),
     onSuccess: (data, { id }) => {
       qc.setQueryData(reportKeys.shares(id), data);
+      // Синхронно обновляем `sharesCount` в кэше детали, чтобы бейдж приватности «Только вы» обновлялся без F5 (#1843).
+      qc.setQueryData<ReportDetail>(reportKeys.detail(id), (prev) =>
+        prev ? { ...prev, ...(prev.canShare ? { sharesCount: data.rules.length } : {}) } : prev,
+      );
+      void qc.invalidateQueries({ queryKey: reportKeys.detail(id) });
       void qc.invalidateQueries({ queryKey: reportKeys.trees() });
     },
   });

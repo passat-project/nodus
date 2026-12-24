@@ -1,5 +1,10 @@
 import { registerSessionReset } from '../session-reset.js';
-import { bindScrollOwner, releaseScrollOwner, suppressFeedPinBottom } from './scroll-owner.js';
+import {
+  bindScrollOwner,
+  clearFeedPinSuppression,
+  releaseScrollOwner,
+  suppressFeedPinBottom,
+} from './scroll-owner.js';
 
 /**
  * Плавная анимация появления новых сообщений внизу ленты чата (#1525, модель
@@ -60,11 +65,14 @@ interface ActiveAppend {
   cancel: () => void;
 }
 const activeAppends = new WeakMap<HTMLElement, ActiveAppend>();
-/** Подписчики на завершение/прерывание анимации подъёма вьюпорта (пересчёт квитанций, #1638). */
-const appendEndListeners = new WeakMap<HTMLElement, Set<() => void>>();
+/** Подписчики на завершение/прерывание анимации подъёма вьюпорта (`completed`: true — штатно, false — прервано жестом, #1638, #1844). */
+const appendEndListeners = new WeakMap<HTMLElement, Set<(completed: boolean) => void>>();
 
-/** Подписывается на завершение FLIP/scroll-подъёма ленты для заданного вьюпорта (#1638). */
-export function subscribeFeedAppendEnd(viewport: HTMLElement, listener: () => void): () => void {
+/** Подписывается на завершение FLIP/scroll-подъёма ленты для заданного вьюпорта (#1638, #1844). */
+export function subscribeFeedAppendEnd(
+  viewport: HTMLElement,
+  listener: (completed: boolean) => void,
+): () => void {
   let set = appendEndListeners.get(viewport);
   if (!set) {
     set = new Set();
@@ -77,11 +85,11 @@ export function subscribeFeedAppendEnd(viewport: HTMLElement, listener: () => vo
   };
 }
 
-/** Уведомляет подписчиков вьюпорта, что трансформация `translateY` снята и геометрия осела (#1638). */
-function notifyFeedAppendEnd(viewport: HTMLElement): void {
+/** Уведомляет подписчиков вьюпорта, что трансформация `translateY` снята и геометрия осела (#1638, #1844). */
+function notifyFeedAppendEnd(viewport: HTMLElement, completed: boolean): void {
   const set = appendEndListeners.get(viewport);
   if (!set) return;
-  for (const listener of [...set]) listener();
+  for (const listener of [...set]) listener(completed);
 }
 
 /** Удаляет просроченные записи из реестров, чтобы карты не росли без границ. */
@@ -326,11 +334,15 @@ export function animateFeedAppend({
   activeAppends.set(viewport, state);
 
   const interrupt = (): void => {
+    // Идемпотентность контракта `bindScrollOwner`: повторный вызов при cleanup не должен
+    // повторно дёргать `clearFeedPinSuppression` и `notifyFeedAppendEnd` (#1844).
+    if (stopped) return;
     state.cancel();
     applyFlip(0);
     state.currentFlipY = 0;
     clearViewportFlags(false);
-    notifyFeedAppendEnd(viewport);
+    clearFeedPinSuppression(viewport);
+    notifyFeedAppendEnd(viewport, false);
   };
   unbind = bindScrollOwner(viewport, interrupt, true);
 
@@ -372,7 +384,8 @@ export function animateFeedAppend({
       }
     }
     clearViewportFlags(true);
-    notifyFeedAppendEnd(viewport);
+    clearFeedPinSuppression(viewport);
+    notifyFeedAppendEnd(viewport, true);
     onDone?.();
   };
 

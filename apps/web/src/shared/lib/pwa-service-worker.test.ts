@@ -2,35 +2,46 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const desktopMock = vi.hoisted(() => ({ isDesktop: false }));
-const markUserInteraction = vi.hoisted(() => vi.fn());
+const markPushOpenInteraction = vi.hoisted(() => vi.fn());
 
 vi.mock('../desktop/desktop-bridge.js', () => ({
   isDesktopShell: () => desktopMock.isDesktop,
 }));
 vi.mock('../attention/attention-store.js', () => ({
-  markUserInteraction,
+  markPushOpenInteraction,
 }));
 
-import { dismissPwaNotifications, resetPwaServiceWorkerForTests } from './pwa-service-worker.js';
+import {
+  dismissPwaNotifications,
+  registerPwaServiceWorker,
+  resetPwaServiceWorkerForTests,
+} from './pwa-service-worker.js';
 
 describe('pwa-service-worker (#1624)', () => {
   const controllerPostMessage = vi.fn();
   const activePostMessage = vi.fn();
   const getRegistration = vi.fn();
+  const registerSw = vi.fn();
+  let messageListener: ((event: MessageEvent) => void) | null = null;
 
   beforeEach(() => {
     desktopMock.isDesktop = false;
     controllerPostMessage.mockReset();
     activePostMessage.mockReset();
-    markUserInteraction.mockReset();
+    markPushOpenInteraction.mockReset();
     getRegistration.mockReset().mockResolvedValue({ active: { postMessage: activePostMessage } });
+    registerSw.mockReset().mockResolvedValue({ update: vi.fn().mockResolvedValue(undefined) });
+    messageListener = null;
 
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: {
         controller: { postMessage: controllerPostMessage },
         getRegistration,
-        addEventListener: vi.fn(),
+        register: registerSw,
+        addEventListener: vi.fn((type: string, fn: (event: MessageEvent) => void) => {
+          if (type === 'message') messageListener = fn;
+        }),
         removeEventListener: vi.fn(),
       },
     });
@@ -38,6 +49,7 @@ describe('pwa-service-worker (#1624)', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     resetPwaServiceWorkerForTests();
   });
 
@@ -94,5 +106,16 @@ describe('pwa-service-worker (#1624)', () => {
         tags: ['letter:9'],
       });
     });
+  });
+
+  it('сообщение PUSH_OPENED от Service Worker вызывает markPushOpenInteraction (#1837, #1844)', () => {
+    vi.stubEnv('PROD', true);
+    registerPwaServiceWorker();
+    expect(messageListener).not.toBeNull();
+    messageListener?.({ data: { type: 'OTHER' } } as MessageEvent);
+    expect(markPushOpenInteraction).not.toHaveBeenCalled();
+
+    messageListener?.({ data: { type: 'PUSH_OPENED' } } as MessageEvent);
+    expect(markPushOpenInteraction).toHaveBeenCalledTimes(1);
   });
 });

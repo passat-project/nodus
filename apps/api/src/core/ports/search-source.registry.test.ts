@@ -35,7 +35,7 @@ describe('SearchSourceRegistry (#952)', () => {
     const registry = registryWith([
       { handle: async () => {} },
       { searchSourceType: 'task', load: async () => [] }, // нет scan
-      { searchSourceType: 'file', load: async () => [], scan: async () => null },
+      { searchSourceType: 'unknown_source', load: async () => [], scan: async () => null },
     ]);
     expect(registry.all()).toEqual([]);
   });

@@ -7,7 +7,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
-  formatRuDate,
+  formatPeriodTriggerLabel,
+  isSteppableCalendarPeriod,
   monthRange,
   parseCalendarSelection,
   stepCalendarRange,
@@ -18,6 +19,10 @@ import {
 type PickerTab = 'presets' | 'month' | 'year';
 
 const PRESET_OPTIONS: readonly DashboardPeriod[] = [
+  'today',
+  'yesterday',
+  'this_week',
+  'prev_week',
   'this_month',
   'prev_month',
   'this_year',
@@ -86,25 +91,11 @@ export function DashboardPeriodPicker({
     selectRange(range, false);
   };
 
-  const showStepArrows =
-    canSelectCalendar &&
-    (parsed?.kind === 'month' ||
-      parsed?.kind === 'year' ||
-      globalPeriod === 'this_month' ||
-      globalPeriod === 'prev_month' ||
-      globalPeriod === 'this_year' ||
-      globalPeriod === 'prev_year');
-
-  const triggerLabel = useMemo(() => {
-    if (parsed?.kind === 'month') {
-      const mName = ui.reports.filters.monthsFull[parsed.monthIndex] ?? '';
-      return `${mName} ${parsed.year}`;
-    }
-    if (parsed?.kind === 'year') return `${parsed.year} ${ui.reports.filters.yearSuffix}`;
-    if (parsed?.kind === 'custom')
-      return `${formatRuDate(parsed.from)} – ${formatRuDate(parsed.to)}`;
-    return ui.home.dashboard.periods[globalPeriod];
-  }, [globalPeriod, parsed]);
+  const showStepArrows = canSelectCalendar && isSteppableCalendarPeriod(globalPeriod, parsed);
+  const triggerLabel = useMemo(
+    () => formatPeriodTriggerLabel(globalPeriod, parsed),
+    [globalPeriod, parsed],
+  );
 
   const yearChoices = useMemo(() => yearChoicesAround(currentYear), [currentYear]);
 

@@ -74,6 +74,17 @@ export const TASK_EVENTS = {
 
 export type TaskEventType = (typeof TASK_EVENTS)[keyof typeof TASK_EVENTS];
 
+/** Payload остановки таймера: при скрытой задаче `taskId` и `number` опускаются (`hidden: true`). */
+export const taskTimerStoppedPayloadSchema = z.object({
+  taskId: z.uuid().optional(),
+  number: z.number().int().min(1).optional(),
+  hidden: z.boolean().optional(),
+  audience: z.array(z.uuid()),
+  entryId: z.uuid(),
+  userId: z.uuid(),
+});
+export type TaskTimerStoppedPayload = z.infer<typeof taskTimerStoppedPayloadSchema>;
+
 /** Общая часть payload событий задачи. */
 export const taskEventBaseSchema = z.object({
   taskId: z.uuid(),
@@ -131,6 +142,8 @@ export const taskUpdatedPayloadSchema = taskEventBaseSchema.extend({
   /** Формульная запись (#632): значение посчитано пересчётом ПОСЛЕ правки
    *  источника — клиент обязан перечитать деталь даже у автора мутации. */
   formulaWrite: z.boolean().optional(),
+  /** Глубина каскада пересчёта формул (вкл. `defaultFormula`), защита от бесконечного цикла. */
+  formulaDepth: z.number().int().min(0).optional(),
   /** Поставленные/тронутые замки (#496, Р4/Р9): ручная правка закреплённого
    *  (PATCH, окно кнопки) и нажатие кнопки с «Закрепить после нажатия».
    *  `fields` содержит `'locks'`, `customFieldChanges` при этом нет —
@@ -418,34 +431,11 @@ export const taskHoldersChangedPayloadSchema = z.object({
 });
 export type TaskHoldersChangedPayload = z.infer<typeof taskHoldersChangedPayloadSchema>;
 
-/** Вложение добавлено в карточку задачи (#495): чат клеит пачку по `batchId` (кроме `silent: true`). */
-export const taskAttachmentAddedPayloadSchema = taskEventBaseSchema.extend({
-  attachmentId: z.uuid(),
-  fileId: z.uuid(),
-  name: z.string().min(1).max(200),
-  mime: z.string().min(1).max(128),
-  size: z.number().int().min(0),
-  batchId: z.uuid().optional(),
-  /** true при создании задачи (до 5 мин автором) — системную строку в чат не пишем. */
-  silent: z.boolean().optional(),
-});
-export type TaskAttachmentAddedPayload = z.infer<typeof taskAttachmentAddedPayloadSchema>;
-
-/** Вложение удалено из карточки задачи или очищено из корзины (#495). */
-export const taskAttachmentRemovedPayloadSchema = taskEventBaseSchema.extend({
-  attachmentId: z.uuid(),
-  fileId: z.uuid(),
-  /** Имя файла для тихой строки чата; может отсутствовать при `silent: true` (корзина/fallback). */
-  name: z.string().min(1).max(200).optional(),
-  /** true — событие без системной строки в чате (удаление из «Хранилища» или fallback без файла). */
-  silent: z.boolean().optional(),
-});
-export type TaskAttachmentRemovedPayload = z.infer<typeof taskAttachmentRemovedPayloadSchema>;
-
-/** Файл задачи обновлён: новая версия ONLYOFFICE или восстановление из корзины (#495). */
-export const taskAttachmentUpdatedPayloadSchema = taskEventBaseSchema.extend({
-  fileId: z.uuid(),
-  version: z.number().int().min(1),
-  size: z.number().int().min(0),
-});
-export type TaskAttachmentUpdatedPayload = z.infer<typeof taskAttachmentUpdatedPayloadSchema>;
+export {
+  taskAttachmentAddedPayloadSchema,
+  taskAttachmentRemovedPayloadSchema,
+  taskAttachmentUpdatedPayloadSchema,
+  type TaskAttachmentAddedPayload,
+  type TaskAttachmentRemovedPayload,
+  type TaskAttachmentUpdatedPayload,
+} from './task-attachment-events.js';

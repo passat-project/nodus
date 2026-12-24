@@ -86,6 +86,8 @@ export interface BiEntitySqlSpec {
   readonly subtitleExpr?: Prisma.Sql;
   /** Колонка даты, к которой применяется период дашборда. */
   readonly dateExpr?: Prisma.Sql;
+  /** Признак PostgreSQL-колонки типа `DATE` (без времени, как `time_entries.date`): сравнение идёт через `::date` в TZ компании. */
+  readonly dateOnly?: boolean;
   /** Тип карточки для перехода из drill-down (`task` | `project` | `letter` | `user` | ...). */
   readonly drilldownEntityKind:
     'task' | 'project' | 'letter' | 'user' | 'counterparty' | 'kb_page' | 'registry_row' | 'file';

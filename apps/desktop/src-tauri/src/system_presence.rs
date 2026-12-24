@@ -38,11 +38,28 @@ pub const IDLE_AWAY_MS: u32 = 5 * 60 * 1_000;
 /// Интервал опроса состояния сессии и простоя ПК (2 секунды — блокировка
 /// `Win+L` и возврат к ПК доставляются почти мгновенно без нагрузки на CPU).
 const POLL_INTERVAL_MS: u64 = 2_000;
+/// Сколько подряд сбоев WTS нужно для перевода присутствия в `locked: true` (#1844):
+/// одиночный транзиентный сбой `WTSQuerySessionInformationW` не сбрасывает статус в «Отошёл».
+const WTS_FAILURES_TO_LOCK: u32 = 2;
 
-/// Последнее зафиксированное состояние активности/блокировки ПК (дедуп событий в портал).
-static LAST_SAMPLE: Mutex<Option<PresenceSample>> = Mutex::new(None);
+/// Состояние фонового поллера присутствия: последний снимок и счётчик подряд идущих сбоев WTS.
+struct PollState {
+    last: Option<PresenceSample>,
+    wts_failures: u32,
+}
+
+/// Состояние поллера активности/блокировки ПК (дедуп событий в портал + защита от одиночного сбоя WTS).
+static POLL_STATE: Mutex<PollState> = Mutex::new(PollState {
+    last: None,
+    wts_failures: 0,
+});
 /// Флаг однократного логирования сбоя WTS, чтобы не засорять журнал каждые 2 с.
 static WTS_ERR_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Флаг однократного логирования сбоя `SHQueryUserNotificationState`.
+static QUNS_ERR_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Настройка пользователя из «Мессенджер → Настройка» (#1844): скрывать ли попапы
+/// во время презентаций, полноэкранных окон и записи экрана (по умолчанию `true`).
+static SUPPRESS_POPUPS_ON_BUSY: AtomicBool = AtomicBool::new(true);
 
 /// Снимок текущей системной активности ПК.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,17 +168,50 @@ fn is_session_locked() -> Option<bool> {
 }
 
 /// Интерпретирует результат Win32-пробы блокировки: при ошибке WTS (`None`)
-/// возвращает `true` (fail-closed, W15-11), чтобы не снимать защиту приватности.
+/// возвращает `true` (fail-closed, W15-11), чтобы не снимать защиту приватности попапов.
 fn resolve_locked_from_probe(probe: Option<bool>) -> bool {
     probe.unwrap_or(true)
 }
 
-/// Снимает актуальное состояние активности ПК (сессия + таймер простоя).
-fn sample_presence() -> PresenceSample {
-    let locked = resolve_locked_from_probe(is_session_locked());
-    let idle = if locked { None } else { system_idle_ms() };
+/// Интерпретация пробы WTS для поллинга присутствия (#1844):
+/// одиночный транзиентный сбой `None` сохраняет предыдущее состояние `prev_locked`,
+/// чтобы не мигать статусом «Отошёл» и не сбрасывать `lastInputAt`; перевод в
+/// `locked: true` происходит после `WTS_FAILURES_TO_LOCK` (2) сбоев подряд.
+pub(crate) fn resolve_polled_locked(
+    probe: Option<bool>,
+    prev_locked: bool,
+    consecutive_failures: &mut u32,
+) -> bool {
+    match probe {
+        Some(locked) => {
+            *consecutive_failures = 0;
+            locked
+        }
+        None => {
+            *consecutive_failures = consecutive_failures.saturating_add(1);
+            if *consecutive_failures >= WTS_FAILURES_TO_LOCK {
+                true
+            } else {
+                prev_locked
+            }
+        }
+    }
+}
+
+/// Снимает актуальное состояние активности ПК (сессия + таймер простоя) с учётом
+/// защиты от одиночного сбоя WTS при поллинге присутствия (#1844).
+fn sample_presence_polled() -> (PresenceSample, bool) {
+    let wts_probe = is_session_locked();
+    let idle_raw = system_idle_ms();
+    let mut state = POLL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let prev = state.last;
+    let prev_locked = prev.is_some_and(|s| s.locked);
+    let locked = resolve_polled_locked(wts_probe, prev_locked, &mut state.wts_failures);
+    let idle = if locked { None } else { idle_raw };
     let active = evaluate_active(locked, idle, IDLE_AWAY_MS);
-    PresenceSample { active, locked }
+    let sample = PresenceSample { active, locked };
+    state.last = Some(sample);
+    (sample, prev != Some(sample))
 }
 
 /// Отправляет событие `system-activity` (включая признак блокировки экрана/RDP, #1516) в портал.
@@ -179,17 +229,76 @@ pub(crate) fn is_locked() -> bool {
     resolve_locked_from_probe(is_session_locked())
 }
 
-/// Проверяет через Win32 `SHQueryUserNotificationState`, принимает ли оболочка ОС
-/// всплывающие уведомления (отсекает полноэкранные презентации, D3D fullscreen,
-/// режим «Не беспокоить» / презентации и отсутствие пользователя, W15-11).
+/// Возвращает текущее значение настройки скрытия попапов при занятости экрана (#1844).
+pub(crate) fn is_suppress_popups_on_busy() -> bool {
+    SUPPRESS_POPUPS_ON_BUSY.load(Ordering::Relaxed)
+}
+
+/// Сбрасывает настройку скрытия попапов обратно в безопасный дефолт (`true`)
+/// при выходе из аккаунта / смене пользователя на общем ПК (`clear_session_ui`, #1844).
+pub(crate) fn reset_suppress_popups_on_busy() {
+    SUPPRESS_POPUPS_ON_BUSY.store(true, Ordering::Relaxed);
+}
+
+/// Обновляет настройку скрытия попапов при демонстрации/записи экрана из портала (#1844).
+/// При отключении немедленно выгружает отложенную очередь `pending`, если экран не заблокирован.
+pub(crate) fn set_suppress_popups_on_busy(app: &AppHandle, enabled: bool) {
+    let prev = SUPPRESS_POPUPS_ON_BUSY.swap(enabled, Ordering::Relaxed);
+    if prev != enabled {
+        log::info!("настройка скрытия попапов при демонстрации/записи экрана: enabled={enabled}");
+    }
+    if !enabled && !is_locked() {
+        crate::popups::flush_pending_if_allowed(app);
+    }
+}
+
+/// Чистая политика интерпретации `QUERY_USER_NOTIFICATION_STATE` (#1844, модель Telegram Desktop):
+/// - `QUNS_NOT_PRESENT` (блокировка/скринсейвер) — запрещено всегда;
+/// - `QUNS_QUIET_TIME` (Windows «Не беспокоить» / Focus Assist) — разрешено всегда
+///   (попапы Nodus намеренно пробивают системный DND, для тишины есть DND портала);
+/// - `QUNS_BUSY` / `QUNS_RUNNING_D3D_FULL_SCREEN` / `QUNS_PRESENTATION_MODE` — запрещено,
+///   только пока включён тумблер `suppress_on_busy`;
+/// - `QUNS_ACCEPTS_NOTIFICATIONS` / `QUNS_APP` — разрешено.
+#[cfg(windows)]
+pub(crate) fn accepts_quns_state(
+    state: windows::Win32::UI::Shell::QUERY_USER_NOTIFICATION_STATE,
+    suppress_on_busy: bool,
+) -> bool {
+    use windows::Win32::UI::Shell::{
+        QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_NOT_PRESENT,
+        QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    if state == QUNS_NOT_PRESENT {
+        return false;
+    }
+    if state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP || state == QUNS_QUIET_TIME {
+        return true;
+    }
+    if state == QUNS_BUSY
+        || state == QUNS_RUNNING_D3D_FULL_SCREEN
+        || state == QUNS_PRESENTATION_MODE
+    {
+        return !suppress_on_busy;
+    }
+    !suppress_on_busy
+}
+
+/// Проверяет через Win32 `SHQueryUserNotificationState`, допускает ли состояние экрана
+/// показ всплывающей карточки (с учётом настройки `suppress_popups_on_busy`, #1844).
 #[cfg(windows)]
 fn os_accepts_notifications() -> bool {
-    use windows::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP,
-    };
+    use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+    let suppress_on_busy = is_suppress_popups_on_busy();
     match unsafe { SHQueryUserNotificationState() } {
-        Ok(state) => state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP,
-        Err(_) => false,
+        Ok(state) => accepts_quns_state(state, suppress_on_busy),
+        Err(e) => {
+            if !QUNS_ERR_LOGGED.swap(true, Ordering::Relaxed) {
+                log::warn!("SHQueryUserNotificationState не ответил: {e}");
+            }
+            // Блокировка экрана (Win+L/RDP) отдельно проверяется через `is_locked()`;
+            // сбой QUNS не должен навечно отключать все уведомления портала.
+            true
+        }
     }
 }
 
@@ -198,8 +307,9 @@ fn os_accepts_notifications() -> bool {
     true
 }
 
-/// Можно ли прямо сейчас показывать `always-on-top` попап поверх экрана (W15-11):
-/// запрещено при блокировке ОС (`Win+L`/RDP) и во время полноэкранных презентаций.
+/// Можно ли прямо сейчас показывать `always-on-top` попап поверх экрана (W15-11, #1844):
+/// запрещено всегда при блокировке ОС (`Win+L`/RDP) и при демонстрации/записи экрана,
+/// если включена пользовательская настройка «Скрывать карточки при демонстрации и записи экрана».
 pub(crate) fn can_show_popups() -> bool {
     !is_locked() && os_accepts_notifications()
 }
@@ -207,13 +317,7 @@ pub(crate) fn can_show_popups() -> bool {
 /// Один шаг фонового опроса: пушит событие в портал только при фактической смене
 /// активности или статуса блокировки сессии.
 fn poll_once(app: &AppHandle) {
-    let sample = sample_presence();
-    let changed = {
-        let mut last = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = *last;
-        *last = Some(sample);
-        prev != Some(sample)
-    };
+    let (sample, changed) = sample_presence_polled();
     if changed {
         log::info!(
             "системная активность: active={} locked={}",
@@ -224,7 +328,7 @@ fn poll_once(app: &AppHandle) {
             push_state(app, sample);
         }
     }
-    if !sample.locked && os_accepts_notifications() {
+    if !sample.locked && can_show_popups() {
         crate::popups::flush_pending_if_allowed(app);
     }
 }
@@ -232,11 +336,7 @@ fn poll_once(app: &AppHandle) {
 /// Запускает фоновый поток опроса системной активности ПК (один раз на старте).
 pub fn start(app: AppHandle) {
     // Инициализируем начальное значение сразу, чтобы первый тик не шумел лишним переходом.
-    let initial = sample_presence();
-    {
-        let mut last = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
-        *last = Some(initial);
-    }
+    let _ = sample_presence_polled();
     let spawned = std::thread::Builder::new()
         .name("system-presence".into())
         .spawn(move || loop {
@@ -251,11 +351,7 @@ pub fn start(app: AppHandle) {
 /// Вызывается на `shell_ready` (старт или F5 портала): снимает свежий статус
 /// ПК и безусловно доставляет его порталу, переключая веб-модель в системный режим.
 pub fn on_portal_ready(app: &AppHandle) {
-    let sample = sample_presence();
-    {
-        let mut last = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
-        *last = Some(sample);
-    }
+    let (sample, _) = sample_presence_polled();
     push_state(app, sample);
 }
 
@@ -314,12 +410,52 @@ mod tests {
         ));
     }
 
-    /// Ошибка опроса WTS (`None`) трактуется fail-closed как заблокированная сессия (W15-11).
+    /// Ошибка опроса WTS (`None`) в `is_locked()` трактуется fail-closed (W15-11),
+    /// а в поллинге присутствия одиночный сбой не сбрасывает статус — нужен второй подряд (#1844).
     #[test]
     fn probe_error_defaults_to_locked_fail_closed() {
         assert!(resolve_locked_from_probe(None));
         assert!(resolve_locked_from_probe(Some(true)));
         assert!(!resolve_locked_from_probe(Some(false)));
+
+        let mut failures = 0;
+        // Одиночный сбой сохраняет предыдущее `false` (не мигает «Отошёл»).
+        assert!(!resolve_polled_locked(None, false, &mut failures));
+        assert_eq!(failures, 1);
+        // Успешный ответ сбрасывает счётчик.
+        assert!(!resolve_polled_locked(Some(false), false, &mut failures));
+        assert_eq!(failures, 0);
+        // Два сбоя подряд переводят поллер в `locked: true`.
+        assert!(!resolve_polled_locked(None, false, &mut failures));
+        assert!(resolve_polled_locked(None, false, &mut failures));
+        assert_eq!(failures, 2);
+    }
+
+    /// Политика QUNS (#1844): Windows «Не беспокоить» не блокирует Nodus,
+    /// `Win+L`/`QUNS_NOT_PRESENT` блокирует всегда, а `BUSY`/`PRESENTATION`/`D3D`
+    /// управляются настройкой `suppress_on_busy`.
+    #[test]
+    fn quns_policy_respects_toggle_and_allows_quiet_time() {
+        use windows::Win32::UI::Shell::{
+            QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_NOT_PRESENT,
+            QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        assert!(accepts_quns_state(QUNS_ACCEPTS_NOTIFICATIONS, true));
+        assert!(accepts_quns_state(QUNS_APP, true));
+        assert!(accepts_quns_state(QUNS_QUIET_TIME, true));
+        assert!(accepts_quns_state(QUNS_QUIET_TIME, false));
+        assert!(!accepts_quns_state(QUNS_NOT_PRESENT, true));
+        assert!(!accepts_quns_state(QUNS_NOT_PRESENT, false));
+
+        // При включённом тумблере демонстрация/запись/полноэкранный режим скрывают попапы.
+        assert!(!accepts_quns_state(QUNS_BUSY, true));
+        assert!(!accepts_quns_state(QUNS_PRESENTATION_MODE, true));
+        assert!(!accepts_quns_state(QUNS_RUNNING_D3D_FULL_SCREEN, true));
+
+        // При выключенном тумблере попапы показываются поверх записи экрана и полноэкранных окон.
+        assert!(accepts_quns_state(QUNS_BUSY, false));
+        assert!(accepts_quns_state(QUNS_PRESENTATION_MODE, false));
+        assert!(accepts_quns_state(QUNS_RUNNING_D3D_FULL_SCREEN, false));
     }
 
     /// Живой вызов Win32 API на Windows-хосте: не падает и возвращает валидный простой.

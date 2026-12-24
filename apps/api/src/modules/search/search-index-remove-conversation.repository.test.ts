@@ -19,8 +19,8 @@ describe('SearchIndexRepository.removeByConversation (#1688)', () => {
     expect(removed).toBe(2);
     // 2 вызова: предварительный SELECT для advisory-лока и DELETE ... RETURNING.
     expect($queryRaw).toHaveBeenCalledTimes(2);
-    // 5 вызовов: advisory-лок, по conversation_id, search_tombstones, по messageIds и search_chat_backfill_state.
-    expect($executeRaw).toHaveBeenCalledTimes(5);
+    // 6 вызовов: advisory-лок, search_tombstones, search_chunks по messageIds, search_document_files, direct chunks и search_chat_backfill_state.
+    expect($executeRaw).toHaveBeenCalledTimes(6);
   });
 
   it('продолжает батч-цикл по preview.length === 200 даже при параллельном удалении части строк (#1709)', async () => {

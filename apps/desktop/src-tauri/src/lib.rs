@@ -308,6 +308,7 @@ pub fn run() {
             popups::popup_close_all,
             popups::popup_submit_reply,
             popups::popup_open,
+            bridge::set_suppress_popups_on_busy,
             download_registry::downloads_list,
             download_registry::download_reveal,
             download_registry::download_open,
@@ -455,6 +456,16 @@ pub(crate) fn display_name(app: &AppHandle) -> String {
 /// системный foreground и уведомляет портал.
 pub(crate) fn show_main_for(app: &AppHandle, reason: &'static str) {
     window_activation::show_main(app, reason);
+}
+
+/// Поднять и активировать главное окно, а сразу следом на том же главном потоке
+/// выполнить `after` (доставка `open-conversation` после `shell-focus`/`shell-visibility`, #1844).
+pub(crate) fn show_main_then(
+    app: &AppHandle,
+    reason: &'static str,
+    after: window_activation::AfterShowMain,
+) {
+    window_activation::show_main_then(app, reason, Some(after));
 }
 
 /// Показать главное окно (совместимая обёртка без явной причины).

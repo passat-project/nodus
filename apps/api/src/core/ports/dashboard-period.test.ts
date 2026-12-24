@@ -5,6 +5,7 @@ import {
   computeDeltaPercent,
   resolvePeriodBounds,
   resolveWeekBounds,
+  toCompanyDateBounds,
   weekBucketStart,
 } from './dashboard-period.js';
 
@@ -137,5 +138,49 @@ describe('dashboard-period (#1201, #1466)', () => {
 
     expect(companyTodayIso(new Date('2026-12-02T20:59:59.000Z'))).toBe('2026-12-02');
     expect(companyTodayIso(new Date('2026-12-02T22:30:00.000Z'))).toBe('2026-12-03');
+  });
+
+  it('resolvePeriodBounds считает today, yesterday, this_week, prev_week и toCompanyDateBounds не сдвигает сутки в UTC+3 (#1843)', () => {
+    // 2026-12-24 12:00 UTC = 15:00 Минск (четверг; неделя 21.12..27.12).
+    const thu = new Date('2026-12-24T12:00:00.000Z');
+
+    const today = resolvePeriodBounds('today', thu);
+    expect(today.days).toBe(1);
+    expect(today.from?.toISOString()).toBe('2026-12-23T21:00:00.000Z');
+    expect(today.to.toISOString()).toBe('2026-12-24T20:59:59.999Z');
+    expect(today.prevFrom?.toISOString()).toBe('2026-12-22T21:00:00.000Z');
+    expect(today.prevTo?.toISOString()).toBe('2026-12-23T21:00:00.000Z');
+
+    // Для @db.Date колонки «Сегодня» даёт строго 2026-12-24..2026-12-24 (без захвата 23.12!).
+    const todayDateOnly = toCompanyDateBounds(today.from, today.to);
+    expect(todayDateOnly.fromIso).toBe('2026-12-24');
+    expect(todayDateOnly.toIso).toBe('2026-12-24');
+    expect(todayDateOnly.from?.toISOString()).toBe('2026-12-24T00:00:00.000Z');
+    expect(todayDateOnly.to.toISOString()).toBe('2026-12-24T00:00:00.000Z');
+
+    const prevDateOnly = toCompanyDateBounds(today.prevFrom, today.prevTo!, { exclusiveEnd: true });
+    expect(prevDateOnly.fromIso).toBe('2026-12-23');
+    expect(prevDateOnly.toIso).toBe('2026-12-23');
+
+    const yesterday = resolvePeriodBounds('yesterday', thu);
+    expect(yesterday.days).toBe(1);
+    expect(toCompanyDateBounds(yesterday.from, yesterday.to)).toMatchObject({
+      fromIso: '2026-12-23',
+      toIso: '2026-12-23',
+    });
+
+    const thisWeek = resolvePeriodBounds('this_week', thu);
+    expect(thisWeek.days).toBe(7);
+    expect(toCompanyDateBounds(thisWeek.from, thisWeek.to)).toMatchObject({
+      fromIso: '2026-12-21',
+      toIso: '2026-12-27',
+    });
+
+    const prevWeek = resolvePeriodBounds('prev_week', thu);
+    expect(prevWeek.days).toBe(7);
+    expect(toCompanyDateBounds(prevWeek.from, prevWeek.to)).toMatchObject({
+      fromIso: '2026-12-14',
+      toIso: '2026-12-20',
+    });
   });
 });

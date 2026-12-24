@@ -1,10 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ThreadState } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from './messages.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from './task-conversation-access.helper.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
 
 /**
@@ -19,6 +25,8 @@ export class ThreadWatchService {
     private readonly conversations: ConversationsRepository,
     private readonly txRunner: TransactionRunner,
     private readonly threadParticipants: ThreadParticipantsRepository,
+    // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   // ===== Треды: наблюдение и состояния (раунд 3) =====
@@ -28,10 +36,16 @@ export class ThreadWatchService {
    * где он наблюдатель (автор корня / реплай / кнопка / @). Точка «есть новые»
    * на посте и счётчик новым тоном — только по этим данным.
    */
-  async threadStates(userId: string, conversationId: string): Promise<ThreadState[]> {
+  async threadStates(
+    actorOrUserId: string | TaskChatActor,
+    conversationId: string,
+  ): Promise<ThreadState[]> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
     if (!(await this.conversations.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     return this.threadParticipants.states(conversationId, userId);
   }
 
@@ -43,10 +57,14 @@ export class ThreadWatchService {
    * же Idempotency-Key возвращает первый результат (Redis-интерсептор).
    */
   async watchThread(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     threadRootId: string,
   ): Promise<{ watching: boolean }> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
+    // Строго ДО транзакции: синхронная проверка видимости задачи (#1714).
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     return this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 import type { FieldDef, ViewField } from './use-view-fields.js';
+import { useViewStore } from './view-store.js';
 import { groupViewFields, VIEW_FIELDS_SEARCH_THRESHOLD, ViewSettings } from './view-settings.js';
 
 /** Шестерёнка вида (#632): группы «Отображаемые поля»/«Атрибуты», счётчик
@@ -127,5 +128,76 @@ describe('ViewSettings: поиск и группы в шестерёнке (#632
     fireEvent.change(search, { target: { value: 'марк' } });
     await waitFor(() => expect(screen.queryByText('Поле 0')).toBeNull());
     expect(screen.getByText('Марка')).toBeTruthy();
+  });
+
+  it('показывает секцию «Отображение», булавки закрепления и отдельный «Сбросить ширину колонок» (#1836)', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    useViewStore.setState({
+      views: { 'test.display': { title: { visible: true, width: 420 } } },
+      sorts: {},
+      tablePrefs: {},
+    });
+    render(
+      <ViewSettings
+        viewKey="test.display"
+        defs={[field('title', 'Название', { locked: true }), field('status', 'Статус')]}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByRole('button', { name: ui.common.viewSettings }));
+    await waitFor(() => expect(screen.getByText(ui.common.viewDisplay)).toBeTruthy());
+
+    const wrapItem = screen.getByRole('menuitemcheckbox', { name: ui.common.wrapTableText });
+    expect(wrapItem.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(wrapItem);
+    expect(useViewStore.getState().tablePrefs['test.display']?.wrapText).toBe(true);
+
+    // Булавка закрепления конкретной колонки «Название».
+    const pinBtn = screen.getByRole('button', { name: `${ui.common.pinColumn}: Название` });
+    fireEvent.click(pinBtn);
+    expect(useViewStore.getState().views['test.display']?.title?.pinned).toBe(true);
+
+    const resetWidthsItem = screen.getByRole('menuitem', { name: ui.common.resetColumnWidths });
+    expect(resetWidthsItem.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(resetWidthsItem);
+    expect(useViewStore.getState().views['test.display']?.title?.width).toBeUndefined();
+    expect(useViewStore.getState().views['test.display']?.title?.pinned).toBe(true);
+
+    // Открываем меню снова и снимаем все закрепления кнопкой «Открепить все колонки».
+    fireEvent.pointerDown(screen.getByRole('button', { name: ui.common.viewSettings }));
+    const unpinAllItem = await screen.findByRole('menuitem', {
+      name: ui.common.unpinAllColumns,
+    });
+    fireEvent.click(unpinAllItem);
+    expect(useViewStore.getState().views['test.display']?.title?.pinned).toBeUndefined();
+  });
+
+  it('скрывает секцию «Отображение», если supportsWrap отключён', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(
+      <ViewSettings
+        viewKey="test.tree"
+        defs={[field('title', 'Название', { locked: true })]}
+        supportsWrap={false}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByRole('button', { name: ui.common.viewSettings }));
+    await waitFor(() => expect(screen.getByText(ui.common.viewFields)).toBeTruthy());
+    expect(screen.queryByText(ui.common.viewDisplay)).toBeNull();
+    // Булавка закрепления колонки доступна и в дереве задач.
+    expect(screen.getByRole('button', { name: `${ui.common.pinColumn}: Название` })).toBeTruthy();
   });
 });

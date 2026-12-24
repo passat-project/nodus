@@ -139,7 +139,9 @@ export async function resolveLetterScopeProjectIds(
   actor: AuthUser,
   projectReader?: ProjectReader,
 ): Promise<string[] | null> {
-  if (!scopeContext || scopeContext.kind === 'company') return null;
+  if (!scopeContext || scopeContext.kind === 'company' || scopeContext.kind === 'personal') {
+    return null;
+  }
   if (!projectReader) return [];
   if (scopeContext.kind === 'project') {
     if (!scopeContext.projectId) return [];

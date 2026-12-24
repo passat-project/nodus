@@ -47,6 +47,12 @@ export interface TaskChatReader {
   /** Видна ли задача пользователю (та же функция видимости модуля задач). */
   canView(taskId: string, user: { id: string; permissions: readonly string[] }): Promise<boolean>;
 
+  /** Батчевая проверка видимости пачки задач с точечной 0-мс проверкой секретных проектов (#1714). */
+  canViewMany?(
+    taskIds: readonly string[],
+    user: { id: string; permissions: readonly string[] },
+  ): Promise<Set<string>>;
+
   /** Решающий ли пользователь текущего шага (#433): только ему чат задачи
    *  открывается read-only, остальным невидимым — нет. */
   isDecider(taskId: string, userId: string): Promise<boolean>;

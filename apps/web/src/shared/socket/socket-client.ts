@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { isPresenceActive } from '../attention/attention-store.js';
 import { useAuthStore } from '../auth-store.js';
 import { registerSessionReset } from '../session-reset.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
@@ -120,7 +121,9 @@ export function connectChatSocket(queryClient: QueryClient): void {
     auth: (cb) => {
       const token = useAuthStore.getState().accessToken;
       lastHandshakeToken = token;
-      cb({ token });
+      // Передаём актуальную активность прямо в хендшейке, чтобы реконнект `away`-клиента
+      // не вызывал кратковременную вспышку `online` у коллег (#1844).
+      cb({ token, presenceActive: isPresenceActive() });
     },
   });
   socket = client;

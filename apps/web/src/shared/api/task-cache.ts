@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { TaskListItem } from '@nodus/contracts';
 
 import {
+  confirmTaskOverlay,
   publishTaskItem,
   publishTaskPatch,
   restoreTaskOverlay,
@@ -10,7 +11,7 @@ import {
 } from './task-overlay.js';
 import { mapTaskInPages, tasksKeys } from './tasks-keys.js';
 
-export { restoreTaskOverlay, type OverlayToken, type TaskFacePatch };
+export { confirmTaskOverlay, restoreTaskOverlay, type OverlayToken, type TaskFacePatch };
 
 /**
  * Витрины строки задачи (#1051). Одна задача видна пользователю в нескольких
@@ -33,11 +34,15 @@ export function publishTaskFace(
 }
 
 /** Ответ сервера мутации — во все витрины строки: журнал (на месте) и оверлей
- * досок (дождётся свежей страницы колонки). Без этого правка была видна на
- * доске только после перезапроса всех колонок. */
-export function applyServerTask(queryClient: QueryClient, task: TaskListItem): void {
+ * досок (дождётся свежей страницы колонки). Переданный `token` подтверждает
+ * именно слой текущей мутации, не затирая параллельные оптимистичные правки. */
+export function applyServerTask(
+  queryClient: QueryClient,
+  task: TaskListItem,
+  token?: OverlayToken,
+): void {
   queryClient.setQueriesData<ListPages>({ queryKey: tasksKeys.listPages() }, (old) =>
     mapTaskInPages(old, task.id, () => task),
   );
-  publishTaskItem(task);
+  publishTaskItem(task, token);
 }

@@ -78,6 +78,8 @@ export interface SendInTxParams {
   skipOcr: boolean;
   /** Можно ли рассылать `chat.project_activity` на весь состав проекта (false для restricted задач / черновиков писем). */
   broadcastProjectActivity?: boolean;
+  /** Результат предтранзакционной проверки `TASK_CHAT_READER.canView` для бесед задач (#1714). */
+  taskCanView?: boolean;
 }
 
 /** Результат транзакционной отправки с сырой строкой и ссылкой на задачу/письмо. */
@@ -111,7 +113,9 @@ export async function executeSendInTx(
   } = params;
   const userId = actor.id;
   const membership = await deps.conversations.findMembership(conversationId, userId, tx);
-  if (!membership) throw DomainException.notFound('Conversation not found');
+  if (!membership || params.taskCanView === false) {
+    throw DomainException.notFound('Conversation not found');
+  }
 
   const existing = await deps.writes.findExisting(userId, clientMessageId, tx);
   if (existing) {

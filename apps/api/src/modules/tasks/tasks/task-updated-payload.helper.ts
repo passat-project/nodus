@@ -44,6 +44,7 @@ export function buildTaskUpdatedPayload(args: {
   projectChanged: boolean;
   nodeReset: boolean;
   formulaWrite?: boolean;
+  formulaDepth?: number;
   lockResult?: { changed: unknown } | null;
   lockReason?: string;
 }): Record<string, unknown> {
@@ -59,12 +60,14 @@ export function buildTaskUpdatedPayload(args: {
     projectChanged,
     nodeReset,
     formulaWrite,
+    formulaDepth,
     lockResult,
     lockReason,
   } = args;
   return {
     ...base,
     ...(formulaWrite ? { formulaWrite: true } : {}),
+    ...(typeof formulaDepth === 'number' ? { formulaDepth } : {}),
     fields: eventFields,
     ...(fieldChanges.length > 0 ? { customFieldChanges: fieldChanges.map(eventSafeChange) } : {}),
     ...(lockResult

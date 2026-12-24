@@ -166,7 +166,9 @@ localStorage-кэш на пользователя + серверный GET/PUT).
 - **Задачи** (`project-tasks-tab.tsx`): те же задачи (`GET /tasks?projectId=`),
   виды «Список» (`project-task-list.tsx` — дерево задач и подзадач на общих
   `shared/tasks/task-tree.ts`, `task-list-row.tsx`, `task-list-graph.tsx` с
-  ключом колонок `projects.tasks`, без чекбоксов выбора, #962, #1739;
+  ключом колонок `projects.tasks`, единым листом `[data-table-sheet]`,
+  `useTableScrollAndSticky` и `TaskTreeRowsHost` для закрепления колонок вместе
+  с SVG-графом дерева, без чекбоксов выбора, #962, #1739, #1836;
   автодогружает до `MAX_AUTO_LOAD_PAGES = 10` страниц, чтобы ветки не рвались
   на границе 100 строк при `number DESC`, остальные подгружает sentinel;
   пользовательские вкладки-списки `project-view-tables.tsx` остаются плоской
@@ -176,7 +178,9 @@ localStorage-кэш на пользователя + серверный GET/PUT).
 - **Структура** (`structure/components/structure-tab.tsx`, #467/ADR-0030):
   дерево узлов-папок с задачами-листьями (`GET /projects/:id/structure` —
   узлы + виды уровней срезом целиком; задачи — существующий фид
-  `useProjectTaskPages`, `tasks.nodeId`). Фидовые страницы модель догружает
+  `useProjectTaskPages`, `tasks.nodeId`; таблица использует общий лист
+  `[data-table-sheet]`, `useTableScrollAndSticky`, закрепление колонок слева,
+  ПКМ-меню заголовка и режим `wrapText` через `structure-row-cell.tsx`, #1836). Фидовые страницы модель догружает
   автоматически до последней (`structure/lib/use-structure-model.ts`, AUD-014):
   дерево и агрегаты считаются по полному набору задач, пока набор неполон —
   скелетон вкладки, а не частичные итоги. Сборка строк и агрегаты поддерева —

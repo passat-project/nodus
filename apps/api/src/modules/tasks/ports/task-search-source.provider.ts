@@ -34,6 +34,7 @@ const taskSelect = {
   updatedAt: true,
   deletedAt: true,
   participants: { select: { userId: true } },
+  attachments: { where: { detachedAt: null }, select: { fileId: true } },
 } as const;
 
 type TaskRow = Prisma.TaskGetPayload<{ select: typeof taskSelect }>;
@@ -77,6 +78,15 @@ export class TaskSearchSourceProvider implements SearchSourceProvider {
       if (rows.length < PAGE) break;
       afterId = rows[rows.length - 1]!.id;
     }
+  }
+
+  /** Переиндексация задач, к которым прикреплён файл (для синхронизации связей `search_document_files`, #1833). */
+  async loadByFile(fileId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.task.findMany({
+      where: { attachments: { some: { fileId, detachedAt: null } } },
+      select: taskSelect,
+    });
+    return this.toDocuments(rows);
   }
 
   /** Возвращает документы всех задач указанного проекта. */
@@ -202,6 +212,7 @@ function toDocument(
     participantIds: [
       ...new Set([row.creatorId, row.assigneeId, ...row.participants.map((p) => p.userId)]),
     ],
+    linkedFileIds: [...new Set((row.attachments ?? []).map((attachment) => attachment.fileId))],
     // Не перегружаем `confidential` секретным проектом, чтобы участники видели задачи в `mode=instant`;
     // исключение из векторов/реранкера/ИИ идёт через отдельный флаг `aiExcluded` (W11-01, #1709).
     confidential: row.confidential,

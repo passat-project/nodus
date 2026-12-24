@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
-  fieldLocksOf,
   TASK_EVENTS,
   type AuthUser,
   type ChangeTaskTypeBody,
@@ -18,8 +17,11 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches, TaskDeciders } from '../access/task-deciders.service.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TaskCreatePolicy } from '../tasks/task-create.policy.js';
+import { lockProjectThenTask, runTaskTx } from '../tasks/task-lock.helper.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -38,6 +40,11 @@ import {
 } from '../../custom-fields/ports/formula-title.port.js';
 import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
+import {
+  assertOpenNonIssuedTargetStage,
+  checkTaskTypeChangeAllowed,
+  resolveTargetTypePolicyPatch,
+} from './task-type-change.helper.js';
 
 /**
  * Смена типа задачи (#378): право правки (постановщик / исполнитель /
@@ -66,14 +73,20 @@ export class TaskTypeChangeService {
     private readonly titleEvaluator?: FormulaTitleEvaluator,
     @Optional() private readonly deciders?: TaskDeciders,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() private readonly policy?: TaskCreatePolicy,
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
     const row = await this.query.visibleRow(user, taskId);
-    const access = taskAccess(actorRoles(row, user.id), user.permissions);
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    const access = taskAccess(roles, user.permissions);
     if (!access.canEdit) throw DomainException.forbidden('Task edit not allowed');
     // У закрытой задачи, задачи с выданным результатом или замороженными полями тип зафиксирован (#557).
-    await this.assertTypeChangeAllowed(taskId, row);
+    await checkTaskTypeChangeAllowed(this.catalog, taskId, row);
     const nextType = await this.catalog.typeById(body.typeId);
     if (!nextType || nextType.archivedAt || nextType.category !== 'task') {
       throw DomainException.notFound('Process type not found');
@@ -99,45 +112,93 @@ export class TaskTypeChangeService {
     }
     const target = stages.find((s) => s.id === stageId);
     if (!target) throw DomainException.notFound('Stage not found');
+    // Запрет обхода маршрута и закрытия через выбор финальной/выданной стадии (W3-02).
+    assertOpenNonIssuedTargetStage(target, workflowId, stages);
 
-    await this.txRunner.run(async (tx) => {
-      await this.tasks.lock(tx, taskId);
+    await runTaskTx(this.txRunner, async (tx) => {
+      await lockProjectThenTask(
+        tx,
+        { tasks: this.tasks, projects: this.projects },
+        taskId,
+        row.projectId,
+      );
       const task = await this.tasks.findWithParticipants(taskId, tx);
-      await this.assertTypeChangeAllowed(taskId, task);
+      if (task.deletedAt != null) throw DomainException.notFound('Task not found');
+      const freshRoles = this.projectRights
+        ? await this.projectRights.supplement(
+            actorRoles(task, user.id),
+            user.id,
+            task.projectId,
+            tx,
+          )
+        : actorRoles(task, user.id);
+      if (!taskAccess(freshRoles, user.permissions).canEdit) {
+        throw DomainException.forbidden('Task edit not allowed');
+      }
+      await checkTaskTypeChangeAllowed(this.catalog, taskId, task, tx);
+      // Запрещаем смену типа при открытом раунде коллективного сбора (W3-02).
+      if (
+        typeof this.press.hasOpenRound === 'function' &&
+        (await this.press.hasOpenRound(tx, 'task', taskId))
+      ) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          'Cannot change task type while a press round is open',
+          { taskId },
+          409,
+        );
+      }
       // «Где создаётся» (#665): тип, запрещённый в текущем проекте/папке,
       // не ставится и существующей задаче (старые записи живут).
-      await this.scope.assertCreate(nextType, {
-        projectId: task.projectId,
-        nodeId: task.nodeId,
-      });
-      // Берём FOR SHARE на маршруте и перечитываем стадию в той же транзакции:
-      // сериализует смену типа с параллельной публикацией (без записи в архивную стадию).
+      await this.scope.assertCreate(
+        nextType,
+        {
+          projectId: task.projectId,
+          nodeId: task.nodeId,
+        },
+        tx,
+      );
+      // Берём FOR SHARE на маршруте и перечитываем стадию и список стадий в той же tx:
+      // сериализует смену типа с параллельной публикацией (без записи в архивную/выданную стадию).
       const freshTarget = this.catalog.lockWorkflowAndStage
         ? await this.catalog.lockWorkflowAndStage(tx, workflowId, stageId, false)
         : await this.catalog.findLiveStage(stageId, tx);
       if (!freshTarget) throw DomainException.notFound('Stage not found');
+      const freshStages = await this.catalog.liveStages(workflowId, tx);
+      assertOpenNonIssuedTargetStage(freshTarget, workflowId, freshStages);
+      // Применяем политику целевого типа: пресеты, обязательность полей и замки внутри tx (W3-02).
+      const { updateData: policyPatch, nextCustomFields } = await resolveTargetTypePolicyPatch(
+        nextType,
+        task,
+        user.id,
+        this.policy,
+        tx,
+      );
       // Смена типа на тип с «при создании» (#630): место счёта проверяется
       // ДО мутации; нет папки/проекта — 409, тип не меняется.
-      const target = await this.taskService.numberTargetFor(tx, {
+      const numberTarget = await this.taskService.numberTargetFor(tx, {
         typeId: nextType.id,
         nodeId: task.nodeId,
         projectId: task.projectId,
         parentId: task.parentId,
-        customFields: (task.customFields ?? {}) as Record<string, unknown>,
+        customFields: nextCustomFields,
         actor: user,
       });
-      const plan = await this.numberIssue.planOnCreate(tx, target, {
+      const plan = await this.numberIssue.planOnCreate(tx, numberTarget, {
         source: 'type_change',
-        values: (task.customFields ?? {}) as Record<string, unknown>,
+        values: nextCustomFields,
         confirmEmpty: body.confirmEmptyNumberParts === true,
         actorId: user.id,
       });
       if (!plan.ok) throw numberingFailureException(plan.failure);
       await this.tasks.setType(tx, taskId, { typeId: nextType.id, workflowId });
+      if (Object.keys(policyPatch).length > 0) {
+        await this.tasks.updateFields(tx, taskId, policyPatch as never);
+      }
       // Статус есть и в новом маршруте — стадия не меняется (без шума событий).
       if (freshTarget.id !== task.stageId) {
         const isResultIssued = buildStageFlagIndex(
-          stages.map((s) => ({
+          freshStages.map((s) => ({
             id: s.id,
             workflowId,
             sortOrder: s.sortOrder,
@@ -191,7 +252,7 @@ export class TaskTypeChangeService {
       const numbers = await plan.issue(tx, taskId);
       if (Object.keys(numbers).length > 0) {
         await this.tasks.updateFields(tx, taskId, {
-          customFields: { ...(task.customFields as Record<string, unknown>), ...numbers } as never,
+          customFields: { ...nextCustomFields, ...numbers } as never,
         });
       }
       // BIZ-08 + BIZ-16: материализуем формулы привязки нового типа и пересчитываем скрытое автоназвание.
@@ -243,43 +304,5 @@ export class TaskTypeChangeService {
       if (this.holders) await this.holders.recompute(tx, taskId);
     });
     return this.taskService.listItem(user, taskId);
-  }
-
-  /**
-   * Запрещает смену типа для закрытой, выданной (`resultIssued` / `resultIssuedAt`)
-   * или имеющей замороженные поля (`readOnlyFields` стадии / `fieldLocks`) задачи (#557).
-   */
-  private async assertTypeChangeAllowed(
-    taskId: string,
-    task: {
-      systemState: string;
-      stageId: string;
-      resultIssuedAt?: Date | null;
-      fieldLocks?: unknown;
-    },
-  ): Promise<void> {
-    if (
-      task.systemState === 'closed' ||
-      task.resultIssuedAt != null ||
-      Object.keys(fieldLocksOf(task.fieldLocks)).length > 0
-    ) {
-      throw new DomainException(
-        ErrorCode.TASK_CLOSED_TYPE_CHANGE,
-        'Cannot change type of a closed, issued, or field-locked task',
-        { taskId },
-        409,
-      );
-    }
-    if (typeof this.catalog.stagesByIds === 'function') {
-      const [stage] = await this.catalog.stagesByIds([task.stageId]);
-      if (stage?.resultIssued || (stage?.readOnlyFields?.length ?? 0) > 0) {
-        throw new DomainException(
-          ErrorCode.TASK_CLOSED_TYPE_CHANGE,
-          'Cannot change type of an issued or read-only stage task',
-          { taskId },
-          409,
-        );
-      }
-    }
   }
 }

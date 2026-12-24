@@ -40,14 +40,14 @@ async function main(): Promise<void> {
       .filter((part) => part !== '');
     if (parts.length === 0) {
       throw new Error(
-        'Пустой параметр --type=: укажите один или несколько типов через запятую (task|letter|message|project|project_node|employee|kb_page)',
+        'Пустой параметр --type=: укажите один или несколько типов через запятую (task|letter|message|project|project_node|employee|kb_page|file)',
       );
     }
     for (const part of parts) {
       const parsed = searchSourceTypeSchema.safeParse(part);
       if (!parsed.success) {
         throw new Error(
-          `Неизвестный тип «${part}»: task|letter|message|project|project_node|employee|kb_page`,
+          `Неизвестный тип «${part}»: task|letter|message|project|project_node|employee|kb_page|file`,
         );
       }
       if (!requestedTypes.includes(parsed.data)) requestedTypes.push(parsed.data);

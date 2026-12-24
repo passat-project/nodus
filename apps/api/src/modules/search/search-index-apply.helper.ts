@@ -9,12 +9,13 @@ import { SEARCH_EMBED_PRIORITY } from './chunks/search-embed.queue.js';
 import { extractDotTokenKeywords } from './search-compound-tokens.js';
 import { clampSearchText } from './search-text.js';
 
-/** Типы сущностей, способных нести файловые вложения в `search_chunks` (письма, сообщения, БЗ, задачи). */
+/** Типы сущностей, способных нести файловые вложения в `search_chunks` (письма, сообщения, БЗ, задачи, файлы). */
 const ATTACHMENT_BEARING_TYPES = new Set<SearchSourceType>([
   'letter',
   'message',
   'kb_page',
   'task',
+  'file',
 ]);
 
 /** Результат классификации пачки документов перед записью в `search_documents` и `search_chunks`. */
@@ -25,6 +26,8 @@ export interface PartitionedSearchApplyBatch {
   deletedOrConfMsgIds: string[];
   confidentialConversations: Set<string>;
   activeConversations: Set<string>;
+  /** Уникальные `fileId` из `linkedFileIds` родительских документов для автодоиндексации `file` (#1833). */
+  linkedFileIdsToSync: Set<string>;
   staleAttachmentChecks: Array<{
     sourceType: SearchSourceType;
     sourceId: string;
@@ -48,6 +51,7 @@ export function partitionSearchDocumentsForApply(
   const deleteByType = new Map<SearchSourceType, string[]>();
   const deletedOrConfMsgIds: string[] = [];
   const tombstones: Array<{ type: SearchSourceType; id: string; sourceUpdatedAt: Date }> = [];
+  const linkedFileIdsToSync = new Set<string>();
   const staleAttachmentChecks: PartitionedSearchApplyBatch['staleAttachmentChecks'] = [];
   const sourcesToEnqueue: PartitionedSearchApplyBatch['sourcesToEnqueue'] = [];
 
@@ -82,8 +86,11 @@ export function partitionSearchDocumentsForApply(
       ...document,
       title: clampSearchText(document.title, SEARCH_SOURCE_LIMITS.title),
       body: clampSearchText(document.body, SEARCH_SOURCE_LIMITS.body),
-      keywords: clampSearchText(mergedKeywords, SEARCH_SOURCE_LIMITS.title),
+      keywords: clampSearchText(mergedKeywords, SEARCH_SOURCE_LIMITS.keywords),
     });
+    if (document.type !== 'file' && document.linkedFileIds && document.linkedFileIds.length > 0) {
+      for (const fileId of document.linkedFileIds) linkedFileIdsToSync.add(fileId);
+    }
     if (document.confidential || document.aiExcluded) {
       if (document.type === 'message' && document.conversationId) {
         confidentialConversations.add(document.conversationId);
@@ -123,6 +130,7 @@ export function partitionSearchDocumentsForApply(
     deletedOrConfMsgIds,
     confidentialConversations,
     activeConversations,
+    linkedFileIdsToSync,
     staleAttachmentChecks,
     sourcesToEnqueue,
   };

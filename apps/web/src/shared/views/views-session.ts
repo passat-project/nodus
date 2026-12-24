@@ -31,5 +31,5 @@ export function startViewsSession(): void {
 // Единая точка сброса сессии (выход, мёртвая сессия, чужой refresh).
 registerSessionReset(() => {
   clearLegacyViewsStorage();
-  useViewStore.setState({ views: {}, sorts: {} });
+  useViewStore.setState({ views: {}, sorts: {}, tablePrefs: {} });
 });

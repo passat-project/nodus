@@ -109,4 +109,52 @@ describe('letters-outgoing-mutations (#464)', () => {
       expect.objectContaining({ method: 'DELETE' }),
     );
   });
+
+  it('W2-28: useUploadLetterAttachments и useDeleteLetterAttachment инвалидируют кэш по letter.id после смены letterId', async () => {
+    let resolveUpload!: (v: LetterDetail) => void;
+    let resolveDelete!: (v: LetterDetail) => void;
+    apiUploadMock.mockImplementationOnce(
+      () =>
+        new Promise<LetterDetail>((resolve) => {
+          resolveUpload = resolve;
+        }),
+    );
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise<LetterDetail>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+
+    const { client, wrapper } = makeWrapper();
+    const invSpy = vi.spyOn(client, 'invalidateQueries');
+    const uploadHook = renderHook(({ id }) => useUploadLetterAttachments(id), {
+      initialProps: { id: 'l-out' },
+      wrapper,
+    });
+    const deleteHook = renderHook(({ id }) => useDeleteLetterAttachment(id), {
+      initialProps: { id: 'l-out' },
+      wrapper,
+    });
+
+    const p1 = uploadHook.result.current.mutateAsync({
+      role: 'main',
+      files: [new File(['%PDF'], 'a.pdf', { type: 'application/pdf' })],
+    });
+    const p2 = deleteHook.result.current.mutateAsync('att-1');
+    await waitFor(() => {
+      expect(resolveUpload).toBeTypeOf('function');
+      expect(resolveDelete).toBeTypeOf('function');
+    });
+    uploadHook.rerender({ id: 'l-other' });
+    deleteHook.rerender({ id: 'l-other' });
+
+    resolveUpload(DETAIL);
+    resolveDelete(DETAIL);
+    await Promise.all([p1, p2]);
+
+    const keys = invSpy.mock.calls.map(([arg]) => JSON.stringify(arg?.queryKey));
+    expect(keys.some((k) => k.includes('"l-out"'))).toBe(true);
+    expect(keys.some((k) => k.includes('"l-other"'))).toBe(false);
+  });
 });

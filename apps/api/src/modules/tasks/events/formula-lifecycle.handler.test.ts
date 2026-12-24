@@ -4,6 +4,8 @@ import {
   TaskCreatedFormulaSourceHandler,
   TaskDeletedFormulaSourceHandler,
   TaskRelationFormulaHandler,
+  TaskSystemFieldRunner,
+  TaskTypeFormulaHandler,
 } from './formula-lifecycle.handler.js';
 
 /**
@@ -148,5 +150,86 @@ describe('TaskDeletedFormulaSourceHandler: task.deleted (#632, Р4)', () => {
     expect(cells.dependentCellsByDepPrefix).toHaveBeenCalledWith(`v:task:${TASK}:`, {});
     expect(cells.dependentCellsByDepKey).toHaveBeenCalledWith(`system:task:${TASK}`, {});
     expect(formulas.recalcCells).not.toHaveBeenCalled();
+  });
+});
+
+describe('W3-27: lifecycle-обработчики используют TaskFormulaRecalcQueue, txRunner.read и пачки по 25', () => {
+  it('при готовой очереди ставят события жизненного цикла задачи в BullMQ', async () => {
+    const { formulas, cells, txRunner } = setup();
+    const queue = { isReady: vi.fn(() => true), enqueue: vi.fn(async () => undefined) };
+
+    await new TaskRelationFormulaHandler(
+      txRunner as never,
+      formulas as never,
+      logger() as never,
+      queue as never,
+    ).handle(event('task.relation_changed', base));
+
+    await new TaskCreatedFormulaSourceHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      queue as never,
+    ).handle(event('task.created', createdPayload));
+
+    await new TaskDeletedFormulaSourceHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      queue as never,
+    ).handle(event('task.deleted', { ...base, projectId: null, nodeId: null, parentId: PARENT }));
+
+    await new TaskSystemFieldRunner(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      queue as never,
+    ).run(event('task.stage_changed', base));
+
+    await new TaskTypeFormulaHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      undefined,
+      queue as never,
+    ).handle(event('task.type_changed', base));
+
+    expect(queue.enqueue).toHaveBeenCalledTimes(5);
+    expect(formulas.recalcCells).not.toHaveBeenCalled();
+  });
+
+  it('TaskSystemFieldRunner читает зависимости через read и пересчитывает >25 потребителей пачками по 25 в runRetryable', async () => {
+    const many = Array.from({ length: 28 }, (_, idx) => ({
+      cellId: `c-${idx}`,
+      hostKind: 'task',
+      hostId: `63200000-0000-4000-8000-${String(idx + 50).padStart(12, '0')}`,
+      fieldId: FIELD,
+    }));
+    const formulas = { recalcCells: vi.fn(async () => undefined) };
+    const cells = {
+      dependentCellsByDepKey: vi.fn(async () => many),
+    };
+    const txRunner = {
+      read: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ kind: 'read' })),
+      runRetryable: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ kind: 'write' })),
+      run: vi.fn(),
+    };
+    const runner = new TaskSystemFieldRunner(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+    );
+
+    await runner.processEvent(event('task.assigned', base));
+
+    // 1 транзакция на саму задачу + 2 пачки (25 + 3) на зависимые хосты.
+    expect(txRunner.read).toHaveBeenCalledTimes(1);
+    expect(txRunner.runRetryable).toHaveBeenCalledTimes(3);
+    expect(txRunner.run).not.toHaveBeenCalled();
+    expect(formulas.recalcCells).toHaveBeenCalledTimes(29);
   });
 });

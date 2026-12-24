@@ -20,7 +20,12 @@ vi.mock('../../../shared/ui/use-person-avatar-url.js', () => ({
 afterEach(() => {
   cleanup();
   mockCompress.mockReset();
-  useChatPrefs.setState({ align: 'one', wallpaperId: 'default', customPhotoUrl: null });
+  useChatPrefs.setState({
+    align: 'one',
+    wallpaperId: 'default',
+    customPhotoUrl: null,
+    suppressPopupsOnScreenBusy: true,
+  });
   useAuthStore.setState({ user: null });
 });
 
@@ -119,5 +124,25 @@ describe('ChatSettings: выбор фона мессенджера и вырав
 
     expect(useChatPrefs.getState().wallpaperId).toBe('alpine-meadow');
     expect(useChatPrefs.getState().customPhotoUrl).toBeNull();
+  });
+
+  it('переключает тумблер скрытия всплывающих карточек при демонстрации и записи экрана (#1844)', () => {
+    useAuthStore.setState({
+      user: { id: 'u-1', email: 'test@nodus.by', displayName: 'Анна Петрова', permissions: [] },
+    });
+    render(<ChatSettings />);
+
+    const toggle = screen.getByRole('switch', {
+      name: ui.chat.suppressPopupsOnScreenBusyLabel,
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(useChatPrefs.getState().suppressPopupsOnScreenBusy).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(useChatPrefs.getState().suppressPopupsOnScreenBusy).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(toggle);
+    expect(useChatPrefs.getState().suppressPopupsOnScreenBusy).toBe(true);
   });
 });

@@ -17,24 +17,32 @@ import { isSafeCustomWallpaperUrl, type ChatWallpaperId } from './chat-wallpaper
  *  (features/chat, импорт features→shared разрешён, I6). */
 export type ChatAlign = 'one' | 'both';
 
-/** Состояние персональных настроек мессенджера (выравнивание и фон чата). */
+/** Состояние персональных настроек мессенджера (выравнивание, фон и поведение попапов). */
 interface ChatPrefsState {
   align: ChatAlign;
   wallpaperId: ChatWallpaperId;
   /** Сжатый Data URL собственной загруженной картинки пользователя. */
   customPhotoUrl: string | null;
+  /** Скрывать всплывающие карточки десктопа при демонстрации/записи экрана и в полноэкранном режиме (#1844). */
+  suppressPopupsOnScreenBusy: boolean;
   setAlign: (align: ChatAlign) => void;
   setWallpaper: (id: ChatWallpaperId) => void;
   setCustomPhoto: (dataUrl: string) => void;
   clearCustomPhoto: () => void;
+  setSuppressPopupsOnScreenBusy: (enabled: boolean) => void;
 }
 
 const STORE_NAME = 'nodus-chat-prefs-v1';
 const USERLESS_KEY = 'anonymous';
-const DEFAULT_CHAT_PREFS: Pick<ChatPrefsState, 'align' | 'wallpaperId' | 'customPhotoUrl'> = {
+type PersistedChatPrefs = Pick<
+  ChatPrefsState,
+  'align' | 'wallpaperId' | 'customPhotoUrl' | 'suppressPopupsOnScreenBusy'
+>;
+const DEFAULT_CHAT_PREFS: PersistedChatPrefs = {
   align: 'one',
   wallpaperId: 'default',
   customPhotoUrl: null,
+  suppressPopupsOnScreenBusy: true,
 };
 
 /** Флаг подавления записи в localStorage при программном сбросе или смене пользователя. */
@@ -79,9 +87,7 @@ export function clearLegacyChatPrefsStorage(): void {
 }
 
 /** Читает сохранённые настройки чата конкретного пользователя; для анонима возвращает дефолт. */
-function readScopedChatPrefs(
-  userId: string | null,
-): Pick<ChatPrefsState, 'align' | 'wallpaperId' | 'customPhotoUrl'> {
+function readScopedChatPrefs(userId: string | null): PersistedChatPrefs {
   if (!userId) return { ...DEFAULT_CHAT_PREFS };
   try {
     const raw = localStorageSafe()?.getItem(chatPrefsStorageKey(userId));
@@ -94,9 +100,7 @@ function readScopedChatPrefs(
   }
 }
 
-const userScopedChatPrefsStorage = createJSONStorage<
-  Pick<ChatPrefsState, 'align' | 'wallpaperId' | 'customPhotoUrl'>
->(() => ({
+const userScopedChatPrefsStorage = createJSONStorage<PersistedChatPrefs>(() => ({
   getItem: () => {
     const userId = activeUserId();
     return userId ? (localStorageSafe()?.getItem(chatPrefsStorageKey(userId)) ?? null) : null;
@@ -120,8 +124,11 @@ export const useChatPrefs = create<ChatPrefsState>()(
       align: 'one',
       wallpaperId: 'default',
       customPhotoUrl: null,
+      suppressPopupsOnScreenBusy: true,
       setAlign: (align) => set({ align }),
       setWallpaper: (wallpaperId) => set({ wallpaperId }),
+      setSuppressPopupsOnScreenBusy: (suppressPopupsOnScreenBusy) =>
+        set({ suppressPopupsOnScreenBusy }),
       setCustomPhoto: (customPhotoUrl) => {
         if (!isSafeCustomWallpaperUrl(customPhotoUrl)) {
           throw new Error('Недопустимый формат пользовательского фона');
@@ -158,6 +165,7 @@ export const useChatPrefs = create<ChatPrefsState>()(
         align: s.align,
         wallpaperId: s.wallpaperId,
         customPhotoUrl: s.customPhotoUrl,
+        suppressPopupsOnScreenBusy: s.suppressPopupsOnScreenBusy,
       }),
       merge: zodPersistMerge<ChatPrefsState>(chatPrefsEnvelopeSchema),
     },

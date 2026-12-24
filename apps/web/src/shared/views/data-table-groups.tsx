@@ -37,33 +37,37 @@ export function GroupHeaderRow({
   return (
     <div
       role="row"
-      className="sticky top-10 z-[5] flex h-12 w-full items-center gap-2 border-b border-border/60 bg-muted px-4"
+      className="sticky top-10 z-[5] flex h-12 w-full items-center border-b border-border/60 bg-muted px-4"
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={!collapsed}
-        aria-label={label}
-        className="flex min-w-0 items-center gap-1.5 text-left"
-      >
-        <ChevronRight
-          className={cn(
-            'size-3.5 shrink-0 text-muted-foreground transition-transform',
-            !collapsed && 'rotate-90',
-          )}
-          strokeWidth={1.75}
-        />
-        <span className="min-w-0 truncate text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-          {label}
-        </span>
-      </button>
-      {count !== undefined ? (
-        <span className="shrink-0 font-mono text-label-xs text-muted-foreground tabular-nums">
-          {count}
-        </span>
-      ) : null}
+      {/* Прилипающий к левому краю контент группы: при горизонтальном скролле
+          название группы и счётчик остаются в зоне видимости (#1836). */}
+      <div className="sticky left-4 flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          aria-label={label}
+          className="flex min-w-0 items-center gap-1.5 text-left"
+        >
+          <ChevronRight
+            className={cn(
+              'size-3.5 shrink-0 text-muted-foreground transition-transform',
+              !collapsed && 'rotate-90',
+            )}
+            strokeWidth={1.75}
+          />
+          <span className="min-w-0 truncate text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+            {label}
+          </span>
+        </button>
+        {count !== undefined ? (
+          <span className="shrink-0 font-mono text-label-xs text-muted-foreground tabular-nums">
+            {count}
+          </span>
+        ) : null}
+      </div>
       {group ? (
-        <span className="ml-auto flex shrink-0 items-center gap-2 overflow-hidden">
+        <span className="ml-auto flex shrink-0 items-center gap-2 overflow-hidden pl-4">
           {group.totals.map((total, i) => (
             <span
               key={`${total.fn}-${defField(totalsDefs[i])}`}
@@ -128,21 +132,23 @@ export function TotalsRow({
   return (
     <div
       role="row"
-      className="sticky bottom-0 z-[5] flex h-12 w-full items-center gap-3 border-t border-border bg-card px-4"
+      className="sticky bottom-0 z-[5] flex h-12 w-full items-center border-t border-border bg-card px-4"
     >
-      <span className="shrink-0 text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-        {ui.lists.panel.totalsRow}
-      </span>
-      <span className="flex min-w-0 items-center gap-3 overflow-hidden">
-        {totals.map((total, i) => (
-          <span
-            key={`${total.fn}-${defField(totalsDefs[i]) || i}`}
-            className="font-mono text-label-xs whitespace-nowrap text-foreground tabular-nums"
-          >
-            {fnLabel(totalsDefs[i], fieldLabels)}: {formatTypedTotal(total.value, totalsDefs[i])}
-          </span>
-        ))}
-      </span>
+      <div className="sticky left-4 flex min-w-0 items-center gap-3 overflow-hidden">
+        <span className="shrink-0 text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+          {ui.lists.panel.totalsRow}
+        </span>
+        <span className="flex min-w-0 items-center gap-3 overflow-hidden">
+          {totals.map((total, i) => (
+            <span
+              key={`${total.fn}-${defField(totalsDefs[i]) || i}`}
+              className="font-mono text-label-xs whitespace-nowrap text-foreground tabular-nums"
+            >
+              {fnLabel(totalsDefs[i], fieldLabels)}: {formatTypedTotal(total.value, totalsDefs[i])}
+            </span>
+          ))}
+        </span>
+      </div>
     </div>
   );
 }

@@ -334,7 +334,7 @@ describe('ProjectTaskList', () => {
       },
     ];
     const { rerender } = render(<ProjectTaskList projectId="pr-1" />);
-    const titleHeader = screen.getByRole('columnheader', { name: 'Название' });
+    const titleHeader = screen.getByRole('columnheader', { name: /Название/ });
     fireEvent.keyDown(titleHeader, { key: 'Enter' });
     fireEvent.keyDown(titleHeader, { key: 'Enter' });
 

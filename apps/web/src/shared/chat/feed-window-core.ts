@@ -87,6 +87,35 @@ export function bottomSpacerHeight(offsets: ArrayLike<number>, end: number, gap:
   return end >= n ? 0 : at(offsets, n) - at(offsets, end) - gap;
 }
 
+/** Возвращает стабильный идентификатор самого нижнего сообщения ленты (для отличия
+ *  роста существующего блока от прихода нового сообщения, #1844). */
+export function tailMessageIdOf(
+  blocks: readonly { key: string; messageIds?: readonly string[] }[],
+): string | null {
+  const tail = blocks[blocks.length - 1];
+  if (!tail) return null;
+  const ids = tail.messageIds;
+  return ids && ids.length > 0 ? (ids[ids.length - 1] ?? tail.key) : tail.key;
+}
+
+/** Решает, нужно ли прижать ленту к низу и сохранять ли прижим после подавления (#1844). */
+export function resolvePinBottomState(params: {
+  heldShift: number | null;
+  pinBottomEnabled: boolean;
+  wasPinnedAtBottom: boolean;
+  canAutoFollow: boolean;
+  sameTailMessage: boolean;
+  tailMounted: boolean;
+  suppressed: boolean;
+}): { pin: boolean; preservePin: boolean } {
+  const allowPin =
+    params.heldShift === null &&
+    params.pinBottomEnabled &&
+    params.wasPinnedAtBottom &&
+    (params.canAutoFollow || (params.sameTailMessage && params.tailMounted));
+  return { pin: allowPin && !params.suppressed, preservePin: allowPin && params.suppressed };
+}
+
 /** Распорки диапазона по таблице высот: `[верхняя, нижняя]`. */
 export function spacerPair(
   offsets: ArrayLike<number>,

@@ -217,7 +217,13 @@ export function AccessMatrix({
           </Fragment>
         ))}
       </div>
-      <EdgeHints room={edge.room} hot={edge.hot} show={hovered} insetLeft={ROW_HEADER_W} />
+      <EdgeHints
+        room={edge.room}
+        hot={edge.hot}
+        show={hovered}
+        insetLeft={ROW_HEADER_W}
+        onScrollSide={edge.scrollPage}
+      />
     </div>
   );
 }

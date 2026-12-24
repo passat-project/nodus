@@ -30,7 +30,7 @@ import {
   listItemOf,
   registrationIssueOf,
   restoreLetterInLists,
-  snapshotLetterInList,
+  snapshotLetterLists,
   syncLetterInLists,
   toastLetterTransition,
 } from './letters-cache.js';
@@ -173,74 +173,76 @@ export function useSubmitLetterPress() {
   });
 }
 
+/** Снимок и оптимистичная запись карточки и списков для мутаций с откатом. */
+async function beginOptimisticLetter(
+  queryClient: ReturnType<typeof useQueryClient>,
+  targetId: string,
+  transform: (prev: LetterDetail) => LetterDetail,
+) {
+  const key = lettersKeys.detail(targetId);
+  await queryClient.cancelQueries({ queryKey: key });
+  const previous = queryClient.getQueryData<LetterDetail>(key);
+  const previousListSnapshot = snapshotLetterLists(queryClient, targetId);
+  if (previous) {
+    const next = transform(previous);
+    queryClient.setQueryData(key, next);
+    syncLetterInLists(queryClient, targetId, listItemOf(next));
+  }
+  return { targetId, previous, previousListSnapshot };
+}
+
+/** Откат оптимистичной правки письма строго по `context.targetId`. */
+function rollbackOptimisticLetter(
+  queryClient: ReturnType<typeof useQueryClient>,
+  error: unknown,
+  context?: Awaited<ReturnType<typeof beginOptimisticLetter>>,
+) {
+  if (context) {
+    if (context.previous) {
+      queryClient.setQueryData(lettersKeys.detail(context.targetId), context.previous);
+    }
+    restoreLetterInLists(queryClient, context.targetId, context.previousListSnapshot);
+  }
+  toast.error(letterErrorText(error));
+}
+
+/** Применяет обновлённую карточку и инвалидирует её переходы, действия и историю по `letter.id`. */
+function applyUpdatedLetter(queryClient: ReturnType<typeof useQueryClient>, letter: LetterDetail) {
+  applyLetter(queryClient, letter);
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letter.id) });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letter.id) });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letter.id) });
+}
+
 /** Выбор основного документа звездой («Основной документ письма» #56):
  *  вкладка «Письмо» меняется мгновенно (I4), ошибка — откат снапшотом. */
 export function useSetMainDocument(id: string) {
   const queryClient = useQueryClient();
-  const detailKey = lettersKeys.detail(id);
   return useMutation({
     mutationFn: (attachmentId: string) =>
       api<LetterDetail>(`/letters/${id}/main-document`, {
         method: 'POST',
         body: { attachmentId },
       }),
-    onMutate: async (attachmentId) => {
-      await queryClient.cancelQueries({ queryKey: detailKey });
-      const previous = queryClient.getQueryData<LetterDetail>(detailKey);
-      const previousListItem = snapshotLetterInList(queryClient, id);
-      if (previous) {
-        const next = letterWithMainDocument(previous, attachmentId);
-        queryClient.setQueryData(detailKey, next);
-        syncLetterInLists(queryClient, id, listItemOf(next));
-      }
-      return { previous, previousListItem };
-    },
-    onError: (error, _attachmentId, context) => {
-      if (context?.previous) queryClient.setQueryData(detailKey, context.previous);
-      restoreLetterInLists(queryClient, id, context?.previousListItem ?? null);
-      toast.error(letterErrorText(error));
-    },
-    onSuccess: (letter) => {
-      applyLetter(queryClient, letter);
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(id) });
-    },
+    onMutate: (attachmentId) =>
+      beginOptimisticLetter(queryClient, id, (prev) => letterWithMainDocument(prev, attachmentId)),
+    onError: (error, _attachmentId, context) =>
+      rollbackOptimisticLetter(queryClient, error, context),
+    onSuccess: (letter) => applyUpdatedLetter(queryClient, letter),
   });
 }
 
 /** Правка регистрационных данных (В3): поле меняется сразу, ошибка — откат. */
 export function useUpdateLetter(id: string) {
   const queryClient = useQueryClient();
-  const detailKey = lettersKeys.detail(id);
   return useMutation({
     mutationFn: (vars: { body: UpdateLetterBody; patch: Partial<LetterDetail> }) =>
       api<LetterDetail>(`/letters/${id}`, { method: 'PATCH', body: vars.body }),
-    onMutate: async ({ patch }) => {
-      await queryClient.cancelQueries({ queryKey: detailKey });
-      const previous = queryClient.getQueryData<LetterDetail>(detailKey);
-      const previousListItem = snapshotLetterInList(queryClient, id);
-      if (previous) {
-        const next = { ...previous, ...patch };
-        queryClient.setQueryData(detailKey, next);
-        syncLetterInLists(queryClient, id, listItemOf(next));
-      }
-      return { previous, previousListItem };
-    },
-    onError: (error, _vars, context) => {
-      if (context?.previous) queryClient.setQueryData(detailKey, context.previous);
-      restoreLetterInLists(queryClient, id, context?.previousListItem ?? null);
-      toast.error(letterErrorText(error));
-    },
-    onSuccess: (letter) => {
-      applyLetter(queryClient, letter);
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(id) });
-    },
-    onSettled: () => {
-      listsStale(queryClient);
-    },
+    onMutate: ({ patch }) =>
+      beginOptimisticLetter(queryClient, id, (prev) => ({ ...prev, ...patch })),
+    onError: (error, _vars, context) => rollbackOptimisticLetter(queryClient, error, context),
+    onSuccess: (letter) => applyUpdatedLetter(queryClient, letter),
+    onSettled: () => listsStale(queryClient),
   });
 }
 
@@ -250,13 +252,14 @@ export function useDeleteSpamLetter() {
   return useMutation({
     mutationFn: (letterId: string) => api<void>(`/letters/${letterId}`, { method: 'DELETE' }),
     onMutate: async (letterId) => {
-      const previousListItem = snapshotLetterInList(queryClient, letterId);
+      const previousListSnapshot = snapshotLetterLists(queryClient, letterId);
       await queryClient.cancelQueries({ queryKey: lettersKeys.lists() });
       syncLetterInLists(queryClient, letterId, null);
-      return { previousListItem };
+      return { targetId: letterId, previousListSnapshot };
     },
     onError: (error, letterId, context) => {
-      restoreLetterInLists(queryClient, letterId, context?.previousListItem ?? null);
+      const targetId = context?.targetId ?? letterId;
+      restoreLetterInLists(queryClient, targetId, context?.previousListSnapshot ?? null);
       toast.error(letterErrorText(error));
     },
     onSuccess: (_result, letterId) => {
@@ -281,8 +284,8 @@ export function useJoinLetter(id: string) {
     mutationFn: () => api<LetterDetail>(`/letters/${id}/join`, { method: 'POST' }),
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
-      void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(id) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letter.id) });
       toast.success(ui.letters.card.joinedToast);
     },
     onError: (error) => toast.error(letterErrorText(error)),
@@ -298,8 +301,8 @@ export function useInviteLetterParticipant(id: string) {
       api<LetterDetail>(`/letters/${id}/participants`, { method: 'POST', body: { userIds } }),
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
-      void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(id) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letter.id) });
       toast.success(ui.letters.card.invitedToast);
     },
     onError: (error) => toast.error(letterErrorText(error)),

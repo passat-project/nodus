@@ -24,7 +24,7 @@ import { searchSourceTypeSchema, type SearchSourceType } from '@nodus/contracts'
  * Заморожено после P0 (#952 §8): правка структуры — STOP.
  */
 
-/** Вид доступа строки проекции (закрытое множество, #952 Р1 + #1208 БЗ). */
+/** Вид доступа строки проекции (закрытое множество, #952 Р1 + #1208 БЗ + #1833 файлы). */
 export const searchAclKindSchema = z.enum([
   'portal',
   'project',
@@ -32,11 +32,12 @@ export const searchAclKindSchema = z.enum([
   'task',
   'letter',
   'kb',
+  'file',
 ]);
 export type SearchAclKind = z.infer<typeof searchAclKindSchema>;
 
-/** Пределы индексируемого текста (#952 Р15): body 4000, title 500. */
-export const SEARCH_SOURCE_LIMITS = { title: 500, body: 4_000 } as const;
+/** Пределы индексируемого текста (#952 Р15, #1833): title 500, body 4000, keywords 2000 (в т.ч. выдержки вложений с весом C). */
+export const SEARCH_SOURCE_LIMITS = { title: 500, body: 4_000, keywords: 2_000 } as const;
 
 /**
  * Строка проекции. `payload` — типизированные поля источника для точной
@@ -57,6 +58,8 @@ export const searchSourceRowSchema = z.object({
   participantIds: z.array(z.uuid()),
   /** ID вложений для постраничной ноги FTS по `file_text_pages` (#1246); у конфиденциальных пуст. */
   attachmentFileIds: z.array(z.uuid()).optional(),
+  /** Все живые ID прикреплённых файлов родителя (для таблицы связей `search_document_files`, #1833). */
+  linkedFileIds: z.array(z.uuid()).optional(),
   /** Полный Markdown статьи БЗ (не пишется в `search_documents`, нужен чанкеру `search_chunks` #1251). */
   chunkMarkdown: z.string().optional(),
   /** Собственный текст сущности без подмешанных OCR-выдержек (для порога 25 знаков чата #1251). */

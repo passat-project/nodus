@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   ErrorCode,
@@ -17,6 +17,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -24,6 +25,11 @@ import {
 import { fallbackRef } from '../messages/message-reply-preview.js';
 import type { MessageRow } from '../messages/message-row.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from '../messages/task-conversation-access.helper.js';
 import { buildPollBlock, buildPollDraft } from './poll-draft.js';
 import { assertPollOpen } from './poll-rules.js';
 import { buildPollView } from './poll-dto.js';
@@ -54,23 +60,20 @@ export class PollsService {
     private readonly eventBus: EventBus,
     private readonly exporter: PollExportService,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   /** Голос/переголосование: итоговый набор вариантов. */
   async vote(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
     body: PollVoteBody,
   ): Promise<PollMutationResult> {
+    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
     return this.txRunner.run(async (tx) => {
-      const membership = await this.conversations.findMembership(conversationId, userId, tx);
-      if (!membership) throw DomainException.notFound('Conversation not found');
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      const poll = await this.polls.lockForMessage(messageId, tx);
-      if (!poll) throw DomainException.notFound('Poll not found');
-      if (poll.deletedAt) throw DomainException.notFound('Message not found');
+      const { poll } = await this.lockMemberPoll(tx, conversationId, userId, messageId);
       assertPollOpen(poll);
 
       const optionIds = [...new Set(body.optionIds)];
@@ -113,19 +116,13 @@ export class PollsService {
   /** Отмена своего голоса: удалить все выборы зрителя (переголосование
    *  разрешено настройкой). Повтор без голоса — идемпотентный no-op. */
   async withdrawVote(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<PollMutationResult> {
+    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
     return this.txRunner.run(async (tx) => {
-      if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      const poll = await this.polls.lockForMessage(messageId, tx);
-      if (!poll) throw DomainException.notFound('Poll not found');
-      if (poll.deletedAt) throw DomainException.notFound('Message not found');
+      const { poll } = await this.lockMemberPoll(tx, conversationId, userId, messageId);
       assertPollOpen(poll);
       const existing = await this.polls.votesOfUser(poll.id, userId, tx);
       if (existing.length === 0)
@@ -153,18 +150,13 @@ export class PollsService {
 
   /** Досрочное закрытие: автор или админ/владелец беседы (в личной — автор). */
   async close(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<PollMutationResult> {
+    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
     return this.txRunner.run(async (tx) => {
-      const membership = await this.conversations.findMembership(conversationId, userId, tx);
-      if (!membership) throw DomainException.notFound('Conversation not found');
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      const poll = await this.polls.lockForMessage(messageId, tx);
-      if (!poll) throw DomainException.notFound('Poll not found');
-      if (poll.deletedAt) throw DomainException.notFound('Message not found');
+      const { membership, poll } = await this.lockMemberPoll(tx, conversationId, userId, messageId);
       if (!canModerate(poll, userId, membership.role)) {
         throw DomainException.forbidden('Only the author or a chat admin can close the poll');
       }
@@ -185,20 +177,14 @@ export class PollsService {
 
   /** Правка вопроса/вариантов/настроек — автор и только до первого голоса. */
   async edit(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
     body: PollEditBody,
   ): Promise<PollMutationResult> {
+    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
     return this.txRunner.run(async (tx) => {
-      if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      const poll = await this.polls.lockForMessage(messageId, tx);
-      if (!poll) throw DomainException.notFound('Poll not found');
-      if (poll.deletedAt) throw DomainException.notFound('Message not found');
+      const { poll } = await this.lockMemberPoll(tx, conversationId, userId, messageId);
       assertPollOpen(poll);
       if (poll.authorId !== userId) {
         throw DomainException.forbidden('Only the poll author can edit it');
@@ -227,10 +213,11 @@ export class PollsService {
 
   /** Список «кто голосовал» — только открытый опрос. */
   async voters(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<PollVotersResult> {
+    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
     if (!(await this.conversations.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
@@ -293,11 +280,38 @@ export class PollsService {
 
   /** Excel-выгрузка: права и сборка — в PollExportService. */
   async export(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<{ buffer: Buffer; fileName: string }> {
-    return this.exporter.build(userId, conversationId, messageId);
+    return this.exporter.build(actorOrUserId, conversationId, messageId);
+  }
+
+  /** Проверяет членство, живое сообщение и блокирует строку опроса внутри транзакции. */
+  private async lockMemberPoll(
+    tx: TransactionClient,
+    conversationId: string,
+    userId: string,
+    messageId: string,
+  ): Promise<{ membership: { role: string }; poll: PollRow }> {
+    const membership = await this.conversations.findMembership(conversationId, userId, tx);
+    if (!membership) throw DomainException.notFound('Conversation not found');
+    const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
+    if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+    const poll = await this.polls.lockForMessage(messageId, tx);
+    if (!poll) throw DomainException.notFound('Poll not found');
+    if (poll.deletedAt) throw DomainException.notFound('Message not found');
+    return { membership, poll };
+  }
+
+  /** Нормализует актора и синхронно проверяет видимость задачи для беседы `type === 'task'` (#1714). */
+  private async requireTaskAccess(
+    actorOrUserId: string | TaskChatActor,
+    conversationId: string,
+  ): Promise<string> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    return actor.id;
   }
 
   /** Свежие строка сообщения и состав участников для DTO-ответа. */

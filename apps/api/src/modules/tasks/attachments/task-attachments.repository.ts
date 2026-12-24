@@ -16,6 +16,7 @@ export interface TaskAttachmentWithTask {
     number: number;
     title: string;
     systemState: string;
+    typeId?: string;
     confidential: boolean;
     projectId: string | null;
     creatorId: string;
@@ -33,6 +34,7 @@ export interface TaskAttachmentStorageRow {
     id: string;
     number: number;
     title: string;
+    typeId?: string;
     projectId: string | null;
     confidential: boolean;
     deletedAt: Date | null;
@@ -128,6 +130,15 @@ export class TaskAttachmentsRepository {
     return [...new Set(rows.map((row) => row.fileId))];
   }
 
+  /** Все `fileId` вложений задач указанного типа (чистка OCR при переводе типа задачи в непубличный). */
+  async findFileIdsByTaskType(typeId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await this.client(tx).taskAttachment.findMany({
+      where: { task: { typeId } },
+      select: { fileId: true },
+    });
+    return [...new Set(rows.map((row) => row.fileId))];
+  }
+
   /**
    * Все привязки к файлу (включая `detached_at != null`) для `TaskFileAccess.check`:
    * позволяет ветировать доступ поверх `FileObject.ownerId` даже после открепления и восстановления из корзины.
@@ -147,6 +158,7 @@ export class TaskAttachmentsRepository {
             number: true,
             title: true,
             systemState: true,
+            typeId: true,
             confidential: true,
             projectId: true,
             creatorId: true,
@@ -198,6 +210,7 @@ export class TaskAttachmentsRepository {
             number: true,
             title: true,
             systemState: true,
+            typeId: true,
             confidential: true,
             projectId: true,
             creatorId: true,
@@ -244,6 +257,7 @@ export class TaskAttachmentsRepository {
             id: true,
             number: true,
             title: true,
+            typeId: true,
             projectId: true,
             confidential: true,
             deletedAt: true,
@@ -261,6 +275,7 @@ export class TaskAttachmentsRepository {
         id: string;
         number: number;
         title: string;
+        typeId?: string;
         projectId: string | null;
         confidential: boolean;
       };
@@ -274,6 +289,7 @@ export class TaskAttachmentsRepository {
             id: true,
             number: true,
             title: true,
+            typeId: true,
             projectId: true,
             confidential: true,
           },

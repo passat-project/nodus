@@ -25,10 +25,11 @@ function fakeIo() {
   return { io, broadcast };
 }
 
-function fakeSocket(id: string, userId: string = USER): Socket {
+function fakeSocket(id: string, userId: string = USER, presenceActive?: boolean): Socket {
   return {
     id,
     data: { userId },
+    handshake: presenceActive === undefined ? { auth: {} } : { auth: { presenceActive } },
     emit: vi.fn(),
     join: vi.fn(async () => undefined),
   } as unknown as Socket;
@@ -50,7 +51,7 @@ function createTracker(
   io: Server,
   options?: ConstructorParameters<typeof PresenceTracker>[2],
 ): PresenceTracker {
-  const tracker = new PresenceTracker(store, io, options);
+  const tracker = new PresenceTracker(store, io, { disconnectGraceMs: 0, ...options });
   trackers.push(tracker);
   return tracker;
 }
