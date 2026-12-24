@@ -55,6 +55,12 @@ export class PressRosterService {
     if (userIds.length === 0) return;
     const round = await this.repo.findOpenRound(tx, category, recordId);
     if (!round) return;
+    const host = this.hosts.get(category);
+    const record = await host.record(tx, recordId);
+    if (!record) return;
+    // Запись на паузе (стадия раунда отличается от текущей стадии записи, W3-17):
+    // сохранённый прогресс сбора не мутируем и не отменяем.
+    if (round.stageId !== record.stageId) return;
     const config = pressConfigSchema.parse(round.config);
     const resolved = await this.sources.resolve(tx, category, recordId, config);
     const allowed = new Set(resolved.map((entry) => entry.userId));
@@ -65,9 +71,6 @@ export class PressRosterService {
     );
     if (targets.length === 0) return;
 
-    const host = this.hosts.get(category);
-    const record = await host.record(tx, recordId);
-    if (!record) return;
     const targetIds = new Set(targets.map((entry) => entry.id));
     for (const target of targets) {
       await this.repo.updateEntry(tx, target.id, {
@@ -155,6 +158,9 @@ export class PressRosterService {
   ): Promise<void> {
     const round = await this.repo.findOpenRound(tx, category, recordId);
     if (!round) return;
+    const host = this.hosts.get(category);
+    const record = await host.record(tx, recordId);
+    if (record && round.stageId !== record.stageId) return;
     const config = pressConfigSchema.parse(round.config);
     const resolved = await this.sources.resolve(tx, category, recordId, config);
     // Смена роли (соисполнитель → наблюдатель) вызывает syncAdded следом за

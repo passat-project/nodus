@@ -143,12 +143,25 @@ describe('TaskAttachmentsRepository (#495)', () => {
 
     await repo.findAllByFileIdsForStorage(['f1']);
     expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { fileId: { in: ['f1'] } } }),
+      expect.objectContaining({
+        where: { fileId: { in: ['f1'] } },
+        select: expect.objectContaining({
+          task: {
+            select: expect.objectContaining({ typeId: true }),
+          },
+        }),
+      }),
     );
 
     await repo.collectAllForStorage();
     expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ select: expect.any(Object) }),
+      expect.objectContaining({
+        select: expect.objectContaining({
+          task: {
+            select: expect.objectContaining({ typeId: true }),
+          },
+        }),
+      }),
     );
   });
 });

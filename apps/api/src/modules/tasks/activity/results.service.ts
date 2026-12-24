@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AuthUser, TaskResult, TaskResultCreateBody } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -8,6 +8,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -26,6 +27,7 @@ export class ResultsService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(CHAT_MESSAGE_ACCESS) private readonly messages: ChatMessageAccess,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() private readonly projectRights?: TaskProjectRights,
   ) {}
 
   async list(user: AuthUser, taskId: string): Promise<TaskResult[]> {
@@ -46,7 +48,11 @@ export class ResultsService {
 
   async add(user: AuthUser, taskId: string, body: TaskResultCreateBody): Promise<TaskResult> {
     const row = await this.query.visibleRow(user, taskId);
-    if (!taskAccess(actorRoles(row, user.id), user.permissions).canCheck) {
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    if (!taskAccess(roles, user.permissions).canCheck) {
       throw DomainException.forbidden('Result change not allowed');
     }
     const messageIds = [...new Set(body.messageIds ?? [])];

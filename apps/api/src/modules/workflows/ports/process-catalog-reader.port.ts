@@ -80,7 +80,7 @@ export interface ProcessCatalogReader {
   liveStages(workflowId: string, tx?: TransactionClient): Promise<CatalogStage[]>;
 
   /** Стадии по id пачкой, включая архивные (гидратация DTO: история живёт). */
-  stagesByIds(ids: readonly string[]): Promise<CatalogStage[]>;
+  stagesByIds(ids: readonly string[], tx?: TransactionClient): Promise<CatalogStage[]>;
 
   /** Живая стадия по id (цель переноса, смена типа); архивная — null. */
   findLiveStage(stageId: string, tx?: TransactionClient): Promise<CatalogStage | null>;

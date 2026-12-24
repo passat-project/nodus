@@ -8,14 +8,18 @@ import type {
 } from '../../core/ports/storage-usage.port.js';
 import { mergeStorageUsage } from '../../core/ports/storage-usage.registry.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../workflows/ports/process-catalog-reader.port.js';
 import { TaskAttachmentsRepository } from './attachments/task-attachments.repository.js';
 import { loadSecretProjectIdsFailClosed } from './attachments/task-attachments-privacy.helper.js';
 
 /**
  * Контрибьютор раздела «Хранилище» для вложений карточек задач (#495, #1238, #1709, Р5):
  * регистрируется в `StorageUsageRegistry` по статическому маркеру `storageUsageSource`.
- * Разделяет домены `private_task` (конфиденциальная задача) и `secret_project`
- * (секретный проект, fail-closed), сохраняя их для откреплённых вложений в корзине.
+ * Разделяет домены `private_task` (конфиденциальная задача или непубличный тип задач)
+ * и `secret_project` (секретный проект, fail-closed), сохраняя их для откреплённых вложений в корзине.
  */
 @Injectable()
 export class TasksStorageUsageContributor implements StorageUsageContributor {
@@ -25,6 +29,7 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
   constructor(
     private readonly attachments: TaskAttachmentsRepository,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async inspectFileIds(
@@ -34,13 +39,17 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
     const out = new Map<string, StorageFileUsageRecord>();
     if (fileIds.length === 0) return out;
     const rows = await this.attachments.findAllByFileIdsForStorage(fileIds, tx);
-    const secretProjectIds = await loadSecretProjectIdsFailClosed(
-      this.projects,
-      rows.map((r) => r.task.projectId),
-      tx,
-    );
+    if (rows.length === 0) return out;
+    const [secretProjectIds, nonPublicTypeIds] = await Promise.all([
+      loadSecretProjectIdsFailClosed(
+        this.projects,
+        rows.map((r) => r.task.projectId),
+        tx,
+      ),
+      this.loadNonPublicTypeIds(),
+    ]);
     for (const row of rows) {
-      const rec = this.toRecord(row, secretProjectIds);
+      const rec = this.toRecord(row, secretProjectIds, nonPublicTypeIds);
       out.set(rec.fileId, mergeStorageUsage(out.get(rec.fileId), rec));
     }
     return out;
@@ -48,16 +57,30 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
 
   async collectAll(): Promise<StorageFileUsageRecord[]> {
     const rows = await this.attachments.collectAllForStorage();
-    const secretProjectIds = await loadSecretProjectIdsFailClosed(
-      this.projects,
-      rows.map((r) => r.task.projectId),
-    );
+    if (rows.length === 0) return [];
+    const [secretProjectIds, nonPublicTypeIds] = await Promise.all([
+      loadSecretProjectIdsFailClosed(
+        this.projects,
+        rows.map((r) => r.task.projectId),
+      ),
+      this.loadNonPublicTypeIds(),
+    ]);
     const byFile = new Map<string, StorageFileUsageRecord>();
     for (const row of rows) {
-      const rec = this.toRecord(row, secretProjectIds);
+      const rec = this.toRecord(row, secretProjectIds, nonPublicTypeIds);
       byFile.set(rec.fileId, mergeStorageUsage(byFile.get(rec.fileId), rec));
     }
     return [...byFile.values()];
+  }
+
+  /** Непубличные типы задач (`restricted` или `access.view !== null`, включая архивные). */
+  private async loadNonPublicTypeIds(): Promise<ReadonlySet<string>> {
+    const ids = this.catalog?.nonPublicTaskTypeIds
+      ? await this.catalog.nonPublicTaskTypeIds()
+      : this.catalog?.restrictedTaskTypeIds
+        ? await this.catalog.restrictedTaskTypeIds()
+        : [];
+    return new Set(ids);
   }
 
   private toRecord(
@@ -67,14 +90,18 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
         id: string;
         number: number;
         title: string;
+        typeId?: string;
         confidential: boolean;
         projectId: string | null;
       };
     },
     secretProjectIds: ReadonlySet<string>,
+    nonPublicTypeIds: ReadonlySet<string>,
   ): StorageFileUsageRecord {
     const domains: StoragePrivacyDomain[] = [];
-    if (row.task.confidential) domains.push('private_task');
+    const isPrivateType =
+      typeof row.task.typeId === 'string' && nonPublicTypeIds.has(row.task.typeId);
+    if (row.task.confidential || isPrivateType) domains.push('private_task');
     if (row.task.projectId !== null && secretProjectIds.has(row.task.projectId)) {
       domains.push('secret_project');
     }

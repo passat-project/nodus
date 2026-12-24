@@ -181,6 +181,43 @@ describe('TasksDashboardBuilder (#1466)', () => {
     }
   });
 
+  it('executeTasksDrilldown поддерживает entity: time_entries через buildTimeEntriesSqlSpec (drilldownIdExpr = t.id) и buildTimeEntriesRbacSql (W3-29)', async () => {
+    const { prisma, queries, findMany } = makePrismaSpy([
+      { id: 'task-1', title: 'Задача', subtitle: 'Иван', _total: 1 },
+    ]);
+    const teQuery: WidgetQueryBody = {
+      kind: 'chart',
+      source: 'tasks',
+      metric: 'labor_by_user',
+      period: '30d',
+      builderQuery: {
+        entity: 'time_entries',
+        groupBy: { field: 'userId' },
+        measures: [{ fn: 'sum', field: 'minutes' }],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+
+    const res = await executeTasksDrilldown(
+      prisma,
+      { query: teQuery, dimension: 'userId', bucketKey: REGULAR_VIEWER.id, limit: 20 },
+      REGULAR_VIEWER,
+      [T_VISIBLE],
+      [P_VISIBLE],
+    );
+
+    expect(findMany).not.toHaveBeenCalled();
+    expect(res.title).toBe('Трудозатраты');
+    expect(res.items).toEqual([
+      { id: 'task-1', entityKind: 'task', title: 'Задача', subtitle: 'Иван' },
+    ]);
+    expect(queries[0]?.sql).toContain('"time_entries" te');
+    expect(queries[0]?.sql).toContain('te."task_id" IS NULL');
+    expect(queries[0]?.sql).toContain('DISTINCT ON (t."id")');
+  });
+
   it('describeTasksSchemas возвращает схемы tasks (с cf.*) и time_entries', async () => {
     const { prisma } = makePrismaSpy();
     const schemas = await describeTasksSchemas(prisma);

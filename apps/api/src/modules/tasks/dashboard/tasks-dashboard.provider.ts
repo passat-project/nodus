@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   Permission,
   statesOfPhase,
@@ -16,6 +16,10 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { resolvePeriodBounds, resolveWeekBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -43,6 +47,7 @@ import {
 } from './tasks-dashboard-charts.provider.js';
 import { applyTaskCrossFilters, buildClosedTimeWhere } from './tasks-dashboard-filters.js';
 import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
+import { loadArchivedVisibleTaskTypes } from './tasks-dashboard-specs.provider.js';
 
 /**
  * BI-провайдер модуля `tasks` (#1201, ADR-0058): задачи, динамика закрытия,
@@ -62,25 +67,30 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(PROJECT_READER) private readonly projectReader: ProjectReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly membership?: RoleMembershipReader,
   ) {}
 
   async isAvailable(): Promise<boolean> {
     return this.flags.isEnabled('tasks');
   }
 
-  /** Единый фильтр видимости задач с учётом закрытых типов (В2/I8). */
+  /** Единый фильтр видимости задач с учётом закрытых и архивных видимых типов (В2/I8, W3-29). */
   private async visibleWhere(actor: AuthUser): Promise<{
     where: Prisma.TaskWhereInput;
     viewer: Viewer;
     visibleTypeIds: string[] | null;
     typeNames: Map<string, string>;
   }> {
-    const [viewer, stages] = await Promise.all([
+    const [viewer, stages, archivedTypes] = await Promise.all([
       this.viewerResolver.resolve(actor),
       this.catalog.stagesCatalog({ category: 'task', viewerId: actor.id }),
+      loadArchivedVisibleTaskTypes(this.prisma, actor, this.membership),
     ]);
     const typeNames = new Map<string, string>();
     for (const s of stages) typeNames.set(s.typeId, s.typeName);
+    for (const t of archivedTypes) {
+      if (!typeNames.has(t.id)) typeNames.set(t.id, t.name);
+    }
     const base = visibleTasksWhere(viewer, 'all');
     if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
       return { where: base, viewer, visibleTypeIds: null, typeNames };

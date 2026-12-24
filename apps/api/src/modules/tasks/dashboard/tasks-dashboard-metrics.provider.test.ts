@@ -68,10 +68,11 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
         ACTOR,
         readerNoPortfolio,
       ),
-    ).toBeNull();
-    expect(
-      await resolveScopeProjectIds({ kind: 'portfolio' }, ACTOR, readerNoPortfolio),
-    ).toBeNull();
+    ).toEqual([]);
+    expect(await resolveScopeProjectIds({ kind: 'portfolio' }, ACTOR, readerNoPortfolio)).toEqual(
+      [],
+    );
+    expect(await resolveScopeProjectIds({ kind: 'portfolio' }, ACTOR, reader)).toEqual([]);
   });
 
   it('computeLaborHoursKpi считает часы, дельту, фильтр userId/deptUserIds и all-период', async () => {

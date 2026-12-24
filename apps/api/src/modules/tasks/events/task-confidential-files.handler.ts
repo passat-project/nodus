@@ -21,6 +21,10 @@ import {
   type FileTextPurger,
 } from '../../../core/ports/file-text-purger.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { isProjectSecretFailClosed } from '../attachments/task-attachments-privacy.helper.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -29,10 +33,10 @@ import { TasksRepository } from '../tasks/tasks.repository.js';
  * Хендлер жизненного цикла и приватности вложений задачи (#495, Р5, I-TF5):
  * - на `task.deleted`: переводит файлы задачи в 30-дневную корзину через `FILE_STORAGE.trash`
  *   (at-least-once outbox; доступ закрывается мгновенно в `TaskFileAccess` по `deletedAt`);
- * - на `task.updated` при изменении `projectId` или `confidential`: читает актуальное
- *   состояние задачи и проекта (fail-closed) → в секретном проекте или при `confidential: true`
- *   очищает OCR/кэш текста через `FILE_TEXT_PURGER`, при выходе из приватности ставит живые
- *   файлы обратно на OCR событием `file.ocr_requested` (форматы фильтрует `files`, I6);
+ * - на `task.updated` (`projectId`, `confidential`) и `task.type_changed`: читает актуальное
+ *   состояние задачи, проекта (fail-closed) и непубличных типов (`nonPublicTaskTypeIds`) →
+ *   при приватности очищает OCR/кэш текста через `FILE_TEXT_PURGER`, при выходе из приватности
+ *   ставит живые файлы обратно на OCR событием `file.ocr_requested` (форматы фильтрует `files`, I6);
  * - на `project.updated` при смене `visibility`: если проект стал секретным (fail-closed),
  *   очищает OCR/кэш текста вложений всех задач этого проекта (ADR-0050).
  */
@@ -41,6 +45,7 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
   static readonly eventTypes = [
     TASK_EVENTS.DELETED,
     TASK_EVENTS.UPDATED,
+    TASK_EVENTS.TYPE_CHANGED,
     PROJECT_EVENTS.UPDATED,
   ] as const;
 
@@ -53,6 +58,7 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
     @Inject(FILE_OBJECT_READER) private readonly fileReader: FileObjectReader,
     @Inject(FILE_TEXT_PURGER) private readonly textPurger: FileTextPurger,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -70,6 +76,11 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
 
     if (event.type === TASK_EVENTS.DELETED) {
       await this.onDeleted(taskId, event.actorId ?? null);
+      return;
+    }
+
+    if (event.type === TASK_EVENTS.TYPE_CHANGED) {
+      await this.onPrivacyMaybeChanged(taskId, event.actorId ?? null);
       return;
     }
 
@@ -98,6 +109,16 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
     });
   }
 
+  /** Непубличные типы задач (`restricted` или `access.view !== null`, включая архивные). */
+  private async loadNonPublicTypeIds(): Promise<ReadonlySet<string>> {
+    const ids = this.catalog?.nonPublicTaskTypeIds
+      ? await this.catalog.nonPublicTaskTypeIds()
+      : this.catalog?.restrictedTaskTypeIds
+        ? await this.catalog.restrictedTaskTypeIds()
+        : [];
+    return new Set(ids);
+  }
+
   private async onPrivacyMaybeChanged(taskId: string, actorId: string | null): Promise<void> {
     const fileIds = await this.attachments.findFileIdsByTask(taskId);
     if (fileIds.length === 0) return;
@@ -108,13 +129,17 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
       return;
     }
 
-    const isSecretProject = await isProjectSecretFailClosed(this.projects, task.projectId);
-    if (task.confidential || isSecretProject) {
+    const [isSecretProject, nonPublicTypeIds] = await Promise.all([
+      isProjectSecretFailClosed(this.projects, task.projectId),
+      this.loadNonPublicTypeIds(),
+    ]);
+    const isNonPublicType = typeof task.typeId === 'string' && nonPublicTypeIds.has(task.typeId);
+    if (task.confidential || isSecretProject || isNonPublicType) {
       await this.textPurger.purgeByFileIds(fileIds);
       return;
     }
 
-    // Задача живая, не конфиденциальна и не в секретном проекте — возвращаем живые файлы на OCR.
+    // Задача живая, публичного типа, не конфиденциальна и не в секретном проекте — возвращаем живые файлы на OCR.
     const aliveRefs = await this.fileReader.refs(fileIds);
     if (aliveRefs.length === 0) return;
     await this.txRunner.run(async (tx) => {

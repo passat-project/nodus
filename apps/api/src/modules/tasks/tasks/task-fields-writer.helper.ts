@@ -92,6 +92,7 @@ export async function emitTaskFieldWriteEvents(params: {
   reassigned: boolean;
   foreignWrite?: boolean;
   formulaWrite?: boolean;
+  formulaDepth?: number;
   lockResult: ReturnType<typeof assertFieldLocks> | null;
   lockReason?: string;
 }): Promise<void> {
@@ -113,6 +114,7 @@ export async function emitTaskFieldWriteEvents(params: {
     reassigned,
     foreignWrite,
     formulaWrite,
+    formulaDepth,
     lockResult,
     lockReason,
   } = params;
@@ -173,6 +175,7 @@ export async function emitTaskFieldWriteEvents(params: {
     projectChanged,
     nodeReset,
     formulaWrite,
+    formulaDepth,
     lockResult,
     lockReason,
   });

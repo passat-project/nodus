@@ -1,4 +1,5 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import type { ConversationMemberRole } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
@@ -6,6 +7,11 @@ import type {
   FileAccessContributor,
   FileAccessDecision,
 } from '../../../core/ports/file-access.port.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { can, parsePermissions } from '../permissions.js';
 import {
   ChatFileAccessRepository,
@@ -49,6 +55,9 @@ export class ChatFileAccess implements FileAccessContributor {
   constructor(
     private readonly repository: ChatFileAccessRepository,
     @Optional() private readonly featureFlags?: FeatureFlagService,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
@@ -72,18 +81,32 @@ export class ChatFileAccess implements FileAccessContributor {
       return { canView: false, canEdit: false, deny: true };
     }
 
-    // Если среди ВСЕХ живых бесед с этим fileId есть закрытая или не-проектная-канальная
-    // беседа, где у пользователя нет права записи (вкл. пересылку из read-only канала),
+    // Синхронная проверка доступа к задачам бесед `type === 'task'` (#1714).
+    const deniedTaskIds = await this.findDeniedTaskIds(memberConversations, userId);
+    const accessibleMemberConversations =
+      deniedTaskIds.size === 0
+        ? memberConversations
+        : memberConversations.filter(
+            (row) => !(row.type === 'task' && row.taskId && deniedTaskIds.has(row.taskId)),
+          );
+    if (accessibleMemberConversations.length === 0) {
+      return { canView: false, canEdit: false, deny: true };
+    }
+
+    // Если среди ВСЕХ живых бесед с этим fileId есть закрытая, недоступная по задаче
+    // или не-проектная-канальная беседа, где у пользователя нет права записи (вкл. пересылку),
     // ставим жёсткое вето `immutable: true`, запрещающее перезапись общего файла in-place.
     const hasReadOnlyOrClosed = liveConversations.some(
       (row) =>
-        row.entityClosed || (!isProjectBoundChannel(row) && !canEditInNonProjectChannel(row)),
+        row.entityClosed ||
+        (row.type === 'task' && Boolean(row.taskId) && deniedTaskIds.has(row.taskId!)) ||
+        (!isProjectBoundChannel(row) && !canEditInNonProjectChannel(row)),
     );
     if (hasReadOnlyOrClosed) {
       return { canView: true, canEdit: false, deny: true, immutable: true };
     }
 
-    const canEditNonProject = memberConversations.some(
+    const canEditNonProject = accessibleMemberConversations.some(
       (row) => !isProjectBoundChannel(row) && canEditInNonProjectChannel(row),
     );
     if (canEditNonProject) {
@@ -93,5 +116,60 @@ export class ChatFileAccess implements FileAccessContributor {
     // Файл присутствует только в открытых проектных каналах: просмотр разрешён,
     // право редактирования (либо `immutable: true`) выносит `ProjectChannelFileAccess`.
     return { canView: true, canEdit: false, deny: true };
+  }
+
+  /**
+   * Синхронно перепроверяет видимость задач для бесед `type === 'task'` (#1714):
+   * возвращает идентификаторы задач, для которых `TASK_CHAT_READER.canView` дал отказ.
+   */
+  private async findDeniedTaskIds(
+    memberConversations: readonly ChatFileConversationRow[],
+    userId: string,
+  ): Promise<Set<string>> {
+    const denied = new Set<string>();
+    const taskIds = [
+      ...new Set(
+        memberConversations
+          .filter((row) => row.type === 'task' && typeof row.taskId === 'string')
+          .map((row) => row.taskId as string),
+      ),
+    ];
+    if (taskIds.length === 0) return denied;
+    const taskChat = this.resolveTaskChat();
+    if (typeof taskChat?.canView !== 'function') return denied;
+    const roles = this.resolveRoles();
+    const permissions =
+      typeof roles?.effectivePermissions === 'function'
+        ? await roles.effectivePermissions(userId, undefined, { fresh: true })
+        : [];
+    const actor = { id: userId, permissions };
+    for (const taskId of taskIds) {
+      if (!(await taskChat.canView(taskId, actor))) {
+        denied.add(taskId);
+      }
+    }
+    return denied;
+  }
+
+  /** Разрешает порт `TASK_CHAT_READER` из конструктора или контейнера NestJS. */
+  private resolveTaskChat(): TaskChatReader | undefined {
+    if (this.taskChat) return this.taskChat;
+    if (!this.moduleRef) return undefined;
+    try {
+      return this.moduleRef.get<TaskChatReader>(TASK_CHAT_READER, { strict: false });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Разрешает порт `ROLE_MEMBERSHIP_READER` из конструктора или контейнера NestJS. */
+  private resolveRoles(): RoleMembershipReader | undefined {
+    if (this.roles) return this.roles;
+    if (!this.moduleRef) return undefined;
+    try {
+      return this.moduleRef.get<RoleMembershipReader>(ROLE_MEMBERSHIP_READER, { strict: false });
+    } catch {
+      return undefined;
+    }
   }
 }

@@ -23,14 +23,23 @@ export function routeTaskEvent(
   // клиентская инвалидация их не читает, а доменное outbox-событие сохраняет их
   // для бэкенд-подписчиков (индикаторы папок, формулы, реестры).
   let primaryEnvelope = envelope;
+  const isHiddenTimerStopped =
+    envelope.type === TASK_EVENTS.TIMER_STOPPED &&
+    envelope.payload &&
+    typeof envelope.payload === 'object' &&
+    (envelope.payload as Record<string, unknown>).hidden === true;
   if (
     envelope.payload &&
     typeof envelope.payload === 'object' &&
-    ('nodeId' in envelope.payload || 'previousNodeId' in envelope.payload)
+    ('nodeId' in envelope.payload || 'previousNodeId' in envelope.payload || isHiddenTimerStopped)
   ) {
     const clean = { ...(envelope.payload as Record<string, unknown>) };
     delete clean.nodeId;
     delete clean.previousNodeId;
+    if (isHiddenTimerStopped) {
+      delete clean.taskId;
+      delete clean.number;
+    }
     primaryEnvelope = { ...envelope, payload: clean };
   }
   emitToUsers(io, primaryEnvelope, [...primaryRecipients]);

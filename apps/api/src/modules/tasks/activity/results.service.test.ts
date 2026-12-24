@@ -16,7 +16,7 @@ const TASK = {
 
 const USER = { id: 'u1', displayName: 'Иван', permissions: [] } as unknown as AuthUser;
 
-function setup() {
+function setup(projectRights?: { supplement: ReturnType<typeof vi.fn> }) {
   const repo = { listRecent: vi.fn(), findCurrent: vi.fn() };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) };
   const query = { visibleRow: vi.fn(async () => TASK) };
@@ -39,6 +39,7 @@ function setup() {
     profiles as never,
     messages as never,
     press as never,
+    projectRights as never,
   );
   return { service, query, revisions, messages, press };
 }
@@ -76,6 +77,28 @@ describe('ResultsService: результат карточки и отметка 
       service.add(stranger, 't1', { text: 'Итог', messageIds: [] }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(press.syncResult).not.toHaveBeenCalled();
+  });
+
+  it('руководитель проекта получает canCheck через TaskProjectRights.supplement (W3-14)', async () => {
+    const projectRights = {
+      supplement: vi.fn(async (roles: Set<string>) => {
+        roles.add('creator');
+        return roles;
+      }),
+    };
+    const { service, query } = setup(projectRights);
+    query.visibleRow.mockResolvedValueOnce({
+      ...TASK,
+      projectId: 'p1',
+      creatorId: 'someone',
+      assigneeId: 'someone',
+    } as never);
+    const manager = { id: 'pm', displayName: 'РП', permissions: [] } as unknown as AuthUser;
+
+    const result = await service.add(manager, 't1', { text: 'Итог РП', messageIds: [] });
+
+    expect(projectRights.supplement).toHaveBeenCalledWith(expect.any(Set), 'pm', 'p1');
+    expect(result.text).toBe('Итог');
   });
 
   it('выбранные вложения уходят в ревизию и отметку; чужое — 404 (#965)', async () => {

@@ -19,11 +19,12 @@ import type { TaskListRow } from './task-row.js';
 
 /** Вспомогательные функции подготовки места создания и публикации удаления задачи в `TasksService`. */
 
-/** Снимок родительской задачи, необходимый для наследования места создания. */
+/** Снимок родительской задачи, необходимый для наследования места создания и конфиденциальности. */
 export interface ParentPlaceSnapshot {
   projectId: string | null;
   nodeId: string | null;
   systemState: string;
+  confidential?: boolean;
 }
 
 /** Проверяет закрытость родителя и вычисляет предварительные `projectId`/`nodeId` до Фазы A (#1808 Р8). */
@@ -112,6 +113,21 @@ export async function inheritParentAndValidateCreateTarget(params: {
       }
     }
     if (!body.projectId && parent.projectId) body = { ...body, projectId: parent.projectId };
+    // Подзадачу из секретного проекта нельзя выносить в открытый/чужой проект или без проекта (W3-08).
+    if (
+      parent.projectId &&
+      body.projectId !== parent.projectId &&
+      typeof projects.visibilityOf === 'function'
+    ) {
+      const parentVisibility = await projects.visibilityOf(parent.projectId);
+      if (parentVisibility === 'secret') {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Subtask of a secret project task must remain in the same project',
+          { parentId: body.parentId, projectId: body.projectId ?? null },
+        );
+      }
+    }
     // Узел структуры наследуется только внутри того же проекта: если пресет
     // формы перевёл подзадачу в другой проект, чужой nodeId не переносится (#1390).
     if (!body.nodeId && parent.nodeId && body.projectId === parent.projectId) {
@@ -188,4 +204,66 @@ export async function emitTaskDeletedEvent(params: {
     },
     { actorId, aggregateType: 'task', aggregateId: taskId },
   );
+}
+
+/**
+ * Под `FOR UPDATE` родительской задачи проверяет, что родитель жив и не закрыт,
+ * запрещает вынос подзадачи секретного проекта и возвращает эффективный `confidential` (W3-08, W3-13).
+ */
+export async function validateLockedParentInTx(
+  deps: {
+    repo: {
+      lock?: (tx: TransactionClient, id: string) => Promise<void>;
+      lockTree?: (tx: TransactionClient) => Promise<void>;
+      findWithParticipants?: (
+        id: string,
+        tx: TransactionClient,
+      ) => Promise<{
+        deletedAt?: Date | null;
+        systemState: string;
+        confidential?: boolean;
+        projectId: string | null;
+      }>;
+    };
+    projects: Pick<ProjectReader, 'visibilityOf'>;
+  },
+  tx: TransactionClient,
+  parentId: string | null | undefined,
+  bodyProjectId: string | null | undefined,
+  planConfidential?: boolean,
+): Promise<boolean> {
+  let effectiveConfidential = Boolean(planConfidential);
+  if (!parentId || typeof deps.repo.lock !== 'function') return effectiveConfidential;
+  if (typeof deps.repo.lockTree === 'function') await deps.repo.lockTree(tx);
+  await deps.repo.lock(tx, parentId);
+  const parent =
+    typeof deps.repo.findWithParticipants === 'function'
+      ? await deps.repo.findWithParticipants(parentId, tx).catch(() => null)
+      : null;
+  if (parent && 'deletedAt' in parent && parent.deletedAt != null) {
+    throw DomainException.notFound('Parent task not found');
+  }
+  if (parent?.systemState === 'closed') {
+    throw new DomainException(
+      ErrorCode.TASK_PARENT_CLOSED,
+      'Parent task is closed',
+      { parentId },
+      409,
+    );
+  }
+  if (parent?.confidential) effectiveConfidential = true;
+  if (parent?.projectId && (bodyProjectId ?? null) !== parent.projectId) {
+    const parentVisibility =
+      typeof deps.projects.visibilityOf === 'function'
+        ? await deps.projects.visibilityOf(parent.projectId, tx)
+        : null;
+    if (parentVisibility === 'secret') {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Subtask of a secret project task must remain in the same project',
+        { parentId, projectId: bodyProjectId ?? null },
+      );
+    }
+  }
+  return effectiveConfidential;
 }

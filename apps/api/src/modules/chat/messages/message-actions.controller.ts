@@ -85,7 +85,7 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 404)
   @ApiIdempotencyKey()
   read(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Body({
       schema: readConversationBodySchema,
@@ -93,7 +93,7 @@ export class MessageActionsController {
     })
     dto: ReadConversationBody,
   ): Promise<ReadConversationResult> {
-    return this.messages.readConversation(user.id, conversationId, dto.upToSeq, dto.threadRootId);
+    return this.messages.readConversation(user, conversationId, dto.upToSeq, dto.threadRootId);
   }
 
   // ===== Треды: наблюдение и состояния (раунд 3) =====
@@ -133,10 +133,10 @@ export class MessageActionsController {
   @ApiOkResponse({ standardSchema: paginatedSchema(messagePinSchema) })
   @ApiErrors(400, 401, 404)
   async pins(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
   ): Promise<{ items: MessagePin[]; nextCursor: null }> {
-    return { items: await this.pinning.listPins(user.id, conversationId), nextCursor: null };
+    return { items: await this.pinning.listPins(user, conversationId), nextCursor: null };
   }
 
   @Post('messages/:messageId/pin')
@@ -188,7 +188,7 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   async toggleReaction(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Body({
@@ -197,7 +197,7 @@ export class MessageActionsController {
     })
     dto: MessageReactionToggleBody,
   ): Promise<ChatMessage> {
-    const result = await this.reactions.toggleReaction(user.id, conversationId, messageId, dto);
+    const result = await this.reactions.toggleReaction(user, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 

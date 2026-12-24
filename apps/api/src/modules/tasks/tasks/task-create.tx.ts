@@ -43,6 +43,7 @@ import { filteredTaskCreatedPayload, taskCreateData } from './task-create.mapper
 import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
 import type { CreateStageRequest } from './task-create.stage.js';
+import { validateLockedParentInTx } from './tasks-create.helper.js';
 import type { TasksRepository } from './tasks.repository.js';
 import type { TaskCreateData, CreatedTaskRow } from './task-create.mapper.js';
 
@@ -204,24 +205,15 @@ export async function createTaskInTx(
       await deps.projects.assertMembersAllowed(body.projectId, taskMemberIds, tx);
     }
   }
-  // Запрет добавления подзадач к закрытой задаче перепроверяем под FOR UPDATE родителя
-  // (защита от TOCTOU-гонки с закрытием родительской задачи, порядок: project → lockTree → task).
-  if (body.parentId && typeof deps.repo.lock === 'function') {
-    if (typeof deps.repo.lockTree === 'function') await deps.repo.lockTree(tx);
-    await deps.repo.lock(tx, body.parentId);
-    const parent =
-      typeof deps.repo.findWithParticipants === 'function'
-        ? await deps.repo.findWithParticipants(body.parentId, tx)
-        : null;
-    if (parent?.systemState === 'closed') {
-      throw new DomainException(
-        ErrorCode.TASK_PARENT_CLOSED,
-        'Parent task is closed',
-        { parentId: body.parentId },
-        409,
-      );
-    }
-  }
+  // Запрет добавления подзадач к закрытой/удалённой задаче, наследование `confidential`
+  // и запрет выноса подзадачи секретного проекта проверяем под FOR UPDATE родителя (W3-08, W3-13).
+  const effectiveConfidential = await validateLockedParentInTx(
+    deps,
+    tx,
+    body.parentId,
+    body.projectId,
+    plan.confidential,
+  );
   // Фаза B выбора ветки старта (#1808 Р8): если у маршрута есть ветки с
   // условиями по полям самой создаваемой задачи (`!isPreOpenBranchCondition`),
   // прогоняем полный список веток поверх `customFields` и всех полей тела.
@@ -243,7 +235,7 @@ export async function createTaskInTx(
       requested: plan.requested,
       targetIsInitial: plan.targetIsInitial,
       assertProjectVisible: plan.assertProjectVisible,
-      confidential: plan.confidential,
+      confidential: effectiveConfidential || undefined,
       branchActor,
       formulas: deps.formulas,
       logger: deps.logger,
@@ -290,7 +282,7 @@ export async function createTaskInTx(
       participants: plan.participants,
       customFields,
       fieldLocks: plan.fieldLocks,
-      confidential: plan.confidential,
+      confidential: effectiveConfidential || undefined,
       creationBranchId,
       completedAt: effectiveCompletedAt,
       resultIssuedAt: effectiveResultIssuedAt,

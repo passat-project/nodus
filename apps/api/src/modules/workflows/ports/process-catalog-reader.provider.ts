@@ -164,9 +164,9 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
-  async stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
+  async stagesByIds(ids: readonly string[], tx?: TransactionClient): Promise<CatalogStage[]> {
     if (ids.length === 0) return [];
-    const stages = await this.workflows.stagesByIds(ids);
+    const stages = await this.workflows.stagesByIds(ids, tx);
     return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 

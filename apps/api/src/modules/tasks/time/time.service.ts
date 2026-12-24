@@ -1,4 +1,4 @@
-/* eslint-disable nodus-internal/max-lines-warn -- таймер (#1049): единая машина состояний start/pause/resume/stop и серверная математика сегментов держатся рядом, разрез скрыл бы инвариант накопления */
+/* eslint-disable nodus-internal/max-lines-warn -- трудозатраты и таймер (#1049, #1714): единый сервис списка, ручного учёта и машины состояний таймера с общим пересчётом spentMinutes и блокировками tasks→time_entries */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
@@ -26,9 +26,16 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import type { Viewer } from '../access/task-visibility.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
+import {
+  buildRunningTimerDto,
+  loadVisibleTaskInTx,
+  runRetryableTx,
+  toggleUserTimerPauseInTx,
+} from './task-timer-stop.helper.js';
 import { TimeEntriesRepository } from './time-entries.repository.js';
 import { assertWorkDateNotInFuture, collectEditedEntryIds } from './time-history.js';
 import { elapsedSecondsOf, isRunningTimer, segmentSeconds, timerMinutesOf } from './timer-math.js';
@@ -55,6 +62,8 @@ type EntryRow = {
   comment: string | null;
   createdAt: Date;
 };
+
+type StopRunningResult = 'none' | 'stopped' | 'stopped_hidden';
 
 /**
  * Трудозатраты (I14): ручные записи и таймер (один идущий на сотрудника —
@@ -94,7 +103,6 @@ export class TimeService {
     );
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
-    // Признак редактирования записей текущей страницы читаем одним запросом из event log (#1374).
     const updatedEvents =
       page.length > 0 && typeof this.repo.findUpdatedTimeEventsByTask === 'function'
         ? await this.repo.findUpdatedTimeEventsByTask(
@@ -102,9 +110,8 @@ export class TimeService {
             page.map((row) => row.id),
           )
         : [];
-    const editedIds = collectEditedEntryIds(updatedEvents);
     return {
-      items: await this.toDtos(page, editedIds),
+      items: await this.toDtos(page, collectEditedEntryIds(updatedEvents)),
       nextCursor:
         rows.length > limit && last
           ? encodeCursor({
@@ -116,17 +123,24 @@ export class TimeService {
     };
   }
 
+  /** Внесение ручной записи времени с перепроверкой видимости, прав и `projectId` под `FOR UPDATE`. */
   async add(user: AuthUser, taskId: string, body: TimeEntryCreateBody): Promise<TimeEntry> {
-    const row = await this.assertCanLog(user, taskId);
-    const entry = await this.txRunner.run((tx) =>
-      this.addManualInTx(tx, user.id, { id: row.id, projectId: row.projectId }, body),
-    );
+    assertWorkDateNotInFuture(body.date);
+    await this.assertCanLog(user, taskId);
+    const viewer = await this.resolveViewer(user);
+    const entry = await runRetryableTx(this.txRunner, async (tx) => {
+      if (typeof this.repo.lockTask === 'function') await this.repo.lockTask(tx, taskId);
+      const fresh = await loadVisibleTaskInTx(tx, this.visDeps(), user, taskId, viewer);
+      if (!fresh) throw DomainException.notFound('Task not found');
+      if (!taskAccess(actorRoles(fresh, user.id), user.permissions).canLogTime) {
+        throw DomainException.forbidden('Time logging not allowed');
+      }
+      return this.addManualInTx(tx, user.id, { id: fresh.id, projectId: fresh.projectId }, body);
+    });
     return (await this.toDtos([entry]))[0]!;
   }
 
-  /** Ручная запись в транзакции вызывающего (#380: окно перехода пишет время
-   *  той же логикой, что и «Добавить запись»; право canLogTime проверяет
-   *  вызывающий по свежим ролям). Возвращает созданную строку. */
+  /** Ручная запись в транзакции вызывающего (#380: право canLogTime проверяет вызывающий). */
   async addManualInTx(
     tx: TransactionClient,
     actorId: string,
@@ -153,99 +167,90 @@ export class TimeService {
     return created;
   }
 
-  /** Удаление записи в транзакции вызывающего (#434: отзыв отметки снимает
-   *  записанное ею время). Право проверяет вызывающий — здесь только запись. */
+  /** Удаление записи в транзакции вызывающего (#434: отзыв отметки снимает записанное время). */
   async removeInTx(tx: TransactionClient, actorId: string, entryId: string): Promise<void> {
     const entry = await this.repo.findByIdInTx(tx, entryId);
     if (!entry) return;
     await this.repo.delete(tx, entryId);
     if (entry.taskId) {
-      await this.logged(tx, actorId, entry.taskId, entryId, -entry.minutes, {
-        deleted: true,
-        ...(entry.date ? { date: entry.date.toISOString().slice(0, 10) } : {}),
-        comment: entry.comment ?? null,
-        method: entry.method === 'timer' ? 'timer' : 'manual',
-        entryMinutes: entry.minutes,
-        entryUserId: entry.userId,
-      });
+      await this.logged(
+        tx,
+        actorId,
+        entry.taskId,
+        entryId,
+        -entry.minutes,
+        this.deletedMeta(entry),
+      );
     }
   }
 
+  /** Удаление записи времени: единый 404 без оракула и перепроверка под `FOR UPDATE` задачи. */
   async remove(user: AuthUser, entryId: string): Promise<void> {
     const entry = await this.repo.findById(entryId);
     if (!entry?.taskId) throw DomainException.notFound('Time entry not found');
-    await this.query.visibleRow(user, entry.taskId);
-    if (entry.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
-      throw DomainException.forbidden('Only author can delete time entry');
+    const taskId = entry.taskId;
+    try {
+      await this.query.visibleRow(user, taskId);
+    } catch (err) {
+      if (err instanceof DomainException && err.code === ErrorCode.NOT_FOUND) {
+        throw DomainException.notFound('Time entry not found');
+      }
+      throw err;
     }
-    if (isRunningTimer(entry)) {
-      throw DomainException.conflict('Running timer cannot be deleted, stop it first');
-    }
-    await this.txRunner.run(async (tx) => {
+    this.assertRemovable(user, entry);
+    const viewer = await this.resolveViewer(user);
+    await runRetryableTx(this.txRunner, async (tx) => {
+      if (typeof this.repo.lockTask === 'function') await this.repo.lockTask(tx, taskId);
+      const current = await this.repo.findByIdInTx(tx, entryId);
+      if (!current?.taskId || current.taskId !== taskId) {
+        throw DomainException.notFound('Time entry not found');
+      }
+      const freshTask = await loadVisibleTaskInTx(tx, this.visDeps(), user, taskId, viewer);
+      if (!freshTask) throw DomainException.notFound('Time entry not found');
+      this.assertRemovable(user, current);
       await this.repo.delete(tx, entryId);
-      await this.logged(tx, user.id, entry.taskId!, entryId, -entry.minutes, {
-        deleted: true,
-        ...(entry.date ? { date: entry.date.toISOString().slice(0, 10) } : {}),
-        comment: entry.comment ?? null,
-        method: entry.method === 'timer' ? 'timer' : 'manual',
-        entryMinutes: entry.minutes,
-        entryUserId: entry.userId,
-      });
+      await this.logged(tx, user.id, taskId, entryId, -current.minutes, this.deletedMeta(current));
     });
   }
 
   async current(user: AuthUser): Promise<RunningTimer | null> {
     const entry = await this.repo.findRunningTimerWithTask(user.id);
     if (!entry?.task || !entry.startedAt) return null;
-    // Доступ к задаче потерян (сняли с задачи) — название не раскрываем;
-    // запись остановится стартом следующего таймера или явной остановкой.
     const visible = await this.query.visibleRow(user, entry.task.id).then(
       () => true,
       () => false,
     );
     if (!visible) return null;
-    const { startedAt, pausedAt, accumulatedSeconds, task } = entry;
-    return this.runningTimerDto({ id: entry.id, startedAt, pausedAt, accumulatedSeconds, task });
-  }
-
-  /** DTO открытого таймера (#1049): состояние и elapsedSeconds — на момент
-   *  ответа (running дотикал до now, paused заморожен накопленным). */
-  private runningTimerDto(
-    entry: {
-      id: string;
-      startedAt: Date;
-      pausedAt: Date | null;
-      accumulatedSeconds: number;
-      task: { id: string; number: number; title: string };
-    },
-    now: Date = new Date(),
-  ): RunningTimer {
-    return {
-      entryId: entry.id,
-      task: entry.task,
-      startedAt: entry.startedAt.toISOString(),
-      state: entry.pausedAt ? 'paused' : 'running',
+    return buildRunningTimerDto({
+      id: entry.id,
+      startedAt: entry.startedAt,
+      pausedAt: entry.pausedAt,
       accumulatedSeconds: entry.accumulatedSeconds,
-      pausedAt: entry.pausedAt?.toISOString() ?? null,
-      elapsedSeconds: elapsedSecondsOf(
-        {
-          startedAt: entry.startedAt,
-          pausedAt: entry.pausedAt,
-          accumulatedSeconds: entry.accumulatedSeconds,
-        },
-        now,
-      ),
-    };
+      task: entry.task,
+    });
   }
 
+  /** Старт таймера: блокирует прежнюю и целевую задачи в `id ASC`, гасит старый и собирает DTO в tx. */
   async start(user: AuthUser, taskId: string): Promise<RunningTimer> {
-    const row = await this.assertCanLog(user, taskId);
-    await this.txRunner.run(async (tx) => {
-      await this.stopRunning(tx, user.id);
+    await this.assertCanLog(user, taskId);
+    const viewer = await this.resolveViewer(user);
+    return runRetryableTx(this.txRunner, async (tx) => {
+      const probe = await this.repo.findRunningTimer(user.id, tx);
+      const oldTaskId = probe?.startedAt ? probe.taskId : null;
+      const lockIds = oldTaskId && oldTaskId !== taskId ? [oldTaskId, taskId].sort() : [taskId];
+      if (typeof this.repo.lockTask === 'function') {
+        for (const id of lockIds) await this.repo.lockTask(tx, id);
+      }
+      await this.stopRunning(tx, user.id, user, viewer, new Set(lockIds));
+      const fresh = await loadVisibleTaskInTx(tx, this.visDeps(), user, taskId, viewer);
+      if (!fresh) throw DomainException.notFound('Task not found');
+      if (!taskAccess(actorRoles(fresh, user.id), user.permissions).canLogTime) {
+        throw DomainException.forbidden('Time logging not allowed');
+      }
       const now = new Date();
       const entry = await this.repo.createTimer(tx, {
         taskId,
-        projectId: row.projectId,
+        projectId: fresh.projectId,
         userId: user.id,
         date: new Date(`${companyDate(now)}T00:00:00Z`),
         startedAt: now,
@@ -253,196 +258,116 @@ export class TimeService {
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TIMER_STARTED,
-        { taskId, number: row.number, audience: [user.id], entryId: entry.id, userId: user.id },
+        { taskId, number: fresh.number, audience: [user.id], entryId: entry.id, userId: user.id },
         { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
       );
+      return buildRunningTimerDto(
+        {
+          id: entry.id,
+          startedAt: entry.startedAt ?? now,
+          pausedAt: entry.pausedAt ?? null,
+          accumulatedSeconds: entry.accumulatedSeconds ?? 0,
+          task: { id: fresh.id, number: fresh.number, title: fresh.title },
+        },
+        now,
+      );
     });
-    return (await this.current(user))!;
   }
 
+  /** Остановка таймера: скрытый таймер коммитится с 0 мин, затем отдаётся 409 без оракула. */
   async stop(user: AuthUser): Promise<void> {
-    const stopped = await this.txRunner.run((tx) => this.stopRunning(tx, user.id));
-    if (!stopped)
+    const viewer = await this.resolveViewer(user);
+    const status = await runRetryableTx(this.txRunner, (tx) =>
+      this.stopRunning(tx, user.id, user, viewer),
+    );
+    if (status === 'none' || status === 'stopped_hidden') {
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+    }
   }
 
-  /**
-   * Пауза таймера (#1049): текущий сегмент досчитывается в accumulated_seconds,
-   * paused_at фиксирует момент остановки отсчёта. Семантически идемпотентна:
-   * повторная пауза в paused возвращает текущее состояние без нового события
-   * (changed=false — контроллер гасит и аудит); без открытого таймера — 409.
-   */
+  /** Пауза таймера (#1049): сериализация `lockUserTimer` и ABA-сверка снимка сегмента. */
   async pause(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
-    // Доступ мог быть отозван при открытом таймере: mutation не должна
-    // раскрывать актуальное название задачи, которую current() уже скрывает.
-    const probe = await this.repo.findRunningTimerWithTask(user.id);
-    if (probe?.task) {
-      const visible = await this.query.visibleRow(user, probe.task.id).then(
-        () => true,
-        () => false,
-      );
-      // Как current(): скрытый таймер неотличим от отсутствующего, иначе
-      // разница 404/409 сама раскрывала бы существование скрытой задачи.
-      if (!visible)
-        throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-    }
-    const result = await this.txRunner.run(async (tx) => {
-      const running = await this.repo.findRunningTimerWithTaskInTx(tx, user.id);
-      if (!running?.startedAt || !running.task) return null;
-      // В const — narrowing property access сбрасывается await-вызовами ниже.
-      const startedAt = running.startedAt;
-      const task = running.task;
-      const base = { id: running.id, startedAt, task };
-      if (running.pausedAt) {
-        return {
-          entry: {
-            ...base,
-            pausedAt: running.pausedAt,
-            accumulatedSeconds: running.accumulatedSeconds,
-          },
-          changed: false,
-        };
-      }
-      const now = new Date();
-      const accumulatedSeconds = running.accumulatedSeconds + segmentSeconds(startedAt, now);
-      const paused = await this.repo.pauseTimer(tx, running.id, now, accumulatedSeconds);
-      if (!paused) {
-        // Гонка с параллельной паузой (два клиента/двойной клик): запись уже
-        // в целевом состоянии — отдаём её как есть, без события и аудита.
-        const after = await this.repo.findByIdInTx(tx, running.id);
-        if (!after || after.endedAt || !after.pausedAt)
-          throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-        return {
-          entry: {
-            ...base,
-            pausedAt: after.pausedAt,
-            accumulatedSeconds: after.accumulatedSeconds,
-          },
-          changed: false,
-        };
-      }
-      await this.eventBus.emit(
-        tx,
-        TASK_EVENTS.TIMER_PAUSED,
-        {
-          taskId: task.id,
-          number: task.number,
-          audience: [user.id],
-          entryId: running.id,
-          userId: user.id,
-        },
-        { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
-      );
-      return {
-        entry: { ...base, pausedAt: now as Date | null, accumulatedSeconds },
-        changed: true,
-      };
-    });
+    await this.assertProbeVisibleOrNotRunning(user);
+    const result = await this.txRunner.run((tx) =>
+      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'pause'),
+    );
     if (!result)
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-    return { timer: this.runningTimerDto(result.entry), changed: result.changed };
+    return { timer: buildRunningTimerDto(result.entry), changed: result.changed };
   }
 
-  /**
-   * Продолжение таймера (#1049): новый рабочий сегмент стартует с now,
-   * накопленное прошлых сегментов сохраняется. Семантически идемпотентно:
-   * повторный resume в running возвращает текущее состояние без нового
-   * события (changed=false — контроллер гасит и аудит); без открытого
-   * таймера — 409.
-   */
+  /** Продолжение таймера (#1049): сериализация `lockUserTimer` и ABA-сверка `pausedAt`. */
   async resume(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
-    // Доступ мог быть отозван при открытом таймере: mutation не должна
-    // раскрывать актуальное название задачи, которую current() уже скрывает.
-    const probe = await this.repo.findRunningTimerWithTask(user.id);
-    if (probe?.task) {
-      const visible = await this.query.visibleRow(user, probe.task.id).then(
-        () => true,
-        () => false,
-      );
-      // Как current(): скрытый таймер неотличим от отсутствующего, иначе
-      // разница 404/409 сама раскрывала бы существование скрытой задачи.
-      if (!visible)
-        throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-    }
-    const result = await this.txRunner.run(async (tx) => {
-      const running = await this.repo.findRunningTimerWithTaskInTx(tx, user.id);
-      if (!running?.startedAt || !running.task) return null;
-      const startedAt = running.startedAt;
-      const task = running.task;
-      if (!running.pausedAt) {
-        return {
-          entry: {
-            id: running.id,
-            startedAt,
-            pausedAt: null,
-            accumulatedSeconds: running.accumulatedSeconds,
-            task,
-          },
-          changed: false,
-        };
-      }
-      const now = new Date();
-      const resumed = await this.repo.resumeTimer(tx, running.id, now);
-      if (!resumed) {
-        // Гонка с параллельным продолжением (два клиента/двойной клик):
-        // таймер уже тикает — отдаём его как есть, без второго события.
-        const after = await this.repo.findByIdInTx(tx, running.id);
-        if (!after || after.endedAt || after.pausedAt || !after.startedAt)
-          throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-        return {
-          entry: {
-            id: after.id,
-            startedAt: after.startedAt,
-            pausedAt: null,
-            accumulatedSeconds: after.accumulatedSeconds,
-            task,
-          },
-          changed: false,
-        };
-      }
-      await this.eventBus.emit(
-        tx,
-        TASK_EVENTS.TIMER_RESUMED,
-        {
-          taskId: task.id,
-          number: task.number,
-          audience: [user.id],
-          entryId: running.id,
-          userId: user.id,
-        },
-        { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
-      );
-      return {
-        entry: {
-          id: running.id,
-          startedAt: now,
-          pausedAt: null,
-          accumulatedSeconds: running.accumulatedSeconds,
-          task,
-        },
-        changed: true,
-      };
-    });
+    await this.assertProbeVisibleOrNotRunning(user);
+    const result = await this.txRunner.run((tx) =>
+      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'resume'),
+    );
     if (!result)
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-    return { timer: this.runningTimerDto(result.entry), changed: result.changed };
+    return { timer: buildRunningTimerDto(result.entry), changed: result.changed };
   }
 
-  private async stopRunning(tx: TransactionClient, userId: string): Promise<boolean> {
-    // DATA-04: advisory-лок на пользователя сериализует конкурентные start/stop таймера.
-    if (typeof this.repo.lockUserTimer === 'function') {
-      await this.repo.lockUserTimer(tx, userId);
+  private async assertProbeVisibleOrNotRunning(user: AuthUser): Promise<void> {
+    const probe = await this.repo.findRunningTimerWithTask(user.id);
+    if (!probe?.task) return;
+    const visible = await this.query.visibleRow(user, probe.task.id).then(
+      () => true,
+      () => false,
+    );
+    if (!visible)
+      throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+  }
+
+  /** Остановка открытого таймера пользователя со строгим порядком `tasks → userTimer → time_entries`. */
+  private async stopRunning(
+    tx: TransactionClient,
+    userId: string,
+    user?: AuthUser,
+    viewer?: Viewer,
+    preLockedTaskIds: ReadonlySet<string> = new Set(),
+  ): Promise<StopRunningResult> {
+    const probe = await this.repo.findRunningTimer(userId, tx);
+    if (
+      probe?.taskId &&
+      !preLockedTaskIds.has(probe.taskId) &&
+      typeof this.repo.lockTask === 'function'
+    ) {
+      await this.repo.lockTask(tx, probe.taskId);
     }
+    if (typeof this.repo.lockUserTimer === 'function') await this.repo.lockUserTimer(tx, userId);
     const running = await this.repo.findRunningTimer(userId, tx);
-    if (!running?.startedAt) return false;
+    if (!running?.startedAt) return 'none';
+    if (
+      running.taskId &&
+      running.taskId !== probe?.taskId &&
+      !preLockedTaskIds.has(running.taskId) &&
+      typeof this.repo.lockTask === 'function'
+    ) {
+      await this.repo.lockTask(tx, running.taskId);
+    }
     const now = new Date();
-    // Округление честное, без принудительного минимума: пробежка <30 сек
-    // закрывается записью на 0 мин — след запуска в журнале есть, а
-    // фантомных минут в spent нет (10 старт-стопов по секунде ≠ +10 мин,
-    // вердикт владельца 24.10.2026). Гейт time_logged на spent>0 такая
-    // запись не откроет — клик туда-сюда «учёт времени» не имитирует.
-    // Пауза (#1049): полные секунды = накопленное прошлых сегментов + текущий
-    // сегмент; у paused-таймера текущий сегмент заморожен — только накопленное.
+    let taskNumber: number | undefined;
+    if (running.taskId && user) {
+      const visibleTask = await loadVisibleTaskInTx(
+        tx,
+        this.visDeps(),
+        user,
+        running.taskId,
+        viewer,
+      );
+      if (!visibleTask) {
+        const closed = await this.repo.closeTimer(tx, running.id, now, 0);
+        if (closed === false) return 'none';
+        await this.eventBus.emit(
+          tx,
+          TASK_EVENTS.TIMER_STOPPED,
+          { audience: [userId], entryId: running.id, userId, hidden: true },
+          { actorId: userId, aggregateType: 'task', aggregateId: running.taskId },
+        );
+        return 'stopped_hidden';
+      }
+      taskNumber = visibleTask.number;
+    }
     const minutes = timerMinutesOf(
       {
         startedAt: running.startedAt,
@@ -452,19 +377,13 @@ export class TimeService {
       now,
     );
     const closed = await this.repo.closeTimer(tx, running.id, now, minutes);
-    if (closed === false) return false;
+    if (closed === false) return 'none';
     if (running.taskId) {
-      const number = await this.tasks.numberOf(tx, running.taskId);
+      const number = taskNumber ?? (await this.tasks.numberOf(tx, running.taskId));
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TIMER_STOPPED,
-        {
-          taskId: running.taskId,
-          number,
-          audience: [userId],
-          entryId: running.id,
-          userId,
-        },
+        { taskId: running.taskId, number, audience: [userId], entryId: running.id, userId },
         { actorId: userId, aggregateType: 'task', aggregateId: running.taskId },
       );
       await this.logged(tx, userId, running.taskId, running.id, minutes, {
@@ -475,7 +394,44 @@ export class TimeService {
         entryUserId: userId,
       });
     }
-    return true;
+    return 'stopped';
+  }
+
+  private assertRemovable(
+    user: AuthUser,
+    entry: { userId: string; method: string; endedAt: Date | null },
+  ) {
+    if (entry.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
+      throw DomainException.forbidden('Only author can delete time entry');
+    }
+    if (isRunningTimer(entry)) {
+      throw DomainException.conflict('Running timer cannot be deleted, stop it first');
+    }
+  }
+
+  private deletedMeta(entry: {
+    date?: Date | null;
+    comment?: string | null;
+    method: string;
+    minutes: number;
+    userId: string;
+  }) {
+    return {
+      deleted: true,
+      ...(entry.date ? { date: entry.date.toISOString().slice(0, 10) } : {}),
+      comment: entry.comment ?? null,
+      method: (entry.method === 'timer' ? 'timer' : 'manual') as 'timer' | 'manual',
+      entryMinutes: entry.minutes,
+      entryUserId: entry.userId,
+    };
+  }
+
+  private visDeps() {
+    return { tasks: this.tasks, query: this.query, projects: this.projects };
+  }
+
+  private async resolveViewer(user: AuthUser): Promise<Viewer | undefined> {
+    return typeof this.query.viewer === 'function' ? this.query.viewer(user) : undefined;
   }
 
   private async assertCanLog(user: AuthUser, taskId: string) {

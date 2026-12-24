@@ -109,7 +109,9 @@ export class TaskChatReaderProvider implements TaskChatReader {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<boolean> {
-    const viewer = await this.viewers.resolve(user);
+    // Без 5-секундного кэша проектов (W3-01): отзыв участия в секретном проекте
+    // закрывает доступ к чату задачи и её файлам немедленно (0 мс).
+    const viewer = await this.viewers.resolve(user, { freshProjects: true });
     return this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
   }
 
@@ -316,16 +318,17 @@ export class TaskChatReaderProvider implements TaskChatReader {
     const visible = await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
     if (!visible) return 'forbidden';
     const restrictedTypeIds = new Set(await this.catalog.restrictedTaskTypeIds());
-    // Блокируем строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711).
+    // Блокируем проект и строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711, W3-06).
     return this.prisma.$transaction((tx) =>
       joinTaskAsObserverTx(
         tx,
         this.eventBus,
         taskId,
-        actor.id,
+        actor,
         restrictedTypeIds,
         expectedProjectId,
         this.projects,
+        this.catalog,
       ),
     );
   }

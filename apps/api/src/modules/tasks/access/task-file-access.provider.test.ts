@@ -217,4 +217,51 @@ describe('TaskFileAccess (#495, I-TF1/2/4/5)', () => {
       undefined,
     );
   });
+
+  it('учитывает nonPublicTaskTypeIds в isTextDenied, textDeniedFileIds и check (W3-25)', async () => {
+    const PRIVATE_TYPE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const PUBLIC_TYPE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const F_PRIV = '11111111-1111-4111-8111-111111111201';
+    const F_PUB = '11111111-1111-4111-8111-111111111202';
+
+    const privLink = { ...makeLink({ typeId: PRIVATE_TYPE }), fileId: F_PRIV };
+    const pubLink = { ...makeLink({ typeId: PUBLIC_TYPE }), fileId: F_PUB };
+    const attachments = {
+      findByFile: vi.fn(async (id: string) => (id === F_PRIV ? [privLink] : [pubLink])),
+      findAllByFileIdsForStorage: vi.fn(async () => [privLink, pubLink]),
+      findVisibleTaskIdsForFile: vi.fn(async () => [TASK_ID]),
+    };
+    const viewers = {
+      resolve: vi.fn(async ({ id, permissions }: { id: string; permissions: string[] }) => ({
+        id,
+        permissions,
+        subordinateIds: [],
+        visibleProjectIds: [],
+        hiddenProjectIds: [],
+      })),
+    };
+    const catalog = {
+      nonPublicTaskTypeIds: vi.fn(async () => [PRIVATE_TYPE]),
+    };
+    const access = new TaskFileAccess(
+      attachments as never,
+      viewers as never,
+      { supplement: vi.fn(async (r: Set<string>) => r) } as never,
+      { effectivePermissions: vi.fn(async () => []) } as never,
+      undefined,
+      undefined,
+      catalog as never,
+    );
+
+    expect(await access.textDeniedFileIds([F_PRIV, F_PUB])).toEqual(new Set([F_PRIV]));
+    expect(await access.isTextDenied(F_PRIV)).toBe(true);
+    expect(await access.check(F_PRIV, COEXEC_ID)).toMatchObject({
+      canView: true,
+      textDenied: true,
+    });
+    expect(await access.check(F_PUB, COEXEC_ID)).toMatchObject({
+      canView: true,
+      textDenied: false,
+    });
+  });
 });

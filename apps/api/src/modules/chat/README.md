@@ -111,6 +111,8 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 `UrgentPolicy`: remaining/limit/resetAt — скользящие сутки, старейшая
 отправка + 24ч — и groupMax).
 
+**Синхронный гейт доступа чатов задач (#1714):** все чтения и мутации сообщений, закрепов, реакций и пересылок в беседах `type = 'task'` (`messages/task-conversation-access.helper.ts`), а также проверка доступа к вложениям (`file-access/chat-file-access.provider.ts`) синхронно перепроверяют актуальную видимость задачи через `TASK_CHAT_READER.canView` (без 5-секундного кэша проектов), закрывая окно между отзывом участия в закрытом проекте и доставкой outbox.
+
 **Системные сообщения (`system/`, #733, #313, #495, #1676):** единый вид `kind = 'system'` со
 структурированным JSONB `payload` (`SystemBlock` в `@nodus/contracts`, 19 событий включая
 `task_files_changed` с пачками `files[]` и `task_deadline_soon` для напоминания за 1 рабочий день + исторический режим `legacy` при `payload = null`)

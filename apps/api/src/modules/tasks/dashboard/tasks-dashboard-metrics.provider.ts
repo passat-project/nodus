@@ -25,11 +25,10 @@ export async function resolveScopeProjectIds(
     const refs = await projectReader.refsFor(actor, [scopeContext.projectId]);
     return refs.map((r) => r.id);
   }
-  if (scopeContext.kind === 'portfolio' && scopeContext.portfolioId) {
-    if (projectReader.visibleProjectIdsInPortfolio) {
-      return projectReader.visibleProjectIdsInPortfolio(actor, scopeContext.portfolioId);
-    }
-    return null;
+  if (scopeContext.kind === 'portfolio') {
+    // Fail-closed: без `portfolioId` или реализации порта портфеля возвращаем пустую область.
+    if (!scopeContext.portfolioId || !projectReader.visibleProjectIdsInPortfolio) return [];
+    return projectReader.visibleProjectIdsInPortfolio(actor, scopeContext.portfolioId);
   }
   return null;
 }

@@ -126,4 +126,56 @@ describe('TaskConfidentialFilesHandler (#495)', () => {
     );
     expect(textPurger.purgeByFileIds).toHaveBeenCalledWith([FILE_ID]);
   });
+
+  it('task.type_changed: перевод в непубличный тип очищает OCR, в публичный — возвращает на OCR (W3-25)', async () => {
+    const PRIVATE_TYPE = '55555555-5555-4555-8555-555555555555';
+    const PUBLIC_TYPE = '66666666-6666-4666-8666-666666666666';
+    expect(TaskConfidentialFilesHandler.eventTypes).toContain(TASK_EVENTS.TYPE_CHANGED);
+
+    const textPurger = { purgeByFileIds: vi.fn(async () => 1) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    const findPressRecord = vi
+      .fn()
+      .mockResolvedValueOnce({
+        id: TASK_ID,
+        typeId: PRIVATE_TYPE,
+        deletedAt: null,
+        confidential: false,
+        projectId: null,
+      })
+      .mockResolvedValueOnce({
+        id: TASK_ID,
+        typeId: PUBLIC_TYPE,
+        deletedAt: null,
+        confidential: false,
+        projectId: null,
+      });
+    const handler = new TaskConfidentialFilesHandler(
+      { findFileIdsByTask: vi.fn(async () => [FILE_ID]) } as never,
+      { findPressRecord } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      eventBus as never,
+      { trash: vi.fn() } as never,
+      {
+        refs: vi.fn(async () => [{ id: FILE_ID, name: 'a.pdf', mime: 'application/pdf', size: 1 }]),
+      } as never,
+      textPurger as never,
+      undefined,
+      { nonPublicTaskTypeIds: vi.fn(async () => [PRIVATE_TYPE]) } as never,
+    );
+
+    await handler.handle(event(TASK_EVENTS.TYPE_CHANGED, { taskId: TASK_ID }));
+    expect(textPurger.purgeByFileIds).toHaveBeenCalledWith([FILE_ID]);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+
+    textPurger.purgeByFileIds.mockClear();
+    await handler.handle(event(TASK_EVENTS.TYPE_CHANGED, { taskId: TASK_ID }));
+    expect(textPurger.purgeByFileIds).not.toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      FILE_EVENTS.OCR_REQUESTED,
+      { fileId: FILE_ID, sourceKind: 'document' },
+      expect.any(Object),
+    );
+  });
 });

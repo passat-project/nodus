@@ -135,10 +135,11 @@ export class PressService {
       );
     }
 
-    // Личные эффекты сдачи — забота категории: задача пишет время участника и
+    // Личные эффекты сдачи — забота категории: задача пишет время участника
+    // (с заменой прежней записи при пересдаче после `returned`, W3-16) и
     // проверяет закреплённые сообщения/вложения итога; письмо их не имеет.
     const effects = host.submitEffects
-      ? await host.submitEffects(tx, record, user, input, form)
+      ? await host.submitEffects(tx, record, user, input, form, entry.timeEntryId)
       : { timeEntryId: null, fileCount: null };
     let result = pressEntryResultOf(input);
     // Результат мог быть сохранён в карточке до нажатия кнопки: пустое окно

@@ -14,7 +14,10 @@ import type {
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   FILE_OBJECT_READER,
@@ -120,12 +123,13 @@ export class TasksQueryService {
     return new Map(refs.map((ref) => [ref.id, ref]));
   }
 
-  /** Задача, видимая пользователю, или 404 (чужое = «не найдено», без утечки). */
-  async visibleRow(user: Pick<AuthUser, 'id' | 'permissions'>, id: string) {
+  /** Задача, видимая пользователю, или 404 (чужое = «не найдено», без утечки; поддерживает `tx`). */
+  async visibleRow(user: Pick<AuthUser, 'id' | 'permissions'>, id: string, tx?: TransactionClient) {
     const viewer = await this.viewer(user);
     const row = await this.repo.findOne(
       { AND: [{ id }, visibleTasksWhere(viewer, 'all')] },
       user.id,
+      tx,
     );
     if (!row) throw DomainException.notFound('Task not found');
     return row;
@@ -136,14 +140,15 @@ export class TasksQueryService {
     return this.reads.subtreeIds(id);
   }
 
-  /** Видимые пользователю id из набора — ОДНИМ запросом (#632, Р7). */
+  /** Видимые пользователю id из набора — ОДНИМ запросом (#632, Р7; поддерживает `tx`). */
   async visibleIdsAmong(
     user: Pick<AuthUser, 'id' | 'permissions'>,
     ids: readonly string[],
+    tx?: TransactionClient,
   ): Promise<string[]> {
     if (ids.length === 0) return [];
     const viewer = await this.viewer(user);
-    return this.reads.visibleIdsAmong([...ids], visibleTasksWhere(viewer, 'all'));
+    return this.reads.visibleIdsAmong([...ids], visibleTasksWhere(viewer, 'all'), tx);
   }
 
   async list(user: AuthUser, q: ListTasksQuery): Promise<Paginated<TaskListItem>> {

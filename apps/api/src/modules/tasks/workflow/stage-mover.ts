@@ -11,8 +11,9 @@ import type {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
-import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
+import { ALL_PROJECT_ROLES, filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
+import { stopOpenTimersForTaskUsers } from '../time/task-timer-stop.helper.js';
 
 export interface MovableTask {
   id: string;
@@ -75,6 +76,38 @@ export class StageMover {
       ...this.stateFields(task, target.systemState, now),
       ...(resultIssuedAt !== undefined ? { resultIssuedAt } : {}),
     });
+    // При закрытии задачи в секретном проекте внешние участники теряют доступ —
+    // останавливаем их открытые таймеры в той же транзакции (W3-20).
+    if (
+      target.systemState === 'closed' &&
+      task.projectId &&
+      this.projects &&
+      typeof tx.timeEntry?.findMany === 'function' &&
+      typeof this.projects.visibilityOf === 'function' &&
+      typeof this.projects.usersWithRoles === 'function'
+    ) {
+      const visibility = await this.projects.visibilityOf(task.projectId, tx);
+      if (visibility === 'secret') {
+        const projectMembers = new Set(
+          await this.projects.usersWithRoles(task.projectId, ALL_PROJECT_ROLES, tx),
+        );
+        const externalUsers = audienceIds(task).filter((uid) => !projectMembers.has(uid));
+        if (externalUsers.length > 0) {
+          await stopOpenTimersForTaskUsers(
+            tx,
+            {
+              eventBus: this.eventBus,
+              projects: this.projects,
+              alreadyLockedTask: true,
+              hidden: true,
+            },
+            task.id,
+            externalUsers,
+            actorId,
+          );
+        }
+      }
+    }
     // Точечный post-commit сброс кэша новых решающих (без thrashing всех 170 сотрудников и workflow_migration, #1616).
     if (meta.cause !== 'workflow_migration' && meta.deciderIds?.length) {
       invalidateAllTaskDecidersCaches(meta.deciderIds);

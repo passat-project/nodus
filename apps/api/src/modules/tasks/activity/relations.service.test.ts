@@ -5,45 +5,87 @@ import { RelationsService } from './relations.service.js';
 
 const TX = { tx: true };
 const USER = { id: 'alice', displayName: 'Алиса', permissions: [] } as unknown as AuthUser;
-const roster = (id: string, number: number, assigneeId: string) => ({
+const roster = (
+  id: string,
+  number: number,
+  assigneeId: string,
+  overrides: Record<string, unknown> = {},
+) => ({
   id,
   number,
+  title: `Задача ${number}`,
+  projectId: null as string | null,
+  systemState: 'in_progress',
+  confidential: false,
+  deletedAt: null as Date | null,
   creatorId: 'alice',
   assigneeId,
   participants: [],
+  ...overrides,
 });
 
-function setup(removed: { fromTaskId: string; toTaskId: string } | null) {
+function setup(
+  removed: { fromTaskId: string; toTaskId: string } | null,
+  opts: {
+    t1?: ReturnType<typeof roster>;
+    t2?: ReturnType<typeof roster>;
+    projects?: Record<string, unknown>;
+    projectRights?: { supplement: ReturnType<typeof vi.fn> };
+  } = {},
+) {
+  const row1 = opts.t1 ?? roster('t1', 7, 'bob');
+  const row2 = opts.t2 ?? roster('t2', 8, 'carol');
+  const byId = new Map([
+    [row1.id, row1],
+    [row2.id, row2],
+  ]);
+
   const repo = {
-    ensure: vi.fn(),
+    ensure: vi.fn().mockResolvedValue(true),
+    findOfTask: vi.fn().mockResolvedValue(removed),
     removeOfTask: vi.fn().mockResolvedValue(removed),
+    lockRelationsGraph: vi.fn().mockResolvedValue(undefined),
+    reachesByOrderKinds: vi.fn().mockResolvedValue(false),
     listOutgoing: vi.fn().mockResolvedValue([]),
     listIncoming: vi.fn().mockResolvedValue([]),
   };
-  const tasksRepo = { findLiveRoster: vi.fn().mockResolvedValue(roster('t2', 8, 'carol')) };
+  const tasksRepo = {
+    findLiveRoster: vi.fn().mockImplementation(async (id: string) => byId.get(id) ?? null),
+    findOne: vi.fn().mockImplementation(async (where: { AND: Array<{ id?: string }> }) => {
+      const id = where.AND[0]?.id;
+      return id ? (byId.get(id) ?? null) : null;
+    }),
+    lockMany: vi.fn().mockResolvedValue(undefined),
+  };
   const query = {
-    visibleRow: vi
-      .fn()
-      .mockImplementation((_u: unknown, id: string) =>
-        Promise.resolve(id === 't1' ? roster('t1', 7, 'bob') : roster('t2', 8, 'carol')),
-      ),
+    visibleRow: vi.fn().mockImplementation(async (_u: unknown, id: string) => {
+      const found = byId.get(id);
+      if (!found) throw new Error('not visible');
+      return found;
+    }),
     viewer: vi.fn().mockResolvedValue({
-      id: 'alice',
+      id: USER.id,
       permissions: [],
       subordinateIds: [],
       visibleProjectIds: [],
       hiddenProjectIds: [],
     }),
   };
+  const txRunner = {
+    run: vi.fn((fn: (tx: unknown) => unknown) => fn(TX)),
+    runRetryable: vi.fn((fn: (tx: unknown) => unknown) => fn(TX)),
+  };
   const eventBus = { emit: vi.fn() };
   const service = new RelationsService(
     repo as never,
     tasksRepo as never,
-    { run: (fn: (tx: unknown) => unknown) => fn(TX) } as never,
+    txRunner as never,
     eventBus as never,
     query as never,
+    opts.projects as never,
+    opts.projectRights as never,
   );
-  return { service, eventBus, tasksRepo };
+  return { service, eventBus, tasksRepo, repo, query, txRunner };
 }
 
 const emitted = (emit: ReturnType<typeof vi.fn>) =>
@@ -51,13 +93,84 @@ const emitted = (emit: ReturnType<typeof vi.fn>) =>
 
 describe('RelationsService', () => {
   it('связь: task.relation_changed по ОБЕИМ карточкам (своя аудитория у каждой)', async () => {
-    const { service, eventBus } = setup(null);
+    const { service, eventBus, tasksRepo } = setup(null);
     await service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never);
+    expect(tasksRepo.lockMany).toHaveBeenCalledWith(TX, ['t1', 't2']);
     expect(emitted(eventBus.emit)).toEqual([
       [TASK_EVENTS.RELATION_CHANGED, 't1'],
       [TASK_EVENTS.RELATION_CHANGED, 't2'],
     ]);
     expect(eventBus.emit.mock.calls[1]![2].audience).toEqual(['alice', 'carol']);
+  });
+
+  it('дубль / обратная пара (ensure=false) выходит БЕЗ эмиссии событий (W3-23)', async () => {
+    const { service, eventBus, repo } = setup(null);
+    repo.ensure.mockResolvedValueOnce(false);
+    await service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('запрещает добавлять связь, если нет canEdit на второй стороне (403, W3-23)', async () => {
+    const { service, repo } = setup(null, {
+      t2: roster('t2', 8, 'carol', { creatorId: 'dave' }),
+    });
+    await expect(
+      service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(repo.ensure).not.toHaveBeenCalled();
+  });
+
+  it('для blocks/precedes берёт lockRelationsGraph до lockMany и запрещает циклы (409, W3-23)', async () => {
+    const order: string[] = [];
+    const { service, repo, tasksRepo, eventBus } = setup(null);
+    repo.lockRelationsGraph.mockImplementation(async () => {
+      order.push('lockGraph');
+    });
+    tasksRepo.lockMany.mockImplementation(async () => {
+      order.push('lockMany');
+    });
+    repo.reachesByOrderKinds.mockResolvedValueOnce(true);
+
+    await expect(
+      service.add(USER, 't1', { toTaskId: 't2', kind: 'blocks' } as never),
+    ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+
+    expect(order).toEqual(['lockGraph', 'lockMany']);
+    expect(repo.reachesByOrderKinds).toHaveBeenCalledWith(TX, 't2', 't1');
+    expect(repo.ensure).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('руководитель проекта получает canEdit через TaskProjectRights.supplement в add и remove (W3-14)', async () => {
+    const manager = { id: 'pm', displayName: 'РП', permissions: [] } as unknown as AuthUser;
+    const projectRights = {
+      supplement: vi.fn(async (roles: Set<string>) => {
+        roles.add('creator');
+        return roles;
+      }),
+    };
+    const projects = {
+      knowledgeStates: vi
+        .fn()
+        .mockResolvedValue(new Map([['p1', { status: 'active', visibility: 'open', name: 'П' }]])),
+      visibilityOf: vi.fn().mockResolvedValue('open'),
+      usersWithRoles: vi.fn().mockResolvedValue(['pm']),
+    };
+    const { service, eventBus } = setup(
+      { fromTaskId: 't1', toTaskId: 't2' },
+      {
+        t1: roster('t1', 7, 'bob', { creatorId: 'other', projectId: 'p1' }),
+        t2: roster('t2', 8, 'carol', { creatorId: 'other', projectId: 'p1' }),
+        projects,
+        projectRights,
+      },
+    );
+
+    await service.add(manager, 't1', { toTaskId: 't2', kind: 'relates' } as never);
+    await service.remove(manager, 't1', 'r1');
+
+    expect(projectRights.supplement).toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalled();
   });
 
   it('снятие связи со стороны входящей — событие и второй карточке', async () => {
@@ -68,6 +181,20 @@ describe('RelationsService', () => {
       [TASK_EVENTS.RELATION_CHANGED, 't1'],
       [TASK_EVENTS.RELATION_CHANGED, 't2'],
     ]);
+  });
+
+  it('remove: если живая вторая сторона скрыта — 404 без удаления связи (W3-23)', async () => {
+    const { service, tasksRepo, repo, eventBus } = setup({ fromTaskId: 't1', toTaskId: 't2' });
+    tasksRepo.findOne.mockImplementation(async (where: { AND: Array<{ id?: string }> }) => {
+      const id = where.AND[0]?.id;
+      return id === 't1' ? roster('t1', 7, 'bob') : null;
+    });
+
+    await expect(service.remove(USER, 't1', 'r1')).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(repo.removeOfTask).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
   it('вторая сторона удалена — событие только своей карточке; нет связи — 404', async () => {
