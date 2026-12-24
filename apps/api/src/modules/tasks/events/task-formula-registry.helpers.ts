@@ -3,6 +3,7 @@ import type {
   TransactionClient,
   TransactionRunner,
 } from '../../../core/database/transaction-runner.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { TaskFormulaService } from '../tasks/task-formula.service.js';
 
 /** Размер транзакционной пачки пересчёта задач (укладывается << 10с). */
@@ -43,19 +44,18 @@ export async function recalcTaskHostsBatched(
   }
 }
 
-/** Возвращает ID ссылочных атрибутов указанного типа (`task` или `project`) для GIN-предиката `@>`. */
-async function resolveRefFieldIds(
-  txRunner: TransactionRunner,
+/**
+ * Возвращает ID ссылочных атрибутов указанного типа (`task` или `project`) через порт
+ * `CustomFieldRegistry` (I3 — без прямого SQL к `field_definitions`).
+ */
+export async function resolveRefFieldIdsFromRegistry(
+  customFields: CustomFieldRegistry | undefined,
   sourceKind: 'task' | 'project',
-  explicitIds?: readonly string[],
+  tx?: TransactionClient,
 ): Promise<string[]> {
-  if (explicitIds) return [...explicitIds];
-  const rows = await txRunner.read(
-    (tx) =>
-      tx.$queryRaw<{ id: string }[]>`
-      SELECT id::text AS id FROM field_definitions WHERE type = ${sourceKind}`,
-  );
-  return rows.map((row) => row.id);
+  if (!customFields || typeof customFields.definitions !== 'function') return [];
+  const definitions = await customFields.definitions({}, tx);
+  return definitions.filter((def) => def.type === sourceKind).map((def) => def.id);
 }
 
 /** Строит GIN-совместимый SQL-предикат `@>` для поиска ссылки на `sourceId` в `tasks.custom_fields`. */
@@ -137,7 +137,8 @@ export async function materializeTasksByTypeIds(
 
 /**
  * Рематериализует `default_formula` задач, связанных с задачей-источником (родитель или ссылка).
- * Поиск в `custom_fields` выполняется строго по GIN-предикату `@>` (без `jsonb_each`).
+ * Поиск в `custom_fields` выполняется строго по GIN-предикату `@>` (без `jsonb_each`);
+ * при отсутствии `refFieldIds` шаг по ссылкам безопасно пропускается без прямого SQL к `field_definitions` (I3).
  */
 export async function materializeTasksByTaskRef(
   txRunner: TransactionRunner,
@@ -165,24 +166,22 @@ export async function materializeTasksByTaskRef(
       seen,
     );
   }
-  if (refTypeIds.length > 0) {
-    const fieldIds = await resolveRefFieldIds(txRunner, 'task', refFieldIds);
-    if (fieldIds.length > 0) {
-      await runTaskRefKeyset(
-        txRunner,
-        formulas,
-        refTypeIds,
-        buildCustomFieldRefMatchSql(fieldIds, taskId),
-        actorId,
-        seen,
-      );
-    }
+  if (refTypeIds.length > 0 && refFieldIds && refFieldIds.length > 0) {
+    await runTaskRefKeyset(
+      txRunner,
+      formulas,
+      refTypeIds,
+      buildCustomFieldRefMatchSql(refFieldIds, taskId),
+      actorId,
+      seen,
+    );
   }
 }
 
 /**
  * Рематериализует `default_formula` задач проекта или задач со ссылкой на проект после смены видимости.
- * Поиск в `custom_fields` выполняется строго по GIN-предикату `@>` (без `jsonb_each`).
+ * Поиск в `custom_fields` выполняется строго по GIN-предикату `@>` (без `jsonb_each`);
+ * при отсутствии `refFieldIds` шаг по ссылкам безопасно пропускается без прямого SQL к `field_definitions` (I3).
  */
 export async function materializeTasksByProjectRef(
   txRunner: TransactionRunner,
@@ -202,13 +201,12 @@ export async function materializeTasksByProjectRef(
     actorId,
     seen,
   );
-  const fieldIds = await resolveRefFieldIds(txRunner, 'project', refFieldIds);
-  if (fieldIds.length > 0) {
+  if (refFieldIds && refFieldIds.length > 0) {
     await runTaskRefKeyset(
       txRunner,
       formulas,
       typeIds,
-      buildCustomFieldRefMatchSql(fieldIds, projectId),
+      buildCustomFieldRefMatchSql(refFieldIds, projectId),
       actorId,
       seen,
     );

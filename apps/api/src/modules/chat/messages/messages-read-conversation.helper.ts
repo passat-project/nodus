@@ -1,12 +1,31 @@
-import { CHAT_EVENTS, type ReadConversationResult } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  type ChatMessage,
+  type ListMessagesQuery,
+  type Paginated,
+  type ReadConversationResult,
+} from '@nodus/contracts';
+import { z } from 'zod';
 
 import type { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
+import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { ProjectChatReader, ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
-import type { ConversationsRepository } from '../conversations/conversations.repository.js';
+import type {
+  ConversationsRepository,
+  MemberRow,
+} from '../conversations/conversations.repository.js';
+import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
+import type { MessageDtoMapper } from './message-dto.mapper.js';
+import type { MessageRow } from './message-row.js';
 import type { MessagesReadStateRepository } from './messages-read-state.repository.js';
+import { isConfidentialConversation } from './messages-send-prepare.js';
 import type { MessagesRepository } from './messages.repository.js';
+import { warmMissingPreviews } from './preview-warmup.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -14,6 +33,110 @@ import {
 } from './task-conversation-access.helper.js';
 import type { ThreadParticipantsRepository } from './thread-participants.repository.js';
 import type { ThreadReadsRepository } from './thread-reads.repository.js';
+import type { ThumbnailQueue } from './thumbnail.queue.js';
+
+const messageCursorSchema = z.object({ s: z.number().int().positive() });
+
+/** Зависимости чтения страницы сообщений (вынесено из `MessagesService`, I5). */
+export interface ListMessagesDeps {
+  repo: MessagesRepository;
+  conversations: ConversationsRepository;
+  mapper: MessageDtoMapper;
+  thumbnailQueue: ThumbnailQueue;
+  projectChat: ProjectChatReader;
+  taskChat?: TaskChatReader;
+  letterChat?: LetterChatReader;
+  projectReader?: ProjectReader;
+}
+
+/**
+ * Страница ленты/треда (ASC в странице, курсор назад по seq) с проверкой членства,
+ * прав доступа к задаче, решающего, «Ленты» проекта и облачного ИИ-контекста.
+ */
+export async function executeListMessages(
+  deps: ListMessagesDeps,
+  actorOrUserId: string | TaskChatActor,
+  conversationId: string,
+  query: ListMessagesQuery,
+): Promise<Paginated<ChatMessage>> {
+  const actor = normalizeTaskChatActor(actorOrUserId);
+  const userId = actor.id;
+  const membership = await deps.conversations.findMembership(conversationId, userId);
+  if (membership) {
+    await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
+  } else {
+    const taskId = await deps.conversations.findTaskId(conversationId);
+    const decider =
+      taskId !== null && Boolean(deps.taskChat && (await deps.taskChat.isDecider(taskId, userId)));
+    if (!decider) {
+      const feedAccess = await checkProjectFeedAccess(
+        {
+          conversations: deps.conversations,
+          projects: deps.projectChat,
+          taskChat: deps.taskChat,
+          letterChat: deps.letterChat,
+        },
+        conversationId,
+        actor,
+      );
+      if (!feedAccess.allowed) throw DomainException.notFound('Conversation not found');
+    }
+  }
+  if (AiPrivacyContext.shouldExcludeConfidential()) {
+    const confidential = await isConfidentialConversation(
+      deps.conversations,
+      deps.letterChat,
+      deps.taskChat,
+      conversationId,
+      undefined,
+      deps.projectReader,
+    );
+    if (confidential) throw DomainException.notFound('Conversation not found');
+  }
+  const beforeSeq = query.cursor ? BigInt(decodeCursor(query.cursor, messageCursorSchema).s) : null;
+  const { rows, hasMore } = await deps.repo.listPage(conversationId, {
+    limit: query.limit,
+    beforeSeq,
+    threadRootId: query.threadRootId ?? null,
+  });
+  const [members, convMeta] = await Promise.all([
+    deps.conversations.listMembers([conversationId]),
+    typeof deps.conversations.findTypeAndPermissions === 'function'
+      ? deps.conversations.findTypeAndPermissions(conversationId)
+      : Promise.resolve(null),
+  ]);
+  const items = await deps.mapper.toDtos(rows, {
+    viewerId: userId,
+    members,
+    ...(convMeta?.type ? { conversationType: convMeta.type } : {}),
+  });
+  warmMissingPreviews(items, deps.thumbnailQueue);
+  const oldest = query.threadRootId ? rows.find((row) => row.id !== query.threadRootId) : rows[0];
+  return {
+    items,
+    nextCursor: hasMore && oldest ? encodeCursor({ s: Number(oldest.seq) }) : null,
+  };
+}
+
+/** Живые сообщения беседы по id для окна перехода (#380): только участник с правом чтения задачи. */
+export async function executeLookupMessages(
+  deps: Pick<ReadConversationDeps, 'repo' | 'conversations' | 'txRunner' | 'taskChat'>,
+  actorOrUserId: string | TaskChatActor,
+  conversationId: string,
+  messageIds: readonly string[],
+): Promise<{ messages: MessageRow[]; members: MemberRow[] }> {
+  const actor = normalizeTaskChatActor(actorOrUserId);
+  const userId = actor.id;
+  await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
+  return deps.txRunner.run(async (tx) => {
+    const membership = await deps.conversations.findMembership(conversationId, userId, tx);
+    if (!membership) throw DomainException.notFound('Conversation not found');
+    return {
+      messages: await deps.repo.findLiveByIdsInConversation(conversationId, messageIds, tx),
+      members: await deps.conversations.listMembers([conversationId], tx),
+    };
+  });
+}
 
 /** Зависимости транзакции квитанции прочтения (вынесено из `MessagesService`, I5). */
 export interface ReadConversationDeps {

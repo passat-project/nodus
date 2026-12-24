@@ -263,6 +263,22 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return checkTypeVisibleFor(this.types, this.membership, typeId, userId);
   }
 
+  /** Архивные типы задач (`archivedAt != null`), видимые пользователю по `config.access.view` (W3-29). */
+  async archivedVisibleTaskTypeIds(userId: string): Promise<string[]> {
+    const archived = await this.types.list('only', 'task');
+    if (archived.length === 0) return [];
+    const subject = await typeSubjectOf(this.membership, userId);
+    return archived
+      .filter(
+        (row) =>
+          typeAccessFor(
+            { config: normalizeTypeConfig(row.config), creatable: row.creatable },
+            subject,
+          ).canView,
+      )
+      .map((row) => row.id);
+  }
+
   /** Сопоставление id стадий задач со всеми id типов процессов их маршрута (1:N, включая архивные, #469). */
   taskTypeIdsByStageIds(stageIds: readonly string[]): Promise<Map<string, string[]>> {
     return mapTaskTypeIdsByStageIds(this.types, this.workflows, stageIds);

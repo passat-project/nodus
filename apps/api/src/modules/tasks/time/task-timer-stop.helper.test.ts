@@ -95,30 +95,46 @@ function setup(entry: Record<string, unknown> = {}) {
 }
 
 describe('W3-19 / W3-20 / W3-21 / W3-22: блокировки, скрытый таймер и TOCTOU', () => {
-  it('pause и resume вызывают lockUserTimer строго ДО findRunningTimerWithTaskInTx (W3-19)', async () => {
-    const orderPause: string[] = [];
-    const p = setup();
-    p.repo.lockUserTimer.mockImplementation(async () => {
-      orderPause.push('lockUserTimer');
-    });
-    p.repo.findRunningTimerWithTaskInTx.mockImplementation(async () => {
-      orderPause.push('findRunning');
-      return openTimer();
-    });
-    await p.service.pause(USER);
-    expect(orderPause).toEqual(['lockUserTimer', 'findRunning']);
+  it('pause и resume соблюдают tasks → lockUserTimer → findRunning и закрывают таймер при потере доступа (W3-19/W3-20)', async () => {
+    const runTracked = async (mode: 'pause' | 'resume', timer: ReturnType<typeof openTimer>) => {
+      const order: string[] = [];
+      const ctx = setup();
+      ctx.repo.lockTask.mockImplementation(async () => void order.push('lockTask'));
+      ctx.repo.lockUserTimer.mockImplementation(async () => void order.push('lockUserTimer'));
+      ctx.repo.findRunningTimerWithTaskInTx.mockImplementation(async () => {
+        order.push('findRunning');
+        return timer;
+      });
+      await ctx.service[mode](USER);
+      return order;
+    };
+    expect(await runTracked('pause', openTimer())).toEqual([
+      'findRunning',
+      'lockTask',
+      'lockUserTimer',
+      'findRunning',
+    ]);
+    expect(
+      await runTracked(
+        'resume',
+        openTimer({ pausedAt: new Date('2026-11-30T10:05:00Z'), accumulatedSeconds: 60 }),
+      ),
+    ).toEqual(['findRunning', 'lockTask', 'lockUserTimer', 'findRunning']);
 
-    const orderResume: string[] = [];
-    const r = setup();
-    r.repo.lockUserTimer.mockImplementation(async () => {
-      orderResume.push('lockUserTimer');
+    // При потере доступа к задаче pause закрывает таймер с 0 мин, эмитит hidden:true и бросает 409.
+    const revoked = setup();
+    revoked.repo.findRunningTimerWithTaskInTx.mockResolvedValue(openTimer());
+    revoked.tasks.findOne.mockResolvedValue(null);
+    await expect(revoked.service.pause(USER)).rejects.toMatchObject({
+      code: ErrorCode.TASK_TIMER_NOT_RUNNING,
     });
-    r.repo.findRunningTimerWithTaskInTx.mockImplementation(async () => {
-      orderResume.push('findRunning');
-      return openTimer({ pausedAt: new Date('2026-11-30T10:05:00Z'), accumulatedSeconds: 60 });
-    });
-    await r.service.resume(USER);
-    expect(orderResume).toEqual(['lockUserTimer', 'findRunning']);
+    expect(revoked.repo.closeTimer).toHaveBeenCalledWith(TX, 'e1', expect.any(Date), 0);
+    expect(revoked.eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      TASK_EVENTS.TIMER_STOPPED,
+      { audience: ['bob'], entryId: 'e1', userId: 'bob', hidden: true },
+      expect.anything(),
+    );
   });
 
   it('stop при невидимой задаче закрывает таймер с 0 мин, эмитит hidden:true и после tx бросает 409 (W3-20)', async () => {

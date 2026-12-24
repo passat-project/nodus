@@ -39,8 +39,16 @@ export function routeTaskEvent(
     if (isHiddenTimerStopped) {
       delete clean.taskId;
       delete clean.number;
+      // Явно собираем пакет без верхнеуровневого `actorId`, чтобы не раскрывать UUID инициатора.
+      primaryEnvelope = {
+        type: envelope.type,
+        payload: clean,
+        seq: envelope.seq,
+        ts: envelope.ts,
+      };
+    } else {
+      primaryEnvelope = { ...envelope, payload: clean };
     }
-    primaryEnvelope = { ...envelope, payload: clean };
   }
   emitToUsers(io, primaryEnvelope, [...primaryRecipients]);
 

@@ -307,10 +307,14 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           })
         ).slice(0, 200)
       : [];
-    // Держатели ролей кнопок нового статуса (#1416): для уведомления `task.stage_action`.
+    // Держатели ролей кнопок нового статуса (#1416): передаём `target.systemState`,
+    // чтобы при переходе в `closed` отсечь внешних участников секретного проекта.
     const roleActionUserIds =
       meta.cause !== 'workflow_migration' && meta.awaitingRoles?.length
-        ? (await this.peopleOfRoles(tx, taskId, meta.awaitingRoles)).slice(0, 200)
+        ? (await this.peopleOfRoles(tx, taskId, meta.awaitingRoles, target.systemState)).slice(
+            0,
+            200,
+          )
         : [];
     await this.mover.apply(tx, task, target, actorId, {
       ...meta,
@@ -361,6 +365,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     tx: TransactionClient,
     taskId: string,
     roles: readonly string[],
+    systemStateOverride?: string,
   ): Promise<string[]> {
     if (roles.length === 0) return [];
     const task = await this.tasks.findWithParticipants(taskId, tx);
@@ -373,7 +378,9 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     }
     if (ids.size === 0) return [];
     const active = await this.profiles.filterActiveUserIds([...ids], tx);
-    return filterActiveTaskAudience(this.projects, task, active, tx);
+    const effectiveTask =
+      systemStateOverride !== undefined ? { ...task, systemState: systemStateOverride } : task;
+    return filterActiveTaskAudience(this.projects, effectiveTask, active, tx);
   }
 
   /** Решающие `decider_in` задачи (#438): живые сотрудники с правом видеть задачу. */
@@ -427,7 +434,14 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
         tx,
       ),
     );
-    const activePending = pending.filter((entry) => visible.has(entry.userId));
+    // Конфиденциальную задачу видят только её прямые участники (#461): внешние участники
+    // сбора не должны попадать в `pressWaiting` и проекцию `task_action_holders`.
+    const confidentialAllowed = task.confidential ? new Set(audienceIds(task)) : null;
+    const activePending = pending.filter(
+      (entry) =>
+        visible.has(entry.userId) &&
+        (!confidentialAllowed || confidentialAllowed.has(entry.userId)),
+    );
     return (view.order === 'sequential' ? activePending.slice(0, 1) : activePending).map(
       (entry) => entry.userId,
     );

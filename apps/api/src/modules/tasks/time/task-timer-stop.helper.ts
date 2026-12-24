@@ -1,9 +1,6 @@
-import { ErrorCode, TASK_EVENTS, type AuthUser, type RunningTimer } from '@nodus/contracts';
+import { ErrorCode, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
-import type {
-  TransactionClient,
-  TransactionRunner,
-} from '../../../core/database/transaction-runner.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -14,7 +11,14 @@ import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import type { TasksQueryService } from '../tasks/tasks-query.service.js';
 import type { TasksRepository } from '../tasks/tasks.repository.js';
 import type { TimeEntriesRepository } from './time-entries.repository.js';
-import { elapsedSecondsOf, segmentSeconds, timerMinutesOf } from './timer-math.js';
+import {
+  buildRunningTimerDto,
+  runRetryableTx,
+  segmentSeconds,
+  timerMinutesOf,
+} from './timer-math.js';
+
+export { buildRunningTimerDto, runRetryableTx };
 
 /** Минимальный срез задачи, возвращаемый проверкой видимости внутри транзакции. */
 export interface VisibleTaskInTx {
@@ -37,36 +41,6 @@ export interface StopTaskTimersDeps {
   alreadyLockedTask?: boolean;
   hidden?: boolean;
   now?: Date;
-}
-
-/** Выполняет транзакцию с ретраем при deadlock/конфликте сериализации (с fallback для тестовых моков). */
-export function runRetryableTx<T>(
-  txRunner: Pick<TransactionRunner, 'run'> & Partial<Pick<TransactionRunner, 'runRetryable'>>,
-  fn: (tx: TransactionClient) => Promise<T>,
-): Promise<T> {
-  return typeof txRunner.runRetryable === 'function' ? txRunner.runRetryable(fn) : txRunner.run(fn);
-}
-
-/** Собирает DTO открытого таймера на момент ответа (`running` тикает до `now`, `paused` заморожен). */
-export function buildRunningTimerDto(
-  entry: {
-    id: string;
-    startedAt: Date;
-    pausedAt: Date | null;
-    accumulatedSeconds: number;
-    task: { id: string; number: number; title: string };
-  },
-  now: Date = new Date(),
-): RunningTimer {
-  return {
-    entryId: entry.id,
-    task: entry.task,
-    startedAt: entry.startedAt.toISOString(),
-    state: entry.pausedAt ? 'paused' : 'running',
-    accumulatedSeconds: entry.accumulatedSeconds,
-    pausedAt: entry.pausedAt?.toISOString() ?? null,
-    elapsedSeconds: elapsedSecondsOf(entry, now),
-  };
 }
 
 /**
@@ -126,17 +100,50 @@ export async function loadVisibleTaskInTx(
   }
 }
 
-/** Пауза/продолжение таймера пользователя внутри tx с `lockUserTimer` и ABA-сверкой. */
+/** Пауза/продолжение таймера пользователя внутри tx с `tasks → userTimer`,
+ *  проверкой актуального доступа (`loadVisibleTaskInTx`) и ABA-сверкой снимка. */
 export async function toggleUserTimerPauseInTx(
   tx: TransactionClient,
   repo: TimeEntriesRepository,
   eventBus: EventBus,
   userId: string,
   mode: 'pause' | 'resume',
+  access?: {
+    user: AuthUser;
+    visDeps: {
+      tasks?: Pick<TasksRepository, 'findOne'>;
+      query: Pick<TasksQueryService, 'visibleRow'> & Partial<Pick<TasksQueryService, 'viewer'>>;
+      projects?: ProjectReader;
+    };
+    viewer?: Viewer;
+  },
 ) {
+  const probe = await repo.findRunningTimerWithTaskInTx(tx, userId);
+  if (probe?.task?.id && typeof repo.lockTask === 'function') {
+    await repo.lockTask(tx, probe.task.id);
+  }
   if (typeof repo.lockUserTimer === 'function') await repo.lockUserTimer(tx, userId);
   const running = await repo.findRunningTimerWithTaskInTx(tx, userId);
   if (!running?.startedAt || !running.task) return null;
+  if (access) {
+    const visibleTask = await loadVisibleTaskInTx(
+      tx,
+      access.visDeps,
+      access.user,
+      running.task.id,
+      access.viewer,
+    );
+    if (!visibleTask) {
+      await repo.closeTimer(tx, running.id, new Date(), 0);
+      await eventBus.emit(
+        tx,
+        TASK_EVENTS.TIMER_STOPPED,
+        { audience: [userId], entryId: running.id, userId, hidden: true },
+        { actorId: userId, aggregateType: 'task', aggregateId: running.task.id },
+      );
+      return null;
+    }
+  }
   const { id, startedAt, pausedAt, accumulatedSeconds, task } = running;
   const notRunning = () =>
     new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FILE_EVENTS, PROJECT_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+import {
+  FILE_EVENTS,
+  PROJECT_EVENTS,
+  TASK_EVENTS,
+  WORKFLOW_EVENTS,
+  type DomainEvent,
+} from '@nodus/contracts';
 
 import { TaskConfidentialFilesHandler } from './task-confidential-files.handler.js';
 
@@ -177,5 +183,49 @@ describe('TaskConfidentialFilesHandler (#495)', () => {
       { fileId: FILE_ID, sourceKind: 'document' },
       expect.any(Object),
     );
+  });
+
+  it('workflow.type_updated: перевод типа задачи в непубличный очищает OCR вложений всех задач этого типа', async () => {
+    const PRIVATE_TYPE = '55555555-5555-4555-8555-555555555555';
+    const PUBLIC_TYPE = '66666666-6666-4666-8666-666666666666';
+    expect(TaskConfidentialFilesHandler.eventTypes).toContain(WORKFLOW_EVENTS.TYPE_UPDATED);
+
+    const findFileIdsByTaskType = vi.fn(async () => [FILE_ID]);
+    const textPurger = { purgeByFileIds: vi.fn(async () => 1) };
+    const handler = new TaskConfidentialFilesHandler(
+      { findFileIdsByTaskType } as never,
+      { findPressRecord: vi.fn() } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      { emit: vi.fn() } as never,
+      { trash: vi.fn() } as never,
+      { refs: vi.fn(async () => []) } as never,
+      textPurger as never,
+      undefined,
+      { nonPublicTaskTypeIds: vi.fn(async () => [PRIVATE_TYPE]) } as never,
+    );
+
+    // Правка имени типа не запускает чистку OCR.
+    await handler.handle(
+      event(WORKFLOW_EVENTS.TYPE_UPDATED, { typeId: PRIVATE_TYPE, fields: ['name'] }),
+    );
+    expect(findFileIdsByTaskType).not.toHaveBeenCalled();
+    expect(textPurger.purgeByFileIds).not.toHaveBeenCalled();
+
+    // Публичный тип при смене access также не чистит OCR.
+    await handler.handle(
+      event(WORKFLOW_EVENTS.TYPE_UPDATED, { typeId: PUBLIC_TYPE, fields: ['config.access'] }),
+    );
+    expect(findFileIdsByTaskType).not.toHaveBeenCalled();
+    expect(textPurger.purgeByFileIds).not.toHaveBeenCalled();
+
+    // Непубличный тип при смене config.access / config.taskVisibility зачищает OCR всех вложений задач типа.
+    await handler.handle(
+      event(WORKFLOW_EVENTS.TYPE_UPDATED, {
+        typeId: PRIVATE_TYPE,
+        fields: ['config.taskVisibility'],
+      }),
+    );
+    expect(findFileIdsByTaskType).toHaveBeenCalledWith(PRIVATE_TYPE);
+    expect(textPurger.purgeByFileIds).toHaveBeenCalledWith([FILE_ID]);
   });
 });

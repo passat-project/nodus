@@ -78,35 +78,8 @@ export class StageMover {
     });
     // При закрытии задачи в секретном проекте внешние участники теряют доступ —
     // останавливаем их открытые таймеры в той же транзакции (W3-20).
-    if (
-      target.systemState === 'closed' &&
-      task.projectId &&
-      this.projects &&
-      typeof tx.timeEntry?.findMany === 'function' &&
-      typeof this.projects.visibilityOf === 'function' &&
-      typeof this.projects.usersWithRoles === 'function'
-    ) {
-      const visibility = await this.projects.visibilityOf(task.projectId, tx);
-      if (visibility === 'secret') {
-        const projectMembers = new Set(
-          await this.projects.usersWithRoles(task.projectId, ALL_PROJECT_ROLES, tx),
-        );
-        const externalUsers = audienceIds(task).filter((uid) => !projectMembers.has(uid));
-        if (externalUsers.length > 0) {
-          await stopOpenTimersForTaskUsers(
-            tx,
-            {
-              eventBus: this.eventBus,
-              projects: this.projects,
-              alreadyLockedTask: true,
-              hidden: true,
-            },
-            task.id,
-            externalUsers,
-            actorId,
-          );
-        }
-      }
+    if (target.systemState === 'closed') {
+      await this.stopExternalSecretProjectTimers(tx, task, actorId);
     }
     // Точечный post-commit сброс кэша новых решающих (без thrashing всех 170 сотрудников и workflow_migration, #1616).
     if (meta.cause !== 'workflow_migration' && meta.deciderIds?.length) {
@@ -201,7 +174,49 @@ export class StageMover {
   async restate(tx: TransactionClient, task: MovableTask, systemState: string): Promise<void> {
     if (task.systemState === systemState) return;
     await this.tasks.setState(tx, task.id, this.stateFields(task, systemState));
+    if (systemState === 'closed') {
+      await this.stopExternalSecretProjectTimers(tx, task, null);
+    }
     await this.afterStateChange(tx, task, systemState, null);
+  }
+
+  /** Останавливает открытые таймеры всех внешних (не входящих в секретный проект) пользователей
+   *  по фактическим записям `time_entries` при переводе задачи в `closed` (`apply` и `restate`, W3-20). */
+  private async stopExternalSecretProjectTimers(
+    tx: TransactionClient,
+    task: MovableTask,
+    actorId: string | null,
+  ): Promise<void> {
+    if (
+      !task.projectId ||
+      !this.projects ||
+      typeof tx.timeEntry?.findMany !== 'function' ||
+      typeof this.projects.visibilityOf !== 'function' ||
+      typeof this.projects.usersWithRoles !== 'function'
+    ) {
+      return;
+    }
+    const visibility = await this.projects.visibilityOf(task.projectId, tx);
+    if (visibility === 'open') return;
+    const openTimers = await tx.timeEntry.findMany({
+      where: { taskId: task.id, method: 'timer', endedAt: null },
+      select: { userId: true },
+    });
+    if (openTimers.length === 0) return;
+    const projectMembers = new Set(
+      await this.projects.usersWithRoles(task.projectId, ALL_PROJECT_ROLES, tx),
+    );
+    const externalUsers = [...new Set(openTimers.map((entry) => entry.userId))].filter(
+      (uid) => !projectMembers.has(uid),
+    );
+    if (externalUsers.length === 0) return;
+    await stopOpenTimersForTaskUsers(
+      tx,
+      { eventBus: this.eventBus, projects: this.projects, alreadyLockedTask: true, hidden: true },
+      task.id,
+      externalUsers,
+      actorId,
+    );
   }
 
   /** completedAt — момент входа в «Итог»: ставится при входе, сохраняется

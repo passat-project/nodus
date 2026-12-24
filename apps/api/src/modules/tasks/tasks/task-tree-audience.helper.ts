@@ -56,16 +56,29 @@ export async function syncTaskTimeEntriesProject(
   await tx.timeEntry.updateMany({ where: { taskId }, data: { projectId } });
 }
 
-/** Останавливает все открытые таймеры мягко удалённой задачи (#1454), чтобы они не
- *  продолжали тикать невидимо и не дописывали фантомные часы при следующем старте. */
+/** Останавливает все открытые таймеры мягко удалённой задачи (#1454) под `userTimer`
+ *  в порядке `userId ASC` и с CAS `endedAt: null`, чтобы исключить гонки с pause/resume/stop. */
 export async function stopTaskRunningTimers(
   tx: TransactionClient,
   taskId: string,
   now: Date,
 ): Promise<{ id: string; userId: string }[]> {
-  const running = await tx.timeEntry.findMany({
+  const candidates = await tx.timeEntry.findMany({
     where: { taskId, method: 'timer', endedAt: null },
+    select: { id: true, userId: true },
+    orderBy: [{ userId: 'asc' }, { id: 'asc' }],
+  });
+  if (candidates.length === 0) return [];
+  const userIds = [...new Set(candidates.map((entry) => entry.userId))].sort();
+  if (typeof tx.$executeRaw === 'function') {
+    for (const userId of userIds) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nodus:timer:' || ${userId}))`;
+    }
+  }
+  const running = await tx.timeEntry.findMany({
+    where: { taskId, userId: { in: userIds }, method: 'timer', endedAt: null },
     select: { id: true, userId: true, startedAt: true, pausedAt: true, accumulatedSeconds: true },
+    orderBy: [{ userId: 'asc' }, { id: 'asc' }],
   });
   const stopped: { id: string; userId: string }[] = [];
   for (const entry of running) {
@@ -79,11 +92,19 @@ export async function stopTaskRunningTimers(
           now,
         )
       : 0;
-    await tx.timeEntry.update({
-      where: { id: entry.id },
-      data: { endedAt: now, pausedAt: null, minutes },
-    });
-    stopped.push({ id: entry.id, userId: entry.userId });
+    if (typeof tx.timeEntry.updateMany === 'function') {
+      const updated = await tx.timeEntry.updateMany({
+        where: { id: entry.id, endedAt: null },
+        data: { endedAt: now, pausedAt: null, minutes },
+      });
+      if (updated.count === 1) stopped.push({ id: entry.id, userId: entry.userId });
+    } else {
+      await tx.timeEntry.update({
+        where: { id: entry.id },
+        data: { endedAt: now, pausedAt: null, minutes },
+      });
+      stopped.push({ id: entry.id, userId: entry.userId });
+    }
   }
   return stopped;
 }

@@ -158,19 +158,21 @@ export class TaskTypeChangeService {
         },
         tx,
       );
-      // Берём FOR SHARE на маршруте и перечитываем стадию в той же транзакции:
-      // сериализует смену типа с параллельной публикацией (без записи в архивную стадию).
+      // Берём FOR SHARE на маршруте и перечитываем стадию и список стадий в той же tx:
+      // сериализует смену типа с параллельной публикацией (без записи в архивную/выданную стадию).
       const freshTarget = this.catalog.lockWorkflowAndStage
         ? await this.catalog.lockWorkflowAndStage(tx, workflowId, stageId, false)
         : await this.catalog.findLiveStage(stageId, tx);
       if (!freshTarget) throw DomainException.notFound('Stage not found');
-      assertOpenNonIssuedTargetStage(freshTarget, workflowId, stages);
-      // Применяем политику целевого типа: пресеты, обязательность полей и замки (W3-02).
+      const freshStages = await this.catalog.liveStages(workflowId, tx);
+      assertOpenNonIssuedTargetStage(freshTarget, workflowId, freshStages);
+      // Применяем политику целевого типа: пресеты, обязательность полей и замки внутри tx (W3-02).
       const { updateData: policyPatch, nextCustomFields } = await resolveTargetTypePolicyPatch(
         nextType,
         task,
         user.id,
         this.policy,
+        tx,
       );
       // Смена типа на тип с «при создании» (#630): место счёта проверяется
       // ДО мутации; нет папки/проекта — 409, тип не меняется.
@@ -196,7 +198,7 @@ export class TaskTypeChangeService {
       // Статус есть и в новом маршруте — стадия не меняется (без шума событий).
       if (freshTarget.id !== task.stageId) {
         const isResultIssued = buildStageFlagIndex(
-          stages.map((s) => ({
+          freshStages.map((s) => ({
             id: s.id,
             workflowId,
             sortOrder: s.sortOrder,

@@ -7,6 +7,7 @@ import {
   checkProjectFeedAccess,
   type ProjectFeedViewerActor,
 } from '../conversations/project-feed-access.helper.js';
+import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 
 /** Зависимости проверки read-доступа к витрине и медиа-галерее беседы. */
 export interface VaultReadAccessDeps {
@@ -36,7 +37,15 @@ export async function resolveVaultReadAccess(
       ? { id: actorOrUserId, permissions: [] as readonly string[] }
       : actorOrUserId;
   const membership = await deps.conversations.findMembership(conversationId, actor.id);
-  if (membership) return { canForward: true };
+  if (membership) {
+    // Синхронная проверка видимости задачи для бесед `type === 'task'` (#1714).
+    if (
+      !(await canViewTaskConversation(deps.conversations, deps.taskChat, conversationId, actor))
+    ) {
+      throw DomainException.notFound('Conversation not found');
+    }
+    return { canForward: true };
+  }
 
   const taskId = await deps.conversations.findTaskId?.(conversationId);
   if (taskId != null && deps.taskChat && (await deps.taskChat.isDecider(taskId, actor.id))) {

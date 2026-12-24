@@ -131,6 +131,7 @@ export async function cascadeSubtasksNodeMove(
       : new Map<string, { readOnlyFields?: readonly string[] }>();
 
   const visibleSet = ctx?.visibleIds ? new Set(await ctx.visibleIds(ids)) : null;
+  const checkedScopes = new Set<string>();
 
   for (const child of descendants) {
     if (ctx) {
@@ -173,10 +174,15 @@ export async function cascadeSubtasksNodeMove(
         }
       }
     }
-    await scope.assertChange(
-      { typeId: child.typeId, projectId: child.projectId, nodeId: child.nodeId },
-      { nodeId: nextNodeId },
-    );
+    const scopeKey = `${child.typeId}:${child.projectId ?? ''}:${child.nodeId ?? ''}`;
+    if (!checkedScopes.has(scopeKey)) {
+      await scope.assertChange(
+        { typeId: child.typeId, projectId: child.projectId, nodeId: child.nodeId },
+        { nodeId: nextNodeId },
+        tx,
+      );
+      checkedScopes.add(scopeKey);
+    }
   }
   await repo.updateNodesBulk(tx, ids, nextNodeId);
   if (ctx?.emitMoved) {

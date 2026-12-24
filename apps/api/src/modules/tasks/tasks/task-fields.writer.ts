@@ -33,6 +33,7 @@ import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
 import {
   applyBasicTaskPatchFields,
   assertChangedTaskDatesValid,
+  assertValidParentLinkInTx,
   emitTaskFieldWriteEvents,
 } from './task-fields-writer.helper.js';
 import { emitTaskStageReorder } from './task-updated-payload.helper.js';
@@ -161,16 +162,18 @@ export class TaskFieldsWriter {
         throw DomainException.conflict('Task parent changed concurrently');
       }
     }
-    if (patch.parentId) {
-      if (typeof this.repo.findPressRecord === 'function') {
-        const parentRow = await this.repo.findPressRecord(patch.parentId, tx);
-        if (!parentRow || parentRow.deletedAt != null) {
-          throw DomainException.notFound('Parent task not found');
-        }
-      }
-      if (await this.repo.isDescendant(tx, row.id, patch.parentId)) {
-        throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Parent is a descendant');
-      }
+    const effectiveParentId = patch.parentId !== undefined ? patch.parentId : before.parentId;
+    if ((reparent || projectChanged) && effectiveParentId) {
+      await assertValidParentLinkInTx({
+        tx,
+        repo: this.repo,
+        projects: this.projects,
+        taskId: row.id,
+        beforeConfidential: Boolean(before.confidential),
+        effectiveParentId,
+        effectiveProjectId,
+        explicitParentId: patch.parentId,
+      });
     }
     // Узел структуры (#467): валидна привязка только к ЭФФЕКТИВНОМУ проекту
     // патча. Совмещённый PATCH projectId+nodeId не должен валидировать узел

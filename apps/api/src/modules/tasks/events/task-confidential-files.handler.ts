@@ -3,6 +3,7 @@ import {
   FILE_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
+  WORKFLOW_EVENTS,
   type DomainEvent,
   type DomainEventHandler,
   type ProjectUpdatedPayload,
@@ -38,7 +39,10 @@ import { TasksRepository } from '../tasks/tasks.repository.js';
  *   при приватности очищает OCR/кэш текста через `FILE_TEXT_PURGER`, при выходе из приватности
  *   ставит живые файлы обратно на OCR событием `file.ocr_requested` (форматы фильтрует `files`, I6);
  * - на `project.updated` при смене `visibility`: если проект стал секретным (fail-closed),
- *   очищает OCR/кэш текста вложений всех задач этого проекта (ADR-0050).
+ *   очищает OCR/кэш текста вложений всех задач этого проекта (ADR-0050);
+ * - на `workflow.type_updated` при смене `config.access` / `config.taskVisibility` /
+ *   `taskVisibility`: если тип задачи вошёл в непубличные (`nonPublicTaskTypeIds`),
+ *   очищает OCR/кэш текста вложений всех задач этого типа.
  */
 @Injectable()
 export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<string, unknown>> {
@@ -47,6 +51,7 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
     TASK_EVENTS.UPDATED,
     TASK_EVENTS.TYPE_CHANGED,
     PROJECT_EVENTS.UPDATED,
+    WORKFLOW_EVENTS.TYPE_UPDATED,
   ] as const;
 
   constructor(
@@ -68,6 +73,20 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
       const fields = Array.isArray(payload?.fields) ? payload.fields : [];
       if (!projectId || !fields.includes('visibility')) return;
       await this.onProjectVisibilityChanged(projectId);
+      return;
+    }
+
+    if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) {
+      const typeId = typeof event.payload?.typeId === 'string' ? event.payload.typeId : null;
+      const fields = Array.isArray(event.payload?.fields) ? event.payload.fields : [];
+      const visibilityChanged = fields.some(
+        (field) =>
+          field === 'config.access' ||
+          field === 'config.taskVisibility' ||
+          field === 'taskVisibility',
+      );
+      if (!typeId || !visibilityChanged) return;
+      await this.onTaskTypeVisibilityChanged(typeId);
       return;
     }
 
@@ -96,6 +115,15 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
     const isSecret = await isProjectSecretFailClosed(this.projects, projectId);
     if (!isSecret) return;
     const fileIds = await this.attachments.findFileIdsByProject(projectId);
+    if (fileIds.length === 0) return;
+    await this.textPurger.purgeByFileIds(fileIds);
+  }
+
+  /** Очищает OCR-текст вложений всех задач типа, если тип переведён в непубличный. */
+  private async onTaskTypeVisibilityChanged(typeId: string): Promise<void> {
+    const nonPublicTypeIds = await this.loadNonPublicTypeIds();
+    if (!nonPublicTypeIds.has(typeId)) return;
+    const fileIds = await this.attachments.findFileIdsByTaskType(typeId);
     if (fileIds.length === 0) return;
     await this.textPurger.purgeByFileIds(fileIds);
   }

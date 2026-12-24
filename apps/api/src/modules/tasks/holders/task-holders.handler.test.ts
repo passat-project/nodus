@@ -220,7 +220,8 @@ describe('TaskHoldersDirectoryHandler (#438)', () => {
 });
 
 describe('TaskHoldersProjectHandler (#438)', () => {
-  it('пересчитывает задачи проекта при смене состава/ролей проекта', async () => {
+  it('пересчитывает задачи проекта при смене состава/ролей проекта и пропускает шумовые поля project.updated', async () => {
+    const cacheSpy = vi.spyOn(taskDecidersModule, 'invalidateAllTaskDecidersCaches');
     const { txRunner, holders, repo } = makeDeps();
     repo.liveByProjectPage.mockResolvedValueOnce([{ id: TASK_1 }]);
     const handler = new TaskHoldersProjectHandler(
@@ -234,5 +235,28 @@ describe('TaskHoldersProjectHandler (#438)', () => {
 
     await handler.handle(ev(PROJECT_EVENTS.UPDATED, { projectId: 'invalid' }));
     expect(holders.recompute).toHaveBeenCalledTimes(1);
+
+    // Шумовые поля (name, description, color) не пересчитывают задачи и не сбрасывают кэш решающих.
+    cacheSpy.mockClear();
+    await handler.handle(
+      ev(PROJECT_EVENTS.UPDATED, { projectId: PROJ_ID, fields: ['name', 'description', 'color'] }),
+    );
+    expect(repo.liveByProjectPage).toHaveBeenCalledTimes(1);
+    expect(cacheSpy).not.toHaveBeenCalled();
+
+    // Значимое поле (visibility) запускает пересчёт и сбрасывает кэш.
+    repo.liveByProjectPage.mockResolvedValueOnce([{ id: TASK_2 }]);
+    await handler.handle(
+      ev(PROJECT_EVENTS.UPDATED, { projectId: PROJ_ID, fields: ['name', 'visibility'] }),
+    );
+    expect(cacheSpy).toHaveBeenCalledTimes(1);
+    expect(holders.recompute).toHaveBeenCalledWith(expect.anything(), TASK_2);
+
+    // Отсутствие fields — безопасный фолбэк с пересчётом.
+    repo.liveByProjectPage.mockResolvedValueOnce([{ id: TASK_1 }]);
+    await handler.handle(ev(PROJECT_EVENTS.UPDATED, { projectId: PROJ_ID }));
+    expect(cacheSpy).toHaveBeenCalledTimes(2);
+    expect(holders.recompute).toHaveBeenCalledTimes(3);
+    cacheSpy.mockRestore();
   });
 });

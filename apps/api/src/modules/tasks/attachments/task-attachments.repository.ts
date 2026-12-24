@@ -130,6 +130,15 @@ export class TaskAttachmentsRepository {
     return [...new Set(rows.map((row) => row.fileId))];
   }
 
+  /** Все `fileId` вложений задач указанного типа (чистка OCR при переводе типа задачи в непубличный). */
+  async findFileIdsByTaskType(typeId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await this.client(tx).taskAttachment.findMany({
+      where: { task: { typeId } },
+      select: { fileId: true },
+    });
+    return [...new Set(rows.map((row) => row.fileId))];
+  }
+
   /**
    * Все привязки к файлу (включая `detached_at != null`) для `TaskFileAccess.check`:
    * позволяет ветировать доступ поверх `FileObject.ownerId` даже после открепления и восстановления из корзины.

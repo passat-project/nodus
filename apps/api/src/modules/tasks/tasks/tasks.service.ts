@@ -19,6 +19,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
+import type { Viewer } from '../access/task-visibility.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -60,6 +61,7 @@ import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { DuplicateTaskSourceError, TasksRepository } from './tasks.repository.js';
+import { runTaskTx } from './task-lock.helper.js';
 import { finalizeSoftDeleteInTx } from './task-tree-audience.helper.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
@@ -106,8 +108,13 @@ export class TasksService {
   /** Подзадача/перепривязка: родителя правят только те, кто может править
    *  его самого (с учётом руководства проекта `projectRights`, W3-14; наблюдатель
    *  не блокирует чужую задачу гейтом «нет открытых подзадач» — #37). */
-  async assertCanEditParent(user: AuthUser, parentId: string, tx?: TransactionClient) {
-    const parent = await this.query.visibleRow(user, parentId, tx);
+  async assertCanEditParent(
+    user: AuthUser,
+    parentId: string,
+    tx?: TransactionClient,
+    preResolvedViewer?: Viewer,
+  ) {
+    const parent = await this.query.visibleRow(user, parentId, tx, preResolvedViewer);
     const roles = await this.projectRights.supplement(
       actorRoles(parent, user.id),
       user.id,
@@ -259,7 +266,7 @@ export class TasksService {
     if (!taskAccess(roles, user.permissions).canDelete) {
       throw DomainException.forbidden('Only creator can delete task');
     }
-    await this.txRunner.run(async (tx) => {
+    await runTaskTx(this.txRunner, async (tx) => {
       // Единый порядок блокировок (#541, W3-13): проект → дерево → задача.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
       // Дети поднимаются к ближайшему ЖИВОМУ предку (родитель мог быть мягко

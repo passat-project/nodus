@@ -168,4 +168,63 @@ describe('TaskChatReaderProvider.canInviteObservers (#440)', () => {
     expect(await providerEnabled.deciderTaskIds(CREATOR)).toEqual([TASK_ID]);
     expect(deciders.taskIdsFor).toHaveBeenCalledWith(CREATOR);
   });
+
+  it('canView и canViewMany: с prisma идут через fast-path без viewers.resolve, без prisma — фолбэк с freshProjects: true (#1714)', async () => {
+    const prisma = {
+      task: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: TASK_ID,
+            deletedAt: null,
+            projectId: null,
+            confidential: false,
+            systemState: 'open',
+            typeId: 'type-1',
+            creatorId: CREATOR,
+            assigneeId: ASSIGNEE,
+            participants: [],
+          },
+        ]),
+      },
+    };
+    const viewers = { resolve: vi.fn() };
+    const reads = { isVisible: vi.fn(), visibleIds: vi.fn() };
+    const withPrisma = new TaskChatReaderProvider(
+      reads as never,
+      {} as never,
+      viewers as never,
+      {} as never,
+      prisma as never,
+    );
+    expect(await withPrisma.canView(TASK_ID, { id: CREATOR, permissions: [] })).toBe(true);
+    expect(viewers.resolve).not.toHaveBeenCalled();
+
+    // Без prisma: совместимость с unit-моками через freshProjects: true.
+    const viewersFallback = {
+      resolve: vi.fn().mockResolvedValue({
+        id: CREATOR,
+        permissions: [],
+        subordinateIds: [],
+        visibleProjectIds: [],
+        hiddenProjectIds: [],
+      }),
+    };
+    const readsFallback = {
+      isVisible: vi.fn().mockResolvedValue(true),
+      visibleIds: vi.fn().mockResolvedValue([TASK_ID]),
+    };
+    const withoutPrisma = new TaskChatReaderProvider(
+      readsFallback as never,
+      {} as never,
+      viewersFallback as never,
+      {} as never,
+    );
+    expect(await withoutPrisma.canView(TASK_ID, { id: CREATOR, permissions: [] })).toBe(true);
+    expect(viewersFallback.resolve).toHaveBeenCalledWith(
+      { id: CREATOR, permissions: [] },
+      { freshProjects: true },
+    );
+    const batch = await withoutPrisma.canViewMany([TASK_ID], { id: CREATOR, permissions: [] });
+    expect([...batch]).toEqual([TASK_ID]);
+  });
 });

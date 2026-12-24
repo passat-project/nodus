@@ -120,7 +120,8 @@ export class ChatFileAccess implements FileAccessContributor {
 
   /**
    * Синхронно перепроверяет видимость задач для бесед `type === 'task'` (#1714):
-   * возвращает идентификаторы задач, для которых `TASK_CHAT_READER.canView` дал отказ.
+   * возвращает идентификаторы задач, для которых `TASK_CHAT_READER` дал отказ.
+   * При отсутствии порта (`canViewMany` и `canView`) действует fail-closed.
    */
   private async findDeniedTaskIds(
     memberConversations: readonly ChatFileConversationRow[],
@@ -136,17 +137,28 @@ export class ChatFileAccess implements FileAccessContributor {
     ];
     if (taskIds.length === 0) return denied;
     const taskChat = this.resolveTaskChat();
-    if (typeof taskChat?.canView !== 'function') return denied;
+    const hasCanViewMany = typeof taskChat?.canViewMany === 'function';
+    const hasCanView = typeof taskChat?.canView === 'function';
+    // Fail-closed: без доступного read-порта задач запрещаем доступ ко всем задачам пачки.
+    if (!hasCanViewMany && !hasCanView) return new Set(taskIds);
     const roles = this.resolveRoles();
     const permissions =
       typeof roles?.effectivePermissions === 'function'
         ? await roles.effectivePermissions(userId, undefined, { fresh: true })
         : [];
     const actor = { id: userId, permissions };
-    for (const taskId of taskIds) {
-      if (!(await taskChat.canView(taskId, actor))) {
-        denied.add(taskId);
+    if (hasCanViewMany) {
+      const visible = await taskChat.canViewMany!(taskIds, actor);
+      for (const taskId of taskIds) {
+        if (!visible.has(taskId)) denied.add(taskId);
       }
+      return denied;
+    }
+    const results = await Promise.all(
+      taskIds.map(async (taskId) => ({ taskId, ok: await taskChat.canView!(taskId, actor) })),
+    );
+    for (const { taskId, ok } of results) {
+      if (!ok) denied.add(taskId);
     }
     return denied;
   }

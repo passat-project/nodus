@@ -29,7 +29,19 @@ import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service
 const BATCH_SIZE = 25;
 
 const taskEventSchema = z.object({ taskId: z.uuid() });
-const projectEventSchema = z.object({ projectId: z.uuid() });
+const projectEventSchema = z.object({
+  projectId: z.uuid(),
+  fields: z.array(z.string()).optional(),
+});
+
+/** Поля проекта, изменение которых влияет на доступ, видимость или роли решающих задач. */
+const PROJECT_HOLDERS_RELEVANT_FIELDS = new Set([
+  'visibility',
+  'managerId',
+  'assistantIds',
+  'participantIds',
+  'status',
+]);
 const userUpdatedSchema = z.object({
   userId: z.uuid(),
   changedFields: z.array(z.string()).optional(),
@@ -265,6 +277,14 @@ export class TaskHoldersProjectHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectEventSchema.safeParse(event.payload);
     if (!parsed.success) return;
+    // Шумовые правки проекта (название, описание, цвет и т.п.) не влияют на держателей и кэш решающих.
+    if (
+      event.type === PROJECT_EVENTS.UPDATED &&
+      parsed.data.fields !== undefined &&
+      !parsed.data.fields.some((field) => PROJECT_HOLDERS_RELEVANT_FIELDS.has(field))
+    ) {
+      return;
+    }
     invalidateAllTaskDecidersCaches();
     let afterId: string | null = null;
     for (;;) {

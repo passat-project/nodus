@@ -13,6 +13,7 @@ import {
   materializeTasksByProjectRef,
   materializeTasksByTaskRef,
   recalcTaskHostsBatched,
+  resolveRefFieldIdsFromRegistry,
 } from './task-formula-registry.helpers.js';
 
 const TASK_1 = '11111111-1111-4111-8111-111111111111';
@@ -153,5 +154,59 @@ describe('task-formula-registry.helpers: GIN @> без jsonb_each и батчи 
     );
     expect(txRunner.runRetryable).toHaveBeenCalledTimes(4);
     expect(formulas.recalcCells).toHaveBeenCalledTimes(27);
+  });
+
+  it('без refFieldIds не делает прямой SQL к field_definitions, а resolveRefFieldIdsFromRegistry читает через порт (I3)', async () => {
+    const queries: { sql: string; values: unknown[] }[] = [];
+    const tx = {
+      $queryRaw: vi.fn((first: unknown, ...rest: unknown[]) => {
+        queries.push(captureRaw(first, ...rest));
+        return Promise.resolve([]);
+      }),
+    };
+    const txRunner = {
+      read: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+      runRetryable: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+      run: vi.fn(),
+    };
+    const formulas = {
+      materializeBindings: vi.fn(async () => undefined),
+      recalcCells: vi.fn(async () => undefined),
+    };
+
+    await materializeTasksByTaskRef(
+      txRunner as never,
+      formulas as never,
+      [],
+      [TYPE_1],
+      TASK_1,
+      null,
+    );
+    await materializeTasksByProjectRef(
+      txRunner as never,
+      formulas as never,
+      [TYPE_1],
+      PROJ_1,
+      null,
+    );
+
+    const allSql = queries.map((q) => q.sql).join('\n');
+    expect(allSql).not.toContain('field_definitions');
+
+    // Через порт CustomFieldRegistry фильтрует поля нужного типа и безопасно возвращает [] при отсутствии порта.
+    const registry = {
+      definitions: vi.fn(async () => [
+        { id: FIELD_1, type: 'task' },
+        { id: '55555555-5555-4555-8555-555555555555', type: 'project' },
+        { id: '66666666-6666-4666-8666-666666666666', type: 'text' },
+      ]),
+    };
+    await expect(resolveRefFieldIdsFromRegistry(registry as never, 'task')).resolves.toEqual([
+      FIELD_1,
+    ]);
+    await expect(resolveRefFieldIdsFromRegistry(registry as never, 'project')).resolves.toEqual([
+      '55555555-5555-4555-8555-555555555555',
+    ]);
+    await expect(resolveRefFieldIdsFromRegistry(undefined, 'task')).resolves.toEqual([]);
   });
 });

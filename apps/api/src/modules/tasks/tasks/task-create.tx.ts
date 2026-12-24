@@ -179,16 +179,9 @@ export async function createTaskInTx(
       nodeId: body.nodeId,
     });
   }
-  // Узел проверен до транзакции; под advisory-локом структуры
-  // перепроверяем внутри `tx` — параллельное удаление узла не оставит висячий node_id,
-  // а незакоммиченные папки текущей транзакции (создание проекта / состава) видны сразу.
-  if (body.nodeId && body.projectId) {
-    await deps.projects.lockNodeStructure(tx, body.projectId);
-    await deps.projects.assertNodeAllowed(body.projectId, body.nodeId, tx);
-  }
-  // Состав проекта перепроверяется под локом строки проекта внутри `tx` (#541, #1794):
-  // флип в закрытый и создание задачи сериализуются, привлекать внешних в задачу
-  // закрытого проекта могут только рабочие участники проекта или `project.manage`.
+  // Канонический порядок блокировок (#541, #1794, W3-09): сначала `lockProject`,
+  // затем `lockNodeStructure` (он сам берёт `FOR UPDATE` строки проекта).
+  // Флип проекта в закрытый и создание задачи сериализуются под локом проекта.
   if (body.projectId) {
     await deps.projects.lockProject(tx, body.projectId);
     if (plan.assertProjectVisible) {
@@ -204,6 +197,12 @@ export async function createTaskInTx(
     } else {
       await deps.projects.assertMembersAllowed(body.projectId, taskMemberIds, tx);
     }
+  }
+  // Узел проверен до транзакции; под advisory-локом структуры перепроверяем
+  // внутри `tx` — параллельное удаление узла не оставит висячий node_id.
+  if (body.nodeId && body.projectId) {
+    await deps.projects.lockNodeStructure(tx, body.projectId);
+    await deps.projects.assertNodeAllowed(body.projectId, body.nodeId, tx);
   }
   // Запрет добавления подзадач к закрытой/удалённой задаче, наследование `confidential`
   // и запрет выноса подзадачи секретного проекта проверяем под FOR UPDATE родителя (W3-08, W3-13).

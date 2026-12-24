@@ -1,47 +1,6 @@
-import {
-  ADMIN_ROLE_CODE,
-  Permission,
-  isTypeVisible,
-  normalizeTypeConfig,
-  type AuthUser,
-  type TypeAccessSubject,
-} from '@nodus/contracts';
-
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import type { BiCfDef, BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
-import type { RoleMembershipReader } from '../../../core/ports/role-membership.port.js';
-
-/**
- * Загружает архивные типы задач (`archivedAt != null`), видимые пользователю по `config.access.view`
- * (W3-29): `stagesCatalog` возвращает только живые типы (`list('exclude')`), из-за чего задачи
- * архивных видимых типов иначе отсекались бы гейтом `visibleTypeIds` в дашборде.
- */
-export async function loadArchivedVisibleTaskTypes(
-  prisma: PrismaService,
-  actor: AuthUser,
-  membership?: RoleMembershipReader,
-): Promise<{ id: string; name: string }[]> {
-  if (typeof prisma.processType?.findMany !== 'function') return [];
-  const archived = await prisma.processType.findMany({
-    where: { category: 'task', archivedAt: { not: null } },
-    select: { id: true, name: true, config: true, creatable: true },
-  });
-  if (archived.length === 0) return [];
-  if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-    return archived.map((row) => ({ id: row.id, name: row.name }));
-  }
-  const roles = membership ? await membership.effectiveRoles(actor.id) : [];
-  const subject: TypeAccessSubject = {
-    roleIds: roles.map((r) => r.id),
-    isAdmin: roles.some((r) => r.code === ADMIN_ROLE_CODE),
-  };
-  return archived
-    .filter((row) =>
-      isTypeVisible({ config: normalizeTypeConfig(row.config), creatable: row.creatable }, subject),
-    )
-    .map((row) => ({ id: row.id, name: row.name }));
-}
 
 /** Загружает определения кастомных полей области `task` (для `cf.*` в конструкторе). */
 export async function loadTaskCfDefs(prisma: PrismaService): Promise<Map<string, BiCfDef>> {

@@ -47,9 +47,7 @@ describe('tasks-dashboard-filters (#1201)', () => {
     expect(bounds.prevFrom).toBeNull();
   });
 
-  it('TasksDashboardProvider.visibleWhere включает архивные видимые типы задач (публичные и по роли) и отсекает чужие закрытые (W3-29)', async () => {
-    const ROLE_OK = '00000000-0000-4000-8000-000000000091';
-    const ROLE_OTHER = '00000000-0000-4000-8000-000000000092';
+  it('TasksDashboardProvider.visibleWhere подтягивает архивные видимые типы задач через порт ProcessCatalogReader (W3-29, I3)', async () => {
     const actor: AuthUser = {
       id: '00000000-0000-4000-8000-000000000001',
       email: 'user@nodus.local',
@@ -57,23 +55,15 @@ describe('tasks-dashboard-filters (#1201)', () => {
       permissions: [],
     };
     const taskCount = vi.fn().mockResolvedValue(5);
-    const processTypeFindMany = vi.fn().mockResolvedValue([
-      { id: 'type-arch-pub', name: 'Архивный публичный', config: {}, creatable: false },
-      {
-        id: 'type-arch-role-ok',
-        name: 'Архивный мой',
-        config: { access: { view: [ROLE_OK], create: null } },
-        creatable: false,
-      },
-      {
-        id: 'type-arch-hidden',
-        name: 'Архивный чужой',
-        config: { access: { view: [ROLE_OTHER], create: null } },
-        creatable: false,
-      },
+    const archivedVisibleTaskTypeIds = vi
+      .fn()
+      .mockResolvedValue(['type-arch-pub', 'type-arch-role-ok']);
+    const typeRefs = vi.fn().mockResolvedValue([
+      { id: 'type-arch-pub', name: 'Архивный публичный' },
+      { id: 'type-arch-role-ok', name: 'Архивный мой' },
     ]);
     const provider = new TasksDashboardProvider(
-      { task: { count: taskCount }, processType: { findMany: processTypeFindMany } } as never,
+      { task: { count: taskCount } } as never,
       { isEnabled: vi.fn(async () => true) } as never,
       {
         resolve: vi.fn(async () => ({
@@ -88,10 +78,11 @@ describe('tasks-dashboard-filters (#1201)', () => {
         stagesCatalog: vi
           .fn()
           .mockResolvedValue([{ typeId: 'type-open', typeName: 'Поручение', id: 's1' }]),
+        archivedVisibleTaskTypeIds,
+        typeRefs,
       } as never,
       { findRefs: vi.fn() } as never,
       { refsFor: vi.fn() } as never,
-      { effectiveRoles: vi.fn().mockResolvedValue([{ id: ROLE_OK, code: null }]) } as never,
     );
 
     await provider.execute(
@@ -99,6 +90,7 @@ describe('tasks-dashboard-filters (#1201)', () => {
       actor,
     );
 
+    expect(archivedVisibleTaskTypeIds).toHaveBeenCalledWith(actor.id);
     const serialized = JSON.stringify(taskCount.mock.calls[0]?.[0]);
     expect(serialized).toContain('type-open');
     expect(serialized).toContain('type-arch-pub');

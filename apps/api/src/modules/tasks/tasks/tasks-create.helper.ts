@@ -252,12 +252,13 @@ export async function validateLockedParentInTx(
     );
   }
   if (parent?.confidential) effectiveConfidential = true;
-  if (parent?.projectId && (bodyProjectId ?? null) !== parent.projectId) {
-    const parentVisibility =
-      typeof deps.projects.visibilityOf === 'function'
-        ? await deps.projects.visibilityOf(parent.projectId, tx)
-        : null;
-    if (parentVisibility === 'secret') {
+  if (
+    parent?.projectId &&
+    (bodyProjectId ?? null) !== parent.projectId &&
+    typeof deps.projects.visibilityOf === 'function'
+  ) {
+    const parentVisibility = await deps.projects.visibilityOf(parent.projectId, tx);
+    if (parentVisibility !== 'open') {
       throw new DomainException(
         ErrorCode.VALIDATION_FAILED,
         'Subtask of a secret project task must remain in the same project',

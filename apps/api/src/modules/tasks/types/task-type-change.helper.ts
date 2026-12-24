@@ -61,6 +61,7 @@ export async function resolveTargetTypePolicyPatch(
   task: TaskRow,
   actorId: string,
   policy?: TaskCreatePolicy,
+  tx?: TransactionClient,
 ): Promise<{
   updateData: Record<string, unknown>;
   nextCustomFields: Record<string, unknown>;
@@ -82,7 +83,7 @@ export async function resolveTargetTypePolicyPatch(
     customFields: { ...(currentCf as CustomFieldValues) },
   };
   const withPresets = policy
-    ? await policy.withPresets(nextType, snapshot, form)
+    ? await policy.withPresets(nextType, snapshot, form, tx)
     : applyCreationPresets(form, snapshot);
   policy?.assertComplete(nextType, withPresets, form);
 

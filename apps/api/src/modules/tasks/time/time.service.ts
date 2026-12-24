@@ -216,7 +216,9 @@ export class TimeService {
   async current(user: AuthUser): Promise<RunningTimer | null> {
     const entry = await this.repo.findRunningTimerWithTask(user.id);
     if (!entry?.task || !entry.startedAt) return null;
-    const visible = await this.query.visibleRow(user, entry.task.id).then(
+    // Перечитываем проекты без 5-сек кэша, чтобы при отзыве доступа таймер сразу скрылся.
+    const viewer = await this.resolveViewer(user, true);
+    const visible = await this.query.visibleRow(user, entry.task.id, undefined, viewer).then(
       () => true,
       () => false,
     );
@@ -276,7 +278,7 @@ export class TimeService {
 
   /** Остановка таймера: скрытый таймер коммитится с 0 мин, затем отдаётся 409 без оракула. */
   async stop(user: AuthUser): Promise<void> {
-    const viewer = await this.resolveViewer(user);
+    const viewer = await this.resolveViewer(user, true);
     const status = await runRetryableTx(this.txRunner, (tx) =>
       this.stopRunning(tx, user.id, user, viewer),
     );
@@ -285,37 +287,34 @@ export class TimeService {
     }
   }
 
-  /** Пауза таймера (#1049): сериализация `lockUserTimer` и ABA-сверка снимка сегмента. */
+  /** Пауза таймера (#1049): сериализация `tasks → userTimer`, проверка видимости в tx и ABA-сверка. */
   async pause(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
-    await this.assertProbeVisibleOrNotRunning(user);
-    const result = await this.txRunner.run((tx) =>
-      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'pause'),
+    const viewer = await this.resolveViewer(user, true);
+    const result = await runRetryableTx(this.txRunner, (tx) =>
+      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'pause', {
+        user,
+        visDeps: this.visDeps(),
+        viewer,
+      }),
     );
     if (!result)
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
     return { timer: buildRunningTimerDto(result.entry), changed: result.changed };
   }
 
-  /** Продолжение таймера (#1049): сериализация `lockUserTimer` и ABA-сверка `pausedAt`. */
+  /** Продолжение таймера (#1049): сериализация `tasks → userTimer`, проверка видимости в tx и ABA-сверка. */
   async resume(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
-    await this.assertProbeVisibleOrNotRunning(user);
-    const result = await this.txRunner.run((tx) =>
-      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'resume'),
+    const viewer = await this.resolveViewer(user, true);
+    const result = await runRetryableTx(this.txRunner, (tx) =>
+      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'resume', {
+        user,
+        visDeps: this.visDeps(),
+        viewer,
+      }),
     );
     if (!result)
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
     return { timer: buildRunningTimerDto(result.entry), changed: result.changed };
-  }
-
-  private async assertProbeVisibleOrNotRunning(user: AuthUser): Promise<void> {
-    const probe = await this.repo.findRunningTimerWithTask(user.id);
-    if (!probe?.task) return;
-    const visible = await this.query.visibleRow(user, probe.task.id).then(
-      () => true,
-      () => false,
-    );
-    if (!visible)
-      throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
   }
 
   /** Остановка открытого таймера пользователя со строгим порядком `tasks → userTimer → time_entries`. */
@@ -430,8 +429,10 @@ export class TimeService {
     return { tasks: this.tasks, query: this.query, projects: this.projects };
   }
 
-  private async resolveViewer(user: AuthUser): Promise<Viewer | undefined> {
-    return typeof this.query.viewer === 'function' ? this.query.viewer(user) : undefined;
+  private async resolveViewer(user: AuthUser, freshProjects = false): Promise<Viewer | undefined> {
+    return typeof this.query.viewer === 'function'
+      ? this.query.viewer(user, freshProjects ? { freshProjects: true } : undefined)
+      : undefined;
   }
 
   private async assertCanLog(user: AuthUser, taskId: string) {

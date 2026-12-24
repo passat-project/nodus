@@ -1,6 +1,12 @@
-import { effectiveTaskCreationForm, TASK_EVENTS, type CustomFieldValue } from '@nodus/contracts';
+import {
+  effectiveTaskCreationForm,
+  ErrorCode,
+  TASK_EVENTS,
+  type CustomFieldValue,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { RegistryFieldChange } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -17,6 +23,52 @@ import { buildTaskUpdatedPayload } from './task-updated-payload.helper.js';
 import type { TaskFieldsPatch, TasksRepository } from './tasks.repository.js';
 
 /** Вспомогательные функции записи полей задачи и публикации событий обновления (#380, #496). */
+
+/** Проверяет допустимость привязки/переноса относительно родителя под `FOR UPDATE` (W3-08). */
+export async function assertValidParentLinkInTx(params: {
+  tx: TransactionClient;
+  repo: Pick<TasksRepository, 'findPressRecord' | 'isDescendant'>;
+  projects: Pick<ProjectReader, 'visibilityOf'>;
+  taskId: string;
+  beforeConfidential: boolean;
+  effectiveParentId: string;
+  effectiveProjectId: string | null;
+  explicitParentId?: string | null;
+}): Promise<void> {
+  const { tx, repo, projects, taskId, beforeConfidential, effectiveParentId, effectiveProjectId } =
+    params;
+  if (typeof repo.findPressRecord === 'function') {
+    const parentRow = await repo.findPressRecord(effectiveParentId, tx);
+    if (!parentRow || parentRow.deletedAt != null) {
+      if (params.explicitParentId) throw DomainException.notFound('Parent task not found');
+    } else {
+      if (parentRow.confidential && !beforeConfidential) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Cannot attach non-confidential task to a confidential parent',
+          { parentId: effectiveParentId },
+        );
+      }
+      if (
+        parentRow.projectId &&
+        effectiveProjectId !== parentRow.projectId &&
+        typeof projects.visibilityOf === 'function'
+      ) {
+        const parentVisibility = await projects.visibilityOf(parentRow.projectId, tx);
+        if (parentVisibility !== 'open') {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Subtask of a secret project task must remain in the same project',
+            { parentId: effectiveParentId, projectId: effectiveProjectId ?? null },
+          );
+        }
+      }
+    }
+  }
+  if (params.explicitParentId && (await repo.isDescendant(tx, taskId, params.explicitParentId))) {
+    throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Parent is a descendant');
+  }
+}
 
 /** Копирует базовые поля патча и вычисляет смену срока для сброса флагов уведомлений (#1031). */
 export function applyBasicTaskPatchFields(

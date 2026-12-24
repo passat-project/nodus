@@ -14,9 +14,9 @@ export function runTaskTx<T>(
 }
 
 /**
- * Единый канонический порядок блокировок `project → task` (W3-09):
- * берёт `lockProject` по известному или прочитанному `projectId` ДО `tasks.lock(tx, taskId)`.
- * При переданном `lockNode` для операций с узлом берёт `lockNodeStructure` ещё раньше.
+ * Единый канонический порядок блокировок `project → nodeStructure → task` (W3-09):
+ * берёт `lockProject` по известному или прочитанному `projectId` ДО `lockNodeStructure`
+ * и `tasks.lock(tx, taskId)` (поскольку `lockNodeStructure` сам берёт `FOR UPDATE` проекта).
  */
 export async function lockProjectThenTask(
   tx: TransactionClient,
@@ -33,6 +33,9 @@ export async function lockProjectThenTask(
     const prelim = await deps.tasks.findWithParticipants(taskId, tx).catch(() => null);
     projectId = prelim?.projectId ?? null;
   }
+  if (projectId && typeof deps.projects?.lockProject === 'function') {
+    await deps.projects.lockProject(tx, projectId);
+  }
   if (
     projectId &&
     opts.lockNodeStructure &&
@@ -40,15 +43,14 @@ export async function lockProjectThenTask(
   ) {
     await deps.projects.lockNodeStructure(tx, projectId);
   }
-  if (projectId && typeof deps.projects?.lockProject === 'function') {
-    await deps.projects.lockProject(tx, projectId);
-  }
   await deps.tasks.lock(tx, taskId);
 }
 
 /**
  * Берёт блокировки для `TaskEditService.update` в каноническом порядке:
- * `lockNodeStructure` → `lockAffectedProjects(id ASC)` → `lockTree` → `lockMany/lock` (W3-09, W3-13).
+ * `lockAffectedProjects(id ASC)` → `lockNodeStructure` → `lockTree` → `lockMany/lock` (W3-09, W3-13).
+ * Сначала фиксируем строки всех затронутых проектов по `id ASC`, чтобы `lockNodeStructure`
+ * (берущий `FOR UPDATE` целевого проекта) никогда не инвертировал порядок между двумя проектами.
  */
 export async function lockEditTargets(
   tx: TransactionClient,
@@ -67,11 +69,11 @@ export async function lockEditTargets(
   onClosedParent: (parentId: string) => Error,
   onMissingParent: () => Error,
 ) {
+  const lockedProjects = await lockProjects(deps.projects, tx, [row.projectId, body.projectId]);
   const preNodeProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
   if (body.nodeId !== undefined && body.nodeId !== null && preNodeProjectId) {
     await deps.projects.lockNodeStructure(tx, preNodeProjectId);
   }
-  const lockedProjects = await lockProjects(deps.projects, tx, [row.projectId, body.projectId]);
   if (body.parentId !== undefined || body.nodeId !== undefined) await deps.repo.lockTree(tx);
   if (body.parentId && body.parentId !== row.parentId && typeof deps.repo.lockMany === 'function') {
     await deps.repo.lockMany(tx, [id, body.parentId]);

@@ -130,6 +130,9 @@ export interface ProcessCatalogReader {
   /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
 
+  /** Архивные типы задач (`archivedAt != null`), видимые пользователю по `config.access.view` (W3-29). */
+  archivedVisibleTaskTypeIds?(userId: string): Promise<string[]>;
+
   /** Сопоставление id стадий задач со всеми id типов процессов их маршрута (1:N, включая архивные, #469). */
   taskTypeIdsByStageIds?(stageIds: readonly string[]): Promise<Map<string, string[]>>;
 

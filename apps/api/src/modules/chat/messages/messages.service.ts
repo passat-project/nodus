@@ -1,6 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
 import {
   type ChatMessage,
   type EditMessageBody,
@@ -28,14 +27,12 @@ import {
   type FileTextPurger,
 } from '../../../core/ports/file-text-purger.port.js';
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
-import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   ConversationsRepository,
   type MemberRow,
 } from '../conversations/conversations.repository.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
-import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -61,24 +58,21 @@ import {
   CALENDAR_PRIVACY_READER,
   type CalendarPrivacyReader,
 } from '../../calendar/ports/calendar-privacy-reader.port.js';
-import { isConfidentialConversation } from './messages-send-prepare.js';
 import { resolveSendPrivacyState } from './conversation-popup-mask.helper.js';
 import {
   executeSendInTx,
   type SendInTxParams,
   type SendInTxResult,
 } from './messages-send-tx.helper.js';
-import { executeReadConversation } from './messages-read-conversation.helper.js';
-import { executeEditMessage } from './messages-edit.helper.js';
 import {
-  assertTaskConversationAccess,
-  canViewTaskConversation,
-  normalizeTaskChatActor,
-  type TaskChatActor,
-} from './task-conversation-access.helper.js';
+  executeListMessages,
+  executeLookupMessages,
+  executeReadConversation,
+} from './messages-read-conversation.helper.js';
+import { executeEditMessage } from './messages-edit.helper.js';
+import { canViewTaskConversation, type TaskChatActor } from './task-conversation-access.helper.js';
 import { AttachmentsRepository } from './attachments.repository.js';
 import { ThumbnailQueue } from './thumbnail.queue.js';
-import { warmMissingPreviews } from './preview-warmup.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
@@ -86,8 +80,6 @@ import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { StickersRepository } from '../stickers/stickers.repository.js';
 import { PollsRepository } from '../polls/polls.repository.js';
 import { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
-
-const messageCursorSchema = z.object({ s: z.number().int().positive() });
 
 export interface SendResult {
   message: MessageRow;
@@ -154,78 +146,13 @@ export class MessagesService {
 
   // ===== Чтение =====
 
-  /** Страница ленты/треда (ASC в странице, курсор назад по seq). Курсор
-   *  прочтения НЕ двигает (#102 раунд 2): просмотр = видимость в вьюпорте,
-   *  квитанции — POST /read от клиента. */
-  async list(
+  /** Страница ленты/треда (ASC в странице, курсор назад по seq). */
+  list(
     actorOrUserId: string | TaskChatActor,
     conversationId: string,
     query: ListMessagesQuery,
   ): Promise<Paginated<ChatMessage>> {
-    const actor = normalizeTaskChatActor(actorOrUserId);
-    const userId = actor.id;
-    const membership = await this.conversations.findMembership(conversationId, userId);
-    if (membership) {
-      await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
-    } else {
-      // Читатель-решающий (#433) или участник проекта из общей «Ленты» (#456).
-      const taskId = await this.conversations.findTaskId(conversationId);
-      const decider =
-        taskId !== null &&
-        Boolean(this.taskChat && (await this.taskChat.isDecider(taskId, userId)));
-      if (!decider) {
-        const feedAccess = await checkProjectFeedAccess(
-          {
-            conversations: this.conversations,
-            projects: this.projectChat,
-            taskChat: this.taskChat,
-            letterChat: this.letterChat,
-          },
-          conversationId,
-          actor,
-        );
-        if (!feedAccess.allowed) throw DomainException.notFound('Conversation not found');
-      }
-    }
-    if (AiPrivacyContext.shouldExcludeConfidential()) {
-      const confidential = await isConfidentialConversation(
-        this.conversations,
-        this.letterChat,
-        this.taskChat,
-        conversationId,
-        undefined,
-        this.projectReader,
-      );
-      if (confidential) throw DomainException.notFound('Conversation not found');
-    }
-    const beforeSeq = query.cursor
-      ? BigInt(decodeCursor(query.cursor, messageCursorSchema).s)
-      : null;
-    const { rows, hasMore } = await this.repo.listPage(conversationId, {
-      limit: query.limit,
-      beforeSeq,
-      threadRootId: query.threadRootId ?? null,
-    });
-    const [members, convMeta] = await Promise.all([
-      this.conversations.listMembers([conversationId]),
-      typeof this.conversations.findTypeAndPermissions === 'function'
-        ? this.conversations.findTypeAndPermissions(conversationId)
-        : Promise.resolve(null),
-    ]);
-    const items = await this.mapper.toDtos(rows, {
-      viewerId: userId,
-      members,
-      ...(convMeta?.type ? { conversationType: convMeta.type } : {}),
-    });
-    warmMissingPreviews(items, this.thumbnailQueue);
-    // Курсор — по самому старому ОТВЕТУ страницы: на первой странице треда
-    // корень вставлен первым, а его seq меньше всех ответов — курсор по нему
-    // дал бы пустую вторую страницу при hasMore=true.
-    const oldest = query.threadRootId ? rows.find((row) => row.id !== query.threadRootId) : rows[0];
-    return {
-      items,
-      nextCursor: hasMore && oldest ? encodeCursor({ s: Number(oldest.seq) }) : null,
-    };
+    return executeListMessages(this.deps(), actorOrUserId, conversationId, query);
   }
 
   /** Квитанция просмотров (#102 раунд 2, #971, #1127, #1516, #1714). */
@@ -236,16 +163,7 @@ export class MessagesService {
     threadRootId?: string,
   ): Promise<ReadConversationResult> {
     return executeReadConversation(
-      {
-        repo: this.repo,
-        readState: this.readState,
-        conversations: this.conversations,
-        txRunner: this.txRunner,
-        eventBus: this.eventBus,
-        threadParticipants: this.threadParticipants,
-        threadReads: this.threadReads,
-        taskChat: this.taskChat,
-      },
+      this.deps(),
       actorOrUserId,
       conversationId,
       upToSeq,
@@ -255,25 +173,13 @@ export class MessagesService {
 
   // ===== Поиск по id (окно перехода, #380) =====
 
-  /** Живые сообщения беседы по id: только участник (иначе 404 — без оракула);
-   *  отсутствующие/удалённые молча выпадают. Нужно окну перехода, чтобы
-   *  показать файлы/сообщения итога вне загруженной ленты. */
-  async lookup(
+  /** Живые сообщения беседы по id (окно перехода, #380): только участник с правом чтения. */
+  lookup(
     actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageIds: readonly string[],
   ): Promise<{ messages: MessageRow[]; members: MemberRow[] }> {
-    const actor = normalizeTaskChatActor(actorOrUserId);
-    const userId = actor.id;
-    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
-    return this.txRunner.run(async (tx) => {
-      const membership = await this.conversations.findMembership(conversationId, userId, tx);
-      if (!membership) throw DomainException.notFound('Conversation not found');
-      return {
-        messages: await this.repo.findLiveByIdsInConversation(conversationId, messageIds, tx),
-        members: await this.conversations.listMembers([conversationId], tx),
-      };
-    });
+    return executeLookupMessages(this.deps(), actorOrUserId, conversationId, messageIds);
   }
 
   // ===== Отправка =====
@@ -345,27 +251,7 @@ export class MessagesService {
 
   /** Транзакционное ядро отправки (используется и `send`, и ленивым 1-м сообщением `project_node`, #456). */
   sendInTx(tx: TransactionClient, params: SendInTxParams): Promise<SendInTxResult> {
-    return executeSendInTx(
-      {
-        repo: this.repo,
-        writes: this.writes,
-        conversations: this.conversations,
-        memberships: this.memberships,
-        drafts: this.drafts,
-        mapper: this.mapper,
-        eventBus: this.eventBus,
-        threadParticipants: this.threadParticipants,
-        stickersRepo: this.stickersRepo,
-        vault: this.vault,
-        backlinks: this.backlinks,
-        projectChat: this.projectChat,
-        polls: this.polls,
-        voiceTranscribe: this.voiceTranscribe,
-        userProfiles: this.userProfiles,
-      },
-      tx,
-      params,
-    );
+    return executeSendInTx(this.deps(), tx, params);
   }
 
   /** Пост-коммит эффекты отправки (подсказка @упоминания не-участников задачи/письма, #440). */
@@ -376,22 +262,15 @@ export class MessagesService {
     txResult: SendResult & { entityRef: { type: 'task' | 'letter'; id: string } | null },
   ): Promise<SendResult> {
     const { entityRef, ...base } = txResult;
-    if (!base.replayed && entityRef && !body.poll) {
-      const mentionInvite = await resolveEntityMentionInvite(
-        {
-          userProfiles: this.userProfiles,
-          conversations: this.conversations,
-          taskChat: this.taskChat,
-          letterChat: this.letterChat,
-        },
-        actor,
-        conversationId,
-        entityRef,
-        body.text,
-      );
-      if (mentionInvite) return { ...base, mentionInvite };
-    }
-    return base;
+    if (base.replayed || !entityRef || body.poll) return base;
+    const mentionInvite = await resolveEntityMentionInvite(
+      this.deps(),
+      actor,
+      conversationId,
+      entityRef,
+      body.text,
+    );
+    return mentionInvite ? { ...base, mentionInvite } : base;
   }
 
   // ===== Правка =====
@@ -403,29 +282,39 @@ export class MessagesService {
     messageId: string,
     body: EditMessageBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
-    return executeEditMessage(
-      {
-        repo: this.repo,
-        lifecycle: this.lifecycle,
-        attachmentsRepo: this.attachmentsRepo,
-        conversations: this.conversations,
-        txRunner: this.txRunner,
-        eventBus: this.eventBus,
-        userProfiles: this.userProfiles,
-        threadParticipants: this.threadParticipants,
-        vault: this.vault,
-        taskChat: this.taskChat,
-        letterChat: this.letterChat,
-        fileTextPurger: this.fileTextPurger,
-        backlinks: this.backlinks,
-        storage: this.storage,
-        usageRegistry: this.usageRegistry,
-        projectReader: this.projectReader,
-      },
-      actorOrUserId,
-      conversationId,
-      messageId,
-      body,
-    );
+    return executeEditMessage(this.deps(), actorOrUserId, conversationId, messageId, body);
+  }
+
+  /** Единая сборка зависимостей для вынесенных транзакционных хелперов сервиса сообщений. */
+  private deps() {
+    return {
+      repo: this.repo,
+      writes: this.writes,
+      lifecycle: this.lifecycle,
+      readState: this.readState,
+      attachmentsRepo: this.attachmentsRepo,
+      conversations: this.conversations,
+      memberships: this.memberships,
+      drafts: this.drafts,
+      mapper: this.mapper,
+      txRunner: this.txRunner,
+      eventBus: this.eventBus,
+      userProfiles: this.userProfiles,
+      threadParticipants: this.threadParticipants,
+      threadReads: this.threadReads,
+      stickersRepo: this.stickersRepo,
+      vault: this.vault,
+      thumbnailQueue: this.thumbnailQueue,
+      projectChat: this.projectChat,
+      taskChat: this.taskChat,
+      letterChat: this.letterChat,
+      polls: this.polls,
+      voiceTranscribe: this.voiceTranscribe,
+      fileTextPurger: this.fileTextPurger,
+      backlinks: this.backlinks,
+      storage: this.storage,
+      usageRegistry: this.usageRegistry,
+      projectReader: this.projectReader,
+    };
   }
 }

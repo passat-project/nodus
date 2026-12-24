@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   cleanPollText,
@@ -14,8 +14,14 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from '../messages/task-conversation-access.helper.js';
 import { buildPollBlock } from './poll-draft.js';
 import { assertPollOpen, MAX_POLL_OPTIONS, MAX_POLL_OPTIONS_PER_USER } from './poll-rules.js';
 import { PollsRepository } from './polls.repository.js';
@@ -35,14 +41,19 @@ export class PollOptionsService {
     private readonly conversations: ConversationsRepository,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   async addOption(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
     body: PollOptionAddBody,
   ): Promise<PollMutationResult> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     return this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');

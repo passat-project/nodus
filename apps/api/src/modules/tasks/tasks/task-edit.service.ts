@@ -82,7 +82,12 @@ export class TaskEditService {
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
-    const row = await this.query.visibleRow(user, id);
+    // Вычисляем контекст видимости ОДИН раз до транзакции, чтобы внутри tx не делать запросов мимо tx.
+    const viewer =
+      typeof this.query.viewer === 'function'
+        ? await this.query.viewer(user, { freshProjects: true })
+        : undefined;
+    const row = await this.query.visibleRow(user, id, undefined, viewer);
     // Руководство проекта — уровень постановщика на его задачи (Р12):
     // «менять поля» и «закрывать забытые» любой задачи проекта.
     const roles = await this.projectRights.supplement(
@@ -108,19 +113,19 @@ export class TaskEditService {
     if (body.parentId === id) {
       throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
     }
+    const parentClosed = (parentId: string) =>
+      new DomainException(ErrorCode.TASK_PARENT_CLOSED, 'Parent task is closed', { parentId }, 409);
     if (body.parentId !== undefined && body.parentId !== row.parentId) {
       if (body.parentId) {
-        const nextParent = await this.tasks.assertCanEditParent(user, body.parentId);
-        if (nextParent.systemState === 'closed') {
-          throw new DomainException(
-            ErrorCode.TASK_PARENT_CLOSED,
-            'Parent task is closed',
-            { parentId: body.parentId },
-            409,
-          );
-        }
+        const nextParent = await this.tasks.assertCanEditParent(
+          user,
+          body.parentId,
+          undefined,
+          viewer,
+        );
+        if (nextParent.systemState === 'closed') throw parentClosed(body.parentId);
       }
-      if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
+      if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId, undefined, viewer);
     }
 
     // Повтор на deadlock (#1109): внутри только БД и outbox, а DnD-перенос зовёт `engine.execute`.
@@ -132,16 +137,10 @@ export class TaskEditService {
         row,
         body,
         lockAffectedProjects,
-        (parentId) =>
-          new DomainException(
-            ErrorCode.TASK_PARENT_CLOSED,
-            'Parent task is closed',
-            { parentId },
-            409,
-          ),
+        parentClosed,
         () => DomainException.notFound('Parent task not found'),
       );
-      const fresh = await this.query.visibleRow(user, id, tx);
+      const fresh = await this.query.visibleRow(user, id, tx, viewer);
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
       }
@@ -157,8 +156,8 @@ export class TaskEditService {
         throw DomainException.forbidden('Task edit not allowed');
       }
       if (body.parentId !== undefined && body.parentId !== fresh.parentId) {
-        if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId, tx);
-        if (fresh.parentId) await this.tasks.assertCanEditParent(user, fresh.parentId, tx);
+        if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId, tx, viewer);
+        if (fresh.parentId) await this.tasks.assertCanEditParent(user, fresh.parentId, tx, viewer);
       }
       // «Где создаётся» (#665): перенос в проект/папку проверяется по
       // итоговому месту — до записи; смена проекта узел обнуляет.
@@ -208,7 +207,10 @@ export class TaskEditService {
               isProjectManagement,
               catalog: this.catalog,
               ...(typeof this.query.visibleIdsAmong === 'function'
-                ? { visibleIds: (childIds) => this.query.visibleIdsAmong(user, childIds, tx) }
+                ? {
+                    visibleIds: (childIds) =>
+                      this.query.visibleIdsAmong(user, childIds, tx, viewer),
+                  }
                 : {}),
               emitMoved: (innerTx, childId, prevNodeId, nextId) =>
                 this.writer.emitCascadeNodeMove(innerTx, user, childId, prevNodeId, nextId),
@@ -310,7 +312,7 @@ export class TaskEditService {
     if (currentStageId !== stageId) {
       const execution = await this.engine.execute(tx, row.id, 'task', user, { stageId });
       if (execution.stage.id !== stageId) {
-        const current = await this.catalog.findLiveStage(currentStageId);
+        const current = await this.catalog.findLiveStage(currentStageId, tx);
         throw new DomainException(
           ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
           'Transition not allowed',
