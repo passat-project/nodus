@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -18,7 +18,8 @@ import { NotesSourceWindow } from '../../../shared/chat/notes-source-window.js';
 import type { NotesSourceId } from '../../../shared/chat/notes-sources-pane.js';
 import { useConvRoom } from '../../../shared/socket/use-conv-room.js';
 import { VoiceMiniPlayer } from '../../../shared/chat/voice/voice-mini-player.js';
-import { useElementWidth } from '../../../shared/ui/use-element-width.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { useElementFits } from '../../../shared/ui/use-element-fits.js';
 import { ConversationBar } from './conversation-bar.js';
 
 /**
@@ -75,7 +76,11 @@ export function ChatWorkspace({
   // лента, выезжающая справа налево поверх витрины; смена беседы сбрасывает.
   const [notesSource, setNotesSource] = useState<NotesSourceId | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
-  const hostW = useElementWidth(hostRef);
+  const isMobile = useIsMobile();
+  const hostFitsWithPanel = useElementFits(
+    hostRef,
+    (width) => width > 0 && threadWithPanelFits(width, CHAT_PANEL_W),
+  );
   const panelColumnOpen = panel.open || panelView !== null;
   // Смена беседы без ремаунта (карточка мессенджера подменяет верхнюю):
   // виды панели персональны беседе — сбрасываем.
@@ -86,10 +91,11 @@ export function ChatWorkspace({
     setNotesSource(null);
   }, [conversation.id]);
   // Сужение окна ниже порога: тред закрывается, панель остаётся (#1842).
-  useEffect(() => {
-    if (!threadRootId || !panelColumnOpen || hostW <= 0) return;
-    if (!threadWithPanelFits(hostW, CHAT_PANEL_W)) onCloseThread();
-  }, [threadRootId, panelColumnOpen, hostW, onCloseThread]);
+  // useLayoutEffect — закрыть тред до кадра, не показывая drill-скачок.
+  useLayoutEffect(() => {
+    if (isMobile || !threadRootId || !panelColumnOpen || hostFitsWithPanel === null) return;
+    if (!hostFitsWithPanel) onCloseThread();
+  }, [threadRootId, panelColumnOpen, hostFitsWithPanel, isMobile, onCloseThread]);
   // Подписка на комнату беседы (#104): мгновенные события и typing.
   useConvRoom(conversation.id);
   // Витрина «Избранного» (#171): беседа с собой — плоский поток записей и
@@ -98,7 +104,7 @@ export function ChatWorkspace({
   const notes = isNotesConversation(conversation, meId);
 
   function closeThreadIfPanelWontFit() {
-    if (threadRootId && hostW > 0 && !threadWithPanelFits(hostW, CHAT_PANEL_W)) {
+    if (!isMobile && threadRootId && hostFitsWithPanel === false) {
       onCloseThread();
     }
   }
@@ -112,7 +118,7 @@ export function ChatWorkspace({
   function handleOpenThread(rootId: string) {
     // Панель → тред: если вместе не помещаются, панель закрывается мгновенно
     // (без промежуточного drill-кадра), тред открывается плавно.
-    if (panelColumnOpen && hostW > 0 && !threadWithPanelFits(hostW, CHAT_PANEL_W)) {
+    if (!isMobile && panelColumnOpen && hostFitsWithPanel === false) {
       setPanelView(null);
       panel.close();
       setInstantClose(true);

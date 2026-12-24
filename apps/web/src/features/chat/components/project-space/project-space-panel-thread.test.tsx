@@ -7,8 +7,8 @@ import { EMPTY_UNREAD_BUCKETS, ui, type ProjectMessengerItem } from '@nodus/cont
 
 const h = vi.hoisted(() => ({ hostW: 1400, mobile: false }));
 
-vi.mock('../../../../shared/ui/use-element-width.js', () => ({
-  useElementWidth: () => h.hostW,
+vi.mock('../../../../shared/ui/use-element-fits.js', () => ({
+  useElementFits: (_ref: unknown, fits: (width: number) => boolean) => fits(h.hostW),
 }));
 vi.mock('../../../../shared/lib/use-mobile.js', () => ({
   useIsMobile: () => h.mobile,

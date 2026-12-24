@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 import { isSideBySide } from '../../../shared/chat/channel-layout.js';
 import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
@@ -60,7 +60,7 @@ export function useProjectCardChannelPanel({
     channelGroupIndex >= 0 ? (solvedWithPanel.groupW[channelGroupIndex] ?? 0) : 0;
   const channelThreadHasRoomWithPanel = isSideBySide(channelColumnW);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isMobile || !channelThreadId || !panelRequested || rowWidth <= 0) return;
     if (solved.panelRendered && !channelThreadHasRoomWithPanel) setChannelThreadId(null);
   }, [

@@ -159,11 +159,22 @@ export function ChannelView({
   // после Ctrl+R. Скролл ленты при открытии/закрытии не теряется.
   const open = threadRootId !== null;
   const layoutReady = open && measuredRootId === threadRootId;
-  const side = layoutReady && isSideBySide(containerW);
+  const measuredSide = open && isSideBySide(containerW);
+  const pending = open && !layoutReady && measured;
+  // Ветку drill/side выбираем по актуальной ширине; пока идёт замер нового
+  // threadRootId — сохраняем прежнюю ветку, чтобы лента/бар/обёртка окна не
+  // перемонтировались на один коммит (иначе теряется transition открытия и
+  // состояние ленты). Замеряется только монтирование ThreadPane (layoutReady).
+  const sideLayoutRef = useRef(true);
+  const sideLayout = !open ? true : pending ? sideLayoutRef.current : measuredSide;
+  useLayoutEffect(() => {
+    if (!open) sideLayoutRef.current = true;
+    else if (layoutReady) sideLayoutRef.current = measuredSide;
+  }, [layoutReady, measuredSide, open]);
   const effW = threadWidth(width, containerW || THREAD_MAX_W);
   // Удерживаем окно треда ровно на время плавного закрытия, затем чисто
   // размонтируем (чтобы не держать сокет-подписку и читаемость треда, #1266).
-  const shownThreadRootId = usePresenceValue(side ? threadRootId : null);
+  const shownThreadRootId = usePresenceValue(open && sideLayout ? threadRootId : null);
   const transitionOn = toggling || rootChanged;
 
   // Закрытие окна Nodus крестиком `[×]` (уход в трей) сбрасывает открытый тред
@@ -202,7 +213,7 @@ export function ChannelView({
 
   return (
     <div ref={containerRef} className="relative flex h-full min-w-0 flex-1">
-      {open && !side ? (
+      {open && !sideLayout ? (
         <div className="flex h-full min-w-0 flex-1 flex-col">
           {header}
           <div className="relative z-0 min-h-0 min-w-0 flex-1">
@@ -276,7 +287,7 @@ export function ChannelView({
             style={{ width: open ? effW : 0 }}
           >
             <div className="h-full" style={{ width: dragging ? '100%' : effW }}>
-              {shownThreadRootId && measured ? (
+              {shownThreadRootId && measured && (!open || layoutReady) ? (
                 <SurfaceVisibilityProvider visible={open}>
                   <ThreadPane
                     key={shownThreadRootId}

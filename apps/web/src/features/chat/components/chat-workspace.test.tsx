@@ -4,14 +4,18 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem } from '@nodus/contracts';
 
-const h = vi.hoisted(() => ({ hostW: 1400 }));
+const h = vi.hoisted(() => ({ hostW: 1400, mobile: false }));
 
 vi.mock('../../../shared/auth-store.js', () => ({
   useAuthStore: (sel: (s: { user: { id: string } | null }) => unknown) =>
     sel({ user: { id: 'u-1' } }),
 }));
-vi.mock('../../../shared/ui/use-element-width.js', () => ({
-  useElementWidth: () => h.hostW,
+vi.mock('../../../shared/ui/use-element-fits.js', () => ({
+  useElementFits: (_ref: unknown, fits: (width: number) => boolean) => fits(h.hostW),
+}));
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => h.mobile,
+  isMobileViewport: () => h.mobile,
 }));
 vi.mock('../../../shared/socket/use-conv-room.js', () => ({
   useConvRoom: vi.fn(),
@@ -157,6 +161,7 @@ function panelState() {
 describe('ChatWorkspace', () => {
   beforeEach(() => {
     h.hostW = 1400;
+    h.mobile = false;
   });
 
   afterEach(() => {
@@ -314,5 +319,17 @@ describe('ChatWorkspace', () => {
 
     expect(panelState()).toEqual({ view: 'files', open: true });
     expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('');
+  });
+
+  it('мобильный оверлей не подчиняется правилу ширины (#1842)', () => {
+    h.hostW = 400;
+    h.mobile = true;
+    render(<ThreadHost />);
+
+    click('bar-toggle');
+    click('channel-open-thread');
+
+    expect(panelState()).toEqual({ view: 'files', open: true });
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('root-1');
   });
 });

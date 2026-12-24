@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 
-import { threadWithPanelFits } from '../../../../shared/chat/channel-layout.js';
-import { PROJECT_PANEL_W, type ProjectSidePanelView } from './project-side-panel.js';
+import type { ProjectSidePanelView } from './project-side-panel.js';
 
 /**
  * Состояние панели «О проекте» и треда канала пространства проекта (#1842):
@@ -12,10 +11,11 @@ import { PROJECT_PANEL_W, type ProjectSidePanelView } from './project-side-panel
  * подчиняется правилу ширины.
  */
 export function useProjectSpacePanelThread({
-  hostW,
+  fitsWithPanel,
   isMobile,
 }: {
-  hostW: number;
+  /** Хосту хватает ширины на ленту + тред + панель; `null` — ещё не измерен. */
+  fitsWithPanel: boolean | null;
   isMobile: boolean;
 }) {
   const [channelThreadId, setChannelThreadId] = useState<string | null>(null);
@@ -23,28 +23,23 @@ export function useProjectSpacePanelThread({
   const [sidePanelView, setSidePanelView] = useState<ProjectSidePanelView>('files');
   const [panelInstantClose, setPanelInstantClose] = useState(false);
 
-  useEffect(() => {
-    if (isMobile || !channelThreadId || !sidePanelOpen || hostW <= 0) return;
-    if (!threadWithPanelFits(hostW, PROJECT_PANEL_W)) setChannelThreadId(null);
-  }, [channelThreadId, hostW, isMobile, sidePanelOpen]);
+  // useLayoutEffect — закрыть тред до кадра, не показывая drill-скачок (#1842).
+  useLayoutEffect(() => {
+    if (isMobile || !channelThreadId || !sidePanelOpen || fitsWithPanel !== false) return;
+    setChannelThreadId(null);
+  }, [channelThreadId, fitsWithPanel, isMobile, sidePanelOpen]);
 
   const handleChannelThreadChange = useCallback(
     (threadId: string | null) => {
       // Панель → тред: если три колонки не помещаются, панель закрывается
       // мгновенно (без drill-кадра), тред открывается плавно (#1842).
-      if (
-        threadId !== null &&
-        !isMobile &&
-        sidePanelOpen &&
-        hostW > 0 &&
-        !threadWithPanelFits(hostW, PROJECT_PANEL_W)
-      ) {
+      if (threadId !== null && !isMobile && sidePanelOpen && fitsWithPanel === false) {
         setPanelInstantClose(true);
         setSidePanelOpen(false);
       }
       setChannelThreadId(threadId);
     },
-    [hostW, isMobile, sidePanelOpen],
+    [fitsWithPanel, isMobile, sidePanelOpen],
   );
 
   const toggleSidePanel = useCallback(
@@ -54,20 +49,14 @@ export function useProjectSpacePanelThread({
         (view === 'search' ? sidePanelView === 'search' : sidePanelView !== 'search');
       // Открытие панели поверх треда: если три колонки не помещаются — тред
       // закрывается, панель встаёт на его место (#1842).
-      if (
-        !close &&
-        !isMobile &&
-        channelThreadId &&
-        hostW > 0 &&
-        !threadWithPanelFits(hostW, PROJECT_PANEL_W)
-      ) {
+      if (!close && !isMobile && channelThreadId && fitsWithPanel === false) {
         setChannelThreadId(null);
       }
       setPanelInstantClose(false);
       setSidePanelOpen(!close);
       if (!close) setSidePanelView(view);
     },
-    [channelThreadId, hostW, isMobile, sidePanelOpen, sidePanelView],
+    [channelThreadId, fitsWithPanel, isMobile, sidePanelOpen, sidePanelView],
   );
 
   const closeChannelThread = useCallback(() => setChannelThreadId(null), []);
