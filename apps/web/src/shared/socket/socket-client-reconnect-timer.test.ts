@@ -88,6 +88,18 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
       queryKey: tasksKeys.detailsAll(),
       refetchType: 'active',
     });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.transitionsAll(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.actionsAll(),
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: tasksKeys.historyAll(),
+      refetchType: 'active',
+    });
     expect(keys).toContainEqual(absencesKeys.current());
     expect(keys).toContainEqual(absencesKeys.windows());
     expect(keys).toContainEqual(absencesKeys.counters());

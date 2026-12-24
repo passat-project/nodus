@@ -36,6 +36,9 @@ export interface OverlayToken {
   readonly tokenId: number;
 }
 
+/** Верхний лимит задач в модульном оверлее: защищает длинную вкладку без канбана от роста памяти. */
+export const MAX_OVERLAY_TASKS = 200;
+
 const layersByTask = new Map<string, OverlayLayer[]>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -58,6 +61,49 @@ function stampPatch(patch: TaskFacePatch): TaskFacePatch {
   return patch.updatedAt ? patch : { ...patch, updatedAt: new Date().toISOString() };
 }
 
+/** Сливает очередной подтверждённый слой с накопленным базовым слоем задачи. */
+function mergeConfirmedLayer(prev: OverlayLayer | null, layer: OverlayLayer): OverlayLayer {
+  if (layer.kind === 'row' || !prev) return layer;
+  if (prev.kind === 'row') {
+    return {
+      tokenId: layer.tokenId,
+      kind: 'row',
+      task: { ...prev.task, ...layer.patch },
+      optimistic: false,
+    };
+  }
+  return {
+    tokenId: layer.tokenId,
+    kind: 'patch',
+    patch: { ...prev.patch, ...layer.patch },
+    optimistic: false,
+  };
+}
+
+/** Схлопывает все подтверждённые (`!optimistic`) слои задачи в один базовый слой,
+ *  чтобы длинная история правок вне канбана не накапливалась в `OverlayLayer[]`. */
+function compactConfirmedLayers(layers: readonly OverlayLayer[]): OverlayLayer[] {
+  let confirmed: OverlayLayer | null = null;
+  const optimistic: OverlayLayer[] = [];
+  for (const layer of layers) {
+    if (layer.optimistic) optimistic.push(layer);
+    else confirmed = mergeConfirmedLayer(confirmed, layer);
+  }
+  return confirmed ? [confirmed, ...optimistic] : optimistic;
+}
+
+/** Записывает стек задачи в конец `Map` (LRU) и вытесняет старые подтверждённые записи сверх лимита. */
+function setTaskLayers(taskId: string, layers: OverlayLayer[]): void {
+  layersByTask.delete(taskId);
+  if (layers.length > 0) layersByTask.set(taskId, layers);
+  if (layersByTask.size <= MAX_OVERLAY_TASKS) return;
+  for (const [id, entry] of layersByTask) {
+    if (layersByTask.size <= MAX_OVERLAY_TASKS) break;
+    if (entry.some((layer) => layer.optimistic)) continue;
+    layersByTask.delete(id);
+  }
+}
+
 /** Патч полей строки на досках: `optimistic = true` добавляет новый слой в стек,
  *  `optimistic = false` без токена фиксирует итоговый подтверждённый слой. */
 export function publishTaskPatch(
@@ -69,16 +115,16 @@ export function publishTaskPatch(
   const layer: OverlayLayer = { tokenId, kind: 'patch', patch: stampPatch(patch), optimistic };
   if (optimistic) {
     const existing = layersByTask.get(taskId);
-    layersByTask.set(taskId, existing ? [...existing, layer] : [layer]);
+    setTaskLayers(taskId, existing ? [...existing, layer] : [layer]);
   } else {
-    layersByTask.set(taskId, [layer]);
+    setTaskLayers(taskId, [layer]);
   }
   bump();
   return { id: taskId, tokenId };
 }
 
-/** Переводит конкретный оптимистичный слой в подтверждённый (`optimistic: false`),
- *  который `consumeTaskItems` снимет после свежей серверной страницы. */
+/** Переводит конкретный оптимистичный слой в подтверждённый (`optimistic: false`) и
+ *  схлопывает подтверждённые слои задачи, сохраняя параллельные оптимистичные. */
 export function confirmTaskOverlay(token: OverlayToken | undefined, patch?: TaskFacePatch): void {
   if (!token) return;
   const layers = layersByTask.get(token.id);
@@ -94,12 +140,12 @@ export function confirmTaskOverlay(token: OverlayToken | undefined, patch?: Task
         : current;
   const next = [...layers];
   next[idx] = nextLayer;
-  layersByTask.set(token.id, next);
+  setTaskLayers(token.id, compactConfirmedLayers(next));
   bump();
 }
 
 /** Строка сервера (ответ мутации) — во все доски, где задача лежит. При передаче
- *  `token` заменяет только слой этой мутации, сохраняя параллельные оптимистичные слои. */
+ *  `token` заменяет слой этой мутации и схлопывает старые подтверждённые слои. */
 export function publishTaskItem(task: TaskListItem, token?: OverlayToken): OverlayToken {
   if (token) {
     const layers = layersByTask.get(token.id);
@@ -108,7 +154,7 @@ export function publishTaskItem(task: TaskListItem, token?: OverlayToken): Overl
     if (idx < 0) return token;
     const next = [...layers];
     next[idx] = { tokenId: token.tokenId, kind: 'row', task, optimistic: false };
-    layersByTask.set(task.id, next);
+    setTaskLayers(task.id, compactConfirmedLayers(next));
     bump();
     return token;
   }
@@ -119,7 +165,7 @@ export function publishTaskItem(task: TaskListItem, token?: OverlayToken): Overl
   const tokenId = ++nextTokenId;
   const rowLayer: OverlayLayer = { tokenId, kind: 'row', task, optimistic: false };
   const activeOptimistic = existing?.filter((layer) => layer.optimistic) ?? [];
-  layersByTask.set(task.id, [rowLayer, ...activeOptimistic]);
+  setTaskLayers(task.id, [rowLayer, ...activeOptimistic]);
   bump();
   return { id: task.id, tokenId };
 }

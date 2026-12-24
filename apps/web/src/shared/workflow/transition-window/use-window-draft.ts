@@ -184,10 +184,25 @@ export function useWindowDraft(
   );
 
   const patch = (next: Partial<WindowDraft>) => setDraft((prev) => ({ ...prev, ...next }));
-  /** Стабильный сеттер раздела «Регистрация» (безопасен в зависимостях `useEffect`). */
+  /** Стабильные сеттеры разделов письма (безопасны в зависимостях `useEffect`). */
   const setRegistration = useCallback(
     (registration: LetterRegistrationInput | null) =>
       setDraft((prev) => ({ ...prev, registration })),
+    [],
+  );
+  const setDeliveryMail = useCallback(
+    (deliveryMail: LetterDeliveryMailInput | null) =>
+      setDraft((prev) => ({ ...prev, deliveryMail })),
+    [],
+  );
+  const setDeliveryOther = useCallback(
+    (deliveryOther: LetterDeliveryOtherInput | null) =>
+      setDraft((prev) => ({ ...prev, deliveryOther })),
+    [],
+  );
+  const setConfirmActor = useCallback(
+    (confirmActor: LetterConfirmActorInput | null) =>
+      setDraft((prev) => ({ ...prev, confirmActor })),
     [],
   );
 
@@ -198,9 +213,9 @@ export function useWindowDraft(
     setResultText: (resultText: string) => patch({ resultText }),
     setComment: (comment: string) => patch({ comment }),
     setRegistration,
-    setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
-    setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
-    setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
+    setDeliveryMail,
+    setDeliveryOther,
+    setConfirmActor,
     setProjectComposition: (projectComposition: ProjectCompositionInput | null) =>
       patch({ projectComposition }),
     setProjectCompositionSelection: (projectCompositionSelection: unknown | null) =>

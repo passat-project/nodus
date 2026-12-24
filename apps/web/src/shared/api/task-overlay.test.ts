@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TaskListItem, TaskStage } from '@nodus/contracts';
 
 import {
+  MAX_OVERLAY_TASKS,
   applyTaskOverlay,
   confirmTaskOverlay,
   consumeTaskItems,
@@ -121,5 +122,32 @@ describe('task-overlay: стек оптимистичных слоёв по toke
     confirmTaskOverlay(token, { title: 'Поздний ответ' });
     publishTaskItem(makeTask({ title: 'Поздний ответ' }), token);
     expect(hasTaskOverlay('task-1')).toBe(false);
+  });
+
+  it('схлопывает подтверждённые слои и вытесняет старые записи сверх MAX_OVERLAY_TASKS, сохраняя optimistic', () => {
+    const base = makeTask({ id: 'task-hot' });
+    const t1 = publishTaskPatch('task-hot', { title: 'Шаг 1' });
+    confirmTaskOverlay(t1, { title: 'Шаг 1' });
+    const t2 = publishTaskPatch('task-hot', { priority: 'high' });
+    confirmTaskOverlay(t2, { priority: 'high' });
+    const inFlight = publishTaskPatch('task-in-flight', { title: 'В полёте' });
+
+    // Все подтверждённые правки схлопнулись, но сохранили оба поля.
+    expect(applyTaskOverlay([base])[0]).toMatchObject({ title: 'Шаг 1', priority: 'high' });
+
+    // Заполняем кэш сверх лимита подтверждёнными задачами.
+    for (let i = 0; i < MAX_OVERLAY_TASKS + 10; i++) {
+      const tok = publishTaskPatch(`task-bulk-${i}`, { title: `Задача ${i}` });
+      confirmTaskOverlay(tok, { title: `Задача ${i}` });
+    }
+
+    // Самые старые подтверждённые задачи вытеснены, а активная оптимистичная сохранена.
+    expect(hasTaskOverlay('task-hot')).toBe(false);
+    expect(hasTaskOverlay('task-bulk-0')).toBe(false);
+    expect(hasTaskOverlay(`task-bulk-${MAX_OVERLAY_TASKS + 9}`)).toBe(true);
+    expect(hasTaskOverlay('task-in-flight')).toBe(true);
+
+    restoreTaskOverlay(inFlight);
+    expect(hasTaskOverlay('task-in-flight')).toBe(false);
   });
 });

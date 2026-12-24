@@ -35,9 +35,10 @@ export function DeliveryOtherSection({ ctl }: { ctl: WindowSectionControl }) {
   const [sentAtDate, setSentAtDate] = useState<string>(todayLocalDate);
   const [note, setNote] = useState('');
 
+  const { setDeliveryOther } = ctl;
   useEffect(() => {
     const valid = sendMethodId.length > 0 && ISO_DATE_RE.test(sentAtDate);
-    ctl.setDeliveryOther(
+    setDeliveryOther(
       valid
         ? {
             sendMethodId,
@@ -46,7 +47,7 @@ export function DeliveryOtherSection({ ctl }: { ctl: WindowSectionControl }) {
           }
         : null,
     );
-  }, [ctl, note, sendMethodId, sentAtDate]);
+  }, [note, sendMethodId, sentAtDate, setDeliveryOther]);
 
   return (
     <div className="flex flex-col gap-3">

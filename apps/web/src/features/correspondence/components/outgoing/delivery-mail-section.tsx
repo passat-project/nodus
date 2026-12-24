@@ -122,6 +122,7 @@ export function DeliveryMailSection({
   );
   const overLimit = totalBytes > MAX_EMAIL_BYTES;
 
+  const { setDeliveryMail } = ctl;
   useEffect(() => {
     const valid =
       Boolean(letter.mailSendConfigured) &&
@@ -130,7 +131,7 @@ export function DeliveryMailSection({
       to.length > 0 &&
       subject.trim().length > 0 &&
       body.trim().length > 0;
-    ctl.setDeliveryMail(
+    setDeliveryMail(
       valid
         ? {
             to,
@@ -144,11 +145,11 @@ export function DeliveryMailSection({
   }, [
     body,
     cc,
-    ctl,
     letter.mailSendConfigured,
     needsSignedScan,
     overLimit,
     selectedIds,
+    setDeliveryMail,
     subject,
     to,
   ]);

@@ -119,6 +119,12 @@ export function invalidateAfterReconnect(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: tasksKeys.listPages(), refetchType: 'active' });
   void queryClient.invalidateQueries({ queryKey: tasksKeys.kanbanAll(), refetchType: 'active' });
   void queryClient.invalidateQueries({ queryKey: tasksKeys.detailsAll(), refetchType: 'active' });
+  void queryClient.invalidateQueries({
+    queryKey: tasksKeys.transitionsAll(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.actionsAll(), refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.historyAll(), refetchType: 'active' });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.counters() });

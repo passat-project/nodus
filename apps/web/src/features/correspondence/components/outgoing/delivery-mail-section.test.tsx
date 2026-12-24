@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LetterAttachment, LetterDetail } from '@nodus/contracts';
 
 import type { WindowSectionControl } from '../../../../shared/workflow/transition-window/window-sections.js';
+import { useWindowDraft } from '../../../../shared/workflow/transition-window/use-window-draft.js';
 import { DeliveryMailSection } from './delivery-mail-section.js';
 
 vi.mock('../../../../shared/counterparties/queries.js', () => ({
@@ -137,6 +138,36 @@ describe('DeliveryMailSection (W2-29)', () => {
       expect.objectContaining({
         attachmentIds: ['att-scan', 'att-main'],
       }),
+    );
+  });
+
+  it('не уходит в бесконечный цикл при рендере с реальным useWindowDraft и свежим объектом ctl', () => {
+    let renderCount = 0;
+    let latestDeliveryMail: unknown = null;
+
+    function Host() {
+      renderCount += 1;
+      const state = useWindowDraft(null);
+      latestDeliveryMail = state.draft.deliveryMail;
+      // Как WindowSection — на каждый рендер передаём свежий объект ctl со стабильными сеттерами.
+      const ctl: WindowSectionControl = {
+        disabled: false,
+        setRegistration: state.setRegistration,
+        setConfirmActor: state.setConfirmActor,
+        setDeliveryMail: state.setDeliveryMail,
+        setDeliveryOther: state.setDeliveryOther,
+        setProjectComposition: state.setProjectComposition,
+        projectCompositionSelection: state.draft.projectCompositionSelection,
+        setProjectCompositionSelection: state.setProjectCompositionSelection,
+        setProjectCompositionMeta: state.setProjectCompositionMeta,
+      };
+      return <DeliveryMailSection letter={makeLetter([ATT_MAIN, ATT_SCAN])} ctl={ctl} />;
+    }
+
+    render(<Host />);
+    expect(renderCount).toBeLessThan(10);
+    expect(latestDeliveryMail).toEqual(
+      expect.objectContaining({ attachmentIds: ['att-main', 'att-scan'] }),
     );
   });
 });

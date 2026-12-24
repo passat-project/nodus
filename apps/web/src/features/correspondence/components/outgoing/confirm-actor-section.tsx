@@ -35,13 +35,14 @@ export function ConfirmActorSection({
   const [search, setSearch] = useState('');
   const { data: foundUsers } = useUsersSearch(search);
 
+  const { setConfirmActor } = ctl;
   useEffect(() => {
     if (!pickActor) {
-      ctl.setConfirmActor({ method: 'paper' });
+      setConfirmActor({ method: 'paper' });
       return;
     }
-    ctl.setConfirmActor(selectedUserId ? { method: 'paper', actorUserId: selectedUserId } : null);
-  }, [ctl, pickActor, selectedUserId]);
+    setConfirmActor(selectedUserId ? { method: 'paper', actorUserId: selectedUserId } : null);
+  }, [pickActor, selectedUserId, setConfirmActor]);
 
   if (!pickActor) {
     return (
