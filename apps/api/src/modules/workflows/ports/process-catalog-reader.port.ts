@@ -80,7 +80,7 @@ export interface ProcessCatalogReader {
   liveStages(workflowId: string, tx?: TransactionClient): Promise<CatalogStage[]>;
 
   /** Стадии по id пачкой, включая архивные (гидратация DTO: история живёт). */
-  stagesByIds(ids: readonly string[]): Promise<CatalogStage[]>;
+  stagesByIds(ids: readonly string[], tx?: TransactionClient): Promise<CatalogStage[]>;
 
   /** Живая стадия по id (цель переноса, смена типа); архивная — null. */
   findLiveStage(stageId: string, tx?: TransactionClient): Promise<CatalogStage | null>;
@@ -129,6 +129,9 @@ export interface ProcessCatalogReader {
 
   /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+
+  /** Архивные типы задач (`archivedAt != null`), видимые пользователю по `config.access.view` (W3-29). */
+  archivedVisibleTaskTypeIds?(userId: string): Promise<string[]>;
 
   /** Сопоставление id стадий задач со всеми id типов процессов их маршрута (1:N, включая архивные, #469). */
   taskTypeIdsByStageIds?(stageIds: readonly string[]): Promise<Map<string, string[]>>;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  TaskFormulaNodeDeletedSourceHandler,
   TaskFormulaNodeSourceHandler,
   TaskFormulaProjectSourceHandler,
   TaskFormulaTreeCreatedHandler,
@@ -179,5 +180,91 @@ describe('TaskFormulaTreeRunner: структура проекта (#632, Р4)',
     await new TaskFormulaTreeMovedHandler(runner).handle(event('project.node_moved', {}));
     expect(cells.dependentCellsByDepKey).not.toHaveBeenCalled();
     expect(formulas.recalcCells).not.toHaveBeenCalled();
+  });
+});
+
+describe('W3-27: постановка волн source-обработчиков в BullMQ, txRunner.read и пачки по 25 с runRetryable', () => {
+  it('при готовой очереди handle/run ставит событие в TaskFormulaRecalcQueue без синхронного пересчёта', async () => {
+    const { formulas, cells, txRunner } = setup();
+    const queue = { isReady: vi.fn(() => true), enqueue: vi.fn(async () => undefined) };
+
+    const proj = new TaskFormulaProjectSourceHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      undefined,
+      queue as never,
+    );
+    const node = new TaskFormulaNodeSourceHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      queue as never,
+    );
+    const tree = new TaskFormulaTreeRunner(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      queue as never,
+    );
+    const nodeDel = new TaskFormulaNodeDeletedSourceHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+      queue as never,
+    );
+
+    await proj.handle(event('project.updated', { projectId: PROJECT, fields: ['name'] }));
+    await node.handle(
+      event('project.node_updated', { projectId: PROJECT, nodeId: NODE, fields: ['name'] }),
+    );
+    await tree.run(event('project.node_moved', { projectId: PROJECT }));
+    await nodeDel.handle(
+      event('project.node_deleted', { projectId: PROJECT, nodeId: NODE, parentId: null }),
+    );
+
+    expect(queue.enqueue).toHaveBeenCalledTimes(4);
+    expect(formulas.recalcCells).not.toHaveBeenCalled();
+  });
+
+  it('читает зависимости через txRunner.read и пересчитывает >25 задач пачками по 25 в runRetryable', async () => {
+    const many = Array.from({ length: 30 }, (_, idx) => ({
+      cellId: `c-${idx}`,
+      hostKind: 'task',
+      hostId: `63200000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+      fieldId: FIELD,
+    }));
+    const formulas = { recalcCells: vi.fn(async () => undefined) };
+    const cells = {
+      dependentCellsByDepPrefix: vi.fn(async () => many),
+      dependentCellsByDepKey: vi.fn(async () => []),
+    };
+    const readTx = { tag: 'read' };
+    const writeTx = { tag: 'write' };
+    const txRunner = {
+      read: vi.fn(async (fn: (tx: unknown) => unknown) => fn(readTx)),
+      runRetryable: vi.fn(async (fn: (tx: unknown) => unknown) => fn(writeTx)),
+      run: vi.fn(),
+    };
+
+    const handler = new TaskFormulaNodeDeletedSourceHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+    );
+    await handler.processEvent(
+      event('project.node_deleted', { projectId: PROJECT, nodeId: NODE, parentId: null }),
+    );
+
+    expect(txRunner.read).toHaveBeenCalledTimes(1);
+    expect(cells.dependentCellsByDepPrefix).toHaveBeenCalledWith(`v:node:${NODE}:`, readTx);
+    expect(txRunner.runRetryable).toHaveBeenCalledTimes(2);
+    expect(txRunner.run).not.toHaveBeenCalled();
+    expect(formulas.recalcCells).toHaveBeenCalledTimes(30);
   });
 });

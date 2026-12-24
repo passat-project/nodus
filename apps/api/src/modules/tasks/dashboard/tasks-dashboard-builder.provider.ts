@@ -140,16 +140,26 @@ export async function executeTasksDrilldown(
   visibleTypeIds: readonly string[] | null,
   scopeProjectIds: string[] | null,
 ): Promise<DrilldownResponse> {
-  const cfDefs = await loadTaskCfDefs(prisma);
-  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds);
+  const bq =
+    body.query.kind === 'pivot' || body.query.kind === 'table'
+      ? body.query.builderQuery
+      : 'builderQuery' in body.query
+        ? body.query.builderQuery
+        : undefined;
   const rbacSql = buildTasksRbacSql(viewer, visibleTypeIds, scopeProjectIds);
   const period = 'period' in body.query ? body.query.period : '30d';
   const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
   const bounds = resolvePeriodBounds(period, new Date(), customRange);
-  const hasBuilderQuery =
-    body.query.kind === 'pivot' ||
-    body.query.kind === 'table' ||
-    ('builderQuery' in body.query && Boolean(body.query.builderQuery));
+
+  if (bq?.entity === 'time_entries') {
+    const spec = buildTimeEntriesSqlSpec();
+    const teRbac = buildTimeEntriesRbacSql(viewer, rbacSql, scopeProjectIds);
+    return executeBiDrilldown(prisma, body, spec, teRbac, bounds, []);
+  }
+
+  const cfDefs = await loadTaskCfDefs(prisma);
+  const spec = buildTasksSqlSpec(cfDefs, viewer.hiddenProjectIds);
+  const hasBuilderQuery = body.query.kind === 'pivot' || body.query.kind === 'table' || Boolean(bq);
   const extra: Prisma.Sql[] = [];
   if (!hasBuilderQuery && body.bucketKey) {
     if (body.dimension === 'taskStatus') {

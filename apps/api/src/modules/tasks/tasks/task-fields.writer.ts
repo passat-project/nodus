@@ -33,9 +33,11 @@ import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
 import {
   applyBasicTaskPatchFields,
   assertChangedTaskDatesValid,
+  assertValidParentLinkInTx,
   emitTaskFieldWriteEvents,
 } from './task-fields-writer.helper.js';
 import { emitTaskStageReorder } from './task-updated-payload.helper.js';
+import { stopOpenTimersForTaskUsers } from '../time/task-timer-stop.helper.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
  *  поля формы создания, #432) и текущих значений, которые пишут события
@@ -99,6 +101,7 @@ export class TaskFieldsWriter {
     fields: readonly string[],
     opts: {
       formulaWrite?: boolean;
+      formulaDepth?: number;
       foreignWrite?: boolean;
       /** Системная запись шагом маршрута (`set_fields`, `add_registry_row.saveToField`):
        *  обходит ограничение ручной правки `readOnlyFields` стадии, сохраняя замки и валидацию. */
@@ -115,6 +118,17 @@ export class TaskFieldsWriter {
     } = {},
   ): Promise<{ customFieldChanges: RegistryFieldChange[] }> {
     const reparent = patch.parentId !== undefined;
+    const projectChanged = patch.projectId !== undefined && patch.projectId !== row.projectId;
+    const effectiveProjectId = patch.projectId !== undefined ? patch.projectId : row.projectId;
+    // Канонический порядок блокировок (W3-09): структура проекта → дерево задач → строка задачи.
+    if (patch.nodeId !== undefined && patch.nodeId !== null) {
+      if (!effectiveProjectId) {
+        throw new DomainException(ErrorCode.PROJECT_NODE_INVALID, 'Node is not available', {
+          nodeId: patch.nodeId,
+        });
+      }
+      await this.projects.lockNodeStructure(tx, effectiveProjectId);
+    }
     // Смены родителя сериализуются одной advisory-блокировкой транзакции
     // (построчные локи не ловят циклы из 4+ узлов) — и берётся она ДО замка
     // строки: единый порядок захвата во всех транзакциях, без 40P01 с
@@ -126,12 +140,15 @@ export class TaskFieldsWriter {
     // не трогает). Формульная запись — не ручная правка (как с обязательными
     // полями): ячейку пишет система.
     const before = await this.repo.findWithParticipants(row.id, tx);
+    if ('deletedAt' in before && before.deletedAt != null) {
+      throw DomainException.notFound('Task not found');
+    }
     const beforeLockValues = lockValuesOf(before);
     // Поля «только чтение» текущего статуса (#557, ADR-0037 п.4): ручная
     // правка заблокированных статусом полей запрещена (422 STAGE_FIELD_READ_ONLY).
     // Системная запись шагом маршрута (`stepWrite`) и формулами (`formulaWrite`) допустима.
     if (!opts.formulaWrite && !opts.stepWrite && typeof this.catalog.stagesByIds === 'function') {
-      const [currentStage] = await this.catalog.stagesByIds([before.stageId]);
+      const [currentStage] = await this.catalog.stagesByIds([before.stageId], tx);
       assertStageReadOnlyFields(currentStage?.readOnlyFields, beforeLockValues, patch);
     }
     const lockResult = opts.formulaWrite
@@ -145,29 +162,27 @@ export class TaskFieldsWriter {
         throw DomainException.conflict('Task parent changed concurrently');
       }
     }
-    if (patch.parentId) {
-      if (await this.repo.isDescendant(tx, row.id, patch.parentId)) {
-        throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Parent is a descendant');
-      }
+    const effectiveParentId = patch.parentId !== undefined ? patch.parentId : before.parentId;
+    if ((reparent || projectChanged) && effectiveParentId) {
+      await assertValidParentLinkInTx({
+        tx,
+        repo: this.repo,
+        projects: this.projects,
+        taskId: row.id,
+        beforeConfidential: Boolean(before.confidential),
+        effectiveParentId,
+        effectiveProjectId,
+        explicitParentId: patch.parentId,
+      });
     }
     // Узел структуры (#467): валидна привязка только к ЭФФЕКТИВНОМУ проекту
     // патча. Совмещённый PATCH projectId+nodeId не должен валидировать узел
     // против старого проекта: иначе задача уезжает в проект B с узлом проекта
     // A (утечка агрегатов A и вечный 409 на удаление узла). Смена проекта
     // всегда обнуляет узел — перенос в узел отдельным действием после него.
-    const projectChanged = patch.projectId !== undefined && patch.projectId !== row.projectId;
-    const effectiveProjectId = patch.projectId !== undefined ? patch.projectId : row.projectId;
     let nodeReset = false;
-    if (patch.nodeId !== undefined && patch.nodeId !== null) {
-      if (!effectiveProjectId) {
-        throw new DomainException(ErrorCode.PROJECT_NODE_INVALID, 'Node is not available', {
-          nodeId: patch.nodeId,
-        });
-      }
-      // Тот же advisory-лок, что у create/move/delete узла: удаление пустого
-      // узла не должно гоняться с назначением задачи (висячий node_id).
-      await this.projects.lockNodeStructure(tx, effectiveProjectId);
-      await this.projects.assertNodeAllowed(effectiveProjectId, patch.nodeId);
+    if (patch.nodeId !== undefined && patch.nodeId !== null && effectiveProjectId) {
+      await this.projects.assertNodeAllowed(effectiveProjectId, patch.nodeId, tx);
     }
     if (projectChanged) nodeReset = true;
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
@@ -269,6 +284,21 @@ export class TaskFieldsWriter {
       await this.repo.syncTimeEntriesProject(tx, row.id, data.projectId ?? null);
     }
     const after = await this.repo.findWithParticipants(row.id, tx);
+    // При передаче задачи другому ответственному останавливаем открытый таймер прежнего (W3-20),
+    // если он не остался соисполнителем.
+    if (
+      reassigned &&
+      typeof tx.timeEntry?.findMany === 'function' &&
+      !after.participants.some((p) => p.userId === before.assigneeId && p.role === 'coexecutor')
+    ) {
+      await stopOpenTimersForTaskUsers(
+        tx,
+        { eventBus: this.eventBus, projects: this.projects, alreadyLockedTask: true, hidden: true },
+        row.id,
+        [before.assigneeId],
+        actor.id,
+      );
+    }
     await emitTaskFieldWriteEvents({
       tx,
       repo: this.repo,
@@ -287,6 +317,7 @@ export class TaskFieldsWriter {
       reassigned,
       foreignWrite: opts.foreignWrite,
       formulaWrite: opts.formulaWrite,
+      formulaDepth: opts.formulaDepth,
       lockResult,
       lockReason: opts.lockReason,
     });

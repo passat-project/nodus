@@ -284,12 +284,20 @@ export function pushTaskKeys(
     batcher.push(tasksKeys.detail(taskId), 'feed');
     batcher.push(tasksKeys.transitions(taskId), 'feed');
   }
+  // Сброс/обновление активного таймера в шапке должно срабатывать и без `taskId`
+  // (при `hidden: true` gateway вырезает `taskId` и `actorId`, не раскрывая скрытую задачу).
+  if (type.startsWith('task.time') || type.startsWith('task.timer')) {
+    if (payload.hidden === true) {
+      batcher.push(tasksKeys.timer(), 'feed', { force: true });
+    } else {
+      batcher.push(tasksKeys.timer(), 'feed');
+    }
+  }
   if (taskId) {
     queryClient.removeQueries?.({ queryKey: ['tasks', 'card-more-actions', taskId] });
     if (type.startsWith('task.time') || type.startsWith('task.timer')) {
       batcher.push(tasksKeys.timeEntries(taskId), 'feed');
       batcher.push(tasksKeys.timeHistory(taskId), 'feed');
-      batcher.push(tasksKeys.timer(), 'feed');
     }
     // Действия и вкладка «История» зависят от всех доменных изменений задачи (#1452).
     if (!PERSONAL_TIMER_EVENTS.has(type)) {

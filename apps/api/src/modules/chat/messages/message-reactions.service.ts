@@ -18,6 +18,11 @@ import {
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from './task-conversation-access.helper.js';
 
 /** Максимум разных реакций одного пользователя на одно сообщение (#1711). */
 export const MAX_USER_REACTIONS_PER_MESSAGE = 10;
@@ -45,11 +50,14 @@ export class MessageReactionsService {
 
   /** Toggle своей реакции (контракт messageReactionToggleBodySchema). */
   async toggleReaction(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
     body: MessageReactionToggleBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     return this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');

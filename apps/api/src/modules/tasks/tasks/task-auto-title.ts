@@ -44,7 +44,7 @@ export async function recomputeHiddenTaskTitle(args: {
   const fresh = await repo.findWithParticipants(taskId, tx);
   const form = effectiveTaskCreationForm(type, fresh.creationBranchId);
   if (!isTitleHidden(form) || !form.titleFormula) return;
-  const stage = await catalog.findLiveStage(fresh.stageId);
+  const stage = await catalog.findLiveStage(fresh.stageId, tx);
   const evaluated = await titleEvaluator.evaluateTitle(
     {
       ast: form.titleFormula,

@@ -218,7 +218,7 @@ describe('TaskStepTarget: участники шага (#634)', () => {
       { assigneeId: 'dave', coexecutorIds: [], observerIds: [] },
       ACTOR,
     );
-    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['bob'], {
+    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['bob', 'dave'], {
       id: ACTOR.actorId,
       permissions: [],
     });

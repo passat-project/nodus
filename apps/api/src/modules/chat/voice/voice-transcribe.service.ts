@@ -17,6 +17,11 @@ import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-ch
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import type { ClaimedAttachmentRow } from '../messages/message-row.js';
 import { isConfidentialConversation } from '../messages/messages-send-prepare.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from '../messages/task-conversation-access.helper.js';
 import { VOICE_TRANSCRIBER, type VoiceTranscriberPort } from './voice-transcriber.port.js';
 import { partitionVoiceCandidatesByPrivacy } from './voice-transcribe-privacy.helper.js';
 import { VoiceTranscribeQueue } from './voice-transcribe.queue.js';
@@ -259,15 +264,19 @@ export class VoiceTranscribeService {
 
   /** Ручной перезапуск транскрибации участником беседы (`POST .../transcribe`). */
   async retry(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
     attachmentId: string,
   ): Promise<VoiceTranscribeRetryResult> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
     const member = await this.conversations.findMembership(conversationId, userId);
     if (!member) {
       throw DomainException.notFound('Conversation not found');
     }
+    // Строго ДО транзакции: синхронная проверка видимости задачи (#1714).
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     if (!this.transcriber.isAvailable()) {
       throw DomainException.conflict('Voice transcription is disabled');
     }

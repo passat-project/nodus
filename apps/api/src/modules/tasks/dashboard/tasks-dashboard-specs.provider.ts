@@ -176,6 +176,7 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
       LEFT JOIN "projects" pr ON pr."id" = COALESCE(te."project_id", t."project_id")
     `,
     idExpr: Prisma.sql`te."id"`,
+    drilldownIdExpr: Prisma.sql`t."id"`,
     titleExpr: Prisma.sql`COALESCE(t."title", 'Списание времени')`,
     subtitleExpr: Prisma.sql`COALESCE(u."display_name", '')`,
     dateExpr: Prisma.sql`te."date"`,

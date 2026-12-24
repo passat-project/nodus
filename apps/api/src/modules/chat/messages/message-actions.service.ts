@@ -3,10 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { CHAT_EVENTS, CHAT_SYSTEM_AUTHOR_ID, type ForwardMessagesBody } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
-import {
-  TransactionRunner,
-  type TransactionClient,
-} from '../../../core/database/transaction-runner.js';
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   USER_PROFILE_READER,
@@ -39,6 +36,8 @@ import {
   assertForwardConversationsAllowed,
   resolveChatPopupMasked,
 } from './conversation-popup-mask.helper.js';
+import { findForwardReplay } from './message-forward-replay.helper.js';
+import { assertTaskConversationsAccess } from './task-conversation-access.helper.js';
 import { can, parsePermissions } from '../permissions.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
@@ -100,6 +99,13 @@ export class MessageActionsService {
   ): Promise<{ rows: MessageRow[]; members: MemberRow[] }> {
     const userId = actor.id;
     const baseKey = idempotencyKey ?? randomUUID();
+    // Синхронная проверка видимости задач для обеих бесед (источника и цели) ДО tx (#1714).
+    await assertTaskConversationsAccess(
+      this.conversations,
+      this.taskChat,
+      [targetConversationId, body.sourceConversationId],
+      actor,
+    );
     // Упоминания сопроводительного текста (#239): резолв ДО tx (как send) —
     // копии пересланных сообщений уведомлений не порождают (канон Telegram:
     // пересылка не пингает упомянутых оригинала).
@@ -130,7 +136,8 @@ export class MessageActionsService {
       // Быстрый replay (как send): тот же ключ уже зафиксирован — копии и
       // побочные эффекты сделаны, отдаём их же (crash-окно между Redis-
       // реплеем и фиксацией закрывает БД, а не 500 на ON CONFLICT).
-      const replayed = await this.findForwardReplay(
+      const replayed = await findForwardReplay(
+        { writes: this.writes, conversations: this.conversations },
         userId,
         targetConversationId,
         baseKey,
@@ -240,7 +247,14 @@ export class MessageActionsService {
           // занят другим составом: откат всей пересылки.
           const raced =
             created.length === 0
-              ? await this.findForwardReplay(userId, targetConversationId, baseKey, body, tx)
+              ? await findForwardReplay(
+                  { writes: this.writes, conversations: this.conversations },
+                  userId,
+                  targetConversationId,
+                  baseKey,
+                  body,
+                  tx,
+                )
               : null;
           if (!raced) {
             throw DomainException.conflict('Idempotency-Key already used for another forward');
@@ -345,33 +359,5 @@ export class MessageActionsService {
       }
       return { rows: created, members };
     });
-  }
-
-  /**
-   * Replay пересылки по (author, client_message_id): ключи блока —
-   * `${baseKey}:c` (комментарий) и `${baseKey}:${i}` (копии; i — позиция в
-   * блоке, со сдвигом на комментарий). Найдено — ответ тем же составом без
-   * побочных эффектов; ключ занят в ДРУГОЙ беседе — CONFLICT (как send).
-   */
-  private async findForwardReplay(
-    userId: string,
-    targetConversationId: string,
-    baseKey: string,
-    body: ForwardMessagesBody,
-    tx: TransactionClient,
-  ): Promise<{ rows: MessageRow[]; members: MemberRow[] } | null> {
-    const keys = [
-      `${baseKey}:c`,
-      ...Array.from({ length: body.messageIds.length + 1 }, (_, i) => `${baseKey}:${i}`),
-    ];
-    const existing = await this.writes.findExistingByKeys(userId, keys, tx);
-    if (existing.length === 0) return null;
-    if (existing.some((row) => row.conversationId !== targetConversationId)) {
-      throw DomainException.conflict('Idempotency-Key already used for another message');
-    }
-    return {
-      rows: existing,
-      members: await this.conversations.listMembers([targetConversationId], tx),
-    };
   }
 }

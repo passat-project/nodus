@@ -19,6 +19,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
+import type { Viewer } from '../access/task-visibility.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -60,7 +61,8 @@ import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { DuplicateTaskSourceError, TasksRepository } from './tasks.repository.js';
-import { emitDeleteSideEffectEvents } from './task-tree-audience.helper.js';
+import { runTaskTx } from './task-lock.helper.js';
+import { finalizeSoftDeleteInTx } from './task-tree-audience.helper.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
@@ -104,11 +106,22 @@ export class TasksService {
   }
 
   /** Подзадача/перепривязка: родителя правят только те, кто может править
-   *  его самого (наблюдатель или руководитель не блокируют чужую задачу
-   *  гейтом «нет открытых подзадач» — находка security-гейта #37). */
-  async assertCanEditParent(user: AuthUser, parentId: string) {
-    const parent = await this.query.visibleRow(user, parentId);
-    if (!taskAccess(actorRoles(parent, user.id), user.permissions).canEdit) {
+   *  его самого (с учётом руководства проекта `projectRights`, W3-14; наблюдатель
+   *  не блокирует чужую задачу гейтом «нет открытых подзадач» — #37). */
+  async assertCanEditParent(
+    user: AuthUser,
+    parentId: string,
+    tx?: TransactionClient,
+    preResolvedViewer?: Viewer,
+  ) {
+    const parent = await this.query.visibleRow(user, parentId, tx, preResolvedViewer);
+    const roles = await this.projectRights.supplement(
+      actorRoles(parent, user.id),
+      user.id,
+      parent.projectId,
+      tx,
+    );
+    if (!taskAccess(roles, user.permissions).canEdit) {
       throw DomainException.forbidden('Parent task edit not allowed');
     }
     return parent;
@@ -225,6 +238,8 @@ export class TasksService {
       requested,
       targetIsInitial,
       assertProjectVisible: true,
+      // Наследуем конфиденциальность родителя (подтверждается под FOR UPDATE в createTaskInTx, W3-08).
+      ...(parent?.confidential ? { confidential: true } : {}),
     };
     const id = await this.txRunner
       .run(async (tx) => (await createTaskInTx(createDeps, tx, plan)).id)
@@ -251,56 +266,54 @@ export class TasksService {
     if (!taskAccess(roles, user.permissions).canDelete) {
       throw DomainException.forbidden('Only creator can delete task');
     }
-    await this.txRunner.run(async (tx) => {
-      // Единый порядок блокировок (#541): проект → дерево → задача.
+    await runTaskTx(this.txRunner, async (tx) => {
+      // Единый порядок блокировок (#541, W3-13): проект → дерево → задача.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
       // Дети поднимаются к ближайшему ЖИВОМУ предку (родитель мог быть мягко
       // удалён параллельно — снимок row устаревает). Очередь дерева — та же
       // advisory-блокировка, что у смены родителя: удаление и перепривязка
       // не перекрещиваются.
       await this.repo.lockTree(tx);
-      const heir = await this.repo.liveAncestorId(tx, id);
-      const children =
-        typeof this.repo.findChildrenWithParticipants === 'function'
-          ? await this.repo.findChildrenWithParticipants(tx, id)
-          : [];
-      const heirAudience =
-        heir && children.length > 0 && typeof this.repo.parentAudienceIds === 'function'
-          ? await this.repo.parentAudienceIds(tx, heir)
-          : [];
-      const deletedAt = new Date();
-      await this.repo.softDelete(tx, id, deletedAt);
-      const stoppedTimers =
-        typeof this.repo.stopRunningTimersForTask === 'function'
-          ? await this.repo.stopRunningTimersForTask(tx, id, deletedAt)
-          : [];
-      await this.repo.reparentChildren(tx, id, heir);
-      await emitDeleteSideEffectEvents(this.eventBus, tx, {
-        actorId: user.id,
-        taskId: id,
-        taskNumber: row.number,
-        heirId: heir,
-        heirAudience,
-        stoppedTimers,
-        projects: this.projects,
-        children,
-      });
-      // Удалённая задача не держит открытый раунд сбора (#434): иначе он
-      // навсегда блокировал бы публикацию своей кнопки.
-      await this.press.cancelForRecord(tx, 'task', id);
-      if (this.holders) await this.holders.recompute(tx, id);
-      const parentAudience =
-        row.parentId && typeof this.repo.parentAudienceIds === 'function'
-          ? await this.repo.parentAudienceIds(tx, row.parentId)
-          : [];
-      await emitTaskDeletedEvent({
+      if (typeof this.repo.lock === 'function') await this.repo.lock(tx, id);
+      const fresh =
+        typeof this.repo.findWithParticipants === 'function'
+          ? await this.repo.findWithParticipants(id, tx)
+          : row;
+      if ('deletedAt' in fresh && fresh.deletedAt != null) {
+        throw DomainException.notFound('Task not found');
+      }
+      if ((fresh.projectId ?? null) !== (row.projectId ?? null)) {
+        throw DomainException.conflict('Task project changed, retry');
+      }
+      const freshRoles = await this.projectRights.supplement(
+        actorRoles(fresh, user.id),
+        user.id,
+        fresh.projectId,
+        tx,
+      );
+      if (!taskAccess(freshRoles, user.permissions).canDelete) {
+        throw DomainException.forbidden('Only creator can delete task');
+      }
+      await finalizeSoftDeleteInTx({
+        tx,
+        repo: this.repo,
         eventBus: this.eventBus,
         projects: this.projects,
-        tx,
+        press: this.press,
+        holders: this.holders,
         actorId: user.id,
         taskId: id,
-        row,
-        parentAudience,
+        fresh,
+        emitDeleted: (parentAudience) =>
+          emitTaskDeletedEvent({
+            eventBus: this.eventBus,
+            projects: this.projects,
+            tx,
+            actorId: user.id,
+            taskId: id,
+            row: fresh as never,
+            parentAudience,
+          }),
       });
     });
   }

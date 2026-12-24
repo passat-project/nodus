@@ -15,6 +15,7 @@ import {
   ConversationsRepository,
   type MemberRow,
 } from '../conversations/conversations.repository.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { MessageRow } from './message-row.js';
 import { AttachmentsRepository } from './attachments.repository.js';
 import { MessagesRepository } from './messages.repository.js';
@@ -24,6 +25,7 @@ import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repositor
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { collapseAnchors } from './messages-delete-anchors.js';
 import { canDeleteForeignMessage } from './messages-delete.policy.js';
+import { assertTaskConversationAccess } from './task-conversation-access.helper.js';
 
 /** Результат удаления: 204-семантика (бесследно) или надгробие.
  *  moderated — удалено ЧУЖОЕ сообщение по праву модерации (#245). */
@@ -60,6 +62,8 @@ export class MessagesDeleteService {
     // #1238 (F1): отправка осиротевших вложений удалённых сообщений в 30-дневную корзину.
     @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
     @Optional() private readonly usageRegistry?: StorageUsageRegistry,
+    // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   /**
@@ -78,6 +82,11 @@ export class MessagesDeleteService {
     messageId: string,
     permissions: readonly string[] = [],
   ): Promise<DeleteResult> {
+    // Строго ДО транзакции `deleteInternal`: синхронная проверка видимости задачи (#1714).
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, {
+      id: userId,
+      permissions,
+    });
     const { result, attachmentFileIds } = await this.deleteInternal(
       userId,
       conversationId,
@@ -98,6 +107,11 @@ export class MessagesDeleteService {
     messageIds: string[],
     permissions: readonly string[] = [],
   ): Promise<{ removed: string[]; tombstones: { message: MessageRow; members: MemberRow[] }[] }> {
+    // Строго ДО транзакций удаления: синхронная проверка видимости задачи (#1714).
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, {
+      id: userId,
+      permissions,
+    });
     const membership = await this.conversations.findMembership(conversationId, userId);
     if (!membership) throw DomainException.notFound('Conversation not found');
     const conversation = await this.conversations.findTypeAndPermissions(conversationId);

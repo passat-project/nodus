@@ -53,10 +53,19 @@ export class TaskFormulaRecalcHandler {
     if (!parsed.success) return;
     const payload = parsed.data;
     const changes = payload.customFieldChanges ?? [];
+    const runTx = <T>(
+      fn: (
+        tx: Parameters<TransactionRunner['run']>[0] extends (tx: infer C) => unknown ? C : never,
+      ) => Promise<T>,
+    ) =>
+      typeof this.txRunner.runRetryable === 'function'
+        ? this.txRunner.runRetryable(fn)
+        : this.txRunner.run(fn);
     await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run(async (tx) => {
+      runTx(async (tx) => {
         const numbers: number[] = [];
-        let sourceDepth = 0;
+        // Учитываем переданную глубину каскада (в т.ч. от `defaultFormula`, W3-03).
+        let sourceDepth = typeof payload.formulaDepth === 'number' ? payload.formulaDepth : 0;
         for (const change of changes) {
           const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
           if (number === null) continue;
@@ -197,10 +206,14 @@ export class TaskFormulaDefinitionHandler {
       const own = (await this.cells.dependentCellsByField(payload.definitionId)).filter(
         (cell) => cell.hostKind === 'task',
       );
-      const hosts = [...new Set(own.map((cell) => cell.hostId))];
-      for (let index = 0; index < hosts.length; index += 100) {
-        const batch = hosts.slice(index, index + 100);
-        await this.txRunner.run(async (tx) => {
+      const hosts = [...new Set(own.map((cell) => cell.hostId))].sort();
+      const runBatch =
+        typeof this.txRunner.runRetryable === 'function'
+          ? this.txRunner.runRetryable.bind(this.txRunner)
+          : this.txRunner.run.bind(this.txRunner);
+      for (let index = 0; index < hosts.length; index += 25) {
+        const batch = hosts.slice(index, index + 25);
+        await runBatch(async (tx) => {
           for (const hostId of batch) {
             await this.formulas.recalcCells(tx, event.actorId ?? null, hostId, [], 1);
           }
@@ -218,12 +231,15 @@ export class TaskFormulaDefinitionHandler {
     );
     const hosts = [
       ...new Set(cells.filter((cell) => cell.hostKind === 'task').map((c) => c.hostId)),
-    ];
-    // Партии по 100 хостов в отдельной транзакции: массовый пересчёт не
-    // должен упираться в таймаут одной tx; повтор события идемпотентен.
-    for (let index = 0; index < hosts.length; index += 100) {
-      const batch = hosts.slice(index, index + 100);
-      await this.txRunner.run(async (tx) => {
+    ].sort();
+    // Партии по 25 хостов в отдельной retryable-транзакции (защита от 10s таймаута и 40P01).
+    const runBatch =
+      typeof this.txRunner.runRetryable === 'function'
+        ? this.txRunner.runRetryable.bind(this.txRunner)
+        : this.txRunner.run.bind(this.txRunner);
+    for (let index = 0; index < hosts.length; index += 25) {
+      const batch = hosts.slice(index, index + 25);
+      await runBatch(async (tx) => {
         for (const hostId of batch) {
           await this.formulas.recalcCells(tx, event.actorId ?? null, hostId, [attrNumber], 1);
         }
@@ -237,6 +253,10 @@ export class TaskFormulaDefinitionHandler {
     actorId: string | null,
   ): Promise<void> {
     if (typeIds.length === 0 || typeof this.txRunner.read !== 'function') return;
+    const runBatch =
+      typeof this.txRunner.runRetryable === 'function'
+        ? this.txRunner.runRetryable.bind(this.txRunner)
+        : this.txRunner.run.bind(this.txRunner);
     let afterId: string | undefined;
     while (true) {
       const batch = await this.txRunner.read((tx) =>
@@ -248,16 +268,16 @@ export class TaskFormulaDefinitionHandler {
           },
           select: { id: true, typeId: true },
           orderBy: { id: 'asc' },
-          take: 100,
+          take: 25,
         }),
       );
       if (batch.length === 0) break;
-      await this.txRunner.run(async (tx) => {
+      await runBatch(async (tx) => {
         for (const row of batch) {
           await this.formulas.materializeBindings(tx, actorId, row.id, { placeId: row.typeId });
         }
       });
-      if (batch.length < 100) break;
+      if (batch.length < 25) break;
       afterId = batch[batch.length - 1]!.id;
     }
   }

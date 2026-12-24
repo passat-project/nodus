@@ -13,6 +13,7 @@ export interface ChatFileConversationRow {
   type: string;
   permissions: unknown;
   projectId: string | null;
+  taskId?: string | null;
   entityClosed: boolean;
   role: string | null;
 }
@@ -66,6 +67,7 @@ export class ChatFileAccessRepository {
         c.type,
         c.permissions,
         c.project_id AS "projectId",
+        c.task_id AS "taskId",
         c.entity_closed AS "entityClosed",
         cm.role AS "role"
       FROM message_attachments a

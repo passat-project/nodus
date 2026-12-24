@@ -68,24 +68,34 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     return this.flags.isEnabled('tasks');
   }
 
-  /** Единый фильтр видимости задач с учётом закрытых типов (В2/I8). */
+  /** Единый фильтр видимости задач с учётом закрытых и архивных видимых типов (В2/I8, W3-29). */
   private async visibleWhere(actor: AuthUser): Promise<{
     where: Prisma.TaskWhereInput;
     viewer: Viewer;
     visibleTypeIds: string[] | null;
     typeNames: Map<string, string>;
   }> {
-    const [viewer, stages] = await Promise.all([
+    const canManageWorkflows = actor.permissions.includes(Permission.WORKFLOW_MANAGE);
+    const [viewer, stages, archivedTypeIds] = await Promise.all([
       this.viewerResolver.resolve(actor),
       this.catalog.stagesCatalog({ category: 'task', viewerId: actor.id }),
+      !canManageWorkflows && this.catalog.archivedVisibleTaskTypeIds
+        ? this.catalog.archivedVisibleTaskTypeIds(actor.id)
+        : Promise.resolve<string[]>([]),
     ]);
     const typeNames = new Map<string, string>();
     for (const s of stages) typeNames.set(s.typeId, s.typeName);
+    if (archivedTypeIds.length > 0 && typeof this.catalog.typeRefs === 'function') {
+      const archivedRefs = await this.catalog.typeRefs(archivedTypeIds);
+      for (const ref of archivedRefs) {
+        if (!typeNames.has(ref.id)) typeNames.set(ref.id, ref.name);
+      }
+    }
     const base = visibleTasksWhere(viewer, 'all');
-    if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+    if (canManageWorkflows) {
       return { where: base, viewer, visibleTypeIds: null, typeNames };
     }
-    const visibleTypeIds = [...typeNames.keys()];
+    const visibleTypeIds = [...new Set([...typeNames.keys(), ...archivedTypeIds])];
     const typeGate: Prisma.TaskWhereInput = {
       OR: [
         ...(visibleTypeIds.length > 0 ? [{ typeId: { in: visibleTypeIds } }] : []),

@@ -12,7 +12,14 @@ import {
 
 const TX = { tx: true };
 const USER = { id: 'bob', displayName: 'Боб', permissions: [] } as unknown as AuthUser;
-const ROW = { id: 't1', number: 7, creatorId: 'alice', assigneeId: 'bob', participants: [] };
+const ROW = {
+  id: 't1',
+  number: 7,
+  title: 'Задача',
+  creatorId: 'alice',
+  assigneeId: 'bob',
+  participants: [],
+};
 const TASK_REF = { id: 't1', number: 7, title: 'Задача' };
 
 function setup(entry: Record<string, unknown>) {
@@ -25,7 +32,7 @@ function setup(entry: Record<string, unknown>) {
     findRunningTimerWithTask: vi.fn().mockResolvedValue(null),
     findRunningTimerWithTaskInTx: vi.fn().mockResolvedValue(null),
     createTimer: vi.fn().mockResolvedValue({ id: 'e3' }),
-    closeTimer: vi.fn(),
+    closeTimer: vi.fn().mockResolvedValue(true),
     pauseTimer: vi.fn().mockResolvedValue(true),
     resumeTimer: vi.fn().mockResolvedValue(true),
   };
@@ -207,8 +214,17 @@ describe('TimeService.pause (#1049)', () => {
       repo.findRunningTimerWithTaskInTx.mockResolvedValue(openTimer());
       const { timer, changed } = await service.pause(USER);
       expect(changed).toBe(true);
-      // 150 секунд сегмента ушли в накопленное, paused_at = now.
-      expect(repo.pauseTimer).toHaveBeenCalledWith(TX, 'e1', new Date('2026-11-30T10:02:30Z'), 150);
+      // 150 секунд сегмента ушли в накопленное, paused_at = now, с ABA-сверкой снимка.
+      expect(repo.pauseTimer).toHaveBeenCalledWith(
+        TX,
+        'e1',
+        new Date('2026-11-30T10:02:30Z'),
+        150,
+        {
+          startedAt: new Date('2026-11-30T10:00:00Z'),
+          accumulatedSeconds: 0,
+        },
+      );
       expect(eventBus.emit).toHaveBeenCalledWith(
         TX,
         TASK_EVENTS.TIMER_PAUSED,
@@ -287,7 +303,9 @@ describe('TimeService.resume (#1049)', () => {
       );
       const { timer, changed } = await service.resume(USER);
       expect(changed).toBe(true);
-      expect(repo.resumeTimer).toHaveBeenCalledWith(TX, 'e1', new Date('2026-11-30T12:30:00Z'));
+      expect(repo.resumeTimer).toHaveBeenCalledWith(TX, 'e1', new Date('2026-11-30T12:30:00Z'), {
+        pausedAt: new Date('2026-11-30T10:05:00Z'),
+      });
       expect(eventBus.emit).toHaveBeenCalledWith(
         TX,
         TASK_EVENTS.TIMER_RESUMED,

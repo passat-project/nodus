@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { AuthUser } from '@nodus/contracts';
 
 import { resolveWeekBounds } from '../../../core/ports/dashboard-period.js';
 import { applyTaskCrossFilters, buildClosedTimeWhere } from './tasks-dashboard-filters.js';
+import { TasksDashboardProvider } from './tasks-dashboard.provider.js';
 
 /** Юнит-тесты кросс-фильтров задач, трудозатрат, отделов и недель (#1201, I8). */
 describe('tasks-dashboard-filters (#1201)', () => {
@@ -43,5 +45,56 @@ describe('tasks-dashboard-filters (#1201)', () => {
     expect(bounds.from?.toISOString()).toBe('2026-11-22T21:00:00.000Z');
     expect(bounds.to.toISOString()).toBe('2026-11-29T20:59:59.999Z');
     expect(bounds.prevFrom).toBeNull();
+  });
+
+  it('TasksDashboardProvider.visibleWhere подтягивает архивные видимые типы задач через порт ProcessCatalogReader (W3-29, I3)', async () => {
+    const actor: AuthUser = {
+      id: '00000000-0000-4000-8000-000000000001',
+      email: 'user@nodus.local',
+      displayName: 'Инженер',
+      permissions: [],
+    };
+    const taskCount = vi.fn().mockResolvedValue(5);
+    const archivedVisibleTaskTypeIds = vi
+      .fn()
+      .mockResolvedValue(['type-arch-pub', 'type-arch-role-ok']);
+    const typeRefs = vi.fn().mockResolvedValue([
+      { id: 'type-arch-pub', name: 'Архивный публичный' },
+      { id: 'type-arch-role-ok', name: 'Архивный мой' },
+    ]);
+    const provider = new TasksDashboardProvider(
+      { task: { count: taskCount } } as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+      {
+        resolve: vi.fn(async () => ({
+          id: actor.id,
+          permissions: [],
+          subordinateIds: [],
+          visibleProjectIds: [],
+          hiddenProjectIds: [],
+        })),
+      } as never,
+      {
+        stagesCatalog: vi
+          .fn()
+          .mockResolvedValue([{ typeId: 'type-open', typeName: 'Поручение', id: 's1' }]),
+        archivedVisibleTaskTypeIds,
+        typeRefs,
+      } as never,
+      { findRefs: vi.fn() } as never,
+      { refsFor: vi.fn() } as never,
+    );
+
+    await provider.execute(
+      { kind: 'kpi', source: 'tasks', metric: 'tasks_total', period: '30d' },
+      actor,
+    );
+
+    expect(archivedVisibleTaskTypeIds).toHaveBeenCalledWith(actor.id);
+    const serialized = JSON.stringify(taskCount.mock.calls[0]?.[0]);
+    expect(serialized).toContain('type-open');
+    expect(serialized).toContain('type-arch-pub');
+    expect(serialized).toContain('type-arch-role-ok');
+    expect(serialized).not.toContain('type-arch-hidden');
   });
 });
