@@ -141,6 +141,9 @@ export const chatStrings = {
   searchPeopleSection: 'Сотрудники',
   searchPeopleAll: 'Все сотрудники',
   searchPeopleHint: 'Написать',
+  /** Недавний поиск мессенджера (#1827, модель Битрикс24). */
+  recentSearchTitle: 'Недавний поиск',
+  recentSearchClear: 'Очистить',
   /** Секция найденных групповых чатов и каналов при поиске (#1589). */
   searchGroupsSection: 'Беседы',
   /** Пустой поиск сотрудников (режим фокуса/поиска, #1589). */
