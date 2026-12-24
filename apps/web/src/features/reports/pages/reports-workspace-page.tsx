@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BarChart3, Building2, ChevronDown, Folder, Plus } from 'lucide-react';
+import { BarChart3, Building2, ChevronDown, Folder, Plus, User } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -192,7 +192,17 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
               />
             )}
             toolbarLeftSlot={
-              report.scopeKind === 'project' || report.scopeKind === 'portfolio' ? (
+              report.scopeKind === 'personal' ? (
+                <span
+                  title={ui.reports.header.personalScopeTooltip}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium text-foreground"
+                >
+                  <User className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="optical-center whitespace-nowrap">
+                    {ui.reports.header.personalScopeBadge}
+                  </span>
+                </span>
+              ) : report.scopeKind === 'project' || report.scopeKind === 'portfolio' ? (
                 (report.scopeKind === 'project' && !ws.needsProjectPicker) ||
                 (report.scopeKind === 'portfolio' && !ws.needsPortfolioPicker) ? (
                   <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium text-foreground">

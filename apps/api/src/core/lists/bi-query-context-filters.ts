@@ -54,10 +54,13 @@ export function resolvePeriodDateField(
           isDateOnlyCf: false,
         };
       }
-      return { expr: resolved.expr, isDateOnlyCf: false };
+      return {
+        expr: resolved.expr,
+        isDateOnlyCf: Boolean(spec.dateOnly && bq.dateField === 'date'),
+      };
     }
   }
-  return spec.dateExpr ? { expr: spec.dateExpr, isDateOnlyCf: false } : null;
+  return spec.dateExpr ? { expr: spec.dateExpr, isDateOnlyCf: Boolean(spec.dateOnly) } : null;
 }
 
 /** Строит SQL-предикат окна периода (`periodBounds`) поверх системной или выбранной даты (`bq.dateField`). */

@@ -83,7 +83,7 @@ export function ReportCreateDialog({
     const tpl = initialTemplateId ? templates.find((t) => t.id === initialTemplateId) : null;
     setTitle(tpl ? buildCopyReportTitle(tpl.title, ui.reports.labels.copySuffix) : '');
     setDescription(tpl?.description ?? '');
-    setScopeKind(tpl?.scopeKind ?? 'company');
+    setScopeKind(tpl?.scopeKind ?? (section === 'personal' ? 'personal' : 'company'));
     setVisibleToAll(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- первичная инициализация строго при открытии
   }, [open, initialFolderId, initialTemplateId]);
@@ -263,6 +263,7 @@ export function ReportCreateDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent position="popper">
+                    <SelectItem value="personal">{ui.reports.tree.scopeBadges.personal}</SelectItem>
                     <SelectItem value="company">{ui.reports.tree.scopeBadges.company}</SelectItem>
                     <SelectItem value="portfolio">
                       {ui.reports.tree.scopeBadges.portfolio}

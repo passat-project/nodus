@@ -227,5 +227,50 @@ describe('TasksDashboardBuilder (#1466)', () => {
     expect(taskFields).toContain('spentHours');
     const teFields = schemas[1]?.fields.map((f) => f.key) ?? [];
     expect(teFields).toContain('minutes');
+    expect(teFields).toContain('taskId');
+    expect(teFields).toContain('status');
+    expect(teFields).toContain('typeId');
+    expect(teFields).toContain('comment');
+  });
+
+  it('buildTimeEntriesRbacSql изолирует чужие списания открытых проектов и поддерживает ГИП/personalOnly (#1843)', () => {
+    const baseTasksRbac = buildTasksRbacSql(REGULAR_VIEWER, null, null);
+    // Обычный сотрудник без подчинённых и без проектов руководства: открытый проект P_VISIBLE не открывает чужие часы.
+    const memberSql = buildTimeEntriesRbacSql(
+      { ...REGULAR_VIEWER, subordinateIds: [] },
+      baseTasksRbac,
+      null,
+      [],
+      false,
+    )
+      .map((s) => s.sql)
+      .join(' AND ');
+    expect(memberSql).toContain('te."user_id" = ANY(');
+    expect(memberSql).not.toContain('COALESCE(te."project_id", t."project_id") = ANY(');
+
+    // ГИП проекта P_VISIBLE видит списания участников своего проекта.
+    const gipSql = buildTimeEntriesRbacSql(
+      { ...REGULAR_VIEWER, subordinateIds: [] },
+      baseTasksRbac,
+      null,
+      [P_VISIBLE],
+      false,
+    )
+      .map((s) => s.sql)
+      .join(' AND ');
+    expect(gipSql).toContain('COALESCE(te."project_id", t."project_id") = ANY(');
+
+    // Рамка personalOnly принудительно фильтрует строго по viewer.id.
+    const personalSql = buildTimeEntriesRbacSql(
+      { ...REGULAR_VIEWER, permissions: ['task.view_all'] },
+      baseTasksRbac,
+      null,
+      [P_VISIBLE],
+      true,
+    )
+      .map((s) => s.sql)
+      .join(' AND ');
+    expect(personalSql).toContain('te."user_id" =');
+    expect(personalSql).toContain('::uuid');
   });
 });

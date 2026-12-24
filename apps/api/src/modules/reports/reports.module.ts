@@ -6,6 +6,7 @@ import { ReportFoldersService } from './report-folders.service.js';
 import { ReportsCatalogSeeder } from './reports-catalog.seeder.js';
 import { ReportsController } from './reports.controller.js';
 import { ReportsMediaService } from './reports-media.service.js';
+import { ReportsPersonalSeederService } from './reports-personal-seeder.service.js';
 import { ReportsPortsModule } from './reports-ports.module.js';
 import { ReportsQueryController } from './reports-query.controller.js';
 import { ReportsQueryService } from './reports-query.service.js';
@@ -26,6 +27,7 @@ import { ReportsStorageUsageContributor } from './storage-usage.provider.js';
     ReportsQueryService,
     ReportsService,
     ReportsCatalogSeeder,
+    ReportsPersonalSeederService,
     // Контрибьютор принадлежности медиа-файлов отчётов и Главной для «Хранилища» (#1238, #1466).
     ReportsStorageUsageContributor,
   ],

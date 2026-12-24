@@ -10,7 +10,7 @@ import type {
 import { api } from '../../../shared/api-client.js';
 import { reportKeys } from '../../../shared/api/reports-keys.js';
 
-const TREE_SECTIONS: readonly ReportSection[] = ['shared', 'personal', 'templates'];
+const TREE_SECTIONS: readonly ReportSection[] = ['personal', 'shared', 'templates'];
 const SLOW_NETWORK_TYPES = new Set(['slow-2g', '2g']);
 
 /** Проверяет, что браузер не экономит трафик и не сидит на 2G (защита от лишних hover-префетчей). */

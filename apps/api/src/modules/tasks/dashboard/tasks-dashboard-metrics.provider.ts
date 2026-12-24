@@ -1,8 +1,9 @@
-import type {
-  AuthUser,
-  ChartPoint,
-  DashboardScopeContext,
-  WidgetQueryResult,
+import {
+  Permission,
+  type AuthUser,
+  type ChartPoint,
+  type DashboardScopeContext,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -10,7 +11,12 @@ import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { computeDeltaPercent, type PeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { buildClosedTimeWhere } from './tasks-dashboard-filters.js';
+import type { Viewer } from '../access/task-visibility.js';
+import {
+  buildClosedTimeWhere,
+  buildTaskPlanRlsWhere,
+  type TimeEntriesAccessScope,
+} from './tasks-dashboard-filters.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
 
 /** Разрешает `scopeContext` (`project` / `portfolio`) в ограничение по `projectId[]` строго поверх RLS. */
@@ -19,7 +25,9 @@ export async function resolveScopeProjectIds(
   actor: AuthUser,
   projectReader: ProjectReader,
 ): Promise<string[] | null> {
-  if (!scopeContext || scopeContext.kind === 'company') return null;
+  if (!scopeContext || scopeContext.kind === 'company' || scopeContext.kind === 'personal') {
+    return null;
+  }
   if (scopeContext.kind === 'project') {
     if (!scopeContext.projectId) return [];
     const refs = await projectReader.refsFor(actor, [scopeContext.projectId]);
@@ -31,6 +39,28 @@ export async function resolveScopeProjectIds(
     return projectReader.visibleProjectIdsInPortfolio(actor, scopeContext.portfolioId);
   }
   return null;
+}
+
+/**
+ * Определяет проекты, в которых актор является руководителем или помощником (ГИП) либо
+ * обладает `project.manage`, одним батчевым запросом `rolesIn` без N+1 (#1843).
+ */
+export async function resolveSupervisedProjectIds(
+  actor: AuthUser,
+  viewer: Viewer,
+  projectReader: ProjectReader,
+): Promise<string[]> {
+  if (actor.permissions.includes(Permission.TASK_VIEW_ALL)) return [];
+  if (actor.permissions.includes(Permission.PROJECT_MANAGE)) return [...viewer.visibleProjectIds];
+  if (viewer.visibleProjectIds.length === 0 || typeof projectReader.rolesIn !== 'function') {
+    return [];
+  }
+  const rolesByProject = await projectReader.rolesIn(actor.id, viewer.visibleProjectIds);
+  const out: string[] = [];
+  for (const [pid, roles] of Object.entries(rolesByProject)) {
+    if (roles.includes('manager') || roles.includes('assistant')) out.push(pid);
+  }
+  return out;
 }
 
 /**
@@ -46,11 +76,30 @@ export async function computeLaborHoursKpi(params: {
   bounds: PeriodBounds;
   userId?: string;
   deptUserIds?: readonly string[];
+  timeAccess?: TimeEntriesAccessScope;
+  timeFilterOpts?: { taskFiltersActive?: boolean; projectIdFilter?: string };
   generatedAt: string;
 }): Promise<WidgetQueryResult> {
-  const { prisma, laborTaskWhere, bounds, userId, deptUserIds, generatedAt } = params;
+  const {
+    prisma,
+    laborTaskWhere,
+    bounds,
+    userId,
+    deptUserIds,
+    timeAccess,
+    timeFilterOpts,
+    generatedAt,
+  } = params;
   const agg = await prisma.timeEntry.aggregate({
-    where: buildClosedTimeWhere(laborTaskWhere, bounds.from, bounds.to, userId, deptUserIds),
+    where: buildClosedTimeWhere(
+      laborTaskWhere,
+      bounds.from,
+      bounds.to,
+      userId,
+      deptUserIds,
+      timeAccess,
+      timeFilterOpts,
+    ),
     _sum: { minutes: true },
   });
   const current = minutesToHours(agg._sum.minutes ?? 0);
@@ -63,6 +112,8 @@ export async function computeLaborHoursKpi(params: {
         bounds.prevTo,
         userId,
         deptUserIds,
+        timeAccess,
+        { ...timeFilterOpts, exclusiveEnd: true },
       ),
       _sum: { minutes: true },
     });
@@ -128,10 +179,11 @@ export async function executeTasksExtendedMetric(params: {
   metric: string;
   taskWhere: Prisma.TaskWhereInput;
   timeWhere: Prisma.TimeEntryWhereInput;
+  timeAccess?: TimeEntriesAccessScope;
   bounds: PeriodBounds;
   generatedAt: string;
 }): Promise<WidgetQueryResult | null> {
-  const { prisma, metric, taskWhere, timeWhere, bounds, generatedAt } = params;
+  const { prisma, metric, taskWhere, timeWhere, timeAccess, bounds, generatedAt } = params;
 
   if (metric === 'tasks_plan_hours_total') {
     const agg = await prisma.task.aggregate({
@@ -152,19 +204,31 @@ export async function executeTasksExtendedMetric(params: {
   }
 
   if (metric === 'labor_plan_vs_fact') {
-    const grouped = await prisma.task.groupBy({
-      by: ['assigneeId'],
-      where: {
-        AND: [taskWhere, { OR: [{ plannedMinutes: { gt: 0 } }, { spentMinutes: { gt: 0 } }] }],
-      },
-      _sum: { plannedMinutes: true, spentMinutes: true },
-    });
-    if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
-    const sorted = grouped
-      .map((g): [string, { plan: number; fact: number }] => [
-        g.assigneeId,
-        { plan: g._sum.plannedMinutes ?? 0, fact: g._sum.spentMinutes ?? 0 },
-      ])
+    // Факт считается строго из `time_entries` поверх 4-уровневой RLS, план — по тому же контуру (#1843, I8).
+    const planWhere = buildTaskPlanRlsWhere(taskWhere, timeAccess);
+    const [planGrouped, factGrouped] = await Promise.all([
+      prisma.task.groupBy({
+        by: ['assigneeId'],
+        where: { AND: [planWhere, { plannedMinutes: { gt: 0 } }] },
+        _sum: { plannedMinutes: true },
+      }),
+      prisma.timeEntry.groupBy({
+        by: ['userId'],
+        where: timeWhere,
+        _sum: { minutes: true },
+      }),
+    ]);
+    const merged = new Map<string, { plan: number; fact: number }>();
+    for (const g of planGrouped) {
+      merged.set(g.assigneeId, { plan: g._sum.plannedMinutes ?? 0, fact: 0 });
+    }
+    for (const g of factGrouped) {
+      const cur = merged.get(g.userId) ?? { plan: 0, fact: 0 };
+      cur.fact += g._sum.minutes ?? 0;
+      merged.set(g.userId, cur);
+    }
+    if (merged.size === 0) return { status: 'empty', generatedAt, data: null };
+    const sorted = [...merged.entries()]
       .sort((a, b) => b[1].fact + b[1].plan - (a[1].fact + a[1].plan))
       .slice(0, 8);
     const refs = await params.profiles.findRefs(sorted.map(([id]) => id));

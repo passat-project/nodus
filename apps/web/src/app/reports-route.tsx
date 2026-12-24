@@ -46,6 +46,6 @@ export function ReportsRoute() {
   if (sub === 'shared') {
     return <ReportsWorkspacePage section="shared" selectedReportId={reportId} />;
   }
-  // Корень `/reports` редиректится в `reportsIndexRoute.beforeLoad` на `/reports/shared`.
+  // Корень `/reports` редиректится в `reportsIndexRoute.beforeLoad` на `/reports/my`.
   return null;
 }
