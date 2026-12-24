@@ -150,6 +150,12 @@ export class ReportsRepository {
     });
   }
 
+  /** Блокирует квоту личных отчётов пользователя в транзакции и возвращает текущее количество. */
+  async countPersonalByOwnerLocked(tx: TransactionClient, ownerId: string): Promise<number> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`reports:personal-quota:${ownerId}`}))`;
+    return tx.report.count({ where: { section: 'personal', ownerId } });
+  }
+
   createReport(
     data: Prisma.ReportUncheckedCreateInput,
     tx: TransactionClient,

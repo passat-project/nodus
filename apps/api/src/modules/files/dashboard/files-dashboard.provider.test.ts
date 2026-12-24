@@ -121,7 +121,8 @@ describe('FilesDashboardProvider (#1466)', () => {
 
     txQueries.length = 0;
     await provider.drillDown({ query: builderQuery, limit: 20 }, ADMIN);
-    expect(txQueries.length).toBeGreaterThanOrEqual(2);
+    expect(txQueries).toHaveLength(1);
+    expect(txQueries[0]?.sql).toContain('COUNT(*) OVER()');
     expect(txQueries[0]?.sql).toContain('f."owner_id"');
     expect(txQueries[0]?.values).toContain(ADMIN.id);
 

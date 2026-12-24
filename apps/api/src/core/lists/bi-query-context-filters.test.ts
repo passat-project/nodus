@@ -107,9 +107,10 @@ describe('bi-query-context-filters (#1616)', () => {
     const target = resolvePeriodDateField(bq, spec);
     expect(target?.isDateOnlyCf).toBe(true);
 
+    // Границы декабря в поясе Europe/Minsk: 2026-11-30T21:00Z .. 2026-12-31T20:59:59.999Z.
     const bounds = {
-      from: new Date('2026-12-01T00:00:00.000Z'),
-      to: new Date('2026-12-31T23:59:59.999Z'),
+      from: new Date('2026-11-30T21:00:00.000Z'),
+      to: new Date('2026-12-31T20:59:59.999Z'),
       prevFrom: null,
       prevTo: null,
       days: 31,

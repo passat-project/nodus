@@ -17,6 +17,7 @@ import {
 } from '../../../core/lists/bi-query-executor.js';
 import {
   buildBiEntitySchema,
+  runWithBiTimeout,
   type BiCfDef,
   type BiEntitySqlSpec,
 } from '../../../core/lists/bi-query-sql.js';
@@ -184,15 +185,18 @@ export async function executeLetterExtendedMetric(
   if (from) clauses.push(Prisma.sql`l."registered_at" >= ${from} AND l."registered_at" <= ${to}`);
   const whereSql = Prisma.join(clauses, ' AND ');
 
-  // Обе метрики читают собственные проекции `letters` (I3, без JOIN к чужой таблице `tasks`).
+  // Обе метрики читают собственные проекции `letters` (I3, без JOIN к чужой таблице `tasks`) под BI-таймаутом.
   if (metric === 'letters_assignments_completion') {
-    const rows = await prisma.$queryRaw<{ total: number; closed: number }[]>`
-      SELECT
-        COALESCE(SUM(l."assignments_total"), 0)::int AS total,
-        COALESCE(SUM(l."assignments_closed"), 0)::int AS closed
-      FROM "letters" l
-      WHERE ${whereSql}
-    `;
+    const rows = await runWithBiTimeout(
+      prisma,
+      (tx) => tx.$queryRaw<{ total: number; closed: number }[]>`
+        SELECT
+          COALESCE(SUM(l."assignments_total"), 0)::int AS total,
+          COALESCE(SUM(l."assignments_closed"), 0)::int AS closed
+        FROM "letters" l
+        WHERE ${whereSql}
+      `,
+    );
     const total = rows[0]?.total ?? 0;
     const closed = rows[0]?.closed ?? 0;
     const value = total > 0 ? Math.round((closed / total) * 1000) / 10 : 0;
@@ -211,11 +215,14 @@ export async function executeLetterExtendedMetric(
   }
 
   // `letters_spent_hours` — суммарные часы поручений из проекции видимых писем.
-  const rows = await prisma.$queryRaw<{ minutes: number }[]>`
-    SELECT COALESCE(SUM(l."assignments_spent_minutes"), 0)::int AS minutes
-    FROM "letters" l
-    WHERE ${whereSql}
-  `;
+  const rows = await runWithBiTimeout(
+    prisma,
+    (tx) => tx.$queryRaw<{ minutes: number }[]>`
+      SELECT COALESCE(SUM(l."assignments_spent_minutes"), 0)::int AS minutes
+      FROM "letters" l
+      WHERE ${whereSql}
+    `,
+  );
   const hours = Math.round(((rows[0]?.minutes ?? 0) / 60) * 10) / 10;
   return {
     status: 'ok',

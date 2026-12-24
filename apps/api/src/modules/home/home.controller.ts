@@ -45,6 +45,7 @@ import { Audit } from '../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { RequirePermissions } from '../../core/decorators/require-permissions.decorator.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { safeFileName } from '../../core/http/safe-file-name.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
@@ -122,7 +123,7 @@ export class HomeController {
   @Audit({ action: 'report.export_xlsx', entity: 'dashboard' })
   @ApiOperation({ summary: 'Выгрузить дашборд Главной (или один виджет) в Excel (.xlsx)' })
   @ApiProduces('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  @ApiErrors(400, 401)
+  @ApiErrors(400, 401, 429)
   async exportXlsx(
     @Body({
       schema: exportReportBodySchema,
@@ -132,20 +133,28 @@ export class HomeController {
     @GetUser() user: AuthUser,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<StreamableFile> {
-    const buffer = await this.dashboard.exportHomeXlsx(body, user);
-    const fileName = 'Главная — Nodus.xlsx';
-    reply.header(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
-    reply.header(
-      'Content-Disposition',
-      `attachment; filename="home-dashboard.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
-    );
-    reply.header('Content-Length', buffer.byteLength);
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', 'no-store');
-    return new StreamableFile(buffer);
+    const payload = await this.dashboard.exportHomeXlsx(body, user);
+    try {
+      const fileName = `${safeFileName('Главная — Nodus')}.xlsx`;
+      reply.header(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      reply.header(
+        'Content-Disposition',
+        `attachment; filename="home-dashboard.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      );
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Cache-Control', 'no-store');
+      if (Buffer.isBuffer(payload)) {
+        reply.header('Content-Length', payload.byteLength);
+        return new StreamableFile(payload);
+      }
+      return new StreamableFile(payload);
+    } catch (error) {
+      if (!Buffer.isBuffer(payload)) payload.destroy();
+      throw error;
+    }
   }
 
   @Post('media')

@@ -118,9 +118,9 @@ describe('CorrespondenceDashboardBuilder (#1466)', () => {
     expect(confSql).toContain('l."project_id" = ANY');
   });
 
-  it('executeLetterExtendedMetric считает letters_assignments_completion и letters_spent_hours по колонкам проекции', async () => {
+  it('executeLetterExtendedMetric считает letters_assignments_completion и letters_spent_hours по колонкам проекции под BI-таймаутом', async () => {
     const rbac = buildLettersRbacSql(REGULAR_USER, null);
-    const compSpy = makePrismaSpy({ rawRows: [{ total: 8, closed: 6 }] });
+    const compSpy = makePrismaSpy({ txRows: [{ total: 8, closed: 6 }] });
     const comp = await executeLetterExtendedMetric(
       compSpy.prisma,
       'letters_assignments_completion',
@@ -135,9 +135,9 @@ describe('CorrespondenceDashboardBuilder (#1466)', () => {
       unit: '%',
       hint: 'Выполнено 6 из 8',
     });
-    expect(compSpy.rawQueries[0]?.sql).toContain('l."assignments_total"');
+    expect(compSpy.txQueries[0]?.sql).toContain('l."assignments_total"');
 
-    const hoursSpy = makePrismaSpy({ rawRows: [{ minutes: 150 }] });
+    const hoursSpy = makePrismaSpy({ txRows: [{ minutes: 150 }] });
     const hours = await executeLetterExtendedMetric(
       hoursSpy.prisma,
       'letters_spent_hours',
@@ -147,7 +147,7 @@ describe('CorrespondenceDashboardBuilder (#1466)', () => {
       '2026-12-12T00:00:00Z',
     );
     expect(hours?.data).toMatchObject({ kind: 'kpi', value: 2.5, unit: 'ч' });
-    expect(hoursSpy.rawQueries[0]?.sql).toContain('l."assignments_spent_minutes"');
+    expect(hoursSpy.txQueries[0]?.sql).toContain('l."assignments_spent_minutes"');
 
     expect(
       await executeLetterExtendedMetric(

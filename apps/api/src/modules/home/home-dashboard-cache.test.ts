@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CHAT_EVENTS, FILE_EVENTS, KB_EVENTS, WORKFLOW_EVENTS } from '@nodus/contracts';
 
 import { DashboardQueryEngineService } from '../../core/dashboard/dashboard-query-engine.service.js';
+import { HomeWidgetCacheInvalidatorHandler } from './events/home-widget-cache-invalidator.handler.js';
 import { HomeDashboardService } from './home-dashboard.service.js';
 
 describe('HomeDashboardService.queryWidget кэш и singleflight (#1431)', () => {
@@ -44,5 +46,30 @@ describe('HomeDashboardService.queryWidget кэш и singleflight (#1431)', () =
     svc.invalidateWidgetCache();
     await svc.queryWidget(query, actor1);
     expect(execute).toHaveBeenCalledTimes(4);
+  });
+
+  it('HomeWidgetCacheInvalidatorHandler сбрасывает кэш по событиям KB, чата, файлов и процессов', async () => {
+    const engine = { invalidateWidgetCache: vi.fn() } as unknown as DashboardQueryEngineService;
+    const handler = new HomeWidgetCacheInvalidatorHandler(engine);
+
+    const makeEvt = (type: string) => ({
+      id: 'e1',
+      type,
+      payload: {},
+      actorId: null,
+      aggregateType: null,
+      aggregateId: null,
+      createdAt: new Date(),
+    });
+
+    await handler.handle(makeEvt(KB_EVENTS.SPACE_UPDATED));
+    await handler.handle(makeEvt(CHAT_EVENTS.MESSAGE_DELETED));
+    await handler.handle(makeEvt(FILE_EVENTS.PURGED));
+    await handler.handle(makeEvt(WORKFLOW_EVENTS.PUBLISHED));
+
+    expect(engine.invalidateWidgetCache).toHaveBeenCalledWith('kb');
+    expect(engine.invalidateWidgetCache).toHaveBeenCalledWith('chat');
+    expect(engine.invalidateWidgetCache).toHaveBeenCalledWith('files');
+    expect(engine.invalidateWidgetCache).toHaveBeenCalledWith();
   });
 });

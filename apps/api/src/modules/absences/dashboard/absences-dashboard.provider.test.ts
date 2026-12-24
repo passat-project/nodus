@@ -208,7 +208,8 @@ describe('AbsencesDashboardProvider (#1201)', () => {
       { query, dimension: 'absenceType', bucketKey: 'other', limit: 20 },
       viewer,
     );
-    expect(queries.length).toBeGreaterThanOrEqual(2);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.sql).toContain('COUNT(*) OVER()');
     expect(queries[0]?.sql).toContain(`a."status" = 'confirmed'`);
     expect(queries[0]?.sql).toContain(`THEN 'other'`);
   });
@@ -272,12 +273,12 @@ describe('AbsencesDashboardProvider (#1201)', () => {
       managerViewer,
     );
 
-    const countSql = queries[0]?.sql ?? '';
-    const dataSql = queries[1]?.sql ?? '';
-    expect(countSql).toContain('COUNT(DISTINCT a."user_id")');
-    expect(dataSql).toContain('SELECT DISTINCT ON (a."user_id")');
-    expect(countSql).toContain('a."start_date" >=');
-    expect(countSql).not.toContain('u."status" = \'active\'');
+    const sql = queries[0]?.sql ?? '';
+    expect(queries).toHaveLength(1);
+    expect(sql).toContain('COUNT(*) OVER()::int AS "_total"');
+    expect(sql).toContain('SELECT DISTINCT ON (a."user_id")');
+    expect(sql).toContain('a."start_date" >=');
+    expect(sql).not.toContain('u."status" = \'active\'');
     // bucketKey при наличии bq.groupBy не дублируется через extra.
     const vacationMatches = (queries[0]?.values ?? []).filter((v) => v === 'vacation');
     expect(vacationMatches.length).toBeLessThanOrEqual(2);

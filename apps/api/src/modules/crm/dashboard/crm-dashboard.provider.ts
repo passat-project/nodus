@@ -23,6 +23,7 @@ import {
   runWithBiTimeout,
   type BiEntitySqlSpec,
 } from '../../../core/lists/bi-query-sql.js';
+import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import {
   LETTER_VISIBILITY_READER,
@@ -162,7 +163,10 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
     ];
     const hasProjects = usages.some((u) => u.source_kind === 'project');
 
-    const visibleLetters = letterIds.length > 0 && this.letters ? new Set<string>() : null;
+    const correspondenceEnabled =
+      letterIds.length > 0 ? await this.flags.isEnabled('correspondence') : false;
+    const visibleLetters =
+      correspondenceEnabled && letterIds.length > 0 && this.letters ? new Set<string>() : null;
     if (visibleLetters && this.letters) {
       // Чанкуем по 5000 UUID, чтобы не превышать предел bind-параметров PostgreSQL.
       for (let i = 0; i < letterIds.length; i += 5000) {
@@ -172,17 +176,23 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
     }
     const projectScope =
       hasProjects && this.projects
-        ? await this.projects.viewScopeFor({ id: actor.id, permissions: actor.permissions })
+        ? await (this.projects.freshViewScopeFor
+            ? this.projects.freshViewScopeFor({ id: actor.id, permissions: actor.permissions })
+            : this.projects.viewScopeFor({ id: actor.id, permissions: actor.permissions }))
         : null;
-    const hiddenProjects = new Set(projectScope?.hiddenProjectIds ?? []);
+    // Allowlist видимых проектов (fail-closed, включая случай отключённого модуля projects, I10).
+    const visibleProjects = new Set(projectScope?.visibleProjectIds ?? []);
 
     const counts = new Map<string, { id: string; name: string; cnt: number }>();
     for (const u of usages) {
       if (u.source_kind === 'letter') {
-        // Fail-closed: без read-порта видимости писем или для скрытого письма не считаем связь.
-        if (!visibleLetters || !visibleLetters.has(u.source_id)) continue;
+        // Fail-closed: при отключённой корреспонденции, без read-порта или для скрытого письма не считаем связь.
+        if (!correspondenceEnabled || !visibleLetters || !visibleLetters.has(u.source_id)) continue;
       } else if (u.source_kind === 'project') {
-        if (!projectScope || hiddenProjects.has(u.source_id)) continue;
+        if (!projectScope || !visibleProjects.has(u.source_id)) continue;
+      } else {
+        // Fail-closed для неизвестных типов связей без явной проверки доступа (I8).
+        continue;
       }
       const prev = counts.get(u.cp_id);
       if (prev) prev.cnt += 1;
@@ -198,23 +208,29 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
     }
+    const period = 'period' in query ? query.period : 'all';
+    const customRange = 'customRange' in query ? query.customRange : undefined;
+    const bounds = resolvePeriodBounds(period, new Date(), customRange);
     return executeBiBuilderQuery(
       this.prisma,
       query,
       CRM_BI_SPEC,
       [Prisma.sql`cp."archived_at" IS NULL`],
-      null,
+      bounds,
     );
   }
 
   async drillDown(body: DrilldownQueryBody): Promise<DrilldownResponse> {
     if (!(await this.isAvailable())) return { title: 'Контрагенты', items: [], total: 0 };
+    const period = 'period' in body.query ? body.query.period : 'all';
+    const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
+    const bounds = resolvePeriodBounds(period, new Date(), customRange);
     return executeBiDrilldown(
       this.prisma,
       body,
       CRM_BI_SPEC,
       [Prisma.sql`cp."archived_at" IS NULL`],
-      null,
+      bounds,
     );
   }
 

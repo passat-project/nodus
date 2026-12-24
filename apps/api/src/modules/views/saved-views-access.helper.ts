@@ -141,20 +141,21 @@ export async function assertCanWriteSavedView(
   }
 }
 
-/** Загружает сохранённый фильтр и проверяет право его редактирования/удаления. */
-export async function assertSavedViewForWrite(
+/** Проверяет право редактирования/удаления для уже загруженной (вкл. залоченной) строки `saved_views`. */
+export async function assertSavedViewRowForWrite(
   deps: SavedViewAccessDeps,
   user: AuthUser,
-  id: string,
+  row: SavedViewRow,
 ): Promise<SavedViewRow> {
-  const row = await deps.repo.findById(id);
-  if (!row) throw DomainException.notFound('Saved view not found');
   if (row.level === 'company') {
     await assertSavedViewSystemAdmin(deps.roles, user);
     return row;
   }
   if (row.level === 'personal') {
-    if (row.ownerId !== user.id) throw DomainException.notFound('Saved view not found');
+    // Проверяем не только владельца, но и текущий доступ к рамке проекта/реестра (I8, без оракула).
+    if (!(await canViewSavedViewRow(deps, user, row))) {
+      throw DomainException.notFound('Saved view not found');
+    }
     return row;
   }
   if (row.level === 'type_default') {
@@ -167,4 +168,44 @@ export async function assertSavedViewForWrite(
     throw DomainException.forbidden('Only project management can manage shared views');
   }
   return row;
+}
+
+/**
+ * Синхронная сверка залоченной строки `saved_views` внутри транзакции без БД-запросов мимо `tx`:
+ * защищает от TOCTOU-гонки смены `level`/`ownerId` без удержания дополнительных соединений пула.
+ */
+export function assertLockedSavedViewWrite(
+  pre: SavedViewRow,
+  locked: SavedViewRow,
+  userId: string,
+  isSystemAdmin: boolean,
+): void {
+  const scopeChanged =
+    locked.scopeKind !== pre.scopeKind ||
+    locked.projectId !== pre.projectId ||
+    locked.registryId !== pre.registryId ||
+    locked.typeId !== pre.typeId;
+  if (scopeChanged) {
+    throw DomainException.notFound('Saved view not found');
+  }
+  if (locked.level === 'company' && !isSystemAdmin) {
+    throw DomainException.forbidden('Only system administrator can manage company filters');
+  }
+  if (locked.level === 'personal' && locked.ownerId !== userId) {
+    throw DomainException.notFound('Saved view not found');
+  }
+  if (locked.level !== pre.level && locked.level !== 'personal' && locked.level !== 'company') {
+    throw DomainException.notFound('Saved view not found');
+  }
+}
+
+/** Загружает сохранённый фильтр и проверяет право его редактирования/удаления. */
+export async function assertSavedViewForWrite(
+  deps: SavedViewAccessDeps,
+  user: AuthUser,
+  id: string,
+): Promise<SavedViewRow> {
+  const row = await deps.repo.findById(id);
+  if (!row) throw DomainException.notFound('Saved view not found');
+  return assertSavedViewRowForWrite(deps, user, row);
 }

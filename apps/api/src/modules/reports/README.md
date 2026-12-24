@@ -6,9 +6,9 @@
 ## Структура
 
 - `reports.repository.ts` — единственная точка доступа к таблицам `report_folders`, `reports`, `report_shares`, `report_favorites`, `report_files` и `dashboards(scope='report')`.
-- `reports-access.service.ts` — расчёт прав (`canView`, `canEdit`, `canShare`, `canDelete`), fail-closed для `shared`, запрет утечки чужих `personal` и секретных `project` даже для `reports.manage_all`.
+- `reports-access.service.ts` / `reports-visibility.helper.ts` — расчёт прав (`canView`, `canEdit`, `canShare`, `canDelete`), SQL-фильтрация видимости ДО `take`, fail-closed для `shared`, запрет утечки чужих `personal` и секретных `project` даже для `reports.manage_all`.
 - `report-folders.service.ts` / `report-folders.controller.ts` — дерево папок (≤ 5 уровней, `pg_advisory_xact_lock` против циклов A↔B, перенос детей вверх при удалении).
-- `reports-query.service.ts` / `reports.service.ts` / `reports.controller.ts` — дерево, каталог, CRUD, копирование из шаблона/Главной, оптимистичная блокировка ревизии, шаринг, избранное, BI-запросы, Drill-down и экспорт `.xlsx`.
+- `reports-query.service.ts` / `reports.service.ts` / `reports.controller.ts` — дерево, каталог, CRUD (квота 200 личных отчётов на сотрудника), копирование из шаблона/Главной, оптимистичная блокировка ревизии, шаринг, избранное, BI-запросы, Drill-down и потоковый экспорт `.xlsx` с лимитом конкурентности и rate-limit.
 - `reports-media.service.ts` — загрузка изображений в `FILE_STORAGE` (PNG/JPEG/WebP/GIF, ≤ 15 МБ, ≤ 100 на документ), гидратация подписей правил доступа и маршрутизация realtime-аудитории.
 - `reports-file-access.provider.ts` / `reports-file-access.module.ts` — `@Global()`-контрибьютор `ReportsFileAccessContributor` (`fileAccessContext = 'report_media'`).
 - `reports-ports.module.ts` — реализация порта `REPORT_READER` для модуля `projects`.

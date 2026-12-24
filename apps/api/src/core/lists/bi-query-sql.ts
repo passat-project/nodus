@@ -26,8 +26,7 @@ export {
 const NUMERIC_RE = '^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$';
 /** Регулярка UUID для безопасного каста JSONB-ссылок перед подзапросами имён. */
 const UUID_PG_RE = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
-/** Таймаут SQL-запроса BI-конструктора (мс): защищает БД от тяжёлых агрегатов. */
-export const BI_QUERY_TIMEOUT_MS = 5000;
+export { BI_QUERY_TIMEOUT_MS } from './bi-query-timeout.js';
 /**
  * Ссылочные типы кастомных полей на защищаемые сущности, для которых пока нет
  * per-actor SQL-маскировки (проекты `project` поддержаны с маскировкой `hiddenProjectIds`, #1616).
@@ -316,17 +315,28 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     // Материализованный показатель папки хранится как `{ "<id>": { kind, v, ... } }` (#865).
     const rawV = Prisma.sql`(${spec.indicatorColumn} -> ${def.id} -> 'v')`;
     const textVal = Prisma.sql`(${rawV} #>> '{}')`;
-    const isNum = def.kind === 'number';
-    const num = isNum
-      ? Prisma.sql`(CASE WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`
-      : null;
+    if (def.kind === 'number') {
+      // Числовой показатель может быть скаляром либо денежным объектом `{ amount, currencyId }`.
+      const amountText = Prisma.sql`(${rawV} ->> 'amount')`;
+      const num = Prisma.sql`(CASE WHEN jsonb_typeof(${rawV}) = 'object' AND ${amountText} ~ ${NUMERIC_RE} THEN (${amountText})::numeric WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`;
+      const curr = Prisma.sql`(CASE WHEN jsonb_typeof(${rawV}) = 'object' THEN NULLIF(btrim(${rawV} ->> 'currencyId'), '') ELSE NULL END)`;
+      return {
+        key: field,
+        label: def.name,
+        type: 'number',
+        expr: num,
+        labelExpr: Prisma.sql`COALESCE((${num})::text, '')`,
+        numericExpr: num,
+        currencyExpr: curr,
+      };
+    }
     return {
       key: field,
       label: def.name,
       type: def.kind,
-      expr: isNum ? num! : textVal,
+      expr: textVal,
       labelExpr: textVal,
-      numericExpr: num,
+      numericExpr: null,
     };
   }
 

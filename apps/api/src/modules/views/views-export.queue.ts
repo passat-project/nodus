@@ -11,9 +11,9 @@ export const VIEWS_EXPORT_QUEUE_PREFIX = 'nodus';
 
 /**
  * Продюсер очереди выгрузки списков (#435): CSV больше csvSyncRows строк —
- * тяжёлая работа, только очередь (I7). Постановка best-effort с warn-логом:
- * недоступный Redis не валит заказ (статус остаётся queued, воркер дорабо-
- * тает после починки; повторный POST с тем же Idempotency-Key не дублирует).
+ * тяжёлая работа, только очередь (I7). Ошибка постановки пробрасывается в
+ * `ListExportService.create`, чтобы сразу перевести запись в `failed` и вернуть 503
+ * без зависания в вечном `queued` (повторный POST с `Idempotency-Key` не дублирует).
  */
 @Injectable()
 export class ViewsExportQueue implements OnModuleDestroy {
@@ -32,10 +32,13 @@ export class ViewsExportQueue implements OnModuleDestroy {
       connection: this.connection,
       prefix: VIEWS_EXPORT_QUEUE_PREFIX,
     });
+    this.queue.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка очереди выгрузки списков');
+    });
   }
 
   /** jobId = views-export-<id> — идемпотентность: повторная постановка не
-   * плодит дубли (идемпотентность HTTP — Idempotency-Key выше по стеку). */
+   * плодит дубли. Ошибка постановки пробрасывается вызывающему, чтобы не оставлять вечный `queued`. */
   async enqueue(exportId: string): Promise<void> {
     try {
       await this.queue.add(
@@ -50,7 +53,8 @@ export class ViewsExportQueue implements OnModuleDestroy {
         },
       );
     } catch (error) {
-      this.logger.warn({ exportId, err: error }, 'Постановка выгрузки не удалась (не критично)');
+      this.logger.warn({ exportId, err: error }, 'Постановка выгрузки в очередь не удалась');
+      throw error;
     }
   }
 

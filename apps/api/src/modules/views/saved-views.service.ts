@@ -28,7 +28,8 @@ import { FilterDefaultsRepository } from './filter-defaults.repository.js';
 import type { SavedViewScopeContext } from './ports/saved-view-reader.port.js';
 import {
   assertCanWriteSavedView,
-  assertSavedViewForWrite,
+  assertLockedSavedViewWrite,
+  assertSavedViewRowForWrite,
   assertSavedViewSystemAdmin,
   assertWorkflowManage,
   canViewSavedViewRow,
@@ -42,7 +43,12 @@ import {
   listSavedViewsForWorkspace,
   validateSavedViewScope,
 } from './saved-views-catalog.helper.js';
-import { resolveLevel, savedViewDto, SavedViewsRepository } from './saved-views.repository.js';
+import {
+  resolveLevel,
+  savedViewDto,
+  SavedViewsRepository,
+  type SavedViewRow,
+} from './saved-views.repository.js';
 
 /**
  * Единый сервис сохранённых фильтров списков (#435, #1319):
@@ -165,40 +171,67 @@ export class SavedViewsService {
   }
 
   async update(user: AuthUser, id: string, patch: UpdateSavedViewBody): Promise<SavedView> {
-    const row = await assertSavedViewForWrite(this.accessDeps(), user, id);
-    let nextLevel: { level: 'personal' | 'company'; ownerId: string | null } | undefined;
-    const demotingFromCompany =
-      row.level === 'company' && patch.level !== undefined && patch.level !== 'company';
-    const promotingToCompany = row.level !== 'company' && patch.level === 'company';
+    // Все чтения прав (БД-порты) выполняем ДО транзакции, чтобы не занимать 2+ соединений пула внутри `tx`.
+    const pre = await this.repo.findById(id);
+    if (!pre) throw DomainException.notFound('Saved view not found');
+    await assertSavedViewRowForWrite(this.accessDeps(), user, pre);
 
-    if (patch.level !== undefined && patch.level !== row.level) {
+    let isAdmin = pre.level === 'company';
+    if (patch.level !== undefined && patch.level !== pre.level) {
       if (
-        row.scopeKind !== 'journal' ||
+        pre.scopeKind !== 'journal' ||
         (patch.level !== 'personal' && patch.level !== 'company')
       ) {
         throw new DomainException(
           ErrorCode.VALIDATION_FAILED,
           'Level transition is only allowed between personal and company in journal scope',
-          { scope: row.scopeKind, from: row.level, to: patch.level },
+          { scope: pre.scopeKind, from: pre.level, to: patch.level },
           422,
         );
       }
-      await assertSavedViewSystemAdmin(this.roles, user);
-      nextLevel =
-        patch.level === 'company'
-          ? { level: 'company', ownerId: null }
-          : { level: 'personal', ownerId: user.id };
+      if (!isAdmin) {
+        await assertSavedViewSystemAdmin(this.roles, user);
+        isAdmin = true;
+      }
     }
 
-    const touchesCompany = row.level === 'company' || promotingToCompany || demotingFromCompany;
-
     const runUpdate = async (tx?: Parameters<SavedViewsRepository['update']>[4]) => {
-      // Перечитываем и блокируем строку в транзакции ДО очистки ссылок и мержа configJson (TOCTOU/lost-update).
+      // Блокируем строку и синхронно перепроверяем `locked` без обращений к пулу мимо `tx` (TOCTOU).
       const locked =
         tx && typeof this.repo.lockById === 'function'
-          ? await this.repo.lockById(row.id, tx, 'update')
-          : row;
+          ? await this.repo.lockById(id, tx, 'update')
+          : pre;
       if (!locked) throw DomainException.notFound('Saved view not found');
+      assertLockedSavedViewWrite(pre, locked, user.id, isAdmin);
+
+      let nextLevel: { level: 'personal' | 'company'; ownerId: string | null } | undefined;
+      const demotingFromCompany =
+        locked.level === 'company' && patch.level !== undefined && patch.level !== 'company';
+      const promotingToCompany = locked.level !== 'company' && patch.level === 'company';
+
+      if (patch.level !== undefined && patch.level !== locked.level) {
+        if (
+          locked.scopeKind !== 'journal' ||
+          (patch.level !== 'personal' && patch.level !== 'company')
+        ) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Level transition is only allowed between personal and company in journal scope',
+            { scope: locked.scopeKind, from: locked.level, to: patch.level },
+            422,
+          );
+        }
+        if (!isAdmin) {
+          throw DomainException.forbidden('Only system administrator can manage company filters');
+        }
+        nextLevel =
+          patch.level === 'company'
+            ? { level: 'company', ownerId: null }
+            : { level: 'personal', ownerId: user.id };
+      }
+
+      const touchesCompany =
+        locked.level === 'company' || promotingToCompany || demotingFromCompany;
       if (demotingFromCompany && this.defaultsRepo && tx) {
         await this.defaultsRepo.clearViewReferences(tx, locked.id, user.id);
       }
@@ -222,14 +255,19 @@ export class SavedViewsService {
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
-    const row = await assertSavedViewForWrite(this.accessDeps(), user, id);
+    const pre = await this.repo.findById(id);
+    if (!pre) throw DomainException.notFound('Saved view not found');
+    await assertSavedViewRowForWrite(this.accessDeps(), user, pre);
+    const isAdmin = pre.level === 'company';
+
     const runRemove = async (tx?: Parameters<SavedViewsRepository['remove']>[1]) => {
-      // Порядок блокировок (§6.5): сначала `saved_views FOR UPDATE`, затем `company_filter_defaults` и `user_filter_prefs`.
+      // Порядок блокировок (§6.5): сначала `saved_views FOR UPDATE`, затем синхронная сверка `locked`.
       const locked =
         tx && typeof this.repo.lockById === 'function'
-          ? await this.repo.lockById(row.id, tx, 'update')
-          : row;
+          ? await this.repo.lockById(id, tx, 'update')
+          : pre;
       if (!locked) throw DomainException.notFound('Saved view not found');
+      assertLockedSavedViewWrite(pre, locked, user.id, isAdmin);
       if (this.defaultsRepo && tx) {
         await this.defaultsRepo.clearViewReferences(tx, locked.id);
       }
@@ -259,6 +297,14 @@ export class SavedViewsService {
       throw DomainException.notFound('Saved view not found');
     }
     return savedViewDto(row);
+  }
+
+  /** Проверка видимости уже загруженной/залоченной строки фильтра (для защиты от TOCTOU). */
+  canViewRow(
+    actor: { id: string; permissions: readonly string[] },
+    row: SavedViewRow,
+  ): Promise<boolean> {
+    return canViewSavedViewRow(this.accessDeps(), actor, row);
   }
 
   /** Проверка видимости сохранённого фильтра по id (без оракула, #637). */

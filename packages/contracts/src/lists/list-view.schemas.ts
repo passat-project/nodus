@@ -195,21 +195,25 @@ export const createSavedViewBodySchema = z.object({
 export type CreateSavedViewBody = z.infer<typeof createSavedViewBodySchema>;
 
 /** Правка настройки: частичная замена разделов. Явные опциональные поля БЕЗ `.default()`. */
-export const updateSavedViewBodySchema = z.object({
-  name: z.string().trim().min(1).max(100).optional(),
-  entity: listEntitySchema.optional(),
-  scope: listViewScopeSchema.optional(),
-  level: listViewLevelSchema.optional(),
-  filter: listFilterBaseSchema.optional(),
-  /** `null` — очистить сохранённое дерево условий; `undefined` — не трогать. */
-  filterTree: filterTreeBodySchema.nullable().optional(),
-  includeColumns: z.boolean().optional(),
-  sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).optional(),
-  /** `null` — снять группировку. */
-  group: listGroupSchema.nullable().optional(),
-  totals: z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals).optional(),
-  columns: z.array(listViewColumnSchema).max(LIST_VIEW_LIMITS.columns).optional(),
-});
+export const updateSavedViewBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(100).optional(),
+    entity: listEntitySchema.optional(),
+    scope: listViewScopeSchema.optional(),
+    level: listViewLevelSchema.optional(),
+    filter: listFilterBaseSchema.optional(),
+    /** `null` — очистить сохранённое дерево условий; `undefined` — не трогать. */
+    filterTree: filterTreeBodySchema.nullable().optional(),
+    includeColumns: z.boolean().optional(),
+    sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).optional(),
+    /** `null` — снять группировку. */
+    group: listGroupSchema.nullable().optional(),
+    totals: z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals).optional(),
+    columns: z.array(listViewColumnSchema).max(LIST_VIEW_LIMITS.columns).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'At least one field must be provided',
+  });
 export type UpdateSavedViewBody = z.infer<typeof updateSavedViewBodySchema>;
 
 /** Выгрузка CSV текущей выборки и колонок (#435, #1319). */

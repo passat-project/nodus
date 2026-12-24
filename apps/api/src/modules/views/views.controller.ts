@@ -249,7 +249,7 @@ export class ViewsController {
       'Выгрузка CSV (до 1000 строк — done+ссылка сразу; больше — фоновая очередь, статус по exportId)',
   })
   @ApiOkResponse({ standardSchema: createListExportResultSchema })
-  @ApiErrors(400, 401, 403, 404, 422)
+  @ApiErrors(400, 401, 403, 404, 413, 422, 503)
   @ApiIdempotencyKey()
   export(
     @GetUser() user: AuthUser,

@@ -99,8 +99,8 @@ describe('KbDashboardProvider (#1466)', () => {
   });
 
   it('kb_pages_by_status для редактора включает закрытую базу и черновики, а для читателя — только открытую и опубликованное', async () => {
-    const { provider, rawQueries } = makeProvider({
-      rawRows: [
+    const { provider, txQueries } = makeProvider({
+      txRows: [
         { status: 'published', cnt: 4 },
         { status: 'draft', cnt: 2 },
       ],
@@ -115,20 +115,20 @@ describe('KbDashboardProvider (#1466)', () => {
     const edRes = await provider.execute(q, EDITOR);
     expect(edRes.status).toBe('ok');
     expect(edRes.data).toMatchObject({ kind: 'chart', total: 6 });
-    expect(JSON.stringify(rawQueries[0]?.values)).toContain(SPACE_CLOSED);
+    expect(JSON.stringify(txQueries[0]?.values)).toContain(SPACE_CLOSED);
     // У редактора `editIds` используется для фильтра статуса и обхода проверки скрытых предков (#1709).
-    expect(rawQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(3);
-    expect(rawQueries[0]?.sql).toContain('WITH RECURSIVE anc');
+    expect(txQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(3);
+    expect(txQueries[0]?.sql).toContain('WITH RECURSIVE anc');
 
-    rawQueries.length = 0;
+    txQueries.length = 0;
     const rdRes = await provider.execute(q, READER);
     expect(rdRes.status).toBe('ok');
-    expect(JSON.stringify(rawQueries[0]?.values)).toContain(SPACE_OPEN);
-    expect(JSON.stringify(rawQueries[0]?.values)).not.toContain(SPACE_CLOSED);
+    expect(JSON.stringify(txQueries[0]?.values)).toContain(SPACE_OPEN);
+    expect(JSON.stringify(txQueries[0]?.values)).not.toContain(SPACE_CLOSED);
     // У читателя без editIds только одно условие `kp."space_id" = ANY` (по readAll) и обязательная проверка предков.
-    expect(rawQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(1);
-    expect(rawQueries[0]?.sql).toContain('WITH RECURSIVE anc');
-    expect(rawQueries[0]?.values).toContain(READER.id);
+    expect(txQueries[0]?.sql.match(/kp\."space_id" = ANY/g)?.length).toBe(1);
+    expect(txQueries[0]?.sql).toContain('WITH RECURSIVE anc');
+    expect(txQueries[0]?.values).toContain(READER.id);
   });
 
   it('поддерживает executeBuilderQuery, drillDown и describeSchema для kb_pages', async () => {
@@ -154,7 +154,8 @@ describe('KbDashboardProvider (#1466)', () => {
 
     txQueries.length = 0;
     await provider.drillDown({ query, limit: 15 }, EDITOR);
-    expect(txQueries.length).toBeGreaterThanOrEqual(2);
+    expect(txQueries).toHaveLength(1);
+    expect(txQueries[0]?.sql).toContain('COUNT(*) OVER()');
     expect(JSON.stringify(txQueries[0]?.values)).toContain(SPACE_CLOSED);
 
     const schema = await provider.describeSchema();

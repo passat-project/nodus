@@ -70,3 +70,15 @@ export function safeIsoTimestampInTzExpr(textSql: Prisma.Sql, tz: string): Prism
     ELSE (${safeIsoTimestamptzExpr(textSql)} AT TIME ZONE ${tz})
   END)`;
 }
+
+/**
+ * Безопасное SQL-выражение приведения даты/времени к `timestamptz` с учётом пояса компании:
+ * чистая дата `YYYY-MM-DD` трактуется как полночь в поясе `tz` (без сдвига на UTC),
+ * полный ISO-момент парсится как `timestamptz`, невалидные строки дают `NULL`.
+ */
+export function safeIsoTimestamptzInTzExpr(textSql: Prisma.Sql, tz: string): Prisma.Sql {
+  return Prisma.sql`(CASE
+    WHEN (${textSql}) ~ ${STRICT_DATE_ONLY_RE} THEN ((${safeIsoDateExpr(textSql)})::timestamp AT TIME ZONE ${tz})
+    ELSE ${safeIsoTimestamptzExpr(textSql)}
+  END)`;
+}

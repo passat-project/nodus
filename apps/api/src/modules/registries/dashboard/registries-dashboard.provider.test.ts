@@ -208,7 +208,8 @@ describe('RegistriesDashboardProvider (#1466)', () => {
       period: '30d',
     };
     await provider.drillDown({ query: q, limit: 10 }, REG_USER);
-    expect(txQueries.length).toBeGreaterThanOrEqual(2);
+    expect(txQueries).toHaveLength(1);
+    expect(txQueries[0]?.sql).toContain('COUNT(*) OVER()');
     expect(txQueries[0]?.sql).toContain('rr."registry_id" = ANY');
 
     const schema = await provider.describeSchema(REG_USER);

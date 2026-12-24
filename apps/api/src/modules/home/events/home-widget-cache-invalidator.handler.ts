@@ -2,8 +2,10 @@ import { Injectable } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
   CALENDAR_EVENTS,
+  CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
   DIRECTORY_EVENTS,
+  FILE_EVENTS,
   KB_EVENTS,
   PROJECT_EVENTS,
   REGISTRY_EVENTS,
@@ -17,9 +19,10 @@ import {
 import { DashboardQueryEngineService } from '../../../core/dashboard/dashboard-query-engine.service.js';
 
 /**
- * Подписчик событий изменения прав, состава проектов, отсутствий и отчётов (#1431, #1466):
- * мгновенно сбрасывает 10-секундный кэш BI-виджетов (`DashboardQueryEngineService`),
- * чтобы после исключения из секретного проекта или смены прав агрегаты не удерживались.
+ * Подписчик событий изменения прав, состава проектов, отсутствий, чатов, БЗ, файлов и отчётов
+ * (#1431, #1466): мгновенно сбрасывает 10-секундный кэш BI-виджетов (`DashboardQueryEngineService`).
+ * `HomeModule` импортируется последним в `AppModule`, чтобы сброс кэша виджетов всегда
+ * выполнялся ПОСЛЕ доменных сбросов кэшей прав и синхронизации контекстов.
  */
 @Injectable()
 export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
@@ -44,9 +47,15 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
     REPORT_EVENTS.UPDATED,
     REPORT_EVENTS.DELETED,
     REPORT_EVENTS.ACCESS_CHANGED,
+    KB_EVENTS.SPACE_UPDATED,
     KB_EVENTS.SPACE_ACCESS_CHANGED,
     KB_EVENTS.SPACE_ARCHIVED,
     KB_EVENTS.SPACE_RESTORED,
+    CHAT_EVENTS.CONVERSATION_UPDATED,
+    CHAT_EVENTS.CONVERSATION_DELETED,
+    CHAT_EVENTS.MESSAGE_DELETED,
+    FILE_EVENTS.TRASHED,
+    FILE_EVENTS.PURGED,
     REGISTRY_EVENTS.UPDATED,
     REGISTRY_EVENTS.ARCHIVED,
     TASK_EVENTS.UPDATED,
@@ -58,6 +67,8 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
     CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
     CORRESPONDENCE_EVENTS.LETTER_DELETED,
     WORKFLOW_EVENTS.TYPE_UPDATED,
+    WORKFLOW_EVENTS.TYPE_ARCHIVED,
+    WORKFLOW_EVENTS.PUBLISHED,
     CALENDAR_EVENTS.EVENT_CHANGED,
     RESOURCE_EVENTS.BOOKING_CREATED,
     RESOURCE_EVENTS.BOOKING_UPDATED,
@@ -68,8 +79,21 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
   constructor(private readonly engine: DashboardQueryEngineService) {}
 
   async handle(event?: { type?: string }): Promise<void> {
-    if (event?.type && (event.type.startsWith('calendar.') || event.type.startsWith('resource.'))) {
+    const type = event?.type;
+    if (type && (type.startsWith('calendar.') || type.startsWith('resource.'))) {
       this.engine.invalidateWidgetCache('calendar');
+      return;
+    }
+    if (type && type.startsWith('chat.')) {
+      this.engine.invalidateWidgetCache('chat');
+      return;
+    }
+    if (type && type.startsWith('kb.')) {
+      this.engine.invalidateWidgetCache('kb');
+      return;
+    }
+    if (type && type.startsWith('file.')) {
+      this.engine.invalidateWidgetCache('files');
       return;
     }
     this.engine.invalidateWidgetCache();

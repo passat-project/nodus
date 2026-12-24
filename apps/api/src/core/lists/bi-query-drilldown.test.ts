@@ -86,9 +86,7 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
     });
   });
 
-  it('executeBiDrilldown использует подзапрос `DISTINCT ON (id)` и `CROSS JOIN LATERAL` для `multienum`', async () => {
-    let idx = 0;
-    const results = [[{ cnt: 2 }], [{ id: 't-1', title: 'Задача 1', subtitle: 'high' }]];
+  it('executeBiDrilldown использует единый подзапрос `DISTINCT ON (id)` с `COUNT(*) OVER()` и `CROSS JOIN LATERAL` для `multienum`', async () => {
     const capturedSql: Prisma.Sql[] = [];
     const tx = {
       $executeRawUnsafe: vi.fn().mockResolvedValue(0),
@@ -97,7 +95,7 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
           ? Prisma.sql(first as TemplateStringsArray, ...rest)
           : (first as Prisma.Sql);
         capturedSql.push(built);
-        return Promise.resolve(results[idx++] ?? []);
+        return Promise.resolve([{ id: 't-1', title: 'Задача 1', subtitle: 'high', _total: 2 }]);
       }),
     };
     const prisma = {
@@ -129,7 +127,9 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
       null,
     );
     expect(res.total).toBe(2);
-    const dataSql = capturedSql[1]?.sql ?? '';
+    expect(capturedSql).toHaveLength(1);
+    const dataSql = capturedSql[0]?.sql ?? '';
+    expect(dataSql).toContain('COUNT(*) OVER()::int AS "_total"');
     expect(dataSql).toContain('CROSS JOIN LATERAL jsonb_array_elements_text');
     expect(dataSql).toContain('SELECT DISTINCT ON (');
     expect(dataSql).toContain('ORDER BY sub.ord DESC NULLS LAST');
@@ -193,20 +193,12 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
     expect(countSql).not.toContain('COALESCE((SELECT p."name"');
   });
 
-  it('executeBiTable отдаёт drilldownIdExpr как row_id, сохраняя COUNT и ORDER BY по idExpr (W9-11)', async () => {
+  it('executeBiTable отдаёт drilldownIdExpr как row_id с единым `COUNT(*) OVER()` и ORDER BY по idExpr (W9-11)', async () => {
     const spec: BiEntitySqlSpec = {
       ...makeSpec(),
       drilldownIdExpr: Prisma.sql`t."assignee_id"`,
       drilldownEntityKind: 'user',
     };
-    let idx = 0;
-    const results = [
-      [{ cnt: 2 }],
-      [
-        { row_id: 'u-1', c_0: 'in_progress' },
-        { row_id: 'u-1', c_0: 'done' },
-      ],
-    ];
     const capturedSql: Prisma.Sql[] = [];
     const tx = {
       $queryRaw: vi.fn((first: TemplateStringsArray | Prisma.Sql, ...rest: unknown[]) => {
@@ -214,7 +206,10 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
           ? Prisma.sql(first as TemplateStringsArray, ...rest)
           : (first as Prisma.Sql);
         capturedSql.push(built);
-        return Promise.resolve(results[idx++] ?? []);
+        return Promise.resolve([
+          { row_id: 'u-1', _total: 2, c_0: 'in_progress' },
+          { row_id: 'u-1', _total: 2, c_0: 'done' },
+        ]);
       }),
     };
 
@@ -243,8 +238,48 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
         { id: 'u-1', entityKind: 'user', cells: { status: 'done' } },
       ],
     });
-    expect(capturedSql[0]?.sql).toContain('COUNT(DISTINCT t."id")');
-    expect(capturedSql[1]?.sql).toContain('SELECT (t."assignee_id")::text AS row_id');
-    expect(capturedSql[1]?.sql).toContain(', t."id" ASC');
+    expect(capturedSql).toHaveLength(1);
+    expect(capturedSql[0]?.sql).toContain('COUNT(*) OVER()::int AS "_total"');
+    expect(capturedSql[0]?.sql).toContain('(t."assignee_id")::text AS row_id');
+    expect(capturedSql[0]?.sql).toContain(', t."id" ASC');
+  });
+
+  it('executeBiTable откладывает скалярные подзапросы labelForKeyExpr во внешний SELECT после LIMIT', async () => {
+    const cfEnum = '77777777-7777-4777-8777-777777777777';
+    const spec: BiEntitySqlSpec = {
+      ...makeSpec(),
+      cfDefs: new Map([[cfEnum, { id: cfEnum, name: 'Категория', type: 'enum' }]]),
+    };
+    const capturedSql: Prisma.Sql[] = [];
+    const tx = {
+      $queryRaw: vi.fn((first: TemplateStringsArray | Prisma.Sql, ...rest: unknown[]) => {
+        const built = Array.isArray(first)
+          ? Prisma.sql(first as TemplateStringsArray, ...rest)
+          : (first as Prisma.Sql);
+        capturedSql.push(built);
+        return Promise.resolve([{ row_id: 't-1', _total: 5, c_0: 'Срочно', c_1: 'open' }]);
+      }),
+    };
+
+    const res = await executeBiTable(
+      tx as never,
+      {
+        entity: 'tasks',
+        measures: [{ fn: 'count' }],
+        columns: [`cf.${cfEnum}`, 'status'],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+      spec,
+      Prisma.sql`true`,
+      10,
+      '2026-12-01T00:00:00.000Z',
+    );
+    expect(res.status).toBe('ok');
+    expect(res.data).toMatchObject({ kind: 'table', total: 5 });
+    const sql = capturedSql[0]?.sql ?? '';
+    // Подзапрос dictionary_items вынесен во внешний SELECT, а не внутрь WindowAgg под FROM (...) sub.
+    expect(sql.indexOf('FROM "dictionary_items"')).toBeLessThan(sql.indexOf('COUNT(*) OVER()'));
   });
 });

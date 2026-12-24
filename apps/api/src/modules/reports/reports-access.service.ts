@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
-import type { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import {
   ORG_STRUCTURE_READER,
@@ -13,6 +12,13 @@ import {
 } from '../../core/ports/role-membership.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import type { ReportRecord, ReportShareRecord } from './reports.repository.js';
+import type { ActorSubjects } from './reports-visibility.helper.js';
+
+export {
+  buildReportListVisibilityWhere,
+  buildReportVisibilityWhere,
+  type ActorSubjects,
+} from './reports-visibility.helper.js';
 
 /** Эффективные права пользователя на конкретный отчёт (#1466, C6, C8). */
 export interface ReportEffectiveAccess {
@@ -26,38 +32,6 @@ export interface ReportEffectiveAccess {
 export interface ProjectAccessPreload {
   readonly visibleProjectIds: ReadonlySet<string>;
   readonly supervisorProjectIds: ReadonlySet<string>;
-}
-/** Субъектные множества актёра (роли + цепочка управленческих подразделений). */
-export interface ActorSubjects {
-  readonly userId: string;
-  readonly permissions: readonly string[];
-  readonly roleIds: ReadonlySet<string>;
-  readonly departmentIds: ReadonlySet<string>;
-}
-
-/** Строит SQL-фильтр видимости отчётов для выборки без загрузки чужих личных записей в RAM. */
-export function buildReportVisibilityWhere(
-  section: 'shared' | 'personal' | 'templates',
-  subjects: ActorSubjects,
-): Prisma.ReportWhereInput {
-  if (section === 'templates') return { section: 'templates' };
-  const shareOr: Prisma.ReportShareWhereInput[] = [
-    { subjectKind: 'all' },
-    { subjectKind: 'user', subjectId: subjects.userId },
-  ];
-  if (subjects.roleIds.size > 0) {
-    shareOr.push({ subjectKind: 'role', subjectId: { in: [...subjects.roleIds] } });
-  }
-  if (subjects.departmentIds.size > 0) {
-    shareOr.push({ subjectKind: 'department', subjectId: { in: [...subjects.departmentIds] } });
-  }
-  if (section === 'shared' && subjects.permissions.includes(Permission.REPORTS_MANAGE_ALL)) {
-    return { section: 'shared' };
-  }
-  return {
-    section,
-    OR: [{ ownerId: subjects.userId }, { shares: { some: { OR: shareOr } } }],
-  };
 }
 
 /**
@@ -87,6 +61,25 @@ export class ReportsAccessService {
       roleIds: new Set(roleIds),
       departmentIds: new Set(deptIds),
     };
+  }
+
+  /** Возвращает свежие видимые ID проектов для SQL-фильтрации `GET /reports` ДО `take`. */
+  async visibleProjectIdsFor(
+    actor: Pick<AuthUser, 'id' | 'permissions'>,
+    projectId?: string,
+  ): Promise<string[]> {
+    if (!this.projectReader) return [];
+    if (projectId) {
+      const refs = await this.projectReader.refsFor(actor, [projectId]);
+      return refs.map((r) => r.id);
+    }
+    const scope =
+      typeof this.projectReader.freshViewScopeFor === 'function'
+        ? await this.projectReader.freshViewScopeFor(actor)
+        : typeof this.projectReader.viewScopeFor === 'function'
+          ? await this.projectReader.viewScopeFor(actor)
+          : null;
+    return scope ? [...scope.visibleProjectIds] : [];
   }
 
   /** Батчево предзагружает видимость и права руководства по уникальным `projectId` списка отчётов. */

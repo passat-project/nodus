@@ -71,7 +71,7 @@ export class ReportsController {
   @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Создать отчёт (пустой, из шаблона/копии или из Главной)' })
   @ApiOkResponse({ standardSchema: reportDetailSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 422)
   create(
     @Body({
       schema: createReportBodySchema,

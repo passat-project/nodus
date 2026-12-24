@@ -42,6 +42,9 @@ import { ReportsRepository, type ReportRecord } from './reports.repository.js';
  * с оптимистичной блокировкой и чисткой фото-сирот (C7), удаление с синхронной
  * чисткой `project_types.default_tabs_json`, управление ACL (`report_shares`) и избранным.
  */
+/** Максимум личных отчётов на одного сотрудника (защита от переполнения списков). */
+const MAX_PERSONAL_REPORTS_PER_USER = 200;
+
 @Injectable()
 export class ReportsService {
   constructor(
@@ -70,6 +73,20 @@ export class ReportsService {
     const effectiveScopeKind = body.section === 'project' ? 'project' : body.scopeKind;
     const ownerId = body.section === 'personal' || body.section === 'shared' ? actor.id : null;
     const { created, dashboard } = await this.txRunner.run(async (tx) => {
+      if (
+        body.section === 'personal' &&
+        typeof this.repo.countPersonalByOwnerLocked === 'function'
+      ) {
+        const owned = await this.repo.countPersonalByOwnerLocked(tx, actor.id);
+        if (owned >= MAX_PERSONAL_REPORTS_PER_USER) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            `Достигнут лимит личных отчётов (${MAX_PERSONAL_REPORTS_PER_USER})`,
+            { limit: MAX_PERSONAL_REPORTS_PER_USER },
+            422,
+          );
+        }
+      }
       if (body.folderId) {
         await this.media.assertFolderCompatible(body.folderId, body.section, ownerId, tx);
       }
@@ -119,19 +136,7 @@ export class ReportsService {
         ]);
         finalRecord = { ...record, shares };
       }
-      const routing = await this.media.buildRealtimeRouting(finalRecord, actor.id, [], tx);
-      await this.eventBus.emit(
-        tx,
-        REPORT_EVENTS.UPDATED,
-        {
-          reportId: finalRecord.id,
-          section: finalRecord.section,
-          projectId: finalRecord.projectId,
-          revision: dash.revision,
-          ...routing,
-        },
-        { actorId: actor.id, aggregateType: 'report', aggregateId: finalRecord.id },
-      );
+      await this.emitReportUpdated(tx, finalRecord, dash.revision, actor.id);
       return { created: finalRecord, dashboard: dash };
     });
 
@@ -168,13 +173,7 @@ export class ReportsService {
         },
         tx,
       );
-      const routing = await this.media.buildRealtimeRouting(next, actor.id, [], tx);
-      await this.eventBus.emit(
-        tx,
-        REPORT_EVENTS.UPDATED,
-        { reportId: next.id, section: next.section, projectId: next.projectId, ...routing },
-        { actorId: actor.id, aggregateType: 'report', aggregateId: next.id },
-      );
+      await this.emitReportUpdated(tx, next, undefined, actor.id);
       return next;
     });
 
@@ -222,19 +221,7 @@ export class ReportsService {
         extractDashboardMediaFileIds(normalized),
       );
       const touched = await this.repo.updateReport(id, { updatedAt: new Date() }, tx);
-      const routing = await this.media.buildRealtimeRouting(touched, actor.id, [], tx);
-      await this.eventBus.emit(
-        tx,
-        REPORT_EVENTS.UPDATED,
-        {
-          reportId: id,
-          section: touched.section,
-          projectId: touched.projectId,
-          revision: dash.revision,
-          ...routing,
-        },
-        { actorId: actor.id, aggregateType: 'report', aggregateId: id },
-      );
+      await this.emitReportUpdated(tx, touched, dash.revision, actor.id);
       return { savedDashboard: dash, updatedReport: touched };
     });
 
@@ -325,5 +312,27 @@ export class ReportsService {
   async setFavorite(id: string, isFavorite: boolean, actor: AuthUser): Promise<void> {
     await this.queries.loadVisibleReport(id, actor);
     await this.repo.setFavorite(actor.id, id, isFavorite);
+  }
+
+  /** Отправляет событие `REPORT_EVENTS.UPDATED` с рассчитанным realtime-маршрутом. */
+  private async emitReportUpdated(
+    tx: Prisma.TransactionClient,
+    report: ReportRecord,
+    revision: number | undefined,
+    actorId: string,
+  ): Promise<void> {
+    const routing = await this.media.buildRealtimeRouting(report, actorId, [], tx);
+    await this.eventBus.emit(
+      tx,
+      REPORT_EVENTS.UPDATED,
+      {
+        reportId: report.id,
+        section: report.section,
+        projectId: report.projectId,
+        ...(revision !== undefined ? { revision } : {}),
+        ...routing,
+      },
+      { actorId, aggregateType: 'report', aggregateId: report.id },
+    );
   }
 }

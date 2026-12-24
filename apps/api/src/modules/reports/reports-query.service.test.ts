@@ -145,6 +145,9 @@ describe('ReportsQueryService: дерево, списки, scopeContext, drilldo
     } as unknown as ReportsRepository;
     const projectReader = {
       refsFor: vi.fn().mockResolvedValue([{ id: PROJECT_ID, name: 'Проект' }]),
+      freshViewScopeFor: vi
+        .fn()
+        .mockResolvedValue({ visibleProjectIds: [PROJECT_ID], hiddenProjectIds: [] }),
       projectTaskRights: vi.fn().mockResolvedValue({ supervisor: true }),
       rolesIn: vi.fn().mockResolvedValue({ [PROJECT_ID]: ['manager'] }),
     };
@@ -207,7 +210,7 @@ describe('ReportsQueryService: дерево, списки, scopeContext, drilldo
     expect(usage.projectTypes).toHaveLength(1);
 
     const exported = await q.exportXlsx(REPORT_ID, { period: '30d' }, OWNER);
-    expect(exported.buffer.byteLength).toBeGreaterThan(0);
+    expect(Buffer.isBuffer(exported.payload) && exported.payload.byteLength).toBeGreaterThan(0);
 
     const listed = await q.list({ section: 'project' }, OWNER);
     expect(listed.items).toHaveLength(1);
