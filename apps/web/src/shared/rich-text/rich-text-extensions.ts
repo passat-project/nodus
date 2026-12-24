@@ -9,17 +9,18 @@ import { Marked, type marked } from 'marked';
 import { buildMentionToken } from '@nodus/contracts';
 
 import { NodusEntityLink } from './nodus-entity-link.js';
-import { NodusBulletList } from './rich-text-lists.js';
+import { NodusBulletList, NodusParagraph } from './rich-text-nodes.js';
 import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 export { NodusEntityLink } from './nodus-entity-link.js';
 export {
   escapeLeadingHeadingLines,
   escapeLeadingPlusListLines,
+  escapeParagraphLeadingMarkers,
   escapeRichTextMarkers,
   type RichTextMarkdownProfile,
 } from './rich-text-markdown-escape.js';
-export { NODUS_BULLET_LIST_INPUT_REGEX, NodusBulletList } from './rich-text-lists.js';
+export { NodusBulletList, NodusParagraph } from './rich-text-nodes.js';
 export { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 declare module '@tiptap/react' {
@@ -266,6 +267,7 @@ export function createRichTextExtensions({
   const base: Extensions = [
     StarterKit.configure({
       underline: false,
+      paragraph: false,
       bulletList: false,
       heading: isChat ? false : { levels: [2, 3] },
       horizontalRule: isChat ? false : {},
@@ -275,6 +277,7 @@ export function createRichTextExtensions({
         protocols: ['http', 'https', 'mailto'],
       },
     }),
+    NodusParagraph,
     NodusBulletList,
     Markdown.configure({
       marked: isolatedMarked,

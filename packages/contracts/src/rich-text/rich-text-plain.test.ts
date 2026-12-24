@@ -131,6 +131,14 @@ describe('stripRichTextToPlain — безопасность и линейная 
     expect(stripRichTextToPlain('\\# Заголовок')).toBe('# Заголовок');
     expect(stripRichTextToPlain('\\## Два')).toBe('## Два');
     expect(stripRichTextToPlain('> \\# В цитате')).toBe('# В цитате');
+    expect(stripRichTextToPlain('\\- Минус')).toBe('- Минус');
+    expect(stripRichTextToPlain('\\* Звёздочка')).toBe('* Звёздочка');
+    expect(stripRichTextToPlain('\\-')).toBe('-');
+    expect(stripRichTextToPlain('\\*')).toBe('*');
+    expect(stripRichTextToPlain('\\+')).toBe('+');
+    expect(stripRichTextToPlain('\\#')).toBe('#');
+    expect(stripRichTextToPlain('> \\- В цитате')).toBe('- В цитате');
+    expect(stripRichTextToPlain('2\\*3\\*4')).toBe('2*3*4');
     expect(stripRichTextKeepLines('\\+ ещё момент')).toBe('+ ещё момент');
     expect(stripRichTextKeepLines('\\# Заголовок')).toBe('# Заголовок');
     expect(stripRichTextKeepLines('\\## Два')).toBe('## Два');
