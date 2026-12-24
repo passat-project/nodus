@@ -33,6 +33,8 @@ describe('typing-store', () => {
     useTypingStore.getState().touch('conv-1', 'user-1');
     vi.advanceTimersByTime(2_000);
     useTypingStore.getState().touch('conv-1', 'user-2');
+    expect(useTypingStore.getState().entries['conv-1']?.['user-1']).toEqual(expect.any(Number));
+    expect(useTypingStore.getState().entries['conv-1']?.['user-2']).toEqual(expect.any(Number));
     vi.advanceTimersByTime(2_100); // истёк только user-1
     expect(useTypingStore.getState().entries['conv-1']?.['user-1']).toBeUndefined();
     expect(useTypingStore.getState().entries['conv-1']?.['user-2']).toEqual(expect.any(Number));
@@ -44,8 +46,12 @@ describe('typing-store', () => {
   it('повторный touch одного не задевает другого', () => {
     useTypingStore.getState().touch('conv-1', 'user-1');
     useTypingStore.getState().touch('conv-1', 'user-2');
+    expect(useTypingStore.getState().entries['conv-1']?.['user-1']).toEqual(expect.any(Number));
+    expect(useTypingStore.getState().entries['conv-1']?.['user-2']).toEqual(expect.any(Number));
     vi.advanceTimersByTime(2_000);
     useTypingStore.getState().touch('conv-1', 'user-1');
+    expect(useTypingStore.getState().entries['conv-1']?.['user-1']).toEqual(expect.any(Number));
+    expect(useTypingStore.getState().entries['conv-1']?.['user-2']).toEqual(expect.any(Number));
     vi.advanceTimersByTime(2_100); // истёк user-2, user-1 продлён
     expect(useTypingStore.getState().entries['conv-1']?.['user-1']).toEqual(expect.any(Number));
     expect(useTypingStore.getState().entries['conv-1']?.['user-2']).toBeUndefined();
