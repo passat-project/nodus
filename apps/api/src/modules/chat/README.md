@@ -651,7 +651,7 @@ Excel — `PollExportService` (ADR-0061): листы «Итоги», «Голо�
 
 - `TaskChatService` / `TaskUpdatedChatHandler` / `TaskTypeChangedChatHandler` (`task-chat/`): при смене реквизитов карточки задачи (`title`, `assigneeId`, `deadline`, `stageId`), при `task.assigned` (даже если ростер не изменился), при смене типа (`task.type_changed`) и при открытой смене стадии/статуса (`stageChanged`/`statusChanged` без изменения `entity_closed`) публикуется `chat.conversation_updated` для живого обновления `TaskRef` в списке и шапке чата.
 - `LetterChatService` / `LetterUpdatedChatHandler` (`letter-chat/`): при смене `subject`, `regNumber`, `responseDeadline`, `counterpartyId` и открытой смене стадии (`correspondence.letter_stage_changed`) публикуется `chat.conversation_updated`.
-- `ProjectChatService` / `PROJECT_CHAT_HANDLERS` (`project-chat/`): события `project.node_created|updated|moved|deleted` и изменение цвета и шифра проекта (`color`, `cf.${SYSTEM_FIELD_IDS.projectCode}`) публикуют `chat.project_activity` по ростеру проекта для мгновенного обновления дерева папок и списка проектов без F5.
+- `ProjectChatService` / `PROJECT_CHAT_HANDLERS` (`project-chat/`): события `project.node_created|updated|moved|deleted` и изменение цвета и шифра проекта (`color`, `cf.${SYSTEM_FIELD_IDS.projectCode}`) публикуют `chat.project_activity` по ростеру проекта для мгновенного обновления дерева папок и списка проектов без F5; для заголовка проектного канала используется узкий метод `ProjectChatReader.projectTitleForChat`.
 
 ## Усиление прав доступа, приватности и целостности мессенджера (#1711)
 
