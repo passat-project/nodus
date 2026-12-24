@@ -150,4 +150,25 @@ describe('task-overlay: стек оптимистичных слоёв по toke
     restoreTaskOverlay(inFlight);
     expect(hasTaskOverlay('task-in-flight')).toBe(false);
   });
+
+  it('при обратном порядке подтверждения (token2 раньше token1) более старый ответ token1 не затирает более свежий token2', () => {
+    const base = makeTask({ title: 'Исходное имя', checklistDone: 0, checklistTotal: 2 });
+    const token1 = publishTaskPatch('task-1', { title: 'Переименована' });
+    const token2 = publishTaskPatch('task-1', { checklistDone: 1, checklistTotal: 2 });
+
+    // 2-я мутация (чек-лист) подтвердилась первой.
+    confirmTaskOverlay(token2, { checklistDone: 1, checklistTotal: 2 });
+    // Затем пришёл ответ 1-й мутации (переименование) со старым checklistDone: 0.
+    publishTaskItem(
+      makeTask({ title: 'Переименована', checklistDone: 0, checklistTotal: 2 }),
+      token1,
+    );
+
+    // Оба результата сохранены: имя из token1 и более свежий чек-лист из token2.
+    expect(applyTaskOverlay([base])[0]).toMatchObject({
+      title: 'Переименована',
+      checklistDone: 1,
+      checklistTotal: 2,
+    });
+  });
 });

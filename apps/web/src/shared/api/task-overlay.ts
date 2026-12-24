@@ -61,21 +61,23 @@ function stampPatch(patch: TaskFacePatch): TaskFacePatch {
   return patch.updatedAt ? patch : { ...patch, updatedAt: new Date().toISOString() };
 }
 
-/** Сливает очередной подтверждённый слой с накопленным базовым слоем задачи. */
+/** Сливает два подтверждённых слоя в хронологическом порядке `tokenId` (более поздняя мутация имеет приоритет). */
 function mergeConfirmedLayer(prev: OverlayLayer | null, layer: OverlayLayer): OverlayLayer {
-  if (layer.kind === 'row' || !prev) return layer;
-  if (prev.kind === 'row') {
+  if (!prev) return layer;
+  const [earlier, later] = prev.tokenId <= layer.tokenId ? [prev, layer] : [layer, prev];
+  if (later.kind === 'row') return later;
+  if (earlier.kind === 'row') {
     return {
-      tokenId: layer.tokenId,
+      tokenId: later.tokenId,
       kind: 'row',
-      task: { ...prev.task, ...layer.patch },
+      task: { ...earlier.task, ...later.patch },
       optimistic: false,
     };
   }
   return {
-    tokenId: layer.tokenId,
+    tokenId: later.tokenId,
     kind: 'patch',
-    patch: { ...prev.patch, ...layer.patch },
+    patch: { ...earlier.patch, ...later.patch },
     optimistic: false,
   };
 }

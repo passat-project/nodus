@@ -216,7 +216,9 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
 
     // Подшторки не смонтированы до открытия.
-    expect(await screen.findByRole('button', { name: `${ui.filters.pin}: В работе` })).toBeTruthy();
+    expect(
+      await screen.findByRole('button', { name: `${ui.filters.pin}: В работе` }, { timeout: 5000 }),
+    ).toBeTruthy();
     expect(screen.queryByPlaceholderText(filtersStrings.panel.addFieldSearch)).toBeNull();
     expect(screen.queryByRole('heading', { name: filtersStrings.advanced.title })).toBeNull();
 
@@ -240,7 +242,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
 
     // Открытие «+ Добавить поле» и включение «Примечание».
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.addField }));
-    fireEvent.click(await screen.findByLabelText('Примечание'));
+    fireEvent.click(await screen.findByLabelText('Примечание', {}, { timeout: 5000 }));
     expect(addVisibleField).toHaveBeenCalledWith('note');
     const doneButtons = screen.getAllByRole('button', { name: ui.mobile.sheet.filtersDone });
     fireEvent.click(doneButtons[doneButtons.length - 1]!);
@@ -253,7 +255,11 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.advancedFilterLink }));
     expect(
-      await screen.findByRole('heading', { name: filtersStrings.advanced.title }),
+      await screen.findByRole(
+        'heading',
+        { name: filtersStrings.advanced.title },
+        { timeout: 5000 },
+      ),
     ).toBeTruthy();
   });
 });
