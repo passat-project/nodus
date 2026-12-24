@@ -179,8 +179,7 @@ describe('BI SQL-движок: KPI, Chart 1D/2D, Pivot и Table (#1466)', () => 
     expect(rPivot.data).toMatchObject({ kind: 'pivot', grandTotal: 4 });
 
     const { prisma: pTable } = makePrismaMock([
-      [{ cnt: 1 }],
-      [{ row_id: 't-1', c_0: 'open', c_1: 'high' }],
+      [{ row_id: 't-1', _total: 1, c_0: 'open', c_1: 'high' }],
     ]);
     const rTable = await executeBiBuilderQuery(
       pTable,

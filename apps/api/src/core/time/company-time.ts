@@ -15,14 +15,31 @@ export function companyTimeZone(source: NodeJS.ProcessEnv = process.env): string
   return source.COMPANY_TIMEZONE?.trim() || DEFAULT_COMPANY_TIMEZONE;
 }
 
-/** Части даты в поясе компании: Intl без внешних зависимостей. */
+/** Ограниченный кэш `Intl.DateTimeFormat('en-CA', ...)` по часовому поясу (убирает ~20× оверхед в горячих циклах BI). */
+const DATE_PARTS_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+const MAX_FORMATTER_CACHE = 32;
+
+function getDatePartsFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = DATE_PARTS_FORMATTERS.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    if (DATE_PARTS_FORMATTERS.size >= MAX_FORMATTER_CACHE) {
+      const oldest = DATE_PARTS_FORMATTERS.keys().next().value;
+      if (oldest !== undefined) DATE_PARTS_FORMATTERS.delete(oldest);
+    }
+    DATE_PARTS_FORMATTERS.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+/** Части даты в поясе компании: кэшированный Intl без внешних зависимостей. */
 function companyParts(at: Date, timeZone: string): { year: number; month: string; day: string } {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(at);
+  const parts = getDatePartsFormatter(timeZone).formatToParts(at);
   const pick = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((part) => part.type === type)?.value ?? '';
   return { year: Number(pick('year')), month: pick('month'), day: pick('day') };

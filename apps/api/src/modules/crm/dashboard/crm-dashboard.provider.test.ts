@@ -155,7 +155,8 @@ describe('CrmDashboardProvider (#1466)', () => {
 
     txQueries.length = 0;
     await provider.drillDown({ query, limit: 15 });
-    expect(txQueries.length).toBeGreaterThanOrEqual(2);
+    expect(txQueries).toHaveLength(1);
+    expect(txQueries[0]?.sql).toContain('COUNT(*) OVER()');
     expect(txQueries[0]?.sql).toContain('cp."archived_at" IS NULL');
 
     const schema = await provider.describeSchema();
@@ -166,5 +167,62 @@ describe('CrmDashboardProvider (#1466)', () => {
       'unp',
       'createdAt',
     ]);
+  });
+
+  it('учитывает фичефлаги correspondence/projects (allowlist), игнорирует неизвестные source_kind и применяет период (I10)', async () => {
+    const usages = [
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'letter', source_id: L_OPEN },
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'project', source_id: P_OPEN },
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'unknown_future', source_id: 'x' },
+    ];
+    const txQueries: { sql: string; values: unknown[] }[] = [];
+    const tx = {
+      $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn().mockImplementation((first: unknown, ...rest: unknown[]) => {
+        txQueries.push(captureRaw(first, ...rest));
+        return Promise.resolve(usages);
+      }),
+    };
+    const prisma = {
+      $transaction: vi.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    } as unknown as PrismaService;
+    const flags = {
+      isEnabled: vi.fn(async (key: string) => key === 'crm'),
+    } as unknown as FeatureFlagService;
+    const letters = { visibleLetterIds: vi.fn() } as unknown as LetterVisibilityReader;
+    const projects = {
+      freshViewScopeFor: vi.fn().mockResolvedValue({ visibleProjectIds: [], hiddenProjectIds: [] }),
+      viewScopeFor: vi.fn(),
+    } as unknown as ProjectReader;
+
+    const provider = new CrmDashboardProvider(prisma, flags, letters, projects);
+    const res = await provider.execute(
+      { kind: 'chart', source: 'crm', metric: 'crm_top_counterparties', period: 'all' },
+      USER_A,
+    );
+    expect(res.status).toBe('empty');
+    expect(letters.visibleLetterIds).not.toHaveBeenCalled();
+    expect(projects.freshViewScopeFor).toHaveBeenCalledTimes(1);
+
+    // executeBuilderQuery с period: '30d' добавляет фильтр по cp."created_at".
+    txQueries.length = 0;
+    tx.$queryRaw.mockImplementationOnce((first: unknown, ...rest: unknown[]) => {
+      txQueries.push(captureRaw(first, ...rest));
+      return Promise.resolve([{ val: 1, currencies: 0 }]);
+    });
+    await provider.executeBuilderQuery({
+      kind: 'kpi',
+      source: 'crm',
+      metric: 'crm_top_counterparties',
+      period: '30d',
+      builderQuery: {
+        entity: 'counterparties',
+        measures: [{ fn: 'count' }],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    });
+    expect(txQueries[0]?.sql).toContain('cp."created_at" >=');
   });
 });

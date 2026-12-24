@@ -37,11 +37,11 @@ describe('tasks-dashboard-filters (#1201)', () => {
     expect(mismatched.userId).toEqual({ in: [] });
   });
 
-  it('resolveWeekBounds строит ровно 7-дневное окно по дате начала недели', () => {
+  it('resolveWeekBounds строит ровно 7-дневное окно по дате начала недели в поясе компании', () => {
     const bounds = resolveWeekBounds('2026-11-23');
     expect(bounds.days).toBe(7);
-    expect(bounds.from?.toISOString()).toBe('2026-11-23T00:00:00.000Z');
-    expect(bounds.to.toISOString()).toBe('2026-11-29T23:59:59.999Z');
+    expect(bounds.from?.toISOString()).toBe('2026-11-22T21:00:00.000Z');
+    expect(bounds.to.toISOString()).toBe('2026-11-29T20:59:59.999Z');
     expect(bounds.prevFrom).toBeNull();
   });
 });

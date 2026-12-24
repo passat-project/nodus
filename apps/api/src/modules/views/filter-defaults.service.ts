@@ -128,9 +128,17 @@ export class FilterDefaultsService {
     viewKey: string,
     body: UpdateUserFilterPrefsBody,
   ): Promise<FilterWorkspaceResponse> {
+    let prePinnedView: Awaited<ReturnType<SavedViewsRepository['findById']>> = null;
     if (body.pinned !== undefined && body.pinned !== null) {
       if (body.pinned.kind === 'view') {
-        const canSee = await this.viewsService.canViewById(user, body.pinned.viewId);
+        // Все БД-чтения прав выполняем ДО транзакции (без обращения к пулу мимо `tx`).
+        if (typeof this.viewsRepo.findById === 'function') {
+          prePinnedView = await this.viewsRepo.findById(body.pinned.viewId);
+        }
+        const canSee =
+          prePinnedView && typeof this.viewsService.canViewRow === 'function'
+            ? await this.viewsService.canViewRow(user, prePinnedView)
+            : await this.viewsService.canViewById(user, body.pinned.viewId);
         if (!canSee) throw DomainException.notFound('Saved view not found');
       } else if (!isValidBuiltinFilterId(body.entity, body.pinned.builtinId)) {
         throw new DomainException(
@@ -147,6 +155,21 @@ export class FilterDefaultsService {
         if (body.pinned?.kind === 'view' && typeof this.viewsRepo.lockById === 'function') {
           const locked = await this.viewsRepo.lockById(body.pinned.viewId, tx, 'share');
           if (!locked) throw DomainException.notFound('Saved view not found');
+          // Синхронно перепроверяем видимость `locked` внутри tx (TOCTOU смены company ↔ personal без БД-чтений мимо tx).
+          const stillVisible =
+            locked.scopeKind === 'journal'
+              ? locked.level === 'company' ||
+                (locked.level === 'personal' && locked.ownerId === user.id)
+              : prePinnedView !== null &&
+                locked.level === prePinnedView.level &&
+                locked.ownerId === prePinnedView.ownerId &&
+                locked.scopeKind === prePinnedView.scopeKind &&
+                locked.projectId === prePinnedView.projectId &&
+                locked.registryId === prePinnedView.registryId &&
+                locked.typeId === prePinnedView.typeId;
+          if (!stillVisible) {
+            throw DomainException.notFound('Saved view not found');
+          }
         }
         const company = await this.defaultsRepo.findCompanyDefault(viewKey, tx);
         const companyDefaultsEpoch = company?.defaultsEpoch ?? 1;

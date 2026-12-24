@@ -1,15 +1,17 @@
-import type {
-  BiBuilderQuery,
-  BiDateBucket,
-  DrilldownQueryBody,
-  DrilldownRecord,
-  DrilldownResponse,
-  WidgetQueryResult,
+import {
+  ErrorCode,
+  type BiBuilderQuery,
+  type BiDateBucket,
+  type DrilldownQueryBody,
+  type DrilldownRecord,
+  type DrilldownResponse,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
+import { DomainException } from '../errors/domain-exception.js';
 import type { PeriodBounds } from '../ports/dashboard-period.js';
 import {
   buildBiCrossFilterClausesSql,
@@ -54,7 +56,10 @@ export function buildDimSql(
   return { keyExpr: field.expr, labelExpr: field.labelExpr };
 }
 
-/** Строит `CROSS JOIN LATERAL jsonb_array_elements_text(...)` для множественных полей (`settings.multiple`). */
+/**
+ * Строит `CROSS JOIN LATERAL jsonb_array_elements_text(...)` для множественных полей (`settings.multiple`).
+ * Ограничение: не более одного `multienum`-разворачивания на запрос (защита от декартова взрыва).
+ */
 export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
   const joins: Prisma.Sql[] = [];
   const seen = new Set<string>();
@@ -64,6 +69,14 @@ export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
     const alias = Prisma.raw(`"_ms_${safeAlias(f.key)}"`);
     joins.push(
       Prisma.sql`CROSS JOIN LATERAL jsonb_array_elements_text(${f.multiSelectJsonExpr}) AS ${alias}(val)`,
+    );
+  }
+  if (joins.length > 1) {
+    throw new DomainException(
+      ErrorCode.REPORT_QUERY_FIELD_INVALID,
+      'Нельзя одновременно группировать по двум множественным полям',
+      { reason: 'multiple_unnest_not_supported' },
+      422,
     );
   }
   return joins.length > 0 ? Prisma.join(joins, ' ') : Prisma.empty;
@@ -100,30 +113,62 @@ export async function executeBiTable(
     return { status: 'empty', generatedAt, data: null };
   }
 
-  const selectCols = resolvedCols.map(
-    (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
-  );
+  const hasDeferredLabels = resolvedCols.some((col) => Boolean(col.labelForKeyExpr));
   const orderExpr = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
   // ID перехода по клику на строку (может отличаться от `idExpr`, например `user_id` у отсутствий).
   const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
-  const [countRows, dataRows] = await Promise.all([
-    tx.$queryRaw<{ cnt: number }[]>`
-      SELECT COUNT(DISTINCT ${spec.idExpr})::int AS cnt
-      FROM ${spec.fromSql}
-      WHERE ${whereSql}
-    `,
-    tx.$queryRaw<Record<string, unknown>[]>`
-      SELECT (${targetIdSql})::text AS row_id, ${Prisma.join(selectCols, ', ')}
-      FROM ${spec.fromSql}
-      WHERE ${whereSql}
-      ORDER BY ${orderExpr} DESC NULLS LAST, ${spec.idExpr} ASC
-      LIMIT ${safeLimit}
-    `,
-  ]);
+  // При наличии ссылочных `cf.*` (`labelForKeyExpr`) откладываем скалярные подзапросы на внешний SELECT
+  // поверх уже обрезанных `LIMIT ${safeLimit}` строк, чтобы `WindowAgg` не вычислял их на всю таблицу.
+  const dataRows = hasDeferredLabels
+    ? await tx.$queryRaw<Record<string, unknown>[]>`
+        SELECT
+          sub.row_id,
+          sub."_total",
+          ${Prisma.join(
+            resolvedCols.map((col, idx) => {
+              const ref = Prisma.raw(`sub."c_${idx}"`);
+              return col.labelForKeyExpr
+                ? Prisma.sql`(${col.labelForKeyExpr(ref)})::text AS ${Prisma.raw(`"c_${idx}"`)}`
+                : Prisma.sql`${ref} AS ${Prisma.raw(`"c_${idx}"`)}`;
+            }),
+            ', ',
+          )}
+        FROM (
+          SELECT
+            (${targetIdSql})::text AS row_id,
+            COUNT(*) OVER()::int AS "_total",
+            ${Prisma.join(
+              resolvedCols.map(
+                (col, idx) =>
+                  Prisma.sql`(${col.labelForKeyExpr ? col.expr : col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
+              ),
+              ', ',
+            )}
+          FROM ${spec.fromSql}
+          WHERE ${whereSql}
+          ORDER BY ${orderExpr} DESC NULLS LAST, ${spec.idExpr} ASC
+          LIMIT ${safeLimit}
+        ) sub
+      `
+    : await tx.$queryRaw<Record<string, unknown>[]>`
+        SELECT
+          (${targetIdSql})::text AS row_id,
+          COUNT(*) OVER()::int AS "_total",
+          ${Prisma.join(
+            resolvedCols.map(
+              (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
+            ),
+            ', ',
+          )}
+        FROM ${spec.fromSql}
+        WHERE ${whereSql}
+        ORDER BY ${orderExpr} DESC NULLS LAST, ${spec.idExpr} ASC
+        LIMIT ${safeLimit}
+      `;
 
-  const total = countRows[0]?.cnt ?? 0;
-  if (total === 0) return { status: 'empty', generatedAt, data: null };
+  const total = Number(dataRows[0]?._total ?? 0);
+  if (dataRows.length === 0 || total === 0) return { status: 'empty', generatedAt, data: null };
 
   return {
     status: 'ok',
@@ -244,29 +289,24 @@ export async function executeBiDrilldown(
   const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
   return runWithBiTimeout(prisma, async (tx) => {
-    // Подзапрос с `DISTINCT ON (id)` и внешней сортировкой по `ord DESC` исключает PG 42P10.
-    const [countRows, rows] = await Promise.all([
-      tx.$queryRaw<{ cnt: number }[]>`
-        SELECT COUNT(DISTINCT ${targetIdSql})::int AS cnt
+    // Единый запрос с `DISTINCT ON (id)` и оконной функцией `COUNT(*) OVER()` исключает PG 42P10 и двойной скан.
+    const rows = await tx.$queryRaw<
+      { id: string; title: string | null; subtitle: string | null; _total?: number }[]
+    >`
+      SELECT sub.id, sub.title, sub.subtitle, COUNT(*) OVER()::int AS "_total"
+      FROM (
+        SELECT DISTINCT ON (${targetIdSql})
+          (${targetIdSql})::text AS id,
+          (${spec.titleExpr})::text AS title,
+          ${subSql} AS subtitle,
+          ${orderSql} AS ord
         FROM ${spec.fromSql} ${lateralSql}
         WHERE ${whereSql}
-      `,
-      tx.$queryRaw<{ id: string; title: string | null; subtitle: string | null }[]>`
-        SELECT sub.id, sub.title, sub.subtitle
-        FROM (
-          SELECT DISTINCT ON (${targetIdSql})
-            (${targetIdSql})::text AS id,
-            (${spec.titleExpr})::text AS title,
-            ${subSql} AS subtitle,
-            ${orderSql} AS ord
-          FROM ${spec.fromSql} ${lateralSql}
-          WHERE ${whereSql}
-          ORDER BY ${targetIdSql} ASC, ${orderSql} DESC NULLS LAST
-        ) sub
-        ORDER BY sub.ord DESC NULLS LAST, sub.id ASC
-        LIMIT ${limit}
-      `,
-    ]);
+        ORDER BY ${targetIdSql} ASC, ${orderSql} DESC NULLS LAST
+      ) sub
+      ORDER BY sub.ord DESC NULLS LAST, sub.id ASC
+      LIMIT ${limit}
+    `;
 
     const items: DrilldownRecord[] = rows.map((r) => ({
       id: r.id,
@@ -278,7 +318,7 @@ export async function executeBiDrilldown(
     return {
       title: spec.label,
       items,
-      total: countRows[0]?.cnt ?? items.length,
+      total: Number(rows[0]?._total ?? items.length),
     };
   });
 }

@@ -1,5 +1,6 @@
 import {
   customFieldIdOfKey,
+  indicatorIdOfKey,
   type BiBuilderEntitySchemaMeta,
   type BiBuilderFieldMeta,
   type BiBuilderQuery,
@@ -8,7 +9,8 @@ import {
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { resolveWeekBounds, type PeriodBounds } from '../ports/dashboard-period.js';
-import { safeIsoDateExpr, safeIsoTimestamptzExpr } from './bi-query-date-sql.js';
+import { companyDate, companyTimeZone } from '../time/company-time.js';
+import { safeIsoDateExpr, safeIsoTimestamptzInTzExpr } from './bi-query-date-sql.js';
 import { BI_EXCLUDED_CF_TYPES, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
 
 /** Регулярка UUID для sargable-сравнений системных колонок с `::uuid` (сохраняет B-tree индексы, #1616). */
@@ -41,7 +43,14 @@ export function resolvePeriodDateField(
           };
         }
         return {
-          expr: safeIsoTimestamptzExpr(Prisma.sql`(${resolved.expr})::text`),
+          expr: safeIsoTimestamptzInTzExpr(Prisma.sql`(${resolved.expr})::text`, companyTimeZone()),
+          isDateOnlyCf: false,
+        };
+      }
+      const indId = indicatorIdOfKey(bq.dateField);
+      if (indId !== null) {
+        return {
+          expr: safeIsoTimestamptzInTzExpr(Prisma.sql`(${resolved.expr})::text`, companyTimeZone()),
           isDateOnlyCf: false,
         };
       }
@@ -61,8 +70,8 @@ export function buildBiPeriodClauseSql(
   const target = resolvePeriodDateField(bq, spec);
   if (!target) return null;
   if (target.isDateOnlyCf) {
-    const fromIso = bounds.from.toISOString().slice(0, 10);
-    const toIso = bounds.to.toISOString().slice(0, 10);
+    const fromIso = companyDate(bounds.from);
+    const toIso = companyDate(bounds.to);
     return Prisma.sql`${target.expr} >= ${fromIso}::date AND ${target.expr} <= ${toIso}::date`;
   }
   return Prisma.sql`${target.expr} >= ${bounds.from} AND ${target.expr} <= ${bounds.to}`;

@@ -171,7 +171,7 @@ describe('Reports controllers (#1466)', () => {
       getUsage: vi.fn().mockResolvedValue({ projectTypes: [] }),
       queryWidget: vi.fn().mockResolvedValue({ status: 'ok', generatedAt: '', data: null }),
       drillDownWidget: vi.fn().mockResolvedValue({ items: [], total: 0 }),
-      exportXlsx: vi.fn().mockResolvedValue({ buffer, title: 'Сводка проекта' }),
+      exportXlsx: vi.fn().mockResolvedValue({ payload: buffer, title: 'Сводка проекта' }),
     };
     const ctrl = new ReportsQueryController(queries as unknown as ReportsQueryService);
 
@@ -214,7 +214,7 @@ describe('Reports controllers (#1466)', () => {
     expect(headers['Cache-Control']).toBe('no-store');
 
     // При пустом заголовке используется имя по умолчанию «Отчёт.xlsx».
-    queries.exportXlsx.mockResolvedValueOnce({ buffer, title: '' });
+    queries.exportXlsx.mockResolvedValueOnce({ payload: buffer, title: '' });
     await ctrl.exportXlsx(ID, exportBody, ACTOR, reply);
     expect(headers['Content-Disposition']).toContain(encodeURIComponent('Отчёт.xlsx'));
   });

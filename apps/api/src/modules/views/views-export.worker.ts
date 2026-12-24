@@ -1,5 +1,5 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { Worker } from 'bullmq';
+import { UnrecoverableError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -10,8 +10,9 @@ import { VIEWS_EXPORT_QUEUE, VIEWS_EXPORT_QUEUE_PREFIX } from './views-export.qu
 
 /**
  * In-process BullMQ-воркер выгрузки списков (#435, паттерн letter-body-pdf):
- * конвейер лёгкий (SQL + сборка строки) — concurrency 4. Отказ — ретраи
- * очереди; исчерпаны — статус failed (стабильная фраза в UI, детали — здесь).
+ * потоковая запись CSV во временный файл с `concurrency: 2` и `lockDuration: 120_000`.
+ * Транзиентный сбой — ретраи очереди; перманентные 4xx (`UnrecoverableError`) и
+ * исчерпанные попытки сразу переводят статус в `failed` (стабильная фраза в UI).
  */
 @Injectable()
 export class ViewsExportWorker implements OnModuleInit, OnModuleDestroy {
@@ -42,14 +43,22 @@ export class ViewsExportWorker implements OnModuleInit, OnModuleDestroy {
       async (job) => {
         await this.service.run(job.data.exportId);
       },
-      { connection: this.connection, concurrency: 4, prefix: VIEWS_EXPORT_QUEUE_PREFIX },
+      {
+        connection: this.connection,
+        concurrency: 2,
+        lockDuration: 120_000,
+        prefix: VIEWS_EXPORT_QUEUE_PREFIX,
+      },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
         { exportId: job?.data.exportId, attempts: job?.attemptsMade, err: error },
         'Выгрузка списка не собрана (ретраи очереди)',
       );
-      if (job && job.attemptsMade >= (job.opts.attempts ?? 3)) {
+      const isFinal =
+        error instanceof UnrecoverableError ||
+        (job !== undefined && job.attemptsMade >= (job.opts.attempts ?? 3));
+      if (job && isFinal) {
         void this.service.markFailed(job.data.exportId);
       }
     });

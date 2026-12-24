@@ -92,9 +92,9 @@ function insertDefinedNames(workbookXml: string, namesXml: string): string {
   return workbookXml.replace(marker, () => `${definedNames}${marker}`);
 }
 
-/** Экранирует XML-спецсимволы для безопасной вставки в листы OOXML. */
-function xmlEscape(value: string): string {
-  return value
+/** Экранирует XML-спецсимволы и вырезает невалидные XML 1.0 символы для безопасной вставки в OOXML. */
+export function xmlEscape(value: string): string {
+  return stripUnsafeXlsxChars(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -268,21 +268,42 @@ export function xlsxTableNumberCell(value: number): Cell {
   return { ...xlsxNumberCell(value), ...XLSX_TABLE_BORDER };
 }
 
-/** Безопасное имя листа Excel (≤ 31 символ, без `\/:*?[]`, дедупликация суффиксом). */
-export function safeXlsxSheetName(raw: string, used: Set<string>): string {
-  const cleaned = raw
-    .replace(/[\\/:*?[\]]/g, ' ')
-    .replace(/\s+/g, ' ')
+/** Обрезает строку до `max` Unicode code points, не разрывая суррогатные пары (эмодзи). */
+function sliceCodePoints(value: string, max: number): string {
+  return Array.from(value).slice(0, max).join('');
+}
+
+/** Нормализует базовое имя листа Excel: без невалидных XML-символов, `\/:*?[]`, краевых `'` и зарезервированного `History`. */
+function normalizeSheetBaseName(raw: string): string {
+  const cleaned = sliceCodePoints(
+    stripUnsafeXlsxChars(raw)
+      .replace(/[\\/:*?[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^'+|'+$/g, ''),
+    31,
+  )
     .trim()
-    .slice(0, 31);
-  const base = cleaned || 'Лист';
+    .replace(/^'+|'+$/g, '');
+  if (!cleaned) return 'Лист';
+  // Excel запрещает имя листа `History` в любом регистре (ECMA-376 / Excel UI).
+  if (cleaned.toLowerCase() === 'history') return 'История';
+  return cleaned;
+}
+
+/** Безопасное имя листа Excel (≤ 31 символ, без `\/:*?[]`, краевых `'`, `History`, дедупликация суффиксом). */
+export function safeXlsxSheetName(raw: string, used: Set<string>): string {
+  const base = normalizeSheetBaseName(raw);
   if (!used.has(base.toLowerCase())) {
     used.add(base.toLowerCase());
     return base;
   }
   for (let i = 2; i < 999; i += 1) {
     const suffix = ` (${i})`;
-    const candidate = `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
+    const prefix = sliceCodePoints(base, Math.max(1, 31 - suffix.length))
+      .trim()
+      .replace(/^'+|'+$/g, '');
+    const candidate = `${prefix || 'Лист'}${suffix}`;
     if (!used.has(candidate.toLowerCase())) {
       used.add(candidate.toLowerCase());
       return candidate;

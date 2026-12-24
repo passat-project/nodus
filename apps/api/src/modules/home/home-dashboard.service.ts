@@ -288,13 +288,13 @@ export class HomeDashboardService {
     return this.engine.drillDownWidget(body, actor);
   }
 
-  /** Серверная выгрузка Главной (или одного виджета) в `.xlsx` от имени `actor`. */
-  async exportHomeXlsx(body: ExportReportBody, actor: AuthUser): Promise<Buffer> {
+  /** Серверная выгрузка Главной (или одного виджета) в `.xlsx` от имени `actor` (потоком при наличии `buildWorkbookStream`). */
+  async exportHomeXlsx(body: ExportReportBody, actor: AuthUser): Promise<Buffer | Readable> {
     if (!this.exporter) {
       throw new DomainException(ErrorCode.INTERNAL_ERROR, 'Excel exporter is not configured');
     }
     const current = await this.getHomeDashboard();
-    return this.exporter.buildWorkbook({
+    const input = {
       title: 'Главная страница Nodus',
       document: current.document,
       actor,
@@ -302,8 +302,11 @@ export class HomeDashboardService {
       period: body.period,
       customRange: body.customRange,
       globalFilters: body.filters,
-      scopeContext: { kind: 'company' },
-    });
+      scopeContext: { kind: 'company' as const },
+    };
+    return typeof this.exporter.buildWorkbookStream === 'function'
+      ? this.exporter.buildWorkbookStream(input)
+      : this.exporter.buildWorkbook(input);
   }
 
   private async toResponse(row: DashboardRow, isDefault: boolean): Promise<DashboardResponse> {

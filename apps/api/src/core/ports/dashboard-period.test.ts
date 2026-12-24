@@ -39,41 +39,49 @@ describe('dashboard-period (#1201, #1466)', () => {
     const bAll = resolvePeriodBounds('all', now);
     expect(bAll).toEqual({ from: null, to: now, prevFrom: null, prevTo: null, days: null });
 
-    // 2026-11-30 22:00 UTC = 2026-12-01 01:00 по Минску (уже декабрь)
-    const minskDecStart = new Date('2026-11-30T22:00:00.000Z');
+    // 2026-11-30 21:30 UTC = 2026-12-01 00:30 по Минску (1-е число в 00:30, без инверсии from > to).
+    const minskDecStart = new Date('2026-11-30T21:30:00.000Z');
     const thisMonth = resolvePeriodBounds('this_month', minskDecStart);
-    expect(thisMonth.from?.toISOString()).toBe('2026-12-01T00:00:00.000Z');
-    expect(thisMonth.prevFrom?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
-    expect(thisMonth.prevTo?.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(thisMonth.from?.toISOString()).toBe('2026-11-30T21:00:00.000Z');
+    expect(thisMonth.to.toISOString()).toBe('2026-11-30T21:30:00.000Z');
+    expect(thisMonth.from!.getTime()).toBeLessThanOrEqual(thisMonth.to.getTime());
+    expect(thisMonth.prevFrom?.toISOString()).toBe('2026-10-31T21:00:00.000Z');
+    expect(thisMonth.prevTo?.toISOString()).toBe('2026-11-30T21:00:00.000Z');
     expect(thisMonth.days).toBe(1);
 
+    // Переход года в январе: 2026-01-01 00:30 Минск -> prevFrom = 2025-12-01 00:00 Минск.
+    const minskJanStart = new Date('2025-12-31T21:30:00.000Z');
+    const janMonth = resolvePeriodBounds('this_month', minskJanStart);
+    expect(janMonth.from?.toISOString()).toBe('2025-12-31T21:00:00.000Z');
+    expect(janMonth.prevFrom?.toISOString()).toBe('2025-11-30T21:00:00.000Z');
+
     const prevMonth = resolvePeriodBounds('prev_month', now);
-    expect(prevMonth.from?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
-    expect(prevMonth.to.toISOString()).toBe('2026-11-30T23:59:59.999Z');
-    expect(prevMonth.prevFrom?.toISOString()).toBe('2026-10-01T00:00:00.000Z');
-    expect(prevMonth.prevTo?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(prevMonth.from?.toISOString()).toBe('2026-10-31T21:00:00.000Z');
+    expect(prevMonth.to.toISOString()).toBe('2026-11-30T20:59:59.999Z');
+    expect(prevMonth.prevFrom?.toISOString()).toBe('2026-09-30T21:00:00.000Z');
+    expect(prevMonth.prevTo?.toISOString()).toBe('2026-10-31T21:00:00.000Z');
     expect(prevMonth.days).toBe(30);
 
     const thisYear = resolvePeriodBounds('this_year', now);
-    expect(thisYear.from?.toISOString()).toBe('2026-01-01T00:00:00.000Z');
-    expect(thisYear.to.toISOString()).toBe('2026-12-31T23:59:59.999Z');
-    expect(thisYear.prevFrom?.toISOString()).toBe('2025-01-01T00:00:00.000Z');
+    expect(thisYear.from?.toISOString()).toBe('2025-12-31T21:00:00.000Z');
+    expect(thisYear.to.toISOString()).toBe('2026-12-31T20:59:59.999Z');
+    expect(thisYear.prevFrom?.toISOString()).toBe('2024-12-31T21:00:00.000Z');
     expect(thisYear.days).toBe(365);
 
     const prevYear = resolvePeriodBounds('prev_year', now);
-    expect(prevYear.from?.toISOString()).toBe('2025-01-01T00:00:00.000Z');
-    expect(prevYear.to.toISOString()).toBe('2025-12-31T23:59:59.999Z');
-    expect(prevYear.prevFrom?.toISOString()).toBe('2024-01-01T00:00:00.000Z');
+    expect(prevYear.from?.toISOString()).toBe('2024-12-31T21:00:00.000Z');
+    expect(prevYear.to.toISOString()).toBe('2025-12-31T20:59:59.999Z');
+    expect(prevYear.prevFrom?.toISOString()).toBe('2023-12-31T21:00:00.000Z');
     expect(prevYear.days).toBe(365);
   });
 
   it('resolvePeriodBounds обрабатывает custom с валидным диапазоном и фолбэк при некорректном', () => {
     const custom = resolvePeriodBounds('custom', now, { from: '2026-11-01', to: '2026-11-10' });
-    expect(custom.from?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
-    expect(custom.to.toISOString()).toBe('2026-11-10T23:59:59.999Z');
+    expect(custom.from?.toISOString()).toBe('2026-10-31T21:00:00.000Z');
+    expect(custom.to.toISOString()).toBe('2026-11-10T20:59:59.999Z');
     expect(custom.days).toBe(10);
-    expect(custom.prevTo?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
-    expect(custom.prevFrom?.toISOString()).toBe('2026-10-22T00:00:00.000Z');
+    expect(custom.prevTo?.toISOString()).toBe('2026-10-31T21:00:00.000Z');
+    expect(custom.prevFrom?.toISOString()).toBe('2026-10-21T21:00:00.000Z');
 
     // Один день (from === to)
     const oneDay = resolvePeriodBounds('custom', now, { from: '2026-11-05', to: '2026-11-05' });
@@ -85,10 +93,10 @@ describe('dashboard-period (#1201, #1466)', () => {
     expect(resolvePeriodBounds('custom', now).days).toBe(30);
   });
 
-  it('resolveWeekBounds формирует 7-дневное окно от начала недели без сравнения', () => {
+  it('resolveWeekBounds формирует 7-дневное окно от начала недели в поясе компании без сравнения', () => {
     const week = resolveWeekBounds('2026-11-30');
-    expect(week.from?.toISOString()).toBe('2026-11-30T00:00:00.000Z');
-    expect(week.to.toISOString()).toBe('2026-12-06T23:59:59.999Z');
+    expect(week.from?.toISOString()).toBe('2026-11-29T21:00:00.000Z');
+    expect(week.to.toISOString()).toBe('2026-12-06T20:59:59.999Z');
     expect(week.prevFrom).toBeNull();
     expect(week.prevTo).toBeNull();
     expect(week.days).toBe(7);
@@ -103,7 +111,7 @@ describe('dashboard-period (#1201, #1466)', () => {
     expect(computeDeltaPercent(4, 3)).toBe(33.3);
   });
 
-  it('weekBucketStart выравнивает понедельник/среду/воскресенье (UTC), а companyTodayIso учитывает Минск', () => {
+  it('weekBucketStart выравнивает понедельник/среду/воскресенье по поясу компании (Минск)', () => {
     expect(weekBucketStart(new Date('2026-11-30T00:00:00.000Z'))).toEqual({
       key: '2026-11-30',
       label: '30.11',
@@ -112,9 +120,15 @@ describe('dashboard-period (#1201, #1466)', () => {
       key: '2026-11-30',
       label: '30.11',
     });
-    expect(weekBucketStart(new Date('2026-12-06T23:59:59.000Z'))).toEqual({
+    // Воскресенье 23:59:59 Минск (= 20:59:59 UTC) остаётся в старой неделе.
+    expect(weekBucketStart(new Date('2026-12-06T20:59:59.000Z'))).toEqual({
       key: '2026-11-30',
       label: '30.11',
+    });
+    // Понедельник 00:30 Минск (= воскресенье 21:30 UTC) уходит в новую неделю.
+    expect(weekBucketStart(new Date('2026-12-06T21:30:00.000Z'))).toEqual({
+      key: '2026-12-07',
+      label: '07.12',
     });
     expect(weekBucketStart(new Date('2026-01-01T10:00:00.000Z'))).toEqual({
       key: '2025-12-29',

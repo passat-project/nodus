@@ -26,9 +26,10 @@
 - `views-ports.module.ts` — экспортирует порты `SAVED_VIEW_READER`, `FILTER_ACTOR_RESOLVER`
   (`core/ports/filter-actor-resolver.provider.ts` — батчевый резолв `ActorToken`: `me`, `user`,
   `department` с подотделами, `department_head`, `role`) и `ROLE_MEMBERSHIP_READER` без циклов DI.
-- `list-export.service.ts` + `views-export.queue/worker.ts` — CSV-выгрузка «как на экране»
-  (поддерживает `filterTree` и `viewId`): до `LIST_VIEW_LIMITS.csvSyncRows` (1000) строк — файл
-  сразу, больше — BullMQ-очередь `views-export`.
+- `list-export.service.ts` + `list-export.helper.ts` + `views-export.queue/worker.ts` — потоковая
+  CSV-выгрузка «как на экране» во временный файл на диске (контроль `csvMaxRows` и лимита размера,
+  поддержка `filterTree` и `viewId`): до `LIST_VIEW_LIMITS.csvSyncRows` (1000) строк — файл
+  сразу, больше — BullMQ-очередь `views-export` (4xx-ошибки завершаются без ретраев).
 - `list-export-source.port.ts` — реализации источников в модулях `tasks`, `correspondence`,
   `projects` (`folder`), `registries`.
 

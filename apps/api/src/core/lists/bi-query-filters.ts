@@ -7,17 +7,10 @@ import {
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
-import type { PrismaService } from '../database/prisma.service.js';
-import type { TransactionClient } from '../database/transaction-runner.js';
 import { DomainException } from '../errors/domain-exception.js';
 import { companyTimeZone } from '../time/company-time.js';
 import { safeIsoTimestampInTzExpr } from './bi-query-date-sql.js';
-import {
-  BI_QUERY_TIMEOUT_MS,
-  resolveBiField,
-  type BiEntitySqlSpec,
-  type ResolvedBiField,
-} from './bi-query-sql.js';
+import { resolveBiField, type BiEntitySqlSpec, type ResolvedBiField } from './bi-query-sql.js';
 
 /** Строит SQL-выражение бакетирования даты по часовому поясу компании. */
 export function buildDateBucketSql(
@@ -115,6 +108,18 @@ export function buildMeasureSql(
 
 const UUID_STR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Проверяет, является ли значение фильтра денежным объектом `{ amount, currencyId }`. */
+function isMoneyFilterValue(v: unknown): v is { amount: number; currencyId: string } {
+  if (!v || typeof v !== 'object') return false;
+  const m = v as { amount?: unknown; currencyId?: unknown };
+  return (
+    typeof m.amount === 'number' &&
+    Number.isFinite(m.amount) &&
+    typeof m.currencyId === 'string' &&
+    m.currencyId.trim().length > 0
+  );
+}
+
 /** Переводит массив пользовательских фильтров `ConditionPredicate[]` в параметризованный `Prisma.Sql[]`. */
 export function buildBiFilterClausesSql(
   clauses: readonly ConditionPredicate[],
@@ -184,7 +189,11 @@ export function buildBiFilterClausesSql(
         parts.push(Prisma.sql`(${field.expr} IS NOT NULL AND btrim(${asText}) <> '')`);
         break;
       case 'eq':
-        if (
+        if (field.numericExpr && field.currencyExpr && isMoneyFilterValue(clause.value)) {
+          parts.push(
+            Prisma.sql`(${field.numericExpr} = ${clause.value.amount} AND ${field.currencyExpr} = ${clause.value.currencyId.trim()})`,
+          );
+        } else if (
           field.numericExpr &&
           typeof clause.value === 'number' &&
           Number.isFinite(clause.value)
@@ -195,7 +204,11 @@ export function buildBiFilterClausesSql(
         }
         break;
       case 'ne':
-        if (
+        if (field.numericExpr && field.currencyExpr && isMoneyFilterValue(clause.value)) {
+          parts.push(
+            Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${clause.value.amount} OR ${field.currencyExpr} IS NULL OR ${field.currencyExpr} <> ${clause.value.currencyId.trim()})`,
+          );
+        } else if (
           field.numericExpr &&
           typeof clause.value === 'number' &&
           Number.isFinite(clause.value)
@@ -239,7 +252,11 @@ export function buildBiFilterClausesSql(
               : clause.op === 'lt'
                 ? Prisma.raw('<')
                 : Prisma.raw('<=');
-        if (
+        if (field.numericExpr && field.currencyExpr && isMoneyFilterValue(clause.value)) {
+          parts.push(
+            Prisma.sql`(${field.numericExpr} ${opSql} ${clause.value.amount} AND ${field.currencyExpr} = ${clause.value.currencyId.trim()})`,
+          );
+        } else if (
           field.numericExpr &&
           typeof clause.value === 'number' &&
           Number.isFinite(clause.value)
@@ -255,44 +272,5 @@ export function buildBiFilterClausesSql(
   return parts;
 }
 
-/** Выполняет BI-запрос внутри транзакции с жёстким `SET LOCAL statement_timeout = '5000'`. */
-export async function runWithBiTimeout<T>(
-  prisma: PrismaService,
-  fn: (tx: TransactionClient) => Promise<T>,
-): Promise<T> {
-  try {
-    return await prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '${BI_QUERY_TIMEOUT_MS}'`);
-        return fn(tx);
-      },
-      // Интерактивный таймаут Prisma выше PG `statement_timeout`, чтобы PG 57014 всегда срабатывал первым.
-      { timeout: BI_QUERY_TIMEOUT_MS + 2000 },
-    );
-  } catch (error) {
-    if (isPgTimeoutError(error)) {
-      throw new DomainException(
-        ErrorCode.REPORT_QUERY_TIMEOUT,
-        'Превышено время выполнения запроса отчёта (5 сек)',
-        undefined,
-        504,
-      );
-    }
-    throw error;
-  }
-}
-
-/** Распознаёт ошибку превышения `statement_timeout` PostgreSQL (SQLSTATE `57014`). */
-export function isPgTimeoutError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const e = error as {
-    code?: unknown;
-    meta?: { code?: unknown; message?: unknown };
-    message?: unknown;
-  };
-  if (e.code === '57014' || e.meta?.code === '57014') return true;
-  const msg = String(e.meta?.message ?? e.message ?? '');
-  return msg.includes('57014') || msg.toLowerCase().includes('statement timeout');
-}
-
 export { buildBiEntitySchema } from './bi-query-context-filters.js';
+export { isPgTimeoutError, runWithBiTimeout } from './bi-query-timeout.js';

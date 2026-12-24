@@ -94,7 +94,6 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     PreferencesModule,
     // Настройки портала (#558, эпик #869): файловые серверы; ядро без флага.
     PortalSettingsModule,
-    HomeModule,
     // Отчёты и корпоративная BI-платформа (#1466, эпик #40, ADR-0058): за флагом `reports`.
     ReportsModule,
     ReportsFileAccessModule,
@@ -121,6 +120,9 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     // Реестры (#636, ADR-0037 п.9, ADR-0042 п.8–10): операционные таблицы и
     // справочники со своими строками, правами per-registry и счётчиками.
     RegistriesModule,
+    // Главная и `HomeWidgetCacheInvalidatorHandler` — последним в списке импортов,
+    // чтобы сброс кэша BI-виджетов выполнялся ПОСЛЕ доменных сбросов кэшей прав и контекстов.
+    HomeModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: DomainExceptionFilter },

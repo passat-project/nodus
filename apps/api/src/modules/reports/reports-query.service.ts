@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
@@ -28,7 +29,11 @@ import {
   type ProjectTypeTabCleaner,
 } from '../../core/ports/project-type-tab-cleaner.port.js';
 import { ReportFoldersService } from './report-folders.service.js';
-import { ReportsAccessService, buildReportVisibilityWhere } from './reports-access.service.js';
+import {
+  ReportsAccessService,
+  buildReportListVisibilityWhere,
+  buildReportVisibilityWhere,
+} from './reports-access.service.js';
 import { ReportsMediaService, createEmptyReportDocument } from './reports-media.service.js';
 import { ReportsRepository, type ReportRecord } from './reports.repository.js';
 
@@ -102,20 +107,24 @@ export class ReportsQueryService {
     };
   }
 
-  /** Плоский список доступных отчётов/шаблонов для пикеров (типы проектов, вкладка отчёта проекта). */
+  /** Плоский список доступных отчётов/шаблонов для пикеров: ACL-фильтр применяется в SQL ДО `take`. */
   async list(
     query: { section?: ReportSection; scopeKind?: string; projectId?: string },
     actor: AuthUser,
   ): Promise<{ items: ReportSummary[] }> {
     const subjects = await this.access.resolveSubjects(actor);
-    const [favIds, rows] = await Promise.all([
+    const needsProjects = !query.section || query.section === 'project';
+    const [favIds, visibleProjectIds] = await Promise.all([
       this.repo.favoriteReportIds(actor.id),
-      this.repo.listReports({
-        ...(query.section ? { section: query.section } : {}),
-        ...(query.scopeKind ? { scopeKind: query.scopeKind } : {}),
-        ...(query.projectId ? { projectId: query.projectId } : {}),
-      }),
+      needsProjects && typeof this.access.visibleProjectIdsFor === 'function'
+        ? this.access.visibleProjectIdsFor(actor, query.projectId)
+        : Promise.resolve<string[] | undefined>(undefined),
     ]);
+    const where = buildReportListVisibilityWhere(subjects, {
+      ...query,
+      ...(visibleProjectIds !== undefined ? { visibleProjectIds } : {}),
+    });
+    const rows = await this.repo.listReports(where);
     const projCache = await this.access.preloadProjectAccess(rows, subjects);
     const items: ReportSummary[] = [];
     for (const report of rows) {
@@ -171,12 +180,12 @@ export class ReportsQueryService {
     return this.engine.drillDownWidget({ ...body, query: scopedQuery }, actor);
   }
 
-  /** Серверная выгрузка отчёта (или одного виджета) в `.xlsx` от имени `actor`. */
+  /** Серверная выгрузка отчёта (или одного виджета) в `.xlsx` потоком от имени `actor`. */
   async exportXlsx(
     id: string,
     body: ExportReportBody,
     actor: AuthUser,
-  ): Promise<{ buffer: Buffer; title: string }> {
+  ): Promise<{ payload: Buffer | Readable; title: string }> {
     const { record } = await this.loadVisibleReport(id, actor);
     const dash = await this.repo.findDashboard('report', id);
     const parsed = dash ? dashboardDocumentSchema.safeParse(dash.document) : null;
@@ -185,7 +194,7 @@ export class ReportsQueryService {
         ? normalizeDashboardDocument(parsed.data)
         : createEmptyReportDocument();
     const scopeContext = resolveEffectiveScope(record, body.scopeContext);
-    const buffer = await this.exporter.buildWorkbook({
+    const exportParams = {
       title: record.title,
       document,
       actor,
@@ -194,8 +203,12 @@ export class ReportsQueryService {
       customRange: body.customRange,
       globalFilters: body.filters,
       scopeContext,
-    });
-    return { buffer, title: record.title };
+    };
+    const payload =
+      typeof this.exporter.buildWorkbookStream === 'function'
+        ? await this.exporter.buildWorkbookStream(exportParams)
+        : await this.exporter.buildWorkbook(exportParams);
+    return { payload, title: record.title };
   }
 
   /** Проверяет существование и право просмотра отчёта (иначе 404 без оракула). */

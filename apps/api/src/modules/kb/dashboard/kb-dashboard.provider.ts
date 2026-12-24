@@ -17,7 +17,11 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
-import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
+import {
+  buildBiEntitySchema,
+  runWithBiTimeout,
+  type BiEntitySqlSpec,
+} from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import { KbAccessService } from '../kb-access.service.js';
@@ -190,13 +194,16 @@ export class KbDashboardProvider implements DashboardSourceProvider {
     }
     if (query.kind === 'chart' && query.metric === 'kb_pages_by_status') {
       const whereSql = Prisma.join(await this.rbacSql(actor), ' AND ');
-      const rows = await this.prisma.$queryRaw<{ status: string; cnt: number }[]>`
-        SELECT kp."status" AS status, COUNT(*)::int AS cnt
-        FROM "kb_pages" kp
-        WHERE ${whereSql}
-        GROUP BY kp."status"
-        ORDER BY cnt DESC
-      `;
+      const rows = await runWithBiTimeout(
+        this.prisma,
+        (tx) => tx.$queryRaw<{ status: string; cnt: number }[]>`
+          SELECT kp."status" AS status, COUNT(*)::int AS cnt
+          FROM "kb_pages" kp
+          WHERE ${whereSql}
+          GROUP BY kp."status"
+          ORDER BY cnt DESC
+        `,
+      );
       if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
       const points: ChartPoint[] = rows.map((r) => ({
         key: r.status,

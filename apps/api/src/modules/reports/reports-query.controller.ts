@@ -42,6 +42,7 @@ import { z } from 'zod';
 import { Audit } from '../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../core/decorators/require-feature.decorator.js';
+import { safeFileName } from '../../core/http/safe-file-name.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { ReportsQueryService } from './reports-query.service.js';
@@ -157,7 +158,7 @@ export class ReportsQueryController {
   @Audit({ action: 'report.export_xlsx', entity: 'report' })
   @ApiOperation({ summary: 'Выгрузить отчёт или один виджет в Excel (.xlsx)' })
   @ApiProduces('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 429)
   async exportXlsx(
     @Param('id', new ZodValidationPipe(uuidParamSchema)) id: string,
     @Body({
@@ -168,19 +169,27 @@ export class ReportsQueryController {
     @GetUser() user: AuthUser,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<StreamableFile> {
-    const { buffer, title } = await this.queries.exportXlsx(id, body, user);
-    const fileName = `${title || 'Отчёт'}.xlsx`;
-    reply.header(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
-    reply.header(
-      'Content-Disposition',
-      `attachment; filename="report.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
-    );
-    reply.header('Content-Length', buffer.byteLength);
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', 'no-store');
-    return new StreamableFile(buffer);
+    const { payload, title } = await this.queries.exportXlsx(id, body, user);
+    try {
+      const fileName = safeFileName(`${title || 'Отчёт'}.xlsx`);
+      reply.header(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      reply.header(
+        'Content-Disposition',
+        `attachment; filename="report.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      );
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Cache-Control', 'no-store');
+      if (Buffer.isBuffer(payload)) {
+        reply.header('Content-Length', payload.byteLength);
+        return new StreamableFile(payload);
+      }
+      return new StreamableFile(payload);
+    } catch (error) {
+      if (!Buffer.isBuffer(payload)) payload.destroy();
+      throw error;
+    }
   }
 }

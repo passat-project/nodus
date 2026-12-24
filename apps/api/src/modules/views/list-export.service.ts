@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { Readable } from 'node:stream';
+import { once } from 'node:events';
+import { createReadStream } from 'node:fs';
+import { unlink } from 'node:fs/promises';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { UnrecoverableError } from 'bullmq';
 import {
   ErrorCode,
   LIST_VIEW_LIMITS,
-  isExportableListEntity,
   type AuthUser,
   type CreateListExportBody,
   type CreateListExportResult,
@@ -16,10 +18,12 @@ import {
 
 import { assertExportColumns, dedupeExportColumns } from './list-export-columns.js';
 import {
-  buildExportCsvBuffer,
+  assertExportScope,
+  buildQueuedExportQuery,
   exportFileName,
   isExportEntityEnabled,
   resolveExportActorTokens,
+  writeExportCsvTempFile,
 } from './list-export.helper.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import {
@@ -73,32 +77,9 @@ export class ListExportService {
   ) {}
 
   async create(user: AuthUser, body: CreateListExportBody): Promise<CreateListExportResult> {
-    if (!isExportableListEntity(body.entity)) {
-      throw new DomainException(
-        ErrorCode.LIST_FIELD_INVALID,
-        'Export of this entity is not available',
-        { entity: body.entity },
-        422,
-      );
-    }
+    assertExportScope(body);
     await this.assertEntityEnabled(body.entity);
     const source = this.sourceOf(body.entity);
-    if (body.entity === 'folder' && body.scope.kind !== 'project') {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Folder export requires project scope',
-        { entity: body.entity, scope: body.scope.kind },
-        422,
-      );
-    }
-    if (body.entity === 'registry_row' && body.scope.kind !== 'registry') {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Registry export requires registry scope',
-        { entity: body.entity, scope: body.scope.kind },
-        422,
-      );
-    }
     assertExportColumns(body);
 
     const filterTrees: FilterGroup[] = [];
@@ -152,14 +133,13 @@ export class ListExportService {
       requestedBy: user.id,
     };
     if (count <= LIST_VIEW_LIMITS.csvSyncRows) {
-      const { buffer, rowCount } = await buildExportCsvBuffer(
+      const { fileId, rowCount } = await this.buildAndSaveCsv(
         user,
         query,
         body.columns,
         source,
-        this.customFields,
+        body.entity,
       );
-      const fileId = await this.saveFile(user.id, buffer, body.entity);
       if (typeof this.repo.createSyncDone === 'function') {
         await this.repo
           .createSyncDone({ id: randomUUID(), ...baseRecord, fileId, rowCount })
@@ -185,7 +165,17 @@ export class ListExportService {
     }
     const exportId = randomUUID();
     await this.repo.create({ id: exportId, ...baseRecord });
-    await this.queue.enqueue(exportId);
+    try {
+      await this.queue.enqueue(exportId);
+    } catch {
+      await this.markFailed(exportId);
+      throw new DomainException(
+        ErrorCode.INTERNAL_ERROR,
+        'Export queue is temporarily unavailable',
+        undefined,
+        503,
+      );
+    }
     return { status: 'queued', exportId };
   }
 
@@ -231,36 +221,38 @@ export class ListExportService {
         return;
       }
     }
+    // В фоновом воркере обходим 30-секундный кэш прав (`fresh: true`), чтобы отзыв роли действовал сразу.
     const permissions = this.roles
-      ? await this.roles.effectivePermissions(row.requestedBy)
+      ? await this.roles.effectivePermissions(row.requestedBy, undefined, { fresh: true })
       : ((row.actorJson ?? []) as string[]);
     const actor: AuthUser = { id: row.requestedBy, permissions } as AuthUser;
-    const rawScope = (row.scopeJson ?? {}) as Record<string, unknown>;
-    const { __letterJournal, ...cleanScope } = rawScope;
     const savedTrees = Array.isArray(row.filterTreeJson)
       ? (row.filterTreeJson as unknown as FilterGroup[])
       : [];
     const resolvedActors = await resolveExportActorTokens(actor, savedTrees, this.actorResolver);
-    const query: ListExportQuery = {
-      entity,
-      scope: cleanScope as CreateListExportBody['scope'],
-      filter: row.filterJson as CreateListExportBody['filter'],
-      ...(savedTrees.length > 0 ? { filterTrees: savedTrees } : {}),
-      ...(resolvedActors ? { resolvedActors } : {}),
-      sort: row.sortJson as CreateListExportBody['sort'],
-      ...(__letterJournal
-        ? { letterJournal: __letterJournal as CreateListExportBody['letterJournal'] }
-        : {}),
-    };
-    const { buffer, rowCount } = await buildExportCsvBuffer(
-      actor,
-      query,
-      dedupeExportColumns(row.columnsJson as CreateListExportBody['columns']),
-      this.sourceOf(query.entity),
-      this.customFields,
-    );
-    const fileId = await this.saveFile(row.requestedBy, buffer, entity);
-    await this.repo.markDone(exportId, fileId, rowCount);
+    const query = buildQueuedExportQuery(entity, row, resolvedActors);
+    try {
+      const { fileId, rowCount } = await this.buildAndSaveCsv(
+        actor,
+        query,
+        dedupeExportColumns(row.columnsJson as CreateListExportBody['columns']),
+        this.sourceOf(query.entity),
+        entity,
+      );
+      await this.repo.markDone(exportId, fileId, rowCount);
+    } catch (error) {
+      // Перманентные 4xx-отказы (права, валидация, превышение лимита) не ретраим.
+      if (
+        error instanceof DomainException &&
+        typeof error.httpStatus === 'number' &&
+        error.httpStatus >= 400 &&
+        error.httpStatus < 500
+      ) {
+        await this.markFailed(exportId);
+        throw new UnrecoverableError(error.message);
+      }
+      throw error;
+    }
   }
 
   /** Финальный отказ (ретраи исчерпаны). */
@@ -288,17 +280,41 @@ export class ListExportService {
     }
   }
 
-  /** Сохраняет собранный CSV в файловое хранилище. */
-  private async saveFile(ownerId: string, bytes: Buffer, entity: string): Promise<string> {
-    const { fileId } = await this.storage.save(
-      {
-        ownerId,
-        name: exportFileName(entity),
-        mime: 'text/csv',
-        size: bytes.length,
-      },
-      Readable.from([bytes]),
+  /** Потоково собирает CSV во временный файл на диске и передаёт поток в хранилище. */
+  private async buildAndSaveCsv(
+    actor: AuthUser,
+    query: ListExportQuery,
+    columns: CreateListExportBody['columns'],
+    source: ListExportSource,
+    entity: string,
+  ): Promise<{ fileId: string; rowCount: number }> {
+    const { filePath, size, rowCount } = await writeExportCsvTempFile(
+      actor,
+      query,
+      columns,
+      source,
+      this.customFields,
     );
-    return fileId;
+    const readStream = createReadStream(filePath);
+    // Обработчик предотвращает неперехваченную ошибку, если storage отклонит запрос до чтения потока.
+    readStream.on('error', () => undefined);
+    try {
+      const { fileId } = await this.storage.save(
+        {
+          ownerId: actor.id,
+          name: exportFileName(entity),
+          mime: 'text/csv',
+          size,
+        },
+        readStream,
+      );
+      return { fileId, rowCount };
+    } finally {
+      if (!readStream.destroyed) readStream.destroy();
+      if (!readStream.closed) {
+        await once(readStream, 'close').catch(() => undefined);
+      }
+      await unlink(filePath).catch(() => undefined);
+    }
   }
 }

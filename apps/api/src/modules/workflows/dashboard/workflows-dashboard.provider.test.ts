@@ -195,8 +195,8 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
       },
       REGULAR_USER,
     );
-    expect(txQueries.length).toBeGreaterThanOrEqual(2);
-    const drillSql = txQueries.find((q) => !q.sql.includes('SELECT DISTINCT'))!;
+    expect(txQueries).toHaveLength(2);
+    const drillSql = txQueries.find((q) => q.sql.includes('COUNT(*) OVER()'))!;
     expect(JSON.stringify(drillSql.values)).toContain(TASK_VIS);
 
     const schema = await provider.describeSchema();
