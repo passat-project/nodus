@@ -113,16 +113,18 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
     expect(payload.text).toContain('{c:red}срочно{/c}');
   });
 
-  it('сохраняет ведущие # и + при загрузке черновика и экранирует их при отправке (#1790)', async () => {
+  it('сохраняет ведущие #, +, - и * при загрузке черновика и экранирует их при отправке (#1790)', async () => {
     const onSubmit = vi.fn();
-    useChatDrafts.getState().setText(KEY, '# Заголовок\n+ Плюс\n- Минус');
+    useChatDrafts.getState().setText(KEY, '\\# Заголовок\n\\+ Плюс\n\\- Минус\n\\* Звёздочка');
     mountRichComposer(onSubmit);
 
     const textbox = await screen.findByRole('textbox');
     await waitFor(() => expect(textbox.textContent).toContain('# Заголовок'));
     expect(textbox.textContent).toContain('+ Плюс');
-    expect(textbox.textContent).toContain('Минус');
+    expect(textbox.textContent).toContain('- Минус');
+    expect(textbox.textContent).toContain('* Звёздочка');
     expect(textbox.querySelector('h1')).toBeNull();
+    expect(textbox.querySelector('ul')).toBeNull();
 
     fireEvent.keyDown(textbox, { key: 'Enter' });
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -130,7 +132,8 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
     expect(payload.textFormat).toBe('markdown');
     expect(payload.text).toContain('\\# Заголовок');
     expect(payload.text).toContain('\\+ Плюс');
-    expect(payload.text).toContain('- Минус');
+    expect(payload.text).toContain('\\- Минус');
+    expect(payload.text).toContain('\\* Звёздочка');
   });
 
   it('«вечный курсор» фокусирует contentEditable Tiptap-поле через focusComposerWhenFree', async () => {

@@ -5,11 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 import { RichTextBubbleMenu } from './rich-text-bubble-menu.js';
-import {
-  createRichTextExtensions,
-  escapeLeadingPlusListLines,
-  NODUS_BULLET_LIST_INPUT_REGEX,
-} from './rich-text-extensions.js';
+import { createRichTextExtensions, escapeLeadingPlusListLines } from './rich-text-extensions.js';
 import { RichTextEditor } from './rich-text-editor.js';
 import { RichTextView } from './rich-text-view.js';
 
@@ -293,11 +289,7 @@ describe('RichTextEditor (профиль document, #720)', () => {
     }
   });
 
-  it('NodusBulletList оставляет «+ » текстом (как в Slack), а «- » и «* » создают список (#1753)', () => {
-    expect(NODUS_BULLET_LIST_INPUT_REGEX.test('- ')).toBe(true);
-    expect(NODUS_BULLET_LIST_INPUT_REGEX.test('* ')).toBe(true);
-    expect(NODUS_BULLET_LIST_INPUT_REGEX.test('+ ')).toBe(false);
-
+  it('ведущий + остаётся текстом в цитатах и при повторной загрузке (#1753, #1790)', () => {
     // Экранирование ведущего плюса работает и внутри цитат, но не трогает `++`, середину строки и fenced-блоки кода.
     expect(escapeLeadingPlusListLines('+ ещё момент')).toBe('\\+ ещё момент');
     expect(escapeLeadingPlusListLines('  + с отступом')).toBe('  \\+ с отступом');

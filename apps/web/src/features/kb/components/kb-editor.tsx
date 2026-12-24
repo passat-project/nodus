@@ -26,7 +26,7 @@ import {
   NodusTextColor,
   NodusUnderline,
 } from '../../../shared/rich-text/rich-text-extensions.js';
-import { NodusBulletList } from '../../../shared/rich-text/rich-text-lists.js';
+import { NodusBulletList, NodusParagraph } from '../../../shared/rich-text/rich-text-nodes.js';
 import '../../../shared/rich-text/rich-text.css';
 import './kb-editor.css';
 
@@ -151,12 +151,14 @@ export function KbEditor({
     extensions: [
       StarterKit.configure({
         underline: false,
+        paragraph: false,
         bulletList: false,
         link: {
           openOnClick: false,
           autolink: true,
         },
       }),
+      NodusParagraph,
       NodusBulletList,
       Markdown.configure({
         markedOptions: { gfm: true, breaks: false },

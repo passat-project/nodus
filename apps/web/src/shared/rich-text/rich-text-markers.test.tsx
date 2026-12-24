@@ -3,8 +3,13 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { Editor } from '@tiptap/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createRichTextExtensions, escapeRichTextMarkers } from './rich-text-extensions.js';
+import {
+  createRichTextExtensions,
+  escapeRichTextMarkers,
+  NodusBulletList,
+} from './rich-text-extensions.js';
 import { RichTextEditor } from './rich-text-editor.js';
+import { RichTextView } from './rich-text-view.js';
 
 // Полифил для `RichTextEditor` в jsdom (getClientRects у Range/Element отсутствует).
 if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
@@ -33,6 +38,13 @@ describe('Ведущие символы # и + в Markdown-редакторах 
   it('escapeRichTextMarkers экранирует + и неподдерживаемые заголовки по профилю', () => {
     expect(escapeRichTextMarkers('+ Пункт', 'chat')).toBe('\\+ Пункт');
     expect(escapeRichTextMarkers('+ Пункт', 'document')).toBe('\\+ Пункт');
+    expect(escapeRichTextMarkers('#', 'chat')).toBe('\\#');
+    expect(escapeRichTextMarkers('##', 'chat')).toBe('\\##');
+    expect(escapeRichTextMarkers('#', 'document')).toBe('\\#');
+    expect(escapeRichTextMarkers('-', 'chat')).toBe('\\-');
+    expect(escapeRichTextMarkers('+', 'chat')).toBe('\\+');
+    expect(escapeRichTextMarkers('*', 'chat')).toBe('\\*');
+    expect(escapeRichTextMarkers('-  ', 'document')).toBe('\\-  ');
     expect(escapeRichTextMarkers('- Пункт', 'chat')).toBe('- Пункт');
     expect(escapeRichTextMarkers('* Пункт', 'chat')).toBe('* Пункт');
     for (const line of ['# H1', '## H2', '### H3', '#### H4']) {
@@ -151,5 +163,103 @@ describe('Ведущие символы # и + в Markdown-редакторах 
     expect(editorEl.textContent).toContain('+ Плюс');
     expect(editorEl.querySelector('h1')).toBeNull();
     expect(editorEl.querySelector('ul')).toBeNull();
+  });
+
+  it('RichTextView рендерит экранированные ведущие - * + # текстом, а не списком/заголовком (#1790)', () => {
+    const { container } = render(
+      <RichTextView
+        markdown={'\\- Минус\n\n\\* Звёздочка\n\n\\+ Плюс\n\n\\# Решётка'}
+        density="chat"
+      />,
+    );
+    expect(container.querySelector('ul')).toBeNull();
+    expect(container.querySelector('h1')).toBeNull();
+    expect(container.textContent).toContain('- Минус');
+    expect(container.textContent).toContain('* Звёздочка');
+    expect(container.textContent).toContain('+ Плюс');
+    expect(container.textContent).toContain('# Решётка');
+  });
+
+  it('одиночные #, -, + и * не превращаются в пустой заголовок/пункт списка и остаются видимыми (#1790)', () => {
+    for (const symbol of ['#', '-', '+', '*']) {
+      const view = render(<RichTextView markdown={symbol} density="chat" />);
+      expect(view.container.querySelector('h1')).toBeNull();
+      expect(view.container.querySelector('ul')).toBeNull();
+      expect(view.container.textContent).toBe(symbol);
+      view.unmount();
+    }
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: '#' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '-' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '+' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '*' }] },
+        ],
+      },
+    });
+    try {
+      const serialized = editor.getMarkdown().trimEnd();
+      expect(serialized).toContain('\\#');
+      expect(serialized).toContain('\\-');
+      expect(serialized).toContain('\\+');
+      expect(serialized).toContain('\\*');
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+  });
+
+  it('автосписок отключён, абзац экранирует - * + #, а явный bulletList остаётся списком (#1790)', () => {
+    expect(
+      (
+        NodusBulletList as unknown as { config: { addInputRules: () => unknown[] } }
+      ).config.addInputRules(),
+    ).toEqual([]);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: '- Минус' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '* Звёздочка' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '+ Плюс' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '# Решётка' }] },
+        ],
+      },
+    });
+    try {
+      const serialized = editor.getMarkdown().trimEnd();
+      expect(serialized).toContain('\\- Минус');
+      expect(serialized).toContain('\\* Звёздочка');
+      expect(serialized).toContain('\\+ Плюс');
+      expect(serialized).toContain('\\# Решётка');
+
+      editor.commands.setContent(serialized, { contentType: 'markdown', emitUpdate: false });
+      expect(editor.getHTML()).not.toContain('<ul');
+      expect(editor.getHTML()).not.toContain('<h1');
+      expect(editor.getText()).toContain('- Минус');
+      expect(editor.getText()).toContain('* Звёздочка');
+      expect(editor.getText()).toContain('+ Плюс');
+      expect(editor.getText()).toContain('# Решётка');
+
+      // Явный список (кнопка панели / готовый Markdown) не экранируется и остаётся списком.
+      editor.commands.setContent('- Пункт списка', { contentType: 'markdown', emitUpdate: false });
+      expect(editor.getHTML()).toContain('<li><p>Пункт списка</p></li>');
+      expect(editor.getMarkdown().trim()).toBe('- Пункт списка');
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
   });
 });

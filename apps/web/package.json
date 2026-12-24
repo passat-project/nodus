@@ -26,6 +26,7 @@
     "@tanstack/react-router": "^1.170.46",
     "@tiptap/extension-image": "^3.35.1",
     "@tiptap/extension-list": "^3.35.1",
+    "@tiptap/extension-paragraph": "^3.35.1",
     "@tiptap/extension-table": "^3.35.1",
     "@tiptap/extensions": "^3.35.1",
     "@tiptap/markdown": "^3.35.1",
