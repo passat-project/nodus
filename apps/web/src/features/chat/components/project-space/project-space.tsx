@@ -24,11 +24,13 @@ import {
   CardTabStripAppearContext,
 } from '../../../../shared/ui/entity-card/card-tab-strip.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
+import { useElementWidth } from '../../../../shared/ui/use-element-width.js';
 import { DesktopProjectSpaceBody } from './desktop-project-space-body.js';
 import { MobileProjectSpaceBody } from './mobile-project-space-body.js';
-import { ProjectSidePanel, type ProjectSidePanelView } from './project-side-panel.js';
+import { ProjectSidePanel } from './project-side-panel.js';
 import { ProjectSpaceHeader, buildProjectSpaceTabs } from './project-space-header.js';
 import { useProjectSpaceMobileHistory } from './use-project-space-mobile-history.js';
+import { useProjectSpacePanelThread } from './use-project-space-panel-thread.js';
 import { useProjectSpaceTargetNav } from './use-project-space-target-nav.js';
 
 export type ProjectSpaceTabId = 'feed' | 'channel' | 'general' | 'folders' | 'tasks' | 'letters';
@@ -55,7 +57,19 @@ export function ProjectSpace({
   const isVirtual = project.id === NO_PROJECT_SPACE_ID || project.virtual === 'no_project';
   const [activeTab, setActiveTab] = useState<ProjectSpaceTabId>('feed');
   const [activeFeedCard, setActiveFeedCard] = useState<ProjectFeedCard | null>(null);
-  const [channelThreadId, setChannelThreadId] = useState<string | null>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const hostW = useElementWidth(hostRef);
+  const {
+    channelThreadId,
+    handleChannelThreadChange,
+    closeChannelThread,
+    sidePanelOpen,
+    sidePanelView,
+    setSidePanelView,
+    panelInstantClose,
+    toggleSidePanel,
+    closeSidePanel,
+  } = useProjectSpacePanelThread({ hostW, isMobile });
   const [subTarget, setSubTarget] = useState<{
     tab: 'folders' | 'tasks' | 'letters';
     id: string;
@@ -67,8 +81,6 @@ export function ProjectSpace({
     threadRootId: string | null;
     nonce: number;
   } | null>(null);
-  const [sidePanelOpen, setSidePanelOpen] = useState(false);
-  const [sidePanelView, setSidePanelView] = useState<ProjectSidePanelView>('files');
 
   // Смена внешнего deep-link сбрасывает незавершённый локальный прыжок, чтобы не перекрывать навигацию.
   useEffect(() => {
@@ -81,13 +93,13 @@ export function ProjectSpace({
   useEffect(
     () =>
       subscribeShellHide(() => {
-        setChannelThreadId(null);
+        closeChannelThread();
         setActiveFeedCard(null);
         setSubTarget(null);
         setLocalJump(null);
         setActiveTab('feed');
       }),
-    [],
+    [closeChannelThread],
   );
 
   const { data: channelConv } = useProjectConversation(project.id, !isVirtual);
@@ -102,11 +114,14 @@ export function ProjectSpace({
     Boolean(localJump),
   );
 
-  const handleNavChannel = useCallback((threadId: string | null) => {
-    setActiveTab('channel');
-    setActiveFeedCard(null);
-    setChannelThreadId(threadId);
-  }, []);
+  const handleNavChannel = useCallback(
+    (threadId: string | null) => {
+      setActiveTab('channel');
+      setActiveFeedCard(null);
+      handleChannelThreadChange(threadId);
+    },
+    [handleChannelThreadChange],
+  );
   const handleNavGeneral = useCallback(() => {
     setActiveTab('general');
     setActiveFeedCard(null);
@@ -206,14 +221,6 @@ export function ProjectSpace({
     </div>
   );
 
-  const toggleSidePanel = (view: ProjectSidePanelView) => {
-    const close =
-      sidePanelOpen &&
-      (view === 'search' ? sidePanelView === 'search' : sidePanelView !== 'search');
-    setSidePanelOpen(!close);
-    if (!close) setSidePanelView(view);
-  };
-
   const mobileLayerDepth =
     Number(sidePanelOpen) + Number(Boolean(activeFeedCard)) + Number(Boolean(channelThreadId));
 
@@ -223,7 +230,7 @@ export function ProjectSpace({
     onBackCloseLayer: (steps) => {
       let remaining = steps;
       if (remaining > 0 && sidePanelOpen) {
-        setSidePanelOpen(false);
+        closeSidePanel();
         remaining -= 1;
       }
       if (remaining > 0 && activeFeedCard) {
@@ -231,13 +238,13 @@ export function ProjectSpace({
         remaining -= 1;
       }
       if (remaining > 0 && channelThreadId) {
-        setChannelThreadId(null);
+        closeChannelThread();
       }
     },
   });
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div ref={hostRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <ProjectSpaceHeader
           project={project}
@@ -269,7 +276,7 @@ export function ProjectSpace({
               }
               onOpenFeedCard={setActiveFeedCard}
               onCloseFeedDiscussion={() => setActiveFeedCard(null)}
-              onChannelThreadChange={setChannelThreadId}
+              onChannelThreadChange={handleChannelThreadChange}
             />
           ) : (
             <DesktopProjectSpaceBody
@@ -287,7 +294,7 @@ export function ProjectSpace({
               onOpenFeedCard={setActiveFeedCard}
               onCloseFeedDiscussion={() => setActiveFeedCard(null)}
               onSwitchTab={setActiveTab}
-              onChannelThreadChange={setChannelThreadId}
+              onChannelThreadChange={handleChannelThreadChange}
             />
           )}
         </div>
@@ -302,8 +309,9 @@ export function ProjectSpace({
           open={sidePanelOpen}
           view={sidePanelView}
           onViewChange={setSidePanelView}
-          onClose={() => setSidePanelOpen(false)}
+          onClose={closeSidePanel}
           onJumpConversation={handleJumpConversation}
+          instantClose={panelInstantClose}
         />
       ) : null}
     </div>

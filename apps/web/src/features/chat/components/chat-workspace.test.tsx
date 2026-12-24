@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
+import { useState, type ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem } from '@nodus/contracts';
+
+const h = vi.hoisted(() => ({ hostW: 1400 }));
 
 vi.mock('../../../shared/auth-store.js', () => ({
   useAuthStore: (sel: (s: { user: { id: string } | null }) => unknown) =>
     sel({ user: { id: 'u-1' } }),
+}));
+vi.mock('../../../shared/ui/use-element-width.js', () => ({
+  useElementWidth: () => h.hostW,
 }));
 vi.mock('../../../shared/socket/use-conv-room.js', () => ({
   useConvRoom: vi.fn(),
@@ -13,6 +19,7 @@ vi.mock('../../../shared/socket/use-conv-room.js', () => ({
 vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
   const React = await import('react');
   return {
+    CHAT_PANEL_W: 375,
     useChatSidePanel: () => {
       const [open, setOpen] = React.useState(false);
       return {
@@ -24,11 +31,17 @@ vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
     ChatSidePanel: (props: {
       view: string;
       open: boolean;
+      instantClose?: boolean;
       onClose: () => void;
       onMembersClose?: () => void;
       onSearchBack?: () => void;
     }) => (
-      <div data-testid="chat-side-panel" data-view={props.view} data-open={String(props.open)}>
+      <div
+        data-testid="chat-side-panel"
+        data-view={props.view}
+        data-open={String(props.open)}
+        data-instant={String(Boolean(props.instantClose))}
+      >
         <button type="button" data-testid="panel-close" onClick={props.onClose} />
         <button type="button" data-testid="members-close" onClick={props.onMembersClose} />
         <button type="button" data-testid="search-back" onClick={props.onSearchBack} />
@@ -40,7 +53,26 @@ vi.mock('../../../shared/chat/conversation-members.js', () => ({
   AddMembersDialog: () => null,
 }));
 vi.mock('../../../shared/chat/channel-view.js', () => ({
-  ChannelView: () => <div data-testid="channel-view" />,
+  ChannelView: ({
+    header,
+    threadRootId,
+    onOpenThread,
+  }: {
+    header?: ReactNode;
+    threadRootId: string | null;
+    onOpenThread: (rootId: string) => void;
+  }) => (
+    <div>
+      {header}
+      <div data-testid="channel-view" data-thread={threadRootId ?? ''}>
+        <button
+          type="button"
+          data-testid="channel-open-thread"
+          onClick={() => onOpenThread('root-1')}
+        />
+      </div>
+    </div>
+  ),
 }));
 vi.mock('../../../shared/chat/conversation-pane.js', () => ({
   ConversationPane: () => <div data-testid="conversation-pane" />,
@@ -78,6 +110,25 @@ const conversation = {
   membersPreview: [],
 } as unknown as ConversationListItem;
 
+const channelConversation = {
+  id: 'conv-ch',
+  type: 'project_channel',
+  title: 'Канал',
+  membersPreview: [],
+} as unknown as ConversationListItem;
+
+function ThreadHost() {
+  const [thread, setThread] = useState<string | null>(null);
+  return (
+    <ChatWorkspace
+      conversation={channelConversation}
+      threadRootId={thread}
+      onOpenThread={setThread}
+      onCloseThread={() => setThread(null)}
+    />
+  );
+}
+
 function renderWorkspace() {
   render(
     <ChatWorkspace
@@ -101,8 +152,13 @@ function panelState() {
   };
 }
 
-/** Модульные тесты обвязки `ChatWorkspace` (#1519) и видов правой панели (#1839). */
+/** Модульные тесты обвязки `ChatWorkspace` (#1519), видов правой панели (#1839)
+ *  и правила «три колонки, если помещается» (#1842). */
 describe('ChatWorkspace', () => {
+  beforeEach(() => {
+    h.hostW = 1400;
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -194,5 +250,69 @@ describe('ChatWorkspace', () => {
     click('panel-close');
 
     expect(panelState()).toEqual({ view: 'files', open: false });
+  });
+
+  it('широкий хост: тред и панель открыты одновременно', () => {
+    h.hostW = 1400;
+    render(<ThreadHost />);
+
+    click('channel-open-thread');
+    click('bar-toggle');
+
+    expect(panelState()).toEqual({ view: 'files', open: true });
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('root-1');
+  });
+
+  it('средний хост: открытие панели закрывает тред', () => {
+    h.hostW = 1000;
+    render(<ThreadHost />);
+
+    click('channel-open-thread');
+    click('bar-toggle');
+
+    expect(panelState()).toEqual({ view: 'files', open: true });
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('');
+  });
+
+  it('средний хост: открытие треда закрывает панель мгновенно', () => {
+    h.hostW = 1000;
+    render(<ThreadHost />);
+
+    click('bar-toggle');
+    click('channel-open-thread');
+
+    expect(panelState()).toEqual({ view: 'files', open: false });
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-instant')).toBe('true');
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('root-1');
+  });
+
+  it('поиск и участники подчиняются правилу среднего хоста', () => {
+    h.hostW = 1000;
+    render(<ThreadHost />);
+
+    click('channel-open-thread');
+    click('bar-search');
+    expect(panelState()).toEqual({ view: 'search', open: false });
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('');
+
+    click('panel-close');
+    click('channel-open-thread');
+    click('bar-members');
+    expect(panelState()).toEqual({ view: 'members', open: false });
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('');
+  });
+
+  it('сужение окна закрывает тред, оставляя панель', () => {
+    h.hostW = 1400;
+    const view = render(<ThreadHost />);
+    click('channel-open-thread');
+    click('bar-toggle');
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('root-1');
+
+    h.hostW = 1000;
+    view.rerender(<ThreadHost />);
+
+    expect(panelState()).toEqual({ view: 'files', open: true });
+    expect(screen.getByTestId('channel-view').getAttribute('data-thread')).toBe('');
   });
 });

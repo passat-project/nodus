@@ -4,7 +4,11 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { usePaneWidth } from '../ui/use-pane-width.js';
-import { DRAWER_WIDTH_TRANSITION, usePresenceValue } from '../ui/panel/drawer-motion.js';
+import {
+  DRAWER_DURATION_MS,
+  DRAWER_WIDTH_TRANSITION,
+  usePresenceValue,
+} from '../ui/panel/drawer-motion.js';
 import { hasOpenPopperLayer } from '../lib/overlay-layers.js';
 import { subscribeShellHide } from '../attention/attention-store.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
@@ -74,43 +78,64 @@ export function ChannelView({
   const containerRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const [containerW, setContainerW] = useState(0);
-  /** Контейнер замерен хотя бы раз: первый рендер всегда идёт до замера. */
-  const [measured, setMeasured] = useState(false);
+  /** Для какого threadRootId контейнер уже замерен: при открытии треда ждём
+   *  синхронный замер в layout-эффекте и только потом монтируем окно. */
+  const [measuredRootId, setMeasuredRootId] = useState<string | null | undefined>(undefined);
+  /** Контейнер замерен хотя бы раз: контент окна держим и во время закрытия. */
+  const measured = measuredRootId !== undefined;
   // Содержимое окна треда — только по замеренной раскладке (#1367): до замера
   // контейнер «узкий», и монтировавшийся на один коммит drill-вариант успевал
   // эффектами забрать цель прыжка (уведомление о правке/ответе, `?thread=`) —
-  // настоящее side-окно открывалось без цели, в конец обсуждения. Замер идёт
-  // в layout-эффекте, перерисовка — до первого кадра, пустой рамы не видно.
-  //
-  // Контейнер меняет ширину ИЗВНЕ (drag колонки чата, рефлоу рельсы, окно
-  // браузера): в это время цель ширины окна перевязывается ре-рендером
-  // КАЖДЫЙ кадр (threadWidth клампится контейнером), и transition на окне
-  // отстаёт eased-шагами — лента-пружина забирает дефицит ниже своего
-  // минимума, а контент окна клипится переходящим краем рывками («гармошка»,
-  // баг-репорт 21.09.2026, issue #65). Канон переходов: transition — только
-  // для toggle (открытие/закрытие окна), resize контейнера окно отрабатывает
-  // 1:1 без анимации. Пометка живёт до оседания ресайза (~150мс тишины RO).
+  // настоящее side-окно открывалось без цели, в конец обсуждения. При открытии
+  // треда после мгновенного закрытия панели старый замер уже не актуален —
+  // замеряем синхронно в layout-эффекте до кадра (без мелькания drill).
   const [containerMoving, setContainerMoving] = useState(false);
+  const [toggling, setToggling] = useState(false);
+  const prevRootRef = useRef(threadRootId);
+  const toggleTimer = useRef(0);
   const settleTimer = useRef(0);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const onResize = () => {
-      setContainerW(el.clientWidth);
-      setMeasured(true);
+    const sync = () => setContainerW(el.clientWidth);
+    sync();
+    const ro = new ResizeObserver(() => {
+      // Контейнер меняет ширину ИЗВНЕ (drag колонки чата, рельса, окно): цель
+      // ширины окна перевязывается каждый кадр, и transition на окне отстаёт
+      // eased-шагами («гармошка», issue #65). Пока идёт resize — transition
+      // снимаем; переключение самого окна (toggling) transition сохраняет.
+      sync();
       setContainerMoving(true);
       window.clearTimeout(settleTimer.current);
       settleTimer.current = window.setTimeout(() => setContainerMoving(false), 150);
-    };
-    onResize();
-    const ro = new ResizeObserver(onResize);
+    });
     ro.observe(el);
     return () => {
       ro.disconnect();
       window.clearTimeout(settleTimer.current);
     };
   }, []);
+
+  // Синхронный замер при открытии/смене треда: панель могла закрыться
+  // мгновенно в том же коммите, старый containerW уже не актуален — до кадра
+  // (layout-эффект) читаем живую ширину и только потом монтируем окно.
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    setContainerW(el.clientWidth);
+    setMeasuredRootId(threadRootId);
+  }, [threadRootId]);
+
+  const rootChanged = prevRootRef.current !== threadRootId;
+  useLayoutEffect(() => {
+    if (prevRootRef.current === threadRootId) return;
+    prevRootRef.current = threadRootId;
+    setToggling(true);
+    window.clearTimeout(toggleTimer.current);
+    toggleTimer.current = window.setTimeout(() => setToggling(false), DRAWER_DURATION_MS + 20);
+  }, [threadRootId]);
+  useEffect(() => () => window.clearTimeout(toggleTimer.current), []);
 
   // Живой верхний предел ширины окна: потолок THREAD_MAX_W, пол — минимум
   // окна, между ними — контейнер минус лента и перегородка (threadMaxW —
@@ -133,11 +158,13 @@ export function ChannelView({
   // покое до первого открытия, тогда transition идёт с первого кадра даже
   // после Ctrl+R. Скролл ленты при открытии/закрытии не теряется.
   const open = threadRootId !== null;
-  const side = open && isSideBySide(containerW);
+  const layoutReady = open && measuredRootId === threadRootId;
+  const side = layoutReady && isSideBySide(containerW);
   const effW = threadWidth(width, containerW || THREAD_MAX_W);
   // Удерживаем окно треда ровно на время плавного закрытия, затем чисто
   // размонтируем (чтобы не держать сокет-подписку и читаемость треда, #1266).
   const shownThreadRootId = usePresenceValue(side ? threadRootId : null);
+  const transitionOn = toggling || rootChanged;
 
   // Закрытие окна Nodus крестиком `[×]` (уход в трей) сбрасывает открытый тред
   // по модели Telegram Desktop — при повторном открытии нет фантомных прочтений
@@ -179,7 +206,7 @@ export function ChannelView({
         <div className="flex h-full min-w-0 flex-1 flex-col">
           {header}
           <div className="relative z-0 min-h-0 min-w-0 flex-1">
-            {measured ? (
+            {layoutReady ? (
               <ThreadPane
                 key={threadRootId}
                 conversationId={conversationId}
@@ -242,7 +269,9 @@ export function ChannelView({
               // transition — только для toggle открытия/закрытия и drag-
               // коммита; пока контейнер меняет ширину (containerMoving) —
               // окно следует 1:1 (issue #65: с transition — «гармошка»).
-              !dragging && !containerMoving && DRAWER_WIDTH_TRANSITION,
+              // Но переключение окна (toggling/rootChanged) transition не
+              // теряет, даже если контейнер в этот момент меняет ширину.
+              !dragging && (!containerMoving || transitionOn) && DRAWER_WIDTH_TRANSITION,
             )}
             style={{ width: open ? effW : 0 }}
           >

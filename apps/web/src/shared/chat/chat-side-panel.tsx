@@ -77,6 +77,7 @@ export function ChatSidePanel({
   title,
   headerClass = 'h-14',
   widthPx,
+  instantClose = false,
   view = 'files',
   onMembersClose,
   onSearchBack,
@@ -103,6 +104,9 @@ export function ChatSidePanel({
    *  rem-класс 18.75rem масштабируется ui-scale, а solver карточки считает
    *  экранные px — без явной ширины панель вылезала бы за расчётную. */
   widthPx?: number;
+  /** Мгновенное закрытие при переключении «панель → тред» (без transition
+   *  ширины, чтобы колонка канала не проходила через drill-кадр). */
+  instantClose?: boolean;
   /** Вид колонки (#186 + поиск 04.10): файлы/ссылки («О чате»), участники —
    *  панель участников стоит РОВНО ПОВЕРХ тоггл-панели (та же колонка 1:1),
    *  поиск — лупа в шапке беседы раскрывает ту же панель с поисковой
@@ -226,7 +230,7 @@ export function ChatSidePanel({
             )
           : cn(
               'h-full shrink-0 overflow-hidden',
-              panelExpanded && DRAWER_WIDTH_TRANSITION,
+              panelExpanded && !instantClose && DRAWER_WIDTH_TRANSITION,
               !widthPx && (shown ? 'w-[18.75rem]' : 'w-0'),
             ),
       )}

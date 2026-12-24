@@ -16,6 +16,12 @@ export function isSideBySide(containerW: number): boolean {
   return containerW >= MIN_SIDE_BY_SIDE;
 }
 
+/** Хосту хватает ширины на три колонки: после открытия правой панели
+ *  колонке канала остаётся не меньше MIN_SIDE_BY_SIDE (лента + тред). */
+export function threadWithPanelFits(hostW: number, panelW: number): boolean {
+  return hostW - panelW >= MIN_SIDE_BY_SIDE;
+}
+
 /** Эффективная ширина окна треда: память пользователя, но лента не уже
  *  минимума (контейнер сузился — окно ужимается вслед). */
 export function threadWidth(width: number, containerW: number): number {

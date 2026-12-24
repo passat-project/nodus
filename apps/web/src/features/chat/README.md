@@ -726,6 +726,19 @@ Ctrl/Meta/Alt+Enter вставляется кодом в каретку (`insert
 `shared/chat/chat-prefs.ts` (persist `nodus-chat-prefs-v1:<userId>`, zod-валидация
 rehydrate, аудит #45).
 
+**Три колонки канала и правая панель (#1842):** на десктопе тред и панель
+беседы (файлы/ссылки, поиск, участники) живут рядом только на широком хосте —
+`threadWithPanelFits(hostW, panelW)` (`shared/chat/channel-layout.ts`, хост минус
+панель ≥ `MIN_SIDE_BY_SIDE`). Если места не хватает, открытие панели закрывает
+тред, а открытие треда мгновенно (`instantClose`, без drill-кадра) закрывает
+панель; сужение окна закрывает тред при открытой панели. Правило проводится
+всеми десктоп-хостами `ChannelView`: `ChatWorkspace`, `ProjectSpace` (канал +
+`ProjectSidePanel`) и карточкой проекта (тред поднят в `ProjectCard`, доступная
+ширина колонки считается solver'ом с `panelRequested=true`); мобильные оверлеи
+не меняются. `ChannelView` замеряет ширину синхронно при открытии треда
+(layout-эффект) и не теряет transition переключения при resize контейнера,
+`usePaneWidth` хранит запомненную ширину отдельно от временного клампа.
+
 **Персист-ключи модуля:** `nodus-chat-prefs-v1:<userId>` (выравнивание),
 `nodus-card-chat-w-v1` (ширина чата карточек, дефолт 680, MIN_W 420,
 MAX_RATIO 0.66, `shared/ui/use-chat-width.ts`; при открытой панели «О задаче»

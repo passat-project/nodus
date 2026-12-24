@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   MIN_THREAD_W,
@@ -7,7 +9,12 @@ import {
   threadMaxW,
   threadWidth,
 } from '../chat/channel-layout.js';
-import { clampPaneWidth } from './use-pane-width.js';
+import { clampPaneWidth, usePaneWidth } from './use-pane-width.js';
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe('clampPaneWidth', () => {
   it('держит границы min/max', () => {
@@ -29,5 +36,27 @@ describe('clampPaneWidth', () => {
 
   it('предел не теряет потолок THREAD_MAX_W на широком мониторе', () => {
     expect(threadMaxW(2560)).toBe(THREAD_MAX_W);
+  });
+});
+
+describe('usePaneWidth', () => {
+  it('временное сужение клампит эффективную ширину, но запомненная возвращается при расширении', () => {
+    localStorage.setItem('nodus-thread-w-v2', String(THREAD_DEFAULT_W));
+    const paneRef = { current: document.createElement('div') };
+    const { result, rerender } = renderHook(
+      ({ maxW }: { maxW: number }) =>
+        usePaneWidth({
+          storeKey: 'nodus-thread-w-v2',
+          defaultW: THREAD_DEFAULT_W,
+          minW: MIN_THREAD_W,
+          maxW,
+          paneRef,
+        }),
+      { initialProps: { maxW: MIN_THREAD_W + 50 } },
+    );
+
+    expect(result.current.width).toBe(MIN_THREAD_W + 50);
+    rerender({ maxW: 720 });
+    expect(result.current.width).toBe(THREAD_DEFAULT_W);
   });
 });

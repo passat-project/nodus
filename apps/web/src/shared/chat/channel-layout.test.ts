@@ -10,12 +10,22 @@ import {
   threadMaxW,
   threadScopeMessages,
   threadWidth,
+  threadWithPanelFits,
 } from './channel-layout.js';
 
 describe('isSideBySide', () => {
   it('ниже порога — drill-down, на пороге и шире — две зоны', () => {
     expect(isSideBySide(MIN_SIDE_BY_SIDE - 1)).toBe(false);
     expect(isSideBySide(MIN_SIDE_BY_SIDE)).toBe(true);
+  });
+});
+
+describe('threadWithPanelFits', () => {
+  it('хост минус панель должен оставить место на ленту и тред', () => {
+    const panelW = 375;
+    expect(threadWithPanelFits(MIN_SIDE_BY_SIDE + panelW - 1, panelW)).toBe(false);
+    expect(threadWithPanelFits(MIN_SIDE_BY_SIDE + panelW, panelW)).toBe(true);
+    expect(threadWithPanelFits(MIN_SIDE_BY_SIDE + panelW + 100, panelW)).toBe(true);
   });
 });
 
