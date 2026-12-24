@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import { MediaPickerButton } from './media-picker.js';
 import { pushRecentEmoji, recentEmojis } from './emoji-picker.js';
@@ -172,6 +173,12 @@ describe('MediaPickerButton: вкладка эмодзи (#130/#143)', () => {
     // Английское имя n по-прежнему ищется.
     fireEvent.change(search, { target: { value: 'flag kiribati' } });
     expect(emojiButton('Флаг: Кирибати')).not.toBeNull();
+
+    // Запрос только из пунктуации не должен совпадать со всеми эмодзи.
+    fireEvent.change(search, { target: { value: ':' } });
+    expect(emojiButton('Огонь')).toBeNull();
+    expect(emojiButton('Флаг: Кирибати')).toBeNull();
+    expect(document.body.textContent).toContain(ui.chat.emojiNothingFound);
   }, 30000);
 
   it('вкладки переключаются: «Стикеры» выбирается, эмодзи скрываются', async () => {

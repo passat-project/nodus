@@ -142,15 +142,29 @@ export function EmojiPanel({
     };
   }, [data]);
 
+  /** Индекс поиска считается один раз после загрузки словаря эмодзи (#1831). */
+  const indexedEmojis = useMemo(() => {
+    if (!data) return [];
+    return data.EMOJI_GROUPS.flatMap((group) =>
+      group.emojis.map((entry) => ({ entry, haystack: emojiSearchHaystack(entry) })),
+    );
+  }, [data]);
+
   const sections = useMemo<Section[]>(() => {
     if (!data) return [];
     const trimmed = query.trim();
     if (trimmed.length > 0) {
-      // Поиск эмодзи по английским и русским тегам с fallback по раскладке.
-      const allEmojis = data.EMOJI_GROUPS.flatMap((group) => group.emojis);
-      const found = filterWithLayoutFallback(allEmojis, trimmed, (entry, q) =>
-        emojiSearchHaystack(entry).includes(normalizeEmojiSearchText(q)),
-      );
+      // Кэшируем нормализованный запрос и не считаем пустой результат нормализации
+      // (например, ввод «:» или «...») совпадением со всеми эмодзи (#1831).
+      let lastRaw = '';
+      let lastNorm = '';
+      const found = filterWithLayoutFallback(indexedEmojis, trimmed, (item, q) => {
+        if (q !== lastRaw) {
+          lastRaw = q;
+          lastNorm = normalizeEmojiSearchText(q);
+        }
+        return lastNorm.length > 0 && item.haystack.includes(lastNorm);
+      }).map((item) => item.entry);
       return [{ id: 'search', title: ui.chat.emojiSearchResults, emojis: found.slice(0, 120) }];
     }
     const sections = data.EMOJI_GROUPS.map((group) => ({
@@ -159,7 +173,7 @@ export function EmojiPanel({
       emojis: group.emojis,
     }));
     if (recent.length > 0) {
-      const byEmoji = new Map(data.EMOJI_GROUPS.flatMap((g) => g.emojis).map((e) => [e.e, e]));
+      const byEmoji = new Map(indexedEmojis.map(({ entry }) => [entry.e, entry]));
       const recentEntries = recent
         .map((e) => byEmoji.get(e))
         .filter((e): e is NonNullable<typeof e> => Boolean(e));
@@ -168,7 +182,7 @@ export function EmojiPanel({
       }
     }
     return sections;
-  }, [data, query, recent]);
+  }, [data, indexedEmojis, query, recent]);
 
   function pick(emoji: string) {
     pushRecentEmoji(emoji);
