@@ -86,6 +86,7 @@ export function toReportSummary(rec: MockReportRecord): ReportSummary {
     canEdit: access.canEdit,
     canShare: access.canShare,
     canDelete: access.canDelete,
+    ...(access.canShare ? { sharesCount: rec.shares.length } : {}),
   };
 }
 

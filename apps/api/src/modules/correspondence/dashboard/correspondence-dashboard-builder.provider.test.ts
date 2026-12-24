@@ -182,6 +182,16 @@ describe('CorrespondenceDashboardBuilder (#1466)', () => {
     expect(txQueries[0]?.sql).toContain('l."confidential" = false');
     expect(txQueries[0]?.sql).toContain('false');
 
+    // scopeContext: personal в личном отчёте не режет письма fail-closed (действует обычный RBAC, #1843).
+    txQueries.length = 0;
+    await executeLettersBuilder(
+      prisma,
+      { ...query, scopeContext: { kind: 'personal' as const } },
+      REGULAR_USER,
+    );
+    expect(txQueries[0]?.sql).toContain('l."confidential" = false');
+    expect(txQueries[0]?.sql).not.toContain('AND (false)');
+
     txQueries.length = 0;
     await executeLettersDrilldown(
       prisma,

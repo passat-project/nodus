@@ -31,6 +31,8 @@ function useSettleTime() {
   const queryClient = useQueryClient();
   return (taskId: string | undefined) => {
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+    // Списание/правка/удаление времени и стоп таймера сразу обновляют открытые виджеты трудозатрат (#1843).
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-widget'] });
     if (!taskId) return;
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timeHistory(taskId) });

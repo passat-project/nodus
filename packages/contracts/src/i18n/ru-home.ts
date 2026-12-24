@@ -99,6 +99,10 @@ export const homeStrings = {
       customField: 'Атрибут',
     },
     periods: {
+      today: 'Сегодня',
+      yesterday: 'Вчера',
+      this_week: 'Эта неделя',
+      prev_week: 'Прошлая неделя',
       '7d': '7 дней',
       '30d': '30 дней',
       this_month: 'Этот месяц',

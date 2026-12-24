@@ -151,4 +151,80 @@ describe('Reports RLS & Security invariants (#1466)', () => {
       code: ErrorCode.REPORT_FORBIDDEN,
     });
   });
+
+  it('принудительно перезаписывает scopeContext личного отчёта (scopeKind=personal), блокируя подмену на company (#1843)', async () => {
+    const personalRecord: ReportRecord = {
+      ...makeProjectReport(),
+      section: 'personal',
+      scopeKind: 'personal',
+      projectId: null,
+      title: 'Мои трудозатраты',
+    };
+    const repo = {
+      findReportById: vi.fn(async () => personalRecord),
+      findDashboard: vi.fn(async () => null),
+    } as unknown as ReportsRepository;
+    const access = {
+      resolveSubjects: vi.fn(async () => ({
+        userId: USER_A.id,
+        permissions: [],
+        roleIds: new Set(),
+        departmentIds: new Set(),
+      })),
+      resolveAccess: vi.fn(async () => ({
+        canView: true,
+        canEdit: true,
+        canShare: true,
+        canDelete: true,
+      })),
+      assertCanView: vi.fn(),
+    } as unknown as ReportsAccessService;
+    const engine = {
+      queryWidget: vi.fn(async () => ({
+        status: 'empty',
+        generatedAt: new Date().toISOString(),
+        data: null,
+      })),
+      drillDownWidget: vi.fn(async () => ({ title: 'Трудозатраты', total: 0, items: [] })),
+    } as unknown as DashboardQueryEngineService;
+    const exporter = {
+      buildWorkbook: vi.fn(async () => Buffer.from('PK')),
+    } as unknown as DashboardExportXlsxService;
+
+    const queries = new ReportsQueryService(
+      repo,
+      access,
+      {} as ReportFoldersService,
+      {} as ReportsMediaService,
+      engine,
+      exporter,
+    );
+
+    const forgedQuery: WidgetQueryBody = {
+      kind: 'kpi',
+      source: 'tasks',
+      metric: 'labor_hours_total',
+      period: 'today',
+      scopeContext: { kind: 'company' },
+    };
+
+    await queries.queryWidget(personalRecord.id, forgedQuery, USER_A);
+    expect(engine.queryWidget).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeContext: { kind: 'personal' } }),
+      USER_A,
+    );
+
+    await queries.drillDownWidget(personalRecord.id, { query: forgedQuery, limit: 20 }, USER_A);
+    expect(engine.drillDownWidget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ scopeContext: { kind: 'personal' } }),
+      }),
+      USER_A,
+    );
+
+    await queries.exportXlsx(personalRecord.id, { scopeContext: { kind: 'company' } }, USER_A);
+    expect(exporter.buildWorkbook).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeContext: { kind: 'personal' } }),
+    );
+  });
 });

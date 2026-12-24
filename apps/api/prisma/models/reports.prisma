@@ -33,7 +33,7 @@ model Report {
   id          String   @id @default(uuid()) @db.Uuid
   /// shared | personal | templates | project
   section     String
-  /// company | project | portfolio
+  /// company | personal | project | portfolio
   scopeKind   String   @map("scope_kind")
   /// Plain UUID проекта (I3) для `section = 'project'`; NULL иначе.
   projectId   String?  @map("project_id") @db.Uuid
@@ -113,4 +113,18 @@ model ReportFile {
   @@index([fileId])
   @@index([uploadedById])
   @@map("report_files")
+}
+
+/// Идемпотентная метка автопосева стартовых личных отчётов на сотрудника («засев один раз», ADR-0021, #1843):
+/// предотвращает дубли при параллельных вкладках и не воскрешает отчёт, если сотрудник сам его удалил.
+model ReportPersonalSeed {
+  /// Plain UUID сотрудника (I3).
+  userId       String   @map("user_id") @db.Uuid
+  /// Код системного шаблона (например, `sys-template-my-labor`).
+  templateCode String   @map("template_code")
+  seededAt     DateTime @default(now()) @map("seeded_at") @db.Timestamptz()
+
+  @@id([userId, templateCode])
+  @@index([templateCode])
+  @@map("report_personal_seeds")
 }

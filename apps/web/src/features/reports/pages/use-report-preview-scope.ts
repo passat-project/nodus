@@ -57,6 +57,9 @@ export function useReportPreviewScope(report: ReportDetail | undefined) {
 
   const scopeContext = useMemo<DashboardScopeContext>(() => {
     if (!report) return { kind: 'company' };
+    if (report.scopeKind === 'personal') {
+      return { kind: 'personal' };
+    }
     if (report.scopeKind === 'project') {
       const pid = report.projectId ?? (effectivePreviewProjectId || undefined);
       return pid ? { kind: 'project', projectId: pid } : { kind: 'company' };

@@ -198,7 +198,7 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
     }
 
     const scope = 'scopeContext' in query ? query.scopeContext : undefined;
-    if (scope && scope.kind !== 'company') {
+    if (scope && (scope.kind === 'project' || scope.kind === 'portfolio')) {
       if (!this.projectReader)
         return { parts: [Prisma.sql`false`], hiddenProjectIds: hiddenProjects };
       if (scope.kind === 'project') {
