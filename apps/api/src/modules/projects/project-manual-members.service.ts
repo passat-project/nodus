@@ -9,7 +9,7 @@ import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
-import { assertManageMembers, isManagement } from './project-members.access.js';
+import { assertManageMembers, assertManageMembersLocked } from './project-members.access.js';
 import { emitParticipantsChanged, type ParticipationEventDeps } from './project-members.events.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
 import { ProjectsRepository } from './projects.repository.js';
@@ -54,12 +54,9 @@ export class ProjectManualMembersService {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived');
       }
       const rows = await this.participants.rowsOfProject(projectId, tx);
-      // Права актёра перепроверяются ПОД локом: пока ждали, руководство могло
-      // смениться (передача/правка помощников) — бывший управляющий не должен
-      // писать состав.
-      if (!isManagement(rows, user)) {
-        throw DomainException.forbidden('Only project management can manage members');
-      }
+      // Видимость закрытого проекта и права руководства перепроверяются ПОД локом:
+      // параллельная смена видимости или передача руководства не позволят изменить состав.
+      assertManageMembersLocked(locked, rows, user);
       const targetRows = rows.filter((row) => row.userId === targetId);
       // Участники открытого проекта приходят из задач (вердикт 29.10 В2);
       // видимость читаем под локом, а не снапшотом до транзакции.
@@ -150,9 +147,7 @@ export class ProjectManualMembersService {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived');
       }
       const rows = await this.participants.rowsOfProject(projectId, tx);
-      if (!isManagement(rows, user)) {
-        throw DomainException.forbidden('Only project management can manage members');
-      }
+      assertManageMembersLocked(locked, rows, user);
       // Снятие из закрытого проекта (#1794): не блокируется старыми задачами
       // (`422 PROJECT_MEMBER_HAS_TASKS` снят) — сотрудник сразу теряет доступ
       // к проекту, чату, ленте и закрытым задачам; к активным задачам, где он

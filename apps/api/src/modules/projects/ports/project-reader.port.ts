@@ -10,10 +10,9 @@ import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-e
  * chat (канал проекта). Потребитель не трогает таблицы проектов (I3/I6);
  * реализация — project-reader.provider.ts, экспорт — ProjectsPortsModule.
  *
- * Порт жив и при выключенном флаге `projects` (нейтрален: пустые множества,
- * refs без строк, проверки пропускают) — задачи и письма продолжают
- * работать, I10 (паттерн counterparty-reader.port.ts).
- */
+ * При выключенном флаге `projects` (I10) чтения каталогов/ссылок нейтральны,
+ * но проверки привязки и состава закрытых проектов работают fail-closed, а
+ * `visibilityOf` и `lock*` обращаются к БД напрямую ради изоляции закрытых проектов. */
 export const PROJECT_READER = Symbol('PROJECT_READER');
 
 export interface ProjectActor {
@@ -65,7 +64,7 @@ export interface ProjectReader extends FilterTreeEvalCapability {
    *  ссылку (`{ id, name, code: null, color, visibility: 'secret', accessible: false }`). */
   taskProjectRefsFor?(actor: ProjectActor, ids: readonly string[]): Promise<ProjectRef[]>;
 
-  /** Служебные ссылки проектов с эффективным шифром (без фильтра видимости — для индексации, #1774). */
+  /** Служебные ссылки проектов с эффективным шифром (строго для поисковой индексации без актора, #1774). */
   refs?(ids: readonly string[]): Promise<ProjectRef[]>;
 
   /** Множества видимости задач актёра; флаг выключен — оба пусты. При передаче `tx`
@@ -274,9 +273,8 @@ export interface ProjectChatReader {
   /** Право публикации в канал: руководство проекта или project.channel.post. */
   canPost(projectId: string, actor: ProjectActor, tx?: TransactionClient): Promise<boolean>;
 
-  /** Ссылки проектов для строк списка бесед (видимость гарантирует
-   *  членство в беседе — здесь проверка не нужна). */
-  refs(ids: readonly string[]): Promise<ProjectRef[]>;
+  /** Служебное название проекта для заголовка его собственного канала/чата (только после проверки доступа к беседе проекта). */
+  projectTitleForChat?(projectId: string): Promise<string | null>;
 
   /** Проекты, в которых пользователь является участником (для вкладки «Проекты», #456). */
   userProjectStates?(userId: string): Promise<ProjectChatUserState[]>;

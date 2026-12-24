@@ -217,21 +217,28 @@ export function evaluateJoinAllIncoming(params: {
           t.outcome !== 'cancelled' &&
           t.outcome !== 'rejected',
       );
-      const satisfiedTask = [...matchingTasks].reverse().find((t) => {
-        const triggerOk =
-          edge.source.kind === 'card' && edge.source.trigger === 'field_changed'
-            ? (edge.id === params.triggerEdgeId && t.id === params.triggerRecordId) ||
-              Boolean(params.firedEdgeRecordKeys?.has(`${edge.id}:${t.id}`))
-            : isEdgeSatisfiedByTask(edge, t, params.stageOrderMap);
-        if (!triggerOk) return false;
-        const cond = edge.source.kind === 'card' ? edge.source.condition : undefined;
-        if (!cond) return true;
-        return evaluateSchemeCondition(
-          cond,
-          combinedTriggerRecordValues(params.projectValues, params.nodesById, t),
-          params.fieldIdByNumber,
-        );
-      });
+      // Оцениваем строго последнюю не-отменённую задачу карточки (паритет с вехами):
+      // если после старой завершённой задачи появилась новая активная, join обязан ждать её.
+      const latestTask = latestNonCancelledSchemeTask(matchingTasks);
+      const satisfiedTask =
+        latestTask &&
+        (() => {
+          const triggerOk =
+            edge.source.kind === 'card' && edge.source.trigger === 'field_changed'
+              ? (edge.id === params.triggerEdgeId && latestTask.id === params.triggerRecordId) ||
+                Boolean(params.firedEdgeRecordKeys?.has(`${edge.id}:${latestTask.id}`))
+              : isEdgeSatisfiedByTask(edge, latestTask, params.stageOrderMap);
+          if (!triggerOk) return false;
+          const cond = edge.source.kind === 'card' ? edge.source.condition : undefined;
+          if (!cond) return true;
+          return evaluateSchemeCondition(
+            cond,
+            combinedTriggerRecordValues(params.projectValues, params.nodesById, latestTask),
+            params.fieldIdByNumber,
+          );
+        })()
+          ? latestTask
+          : null;
       if (!satisfiedTask) {
         return {
           satisfied: false,

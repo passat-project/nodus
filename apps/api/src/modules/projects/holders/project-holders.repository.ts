@@ -52,33 +52,56 @@ function bucketsOf(important: number, normal: number, quiet: number): UnreadBuck
 export class ProjectHoldersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Идемпотентная замена набора держателей проекта в транзакции. */
+  /** Идемпотентная замена набора держателей проекта в транзакции;
+   *  при смене непустого `milestoneKey` сбрасывает `createdAt`, чтобы новая веха не наследила просрочку прошлой;
+   *  при первичном заполнении после миграции (`'' → key`) сохраняет накопленный `createdAt`. */
   async replaceHolders(
     tx: TransactionClient,
     projectId: string,
     userIds: readonly string[],
-  ): Promise<{ added: string[]; removed: string[] }> {
+    milestoneKey = '',
+  ): Promise<{ added: string[]; removed: string[]; reset: string[] }> {
     const desired = [...new Set(userIds)];
     const desiredSet = new Set(desired);
     const existing = await tx.projectActionHolder.findMany({
       where: { projectId },
-      select: { userId: true },
+      select: { userId: true, milestoneKey: true },
     });
-    const current = new Set(existing.map((row) => row.userId));
-    const removed = [...current].filter((userId) => !desiredSet.has(userId));
-    const added = desired.filter((userId) => !current.has(userId));
+    const currentByUser = new Map(existing.map((row) => [row.userId, row.milestoneKey ?? '']));
+    const removed = [...currentByUser.keys()].filter((userId) => !desiredSet.has(userId));
+    const added = desired.filter((userId) => !currentByUser.has(userId));
+    const backfill = desired.filter(
+      (userId) =>
+        currentByUser.has(userId) && currentByUser.get(userId) === '' && milestoneKey !== '',
+    );
+    const reset = desired.filter((userId) => {
+      const prev = currentByUser.get(userId);
+      return prev !== undefined && prev !== '' && prev !== milestoneKey;
+    });
     if (removed.length > 0) {
       await tx.projectActionHolder.deleteMany({
         where: { projectId, userId: { in: removed } },
       });
     }
+    if (backfill.length > 0) {
+      await tx.projectActionHolder.updateMany({
+        where: { projectId, userId: { in: backfill } },
+        data: { milestoneKey },
+      });
+    }
+    if (reset.length > 0) {
+      await tx.projectActionHolder.updateMany({
+        where: { projectId, userId: { in: reset } },
+        data: { milestoneKey, createdAt: new Date() },
+      });
+    }
     if (added.length > 0) {
       await tx.projectActionHolder.createMany({
-        data: added.map((userId) => ({ projectId, userId })),
+        data: added.map((userId) => ({ projectId, userId, milestoneKey })),
         skipDuplicates: true,
       });
     }
-    return { added, removed };
+    return { added, removed, reset };
   }
 
   /** Какие из переданных проектов сейчас ждут нажатия данного сотрудника (projectId → момент созревания вехи). */
@@ -131,7 +154,21 @@ export class ProjectHoldersRepository {
       where: { userId },
       select: { projectId: true },
     });
-    return rows.map((row) => row.projectId);
+    return rows.map((row) => row.projectId).sort();
+  }
+
+  /** Живые (неархивные, незакрытые) проекты, где сотрудник является участником или руководством (для пересчёта при активации). */
+  async liveProjectIdsForUser(userId: string): Promise<string[]> {
+    const rows = await this.prisma.project.findMany({
+      where: {
+        archivedAt: null,
+        systemState: { not: 'closed' },
+        OR: [{ managerId: userId }, { participants: { some: { userId } } }],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((row) => row.id);
   }
 
   /**

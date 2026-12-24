@@ -109,6 +109,9 @@ export interface RegistryReader extends FilterTreeEvalCapability {
     tx?: TransactionClient,
   ): Promise<{ id: string; name: string; form: AttributeForm } | null>;
 
+  /** Есть ли строки реестров, привязанные к указанной папке структуры (проверяется fail-closed). */
+  hasRowsForNode?(nodeId: string, tx?: TransactionClient): Promise<boolean>;
+
   /** Блокирует строку реестра (`FOR UPDATE`) перед оценкой правил автоматизации. */
   lockRow?(tx: TransactionClient, rowId: string): Promise<void>;
 }

@@ -162,8 +162,6 @@ export class WorkflowEngine implements WorkflowEnginePort {
         budget?: { opsRemaining: number };
         sharedCache?: unknown;
       };
-      /** Внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
-      extraOverriddenGates?: readonly string[];
     } = {},
   ): Promise<TransitionExecution> {
     const adapter = this.adapters.get(category);
@@ -308,14 +306,24 @@ export class WorkflowEngine implements WorkflowEnginePort {
     // Выбранная кнопка — первой: DnD предпочёл кандидата без обязательного
     // окна, и гейты не должны «переиграть» выбор на другую кнопку.
     const ordered = [picked, ...candidates.filter((t) => t.id !== picked.id)];
-    const scored = ordered.map((t) => ({
-      t,
-      reasons: [
-        ...evaluateValidators(t.rules, subject1.facts, liveGates.validatorReason),
-        // Вакансия решающего оценивается по состоянию ДО окна (`subject0`, #1440).
-        ...vacancyReasons(t, subject0),
-      ],
-    }));
+    const scored = await Promise.all(
+      ordered.map(async (t) => {
+        // Доменные гейты адаптера (например `scheme_milestone` у проекта) проверяются
+        // ПОСЛЕ `canShow` и выбора перехода, чтобы закрыть все пути обхода и не раскрывать счётчик без прав.
+        const extraGateReasons = adapter.transitionGateReasons
+          ? await adapter.transitionGateReasons(tx, entityId, { id: t.id, name: t.name }, actor)
+          : [];
+        return {
+          t,
+          reasons: [
+            ...evaluateValidators(t.rules, subject1.facts, liveGates.validatorReason),
+            // Вакансия решающего оценивается по состоянию ДО окна (`subject0`, #1440).
+            ...vacancyReasons(t, subject0),
+            ...extraGateReasons,
+          ],
+        };
+      }),
+    );
     const pick = scored.find((s) => s.reasons.length === 0) ?? scored[0]!;
     // Исполняется не всегда выбранная кнопка (#448): запасная кнопка DnD и
     // «Моего плана» проходит те же гварды коллективного нажатия — иначе
@@ -385,10 +393,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       !conditionsWithoutBypass(pick.t.rules, subject0, conditionGates.conditionsPass);
     const stageIndex = buildStageFlagIndex(workflow.stages);
     const targetStage = { ...target, isResultIssued: stageIndex.issuedStageIds.has(target.id) };
-    const allOverriddenGates = [
-      ...pick.reasons.map((r) => r.kind),
-      ...(opts.extraOverriddenGates ?? []),
-    ];
+    const allOverriddenGates = pick.reasons.map((r) => r.kind);
     const nextAwaitingRoles = awaitingTargets(workflow, target.id, {
       defaultActionRole: adapter.defaultActionRole,
     }).roles;

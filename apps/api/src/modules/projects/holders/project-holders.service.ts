@@ -11,10 +11,16 @@ import {
   type WorkflowEnginePort,
 } from '../../workflows/ports/workflow-engine.port.js';
 import { ProjectsRepository } from '../projects.repository.js';
+import { ProjectSchemeMilestoneService } from '../scheme/project-scheme-milestone.service.js';
+import {
+  getCachedReadyManualMilestoneIds,
+  resolveReadyManualMilestoneIds,
+  runWithReadyMilestonesCache,
+} from '../workflow/project-workflow-adapter.helpers.js';
 import { ProjectHoldersRepository } from './project-holders.repository.js';
 
 /** Пачка проектов при первичном прогреве пустой проекции `project_action_holders`. */
-const BACKFILL_BATCH = 100;
+const BACKFILL_BATCH = 20;
 
 /**
  * Пересчёт держателей ручной кнопки маршрута проекта (#1416):
@@ -33,6 +39,7 @@ export class ProjectHoldersService implements OnApplicationBootstrap {
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Optional() private readonly txRunner?: TransactionRunner,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly milestones?: ProjectSchemeMilestoneService,
   ) {}
 
   /** Однократный прогрев пустой таблицы проекции на существующей БД после миграции #1416. */
@@ -70,29 +77,45 @@ export class ProjectHoldersService implements OnApplicationBootstrap {
     projectId: string,
     options: { emit?: boolean } = {},
   ): Promise<{ awaiting: string[]; added: string[]; removed: string[] }> {
-    const project = await this.projects.lockForUpdate(tx, projectId);
-    if (!project) {
-      const diff = await this.holders.replaceHolders(tx, projectId, []);
-      return { awaiting: [], ...diff };
-    }
-    const awaiting =
-      project.archivedAt !== null || isFinalState(project.systemState)
-        ? []
-        : await this.engine.awaiting(tx, projectId, 'project');
-    const diff = await this.holders.replaceHolders(tx, projectId, awaiting);
-    if (
-      options.emit !== false &&
-      this.eventBus &&
-      (diff.added.length > 0 || diff.removed.length > 0)
-    ) {
-      const audience = [...new Set([...diff.added, ...diff.removed])];
-      await this.eventBus.emit(
-        tx,
-        PROJECT_EVENTS.HOLDERS_CHANGED,
-        { projectId, audience },
-        { aggregateType: 'project', aggregateId: projectId },
-      );
-    }
-    return { awaiting, ...diff };
+    return runWithReadyMilestonesCache(async () => {
+      const project = await this.projects.lockForUpdate(tx, projectId);
+      if (!project) {
+        const diff = await this.holders.replaceHolders(tx, projectId, [], '');
+        return { awaiting: [], added: diff.added, removed: diff.removed };
+      }
+      const inactive = project.archivedAt !== null || isFinalState(project.systemState);
+      const awaiting = inactive ? [] : await this.engine.awaiting(tx, projectId, 'project');
+      let milestoneKey = '';
+      if (!inactive && awaiting.length > 0) {
+        if (this.milestones) {
+          let readyIds = getCachedReadyManualMilestoneIds(projectId);
+          if (!readyIds) {
+            const fullProject = await this.projects.findById(projectId, tx);
+            readyIds = fullProject
+              ? await resolveReadyManualMilestoneIds(tx, fullProject, this.milestones)
+              : new Set<string>();
+          }
+          milestoneKey = `${project.stageId}:${[...readyIds].sort().join(',')}`;
+        } else {
+          milestoneKey = project.stageId;
+        }
+      }
+      const diff = await this.holders.replaceHolders(tx, projectId, awaiting, milestoneKey);
+      const reset = diff.reset ?? [];
+      if (
+        options.emit !== false &&
+        this.eventBus &&
+        (diff.added.length > 0 || diff.removed.length > 0 || reset.length > 0)
+      ) {
+        const audience = [...new Set([...diff.added, ...diff.removed, ...reset])];
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.HOLDERS_CHANGED,
+          { projectId, audience },
+          { aggregateType: 'project', aggregateId: projectId },
+        );
+      }
+      return { awaiting, added: diff.added, removed: diff.removed };
+    });
   }
 }

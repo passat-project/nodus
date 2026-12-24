@@ -143,9 +143,69 @@ describe('ProjectFormulaRecalcService (#632, Р4/Р8)', () => {
       { cellId: 'p1', hostKind: 'project', hostId: PROJECT, fieldId: FIELD },
     ]);
     await service.recalcProjectCells({} as never, null, PROJECT, [], 2);
-    expect(writer.writeProject).toHaveBeenCalledWith(expect.anything(), null, PROJECT, FIELD, 7);
+    expect(writer.writeProject).toHaveBeenCalledWith(expect.anything(), null, PROJECT, FIELD, 7, {
+      formulaWrite: true,
+      formulaDepth: 2,
+    });
     cells.recalc.mockResolvedValueOnce({ value: null, error: null, changed: true, silent: true });
     await service.recalcProjectCells({} as never, null, PROJECT, [], 2);
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('writeProjectBatch/writeNodeBatch получают formulaWrite и formulaDepth', async () => {
+    const { service, cells, writer } = make();
+    const writeProjectBatch = vi.fn(async () => true);
+    const writeNodeBatch = vi.fn(async () => true);
+    (writer as Record<string, unknown>).writeProjectBatch = writeProjectBatch;
+    (writer as Record<string, unknown>).writeNodeBatch = writeNodeBatch;
+
+    cells.cellsForHost.mockResolvedValueOnce([
+      { cellId: 'p1', hostKind: 'project', hostId: PROJECT, fieldId: FIELD },
+    ]);
+    await service.recalcProjectCells({} as never, null, PROJECT, [], 3);
+    expect(writeProjectBatch).toHaveBeenCalledWith(
+      expect.anything(),
+      null,
+      PROJECT,
+      { [FIELD]: 7 },
+      { formulaWrite: true, formulaDepth: 3 },
+    );
+
+    cells.cellsForHost.mockResolvedValueOnce([
+      { cellId: 'n1', hostKind: 'node', hostId: 'root', fieldId: FIELD },
+    ]);
+    await service.recalcNodeCells({} as never, null, PROJECT, 'root', [], 4);
+    expect(writeNodeBatch).toHaveBeenCalledWith(
+      expect.anything(),
+      null,
+      PROJECT,
+      'root',
+      { [FIELD]: 7 },
+      { includeActor: false, formulaWrite: true, formulaDepth: 4 },
+    );
+  });
+
+  it('onlyDependentOwn: true при numbers.length > 0 не пересчитывает независимые own ячейки', async () => {
+    const { service, cells } = make();
+
+    // Для проекта при непустых numbers пропускаются собственные ячейки (cellsForHost не вызывается).
+    cells.dependentCellsByValues.mockResolvedValueOnce([
+      { cellId: 'dep-p', hostKind: 'project', hostId: PROJECT, fieldId: FIELD },
+    ]);
+    await service.recalcProjectCells({} as never, null, PROJECT, [5], 1, {
+      onlyDependentOwn: true,
+    });
+    expect(cells.cellsForHost).not.toHaveBeenCalled();
+    expect(cells.recalc).toHaveBeenCalledTimes(1);
+
+    // Для папки при непустых numbers независимые own ячейки также не запрашиваются.
+    cells.dependentCellsByValues.mockResolvedValueOnce([
+      { cellId: 'dep-n', hostKind: 'node', hostId: 'other', fieldId: FIELD },
+    ]);
+    await service.recalcNodeCells({} as never, null, PROJECT, 'root', [5], 1, {
+      onlyDependentOwn: true,
+    });
+    expect(cells.cellsForHost).not.toHaveBeenCalled();
+    expect(cells.recalc).toHaveBeenCalledTimes(2);
   });
 });

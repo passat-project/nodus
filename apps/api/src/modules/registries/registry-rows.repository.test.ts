@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import type { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import type { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import { RegistryReaderProvider } from './providers/registry-reader.provider.js';
+import type { RegistriesRepository } from './registries.repository.js';
+import type { RegistryAccessService } from './registry-access.service.js';
 import {
   buildRegistryRowsWhereSql,
   registryRowListSqlContext,
@@ -213,5 +218,31 @@ describe('RegistryRowsRepository (#636)', () => {
 
     prisma.$queryRaw.mockResolvedValueOnce([]);
     expect(await repo.countWithField(FIELD_ID)).toBe(0);
+  });
+
+  it('hasForNode и RegistryReaderProvider.hasRowsForNode: проверяют строки папки даже при выключенном флаге registries', async () => {
+    const { repo, registryRow } = makePrisma();
+    registryRow.findFirst
+      .mockResolvedValueOnce({ id: ROW_ID } as never)
+      .mockResolvedValueOnce(null);
+
+    expect(await repo.hasForNode(NODE_ID)).toBe(true);
+    expect(registryRow.findFirst).toHaveBeenLastCalledWith({
+      where: { nodeId: NODE_ID },
+      select: { id: true },
+    });
+    expect(await repo.hasForNode(NODE_ID)).toBe(false);
+
+    const flags = { isEnabled: vi.fn(async () => false) };
+    const provider = new RegistryReaderProvider(
+      {} as RegistriesRepository,
+      repo,
+      {} as RegistryAccessService,
+      {} as CustomFieldRegistry,
+      flags as unknown as FeatureFlagService,
+    );
+    registryRow.findFirst.mockResolvedValueOnce({ id: ROW_ID } as never);
+    expect(await provider.hasRowsForNode(NODE_ID)).toBe(true);
+    expect(flags.isEnabled).not.toHaveBeenCalled();
   });
 });

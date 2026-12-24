@@ -71,24 +71,82 @@ export class ProjectHistoryRepository {
   }
 
   /**
-   * Момент последнего раскрытия проекта — seq события `project.updated`,
-   * в котором сменилась видимость (#748). Журнал append-only (I9), поэтому
-   * граница секретной эпохи восстанавливается без отдельного маркера и для
-   * старых записей; текущее состояние `open` означает, что последняя смена
-   * видимости и была раскрытием.
+   * Последняя смена видимости проекта (`project.updated` с `visibility` в `fields`)
+   * и `seq` предыдущей смены видимости (если была), чтобы ограничить окно
+   * сопутствующего события очистки состава при раскрытии (#748).
    */
-  async findLastVisibilityChangeSeq(projectId: string): Promise<bigint | null> {
-    const row = await this.prisma.event.findFirst({
+  async findLastVisibilityChange(projectId: string): Promise<{
+    seq: bigint;
+    createdAt: Date;
+    audience: string[];
+    previousVisibilitySeq: bigint | null;
+  } | null> {
+    const rows = await this.prisma.event.findMany({
       where: {
         aggregateType: 'project',
         aggregateId: projectId,
         type: 'project.updated',
         payload: { path: ['fields'], array_contains: ['visibility'] },
       },
-      select: { seq: true },
+      select: { seq: true, createdAt: true, payload: true },
+      orderBy: { seq: 'desc' },
+      take: 2,
+    });
+    const latest = rows[0];
+    if (!latest) return null;
+    const rawAudience =
+      latest.payload && typeof latest.payload === 'object'
+        ? (latest.payload as { audience?: unknown }).audience
+        : undefined;
+    const audience = Array.isArray(rawAudience)
+      ? rawAudience.filter((item): item is string => typeof item === 'string')
+      : [];
+    return {
+      seq: latest.seq,
+      createdAt: latest.createdAt,
+      audience,
+      previousVisibilitySeq: rows[1]?.seq ?? null,
+    };
+  }
+
+  /**
+   * Проверяет, был ли пользователь снят сопутствующим событием `project.participants_changed`
+   * (`reason = 'visibility'`, `visibility = 'open'`) в рамках последнего раскрытия проекта
+   * (в диапазоне `(previousVisibilitySeq, revealSeq)`).
+   */
+  async wasRemovedAtReveal(
+    projectId: string,
+    userId: string,
+    revealSeq: bigint,
+    previousVisibilitySeq: bigint | null,
+  ): Promise<boolean> {
+    const row = await this.prisma.event.findFirst({
+      where: {
+        aggregateType: 'project',
+        aggregateId: projectId,
+        type: 'project.participants_changed',
+        seq: {
+          lt: revealSeq,
+          ...(previousVisibilitySeq === null ? {} : { gt: previousVisibilitySeq }),
+        },
+        payload: { path: ['reason'], equals: 'visibility' },
+      },
+      select: { payload: true },
       orderBy: { seq: 'desc' },
     });
-    return row?.seq ?? null;
+    if (!row || !row.payload || typeof row.payload !== 'object') return false;
+    const payload = row.payload as { visibility?: unknown };
+    if (payload.visibility !== 'open') return false;
+    return changedUsersOf(row.payload).includes(userId);
+  }
+
+  /**
+   * Момент последнего раскрытия проекта — seq события `project.updated`,
+   * в котором сменилась видимость (#748).
+   */
+  async findLastVisibilityChangeSeq(projectId: string): Promise<bigint | null> {
+    const change = await this.findLastVisibilityChange(projectId);
+    return change?.seq ?? null;
   }
 }
 

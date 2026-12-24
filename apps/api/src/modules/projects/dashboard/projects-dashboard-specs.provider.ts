@@ -236,6 +236,7 @@ export function buildFoldersSqlSpec(
     titleExpr: Prisma.sql`n."name"`,
     subtitleExpr: Prisma.sql`COALESCE(p."name", '')`,
     dateExpr: Prisma.sql`n."created_at"`,
+    drilldownIdExpr: Prisma.sql`n."project_id"`,
     drilldownEntityKind: 'project',
     columns: {
       name: {

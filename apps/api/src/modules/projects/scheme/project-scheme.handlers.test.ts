@@ -41,6 +41,7 @@ describe('project-scheme.handlers (#38)', () => {
       projectId: P1,
       taskId: T1,
       kind: 'stage_changed',
+      chain: 0,
     });
   });
 
@@ -58,6 +59,7 @@ describe('project-scheme.handlers (#38)', () => {
       taskId: T1,
       kind: 'updated',
       changedFields: new Set([`cf.${F1}`]),
+      chain: 0,
     });
   });
 
@@ -73,11 +75,13 @@ describe('project-scheme.handlers (#38)', () => {
       projectId: P1,
       nodeId: N1,
       changedFields: new Set([`cf.${F1}`]),
+      chain: 0,
     });
     expect(triggers.onFolderOrProjectFieldChanged).toHaveBeenNthCalledWith(2, {
       projectId: P1,
       nodeId: null,
       changedFields: new Set([`cf.${F1}`]),
+      chain: 0,
     });
   });
 
@@ -86,7 +90,11 @@ describe('project-scheme.handlers (#38)', () => {
     const handler = new ProjectStageChangedProjectSchemeHandler(triggers as never);
 
     await handler.handle(ev({ projectId: P1, toStageId: S1 }));
-    expect(triggers.onProjectStageChanged).toHaveBeenCalledWith({ projectId: P1, toStageId: S1 });
+    expect(triggers.onProjectStageChanged).toHaveBeenCalledWith({
+      projectId: P1,
+      toStageId: S1,
+      chain: 0,
+    });
   });
 
   it('ProjectNodeDeletedProjectSchemeHandler вызывает onProjectNodeDeleted и пропускает пустой projectId', async () => {
@@ -97,6 +105,44 @@ describe('project-scheme.handlers (#38)', () => {
     await handler.handle(ev({ nodeId: N1 }));
 
     expect(triggers.onProjectNodeDeleted).toHaveBeenCalledTimes(1);
-    expect(triggers.onProjectNodeDeleted).toHaveBeenCalledWith({ projectId: P1 });
+    expect(triggers.onProjectNodeDeleted).toHaveBeenCalledWith({ projectId: P1, chain: 0 });
+  });
+
+  it('передаёт глубину цепочки via.chain = 2 в триггер при каскадном событии', async () => {
+    const triggers = {
+      onTaskEvent: vi.fn(),
+      onProjectStageChanged: vi.fn(),
+      onProjectNodeDeleted: vi.fn(),
+    };
+    const via = {
+      kind: 'rule',
+      ruleId: P1,
+      ruleName: 'Автопереход',
+      sourceKind: 'project',
+      sourceId: P1,
+      cascade: true,
+      chain: 2,
+    };
+
+    const taskHandler = new TaskStageChangedProjectSchemeHandler(triggers as never);
+    await taskHandler.handle(ev({ projectId: P1, taskId: T1, via }));
+    expect(triggers.onTaskEvent).toHaveBeenCalledWith({
+      projectId: P1,
+      taskId: T1,
+      kind: 'stage_changed',
+      chain: 2,
+    });
+
+    const stageHandler = new ProjectStageChangedProjectSchemeHandler(triggers as never);
+    await stageHandler.handle(ev({ projectId: P1, toStageId: S1, via }));
+    expect(triggers.onProjectStageChanged).toHaveBeenCalledWith({
+      projectId: P1,
+      toStageId: S1,
+      chain: 2,
+    });
+
+    const deletedHandler = new ProjectNodeDeletedProjectSchemeHandler(triggers as never);
+    await deletedHandler.handle(ev({ projectId: P1, via }));
+    expect(triggers.onProjectNodeDeleted).toHaveBeenCalledWith({ projectId: P1, chain: 2 });
   });
 });

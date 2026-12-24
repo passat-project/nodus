@@ -4,6 +4,7 @@ import {
   collectFormulaRefFieldNumbers,
   collectFormulaRegistryLookupIds,
   collectWhereIndicatorIds,
+  isOutsideProjectEditorQuerySubject,
   refFieldIdOfSubject,
 } from '../../../core/lists/registry-ast.helper.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -141,15 +142,19 @@ export function maskFolderAction(
   };
 }
 
-/** Извлекает из действия папки ссылки на реестры, шаблоны задач, показатели `ind.*` и `ref_field`. */
+/** Извлекает из действия папки ссылки на реестры, шаблоны задач, показатели `ind.*`, `ref_field` и запросы вне проекта. */
 export function extractActionRegistryRefs(action: NonNullable<NodeKind['actions']>[number]) {
   const registryIds = new Set<string>();
   const templateIds = new Set<string>();
   const indicatorIds = new Set<string>();
   const refFieldIds = new Set<string>();
   const refFieldNumbers = new Set<number>();
-  const inspectSubject = (subject: unknown, where: unknown): void => {
+  let hasOutsideProjectEditorQuery = false;
+  const inspectSubject = (subject: unknown, where: unknown, isQuery: boolean): void => {
     collectWhereIndicatorIds(where, indicatorIds);
+    if (isQuery && isOutsideProjectEditorQuerySubject(subject)) {
+      hasOutsideProjectEditorQuery = true;
+    }
     const refFid = refFieldIdOfSubject(subject);
     if (refFid) refFieldIds.add(refFid);
     if (
@@ -162,20 +167,29 @@ export function extractActionRegistryRefs(action: NonNullable<NodeKind['actions'
     }
   };
   for (const cond of action.rules.conditions ?? []) {
-    if (cond.kind === 'records') inspectSubject(cond.query.subject, cond.query.where);
+    if (cond.kind === 'records') inspectSubject(cond.query.subject, cond.query.where, true);
   }
   for (const val of action.rules.validators ?? []) {
-    if (val.kind === 'records') inspectSubject(val.query.subject, val.query.where);
+    if (val.kind === 'records') inspectSubject(val.query.subject, val.query.where, true);
   }
   for (const step of action.rules.steps ?? []) {
     if (step.kind === 'add_registry_row') registryIds.add(step.registryId);
     if (step.kind === 'create_tasks' && step.templateId) templateIds.add(step.templateId);
-    if ('target' in step && step.target) inspectSubject(step.target.subject, step.target.where);
+    if ('target' in step && step.target) {
+      inspectSubject(step.target.subject, step.target.where, false);
+    }
     if ('condition' in step && step.condition && step.condition.kind === 'records') {
-      inspectSubject(step.condition.query.subject, step.condition.query.where);
+      inspectSubject(step.condition.query.subject, step.condition.query.where, true);
     }
   }
   collectFormulaRegistryLookupIds(action, registryIds);
   collectFormulaRefFieldNumbers(action, refFieldNumbers);
-  return { registryIds, templateIds, indicatorIds, refFieldIds, refFieldNumbers };
+  return {
+    registryIds,
+    templateIds,
+    indicatorIds,
+    refFieldIds,
+    refFieldNumbers,
+    hasOutsideProjectEditorQuery,
+  };
 }

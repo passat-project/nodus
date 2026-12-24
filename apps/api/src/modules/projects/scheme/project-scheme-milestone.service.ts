@@ -1,6 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  ErrorCode,
   Permission,
   projectSchemeOf,
   type AuthUser,
@@ -8,6 +7,7 @@ import {
   type WorkflowTransition,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -80,70 +80,56 @@ export class ProjectSchemeMilestoneService {
     private readonly workflowBridge?: ProjectWorkflowBridge,
   ) {}
 
-  /**
-   * Проверяет готовность вехи и право обхода с причиной перед выполнением перехода проекта (#38 п.12).
-   * Возвращает `true`, если веха была заблокирована и успешно обойдена руководством с причиной.
-   */
-  async assertCanExecuteTransition(
-    tx: TransactionClient,
-    project: ProjectRow,
-    transitionId: string,
-    user: AuthUser,
-    body: { override?: boolean; reason?: string },
-  ): Promise<boolean> {
-    const evalRes = await this.evaluateMilestone(tx, project, transitionId);
-    if (!evalRes || evalRes.waitingAll.length === 0) return false;
-    if (!body.override) {
-      throw new DomainException(
-        ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
-        'Project milestone is waiting for pending scheme works',
-        { transitionId, waitingCount: evalRes.waitingAll.length },
-        409,
-      );
-    }
-    const canOverride =
-      project.managerId === user.id ||
-      (Array.isArray(project.assistantIds) &&
-        (project.assistantIds as string[]).includes(user.id)) ||
-      user.permissions.includes(Permission.PROJECT_MANAGE);
-    if (!canOverride || !body.reason?.trim()) {
-      throw new DomainException(
-        ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED,
-        'Milestone override requires project leadership and reason',
-        { transitionId },
-        422,
-      );
-    }
-    return true;
-  }
-
   /** Оценивает состояние вехи `transitionId` для проекта в транзакции. */
   async evaluateMilestone(
     tx: TransactionClient,
     project: ProjectRow,
     transitionId: string,
   ): Promise<MilestoneEvaluation | null> {
-    const scheme = projectSchemeOf(project.schemeJson);
-    const milestone = scheme.milestones.find((m) => m.transitionId === transitionId);
-    const incomingEdges = scheme.edges.filter(
-      (e) =>
-        e.enabled !== false &&
-        e.target.kind === 'project_transition' &&
-        e.target.transitionId === transitionId,
-    );
-    if (!milestone && incomingEdges.length === 0) return null;
+    const batch = await this.evaluateMilestonesBatch(tx, project, [transitionId]);
+    return batch.get(transitionId) ?? null;
+  }
 
-    const autoApply = milestone?.autoApply ?? false;
-    if (incomingEdges.length === 0) {
-      return {
-        transitionId,
-        autoApply,
-        allInactive: true,
-        ready: false,
-        waitingAll: [],
-        satisfiedSignature: '',
-      };
+  /** Пакетно оценивает состояние набора вех проекта за один проход предзагрузки контекста. */
+  async evaluateMilestonesBatch(
+    tx: TransactionClient,
+    project: ProjectRow,
+    transitionIds: readonly string[],
+  ): Promise<Map<string, MilestoneEvaluation>> {
+    const results = new Map<string, MilestoneEvaluation>();
+    const uniqueIds = [...new Set(transitionIds)];
+    if (uniqueIds.length === 0) return results;
+
+    const scheme = projectSchemeOf(project.schemeJson);
+    const pendingWithEdges: {
+      transitionId: string;
+      autoApply: boolean;
+      incomingEdges: typeof scheme.edges;
+    }[] = [];
+    for (const transitionId of uniqueIds) {
+      const milestone = scheme.milestones.find((m) => m.transitionId === transitionId);
+      const incomingEdges = scheme.edges.filter(
+        (e) =>
+          e.enabled !== false &&
+          e.target.kind === 'project_transition' &&
+          e.target.transitionId === transitionId,
+      );
+      if (!milestone && incomingEdges.length === 0) continue;
+      const autoApply = milestone?.autoApply ?? false;
+      if (incomingEdges.length === 0) {
+        results.set(transitionId, {
+          transitionId,
+          autoApply,
+          allInactive: true,
+          ready: false,
+          waitingAll: [],
+          satisfiedSignature: '',
+        });
+        continue;
+      }
+      pendingWithEdges.push({ transitionId, autoApply, incomingEdges });
     }
+    if (pendingWithEdges.length === 0) return results;
 
     const [allNodes, allTasks, defs, firedRecordKeys] = await Promise.all([
       this.nodes.listByProject(project.id, tx),
@@ -156,7 +142,6 @@ export class ProjectSchemeMilestoneService {
         : Promise.resolve([]),
     ]);
     const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
-
     const projectValues =
       project.customFields !== null && typeof project.customFields === 'object'
         ? (project.customFields as Record<string, unknown>)
@@ -172,32 +157,35 @@ export class ProjectSchemeMilestoneService {
       ),
     ];
     if (neededStageIds.length > 0 && this.catalog) {
-      const stages = await this.catalog.stagesByIds(neededStageIds);
+      const stages = await this.catalog.stagesByIds(neededStageIds, tx);
       for (const s of stages) targetStageOrder.set(s.id, s.sortOrder);
     }
+    const firedSet = new Set(firedRecordKeys);
 
-    const { activeUnits, waitingAll, satisfiedSignature } = collectMilestoneWaitingItems({
-      scheme,
-      incomingEdges,
-      allNodes,
-      allTasks,
-      projectValues,
-      nodesByTreeNodeId,
-      nodesById,
-      targetStageOrder,
-      fieldIdByNumber,
-      firedEdgeRecordKeys: new Set(firedRecordKeys),
-    });
-
-    const allInactive = activeUnits === 0;
-    return {
-      transitionId,
-      autoApply,
-      allInactive,
-      ready: !allInactive && waitingAll.length === 0,
-      waitingAll,
-      satisfiedSignature,
-    };
+    for (const item of pendingWithEdges) {
+      const { activeUnits, waitingAll, satisfiedSignature } = collectMilestoneWaitingItems({
+        scheme,
+        incomingEdges: item.incomingEdges,
+        allNodes,
+        allTasks,
+        projectValues,
+        nodesByTreeNodeId,
+        nodesById,
+        targetStageOrder,
+        fieldIdByNumber,
+        firedEdgeRecordKeys: firedSet,
+      });
+      const allInactive = activeUnits === 0;
+      results.set(item.transitionId, {
+        transitionId: item.transitionId,
+        autoApply: item.autoApply,
+        allInactive,
+        ready: !allInactive && waitingAll.length === 0,
+        waitingAll,
+        satisfiedSignature,
+      });
+    }
+    return results;
   }
 
   /** Дополняет переходы проекта сведениями о вехах (с фильтрацией видимости `waiting`, #38 п.17). */
@@ -293,16 +281,29 @@ export class ProjectSchemeMilestoneService {
       }
 
       try {
-        // Изолируем выполнение автоперехода вехи в `SAVEPOINT`: при бизнес-откате стороннего гейта
-        // или пост-шага откатываются все записи `execute`, а внешняя транзакция и авто-задачи остаются целы.
+        // Изолируем выполнение автоперехода вехи в `SAVEPOINT` и передаём растущий `via.chain`
+        // через `AutomationContext.run`, чтобы цикл «авто-веха ↔ правило/триггер» гарантированно останавливался.
+        const nextChain = Math.min(depth + 1, 10);
         await withSavepoint(tx, 'scheme_milestone', () =>
-          this.engine.execute(
-            tx,
-            projectId,
-            'project',
-            systemUser,
-            { transitionId: milestone.transitionId },
-            { automation: { depth: depth + 1, runSteps: true } },
+          AutomationContext.run(
+            {
+              kind: 'rule',
+              ruleId: milestone.transitionId,
+              ruleName: tr.name,
+              sourceKind: 'project',
+              sourceId: projectId,
+              cascade: true,
+              chain: nextChain,
+            },
+            () =>
+              this.engine.execute(
+                tx,
+                projectId,
+                'project',
+                systemUser,
+                { transitionId: milestone.transitionId },
+                { automation: { depth: depth + 1, runSteps: true, chain: nextChain } },
+              ),
           ),
         );
       } catch (err) {

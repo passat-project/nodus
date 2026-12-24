@@ -109,6 +109,14 @@ export class RegistryReaderProvider implements RegistryReader {
     return result;
   }
 
+  /**
+   * Проверяет наличие строк реестров, привязанных к папке структуры, напрямую по БД
+   * независимо от фичефлага `registries` (fail-closed), чтобы удаление папки не создавало сирот.
+   */
+  hasRowsForNode(nodeId: string, tx?: TransactionClient): Promise<boolean> {
+    return this.rows.hasForNode(nodeId, tx);
+  }
+
   removeFieldFromForms(
     fieldId: string,
     registryIds: readonly string[] | null,

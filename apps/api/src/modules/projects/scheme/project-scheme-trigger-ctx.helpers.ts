@@ -27,8 +27,12 @@ import {
 export async function loadSchemeStageOrders(
   scheme: ProjectSchemeDocument,
   catalog?: {
-    stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
+    stagesByIds: (
+      ids: readonly string[],
+      tx?: TransactionClient,
+    ) => Promise<{ id: string; sortOrder: number }[]>;
   },
+  tx?: TransactionClient,
 ): Promise<Map<string, number>> {
   const map = new Map<string, number>();
   if (!catalog) return map;
@@ -40,7 +44,7 @@ export async function loadSchemeStageOrders(
     ),
   ];
   if (ids.length === 0) return map;
-  const stages = await catalog.stagesByIds(ids);
+  const stages = await catalog.stagesByIds(ids, tx);
   for (const s of stages) map.set(s.id, s.sortOrder);
   return map;
 }
@@ -67,7 +71,10 @@ export async function loadLockedTriggerContext(
     nodes: ProjectNodesRepository;
     taskOrigins: TaskOriginReader;
     catalog?: {
-      stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
+      stagesByIds: (
+        ids: readonly string[],
+        tx?: TransactionClient,
+      ) => Promise<{ id: string; sortOrder: number }[]>;
     };
     customFields?: CustomFieldRegistry;
     featureFlags?: { isEnabled: (flag: string) => Promise<boolean> };
@@ -86,7 +93,7 @@ export async function loadLockedTriggerContext(
     deps.taskOrigins.projectSchemeTasks?.(project.id, tx) ?? Promise.resolve([]),
     deps.customFields ? deps.customFields.definitions({}, tx) : Promise.resolve([]),
   ]);
-  const stageOrderMap = await loadSchemeStageOrders(scheme, deps.catalog);
+  const stageOrderMap = await loadSchemeStageOrders(scheme, deps.catalog, tx);
   return {
     project,
     scheme,
@@ -123,7 +130,7 @@ export function recordSchemeTriggerRun(
   workflowId: string,
   ruleId: string,
   ruleName: string,
-  sourceRecord: { kind: 'task' | 'project'; id: string },
+  record: { kind: 'task' | 'project' | 'node'; id: string },
   eventId: string,
   status: 'succeeded' | 'skipped',
   reason?: string,
@@ -133,8 +140,8 @@ export function recordSchemeTriggerRun(
     workflowId,
     ruleId,
     ruleName,
-    recordKind: sourceRecord.kind,
-    recordId: sourceRecord.id,
+    recordKind: record.kind,
+    recordId: record.id,
     eventId,
     status,
     reason,
@@ -192,7 +199,7 @@ export function activeAutoEdges(
   return scheme.edges.filter((e) => e.enabled !== false && e.mode === 'auto' && predicate(e));
 }
 
-/** Вычисляет ключи дедупликации (`ruleId/eventKey/stepId/valueKey`) и проверяет `joinMode === 'all'`. */
+/** Вычисляет ключи дедупликации (`ruleId/eventKey/stepId/valueKey/dedupeRecord`) и проверяет `joinMode === 'all'`. */
 export async function resolveSchemeDispatchKeys(params: {
   tx: TransactionClient;
   workflowBridge: ProjectWorkflowBridge;
@@ -202,7 +209,13 @@ export async function resolveSchemeDispatchKeys(params: {
   targetFolder: ProjectNodeRow | null;
   folderTree: ReturnType<typeof projectFolderTreeOf>;
   sourceRecord: { kind: 'task' | 'project'; id: string };
-}): Promise<{ ruleId: string; eventKey: string; stepId: string; valueKey: string } | null> {
+}): Promise<{
+  ruleId: string;
+  eventKey: string;
+  stepId: string;
+  valueKey: string;
+  dedupeRecord: { kind: 'task' | 'project' | 'node'; id: string };
+} | null> {
   const { tx, workflowBridge, ctx, edge, card, targetFolder, folderTree, sourceRecord } = params;
   const folderKey = targetFolder?.id ?? 'project';
   const base = {
@@ -210,6 +223,7 @@ export async function resolveSchemeDispatchKeys(params: {
     eventKey: `${edge.id}:${sourceRecord.id}:${folderKey}`,
     stepId: `edge:${edge.id}`,
     valueKey: `${folderKey}:${sourceRecord.id}`,
+    dedupeRecord: sourceRecord,
   };
   if (card.joinMode !== 'all') return base;
   const firedRecordKeys = workflowBridge.firedSchemeEdgeRecordKeys
@@ -246,12 +260,18 @@ export async function resolveSchemeDispatchKeys(params: {
     );
     return null;
   }
+  // Для `joinMode: 'all'` с несколькими входами дедуп ведётся по целевой папке/проекту,
+  // иначе уникальный индекс `(ruleId, recordId, eventId)` пропустит дубль от каждого предшественника.
+  const joinTargetRecord: { kind: 'project' | 'node'; id: string } = targetFolder
+    ? { kind: 'node', id: targetFolder.id }
+    : { kind: 'project', id: ctx.project.id };
   return join.incomingCount > 1 || join.sourceUnits > 1
     ? {
         ruleId: `scheme:card:${card.id}`,
         eventKey: `join:${card.id}:${folderKey}:${join.sourcePairsKey}`,
         stepId: 'join:all',
         valueKey: `${folderKey}:${join.sourcePairsKey}`,
+        dedupeRecord: joinTargetRecord,
       }
     : base;
 }

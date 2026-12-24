@@ -28,13 +28,8 @@ import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectSchemeEngineService } from './project-scheme-engine.service.js';
 import { ProjectSchemeMilestoneService } from './project-scheme-milestone.service.js';
-import {
-  activeAutoEdges,
-  recordFieldChangedEdgeHit,
-  recordSchemeTriggerRun,
-  resolveSchemeDispatchKeys,
-  resolveTriggerTargetFolders,
-} from './project-scheme-trigger-ctx.helpers.js';
+import { activeAutoEdges } from './project-scheme-trigger-ctx.helpers.js';
+import { dispatchSchemeEdgeTargetsInTx } from './project-scheme-trigger-fire.helpers.js';
 import {
   combinedTriggerRecordValues,
   isEdgeSatisfiedByTask,
@@ -43,11 +38,7 @@ import {
   type LockedTriggerContext,
 } from './project-scheme-trigger.helpers.js';
 import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
-import {
-  isSchemeCardActive,
-  resolveTaskSchemeCardId,
-  resolveTransparentTargets,
-} from './scheme-graph.helpers.js';
+import { resolveTaskSchemeCardId, resolveTransparentTargets } from './scheme-graph.helpers.js';
 
 /**
  * Исполнитель автоматических связей («сама», триггеры) и автопереходов вех схемы проекта
@@ -82,7 +73,9 @@ export class ProjectSchemeTriggerService {
     taskId: string;
     kind: 'stage_changed' | 'updated';
     changedFields?: ReadonlySet<string>;
+    chain?: number;
   }): Promise<void> {
+    const depth = params.chain ?? 0;
     await this.txRunner.run(async (tx) => {
       const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
@@ -92,7 +85,7 @@ export class ProjectSchemeTriggerService {
       if (sourceTask.outcome === 'cancelled' || sourceTask.outcome === 'rejected') {
         // Отмена/отклонение задачи может разблокировать авто-веху или ручную веху (#1416).
         if (ctx.scheme.milestones.some((m) => m.autoApply)) {
-          await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+          await this.milestones.tryAutoApplyInTx(tx, ctx.project.id, depth);
         }
         if (ctx.scheme.edges.some((e) => e.target.kind === 'project_transition')) {
           await this.holders?.recompute(tx, ctx.project.id);
@@ -111,8 +104,20 @@ export class ProjectSchemeTriggerService {
 
       const taskValues = combinedTriggerRecordValues(ctx.projectValues, ctx.nodesById, sourceTask);
       let touchedMilestone = false;
+      let affectsMilestone = false;
       for (const edge of matchingEdges) {
         if (edge.source.kind !== 'card') continue;
+        // Проверяем, влияет ли ребро на веху (даже если условие больше не выполняется при откате задачи).
+        const transparent = resolveTransparentTargets({
+          scheme: ctx.scheme,
+          edge,
+          projectValues: ctx.projectValues,
+          nodesByTreeNodeId: ctx.nodesByTreeNodeId,
+          fieldIdByNumber: ctx.fieldIdByNumber,
+        });
+        if (transparent.targetMilestoneTransitionIds.length > 0) {
+          affectsMilestone = true;
+        }
         const triggered =
           params.kind === 'updated'
             ? edge.source.trigger === 'field_changed' &&
@@ -122,16 +127,22 @@ export class ProjectSchemeTriggerService {
               evaluateSchemeCondition(edge.source.condition, taskValues, ctx.fieldIdByNumber);
         if (!triggered) continue;
         if (
-          await this.dispatchEdgeTargetsInTx(tx, ctx, edge, sourceTask.nodeId, {
-            kind: 'task',
-            id: sourceTask.id,
-          })
+          await this.dispatchEdgeTargetsInTx(
+            tx,
+            ctx,
+            edge,
+            sourceTask.nodeId,
+            { kind: 'task', id: sourceTask.id },
+            depth,
+          )
         ) {
           touchedMilestone = true;
         }
       }
       if (touchedMilestone) {
-        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id, depth);
+      }
+      if (touchedMilestone || affectsMilestone) {
         await this.holders?.recompute(tx, ctx.project.id);
       }
     });
@@ -142,8 +153,10 @@ export class ProjectSchemeTriggerService {
     projectId: string;
     nodeId: string | null;
     changedFields: ReadonlySet<string>;
+    chain?: number;
   }): Promise<void> {
     if (params.changedFields.size === 0) return;
+    const depth = params.chain ?? 0;
     await this.txRunner.run(async (tx) => {
       const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
@@ -168,16 +181,20 @@ export class ProjectSchemeTriggerService {
           const values = combinedTriggerRecordValues(ctx.projectValues, ctx.nodesById, latest);
           if (!evaluateSchemeCondition(edge.source.condition, values, ctx.fieldIdByNumber))
             continue;
-          const hit = await this.dispatchEdgeTargetsInTx(tx, ctx, edge, latest.nodeId, {
-            kind: 'task',
-            id: latest.id,
-          });
+          const hit = await this.dispatchEdgeTargetsInTx(
+            tx,
+            ctx,
+            edge,
+            latest.nodeId,
+            { kind: 'task', id: latest.id },
+            depth,
+          );
           if (hit) touchedMilestone = true;
         }
       }
       // Правка поля проекта/папки может выключить условие ветки вехи даже без прямой `field_changed`-связи.
       if (touchedMilestone || ctx.scheme.milestones.some((m) => m.autoApply)) {
-        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id, depth);
       }
       if (
         touchedMilestone ||
@@ -189,7 +206,12 @@ export class ProjectSchemeTriggerService {
   }
 
   /** Обработка перехода проекта в новый статус: исходящие связи статуса + готовые вехи. */
-  async onProjectStageChanged(params: { projectId: string; toStageId: string }): Promise<void> {
+  async onProjectStageChanged(params: {
+    projectId: string;
+    toStageId: string;
+    chain?: number;
+  }): Promise<void> {
+    const depth = params.chain ?? 0;
     await this.txRunner.run(async (tx) => {
       const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
@@ -199,23 +221,28 @@ export class ProjectSchemeTriggerService {
         (e) => e.source.kind === 'project_stage' && e.source.stageId === params.toStageId,
       );
       for (const edge of stageEdges) {
-        await this.dispatchEdgeTargetsInTx(tx, ctx, edge, null, {
-          kind: 'project',
-          id: ctx.project.id,
-        });
+        await this.dispatchEdgeTargetsInTx(
+          tx,
+          ctx,
+          edge,
+          null,
+          { kind: 'project', id: ctx.project.id },
+          depth,
+        );
       }
-      await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      await this.milestones.tryAutoApplyInTx(tx, ctx.project.id, depth);
       await this.holders?.recompute(tx, ctx.project.id);
     });
   }
 
   /** Обработка удаления папки проекта: сокращение состава может сделать веху готовой. */
-  async onProjectNodeDeleted(params: { projectId: string }): Promise<void> {
+  async onProjectNodeDeleted(params: { projectId: string; chain?: number }): Promise<void> {
+    const depth = params.chain ?? 0;
     await this.txRunner.run(async (tx) => {
       const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
       if (ctx.scheme.milestones.some((m) => m.autoApply)) {
-        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id, depth);
       }
       if (ctx.scheme.edges.some((e) => e.target.kind === 'project_transition')) {
         await this.holders?.recompute(tx, ctx.project.id);
@@ -224,95 +251,23 @@ export class ProjectSchemeTriggerService {
   }
 
   /** Пробрасывает связь через прозрачные выключенные узлы и запускает все целевые карточки. */
-  private async dispatchEdgeTargetsInTx(
+  private dispatchEdgeTargetsInTx(
     tx: TransactionClient,
     ctx: LockedTriggerContext,
     edge: ProjectSchemeEdge,
     sourceFolderId: string | null,
     sourceRecord: { kind: 'task' | 'project'; id: string },
+    depth: number,
   ): Promise<boolean> {
-    await recordFieldChangedEdgeHit(
-      this.workflowBridge,
+    return dispatchSchemeEdgeTargetsInTx(
+      { engine: this.engine, workflowBridge: this.workflowBridge, logger: this.logger },
       tx,
-      ctx.project.workflowId,
+      ctx,
       edge,
+      sourceFolderId,
       sourceRecord,
+      depth,
     );
-    const { targetCardIds, targetMilestoneTransitionIds } = resolveTransparentTargets({
-      scheme: ctx.scheme,
-      edge,
-      projectValues: ctx.projectValues,
-      nodesByTreeNodeId: ctx.nodesByTreeNodeId,
-      fieldIdByNumber: ctx.fieldIdByNumber,
-    });
-    for (const targetCardId of targetCardIds) {
-      await this.fireTargetCardInTx(tx, ctx, edge, targetCardId, sourceFolderId, sourceRecord);
-    }
-    return targetMilestoneTransitionIds.length > 0;
-  }
-
-  /** Создаёт работы целевой карточки в подходящих по LCA папках с учётом `joinMode` и дедупа. */
-  private async fireTargetCardInTx(
-    tx: TransactionClient,
-    ctx: LockedTriggerContext,
-    edge: ProjectSchemeEdge,
-    targetCardId: string,
-    sourceFolderId: string | null,
-    sourceRecord: { kind: 'task' | 'project'; id: string },
-  ): Promise<void> {
-    const { project, scheme, allNodes } = ctx;
-    const card = scheme.cards.find((c) => c.id === targetCardId);
-    if (!card || card.createdBy !== 'scheme') return;
-    if (
-      !isSchemeCardActive(
-        scheme,
-        card,
-        ctx.projectValues,
-        ctx.nodesByTreeNodeId,
-        ctx.fieldIdByNumber,
-      )
-    ) {
-      return;
-    }
-
-    const { folderTree, targetFolders } = resolveTriggerTargetFolders(ctx, card, sourceFolderId);
-
-    for (const targetFolder of targetFolders) {
-      const keys = await resolveSchemeDispatchKeys({
-        tx,
-        workflowBridge: this.workflowBridge,
-        ctx,
-        edge,
-        card,
-        targetFolder,
-        folderTree,
-        sourceRecord,
-      });
-      if (!keys) continue;
-      const recorded = await recordSchemeTriggerRun(
-        this.workflowBridge,
-        tx,
-        project.workflowId,
-        keys.ruleId,
-        card.name,
-        sourceRecord,
-        keys.eventKey,
-        'succeeded',
-      );
-      if (!recorded) continue;
-
-      await this.engine.createWorkForCardInTx({
-        tx,
-        project,
-        card,
-        folder: targetFolder,
-        allNodes,
-        creatorId: project.managerId,
-        source: sourceRecord,
-        stepId: keys.stepId,
-        valueKey: keys.valueKey,
-      });
-    }
   }
 
   /** Зависимости загрузки заблокированного контекста схемы. */

@@ -45,7 +45,7 @@ export class ProjectTypeTabCleanerProvider implements ProjectTypeTabCleaner {
   ): Promise<string[]> {
     const lockedRows = await tx.$queryRaw<
       { id: string; default_tabs_json: unknown }[]
-    >`SELECT "id", "default_tabs_json" FROM "project_types" FOR UPDATE`;
+    >`SELECT "id", "default_tabs_json" FROM "project_types" ORDER BY "id" ASC FOR UPDATE`;
 
     const affectedIds: string[] = [];
     for (const row of lockedRows) {

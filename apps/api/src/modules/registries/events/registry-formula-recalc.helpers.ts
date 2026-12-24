@@ -183,5 +183,11 @@ export async function syncMovedRegistryContexts(
         tx,
       ),
     );
+    return;
+  }
+  if (eventType === PROJECT_EVENTS.NODE_DELETED && typeof payload.nodeId === 'string') {
+    await txRunner.run((tx) =>
+      rows.syncContextByHost({ nodeId: payload.nodeId as string }, { nodeId: null }, tx),
+    );
   }
 }

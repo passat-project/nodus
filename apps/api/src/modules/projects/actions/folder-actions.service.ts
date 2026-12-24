@@ -8,7 +8,6 @@ import {
   type CustomFieldValue,
   type ExecuteFolderActionBody,
   type ExecuteFolderActionResponse,
-  type FolderAvailableAction,
   type FolderAvailableActionsResponse,
   type ProjectRole,
 } from '@nodus/contracts';
@@ -42,18 +41,21 @@ import { ProjectValuesWriter } from '../project-values.writer.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectsService } from '../projects.service.js';
 import {
-  buildFolderAvailableActionDto,
   buildNodeActionExecutedPayload,
   pickAllowedFolderActionPatch,
 } from './folder-action-dto.helpers.js';
 import {
+  collectAvailableFolderActions,
+  evaluateFolderActionConditions,
+  evaluateFolderActionValidators,
+  validateFolderActionFormInput,
+} from './folder-action-exec.helpers.js';
+import {
   asJsonRecord,
   assertFolderActionGatePassed,
   assertFolderActionProjectActive,
-  assertFolderActionStepsAllowed,
   checkFolderActionDeciders,
   collectProjectRoles,
-  missingFolderActionFormItems,
 } from './folder-action-helpers.js';
 
 /**
@@ -113,52 +115,21 @@ export class FolderActionsService {
     const customFields = asJsonRecord(node.customFields);
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
 
-    const sorted = [...(kind.actions ?? [])].sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id),
+    const actions = await this.txRunner.run((tx) =>
+      collectAvailableFolderActions({
+        tx,
+        projectId,
+        nodeId,
+        user,
+        actions: kind.actions ?? [],
+        projectRoles,
+        portalRoleIds,
+        customFields,
+        canOverrideGates,
+        workflowBridge: this.workflowBridge,
+        schemeButtons: this.schemeButtons,
+      }),
     );
-    const actions: FolderAvailableAction[] = [];
-
-    await this.txRunner.run(async (tx) => {
-      for (const action of sorted) {
-        const decision = checkFolderActionDeciders(action.rules.deciders, {
-          user,
-          projectRoles,
-          portalRoleIds,
-          nodeCustomFields: customFields,
-        });
-        if (!decision.allowed) continue;
-
-        const evalResult = await this.workflowBridge.evaluateActionRules(
-          tx,
-          nodeId,
-          user,
-          projectRoles,
-          canOverrideGates,
-          { conditions: action.rules.conditions, validators: action.rules.validators },
-        );
-        if (!evalResult.visible) continue;
-
-        const [stepInputs, schemeInputs] = await Promise.all([
-          this.workflowBridge.stepInputsForNode(tx, nodeId, user, action.rules.steps),
-          this.schemeButtons
-            ? this.schemeButtons.inputsForButton(
-                tx,
-                { kind: 'folder_action', projectId, nodeId, actionId: action.id },
-                user,
-              )
-            : Promise.resolve([]),
-        ]);
-        actions.push(
-          buildFolderAvailableActionDto({
-            action,
-            customFields,
-            stepInputs: [...stepInputs, ...schemeInputs],
-            evalResult,
-            adminBypass: decision.adminBypass,
-          }),
-        );
-      }
-    });
 
     return { actions };
   }
@@ -172,7 +143,10 @@ export class FolderActionsService {
     body: ExecuteFolderActionBody,
   ): Promise<ExecuteFolderActionResponse> {
     await this.projects.assertVisible(user, projectId);
-    const portalRoleIds = new Set(await this.roles.effectiveRoleIds(user.id));
+    const [portalRoleIds, stageData] = await Promise.all([
+      this.roles.effectiveRoleIds(user.id).then((ids) => new Set(ids)),
+      this.indicatorRecalc.prefetchStageData?.() ?? Promise.resolve(undefined),
+    ]);
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
 
     const { freshNode, kind, createdTaskIds, adminBypass } = await this.txRunner.runRetryable(
@@ -204,15 +178,17 @@ export class FolderActionsService {
             403,
           );
         }
-        const evalResult = await this.workflowBridge.evaluateActionRules(
+        // 1. Условия показа (`conditions`) проверяются ДО записи полей окна.
+        const visible = await evaluateFolderActionConditions(
+          this.workflowBridge,
           tx,
           nodeId,
           user,
           projectRoles,
           canOverrideGates,
-          { conditions: action.rules.conditions, validators: action.rules.validators },
+          action.rules.conditions,
         );
-        if (!evalResult.visible) {
+        if (!visible) {
           throw new DomainException(
             ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
             'Folder action conditions are not met',
@@ -220,37 +196,23 @@ export class FolderActionsService {
             403,
           );
         }
-        assertFolderActionGatePassed(actionId, evalResult, body);
         const submittedCf = asJsonRecord(body.form?.fields?.customFields);
         const comment = body.form?.comment?.trim() || null;
-        const overrideReason =
-          evalResult.blockedBy.length > 0 && body.override ? body.reason?.trim() || null : null;
-        const missing = missingFolderActionFormItems(
+        await validateFolderActionFormInput({
+          tx,
+          projectId,
+          nodeId,
           action,
           submittedCf,
-          customFields,
-          comment ?? undefined,
-        );
-        if (missing.length > 0) {
-          throw new DomainException(
-            ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
-            'Required folder action window fields are missing',
-            { actionId, missing },
-            422,
-          );
-        }
-        const extraSchemeStepIds =
-          this.schemeButtons && body.form?.steps
-            ? (
-                await this.schemeButtons.inputsForButton(
-                  tx,
-                  { kind: 'folder_action', projectId, nodeId, actionId: action.id },
-                  user,
-                )
-              ).map((item) => item.stepId)
-            : undefined;
-        assertFolderActionStepsAllowed(actionId, action, body.form?.steps, extraSchemeStepIds);
+          currentCustomFields: customFields,
+          comment,
+          steps: body.form?.steps,
+          user,
+          schemeButtons: this.schemeButtons,
+        });
 
+        // 2. Записываем разрешённые поля формы внутри транзакции ДО валидаторов,
+        // чтобы валидаторы оценивали уже введённые пользователем значения (при отказе tx откатится).
         const userPatch = pickAllowedFolderActionPatch(action, submittedCf, customFieldIdOfKey);
         if (userPatch) {
           await this.writer.writeNodeUserPatch(
@@ -261,6 +223,21 @@ export class FolderActionsService {
             userPatch as Record<string, CustomFieldValue | null>,
           );
         }
+
+        // 3. Валидаторы (`validators`) оцениваются ПОСЛЕ записи полей окна в той же транзакции
+        // с до-оконными ролями/правами обхода.
+        const validatorEval = await evaluateFolderActionValidators(
+          this.workflowBridge,
+          tx,
+          nodeId,
+          user,
+          projectRoles,
+          canOverrideGates,
+          action.rules.validators,
+        );
+        assertFolderActionGatePassed(actionId, validatorEval, body);
+        const overrideReason =
+          validatorEval.blockedBy.length > 0 && body.override ? body.reason?.trim() || null : null;
 
         const stepResult = await this.workflowBridge.runNodeActionSteps(
           tx,
@@ -280,7 +257,10 @@ export class FolderActionsService {
           : [];
         const createdTaskIds = [...stepResult.createdTaskIds, ...schemeTaskIds];
 
-        await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, { emitEvent: false });
+        await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, {
+          emitEvent: false,
+          stageData,
+        });
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_ACTION_EXECUTED,
@@ -290,7 +270,7 @@ export class FolderActionsService {
             action,
             comment,
             overrideReason,
-            blockedBy: evalResult.blockedBy,
+            blockedBy: validatorEval.blockedBy,
             override: body.override,
             createdTaskIds,
             adminBypass: decision.adminBypass,

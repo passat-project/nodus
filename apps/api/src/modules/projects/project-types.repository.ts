@@ -228,7 +228,9 @@ export class ProjectTypesRepository {
   }
 
   /** Убрать атрибут из формы одного типа (unbind, Р3): идемпотентно.
-   *  Слот формы места и есть привязка — снятие привязки чистит слот. */
+   *  Слот формы места и есть привязка — снятие привязки чистит слот.
+   *  Используется NULL-безопасный предикат `IS DISTINCT FROM`, чтобы сохранять
+   *  системные, составные и декоративные элементы без ключа `fieldId`. */
   async removeFieldFromForm(
     tx: TransactionClient,
     typeId: string,
@@ -240,7 +242,7 @@ export class ProjectTypesRepository {
         SELECT COALESCE(jsonb_agg(e ORDER BY ord), '[]'::jsonb)
         FROM jsonb_array_elements(COALESCE("form"->'fields', '[]'::jsonb))
              WITH ORDINALITY AS t(e, ord)
-        WHERE e->>'fieldId' <> ${fieldId}::text
+        WHERE (e->>'fieldId') IS DISTINCT FROM ${fieldId}::text
       )),
       "updated_at" = CURRENT_TIMESTAMP
       WHERE "id" = ${typeId}::uuid
@@ -253,7 +255,8 @@ export class ProjectTypesRepository {
 
   /** Убрать атрибут из форм всех типов (удаление определения, #631):
    *  идемпотентно, возвращает изменённые типы (id + имя) — обработчик
-   *  эмитит `project.type_changed` на каждый (#646). */
+   *  эмитит `project.type_changed` на каждый (#646).
+   *  NULL-безопасная фильтрация сохраняет элементы без `fieldId` в исходном порядке. */
   async removeFieldFromForms(
     tx: TransactionClient,
     fieldId: string,
@@ -264,7 +267,7 @@ export class ProjectTypesRepository {
         SELECT COALESCE(jsonb_agg(e ORDER BY ord), '[]'::jsonb)
         FROM jsonb_array_elements(COALESCE("form"->'fields', '[]'::jsonb))
              WITH ORDINALITY AS t(e, ord)
-        WHERE e->>'fieldId' <> ${fieldId}::text
+        WHERE (e->>'fieldId') IS DISTINCT FROM ${fieldId}::text
       )),
       "updated_at" = CURRENT_TIMESTAMP
       WHERE COALESCE("form"->'fields', '[]'::jsonb)

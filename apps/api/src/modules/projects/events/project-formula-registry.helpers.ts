@@ -99,8 +99,8 @@ export async function recalcProjectHostRefs(
   await recalcProjectsThenNodes(deps, tx, actorId, projectDepths, nodeDepths);
 }
 
-/** Размер транзакционной пачки материализации проектов/папок (укладывается << 10с). */
-export const PROJECT_FORMULA_HOST_BATCH = 25;
+/** Размер транзакционной пачки материализации проектов/папок (≤20, укладывается << 10с). */
+export const PROJECT_FORMULA_HOST_BATCH = 20;
 
 /** Рематериализует формулы привязок для всех проектов указанных типов (keyset `id ASC`). */
 export async function materializeProjectsByTypes(

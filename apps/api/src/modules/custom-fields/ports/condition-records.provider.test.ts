@@ -51,11 +51,11 @@ function setup(host: { kind: 'task' | 'letter' | 'node'; row: ConditionRecordDat
     conditionOrigin: vi.fn(async () => null as { kind: string; id: string } | null),
   };
   const projects = {
-    conditionRecords: vi.fn(async (kind: 'project' | 'node', ids: readonly string[]) =>
-      kind === 'node' && host.kind === 'node'
-        ? ids.filter((id) => id === host.row.id).map(() => host.row)
-        : ([] as ConditionRecordData[]),
+    conditionProject: vi.fn(async () => null as ConditionRecordData | null),
+    conditionNode: vi.fn(async (id: string) =>
+      host.kind === 'node' && id === host.row.id ? host.row : null,
     ),
+    conditionRecords: vi.fn(async () => [] as ConditionRecordData[]),
     conditionNodes: vi.fn(async (): Promise<ConditionSelection> => ({
       records: [],
       overflowed: false,
@@ -73,7 +73,7 @@ function setup(host: { kind: 'task' | 'letter' | 'node'; row: ConditionRecordDat
     projectsReader as never,
     registry as never,
   );
-  return { provider, tasks, projects, letters };
+  return { provider, tasks, projects, letters, registry };
 }
 
 const taskHost = () => setup({ kind: 'task', row: record('task', HOST, { projectId: PROJECT }) });
@@ -165,19 +165,57 @@ describe('ConditionRecordsProvider.created_source (#635, #436)', () => {
     expect(d.letters.conditionLetter).toHaveBeenCalledWith(LETTER, undefined);
   });
 
-  it('источник — проект или папка: запись проекта читает projects', async () => {
+  it('источник — проект или папка: запись проекта читает projects с фильтром закрытых проектов', async () => {
     const d = taskHost();
     d.tasks.conditionOrigin.mockResolvedValue({ kind: 'project', id: PROJECT });
     d.projects.conditionRecords.mockResolvedValue([record('project', PROJECT)]);
     expect(
       (await d.provider.selection({ kind: 'task', id: HOST }, { kind: 'created_source' })).records,
     ).toEqual([record('project', PROJECT)]);
-    expect(d.projects.conditionRecords).toHaveBeenLastCalledWith('project', [PROJECT], undefined);
+    expect(d.projects.conditionRecords).toHaveBeenLastCalledWith('project', [PROJECT], undefined, {
+      excludeSecretExceptProjectId: PROJECT,
+    });
 
     d.tasks.conditionOrigin.mockResolvedValue({ kind: 'node', id: NODE });
     d.projects.conditionRecords.mockResolvedValue([record('node', NODE)]);
     await d.provider.selection({ kind: 'task', id: HOST }, { kind: 'created_source' });
-    expect(d.projects.conditionRecords).toHaveBeenLastCalledWith('node', [NODE], undefined);
+    expect(d.projects.conditionRecords).toHaveBeenLastCalledWith('node', [NODE], undefined, {
+      excludeSecretExceptProjectId: PROJECT,
+    });
+  });
+
+  it('ref_field на проект/папку передаёт excludeSecretExceptProjectId (null для письма, projectId для задачи)', async () => {
+    const FIELD_ID = '00000000-0000-4000-8000-000000000799';
+    const dTask = setup({
+      kind: 'task',
+      row: record('task', HOST, { projectId: PROJECT, values: { [FIELD_ID]: NODE } }),
+    });
+    dTask.registry.definitions.mockResolvedValue([{ id: FIELD_ID, type: 'node' } as never]);
+    dTask.projects.conditionRecords.mockResolvedValue([record('node', NODE)]);
+    await dTask.provider.selection(
+      { kind: 'task', id: HOST },
+      { kind: 'ref_field', field: `cf.${FIELD_ID}` },
+    );
+    expect(dTask.projects.conditionRecords).toHaveBeenLastCalledWith('node', [NODE], undefined, {
+      excludeSecretExceptProjectId: PROJECT,
+    });
+
+    const dLetter = setup({
+      kind: 'letter',
+      row: record('letter', HOST, { values: { [FIELD_ID]: PROJECT } }),
+    });
+    dLetter.registry.definitions.mockResolvedValue([{ id: FIELD_ID, type: 'project' } as never]);
+    dLetter.projects.conditionRecords.mockResolvedValue([record('project', PROJECT)]);
+    await dLetter.provider.selection(
+      { kind: 'letter', id: HOST },
+      { kind: 'ref_field', field: `cf.${FIELD_ID}` },
+    );
+    expect(dLetter.projects.conditionRecords).toHaveBeenLastCalledWith(
+      'project',
+      [PROJECT],
+      undefined,
+      { excludeSecretExceptProjectId: null },
+    );
   });
 
   it('письмо: записи-источника нет — пустая выборка без чтения происхождения', async () => {
@@ -198,7 +236,7 @@ describe('ConditionRecordsProvider: хозяин-папка (#448/#38)', () => {
     const d = nodeHost();
     const selection = await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'self' });
     expect(selection.records).toEqual([record('node', HOST, { projectId: PROJECT, typeId: KIND })]);
-    expect(d.projects.conditionRecords).toHaveBeenCalledWith('node', [HOST], undefined);
+    expect(d.projects.conditionNode).toHaveBeenCalledWith(HOST, undefined);
     // Задачи-относительные субъекты у папки не читаются вовсе.
     expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
     expect(d.letters.conditionLetter).not.toHaveBeenCalled();
@@ -251,7 +289,7 @@ describe('ConditionRecordsProvider: хозяин-папка (#448/#38)', () => {
 
   it('папка удалена (порт вернул пусто) — пустая выборка без чтений задач', async () => {
     const d = nodeHost();
-    d.projects.conditionRecords.mockResolvedValueOnce([]);
+    d.projects.conditionNode.mockResolvedValueOnce(null);
     expect(await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'self' })).toEqual(empty);
     expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
   });

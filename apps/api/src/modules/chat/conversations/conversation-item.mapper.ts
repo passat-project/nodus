@@ -104,34 +104,19 @@ export class ConversationItemMapper {
       ),
     );
     // Ссылка на проект (#52 Р8, #1510): фильтруем по видимости для зрителя через `ProjectReader.refsFor`,
-    // чтобы секретные проекты не утекали в `GET/PATCH /chat/conversations*` у участников писем/задач.
-    // При отсутствии `projectReader` (изолированные тесты) — fail-closed для `task`/`letter`.
+    // при отсутствии `projectReader` работаем fail-closed (пустая карта), без нефильтрованных ссылок.
     const allProjectIds = [
       ...new Set(rows.flatMap((row) => (row.project_id ? [row.project_id] : []))),
     ];
     let projectRefs: Map<string, ProjectRef>;
-    if (allProjectIds.length === 0) {
+    if (allProjectIds.length === 0 || !this.projectReader?.refsFor) {
       projectRefs = new Map();
-    } else if (this.projectReader?.refsFor) {
+    } else {
       const visible = await this.projectReader.refsFor(
         { id: ctx.viewerId, permissions: ctx.viewerPermissions ?? [] },
         allProjectIds,
       );
       projectRefs = new Map(visible.map((ref) => [ref.id, ref]));
-    } else {
-      const ownProjectIds = [
-        ...new Set(
-          rows.flatMap((row) =>
-            row.project_id && row.type !== 'task' && row.type !== 'letter' ? [row.project_id] : [],
-          ),
-        ),
-      ];
-      projectRefs = new Map(
-        (ownProjectIds.length > 0 ? await this.projects.refs(ownProjectIds) : []).map((ref) => [
-          ref.id,
-          ref,
-        ]),
-      );
     }
     // Ссылка на письмо беседы письма (#55): номер и тема — read-порт
     // корреспонденции (у незарегистрированного номера нет, тема может пустой).

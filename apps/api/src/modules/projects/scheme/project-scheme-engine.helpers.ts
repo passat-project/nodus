@@ -5,7 +5,6 @@ import {
   type ProjectCompositionWorkOverride,
   type ProjectRole,
   type ProjectSchemeCard,
-  type ProjectSchemeDocument,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -14,17 +13,16 @@ import type { ProjectNodeRow } from '../project-nodes.repository.js';
 import type { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import type { ProjectRow } from '../projects.repository.js';
 import type { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
-import { expandTransparentIncomingAutoEdges } from './project-scheme-trigger.helpers.js';
 import {
   evalSchemeDescriptionFormula,
   evalSchemeFieldFormula,
   evalSchemeTextFormula,
 } from './scheme-formula.helpers.js';
-import {
-  groupNodesByTreeNodeId,
-  isSchemeCardActive,
-  resolveTransparentTargets,
-} from './scheme-graph.helpers.js';
+
+export {
+  collectEffectiveStartCards,
+  collectStageTriggeredFolderCards,
+} from './project-scheme-graph-auto.helpers.js';
 
 /** Приводит произвольный JSONB к плоскому объекту. */
 export function asSchemeRecord(raw: unknown): Record<string, unknown> {
@@ -126,7 +124,7 @@ export function prepareSchemeWorkPayload(params: {
 
 /**
  * Общий хелпер резолва встроенной роли проекта (`manager | assistant | participant | observer`):
- * - фильтрует неактивных/уволенных пользователей через `profiles.filterActiveUserIds`;
+ * - фильтрует неактивных/уволенных пользователей через `profiles.filterActiveUserIds` (включая `manager`);
  * - в секретном проекте исключает `observer` (не может быть исполнителем задачи по ADR-0030).
  */
 export async function resolveBuiltInProjectRoleUserId(params: {
@@ -137,7 +135,11 @@ export async function resolveBuiltInProjectRoleUserId(params: {
   tx?: TransactionClient;
 }): Promise<string | null> {
   const { project, role, participants, profiles, tx } = params;
-  if (role === 'manager') return project.managerId;
+  if (role === 'manager') {
+    if (!profiles) return project.managerId;
+    const active = await profiles.filterActiveUserIds([project.managerId], tx);
+    return active.includes(project.managerId) ? project.managerId : null;
+  }
   if (role === 'observer' && project.visibility === 'secret') return null;
 
   const rows = await participants.rowsOfProject(project.id, tx);
@@ -156,132 +158,32 @@ export async function resolveBuiltInProjectRoleUserId(params: {
   return candidateIds.find((id) => active.has(id)) ?? null;
 }
 
-/**
- * Собирает эффективные стартовые карточки проекта (#38 п.6, п.11):
- * активные карточки без входящих связей плюс цели прозрачного проброса от выключенных стартовых.
- */
-export function collectEffectiveStartCards(
-  scheme: ProjectSchemeDocument,
-  projectValues: Readonly<Record<string, unknown>>,
-  nodesByTreeNodeId: ReturnType<typeof groupNodesByTreeNodeId>,
-  fieldIdByNumber: ReadonlyMap<number, string>,
-): ProjectSchemeCard[] {
-  const result = new Map<string, ProjectSchemeCard>();
-  const cardById = new Map(scheme.cards.map((c) => [c.id, c] as const));
-  for (const card of scheme.cards) {
-    if (card.createdBy !== 'scheme') continue;
-    const hasIncoming = scheme.edges.some(
-      (e) => e.enabled !== false && e.target.kind === 'card' && e.target.cardId === card.id,
-    );
-    if (hasIncoming) continue;
-    if (isSchemeCardActive(scheme, card, projectValues, nodesByTreeNodeId, fieldIdByNumber)) {
-      result.set(card.id, card);
-      continue;
-    }
-    for (const edge of scheme.edges) {
-      if (
-        edge.enabled === false ||
-        edge.mode !== 'auto' ||
-        edge.source.kind !== 'card' ||
-        edge.source.cardId !== card.id
-      ) {
-        continue;
-      }
-      const { targetCardIds } = resolveTransparentTargets({
-        scheme,
-        edge,
-        projectValues,
-        nodesByTreeNodeId,
-        fieldIdByNumber,
-      });
-      for (const targetId of targetCardIds) {
-        const target = cardById.get(targetId);
-        if (!target || target.createdBy !== 'scheme') continue;
-        // Для `joinMode === 'all'` прозрачный проброс делает карточку стартовой, только если
-        // у неё не осталось других активных входящих авто-связей (иначе она обязана их дождаться).
-        if (target.joinMode === 'all') {
-          const directIncoming = scheme.edges.filter(
-            (e) =>
-              e.enabled !== false &&
-              e.mode === 'auto' &&
-              e.target.kind === 'card' &&
-              e.target.cardId === target.id,
-          );
-          const remaining = expandTransparentIncomingAutoEdges({
-            scheme,
-            directEdges: directIncoming,
-            projectValues,
-            nodesByTreeNodeId,
-            fieldIdByNumber,
-          });
-          if (remaining.length > 0) continue;
-        }
-        result.set(target.id, target);
-      }
-    }
-  }
-  return [...result.values()];
+/** Выбирает активного резервного исполнителя: активный РП → активный помощник → `project.managerId`. */
+async function resolveFallbackAssigneeId(params: {
+  tx: TransactionClient;
+  project: ProjectRow;
+  participants: ProjectParticipantsRepository;
+  profiles?: UserProfileReader;
+}): Promise<string> {
+  const activeManager = await resolveBuiltInProjectRoleUserId({
+    project: params.project,
+    role: 'manager',
+    participants: params.participants,
+    profiles: params.profiles,
+    tx: params.tx,
+  });
+  if (activeManager) return activeManager;
+  const activeAssistant = await resolveBuiltInProjectRoleUserId({
+    project: params.project,
+    role: 'assistant',
+    participants: params.participants,
+    profiles: params.profiles,
+    tx: params.tx,
+  });
+  return activeAssistant ?? params.project.managerId;
 }
 
-/**
- * Собирает пары `(edgeId, card)` активных карточек папок, которые запускаются
- * авто-связью от указанного статуса проекта (`source.kind === 'project_stage'`),
- * с прозрачным пробросом через выключенные карточки.
- */
-export function collectStageTriggeredFolderCards(
-  scheme: ProjectSchemeDocument,
-  stageId: string | null | undefined,
-  projectValues: Readonly<Record<string, unknown>>,
-  nodesByTreeNodeId: ReturnType<typeof groupNodesByTreeNodeId>,
-  fieldIdByNumber: ReadonlyMap<number, string>,
-): { edgeId: string; card: ProjectSchemeCard }[] {
-  if (!stageId) return [];
-  const cardById = new Map(scheme.cards.map((c) => [c.id, c] as const));
-  const seen = new Set<string>();
-  const result: { edgeId: string; card: ProjectSchemeCard }[] = [];
-  for (const edge of scheme.edges) {
-    if (
-      edge.enabled === false ||
-      edge.mode !== 'auto' ||
-      edge.source.kind !== 'project_stage' ||
-      edge.source.stageId !== stageId
-    ) {
-      continue;
-    }
-    const { targetCardIds } = resolveTransparentTargets({
-      scheme,
-      edge,
-      projectValues,
-      nodesByTreeNodeId,
-      fieldIdByNumber,
-    });
-    for (const targetId of targetCardIds) {
-      const card = cardById.get(targetId);
-      if (!card || card.createdBy !== 'scheme' || card.areaId === null) continue;
-      if (!isSchemeCardActive(scheme, card, projectValues, nodesByTreeNodeId, fieldIdByNumber)) {
-        continue;
-      }
-      // Карточка с `joinMode === 'all'` и дополнительными входящими связями ждёт их в `TriggerService`.
-      if (card.joinMode === 'all') {
-        const directIncoming = scheme.edges.filter(
-          (e) =>
-            e.enabled !== false &&
-            e.mode === 'auto' &&
-            e.target.kind === 'card' &&
-            e.target.cardId === card.id,
-        );
-        if (directIncoming.length > 1) continue;
-      }
-      const key = `${edge.id}:${card.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      result.push({ edgeId: edge.id, card });
-    }
-  }
-  return result;
-}
-
-/** Разрешает исполнителя задачи схемы: override → роль → фолбэк на РП с пометкой (#38 п.13). */
+/** Разрешает исполнителя задачи схемы: override → роль → фолбэк на активного РП/помощника с пометкой (#38 п.13). */
 export async function resolveSchemeWorkAssignee(params: {
   tx: TransactionClient;
   project: ProjectRow;
@@ -305,7 +207,7 @@ export async function resolveSchemeWorkAssignee(params: {
     });
     if (uid) return { assigneeId: uid, fallbackNote: null };
     return {
-      assigneeId: project.managerId,
+      assigneeId: await resolveFallbackAssigneeId({ tx, project, participants, profiles }),
       fallbackNote: ui.projectScheme.roles.fallbackAssigneeNote.replace(
         '{role}',
         card.assignee.role,
@@ -316,7 +218,9 @@ export async function resolveSchemeWorkAssignee(params: {
     const resolved = await roleResolver.resolveForProject(project.id, card.assignee.fieldId, tx);
     if (resolved.userId) return { assigneeId: resolved.userId, fallbackNote: null };
     return {
-      assigneeId: project.managerId,
+      assigneeId:
+        resolved.effectiveUserId ??
+        (await resolveFallbackAssigneeId({ tx, project, participants, profiles })),
       fallbackNote: ui.projectScheme.roles.fallbackAssigneeNote.replace(
         '{role}',
         resolved.roleName ?? card.name,
@@ -324,7 +228,7 @@ export async function resolveSchemeWorkAssignee(params: {
     };
   }
   return {
-    assigneeId: project.managerId,
+    assigneeId: await resolveFallbackAssigneeId({ tx, project, participants, profiles }),
     fallbackNote: ui.projectScheme.roles.fallbackAssigneeNote.replace('{role}', card.name),
   };
 }

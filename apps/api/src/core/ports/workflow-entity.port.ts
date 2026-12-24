@@ -4,6 +4,7 @@ import type {
   NumberHostKind,
   PressEntryState,
   ProjectRole,
+  TransitionBlockReason,
   TransitionFormInput,
   TransitionWindowAccess,
   WorkflowActorRole,
@@ -370,4 +371,15 @@ export interface WorkflowEntityAdapter {
     actorId: string,
     numbers: Readonly<Record<string, string>>,
   ): Promise<void>;
+
+  /**
+   * Дополнительные доменные причины блокировки перехода (например `scheme_milestone` у проекта),
+   * проверяемые движком в `execute` ПОСЛЕ `canShow` и валидации допустимости перехода.
+   */
+  transitionGateReasons?(
+    tx: TransactionClient,
+    entityId: string,
+    transition: { id: string; name: string },
+    actor: WorkflowActor,
+  ): Promise<TransitionBlockReason[]>;
 }

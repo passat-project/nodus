@@ -4,11 +4,10 @@ import {
   isFinalState,
   Permission,
   PROJECT_EVENTS,
-  type CustomFieldValue,
+  type TransitionBlockReason,
   type TransitionFormInput,
 } from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -39,20 +38,20 @@ import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.j
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectHoldersService } from '../holders/project-holders.service.js';
 import { ProjectSchemeMilestoneService } from '../scheme/project-scheme-milestone.service.js';
-import { eventValue } from '../project-structure.values.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import {
   applyProjectWorkflowForm,
   asProjectRecord,
   buildProjectStageChangedPayload,
-  resolveReadyManualMilestoneIds,
-  rolesOfProjectActor,
 } from './project-workflow-adapter.helpers.js';
+import {
+  applyProjectWorkflowNumbers,
+  buildProjectWorkflowSubject,
+  evaluateProjectTransitionGateReasons,
+} from './project-workflow-subject.helpers.js';
 
 /** Размер пачки фонового переноса проектов при публикации маршрута. */
 const MIGRATION_BATCH = 50;
-/** Системный субъект `awaitingOf` (внутренний расчёт держателей без HTTP-актора, #1416). */
-const AWAITING_NOBODY_ID = '00000000-0000-0000-0000-000000000000';
 
 /**
  * Адаптер проекта для единого движка «Процессы» (#856, ADR-0024):
@@ -85,77 +84,42 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     await this.projects.lockForUpdate(tx, projectId);
   }
 
+  /**
+   * Проверка блокирующей вехи схемы проекта (`scheme_milestone`) внутри `WorkflowEngine.execute`
+   * строго после `canShow` и выбора перехода (закрывает все обходные пути и не раскрывает счётчик без прав).
+   */
+  transitionGateReasons(
+    tx: TransactionClient,
+    projectId: string,
+    transition: { id: string; name: string },
+  ): Promise<TransitionBlockReason[]> {
+    return evaluateProjectTransitionGateReasons(
+      { projects: this.projects, milestones: this.milestones },
+      tx,
+      projectId,
+      transition,
+    );
+  }
+
   /** Субъект и факты проекта для проверки условий и гейтов движка. */
-  async subject(
+  subject(
     tx: TransactionClient,
     projectId: string,
     actor: WorkflowActor,
     options?: { awaitingProbe?: boolean },
   ): Promise<WorkflowActorSubject> {
-    const project = await this.projects.findById(projectId, tx);
-    if (!project) throw DomainException.notFound('Project not found');
-    const participantRows = await this.participants.rowsOfProject(projectId, tx);
-    const projectRoles = rolesOfProjectActor(project, participantRows, actor.id);
-    // Секретный проект (#856): не-участнику без `project.view_secret` — 404 без оракула;
-    // надзору (`project.view_secret`, не участнику) нажатие кнопок маршрута запрещено (403).
-    // Для внутреннего read-only расчёта держателей (`awaitingOf` с явным флагом `awaitingProbe`
-    // и пустыми правами системного субъекта) проверку секретности пропускаем — чтение
-    // счётчиков и списка проверяет видимость проекта отдельно (#1416).
-    const isAwaitingProbe =
-      options?.awaitingProbe === true &&
-      actor.id === AWAITING_NOBODY_ID &&
-      actor.permissions.length === 0;
-    if (!isAwaitingProbe && project.visibility === 'secret' && projectRoles.size === 0) {
-      if (!actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
-        throw DomainException.notFound('Project not found');
-      }
-      throw DomainException.forbidden('Only secret project members can run workflow actions');
-    }
-    const isMgmt = projectRoles.has('manager') || projectRoles.has('assistant');
-    const hasManagePerm = actor.permissions.includes(Permission.PROJECT_MANAGE);
-    const definitions = await this.customFields.definitions(
-      { target: { kind: 'project_type', id: project.typeId } },
-      tx,
-    );
-    // В расчёте держателей «Требует внимания» проекта (#1416) участвуют ТОЛЬКО
-    // созревшие ручные вехи схемы (`evalRes.ready === true`).
-    const readyManualMilestoneIds = isAwaitingProbe
-      ? await resolveReadyManualMilestoneIds(tx, project, this.milestones)
-      : undefined;
-    return {
-      workflowId: project.workflowId,
-      typeId: project.typeId,
-      stageId: project.stageId,
-      roles: projectRoles,
-      // Администратор с `project.manage` обходит условия «кто жмёт» (строго после проверки секретности).
-      bypassConditions: hasManagePerm,
-      // Руководство проекта и `project.manage` могут обходить проверки маршрута проекта
-      // с обязательной причиной (кроме `override.mode = 'forbidden'`, #856, G1).
-      canOverrideGates: isMgmt || hasManagePerm,
-      // При пустых условиях кнопки её по умолчанию жмёт руководство проекта.
-      actsWithoutConditions: isMgmt,
-      projectRoles,
-      includeAwaitingTransitionIds: readyManualMilestoneIds,
-      facts: {
-        stageId: project.stageId,
-        acceptRequired: false,
-        creatorIsAssignee: false,
-        openSubtasks: 0,
-        reviewSubtasks: 0,
-        checklistDone: 0,
-        checklistTotal: 0,
-        spentMinutes: 0,
-        description: project.description,
-        deadline: null,
-        assigneeId: null,
-        plannedMinutes: null,
-        hasResult: false,
-        resultFileCount: 0,
-        customFields: asProjectRecord(project.customFields),
-        activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        filledFields: { endDate: project.endsAt !== null },
+    return buildProjectWorkflowSubject(
+      {
+        projects: this.projects,
+        participants: this.participants,
+        customFields: this.customFields,
+        milestones: this.milestones,
       },
-    };
+      tx,
+      projectId,
+      actor,
+      options,
+    );
   }
 
   /** Применение полей окна перехода/действия проекта: `description`, `endDate`, `customFields`. */
@@ -315,37 +279,23 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
   }
 
   /** Запись выданных кнопкой номеров в атрибуты проекта. */
-  async applyNumbers(
+  applyNumbers(
     tx: TransactionClient,
     projectId: string,
     actorId: string,
     numbers: Readonly<Record<string, string>>,
   ): Promise<void> {
-    const project = await this.projects.findById(projectId, tx);
-    if (!project) return;
-    const current = asProjectRecord(project.customFields);
-    const nextValues = { ...current, ...numbers };
-    const next = await this.projects.update(tx, projectId, {
-      customFields: nextValues as Prisma.InputJsonValue,
-    });
-    const fieldIds = Object.keys(numbers);
-    if (fieldIds.length > 0) {
-      await this.formulaRecalc.recalcProjectAfterValuesChange(tx, actorId, projectId, fieldIds);
-    }
-    await this.events.emit(
-      tx,
-      PROJECT_EVENTS.UPDATED,
+    return applyProjectWorkflowNumbers(
       {
-        projectId,
-        fields: fieldIds.map((fieldId) => `cf.${fieldId}`),
-        customFieldChanges: fieldIds.map((fieldId) => ({
-          fieldId,
-          from: eventValue((current[fieldId] as CustomFieldValue | null | undefined) ?? null),
-          to: numbers[fieldId] ?? null,
-        })),
-        audience: await projectAudience(this.participants, next, tx),
+        projects: this.projects,
+        participants: this.participants,
+        formulaRecalc: this.formulaRecalc,
+        events: this.events,
       },
-      { actorId, aggregateType: 'project', aggregateId: projectId },
+      tx,
+      projectId,
+      actorId,
+      numbers,
     );
   }
 }

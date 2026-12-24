@@ -11,6 +11,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { NodeKindsRepository } from '../project-node-kinds.repository.js';
+import { isTreeNodeCompatibleWithFields } from '../project-composition-plan.helpers.js';
 
 /**
  * Объединяет сработавшие `edgeId` из `workflow_rule_runs` (auto, `joinMode: 'all'`, авто-вехи)
@@ -53,16 +54,23 @@ export function mergeFiredEdgeIds(
 
 /**
  * Проверяет дерево папок идущего проекта на валидность видов/полей-списков
- * и неизменяемость (`id` и `kindId`) узлов, по которым уже созданы папки проекта (#468, #38 п.15).
+ * и неизменяемость (`id`, `kindId`, `parentId`, совместимость `presetFields`/`allowedOptionIds`)
+ * узлов, по которым уже созданы папки проекта (#468, #38 п.15).
  */
 export async function validateInstanceFolderTreeOrThrow(
   deps: { customFields: CustomFieldRegistry; nodeKinds: NodeKindsRepository },
   projectId: string,
   folderTree: readonly FolderTreeNode[],
-  existingNodes: readonly { treeNodeId?: string | null; kindId: string }[],
+  existingNodes: readonly {
+    treeNodeId?: string | null;
+    kindId: string;
+    customFields?: unknown;
+  }[],
   tx?: TransactionClient,
+  previousFolderTree?: readonly FolderTreeNode[] | null,
 ): Promise<void> {
   const nextById = new Map(folderTree.map((n) => [n.id, n] as const));
+  const prevById = new Map((previousFolderTree ?? []).map((n) => [n.id, n] as const));
   for (const node of existingNodes) {
     if (!node.treeNodeId) continue;
     const next = nextById.get(node.treeNodeId);
@@ -74,9 +82,29 @@ export async function validateInstanceFolderTreeOrThrow(
         409,
       );
     }
+    const prev = prevById.get(node.treeNodeId);
+    if (prev && (next.parentId ?? null) !== (prev.parentId ?? null)) {
+      throw new DomainException(
+        ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
+        'Folder tree node with existing project folders cannot change parentId',
+        { projectId, treeNodeId: node.treeNodeId },
+        409,
+      );
+    }
+    if (
+      node.customFields !== undefined &&
+      !isTreeNodeCompatibleWithFields(next, node.customFields)
+    ) {
+      throw new DomainException(
+        ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
+        'Folder tree node presets or allowed options conflict with existing project folders',
+        { projectId, treeNodeId: node.treeNodeId },
+        409,
+      );
+    }
   }
   const [kinds, defs] = await Promise.all([
-    deps.nodeKinds.list(),
+    deps.nodeKinds.list(tx),
     deps.customFields.definitions({}, tx),
   ]);
   const listFieldIds = new Set(defs.filter((d) => d.type === 'enum').map((d) => d.id));

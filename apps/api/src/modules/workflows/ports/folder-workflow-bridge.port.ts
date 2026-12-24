@@ -80,6 +80,24 @@ export interface FolderWorkflowBridge {
     },
   ): Promise<FolderActionEvalResult>;
 
+  /** Проверить только условия показа (`conditions`) действия папки ДО записи полей окна. */
+  evaluateActionConditions?(
+    tx: TransactionClient,
+    nodeId: string,
+    actor: WorkflowActor,
+    conditions: readonly FolderActionCondition[],
+  ): Promise<boolean>;
+
+  /** Проверить только валидаторы (`validators`) действия папки ПОСЛЕ записи полей окна в той же tx. */
+  evaluateActionValidators?(
+    tx: TransactionClient,
+    nodeId: string,
+    actor: WorkflowActor,
+    projectRoles: ReadonlySet<ProjectRole>,
+    canOverrideGates: boolean,
+    validators: readonly FolderActionValidator[],
+  ): Promise<Omit<FolderActionEvalResult, 'visible'>>;
+
   /** Собрать дескрипторы окна дозаполнения шагов создания задач на папке. */
   stepInputsForNode(
     tx: TransactionClient,

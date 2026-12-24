@@ -120,12 +120,13 @@ export class FolderIndicatorHydratorService {
     if (canManageSetup) {
       // Редактору без `workflow.manage` скрываем показатели закрытых реестров и маскируем
       // внутренности действий, ссылающихся на недоступные реестры, шаблоны или скрытые показатели.
-      const forbiddenActionIds = await this.forbiddenActionIdsForSetup(user, kinds, hidden);
+      // Ключ композитный (`kindId:actionId`), чтобы исключить коллизии между видами папок.
+      const forbiddenActionKeys = await this.forbiddenActionIdsForSetup(user, kinds, hidden);
       return kinds.map((kind) => ({
         ...kind,
         indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),
         actions: (kind.actions ?? []).map((a) =>
-          forbiddenActionIds.has(a.id) ? maskFolderAction(a) : a,
+          forbiddenActionKeys.has(`${kind.id}:${a.id}`) ? maskFolderAction(a) : a,
         ),
       }));
     }
@@ -205,19 +206,21 @@ export class FolderIndicatorHydratorService {
   }
 
   /**
-   * Множество id действий видов папок, опирающихся на закрытые для пользователя реестры
-   * (через `add_registry_row`, `registry_rows`, `step.condition`/`step.target`, `ind.<id>`,
-   * `registry_lookup` или `ref_field` атрибута `registry_row`).
+   * Множество композитных ключей `${kindId}:${actionId}` действий видов папок,
+   * опирающихся на закрытые для пользователя реестры, шаблоны задач, скрытые показатели
+   * или запросы вне проекта (индексация с `kind.id` исключает коллизии между видами).
    */
   private async forbiddenActionIdsForSetup(
     user: AuthUser,
     kinds: readonly NodeKind[],
     hiddenIndicators: ReadonlySet<string>,
   ): Promise<Set<string>> {
-    const allActions = kinds.flatMap((k) => k.actions ?? []);
+    const allActions = kinds.flatMap((kind) =>
+      (kind.actions ?? []).map((action) => ({ key: `${kind.id}:${action.id}`, action })),
+    );
     if (allActions.length === 0) return new Set();
-    const collected = allActions.map((action) => ({
-      id: action.id,
+    const collected = allActions.map(({ key, action }) => ({
+      key,
       refs: extractActionRegistryRefs(action),
     }));
     const allRefIds = new Set<string>();
@@ -243,14 +246,17 @@ export class FolderIndicatorHydratorService {
     const allTemplateIds = new Set<string>();
     const perActionRegs = new Map<string, Set<string>>();
     const forbiddenActions = new Set<string>();
-    for (const { id, refs } of collected) {
+    for (const { key, refs } of collected) {
+      if (refs.hasOutsideProjectEditorQuery) {
+        forbiddenActions.add(key);
+      }
       // Fail-closed: без реестра пользовательских полей нельзя проверить, ссылается ли ref_field на закрытый реестр.
       if (missingCustomFields && (refs.refFieldIds.size > 0 || refs.refFieldNumbers.size > 0)) {
-        forbiddenActions.add(id);
+        forbiddenActions.add(key);
       }
       for (const tid of refs.templateIds) allTemplateIds.add(tid);
       for (const indId of refs.indicatorIds) {
-        if (hiddenIndicators.has(indId)) forbiddenActions.add(id);
+        if (hiddenIndicators.has(indId)) forbiddenActions.add(key);
       }
       const regs = new Set<string>(refs.registryIds);
       for (const fid of refs.refFieldIds) {
@@ -261,7 +267,7 @@ export class FolderIndicatorHydratorService {
         const regId = refNumToReg.get(num);
         if (regId) regs.add(regId);
       }
-      perActionRegs.set(id, regs);
+      perActionRegs.set(key, regs);
       for (const regId of regs) allRegIds.add(regId);
     }
     // Fail-closed по шаблонам задач `create_tasks`: если у редактора нет доступа к шаблону,
@@ -279,9 +285,9 @@ export class FolderIndicatorHydratorService {
           }),
         );
       }
-      for (const { id, refs } of collected) {
+      for (const { key, refs } of collected) {
         for (const tid of refs.templateIds) {
-          if (forbiddenTemplates.has(tid)) forbiddenActions.add(id);
+          if (forbiddenTemplates.has(tid)) forbiddenActions.add(key);
         }
       }
     }
@@ -298,9 +304,9 @@ export class FolderIndicatorHydratorService {
         }),
       );
     }
-    for (const [actionId, regs] of perActionRegs) {
+    for (const [actionKey, regs] of perActionRegs) {
       for (const regId of regs) {
-        if (forbiddenRegs.has(regId)) forbiddenActions.add(actionId);
+        if (forbiddenRegs.has(regId)) forbiddenActions.add(actionKey);
       }
     }
     return forbiddenActions;

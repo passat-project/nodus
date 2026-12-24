@@ -141,6 +141,17 @@ export interface ProjectWorkflowBridge {
     actionIdMap: Map<string, string>;
   }>;
 
+  /**
+   * Проверяет `baseVersion` (optimistic concurrency, `409 WORKFLOW_VERSION_CONFLICT`)
+   * и инкрементирует `workflows.version` при сохранении схемы проекта без изменения документа маршрута.
+   */
+  bumpProjectInstanceWorkflowVersion?(
+    tx: TransactionClient,
+    workflowId: string,
+    projectId: string,
+    baseVersion?: number,
+  ): Promise<number>;
+
   /** Пройденные статусы идущего проекта из `transition_records` (#38 п.15). */
   passedStageIdsOfProject?(
     tx: TransactionClient,

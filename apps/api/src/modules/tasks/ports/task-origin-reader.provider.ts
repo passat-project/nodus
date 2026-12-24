@@ -185,7 +185,7 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
         where: { taskId: { in: taskIds }, ownerKind: 'scheme' },
         select: { taskId: true, ownerId: true, stepId: true, valueKey: true },
       }),
-      this.catalog.stagesByIds([...new Set(tasks.map((t) => t.stageId))]),
+      this.catalog.stagesByIds([...new Set(tasks.map((t) => t.stageId))], tx),
     ]);
     const originByTask = new Map(origins.map((o) => [o.taskId, o] as const));
     const stageById = new Map(stages.map((s) => [s.id, s] as const));

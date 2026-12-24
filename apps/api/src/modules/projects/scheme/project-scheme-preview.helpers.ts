@@ -116,10 +116,9 @@ export async function buildStartWorksPreview(
   ): Promise<{ userId: string | null; roleName: string | null }> => {
     if (card.assignee.kind === 'ask') return { userId: null, roleName: null };
     if (card.assignee.kind === 'project_role') {
-      if (card.assignee.role === 'manager') {
-        return { userId: project?.managerId ?? user.id, roleName: null };
+      if (!project) {
+        return { userId: card.assignee.role === 'manager' ? user.id : null, roleName: null };
       }
-      if (!project) return { userId: null, roleName: null };
       const uid = await resolveBuiltInProjectRoleUserId({
         project,
         role: card.assignee.role,

@@ -112,13 +112,14 @@ describe('ProjectTypeFormulaHandler: project.type_changed (#632, A2-3)', () => {
     expect(formulas.recalcProjectCells).not.toHaveBeenCalled();
   });
 
-  it('партии по 100 проектов — своя транзакция на пачку', async () => {
+  it('партии по 20 проектов — своя транзакция на пачку', async () => {
     const ids = Array.from({ length: 150 }, (_, index) => `project-${index}`);
     const { handler, formulas, txRunner } = setupTypeHandler(ids);
     await handler.handle(
       event('project.type_changed', { typeId: TYPE, change: 'updated', fields: ['form'] }),
     );
-    expect(txRunner.run).toHaveBeenCalledTimes(2);
+    // Размер батча PROJECT_FORMULA_HOST_BATCH = 20 → 150 проектов дают 8 транзакций.
+    expect(txRunner.run).toHaveBeenCalledTimes(8);
     expect(formulas.recalcProjectCells).toHaveBeenCalledTimes(150);
   });
 });

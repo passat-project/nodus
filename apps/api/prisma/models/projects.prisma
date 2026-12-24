@@ -199,9 +199,11 @@ model ProjectPin {
 /// от которого прямо сейчас ждут ручного нажатия (переходы с авто-вехой схемы
 /// исключены). Пересчитывается по событиям проекта и публикации маршрута.
 model ProjectActionHolder {
-  projectId String   @map("project_id") @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  projectId    String   @map("project_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  /// Ключ текущей созревшей вехи (`stageId:transitionIds`): при смене вехи сбрасывает `created_at`.
+  milestoneKey String   @default("") @map("milestone_key")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 

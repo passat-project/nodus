@@ -1,5 +1,5 @@
 import type { Logger } from '@nestjs/common';
-import type { CustomFieldValue } from '@nodus/contracts';
+import { FORMULA_LIMITS, type CustomFieldValue } from '@nodus/contracts';
 
 import { isTransientPgError, withSavepoint } from '../../core/database/savepoint.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -23,11 +23,34 @@ export async function materializeProjectHostBindings(args: {
   actorId: string | null;
   placeId?: string | null;
   includeActor?: boolean;
+  /** Текущая глубина каскада пересчёта (стоп-кран при превышении `FORMULA_LIMITS.cascadeDepth`). */
+  depth?: number;
   log?: Pick<Logger, 'warn'> | { debug: (...a: unknown[]) => void };
 }): Promise<void> {
-  const { tx, cells, writer, hostKind, projectId, hostId, actorId, placeId, includeActor, log } =
-    args;
+  const {
+    tx,
+    cells,
+    writer,
+    hostKind,
+    projectId,
+    hostId,
+    actorId,
+    placeId,
+    includeActor,
+    depth = 0,
+    log,
+  } = args;
   if (!cells.computeBindingValues) return;
+  // Защита от бесконечного каскада материализации формул привязки.
+  if (depth > FORMULA_LIMITS.cascadeDepth) {
+    if (log && 'warn' in log) {
+      log.warn(
+        { hostKind, hostId, depth },
+        'Превышена максимальная глубина каскада формул привязки — пересчёт остановлен',
+      );
+    }
+    return;
+  }
 
   // Захватываем блокировку хоста ДО вычисления формул (защита от TOCTOU с параллельным PATCH).
   const targetProjectId = hostKind === 'project' ? hostId : projectId;
@@ -72,6 +95,6 @@ export async function materializeProjectHostBindings(args: {
     tx,
     actorId,
     { hostKind, hostId, targetProjectId, patch, changed },
-    { includeActor },
+    { includeActor, formulaWrite: true, formulaDepth: depth },
   );
 }

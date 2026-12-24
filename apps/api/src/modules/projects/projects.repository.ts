@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import type { ProjectRef } from '@nodus/contracts';
-import { isFinalState } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { findProjectsPage, findProjectsPageWithPins } from './projects-page.repository.js';
+import {
+  countProjectsInStages,
+  findProjectRefRowsByIds,
+  lockProjectRowForUpdate,
+  restateProjectsByStage,
+  type LockedProjectRow,
+} from './projects-queries.helper.js';
 import { buildProjectVisibleWhere } from './projects-where.helper.js';
 import {
   projectSelect,
@@ -81,6 +86,29 @@ export class ProjectsRepository {
     return client.project.findUnique({ select: { id: true, visibility: true }, where: { id } });
   }
 
+  /** Батч-чтение карточек проектов по ID без N+1 (для выборки условий). */
+  findByIds(ids: readonly string[], tx?: TransactionClient): Promise<ProjectRow[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return Promise.resolve([]);
+    const client = tx ?? this.prisma;
+    return client.project.findMany({ select: projectSelect, where: { id: { in: unique } } });
+  }
+
+  /** Батч-карта `projectId → visibility` без тяжёлых полей (для фильтрации папок в условиях). */
+  async findVisibilitiesByIds(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Map();
+    const client = tx ?? this.prisma;
+    const rows = await client.project.findMany({
+      select: { id: true, visibility: true },
+      where: { id: { in: unique } },
+    });
+    return new Map(rows.map((row) => [row.id, row.visibility]));
+  }
+
   findByIdForUpdate(tx: TransactionClient, id: string): Promise<ProjectRow | null> {
     return tx.project.findUnique({ select: projectSelect, where: { id } });
   }
@@ -96,66 +124,17 @@ export class ProjectsRepository {
   }
 
   /** Блокировка строки проекта в транзакции (`SELECT … FOR UPDATE`). */
-  async lockForUpdate(
-    tx: TransactionClient,
-    id: string,
-  ): Promise<{
-    id: string;
-    visibility: string;
-    status: string;
-    stageId: string;
-    systemState: string;
-    archivedAt: Date | null;
-  } | null> {
-    const rows = await tx.$queryRaw<
-      {
-        id: string;
-        visibility: string;
-        status: string;
-        stage_id: string;
-        system_state: string;
-        archived_at: Date | null;
-      }[]
-    >(
-      Prisma.sql`SELECT id, visibility, status, stage_id, system_state, archived_at FROM projects WHERE id = ${id}::uuid FOR UPDATE`,
-    );
-    const row = rows[0];
-    if (!row) return null;
-    return {
-      id: row.id,
-      visibility: row.visibility,
-      status: row.status,
-      stageId: row.stage_id,
-      systemState: row.system_state,
-      archivedAt: row.archived_at,
-    };
+  lockForUpdate(tx: TransactionClient, id: string): Promise<LockedProjectRow | null> {
+    return lockProjectRowForUpdate(tx, id);
   }
 
   /** Число проектов в каждой из указанных стадий (диалог публикации маршрута, #856). */
-  async countByStages(
+  countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,
     visibleForUserId?: string,
   ): Promise<Record<string, number>> {
-    if (stageIds.length === 0) return {};
-    const rows = await (tx ?? this.prisma).project.groupBy({
-      by: ['stageId'],
-      where: {
-        stageId: { in: [...new Set(stageIds)] },
-        ...(visibleForUserId
-          ? {
-              OR: [
-                { visibility: 'open' },
-                { participants: { some: { userId: visibleForUserId } } },
-              ],
-            }
-          : {}),
-      },
-      _count: { _all: true },
-    });
-    const counts: Record<string, number> = {};
-    for (const row of rows) counts[row.stageId] = row._count._all;
-    return counts;
+    return countProjectsInStages(tx ?? this.prisma, stageIds, visibleForUserId);
   }
 
   /** Страница id проектов указанной стадии для пачечного переноса публикации (#856). */
@@ -176,20 +155,8 @@ export class ProjectsRepository {
   }
 
   /** Синхронный пересчёт системной группы проектов стадии после публикации маршрута (#856). */
-  async restateStage(stageId: string, systemState: string): Promise<number> {
-    const final = isFinalState(systemState);
-    const derivedStatus = final ? 'completed' : 'active';
-    const updated = await this.prisma.$executeRaw(Prisma.sql`
-      UPDATE projects
-      SET
-        system_state = ${systemState},
-        status = CASE WHEN archived_at IS NOT NULL THEN 'archived' ELSE ${derivedStatus} END,
-        completed_at = CASE WHEN ${final} THEN COALESCE(completed_at, now()) ELSE NULL END,
-        state_changed_at = now()
-      WHERE stage_id = ${stageId}::uuid
-        AND system_state <> ${systemState}
-    `);
-    return Number(updated);
+  restateStage(stageId: string, systemState: string): Promise<number> {
+    return restateProjectsByStage(this.prisma, stageId, systemState);
   }
 
   async create(data: ProjectWriteData, tx: TransactionClient): Promise<ProjectRow> {
@@ -246,27 +213,8 @@ export class ProjectsRepository {
   }
 
   /** Сырые строки ссылок проектов по id (read-порт). */
-  async refsByIds(ids: readonly string[]): Promise<ProjectRefRow[]> {
-    if (ids.length === 0) return [];
-    const rows = await this.prisma.project.findMany({
-      select: {
-        id: true,
-        typeId: true,
-        customFields: true,
-        name: true,
-        color: true,
-        visibility: true,
-      },
-      where: { id: { in: [...new Set(ids)] } },
-    });
-    return rows.map((row) => ({
-      id: row.id,
-      typeId: row.typeId,
-      values: row.customFields,
-      name: row.name,
-      color: row.color as ProjectRef['color'],
-      visibility: row.visibility as 'open' | 'secret',
-    }));
+  refsByIds(ids: readonly string[]): Promise<ProjectRefRow[]> {
+    return findProjectRefRowsByIds(this.prisma, ids);
   }
 
   /** Место счёта (#630): проекты пачкой со значениями, типом и портфелем. */

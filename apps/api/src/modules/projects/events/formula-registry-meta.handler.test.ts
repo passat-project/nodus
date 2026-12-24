@@ -38,12 +38,16 @@ function setup() {
     materializeBindings: vi.fn(async () => undefined),
   };
   const nodes = {
-    listByIds: vi.fn(async () => [{ id: NODE_ID, projectId: PROJ_ID }]),
+    listByIds: vi.fn<(ids: readonly string[]) => Promise<{ id: string; projectId: string }[]>>(
+      async () => [{ id: NODE_ID, projectId: PROJ_ID }],
+    ),
   };
   const cells = {
-    dependentCellsByDepKey: vi.fn(async () => [
-      { cellId: 'c1', hostKind: 'project', hostId: PROJ_ID, fieldId: 'f1' },
-    ]),
+    dependentCellsByDepKey: vi.fn<
+      (
+        key: string,
+      ) => Promise<{ cellId: string; hostKind: string; hostId: string; fieldId: string }[]>
+    >(async () => [{ cellId: 'c1', hostKind: 'project', hostId: PROJ_ID, fieldId: 'f1' }]),
     dependentCellsByDepPrefix: vi.fn(async () => [
       { cellId: 'c1', hostKind: 'project', hostId: PROJ_ID, fieldId: 'f1' },
       { cellId: 'c2', hostKind: 'node', hostId: NODE_ID, fieldId: 'f2' },
@@ -62,7 +66,7 @@ function setup() {
     cells as never,
     logger as never,
   );
-  return { runner, formulas, logger };
+  return { runner, formulas, logger, txRunner, cells, nodes };
 }
 
 /** Unit-тесты пересчёта формул проектов/папок и поштучного SAVEPOINT-fallback записи. */
@@ -207,9 +211,13 @@ describe('ProjectFormulaRegistryMetaHandler, TypeVisibilityHandler & writeProjec
     );
     await service.recalcProjectCells({} as never, 'u1', PROJ_ID, [1], 1);
     expect(locked).toEqual([PROJ_ID, PROJ_B]);
-    expect(writer.writeProjectBatch).toHaveBeenCalledWith(expect.anything(), 'u1', PROJ_B, {
-      f1: 77,
-    });
+    expect(writer.writeProjectBatch).toHaveBeenCalledWith(
+      expect.anything(),
+      'u1',
+      PROJ_B,
+      { f1: 77 },
+      { formulaWrite: true, formulaDepth: 1 },
+    );
     expect(events.emitChanged).toHaveBeenCalledWith(
       expect.anything(),
       'u1',

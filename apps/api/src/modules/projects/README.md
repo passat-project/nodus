@@ -98,10 +98,10 @@ previousClientId для crm-проекции, `status` при статусном
 читаются прежней сводкой.
 
 **История и секретная эпоха (#748, вариант Б):** у открытого проекта
-не-участник без `project.view_secret` видит ленту только с момента
-последнего раскрытия — события до него (имя на момент создания, состав и
-актёры секретной эпохи) не покидают сервер. Участие (любой источник) и
-`project.view_secret` видят полную ленту. Граница — `seq` последнего
+события до момента последнего раскрытия скрыты от тех, кто не входил в состав
+на момент раскрытия (самовступление `observer/joined` и последующее участие
+после раскрытия нижнюю границу не снимают); полную ленту видят прежние участники
+закрытого периода и обладатели `project.view_secret`. Граница — `seq` последнего
 `project.updated` со сменой `visibility` в append-only журнале (I9): отдельного
 маркера/интервала нет, существующие события не переписываются, для старых
 проектов граница восстанавливается из их же событий.
@@ -121,7 +121,7 @@ previousClientId для crm-проекции, `status` при статусном
 
 Узлы-папки со свободной вложенностью («папки в проводнике, задачи — файлы»,
 вердикт владельца 30.10); задачи — листья (`tasks.node_id`, модуль tasks).
-Узлы БЕЗ архивации: пустой удаляется, непустой — 409 `PROJECT_NODE_NOT_EMPTY`.
+Узлы БЕЗ архивации: пустой удаляется, непустой (дети, задачи, строки реестров или живые сообщения чата папки) — 409 `PROJECT_NODE_NOT_EMPTY`.
 Лимиты (контракты `NODE_LIMITS`): ≤1000 узлов на проект, глубина ≤10, детей
 ≤100, пакет ≤50; срез узлов одного проекта — без курсора (легализованное
 исключение из I7, ≤1000). Порядок среди детей — fractional-ключ `order`
@@ -255,9 +255,12 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   (advisory-лок структуры на привязку задачи — не гоняется с удалением узла),
   `projectTypeOf(projectId)` (тип проекта и имя — «где создаётся», #665) и
   `nodeKindOf(projectId, nodeId)` (вид папки задачи, #665).
-  Выключенный флаг — нейтрален.
+  При выключенном флаге `projects` write-гарды (`assertTaskProjectVisible`,
+  `assertProjectAttachable`, `assertNodeAllowed`) работают fail-closed, а охранные
+  проверки (`visibilityOf`, `lock*`, `assertMembersAllowed`,
+  `assertTaskMembersAllowed`, `canActorManageTaskParticipants`) читают БД независимо от флага.
 - `PROJECT_CHAT_READER` (потребитель: chat): `roster`/`canView`/`canPost`/
-  `refs`, а также расширение #456/#1510 (`userProjectStates` c `membersCount`, `nodeInfo`, `nodeRefs`,
+  `projectTitleForChat`, а также расширение #456/#1510 (`userProjectStates` c `membersCount`, `nodeInfo`, `nodeRefs`,
   `projectStatus`, `lockNodeStructureForChat`) для вкладки «Проекты», общей
   «Ленты», панели «О проекте» и ленивых чатов папок `project_node`. `roster(projectId, tx?)`
   и `canPost(projectId, actor, tx?)` принимают соединение транзакции (AUD-022, #866, #1711),
@@ -274,9 +277,11 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 - `PROJECT_FORMULA_VALUES` (потребитель: custom-fields #632): проекты и папки
   как источники формул — `project(projectId)`, `node(nodeId)` (значения +
   системные поля: name/status/startDate/endDate/manager и name/kind/createdAt;
-  место — тип проекта / вид папки), `projectNodes(projectId)` (срез папок,
-  вид — одним запросом видов). Видимость не фильтруется: источники не выходят
-  за проект хоста (Р7), а хост уже проверен доступом.
+  место — тип проекта / вид папки; флаг `confidential: project.visibility === 'secret'`
+  fail-closed), `projectNodes(projectId)` (срез папок, вид — одним запросом видов),
+  `conditionProject(projectId)` / `conditionNode(nodeId)` (чтение хоста условий)
+  и `conditionRecords` (батчевая выборка перекрёстных ссылок с fail-closed фильтрацией
+  закрытых проектов по умолчанию и разрешением `excludeSecretExceptProjectId`).
 - Цель шагов кнопок (#634): `WorkflowStepTarget` — `ProjectStepTarget`
   (`stepRecordKind = 'project'`) и `NodeStepTarget` (`'node'`) в
   `ports/project-step-target.provider.ts`. Атрибуты пишет

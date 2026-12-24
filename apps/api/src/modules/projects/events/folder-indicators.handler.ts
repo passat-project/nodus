@@ -42,7 +42,10 @@ export class FolderIndicatorsEventRunner {
     @Inject(TASK_FORMULA_VALUES) private readonly taskValues: TaskFormulaValues,
   ) {}
 
-  /** Пересчитать указанные папки по id (с группировкой по проекту). */
+  /** Максимальный размер батча папок на одну транзакцию пересчёта показателей. */
+  private static readonly RECALC_BATCH_SIZE = 20;
+
+  /** Пересчитать указанные папки по id (с группировкой по проекту, сортировкой и чанкингом ≤ 20). */
   async recalcNodeIds(nodeIds: readonly string[], actorId: string | null): Promise<void> {
     const unique = [...new Set(nodeIds.filter((id) => id.length > 0))];
     if (unique.length === 0) return;
@@ -65,9 +68,21 @@ export class FolderIndicatorsEventRunner {
       list.push(row.id);
       byProject.set(row.projectId, list);
     }
+    if (byProject.size === 0) return;
 
-    for (const [projectId, ids] of byProject) {
-      await this.txRunner.run((tx) => this.recalc.recalcNodes(tx, projectId, ids, actorId));
+    const stageData =
+      typeof this.recalc.prefetchStageData === 'function'
+        ? await this.recalc.prefetchStageData()
+        : undefined;
+    const sortedProjects = [...byProject.entries()].sort(([a], [b]) => a.localeCompare(b));
+    for (const [projectId, ids] of sortedProjects) {
+      const sortedIds = [...new Set(ids)].sort();
+      for (let i = 0; i < sortedIds.length; i += FolderIndicatorsEventRunner.RECALC_BATCH_SIZE) {
+        const chunk = sortedIds.slice(i, i + FolderIndicatorsEventRunner.RECALC_BATCH_SIZE);
+        await this.txRunner.run((tx) =>
+          this.recalc.recalcNodes(tx, projectId, chunk, actorId, stageData),
+        );
+      }
     }
   }
 
@@ -84,33 +99,17 @@ export class FolderIndicatorsEventRunner {
     await this.recalcNodeIds(nodeIds, actorId);
   }
 
-  /** Пересчитать папки, затронутые изменением строки реестра. */
+  /** Пересчитать папку, затронутую изменением строки реестра.
+   *  Показатели папок `registry_rows` всегда фильтруются по `nodeId`, поэтому
+   *  строки без `nodeId` не затрагивают ни одну папку (ранний выход без скана проекта). */
   async recalcForRegistryRow(
-    registryId: string,
+    _registryId: string,
     nodeId: string | null,
-    projectId: string | null,
+    _projectId: string | null,
     actorId: string | null,
   ): Promise<void> {
-    if (nodeId) {
-      await this.recalcNodeIds([nodeId], actorId);
-      return;
-    }
-    if (!projectId) return;
-    const kinds = await this.kinds.list();
-    const affectedKindIds = new Set(
-      kinds
-        .filter((k) =>
-          (k.indicators ?? []).some(
-            (ind) => ind.source.kind === 'registry_rows' && ind.source.registryId === registryId,
-          ),
-        )
-        .map((k) => k.id),
-    );
-    if (affectedKindIds.size === 0) return;
-    const projectNodes = await this.nodes.listByProject(projectId);
-    const ids = projectNodes.filter((n) => affectedKindIds.has(n.kindId)).map((n) => n.id);
-    if (ids.length === 0) return;
-    await this.txRunner.run((tx) => this.recalc.recalcNodes(tx, projectId, ids, actorId));
+    if (!nodeId) return;
+    await this.recalcNodeIds([nodeId], actorId);
   }
 
   /** Поставить в очередь фоновый пересчёт вида (смена показателей вида или маршрута). */

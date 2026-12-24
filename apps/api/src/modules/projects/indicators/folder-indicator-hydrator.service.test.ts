@@ -187,4 +187,93 @@ describe('FolderIndicatorHydratorService.sanitizeKindsForUser (#865)', () => {
       noCfSanitized!.actions?.find((a) => a.id === 'act-closed-ast')?.rules.conditions,
     ).toEqual([]);
   });
+
+  it('одинаковый action.id у двух видов папок не снимает маскировку + маскирует запрос вне проекта', async () => {
+    const registries = {
+      canViewRegistry: vi.fn(async (regId: string) => regId === REG_OPEN),
+    };
+    const service = new FolderIndicatorHydratorService(
+      { stagesByIds: vi.fn(async () => []) } as never,
+      { findRefs: vi.fn(async () => []) } as never,
+      registries as never,
+    );
+
+    const kindWithClosed: NodeKind = {
+      ...makeKind(),
+      id: 'nk-closed',
+      indicators: [],
+      actions: [
+        {
+          id: 'shared-action-id',
+          name: 'В закрытый реестр',
+          display: 'secondary',
+          sortOrder: 0,
+          rules: {
+            deciders: [],
+            conditions: [],
+            validators: [],
+            steps: [{ kind: 'add_registry_row', registryId: REG_CLOSED, writes: [], form: false }],
+          },
+          form: { enabled: false, fields: [], comment: 'hidden' },
+        } as never,
+      ],
+    };
+
+    const kindWithOpen: NodeKind = {
+      ...makeKind(),
+      id: 'nk-open',
+      indicators: [],
+      actions: [
+        {
+          id: 'shared-action-id',
+          name: 'В открытый реестр',
+          display: 'secondary',
+          sortOrder: 0,
+          rules: {
+            deciders: [],
+            conditions: [],
+            validators: [],
+            steps: [{ kind: 'add_registry_row', registryId: REG_OPEN, writes: [], form: false }],
+          },
+          form: { enabled: false, fields: [], comment: 'hidden' },
+        } as never,
+        {
+          id: 'act-outside-subject',
+          name: 'Запрос задач проекта',
+          display: 'secondary',
+          sortOrder: 1,
+          rules: {
+            deciders: [],
+            conditions: [
+              {
+                kind: 'records',
+                query: {
+                  subject: { kind: 'project_tasks' },
+                  where: [],
+                  quantifier: 'any',
+                },
+              },
+            ],
+            validators: [],
+            steps: [],
+          },
+          form: { enabled: false, fields: [], comment: 'hidden' },
+        } as never,
+      ],
+    };
+
+    const [sanitizedClosed, sanitizedOpen] = await service.sanitizeKindsForUser(
+      makeUser([Permission.PROJECT_SETUP_MANAGE]),
+      [kindWithClosed, kindWithOpen],
+    );
+
+    // В nk-closed действие с тем же id замаскировано, в nk-open — сохранено; outside-subject замаскирован.
+    expect(sanitizedClosed!.actions?.[0]?.rules.steps).toEqual([]);
+    expect(
+      sanitizedOpen!.actions?.find((a) => a.id === 'shared-action-id')?.rules.steps,
+    ).toHaveLength(1);
+    expect(
+      sanitizedOpen!.actions?.find((a) => a.id === 'act-outside-subject')?.rules.conditions,
+    ).toEqual([]);
+  });
 });

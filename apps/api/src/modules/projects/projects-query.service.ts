@@ -266,7 +266,12 @@ export class ProjectsQueryService {
     };
   }
 
-  /** Нижняя граница ленты (#748, вариант Б): для открытого проекта без участия — последнее раскрытие. */
+  /**
+   * Нижняя граница ленты (#748): для открытого проекта, который ранее был закрытым,
+   * события до момента последнего раскрытия видны только обладателям `project.view_secret`
+   * и тем, кто входил в состав проекта на момент раскрытия (самовступление `observer/joined`
+   * и последующее добавление в открытый проект нижнюю границу не снимают).
+   */
   private async historyFloor(
     user: AuthUser,
     id: string,
@@ -275,8 +280,33 @@ export class ProjectsQueryService {
     if (row.visibility !== 'open' || user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
       return null;
     }
-    if (await this.participantsRepo.hasRow(id, user.id)) return null;
-    return this.historyRepo.findLastVisibilityChangeSeq(id);
+    const reveal = await this.historyRepo.findLastVisibilityChange(id);
+    if (!reveal) return null;
+    if (reveal.audience.includes(user.id)) return null;
+    if (
+      await this.historyRepo.wasRemovedAtReveal(
+        id,
+        user.id,
+        reveal.seq,
+        reveal.previousVisibilitySeq,
+      )
+    ) {
+      return null;
+    }
+    // Для legacy-событий без заполненной аудитории проверяем состав до момента раскрытия
+    // (исключая самовступление observer/joined и task-участие, которого в закрытой эпохе не бывает).
+    if (reveal.audience.length === 0) {
+      const rows = await this.participantsRepo.rowsOfProject(id);
+      const hadAccessBeforeReveal = rows.some(
+        (participant) =>
+          participant.userId === user.id &&
+          participant.source !== 'task' &&
+          !(participant.source === 'observer' && participant.observerKind === 'joined') &&
+          participant.createdAt.getTime() < reveal.createdAt.getTime(),
+      );
+      if (hadAccessBeforeReveal) return null;
+    }
+    return reveal.seq;
   }
 
   /** Видимость карточки: секретный — участие или view_secret (404 без оракула). */

@@ -48,25 +48,30 @@ function setup() {
       },
     ]),
   };
-  const recalc = { recalcNodes: vi.fn(async () => void 0) };
+  const stageData = { stages: new Map() };
+  const recalc = {
+    prefetchStageData: vi.fn(async () => stageData),
+    recalcNodes: vi.fn(async () => void 0),
+  };
   const worker = { enqueueKindRecalc: vi.fn(async () => void 0) };
   const taskValues = {
     conditionTasks: vi.fn(async () => ({ records: [{ id: T1, nodeId: N1 }], overflowed: false })),
   };
+  const txRunner = { run: vi.fn((fn: (tx: unknown) => unknown) => fn({})) };
   const runner = new FolderIndicatorsEventRunner(
-    { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
+    txRunner as never,
     nodes as never,
     kinds as never,
     recalc as never,
     worker as never,
     taskValues as never,
   );
-  return { runner, recalc, worker };
+  return { runner, nodes, kinds, recalc, worker, txRunner, stageData };
 }
 
 describe('FolderIndicatorsEventRunner & event handlers (#865)', () => {
-  it('task.updated при переносе между папками пересчитывает ОБЕ папки (N1 и N2)', async () => {
-    const { runner, recalc } = setup();
+  it('task.updated при переносе между папками пересчитывает ОБЕ папки (N1 и N2) с передачей stageData', async () => {
+    const { runner, recalc, stageData } = setup();
     const handler = new TaskUpdatedFolderIndicatorsHandler(runner);
     await handler.handle({
       type: TASK_EVENTS.UPDATED,
@@ -80,11 +85,13 @@ describe('FolderIndicatorsEventRunner & event handlers (#865)', () => {
         previousNodeId: N1,
       },
     } as never);
+    expect(recalc.prefetchStageData).toHaveBeenCalledTimes(1);
     expect(recalc.recalcNodes).toHaveBeenCalledWith(
       expect.anything(),
       P1,
       expect.arrayContaining([N1, N2]),
       U1,
+      stageData,
     );
   });
 
@@ -153,5 +160,58 @@ describe('FolderIndicatorsEventRunner & event handlers (#865)', () => {
     } as never);
     expect(worker.enqueueKindRecalc).toHaveBeenCalledTimes(2);
     expect(worker.enqueueKindRecalc).toHaveBeenCalledWith(K1, U1);
+  });
+
+  it('recalcForRegistryRow при nodeId === null делает ранний выход без скана проекта и пересчёта', async () => {
+    const { runner, nodes, kinds, recalc } = setup();
+    await runner.recalcForRegistryRow(R1, null, P1, U1);
+    await new RegistryRowCreatedFolderIndicatorsHandler(runner).handle({
+      type: REGISTRY_EVENTS.ROW_CREATED,
+      actorId: U1,
+      payload: {
+        registryId: R1,
+        rowId: ROW1,
+        projectId: P1,
+        nodeId: null,
+        taskId: null,
+        letterId: null,
+      },
+    } as never);
+    expect(nodes.listByIds).not.toHaveBeenCalled();
+    expect(kinds.list).not.toHaveBeenCalled();
+    expect(recalc.recalcNodes).not.toHaveBeenCalled();
+  });
+
+  it('recalcNodeIds чанкует пересчёт по 20 папок и передаёт prefetched stageData в каждый чанк', async () => {
+    const { runner, recalc, txRunner, stageData } = setup();
+    const manyIds = Array.from({ length: 45 }, (_, i) => `node-${String(i).padStart(2, '0')}`);
+    await runner.recalcNodeIds(manyIds, U1);
+    expect(recalc.prefetchStageData).toHaveBeenCalledTimes(1);
+    expect(txRunner.run).toHaveBeenCalledTimes(3);
+    expect(recalc.recalcNodes).toHaveBeenCalledTimes(3);
+    expect(recalc.recalcNodes).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      P1,
+      manyIds.slice(0, 20),
+      U1,
+      stageData,
+    );
+    expect(recalc.recalcNodes).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      P1,
+      manyIds.slice(20, 40),
+      U1,
+      stageData,
+    );
+    expect(recalc.recalcNodes).toHaveBeenNthCalledWith(
+      3,
+      expect.anything(),
+      P1,
+      manyIds.slice(40, 45),
+      U1,
+      stageData,
+    );
   });
 });

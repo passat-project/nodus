@@ -190,7 +190,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
           case 'project':
           case 'node':
             return singleSelection(
-              await this.projects.conditionRecords(origin.kind, [origin.id], tx),
+              await this.projects.conditionRecords(origin.kind, [origin.id], tx, {
+                excludeSecretExceptProjectId: hostRow.projectId,
+              }),
             );
         }
         return capSelection([]);
@@ -279,10 +281,13 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       const { records } = await this.tasks.conditionTasks({ kind: 'one', id: host.id }, tx);
       return records[0] ?? null;
     }
-    if (host.kind === 'node' || host.kind === 'project') {
-      // Папка-хозяин или проект-хозяин (#856): запись читает владелец таблиц (I3).
-      const [row] = await this.projects.conditionRecords(host.kind, [host.id], tx);
-      return row ?? null;
+    if (host.kind === 'project') {
+      // Проект-хозяин (#856): читается напрямую без межпроектной фильтрации видимости.
+      return this.projects.conditionProject(host.id, tx);
+    }
+    if (host.kind === 'node') {
+      // Папка-хозяин (#856): читается напрямую без межпроектной фильтрации видимости.
+      return this.projects.conditionNode(host.id, tx);
     }
     if (host.kind === 'registry_row') {
       const row = this.registries
@@ -321,7 +326,11 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       }
       case 'project':
       case 'node':
-        return singleSelection(await this.projects.conditionRecords(targetKind, [value], tx));
+        return singleSelection(
+          await this.projects.conditionRecords(targetKind, [value], tx, {
+            excludeSecretExceptProjectId: hostRow.kind === 'letter' ? null : hostRow.projectId,
+          }),
+        );
       case 'registry_row': {
         const row = this.registries
           ? await this.registries.record(value, { unrestricted: true }, tx)
