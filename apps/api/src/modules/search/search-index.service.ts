@@ -118,9 +118,10 @@ export class SearchIndexService {
   async indexByFile(fileId: string): Promise<void> {
     for (const provider of this.registry.all()) {
       if (!provider.loadByFile) continue;
-      // Готовый OCR файла меняет только файловые чанки `file_id`, не текстовые эпизоды чата.
+      // `syncLinkedFiles: false` исключает O(N²) переиндексацию соседних вложений (#1833).
       await this.apply(await provider.loadByFile(fileId), SEARCH_EMBED_PRIORITY.fresh, {
         scheduleChatBackfill: false,
+        syncLinkedFiles: false,
       });
     }
   }

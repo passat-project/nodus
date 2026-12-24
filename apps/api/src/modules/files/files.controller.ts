@@ -1,9 +1,14 @@
 import { Controller, Get, Optional, Param, Query, Req, Res } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import { ErrorCode, type AuthUser, type FileViewResponse } from '@nodus/contracts';
+import {
+  ErrorCode,
+  fileViewResponseSchema,
+  type AuthUser,
+  type FileViewResponse,
+} from '@nodus/contracts';
 
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
@@ -79,9 +84,11 @@ export class FilesController {
    * Права проверяются строго через `OfficeSessionService.resolveAccess` (404 чужому).
    */
   @Get(':id/view')
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'Метаданные и подписанные ссылки для просмотра файла (с проверкой прав доступа)',
   })
+  @ApiOkResponse({ standardSchema: fileViewResponseSchema })
   @ApiErrors(401, 404, 410)
   async view(
     @Param('id', new ZodValidationPipe(z.uuid())) id: string,

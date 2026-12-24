@@ -169,7 +169,10 @@ export function PdfViewer({
           ) : undefined
         }
       />
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-auto bg-muted/40 px-4 py-4">
+      <div
+        ref={containerRef}
+        className="relative min-h-0 flex-1 overflow-auto bg-muted/40 px-4 py-4"
+      >
         {failed ? (
           <p className="py-16 text-center text-sm text-muted-foreground">{ui.files.pdfOpenError}</p>
         ) : !doc ? (

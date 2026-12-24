@@ -266,7 +266,7 @@ export class SearchIndexRunner {
           projectFields.includes('code') ||
           'code' in payload
         ) {
-          await this.index.indexByProject('task', projectId);
+          await this.index.indexByProject('task', projectId, { syncLinkedFiles: false });
         }
         return;
       }

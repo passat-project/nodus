@@ -213,7 +213,7 @@ describe('обработчики outbox → проекция поиска (#952)
       }),
     );
     expect(index.indexIds).toHaveBeenCalledWith('project', ['p-1']);
-    expect(index.indexByProject).toHaveBeenCalledWith('task', 'p-1');
+    expect(index.indexByProject).toHaveBeenCalledWith('task', 'p-1', { syncLinkedFiles: false });
 
     index.indexByProject.mockClear();
     await runner.run(event(PROJECT_EVENTS.UPDATED, { projectId: 'p-2', fields: ['name'] }));
