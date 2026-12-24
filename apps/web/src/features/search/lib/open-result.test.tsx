@@ -5,17 +5,24 @@ import type { SearchHit } from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   openCardViaBridge: vi.fn(),
+  openProjectFolderViaBridge: vi.fn(),
   replaceTopMessengerCard: vi.fn(() => false),
   stageMessengerConversation: vi.fn(),
   stageMessengerThread: vi.fn(),
   navigate: vi.fn(),
+  api: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
+  useRouter: () => ({ navigate: mocks.navigate }),
+}));
+vi.mock('../../../shared/api-client.js', () => ({
+  api: mocks.api,
 }));
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: mocks.openCardViaBridge,
+  openProjectFolderViaBridge: mocks.openProjectFolderViaBridge,
   replaceTopMessengerCard: mocks.replaceTopMessengerCard,
 }));
 vi.mock('../../../shared/chat/messenger-nav.js', () => ({
@@ -68,6 +75,7 @@ beforeEach(() => {
   mocks.stageMessengerConversation.mockReset();
   mocks.stageMessengerThread.mockReset();
   mocks.navigate.mockReset();
+  mocks.api.mockReset();
   useJumpStore.setState({ target: null });
   useSearchStore.setState({ open: true, query: 'смета' });
 });

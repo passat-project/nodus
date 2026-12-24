@@ -217,8 +217,12 @@ export class TasksQueryRepository {
     });
   }
 
-  async visibleIdsAmong(ids: string[], visible: Prisma.TaskWhereInput): Promise<string[]> {
-    const rows = await this.prisma.task.findMany({
+  async visibleIdsAmong(
+    ids: string[],
+    visible: Prisma.TaskWhereInput,
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).task.findMany({
       where: { AND: [{ id: { in: ids } }, visible] },
       select: { id: true },
     });

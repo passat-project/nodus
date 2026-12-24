@@ -6,9 +6,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
-  DIRECTORY_EVENTS,
   FILE_EVENTS,
-  KB_EVENTS,
   PROJECT_EVENTS,
   SYSTEM_FIELD_IDS,
   TASK_EVENTS,
@@ -16,6 +14,7 @@ import {
   type SearchSourceType,
 } from '@nodus/contracts';
 
+import { handleDirectoryOrKbSearchEvent } from './search-index-directory-kb.handler.js';
 import { SearchIndexRepository } from './search-index.repository.js';
 import { SearchIndexService } from './search-index.service.js';
 
@@ -44,31 +43,52 @@ export class SearchIndexRunner {
       case TASK_EVENTS.STAGE_CHANGED:
       case TASK_EVENTS.STATUS_CHANGED:
       case TASK_EVENTS.TYPE_CHANGED:
+      case TASK_EVENTS.ATTACHMENT_ADDED:
+      case TASK_EVENTS.ATTACHMENT_UPDATED:
         return this.one('task', text(payload['taskId']));
+      case TASK_EVENTS.ATTACHMENT_REMOVED: {
+        const taskId = text(payload['taskId']);
+        const fileId = text(payload['fileId']);
+        if (taskId) await this.index.indexIds('task', [taskId]);
+        if (fileId) await this.index.indexIds('file', [fileId]);
+        return;
+      }
       case TASK_EVENTS.UPDATED:
       case TASK_EVENTS.DELETED: {
         const taskId = text(payload['taskId']);
         if (!taskId) return;
-        await this.index.indexIds('task', [taskId]);
         const changedFields = stringArray(payload['fields']);
-        // ADR-0050 (#1251, #1264, #1709): смена конфиденциальности, проекта или удаление задачи
-        // переиндексирует сообщения её беседы (сносит или восстанавливает чанки).
-        if (
+        const needsCascade =
           event.type === TASK_EVENTS.DELETED ||
           typeof payload['confidential'] === 'boolean' ||
           changedFields.includes('confidential') ||
-          changedFields.includes('projectId')
-        ) {
+          changedFields.includes('projectId');
+        // Собираем связанные файлы ДО удаления/переиндексации задачи, чтобы tombstone не обнулил список (#1833).
+        const linkedBefore =
+          needsCascade && typeof this.repository?.findLinkedFileIdsBySource === 'function'
+            ? await this.repository.findLinkedFileIdsBySource('task', taskId)
+            : [];
+        await this.index.indexIds('task', [taskId]);
+        // ADR-0050 (#1251, #1264, #1709): смена конфиденциальности, проекта или удаление задачи
+        // переиндексирует сообщения её беседы (сносит или восстанавливает чанки) и связанные файлы.
+        if (needsCascade) {
           await this.index.indexMessagesByTask(taskId);
+          await this.index.indexLinkedFilesForSource?.('task', taskId, linkedBefore);
         }
         return;
       }
 
-      // Полное удаление беседы администратором (#1688): сносим чанки, документы и состояние бэкфилла.
+      // Полное удаление беседы администратором (#1688, #1833): сохраняем связанные file_id до сноса,
+      // чтобы пересчитать confidential/ai_excluded разделяемых файлов после удаления сообщений.
       case CHAT_EVENTS.CONVERSATION_DELETED: {
         const conversationId = text(payload['conversationId']);
         if (!conversationId) return;
+        const linkedBefore =
+          typeof this.repository?.findLinkedFileIdsByConversation === 'function'
+            ? await this.repository.findLinkedFileIdsByConversation(conversationId)
+            : [];
         await this.repository?.removeByConversation(conversationId);
+        if (linkedBefore.length > 0) await this.index.indexIds('file', linkedBefore);
         return;
       }
 
@@ -121,10 +141,6 @@ export class SearchIndexRunner {
       case CORRESPONDENCE_EVENTS.LETTER_DELETED: {
         const letterId = text(payload['letterId']);
         if (!letterId) return;
-        await this.index.indexIds('letter', [letterId]);
-        // ADR-0050 (#1250, #1251, #1264, #1269): `LETTER_UPDATED` несёт `changes: [{ field, from, to }]`;
-        // при наличии `changes` реагируем только на реальное изменение `confidential`, избегая лишнего
-        // бэкфилла беседы при правке темы с `confidential: false` в payload.
         const rawChanges = Array.isArray(payload['changes']) ? payload['changes'] : null;
         const confidentialChange = rawChanges?.find(
           (c): c is { field?: unknown; to?: unknown } =>
@@ -147,20 +163,27 @@ export class SearchIndexRunner {
         const markedConfidential = rawChanges
           ? confidentialChange?.to === true || confidentialChange?.to === 'true'
           : payload['confidential'] === true;
-        if (
+        const needsCascade =
           event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
           confidentialToggled ||
-          projectChanged
-        ) {
+          projectChanged;
+        // Сохраняем связанные `file_id` ДО переиндексации/tombstone письма (#1833).
+        const linkedBefore =
+          needsCascade && typeof this.repository?.findLinkedFileIdsBySource === 'function'
+            ? await this.repository.findLinkedFileIdsBySource('letter', letterId)
+            : [];
+        await this.index.indexIds('letter', [letterId]);
+        if (needsCascade) {
+          const fileIds = [...new Set([...stringArray(payload['fileIds']), ...linkedBefore])];
           if (
             event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
             markedConfidential ||
             projectChanged
           ) {
-            const fileIds = stringArray(payload['fileIds']);
             if (fileIds.length > 0) await this.index.removeByFileIds(fileIds);
           }
           await this.index.indexMessagesByLetter(letterId);
+          await this.index.indexLinkedFilesForSource?.('letter', letterId, fileIds);
         }
         return;
       }
@@ -183,6 +206,33 @@ export class SearchIndexRunner {
             await this.index.indexByFile(fileId);
           }
           await this.index.removeByFileIds(fileIds);
+        }
+        return;
+      }
+
+      // События жизненного цикла файлов (#1833): новая версия, корзина, восстановление, физическое удаление.
+      case FILE_EVENTS.VERSION_CREATED: {
+        const fileId = text(payload['fileId']);
+        if (fileId) await this.index.indexIds('file', [fileId]);
+        return;
+      }
+      case FILE_EVENTS.TRASHED: {
+        const fileIds = stringArray(payload['fileIds']);
+        if (fileIds.length > 0) await this.index.indexIds('file', fileIds);
+        return;
+      }
+      case FILE_EVENTS.RESTORED: {
+        const fileIds = stringArray(payload['fileIds']);
+        if (fileIds.length > 0) {
+          await this.index.indexIds('file', fileIds, { clearTombstones: true });
+        }
+        return;
+      }
+      case FILE_EVENTS.PURGED: {
+        const fileIds = stringArray(payload['fileIds']);
+        if (fileIds.length > 0) {
+          await this.index.removeIds('file', fileIds);
+          await this.repository?.deleteDocumentFilesByFileIds?.(fileIds);
         }
         return;
       }
@@ -216,7 +266,7 @@ export class SearchIndexRunner {
           projectFields.includes('code') ||
           'code' in payload
         ) {
-          await this.index.indexByProject('task', projectId);
+          await this.index.indexByProject('task', projectId, { syncLinkedFiles: false });
         }
         return;
       }
@@ -231,120 +281,8 @@ export class SearchIndexRunner {
         return;
       }
 
-      case DIRECTORY_EVENTS.USER_CREATED:
-      case DIRECTORY_EVENTS.USER_UPDATED:
-      case DIRECTORY_EVENTS.USER_DEACTIVATED:
-      case DIRECTORY_EVENTS.USER_ACTIVATED:
-        return this.one('employee', text(payload['userId']));
-
-      case DIRECTORY_EVENTS.USER_DELETED: {
-        // Приглашение истекло/отменено, строку удалили (#101): убираем
-        // документ из выдачи, а не индексируем пустоту.
-        const userId = text(payload['userId']);
-        if (userId) await this.index.removeIds('employee', [userId]);
-        return;
-      }
-
-      case DIRECTORY_EVENTS.DEPARTMENT_UPDATED:
-      case DIRECTORY_EVENTS.DEPARTMENT_ARCHIVED: {
-        // Архивное событие — историческое (после #881 архив не эмитится), но
-        // в outbox могут быть записи прошлых периодов: обработчик остаётся.
-        const departmentId = text(payload['departmentId']);
-        if (departmentId) await this.index.indexByDepartment(departmentId);
-        return;
-      }
-
-      case DIRECTORY_EVENTS.DEPARTMENT_DELETED: {
-        // Строка подразделения исчезла: переиндексируем прямых сотрудников,
-        // переехавших к родителю (уволенные дадут tombstone).
-        const userIds = Array.isArray(payload['userIds'])
-          ? payload['userIds'].filter((id): id is string => typeof id === 'string')
-          : [];
-        if (userIds.length > 0) await this.index.indexIds('employee', userIds);
-        return;
-      }
-
-      case DIRECTORY_EVENTS.POSITION_UPDATED: {
-        // Переназначение (`changedFields=['holders']`): держатели у старой
-        // должности уже новые — обновляем и по userIds, и по целевой
-        // должности (план #952 §6).
-        const fields = Array.isArray(payload['changedFields']) ? payload['changedFields'] : [];
-        const holders = fields.includes('holders');
-        if (holders) {
-          const userIds = Array.isArray(payload['userIds'])
-            ? payload['userIds'].filter((id): id is string => typeof id === 'string')
-            : [];
-          if (userIds.length > 0) await this.index.indexIds('employee', userIds);
-          const targetId = text(payload['targetId']);
-          if (targetId) await this.index.indexByPosition(targetId);
-        }
-        const positionId = text(payload['positionId']);
-        if (positionId) await this.index.indexByPosition(positionId);
-        return;
-      }
-
-      case DIRECTORY_EVENTS.POSITION_DELETED: {
-        const positionId = text(payload['positionId']);
-        if (positionId) await this.index.indexByPosition(positionId);
-        return;
-      }
-
-      case KB_EVENTS.PAGE_CREATED:
-      case KB_EVENTS.PAGE_UPDATED:
-      case KB_EVENTS.PAGE_PUBLISHED:
-      case KB_EVENTS.PAGE_MOVED:
-      case KB_EVENTS.PAGE_ARCHIVED:
-      case KB_EVENTS.PAGE_RESTORED: {
-        const clearTombstones = event.type !== KB_EVENTS.PAGE_ARCHIVED;
-        const ids = stringArray(payload['affectedPageIds']);
-        if (ids.length > 0) {
-          await this.index.indexIds(
-            'kb_page',
-            ids,
-            clearTombstones ? { clearTombstones: true } : undefined,
-          );
-        } else {
-          const pageId = text(payload['pageId']);
-          if (pageId) {
-            await this.index.indexIds(
-              'kb_page',
-              [pageId],
-              clearTombstones ? { clearTombstones: true } : undefined,
-            );
-          }
-        }
-        return;
-      }
-
-      case KB_EVENTS.PAGE_DELETED: {
-        const ids = stringArray(payload['affectedPageIds']);
-        const pageId = text(payload['pageId']);
-        const toRemove = ids.length > 0 ? ids : pageId ? [pageId] : [];
-        if (toRemove.length > 0) await this.index.removeIds('kb_page', toRemove);
-        return;
-      }
-
-      case KB_EVENTS.SPACE_ARCHIVED: {
-        const spaceId = text(payload['spaceId']);
-        return spaceId ? this.index.removeBySpace(spaceId) : undefined;
-      }
-      case KB_EVENTS.SPACE_RESTORED: {
-        const spaceId = text(payload['spaceId']);
-        return spaceId ? this.index.indexBySpace(spaceId, { clearTombstones: true }) : undefined;
-      }
-      case KB_EVENTS.SPACE_UPDATED: {
-        const spaceId = text(payload['spaceId']);
-        if (!spaceId) return;
-        const spaceFields = stringArray(payload['fields']);
-        const indexRelevant =
-          spaceFields.length === 0 ||
-          spaceFields.some(
-            (f) => f === 'archivedAt' || f === 'projectId' || f === 'kind' || f === 'readMode',
-          );
-        return indexRelevant ? this.index.indexBySpace(spaceId) : undefined;
-      }
-
       default:
+        await handleDirectoryOrKbSearchEvent(this.index, event.type, payload, this.repository);
         return;
     }
   }

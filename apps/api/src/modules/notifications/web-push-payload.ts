@@ -147,6 +147,18 @@ export function buildNotificationPath(
   return '/home';
 }
 
+/** Одноразовый маркер перехода по Web Push для немедленного автопрочтения (#1837). */
+export const WEB_PUSH_OPEN_PARAM = 'nodus_push_open';
+
+/** Добавляет одноразовый маркер клика по пушу к относительному маршруту портала (#1837). */
+export function appendPushOpenMarker(path: string): string {
+  const hashIndex = path.indexOf('#');
+  const base = hashIndex >= 0 ? path.slice(0, hashIndex) : path;
+  const hash = hashIndex >= 0 ? path.slice(hashIndex) : '';
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}${WEB_PUSH_OPEN_PARAM}=1${hash}`;
+}
+
 /** Возвращает абсолютный URL для Declarative Web Push (`navigate`), если задан `publicOrigin`. */
 function resolveNavigateUrl(path: string, publicOrigin?: string): string {
   if (!publicOrigin) return path;
@@ -263,7 +275,7 @@ export function buildDeclarativePushPayload(params: {
   masked?: boolean;
 }): DeclarativePushPayload {
   const { row, actorName, actorAvatarUrl, badgeCount, publicOrigin, masked = false } = params;
-  const path = buildNotificationPath(row);
+  const path = appendPushOpenMarker(buildNotificationPath(row));
   const safeBadge = Math.max(0, Math.round(badgeCount));
   const icon = resolveIconUrl(masked ? null : actorAvatarUrl, publicOrigin);
 

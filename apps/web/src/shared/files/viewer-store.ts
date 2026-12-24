@@ -23,6 +23,8 @@ export interface ViewerTarget {
   /** PDF-копия офисного документа (#139): fallback при выключенном движке;
    * 404 по ссылке = копия ещё не готова. */
   pdfUrl?: string | null;
+  /** Целевая страница PDF (1-based) для прямого перехода из поиска (#1833). */
+  initialPage?: number;
 }
 
 interface ViewerState {

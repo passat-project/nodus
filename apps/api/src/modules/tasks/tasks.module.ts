@@ -17,6 +17,7 @@ import { TaskAttachmentsRepository } from './attachments/task-attachments.reposi
 import { TaskAttachmentsService } from './attachments/task-attachments.service.js';
 import { FileVersionTaskHandler } from './events/file-version-task.handler.js';
 import { StorageFileTrashedTaskHandler } from './events/storage-file-trashed-task.handler.js';
+import { TaskAccessTimerHandler } from './events/task-access-timer.handler.js';
 import { TaskConfidentialFilesHandler } from './events/task-confidential-files.handler.js';
 import { TasksStorageUsageContributor } from './storage-usage.provider.js';
 import { TaskDeciders } from './access/task-deciders.service.js';
@@ -184,6 +185,7 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     TaskConfidentialFilesHandler,
     StorageFileTrashedTaskHandler,
     FileVersionTaskHandler,
+    TaskAccessTimerHandler,
     ViewerResolver,
     TaskProjectRights,
     // Сбор отметок (#434, #463): цикл раунда — движок «Процессы» (порт

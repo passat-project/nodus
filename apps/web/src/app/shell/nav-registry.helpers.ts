@@ -19,24 +19,24 @@ export const REPORTS_NAV_MODULE: NavModuleDef = {
   enabled: reportsAvailableForModules,
   tabs: [
     {
-      id: 'shared',
-      label: ui.reports.tabs.shared,
-      to: '/reports/shared',
-      search: {},
-      splitWindow: true,
-      isActive: (_s, _p, pathname) =>
-        pathname === '/reports' ||
-        pathname === '/reports/shared' ||
-        (pathname?.startsWith('/reports/shared/') ?? false),
-    },
-    {
       id: 'personal',
       label: ui.reports.tabs.personal,
       to: '/reports/my',
       search: {},
       splitWindow: true,
       isActive: (_s, _p, pathname) =>
-        pathname === '/reports/my' || (pathname?.startsWith('/reports/my/') ?? false),
+        pathname === '/reports' ||
+        pathname === '/reports/my' ||
+        (pathname?.startsWith('/reports/my/') ?? false),
+    },
+    {
+      id: 'shared',
+      label: ui.reports.tabs.shared,
+      to: '/reports/shared',
+      search: {},
+      splitWindow: true,
+      isActive: (_s, _p, pathname) =>
+        pathname === '/reports/shared' || (pathname?.startsWith('/reports/shared/') ?? false),
     },
     {
       id: 'templates',

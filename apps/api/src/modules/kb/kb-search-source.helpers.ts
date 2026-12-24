@@ -148,12 +148,14 @@ export function toKbSearchRow(
     return value.slice(0, end);
   };
   const plainBody = safeCut(
-    [extractPlainTextFromMarkdown(row.contentMarkdown), ...fileNames, ...attachmentTexts]
-      .filter(Boolean)
-      .join('\n'),
+    [extractPlainTextFromMarkdown(row.contentMarkdown), ...fileNames].filter(Boolean).join('\n'),
     SEARCH_SOURCE_LIMITS.body,
   );
-  const keywords = safeCut([pathLabel, headings].filter(Boolean).join(' '), 1_000);
+  // OCR-выдержки вложений статьи БЗ идут в `keywords` (вес C), чтобы текст самой статьи (вес B) был выше (#1833).
+  const keywords = safeCut(
+    [pathLabel, headings, ...attachmentTexts].filter(Boolean).join(' '),
+    SEARCH_SOURCE_LIMITS.keywords,
+  );
 
   return {
     type: 'kb_page',
@@ -168,6 +170,7 @@ export function toKbSearchRow(
     authorId: row.authorId,
     participantIds: [],
     attachmentFileIds,
+    linkedFileIds: rawFileIds,
     chunkMarkdown: row.contentMarkdown,
     confidential: isSecret,
     aiExcluded: isSecret,

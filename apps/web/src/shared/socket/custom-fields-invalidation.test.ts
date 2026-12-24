@@ -55,7 +55,7 @@ describe('pushCustomFieldKeys (#431, ADR-0029)', () => {
     expect(has(keys, tasksKeys.kanbanAll())).toBe(true);
   });
 
-  it('события справочников — тоже каталожные', () => {
+  it('события справочников — тоже каталожные (включая обновление канбана задач)', () => {
     const { batcher, keys } = recordingBatcher();
     const handled = pushCustomFieldKeys(
       batcher,
@@ -64,6 +64,7 @@ describe('pushCustomFieldKeys (#431, ADR-0029)', () => {
     );
     expect(handled).toBe(true);
     expect(has(keys, dictionariesKeys.all)).toBe(true);
+    expect(has(keys, tasksKeys.kanbanAll())).toBe(true);
   });
 
   it('чужие события не обрабатывает', () => {

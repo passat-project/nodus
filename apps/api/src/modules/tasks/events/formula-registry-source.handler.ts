@@ -13,6 +13,10 @@ import {
 
 import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
 import { recalcTaskHosts, taskHosts } from './formula-source.helpers.js';
@@ -23,6 +27,7 @@ import {
   materializeTasksByTaskRef,
   materializeTasksByTypeIds,
   recalcTaskFormulaCellsInProject,
+  resolveRefFieldIdsFromRegistry,
 } from './task-formula-registry.helpers.js';
 
 /**
@@ -38,6 +43,7 @@ export class TaskFormulaRegistryRunner {
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
     @Optional() private readonly queue?: TaskFormulaRecalcQueue,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {
     this.logger.setContext(TaskFormulaRegistryRunner.name);
   }
@@ -158,9 +164,10 @@ export class TaskFormulaRegistryRunner {
   /** Рематериализует `default_formula` дочерних и ссылающихся задач при скрытии/переносе/смене типа задачи. */
   async runForTaskVisibilityChange(taskId: string, actorId: string | null): Promise<void> {
     if (!this.cells.bindingTargetsForChange) return;
-    const [parentTargets, refTargets] = await Promise.all([
+    const [parentTargets, refTargets, refFieldIds] = await Promise.all([
       this.cells.bindingTargetsForChange({ targetKind: 'process_type', sourceKind: 'parent' }),
       this.cells.bindingTargetsForChange({ targetKind: 'process_type', sourceKind: 'ref' }),
+      resolveRefFieldIdsFromRegistry(this.customFields, 'task'),
     ]);
     await materializeTasksByTaskRef(
       this.txRunner,
@@ -169,6 +176,7 @@ export class TaskFormulaRegistryRunner {
       refTargets.map((t) => t.targetId),
       taskId,
       actorId,
+      refFieldIds,
     );
   }
 
@@ -181,18 +189,26 @@ export class TaskFormulaRegistryRunner {
     await this.recalcHostList(taskHosts(refs), actorId);
     await recalcTaskFormulaCellsInProject(this.txRunner, this.formulas, projectId, actorId);
     if (!this.cells.bindingTargetsForChange) return;
-    const [refTargets, projTargets, vprTargets] = await Promise.all([
+    const [refTargets, projTargets, vprTargets, refFieldIds] = await Promise.all([
       this.cells.bindingTargetsForChange({ targetKind: 'process_type', sourceKind: 'ref' }),
       this.cells.bindingTargetsForChange({ targetKind: 'process_type', sourceKind: 'project' }),
       this.cells.bindingTargetsForChange({
         targetKind: 'process_type',
         sourceKind: 'registry_lookup',
       }),
+      resolveRefFieldIdsFromRegistry(this.customFields, 'project'),
     ]);
     const typeIds = [
       ...new Set([...refTargets, ...projTargets, ...vprTargets].map((t) => t.targetId)),
     ];
-    await materializeTasksByProjectRef(this.txRunner, this.formulas, typeIds, projectId, actorId);
+    await materializeTasksByProjectRef(
+      this.txRunner,
+      this.formulas,
+      typeIds,
+      projectId,
+      actorId,
+      refFieldIds,
+    );
   }
 
   private async recalcHostList(hosts: readonly string[], actorId: string | null): Promise<void> {

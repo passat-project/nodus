@@ -186,6 +186,8 @@ export function SignerField({
             className="flex min-h-0 flex-col gap-2 overflow-y-auto p-1.5"
             onSubmit={(e) => {
               e.preventDefault();
+              // Не даём submit портальной формы всплыть к родительской `<form>` диалога.
+              e.stopPropagation();
               submitContact();
             }}
           >

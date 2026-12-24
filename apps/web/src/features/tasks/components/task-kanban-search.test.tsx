@@ -23,6 +23,7 @@ globalThis.ResizeObserver ??= class {
 type BoardProps = {
   queryKey: readonly unknown[];
   feedUrl: (stageId: string, cursor: string | null, limit: number) => string | null;
+  hasActiveOverlay?: boolean;
 };
 
 const { state } = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ const { state } = vi.hoisted(() => ({
     stages: [] as unknown[],
     ready: false,
     items: [] as unknown[],
+    hasActiveOverlay: false,
   },
 }));
 
@@ -62,6 +64,7 @@ vi.mock('../../../shared/api/task-stages.js', () => ({
 vi.mock('./use-kanban-actions.js', () => ({
   useKanbanActions: () => ({
     busyTaskId: null,
+    hasActiveOverlay: state.hasActiveOverlay,
     handleBoardMove: vi.fn(),
     runPrimaryAction: vi.fn(),
     dialogs: null,
@@ -111,6 +114,7 @@ describe('TaskKanban — серверный поиск и режимы коло�
     state.stages = [];
     state.ready = false;
     state.items = [];
+    state.hasActiveOverlay = false;
   });
 
   it('search уходит в фид колонки и в ветку ключа доски', () => {
@@ -236,5 +240,53 @@ describe('TaskKanban — серверный поиск и режимы коло�
     expect(container.textContent).toContain('На согласовании');
     expect(container.textContent).toContain('Согласовано');
     expect(container.querySelector('[data-card-stage-badge]')).toBeNull();
+  });
+
+  it('при активном оверлее действий отключает DnD и пробрасывает hasActiveOverlay в движок доски', () => {
+    state.stages = sampleStages;
+    state.ready = true;
+    state.hasActiveOverlay = true;
+    state.items = [
+      {
+        id: 'task-1',
+        number: 7,
+        title: 'Переработка',
+        type: {
+          id: 't-1',
+          code: 'overtime',
+          name: 'Переработка',
+          icon: 'calendar-clock',
+          color: 'warning',
+        },
+        stage: {
+          id: 's-1',
+          name: 'На согласовании',
+          order: 0,
+          systemState: 'backlog',
+          color: 'warning',
+          outcome: null,
+        },
+        priority: 'normal',
+        deadline: null,
+        project: null,
+        assignee: { id: 'u-1', displayName: 'Иван', avatarUrl: null },
+        creator: { id: 'u-1', displayName: 'Иван', avatarUrl: null },
+        checklistDone: 0,
+        checklistTotal: 0,
+        commentsCount: 0,
+        spentMinutes: 0,
+      },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TaskKanban mode="my_actions" typeId="t-1" />
+      </QueryClientProvider>,
+    );
+    expect(state.captured?.hasActiveOverlay).toBe(true);
+    // При активном оверлее DnD отключён: карточка не имеет cursor-grab и атрибутов sortable.
+    expect(container.querySelector('.cursor-grab')).toBeNull();
+    expect(container.querySelector('[aria-roledescription="sortable"]')).toBeNull();
+    expect(container.querySelector('.cursor-default')).not.toBeNull();
   });
 });

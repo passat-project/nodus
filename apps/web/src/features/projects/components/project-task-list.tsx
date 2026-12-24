@@ -7,12 +7,11 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileTaskListView } from '../../../shared/tasks/mobile-task-list-view.js';
-import { graphWidth, TaskListTree } from '../../../shared/tasks/task-list-graph.js';
-import { TaskListRow } from '../../../shared/tasks/task-list-row.js';
+import { graphWidth } from '../../../shared/tasks/task-list-graph.js';
+import { TaskListRow, TaskTreeRowsHost } from '../../../shared/tasks/task-list-row.js';
 import { PartialErrorBanner, withTaskBranchCount } from './project-task-list-helpers.js';
 import { buildTaskRows, filterVisibleRows, type TaskRow } from '../../../shared/tasks/task-tree.js';
 import { EdgeHints } from '../../../shared/ui/board/board-scroller.js';
-import { useBoardEdgeScroll } from '../../../shared/ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { DataTableHeader } from '../../../shared/views/data-table-header.js';
@@ -20,6 +19,7 @@ import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
 import { LEADING_COL_W, type RowMenuItem } from '../../../shared/views/row-menu.js';
 import { sortRows } from '../../../shared/views/sort-rows.js';
+import { useTableScrollAndSticky } from '../../../shared/views/table-sticky.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
@@ -107,10 +107,19 @@ export function ProjectTaskList({
 
   const baseFields = useTaskTableFields({ projectVisible: false });
   const treeFields = useMemo(() => withTaskBranchCount(baseFields), [baseFields]);
-  const { visibleFields, sort, setWidth, cycleSort, commitOrder, widthSet } = useViewFields(
-    PROJECT_TASKS_VIEW_KEY,
-    treeFields,
-  );
+  const {
+    visibleFields,
+    sort,
+    setWidth,
+    setWidths,
+    toggleField,
+    togglePin,
+    resetWidths,
+    hasManualWidths,
+    cycleSort,
+    commitOrder,
+    widthSet,
+  } = useViewFields(PROJECT_TASKS_VIEW_KEY, treeFields);
 
   const filtered = useFilteredList(rawItems, filter);
   const hasServerSort = (extParams?.sort?.length ?? 0) > 0;
@@ -139,9 +148,10 @@ export function ProjectTaskList({
     fields: visibleFields,
     widthSet,
     setWidth,
+    setWidths,
     fixedTracksPx: LEADING_COL_W + treeWidth,
     fixedTracksCount: 2,
-    hasRows: !isSkeleton && visible.length > 0,
+    hasRows: !isSkeleton && !isMobile && visible.length > 0,
     viewKey: PROJECT_TASKS_VIEW_KEY,
   });
 
@@ -180,9 +190,11 @@ export function ProjectTaskList({
   );
 
   const [hovered, setHovered] = useState(false);
-  const edge = useBoardEdgeScroll(containerRef, {
-    pan: false,
-    mounted: !isSkeleton && visible.length > 0,
+  const { edge, stickyLayout } = useTableScrollAndSticky({
+    containerRef,
+    fields: layoutFields,
+    mounted: !isSkeleton && !isMobile,
+    extraLeadingWidthPx: treeWidth,
   });
 
   const handleRetryNextPage = useCallback(() => {
@@ -241,73 +253,92 @@ export function ProjectTaskList({
         className="h-full overflow-auto"
         {...edge.handlers}
       >
-        <DataTableHeader
-          fields={layoutFields}
-          sort={hasServerSort ? undefined : sort}
-          headerChecked={false}
-          hasActions={false}
-          showSelection={false}
-          style={{ gridTemplateColumns }}
-          afterLeading={<span />}
-          onToggleAll={NOOP}
-          onResizeStart={onResizeStart}
-          onResize={onResize}
-          onResizeEnd={onResizeEnd}
-          onAutoFit={onAutoFit}
-          onCycleSort={cycleSort}
-          isSortable={hasServerSort ? () => false : undefined}
-          onReorder={commitOrder}
-        />
-        {visible.length === 0 ? (
-          <div className="flex justify-center px-6 pt-16">
-            <Empty className="border-0">
-              <EmptyHeader>
-                <EmptyTitle>
-                  {isInitialError ? ui.common.loadError : ui.filters.notFound}
-                </EmptyTitle>
-              </EmptyHeader>
-              {isInitialError ? (
-                <EmptyContent>
-                  <Button type="button" variant="ghost" onClick={handleRetryInitial}>
-                    {ui.common.retry}
-                  </Button>
-                </EmptyContent>
-              ) : null}
-            </Empty>
-          </div>
-        ) : (
-          <div className="relative">
-            {visible.map((row) => (
-              <TaskListRow
-                key={row.task.id}
-                row={row}
-                isSelected={false}
-                selectable={false}
-                branchCollapsed={collapsed.has(row.task.id)}
-                fields={layoutFields}
-                gridTemplateColumns={gridTemplateColumns}
-                onOpen={openTask}
-                onToggleBranch={toggleBranch}
-                rowMenu={taskRowMenu}
-              />
-            ))}
-            <TaskListTree rows={visible} width={treeWidth} reveal={reveal} />
-          </div>
-        )}
-        {isPartialError ? (
-          <PartialErrorBanner disabled={isFetchingNextPage} onRetry={handleRetryPartial} />
-        ) : isBackgroundLoading ? (
-          <div className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground">
-            <span>{ui.common.loading}</span>
-            <Skeleton className="h-6 w-32" />
-          </div>
-        ) : !canAutoLoad && !isError && hasNextPage ? (
-          <div ref={sentinelRef} className="flex justify-center py-3">
-            <Skeleton className="h-8 w-48" />
-          </div>
-        ) : null}
+        <div data-table-sheet="" role="presentation" className="w-max min-w-full">
+          <DataTableHeader
+            inSheet
+            fields={layoutFields}
+            sort={hasServerSort ? undefined : sort}
+            headerChecked={false}
+            hasActions={false}
+            showSelection={false}
+            stickyLayout={stickyLayout}
+            hasManualWidths={hasManualWidths}
+            onTogglePin={togglePin}
+            onResetWidths={resetWidths}
+            onHideColumn={(fieldId) => toggleField(fieldId, false)}
+            style={{ gridTemplateColumns }}
+            afterLeading={<span />}
+            onToggleAll={NOOP}
+            onResizeStart={onResizeStart}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
+            onAutoFit={onAutoFit}
+            onCycleSort={cycleSort}
+            isSortable={hasServerSort ? () => false : undefined}
+            onReorder={commitOrder}
+          />
+          {visible.length === 0 ? (
+            <div className="flex justify-center px-6 pt-16">
+              <Empty className="border-0">
+                <EmptyHeader>
+                  <EmptyTitle>
+                    {isInitialError ? ui.common.loadError : ui.filters.notFound}
+                  </EmptyTitle>
+                </EmptyHeader>
+                {isInitialError ? (
+                  <EmptyContent>
+                    <Button type="button" variant="ghost" onClick={handleRetryInitial}>
+                      {ui.common.retry}
+                    </Button>
+                  </EmptyContent>
+                ) : null}
+              </Empty>
+            </div>
+          ) : (
+            <TaskTreeRowsHost
+              rows={visible}
+              treeWidth={treeWidth}
+              reveal={reveal}
+              stickyActive={stickyLayout.active}
+            >
+              {visible.map((row) => (
+                <TaskListRow
+                  key={row.task.id}
+                  row={row}
+                  isSelected={false}
+                  selectable={false}
+                  branchCollapsed={collapsed.has(row.task.id)}
+                  fields={layoutFields}
+                  gridTemplateColumns={gridTemplateColumns}
+                  stickyLayout={stickyLayout}
+                  onOpen={openTask}
+                  onToggleBranch={toggleBranch}
+                  rowMenu={taskRowMenu}
+                />
+              ))}
+            </TaskTreeRowsHost>
+          )}
+          {isPartialError ? (
+            <PartialErrorBanner disabled={isFetchingNextPage} onRetry={handleRetryPartial} />
+          ) : isBackgroundLoading ? (
+            <div className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground">
+              <span>{ui.common.loading}</span>
+              <Skeleton className="h-6 w-32" />
+            </div>
+          ) : !canAutoLoad && !isError && hasNextPage ? (
+            <div ref={sentinelRef} className="flex justify-center py-3">
+              <Skeleton className="h-8 w-48" />
+            </div>
+          ) : null}
+        </div>
       </div>
-      <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
+      <EdgeHints
+        room={edge.room}
+        hot={edge.hot}
+        show={hovered}
+        insetLeft={stickyLayout.pinnedWidthPx}
+        onScrollSide={edge.scrollPage}
+      />
     </div>
   );
 }

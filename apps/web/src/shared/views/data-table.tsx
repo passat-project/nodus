@@ -1,7 +1,5 @@
-/* eslint-disable nodus-internal/max-lines-warn -- каноническая таблица списков: ext-режим #435 (сортировка сервером, группы, итоги) добавлен в единую машину, разрезание по файлам разнесло бы механику колонок */
-import { memo, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 import {
   ui,
@@ -13,146 +11,19 @@ import {
 
 import { DataTableHeader } from './data-table-header.js';
 import { GroupHeaderRow, TotalsRow, useCollapsedGroups } from './data-table-groups.js';
-import { LEADING_COL_W, RowMenu, type RowMenuItem } from './row-menu.js';
+import { DataTableRow, type DataTableField } from './data-table-row.js';
+import { LEADING_COL_W, type RowMenuItem } from './row-menu.js';
 import { bucketRows } from './list-ext/list-grouping.js';
 import { sortRows } from './sort-rows.js';
+import { useTableScrollAndSticky } from './table-sticky.js';
 import { useInfiniteSentinel } from './use-infinite-sentinel.js';
 import { useRowSelection, type RowSelection } from './use-row-selection.js';
 import { useTableColumnLayout } from './use-table-column-layout.js';
-import { useViewFields, type FieldDef, type ViewField } from './use-view-fields.js';
+import { useViewFields } from './use-view-fields.js';
 import { EdgeHints } from '../ui/board/board-scroller.js';
-import { useBoardEdgeScroll } from '../ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../ui/ui-scale.js';
-import { cn } from '@nodus/ui/lib/utils';
 
-/** Колонка канонической таблицы: поле реестра + рендер ячейки. */
-export interface DataTableField<T> extends FieldDef {
-  render: (row: T) => ReactNode;
-  /** Значение для сортировки (концепт #4): задано → заголовок кликабелен
-   *  (↑/↓); на бэке id поля = имя параметра `?sort=field:dir`. */
-  sortValue?: (row: T) => string | number | null;
-}
-
-interface DataTableRowProps<T> {
-  row: T;
-  /** Ключ строки — готовый: `rowKey(row)` вызывается один раз на рендер
-   *  таблицы, а не в каждой строке (стабильный примитив для memo). */
-  rowKey: string;
-  isSelected: boolean;
-  /** Журнал с массовыми действиями; без них выбор строк не предлагаем. */
-  selectable: boolean;
-  /** Можно ли выбрать конкретную строку (например, незаблокированные файлы #1238). */
-  rowSelectable: boolean;
-  fields: readonly ViewField<DataTableField<T>>[];
-  gridTemplateColumns: string;
-  onOpenRow: (row: T, rowEl: HTMLElement) => void;
-  onHoverRow?: (row: T) => void;
-  onToggle: (key: string) => void;
-  actions?: (row: T) => ReactNode;
-  rowMenu?: (row: T) => RowMenuItem[];
-  rowClassName?: string;
-}
-
-/**
- * Строка журнала, отдельная и мемоизированная (A6-4, #632): таблица — одна
- * компонента, и любой её рендер (ховер, подвод курсора к краю, выбор строки)
- * перерисовывал ВСЕ строки, а их в журнале сотни. Пропсы — только данные
- * строки: функции потребителя (`onOpenRow`/`actions`/`rowMenu`) приходят
- * ссылками с его рендера и в самой таблице не меняются, `selection` больше
- * не уходит множеством в каждую строку — только свой булев флаг.
- */
-function DataTableRowInner<T>({
-  row,
-  rowKey,
-  isSelected,
-  selectable,
-  rowSelectable,
-  fields,
-  gridTemplateColumns,
-  onOpenRow,
-  onHoverRow,
-  onToggle,
-  actions,
-  rowMenu,
-  rowClassName,
-}: DataTableRowProps<T>) {
-  return (
-    <div
-      role="row"
-      tabIndex={0}
-      onClick={(e) => onOpenRow(row, e.currentTarget)}
-      onPointerEnter={() => onHoverRow?.(row)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpenRow(row, e.currentTarget);
-        }
-      }}
-      className={cn(
-        'group/row grid h-12 w-full cursor-pointer items-stretch gap-3 border-b border-border/60 px-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_3rem] last:border-b-0 hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring',
-        rowClassName,
-        isSelected && 'bg-accent/50',
-      )}
-      style={{ gridTemplateColumns }}
-    >
-      {/* Ведущая ячейка: чекбокс выбора (только в журналах с массовыми
-      действиями) + «шашка» меню (клики не всплывают до строки — открытие
-      карточки не срабатывает). */}
-      <span
-        role="cell"
-        className="flex items-center gap-1"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          // Гасим только активацию строки; Esc и прочие клавиши должны
-          // всплывать — иначе карточка не закрывается из ведущей ячейки.
-          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-        }}
-      >
-        {selectable ? (
-          rowSelectable ? (
-            <Checkbox
-              checked={isSelected}
-              onCheckedChange={() => onToggle(rowKey)}
-              aria-label={ui.common.selectRow}
-            />
-          ) : (
-            <span aria-hidden className="inline-block w-4 shrink-0" />
-          )
-        ) : null}
-        <RowMenu items={rowMenu?.(row) ?? []} />
-      </span>
-      {fields.map((field) => (
-        <span
-          key={field.id}
-          role="cell"
-          data-cell-field={field.id}
-          className={cn(
-            'flex min-w-0 items-center gap-2 overflow-hidden',
-            field.align === 'center' && 'justify-center',
-            field.align === 'end' && 'justify-end',
-          )}
-        >
-          {field.render(row)}
-        </span>
-      ))}
-      {actions ? (
-        <span
-          role="cell"
-          className="flex items-center"
-          data-actions-cell=""
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          {actions(row)}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-/** memo с сохранением дженерика: строка перерисовывается только когда
- *  меняются ЕЁ данные или её собственный флаг выбора. */
-const DataTableRow = memo(DataTableRowInner) as typeof DataTableRowInner;
+export type { DataTableField } from './data-table-row.js';
 
 /** Расширение сервером (#435): сортировка/группировка/итоги приходят из
  *  ListResult — таблица только рендерит их, не пересчитывая на клиенте. */
@@ -274,18 +145,24 @@ export function DataTable<T>({
   /** Расширение #435 (серверная сортировка/группировка/итоги). */
   ext?: DataTableExt<T>;
 }) {
-  const { visibleFields, sort, setWidth, cycleSort, commitOrder, widthSet } = useViewFields(
-    viewKey,
-    defs,
-  );
+  const {
+    visibleFields,
+    sort,
+    setWidth,
+    setWidths,
+    toggleField,
+    togglePin,
+    resetWidths,
+    hasManualWidths,
+    cycleSort,
+    commitOrder,
+    widthSet,
+    tablePrefs,
+  } = useViewFields(viewKey, defs);
   const containerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const isTableMounted = !isLoading && !isError && rows.length > 0;
-  const edge = useBoardEdgeScroll(containerRef, {
-    pan: false,
-    mounted: isTableMounted,
-  });
   const collapsedGroups = useCollapsedGroups();
 
   // Сортировка строк (клиентская, концепт #4; ?sort= на бэке — отдельный
@@ -314,17 +191,24 @@ export function DataTable<T>({
     mounted: isTableMounted,
   });
 
-  // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
+  // Единая раскладка, ручной ресайз (в т.ч. Shift+drag) и Excel-автоподбор (#937, #1490, #1836).
   const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
     fields: visibleFields,
     widthSet,
     setWidth,
+    setWidths,
     fixedTracksPx: LEADING_COL_W,
     fixedTracksCount: 1,
     hasActions: actions !== undefined,
     hasRows: !isLoading && !isError && sortedRows.length > 0,
     viewKey,
+  });
+
+  const { edge, stickyLayout } = useTableScrollAndSticky({
+    containerRef,
+    fields: layoutFields,
+    mounted: isTableMounted,
   });
 
   const gridTemplateColumns = useMemo(() => {
@@ -389,6 +273,8 @@ export function DataTable<T>({
         rowSelectable={isRowSelectable ? isRowSelectable(row) : true}
         fields={layoutFields}
         gridTemplateColumns={gridTemplateColumns}
+        wrapText={tablePrefs.wrapText}
+        stickyLayout={stickyLayout}
         onOpenRow={onOpenRow}
         onHoverRow={onHoverRow}
         onToggle={toggle}
@@ -428,6 +314,11 @@ export function DataTable<T>({
             headerChecked={headerChecked}
             hasActions={actions !== undefined}
             showSelection={selectable}
+            stickyLayout={stickyLayout}
+            hasManualWidths={hasManualWidths}
+            onTogglePin={togglePin}
+            onResetWidths={resetWidths}
+            onHideColumn={(fieldId) => toggleField(fieldId, false)}
             style={{ gridTemplateColumns }}
             onToggleAll={toggleAll}
             onResizeStart={onResizeStart}
@@ -486,7 +377,13 @@ export function DataTable<T>({
           ) : null}
         </div>
       </div>
-      <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
+      <EdgeHints
+        room={edge.room}
+        hot={edge.hot}
+        show={hovered}
+        insetLeft={stickyLayout.pinnedWidthPx}
+        onScrollSide={edge.scrollPage}
+      />
     </div>
   );
 }

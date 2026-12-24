@@ -63,7 +63,7 @@ export class PollsController {
   @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   async vote(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Body({
@@ -72,7 +72,7 @@ export class PollsController {
     })
     dto: PollVoteBody,
   ): Promise<ChatMessage> {
-    const result = await this.polls.vote(user.id, conversationId, messageId, dto);
+    const result = await this.polls.vote(user, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 
@@ -84,12 +84,12 @@ export class PollsController {
   @ApiErrors(401, 403, 404, 409)
   @ApiIdempotencyKey()
   async withdrawVote(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Req() request: FastifyRequest,
   ): Promise<ChatMessage> {
-    const result = await this.polls.withdrawVote(user.id, conversationId, messageId);
+    const result = await this.polls.withdrawVote(user, conversationId, messageId);
     if (result.noop) {
       (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
     }
@@ -104,12 +104,12 @@ export class PollsController {
   @ApiErrors(401, 403, 404, 409)
   @ApiIdempotencyKey()
   async close(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Req() request: FastifyRequest,
   ): Promise<ChatMessage> {
-    const result = await this.polls.close(user.id, conversationId, messageId);
+    const result = await this.polls.close(user, conversationId, messageId);
     if (result.noop) {
       (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
     }
@@ -123,7 +123,7 @@ export class PollsController {
   @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   async edit(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Body({
@@ -132,7 +132,7 @@ export class PollsController {
     })
     dto: PollEditBody,
   ): Promise<ChatMessage> {
-    const result = await this.polls.edit(user.id, conversationId, messageId, dto);
+    const result = await this.polls.edit(user, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 
@@ -144,7 +144,7 @@ export class PollsController {
   @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   async addOption(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Body({
@@ -153,7 +153,7 @@ export class PollsController {
     })
     dto: PollOptionAddBody,
   ): Promise<ChatMessage> {
-    const result = await this.pollOptions.addOption(user.id, conversationId, messageId, dto);
+    const result = await this.pollOptions.addOption(user, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 
@@ -162,11 +162,11 @@ export class PollsController {
   @ApiOkResponse({ standardSchema: pollVotersResultSchema })
   @ApiErrors(401, 403, 404)
   async voters(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
   ): Promise<PollVotersResult> {
-    return this.polls.voters(user.id, conversationId, messageId);
+    return this.polls.voters(user, conversationId, messageId);
   }
 
   @Get('messages/:messageId/poll/export.xlsx')
@@ -175,12 +175,12 @@ export class PollsController {
   @ApiProduces('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   @ApiErrors(401, 403, 404)
   async export(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<StreamableFile> {
-    const { buffer, fileName } = await this.polls.export(user.id, conversationId, messageId);
+    const { buffer, fileName } = await this.polls.export(user, conversationId, messageId);
     reply.header(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

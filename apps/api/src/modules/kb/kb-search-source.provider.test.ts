@@ -277,7 +277,7 @@ describe('KbSearchSourceProvider', () => {
       attachmentFileIds: [fileId],
     });
     expect('body' in docs[0]! && docs[0].body).toContain('СН-2.02.05.pdf');
-    expect('body' in docs[0]! && docs[0].body).toContain(
+    expect('keywords' in docs[0]! && docs[0].keywords).toContain(
       'Огнестойкость несущих конструкций REI 120',
     );
     expect(docs[1]).toEqual({

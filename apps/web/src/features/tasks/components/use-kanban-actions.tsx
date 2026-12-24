@@ -27,7 +27,6 @@ import {
 } from '../../../shared/lib/board/merged-columns.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
 import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
-import { type TransitionWindowError } from '../../../shared/workflow/transition-window/transition-window.js';
 import { transitionWindowError } from '../api/transitions-api.js';
 import {
   runKanbanAction,
@@ -38,12 +37,11 @@ import {
 } from '../lib/kanban-action-exec.js';
 import {
   KanbanActionOverlays,
-  type BlockedDialogState,
   type MoveCallbacks,
-  type PendingWindowState,
   type TargetPickerState,
 } from './kanban-action-overlays.js';
 import type { KanbanSecondaryItem } from './kanban-card-more-menu.js';
+import { useKanbanOverlayState } from './use-kanban-overlay-state.js';
 
 /**
  * Оркестратор быстрых действий канбана (#438):
@@ -61,12 +59,10 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
   const openCard = useOpenCard();
   const { data: definitions } = useCustomFieldDefinitions('task');
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
-  const [windowState, setWindowState] = useState<PendingWindowState | null>(null);
   const [windowSubmitting, setWindowSubmitting] = useState(false);
-  const [windowError, setWindowError] = useState<TransitionWindowError | null>(null);
-  const [blockedDialog, setBlockedDialog] = useState<BlockedDialogState | null>(null);
   const [blockedSubmitting, setBlockedSubmitting] = useState(false);
-  const [targetPicker, setTargetPicker] = useState<TargetPickerState | null>(null);
+  const overlays = useKanbanOverlayState();
+  const { openWindow, openBlockedDialog, openTargetPicker } = overlays;
 
   const refreshAfterMutation = useCallback(
     (taskId: string, knownParentId?: string | null) => {
@@ -92,20 +88,15 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     [queryClient],
   );
 
-  const openActionWindow = useCallback((state: PendingWindowState) => {
-    setWindowError(null);
-    setWindowState(state);
-  }, []);
-
   /** Общий контекст выполнения быстрых переходов и действий канбана. */
   const execCtx = useMemo(
     () => ({
       loadDetail,
-      openWindow: openActionWindow,
-      openBlockedDialog: setBlockedDialog,
+      openWindow,
+      openBlockedDialog,
       refresh: refreshAfterMutation,
     }),
-    [loadDetail, openActionWindow, refreshAfterMutation],
+    [loadDetail, openWindow, openBlockedDialog, refreshAfterMutation],
   );
 
   /** Выполнить переход к конкретной стадии (используется DnD). */
@@ -146,7 +137,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         return;
       }
       if (candidates.length > 1) {
-        setTargetPicker({
+        openTargetPicker({
           task,
           stages: candidates,
           index: vars.index,
@@ -157,7 +148,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       }
       void executeStageMove(task, candidates[0]!.id, vars.index, opts, vars.fromStageId);
     },
-    [columns, executeStageMove],
+    [columns, executeStageMove, openTargetPicker],
   );
 
   /** Нажатие встроенной главной кнопки-действия на карточке канбана (#438). */
@@ -203,29 +194,21 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     [busyTaskId, execCtx],
   );
 
-  const closeWindow = () => {
-    if (windowState?.kind === 'transition' && windowState.dnd) {
-      windowState.dnd.onError();
-      windowState.dnd.onSettled();
-    }
-    setWindowState(null);
-    setWindowError(null);
-  };
-
   const submitWindow = async (body: ExecuteTransitionBody | ExecuteActionBody) => {
+    const windowState = overlays.windowState;
     if (!windowState || windowSubmitting) return;
     setWindowSubmitting(true);
-    setWindowError(null);
+    overlays.setWindowError(null);
     try {
       await submitKanbanWindowRequest(windowState, body);
       refreshAfterMutation(windowState.task.id, windowState.task.parentId);
-      setWindowState(null);
+      overlays.clearWindow();
     } catch (error) {
       // «Вернуться и заполнить» при пустом сегменте номера — без тоста (#1452).
       if (isNumberConfirmCancelled(error)) return;
       const winErr = transitionWindowError(error);
       if (winErr) {
-        setWindowError(winErr);
+        overlays.setWindowError(winErr);
       } else if (!toastStepFailure(error)) {
         toast.error(transitionErrorText(error));
       }
@@ -234,15 +217,8 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     }
   };
 
-  const closeBlockedDialog = () => {
-    if (blockedDialog?.dnd) {
-      blockedDialog.dnd.onError();
-      blockedDialog.dnd.onSettled();
-    }
-    setBlockedDialog(null);
-  };
-
   const overrideBlocked = async (vars: { override?: boolean; reason?: string }) => {
+    const blockedDialog = overlays.blockedDialog;
     if (!blockedDialog || blockedSubmitting) return;
     setBlockedSubmitting(true);
     try {
@@ -252,7 +228,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       );
       blockedDialog.dnd?.onSettled();
       refreshAfterMutation(blockedDialog.task.id, blockedDialog.task.parentId);
-      setBlockedDialog(null);
+      overlays.clearBlockedDialog();
     } catch (error) {
       toastApiError(error);
     } finally {
@@ -260,36 +236,37 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     }
   };
 
-  const cancelTargetPicker = () => {
-    if (!targetPicker) return;
-    targetPicker.dnd.onError();
-    targetPicker.dnd.onSettled();
-    setTargetPicker(null);
-  };
   const pickTargetStage = (picked: TargetPickerState, stageId: string) => {
-    setTargetPicker(null);
+    overlays.clearTargetPicker();
     void executeStageMove(picked.task, stageId, picked.index, picked.dnd, picked.fromStageId);
   };
   const handleOpenTask = (id: string) => openCard({ kind: 'task', id });
 
   const dialogs = (
     <KanbanActionOverlays
-      windowState={windowState}
+      windowState={overlays.windowState}
       windowSubmitting={windowSubmitting}
-      windowError={windowError}
-      blockedDialog={blockedDialog}
+      windowError={overlays.windowError}
+      blockedDialog={overlays.blockedDialog}
       blockedSubmitting={blockedSubmitting}
-      targetPicker={targetPicker}
+      targetPicker={overlays.targetPicker}
       definitions={definitions ?? []}
-      onCloseWindow={closeWindow}
+      onCloseWindow={overlays.closeWindow}
       onSubmitWindow={(body) => void submitWindow(body)}
-      onCloseBlockedDialog={closeBlockedDialog}
+      onCloseBlockedDialog={overlays.closeBlockedDialog}
       onOverrideBlocked={(vars) => void overrideBlocked(vars)}
-      onCancelTargetPicker={cancelTargetPicker}
+      onCancelTargetPicker={overlays.cancelTargetPicker}
       onPickTargetStage={pickTargetStage}
       onOpenTask={handleOpenTask}
     />
   );
 
-  return { busyTaskId, handleBoardMove, runPrimaryAction, runSecondaryAction, dialogs };
+  return {
+    busyTaskId,
+    hasActiveOverlay: overlays.hasActiveOverlay,
+    handleBoardMove,
+    runPrimaryAction,
+    runSecondaryAction,
+    dialogs,
+  };
 }

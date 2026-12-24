@@ -204,6 +204,7 @@ export class ReportsMediaService {
       canEdit: access.canEdit,
       canShare: access.canShare,
       canDelete: access.canDelete,
+      ...(access.canShare ? { sharesCount: report.shares.length } : {}),
       updatedAt: report.updatedAt.toISOString(),
     };
   }

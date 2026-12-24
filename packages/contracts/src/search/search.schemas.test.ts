@@ -224,14 +224,27 @@ describe('searchResponseSchema', () => {
     }
   });
 
-  it('фасеты не принимают неизвестный тип', () => {
+  it('фасеты принимают file и отклоняют неизвестный тип', () => {
+    expect(
+      searchResponseSchema.safeParse({
+        items: [],
+        nextCursor: null,
+        total: 1,
+        totalCapped: false,
+        facets: { types: { file: 1 } },
+        hint: null,
+        mode: 'instant',
+        semanticAvailable: false,
+        tookMs: 1,
+      }).success,
+    ).toBe(true);
     expect(
       searchResponseSchema.safeParse({
         items: [],
         nextCursor: null,
         total: 0,
         totalCapped: false,
-        facets: { types: { file: 1 } },
+        facets: { types: { unknown_entity: 1 } },
         hint: null,
         mode: 'instant',
         semanticAvailable: false,

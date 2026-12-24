@@ -267,7 +267,10 @@ export class TaskFormulaService {
       });
     }
     // BIZ-08: синхронная материализация формул привязки типа в той же транзакции PATCH.
-    await this.recalcWriter.materializeBindings?.(tx, actorId, taskId, { includeActor: true });
+    await this.recalcWriter.materializeBindings?.(tx, actorId, taskId, {
+      includeActor: true,
+      depth: sourceDepth + 1,
+    });
   }
 
   /**
@@ -306,6 +309,7 @@ export class TaskFormulaService {
     // BIZ-08: материализуем формулы привязки задачи после изменения её полей/контекста.
     await this.recalcWriter.materializeBindings?.(tx, actorId, taskId, {
       includeActor: opts.includeActorForOwnHost === true,
+      depth,
     });
     // Зависимые задачи ТОГО ЖЕ модуля (формула ребёнка «Родитель · Поле»,
     // системные поля родителя): их строки пишет tasks — I3 не нарушается.
@@ -324,7 +328,7 @@ export class TaskFormulaService {
     tx: TransactionClient,
     actorId: string | null,
     taskId: string,
-    opts?: { placeId?: string | null; includeActor?: boolean },
+    opts?: { placeId?: string | null; includeActor?: boolean; depth?: number },
   ): Promise<void> {
     return this.recalcWriter.materializeBindings?.(tx, actorId, taskId, opts) ?? Promise.resolve();
   }

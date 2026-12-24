@@ -14,7 +14,10 @@ import type {
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   FILE_OBJECT_READER,
@@ -100,8 +103,11 @@ export class TasksQueryService {
     @Optional() private readonly signedUrls?: SignedUrlService,
   ) {}
 
-  viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
-    return this.viewers.resolve(user);
+  viewer(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    opts?: { freshProjects?: boolean },
+  ): Promise<Viewer> {
+    return this.viewers.resolve(user, opts);
   }
 
   /** Ссылки проектов задач для смотрящего (#1794): видимые проекты с шифром,
@@ -120,12 +126,18 @@ export class TasksQueryService {
     return new Map(refs.map((ref) => [ref.id, ref]));
   }
 
-  /** Задача, видимая пользователю, или 404 (чужое = «не найдено», без утечки). */
-  async visibleRow(user: Pick<AuthUser, 'id' | 'permissions'>, id: string) {
-    const viewer = await this.viewer(user);
+  /** Задача, видимая пользователю, или 404 (чужое = «не найдено», без утечки; поддерживает `tx` и предвычисленный `viewer`). */
+  async visibleRow(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    id: string,
+    tx?: TransactionClient,
+    preResolvedViewer?: Viewer,
+  ) {
+    const viewer = preResolvedViewer ?? (await this.viewer(user));
     const row = await this.repo.findOne(
       { AND: [{ id }, visibleTasksWhere(viewer, 'all')] },
       user.id,
+      tx,
     );
     if (!row) throw DomainException.notFound('Task not found');
     return row;
@@ -136,14 +148,16 @@ export class TasksQueryService {
     return this.reads.subtreeIds(id);
   }
 
-  /** Видимые пользователю id из набора — ОДНИМ запросом (#632, Р7). */
+  /** Видимые пользователю id из набора — ОДНИМ запросом (#632, Р7; поддерживает `tx` и предвычисленный `viewer`). */
   async visibleIdsAmong(
     user: Pick<AuthUser, 'id' | 'permissions'>,
     ids: readonly string[],
+    tx?: TransactionClient,
+    preResolvedViewer?: Viewer,
   ): Promise<string[]> {
     if (ids.length === 0) return [];
-    const viewer = await this.viewer(user);
-    return this.reads.visibleIdsAmong([...ids], visibleTasksWhere(viewer, 'all'));
+    const viewer = preResolvedViewer ?? (await this.viewer(user));
+    return this.reads.visibleIdsAmong([...ids], visibleTasksWhere(viewer, 'all'), tx);
   }
 
   async list(user: AuthUser, q: ListTasksQuery): Promise<Paginated<TaskListItem>> {

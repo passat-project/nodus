@@ -160,11 +160,17 @@ export function LetterCard({ letterId }: { letterId: string }) {
   }
 
   const onJoin = () => join.mutate(undefined, { onSuccess: activateChat });
+  const onConfirmSpam = () => {
+    setSpamOpen(false);
+    closeCard();
+    deleteSpam.mutate(letter.id);
+  };
 
   if (isMobile) {
     return (
       <>
         <MobileLetterCard
+          key={letter.id}
           letter={letter}
           conversation={conversation}
           joining={join.isPending}
@@ -174,14 +180,11 @@ export function LetterCard({ letterId }: { letterId: string }) {
           branch={branch}
         />
         <LetterCardDialogs
+          key={`dialogs:${letter.id}`}
           letterId={letter.id}
           spamOpen={spamOpen}
           onSpamOpenChange={setSpamOpen}
-          onConfirmSpam={() => {
-            setSpamOpen(false);
-            closeCard();
-            deleteSpam.mutate(letter.id);
-          }}
+          onConfirmSpam={onConfirmSpam}
           inviteOpen={inviteOpen}
           onInviteOpenChange={setInviteOpen}
         />
@@ -252,6 +255,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
 
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <LetterSideTabs
+            key={letter.id}
             letter={letter}
             host={tabHost}
             sourceTabs={sourceTabs}
@@ -308,14 +312,11 @@ export function LetterCard({ letterId }: { letterId: string }) {
       </div>
 
       <LetterCardDialogs
+        key={letter.id}
         letterId={letter.id}
         spamOpen={spamOpen}
         onSpamOpenChange={setSpamOpen}
-        onConfirmSpam={() => {
-          setSpamOpen(false);
-          closeCard();
-          deleteSpam.mutate(letter.id);
-        }}
+        onConfirmSpam={onConfirmSpam}
         inviteOpen={inviteOpen}
         onInviteOpenChange={setInviteOpen}
       />

@@ -142,30 +142,71 @@ export class TimeEntriesRepository {
     });
   }
 
+  /** Открытые таймеры по конкретной задаче (для проверки доступа после правки задачи). */
+  findOpenTimersByTask(taskId: string) {
+    return this.prisma.timeEntry.findMany({
+      where: { taskId, method: 'timer', endedAt: null },
+      select: { taskId: true, userId: true },
+    });
+  }
+
+  /** Открытые таймеры по задачам проекта (опционально ограниченные списком пользователей). */
+  findOpenTimersByProject(projectId: string, userIds?: readonly string[]) {
+    if (userIds && userIds.length === 0) return Promise.resolve([]);
+    return this.prisma.timeEntry.findMany({
+      where: {
+        method: 'timer',
+        endedAt: null,
+        task: { projectId },
+        ...(userIds ? { userId: { in: [...userIds] } } : {}),
+      },
+      select: { taskId: true, userId: true },
+    });
+  }
+
   /** Пауза (#1049): сегмент досчитан в accumulatedSeconds вызывающим,
-   *  paused_at фиксирует момент остановки отсчёта. */
+   *  paused_at фиксирует момент остановки отсчёта. Опциональная ABA-сверка
+   *  `expected` исключает перезапись после промежуточного pause→resume. */
   async pauseTimer(
     tx: TransactionClient,
     id: string,
     pausedAt: Date,
     accumulatedSeconds: number,
+    expected?: { startedAt: Date; accumulatedSeconds: number },
   ): Promise<boolean> {
     // Гонка со stop/start другой задачи: закрытую запись паузить нельзя,
     // иначе журнал получит pausedAt уже после endedAt.
     const updated = await tx.timeEntry.updateMany({
-      where: { id, endedAt: null, pausedAt: null },
+      where: {
+        id,
+        endedAt: null,
+        pausedAt: null,
+        ...(expected
+          ? { startedAt: expected.startedAt, accumulatedSeconds: expected.accumulatedSeconds }
+          : {}),
+      },
       data: { pausedAt, accumulatedSeconds },
     });
     return updated.count === 1;
   }
 
   /** Продолжение (#1049): новый рабочий сегмент начинается с startedAt=now,
-   *  признак паузы снимается; накопленное прошлых сегментов не трогаем. */
-  async resumeTimer(tx: TransactionClient, id: string, startedAt: Date): Promise<boolean> {
+   *  признак паузы снимается; накопленное прошлых сегментов не трогаем.
+   *  Опциональная ABA-сверка `expected` защищает от промежуточного resume→pause. */
+  async resumeTimer(
+    tx: TransactionClient,
+    id: string,
+    startedAt: Date,
+    expected?: { pausedAt: Date },
+  ): Promise<boolean> {
     // Обновляем только живую paused-запись: проигрыш гонки stop не должен
     // перезаписывать startedAt закрытой записи.
     const updated = await tx.timeEntry.updateMany({
-      where: { id, endedAt: null, pausedAt: { not: null } },
+      where: {
+        id,
+        endedAt: null,
+        pausedAt: expected ? expected.pausedAt : { not: null },
+      },
       data: { pausedAt: null, startedAt },
     });
     return updated.count === 1;

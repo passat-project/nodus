@@ -145,7 +145,7 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
               view === 'kanban' ? (
                 <KanbanViewSettings viewKey="projects.kanban" defs={cardFields} />
               ) : (
-                <ViewSettings viewKey="projects.tasks" defs={listFields} />
+                <ViewSettings viewKey="projects.tasks" defs={listFields} supportsWrap={false} />
               )
             ) : undefined
           }

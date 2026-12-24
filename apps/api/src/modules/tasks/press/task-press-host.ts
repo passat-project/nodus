@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   customFieldIdOfKey,
   pressEntryResultOf,
@@ -35,6 +35,7 @@ import {
   type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TimeService } from '../time/time.service.js';
 import { TaskPressEvents } from './task-press-events.js';
@@ -74,17 +75,22 @@ export class TaskPressHost implements WorkflowPressHost {
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Inject(PROJECT_CHAT_READER) private readonly projectChat: ProjectChatReader,
     events: TaskPressEvents,
+    @Optional() private readonly projectRights?: TaskProjectRights,
   ) {
     this.events = events;
   }
 
-  /** Единый порядок блокировок (#434, В6; #541): проект → задача. Иначе правка
-   *  задачи и сдача отметки дают deadlock 40P01. */
+  /** Единый порядок блокировок (#434, В6; #541, W3-09): проект → задача. Если
+   *  проект задачи сменился между предварительным чтением и локом задачи — 409 retry. */
   async lockForPress(tx: TransactionClient, recordId: string): Promise<PressRecord> {
     const preliminary = await this.tasks.findWithParticipants(recordId, tx);
     if (preliminary.projectId) await this.projects.lockProject(tx, preliminary.projectId);
     await this.tasks.lock(tx, recordId);
-    return recordOf(await this.tasks.findWithParticipants(recordId, tx));
+    const fresh = await this.tasks.findWithParticipants(recordId, tx);
+    if (fresh.projectId !== preliminary.projectId && fresh.projectId !== null) {
+      throw DomainException.conflict('Task project changed, retry');
+    }
+    return recordOf(fresh);
   }
 
   async record(tx: TransactionClient, recordId: string): Promise<PressRecord | null> {
@@ -94,7 +100,11 @@ export class TaskPressHost implements WorkflowPressHost {
 
   async canManage(tx: TransactionClient, record: PressRecord, user: AuthUser): Promise<boolean> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
-    return taskAccess(actorRoles(task, user.id), user.permissions).canEdit;
+    const baseRoles = actorRoles(task, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, task.projectId, tx)
+      : baseRoles;
+    return taskAccess(roles, user.permissions).canEdit;
   }
 
   async sourcePeople(
@@ -105,11 +115,14 @@ export class TaskPressHost implements WorkflowPressHost {
     const task = await this.tasks.findWithParticipants(record.id, tx);
     switch (source.kind) {
       case 'coexecutors':
-        return this.roleIds(task, ['coexecutor']);
+        return this.activeRoleIds(tx, task, ['coexecutor']);
       case 'assignee_and_coexecutors':
-        return [task.assigneeId, ...this.roleIds(task, ['coexecutor'])];
+        return this.filterActivePreservingOrder(tx, [
+          task.assigneeId,
+          ...this.roleIds(task, ['coexecutor']),
+        ]);
       case 'role':
-        return this.roleIds(task, source.roles);
+        return this.activeRoleIds(tx, task, source.roles);
       case 'field':
         return this.fieldIds(tx, task, source.field);
       // «Сотрудники» и «Все сотрудники» — общие источники движка: порядок
@@ -121,9 +134,8 @@ export class TaskPressHost implements WorkflowPressHost {
   }
 
   /** Явные источники не должны притягивать людей, которые не видят задачу:
-   *  секретный проект — только участники проекта, конфиденциальная задача —
-   *  только её роли. Иначе push «Вам нужно сдать» раскрывает название и
-   *  создаёт вечный кворум из тех, кто карточку открыть не может. */
+   *  секретный проект — только участники проекта (чтение внутри `tx`, fail-closed, W3-17),
+   *  конфиденциальная задача — только её роли. */
   async visibleOnly(
     tx: TransactionClient,
     record: PressRecord,
@@ -137,13 +149,17 @@ export class TaskPressHost implements WorkflowPressHost {
     if (task.confidential) {
       allowed = allowed.filter((id) => taskRoles.has(id));
     }
-    if (task.projectId && (await this.projects.visibilityOf(task.projectId)) === 'secret') {
-      // Секретный проект: только реальные участники проекта. Роли задачи
-      // сами по себе не дают видимости после open→secret — бывшие участники
-      // не должны получить push и вечный кворум (#434, security).
-      const roster = await this.projectChat.roster(task.projectId);
-      const members = new Set(roster?.memberIds ?? []);
-      allowed = allowed.filter((id) => members.has(id));
+    if (task.projectId) {
+      const visibility = await this.projects.visibilityOf(task.projectId, tx);
+      if (visibility === 'secret') {
+        // Секретный проект: только реальные участники проекта в текущей транзакции (W3-17).
+        const roster = await this.projectChat.roster(task.projectId, tx);
+        const members = new Set(roster?.memberIds ?? []);
+        allowed = allowed.filter((id) => members.has(id));
+      } else if (visibility !== 'open') {
+        // Fail-closed: недоступный проект не пропускает посторонних в сбор.
+        allowed = [];
+      }
     }
     if (allowed.length !== userIds.length) {
       this.logger.warn(
@@ -177,17 +193,25 @@ export class TaskPressHost implements WorkflowPressHost {
     user: AuthUser,
     input: TransitionFormInput,
     form: TransitionForm,
+    existingTimeEntryId?: string | null,
   ): Promise<PressSubmitEffects> {
     const task = await this.tasks.findWithParticipants(record.id, tx);
-    const timeEntry =
-      input.time && form.sections.some((section) => section.kind === 'time')
-        ? await this.time.addManualInTx(
-            tx,
-            user.id,
-            { id: task.id, projectId: task.projectId },
-            input.time,
-          )
-        : null;
+    const hasTimeSection = form.sections.some((section) => section.kind === 'time');
+    let timeEntryId: string | null = existingTimeEntryId ?? null;
+    if (input.time && hasTimeSection) {
+      // При пересдаче после возврата (`returned`) заменяем прежнюю запись времени,
+      // чтобы не удваивать списанные трудозатраты (W3-16).
+      if (existingTimeEntryId) {
+        await this.time.removeInTx(tx, user.id, existingTimeEntryId);
+      }
+      const timeEntry = await this.time.addManualInTx(
+        tx,
+        user.id,
+        { id: task.id, projectId: task.projectId },
+        input.time,
+      );
+      timeEntryId = timeEntry.id;
+    }
     const result = pressEntryResultOf(input);
     let fileCount: number | null = null;
     if (result.messageIds.length > 0 || result.attachmentIds.length > 0) {
@@ -208,7 +232,7 @@ export class TaskPressHost implements WorkflowPressHost {
         return sum + (chosen > 0 ? chosen : snap.attachmentCount);
       }, 0);
     }
-    return { timeEntryId: timeEntry?.id ?? null, fileCount };
+    return { timeEntryId, fileCount };
   }
 
   /** Отзыв отметки снимает запись времени участника. */
@@ -219,6 +243,26 @@ export class TaskPressHost implements WorkflowPressHost {
     entry: { timeEntryId: string | null },
   ): Promise<void> {
     if (entry.timeEntryId) await this.time.removeInTx(tx, user.id, entry.timeEntryId);
+  }
+
+  /** Действующие сотрудники по ролям задачи с сохранением порядка (W3-16). */
+  private activeRoleIds(
+    tx: TransactionClient,
+    task: TaskRow,
+    roles: readonly WorkflowActorRole[],
+  ): Promise<string[]> {
+    return this.filterActivePreservingOrder(tx, this.roleIds(task, roles));
+  }
+
+  /** Оставляет только активных сотрудников в исходном порядке без дублей (W3-16). */
+  private async filterActivePreservingOrder(
+    tx: TransactionClient,
+    ids: readonly string[],
+  ): Promise<string[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const active = new Set(await this.users.filterActiveUserIds(unique, tx));
+    return unique.filter((id) => active.has(id));
   }
 
   private roleIds(task: TaskRow, roles: readonly WorkflowActorRole[]): string[] {

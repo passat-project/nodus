@@ -8,9 +8,10 @@ import { SearchFiltersPopover } from './search-filters-popover.js';
 import { SearchSortPopover } from './search-sort-popover.js';
 
 /**
- * Двухрядная полоса круглых пилюль-фильтров под строкой поиска в духе ClickUp (#1259, #1829):
- * - первый ряд — пилюли 7 источников (`role="checkbox"`) с иконками и компактными фасетами;
- *   при нехватке ширины переносятся на следующую строку без горизонтального скролла и обрезки;
+ * Двухрядная полоса круглых пилюль-фильтров под строкой поиска в духе ClickUp (#1259, #1829, #1833):
+ * - первый ряд — пилюли 8 источников (`role="checkbox"`, включая «Файлы») с иконками и
+ *   компактными фасетами; при нехватке ширины переносятся на следующую строку без
+ *   горизонтального скролла и обрезки;
  * - второй ряд — выпадающие пилюли «Фильтры» (Проект + Период) и «Сортировка»: всегда видны
  *   целиком, даже с бейджем активных фильтров и подписью «Сначала новые»;
  * - одинаковые `font-medium` и `border` (1px) в обычном и активном состояниях — клик по
@@ -25,7 +26,7 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
     <div
       role="toolbar"
       aria-label={ui.search.filters.panel}
-      className="flex shrink-0 flex-col gap-1.5 border-b border-border/70 px-5 pb-3"
+      className="flex shrink-0 flex-col gap-1.5 overflow-x-hidden border-b border-border/70 px-4 pb-3 md:px-5"
     >
       <div className="flex flex-wrap items-center gap-1.5">
         {SEARCH_TYPE_ORDER.map((type) => {
@@ -67,6 +68,7 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
         })}
       </div>
 
+      {/* Отдельный второй ряд гарантирует, что «Фильтры» и «Сортировка» видны целиком (#1829). */}
       <div className="flex items-center gap-1.5">
         <SearchFiltersPopover />
         <SearchSortPopover />

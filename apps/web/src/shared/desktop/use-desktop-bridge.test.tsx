@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./desktop-bridge.js', () => ({
   isDesktopShell: () => true,
+  desktopSetSuppressPopupsOnBusy: vi.fn(() => Promise.resolve()),
   bindDesktopShellEvents: (handlers: typeof h.handlers) => {
     h.handlers = handlers;
     return () => {};

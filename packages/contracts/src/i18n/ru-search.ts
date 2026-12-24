@@ -6,12 +6,12 @@
  */
 export const searchStrings = {
   title: 'Поиск',
-  placeholder: 'Поиск по порталу: задачи, письма, сообщения, проекты, база знаний, сотрудники',
+  placeholder: 'Поиск по порталу: задачи, письма, чаты, проекты, файлы, база знаний',
   clear: 'Очистить запрос',
   close: 'Закрыть поиск',
   recent: 'Недавние запросы',
   startHint: 'Начните вводить запрос — поиск идёт по всему порталу',
-  startSubhint: 'Задачи, письма, сообщения, проекты, база знаний и сотрудники',
+  startSubhint: 'Задачи, письма, сообщения, проекты, файлы, база знаний и сотрудники',
   types: {
     task: 'Задачи',
     letter: 'Письма',
@@ -20,6 +20,7 @@ export const searchStrings = {
     project_node: 'Папки',
     employee: 'Сотрудники',
     kb_page: 'База знаний',
+    file: 'Файлы',
   },
   matchSimilar: 'похоже на',
   mode: {
@@ -82,4 +83,8 @@ export const searchStrings = {
   retry: 'Повторить',
   messageInTaskChat: 'чат задачи',
   messageInLetterChat: 'чат письма',
+  contextTask: 'Задача',
+  contextLetter: 'Письмо',
+  openFileSource: 'Перейти к источнику',
+  fileOpenError: 'Не удалось открыть файл',
 } as const;

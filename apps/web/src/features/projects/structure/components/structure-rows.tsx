@@ -1,20 +1,21 @@
-import { ChevronRight } from 'lucide-react';
 import { memo, type CSSProperties } from 'react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { attributeRefs } from '../../../../shared/views/attribute-fields.js';
 import { uiPx } from '../../../../shared/ui/ui-scale.js';
-import { NO_NODE_DROP_ID } from '../lib/use-structure-dnd.js';
 import {
   BranchButton,
   InsertLine,
   LeadingCell,
   nodeCell,
   rowBase,
+  structureRowHeightClass,
   taskCell,
 } from './structure-cells.js';
+import { StructureNoNodeRowView, StructureRowCell } from './structure-row-cell.js';
+
+export { StructureNoNodeRowView };
 import {
   sameNodeRowProps,
   sameTaskRowProps,
@@ -57,6 +58,8 @@ function StructureNodeRowInner({
   grid,
   showSelection,
   readOnly,
+  wrapText = false,
+  stickyLayout,
   projectId,
   onRunFolderAction,
 }: StructureNodeRowProps) {
@@ -67,6 +70,7 @@ function StructureNodeRowInner({
   });
   const drop = useDroppable({ id: `node:${row.node.id}` });
   const style: CSSProperties = { gridTemplateColumns: grid.templateColumns };
+  const stickyActive = stickyLayout?.active ?? false;
 
   return (
     <StructureContextMenu
@@ -106,6 +110,7 @@ function StructureNodeRowInner({
         style={style}
         className={cn(
           rowBase,
+          structureRowHeightClass(wrapText),
           'bg-muted/25 hover:bg-accent/30',
           !readOnly && 'cursor-grab',
           active && 'bg-accent/30 ring-1 ring-ring/20 ring-inset',
@@ -121,42 +126,54 @@ function StructureNodeRowInner({
           onToggleSelected={onToggleSelected}
           items={items}
           showSelection={showSelection}
+          sticky={stickyActive}
+          surface="muted-row"
         />
-        {fields.map((field) => (
-          <span
-            key={field.id}
-            role="cell"
-            data-cell-field={field.id}
-            className="flex min-w-0 items-center gap-2 overflow-hidden"
-            style={field.id === 'name' ? { paddingLeft: row.depth * INDENT } : undefined}
-          >
-            {field.id === 'name' ? (
-              <>
-                {row.hasChildren ? (
-                  <BranchButton collapsed={collapsed} onToggle={onToggle} />
-                ) : (
-                  <span className="size-5 shrink-0" />
-                )}
-                {nodeCell(row, field.id, kind, attributes, refs)}
-                {collapsed && row.descendantCount > 0 ? (
-                  <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                    +{row.descendantCount}
-                  </span>
-                ) : null}
-                {!readOnly && projectId && onRunFolderAction && (kind?.actions?.length ?? 0) > 0 ? (
-                  <FolderRowActionSplit
-                    projectId={projectId}
-                    node={row.node}
-                    kindActions={kind!.actions ?? []}
-                    onRunFolderAction={onRunFolderAction}
-                  />
-                ) : null}
-              </>
-            ) : (
-              nodeCell(row, field.id, kind, attributes, refs)
-            )}
-          </span>
-        ))}
+        {fields.map((field) => {
+          const stickyLeft = stickyActive ? stickyLayout?.leftById[field.id] : undefined;
+          const isLastSticky = stickyLeft !== undefined && stickyLayout?.lastPinnedId === field.id;
+          return (
+            <StructureRowCell
+              key={field.id}
+              fieldId={field.id}
+              stickyLeft={stickyLeft}
+              showDivider={isLastSticky && Boolean(stickyLayout?.showDivider)}
+              surface="muted-row"
+              selected={selected}
+              wrapText={wrapText}
+              indentPx={field.id === 'name' ? row.depth * INDENT : undefined}
+            >
+              {field.id === 'name' ? (
+                <>
+                  {row.hasChildren ? (
+                    <BranchButton collapsed={collapsed} onToggle={onToggle} />
+                  ) : (
+                    <span className="size-5 shrink-0" />
+                  )}
+                  {nodeCell(row, field.id, kind, attributes, refs)}
+                  {collapsed && row.descendantCount > 0 ? (
+                    <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                      +{row.descendantCount}
+                    </span>
+                  ) : null}
+                  {!readOnly &&
+                  projectId &&
+                  onRunFolderAction &&
+                  (kind?.actions?.length ?? 0) > 0 ? (
+                    <FolderRowActionSplit
+                      projectId={projectId}
+                      node={row.node}
+                      kindActions={kind!.actions ?? []}
+                      onRunFolderAction={onRunFolderAction}
+                    />
+                  ) : null}
+                </>
+              ) : (
+                nodeCell(row, field.id, kind, attributes, refs)
+              )}
+            </StructureRowCell>
+          );
+        })}
       </div>
     </StructureContextMenu>
   );
@@ -177,6 +194,8 @@ function StructureTaskRowInner({
   grid,
   showSelection,
   readOnly,
+  wrapText = false,
+  stickyLayout,
 }: StructureTaskRowProps) {
   const drag = useDraggable({
     id: `task:${row.task.id}`,
@@ -187,6 +206,7 @@ function StructureTaskRowInner({
   // несколько: ссылочные атрибуты и списки).
   const taskRefs = attributeRefs(row.task);
   const style: CSSProperties = { gridTemplateColumns: grid.templateColumns };
+  const stickyActive = stickyLayout?.active ?? false;
   return (
     <StructureContextMenu items={items}>
       <div
@@ -206,6 +226,7 @@ function StructureTaskRowInner({
         style={style}
         className={cn(
           rowBase,
+          structureRowHeightClass(wrapText),
           'cursor-pointer hover:bg-accent/40',
           selected && 'bg-accent/50',
           isDragging && 'opacity-40',
@@ -216,76 +237,45 @@ function StructureTaskRowInner({
           onToggleSelected={onToggleSelected}
           items={items}
           showSelection={showSelection}
+          sticky={stickyActive}
+          surface="row"
         />
-        {fields.map((field) => (
-          <span
-            key={field.id}
-            role="cell"
-            data-cell-field={field.id}
-            className="flex min-w-0 items-center gap-2 overflow-hidden"
-            style={field.id === 'name' ? { paddingLeft: row.depth * INDENT } : undefined}
-          >
-            {field.id === 'name' ? (
-              <>
-                {row.hasChildren ? (
-                  <BranchButton collapsed={collapsed} onToggle={onToggle} />
-                ) : (
-                  <span className="size-5 shrink-0" />
-                )}
-                {taskCell(row.task, field.id, attributes, taskRefs)}
-                {collapsed && row.descendantCount > 0 ? (
-                  <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                    +{row.descendantCount}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              taskCell(row.task, field.id, attributes, taskRefs)
-            )}
-          </span>
-        ))}
+        {fields.map((field) => {
+          const stickyLeft = stickyActive ? stickyLayout?.leftById[field.id] : undefined;
+          const isLastSticky = stickyLeft !== undefined && stickyLayout?.lastPinnedId === field.id;
+          return (
+            <StructureRowCell
+              key={field.id}
+              fieldId={field.id}
+              stickyLeft={stickyLeft}
+              showDivider={isLastSticky && Boolean(stickyLayout?.showDivider)}
+              surface="row"
+              selected={selected}
+              wrapText={wrapText}
+              indentPx={field.id === 'name' ? row.depth * INDENT : undefined}
+            >
+              {field.id === 'name' ? (
+                <>
+                  {row.hasChildren ? (
+                    <BranchButton collapsed={collapsed} onToggle={onToggle} />
+                  ) : (
+                    <span className="size-5 shrink-0" />
+                  )}
+                  {taskCell(row.task, field.id, attributes, taskRefs)}
+                  {collapsed && row.descendantCount > 0 ? (
+                    <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                      +{row.descendantCount}
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                taskCell(row.task, field.id, attributes, taskRefs)
+              )}
+            </StructureRowCell>
+          );
+        })}
       </div>
     </StructureContextMenu>
-  );
-}
-
-/** Секция «Без узла» внизу дерева: заголовок + droppable-полоса для задач. */
-export function StructureNoNodeRowView({
-  count,
-  dropActive,
-  collapsed,
-  onToggle,
-}: {
-  count: number;
-  dropActive: boolean;
-  collapsed: boolean;
-  onToggle: () => void;
-}) {
-  const drop = useDroppable({ id: NO_NODE_DROP_ID });
-  return (
-    <div
-      ref={drop.setNodeRef}
-      className={cn(
-        'flex h-10 w-max min-w-full items-center gap-2 border-b border-border/60 bg-muted/40 px-4 text-muted-foreground transition-colors',
-        dropActive && 'bg-accent/60 ring-1 ring-ring/40 ring-inset',
-      )}
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={!collapsed}
-        aria-label={collapsed ? ui.tasks.expandBranch : ui.tasks.collapseBranch}
-        className="flex size-5 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ChevronRight
-          className={cn('size-3.5 transition-transform', !collapsed && 'rotate-90')}
-          strokeWidth={1.75}
-        />
-      </button>
-      <span className="text-sm font-medium text-foreground">{ui.structure.noNodeSection}</span>
-      <span className="font-mono text-label-sm tabular-nums">{count}</span>
-      <span className="truncate text-label-sm">{ui.structure.noNodeHint}</span>
-    </div>
   );
 }
 

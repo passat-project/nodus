@@ -26,9 +26,11 @@ import {
 } from '../../workflows/ports/workflow-step-inputs.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
+import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
 
 /** Тип стандартного поля окна — для материализации формулы-префилла (Р12). */
@@ -74,6 +76,8 @@ export class TaskTransitionsService {
     private readonly events: EventBus,
     private readonly logger: PinoLogger,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() private readonly tasksRepo?: TasksRepository,
   ) {
     this.logger.setContext(TaskTransitionsService.name);
   }
@@ -214,9 +218,12 @@ export class TaskTransitionsService {
   ): Promise<ExecuteTransitionResult> {
     const row = await this.query.visibleRow(user, taskId);
     // Новый ответственный из окна — только если актор вправе править поля
-    // (как PATCH: сначала право, потом проверка пользователя — иначе ответ
-    // «нет такого пользователя» стал бы оракулом для наблюдателя).
-    const access = taskAccess(actorRoles(row, user.id), user.permissions);
+    // (с учётом руководства проекта `projectRights`, W3-14; сначала право, потом проверка пользователя).
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    const access = taskAccess(roles, user.permissions);
     const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     let assignedNumbers: { fieldId: string; display: string }[] | undefined;
@@ -257,7 +264,17 @@ export class TaskTransitionsService {
     body: ExecuteActionBody,
   ): Promise<ExecuteTransitionResult> {
     const row = await this.query.visibleRow(user, taskId);
+    // Проверяем нового ответственного с учётом прав руководства проекта (W3-14, W3-15).
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    const access = taskAccess(roles, user.permissions);
+    const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
+    if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     const transitions = await this.txRunner.runRetryable(async (tx) => {
+      // Канонический порядок блокировок (W3-09): проект → задача.
+      if (row.projectId) await this.projects.lockProject(tx, row.projectId);
       const pressed = await this.engine.pressAction(tx, taskId, 'task', user, actionId, {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),
@@ -266,15 +283,17 @@ export class TaskTransitionsService {
           ? { confirmEmptyNumberParts: body.confirmEmptyNumberParts }
           : {}),
       });
+      // Читаем свежую задачу ПОСЛЕ шагов действия для актуальной аудитории и номера (W3-15).
+      const fresh = this.tasksRepo ? await this.tasksRepo.findWithParticipants(taskId, tx) : row;
       // Журнал и лента задачи видят нажатие как событие (I3): статус тот же,
       // поэтому отдельное событие, а не stage_changed.
-      const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
+      const audience = await filterActiveTaskAudience(this.projects, fresh, audienceIds(fresh), tx);
       await this.events.emit(
         tx,
         TASK_EVENTS.ACTION_PRESSED,
         {
           taskId,
-          number: row.number,
+          number: fresh.number,
           audience,
           actionId,
           actionName: pressed.actionName,

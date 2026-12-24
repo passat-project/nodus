@@ -76,7 +76,10 @@ describe('ChecklistService: сериализация мутаций под lockT
   };
   const user = { id: 'u1', permissions: [] } as never;
 
-  function setup() {
+  function setup(opts?: {
+    projectRights?: { supplement: ReturnType<typeof vi.fn> };
+    freshRoster?: Record<string, unknown>;
+  }) {
     const calls: string[] = [];
     const repo = {
       lockTask: vi.fn().mockImplementation(async () => {
@@ -100,13 +103,24 @@ describe('ChecklistService: сериализация мутаций под lockT
       }),
       recount: vi.fn().mockResolvedValue({ total: 1, done: 1 }),
     };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const tasksRepo = opts?.freshRoster
+      ? { findLiveRoster: vi.fn().mockResolvedValue(opts.freshRoster) }
+      : undefined;
     const service = new ChecklistService(
       { run: (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
-      { emit: vi.fn().mockResolvedValue(undefined) } as never,
-      { visibleRow: vi.fn().mockResolvedValue(row) } as never,
+      eventBus as never,
+      {
+        visibleRow: vi
+          .fn()
+          .mockResolvedValue({ ...row, projectId: 'p1', systemState: 'in_progress' }),
+      } as never,
       repo as never,
+      undefined,
+      opts?.projectRights as never,
+      tasksRepo as never,
     );
-    return { service, calls };
+    return { service, calls, eventBus, tasksRepo };
   }
 
   it('берёт lockTask в начале add, update и remove', async () => {
@@ -121,5 +135,36 @@ describe('ChecklistService: сериализация мутаций под lockT
     const r = setup();
     await r.service.remove(user, 'task-1', 'i1');
     expect(r.calls.slice(0, 2)).toEqual(['lockTask', 'remove']);
+  });
+
+  it('учитывает TaskProjectRights.supplement и считает audience в recount по свежей строке tx (W3-14/W3-04)', async () => {
+    const projectRights = {
+      supplement: vi.fn(async (roles: Set<string>) => {
+        roles.add('creator');
+        return roles;
+      }),
+    };
+    const freshRoster = {
+      id: 'task-1',
+      number: 1,
+      projectId: 'p1',
+      systemState: 'in_progress',
+      creatorId: 'u1',
+      assigneeId: 'u2-fresh',
+      participants: [{ userId: 'u3-fresh', role: 'coexecutor' }],
+    };
+    const { service, eventBus, tasksRepo } = setup({ projectRights, freshRoster });
+    const manager = { id: 'pm', permissions: [] } as never;
+
+    await service.add(manager, 'task-1', { text: 'Пункт РП' });
+
+    expect(projectRights.supplement).toHaveBeenCalledWith(expect.any(Set), 'pm', 'p1');
+    expect(tasksRepo?.findLiveRoster).toHaveBeenCalledWith('task-1', {});
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      expect.anything(),
+      expect.objectContaining({ audience: ['u1', 'u2-fresh', 'u3-fresh'] }),
+      expect.anything(),
+    );
   });
 });

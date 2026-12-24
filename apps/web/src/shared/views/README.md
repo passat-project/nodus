@@ -32,3 +32,23 @@
     — полноширинная мобильная шторка фильтров (`< 768px`, цели ≥ 44px, вложенные листы с `overlay={false}`).
 - Реестры полей по сущностям: `task-filter-fields.ts`, `project-filter-fields.ts`,
   `use-letter-filter-defs.ts`, `employee-filter-fields.ts` и профильные модули в `features/*`.
+
+## Таблицы, колонки, скролл и закрепление (#937, #1490, #1836)
+
+- `data-table.tsx`, `data-table-header.tsx`, `data-table-row.tsx`, `data-table-groups.tsx` —
+  универсальная таблица журналов с внутренним листом `[data-table-sheet]` (`w-max min-w-full`),
+  группировкой, итогами, переносом текста (`wrapText`) и перестановкой колонок (`column-reorder.ts`).
+- `table-sticky.ts` — вычисление геометрии многоколоночного закрепления слева (`computeStickyColumnsLayout`,
+  `useStickyColumns`, `useTableScrollAndSticky`), единая связка с `useBoardEdgeScroll`
+  (`Shift + колесо`, автоскролл у края, боковые тени и кликабельные стрелки `EdgeHints`),
+  защита узкого экрана (`MIN_SCROLL_VIEWPORT_PX = 200px`, `overflowedIds` для приглушённой булавки).
+- `header-column-menu.tsx` — ячейка заголовка `HeaderFieldCell` (синяя булавка-индикатор,
+  сортировка, `ColumnResizer`) и ПКМ-меню колонки (`Закрепить слева` / `Открепить`,
+  `Подогнать ширину`, `Сбросить ширину колонок`, `Скрыть колонку`).
+- `column-resizer.tsx`, `use-table-column-layout.ts`, `use-fitted-columns.ts` — ресайз всех
+  колонок (включая последнюю) до `VIEW_FIELD_MAX_WIDTH = 1600`, плавный автоскролл у края окна,
+  `Shift + drag` (перераспределение ширины с соседом справа без роста общей ширины) и
+  Excel-автоподбор по двойному клику.
+- `view-store.ts`, `use-view-fields.ts`, `view-settings.tsx`, `views-session.ts` — пользовательский
+  персист настроек колонок (`nodus-views-v2:<userId>`, `pinned`, `width`, `order`, `tablePrefs.wrapText`),
+  шестерёнка с булавками закрепления, переносом текста и прилипшим футером сброса.

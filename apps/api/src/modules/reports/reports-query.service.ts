@@ -35,6 +35,7 @@ import {
   buildReportVisibilityWhere,
 } from './reports-access.service.js';
 import { ReportsMediaService, createEmptyReportDocument } from './reports-media.service.js';
+import { ReportsPersonalSeederService } from './reports-personal-seeder.service.js';
 import { ReportsRepository, type ReportRecord } from './reports.repository.js';
 
 /**
@@ -54,10 +55,15 @@ export class ReportsQueryService {
     @Optional()
     @Inject(PROJECT_TYPE_TAB_CLEANER)
     private readonly tabCleaner?: ProjectTypeTabCleaner,
+    @Optional()
+    private readonly personalSeeder?: ReportsPersonalSeederService,
   ) {}
 
   /** Возвращает дерево папок и доступных отчётов для вкладки `/reports`. */
   async getTree(section: ReportFolderSection, actor: AuthUser): Promise<ReportTreeResponse> {
+    if (section === 'personal' && this.personalSeeder) {
+      await this.personalSeeder.ensurePersonalDefaultReports(actor.id);
+    }
     const subjects = await this.access.resolveSubjects(actor);
     const favIds = await this.repo.favoriteReportIds(actor.id);
     const folderWhere =
@@ -232,13 +238,16 @@ function applyReportScopeToQuery(report: ReportRecord, query: WidgetQueryBody): 
   return { ...query, scopeContext };
 }
 
-/** Принудительно фиксирует `scopeContext` проектного отчёта (клиент не может подменить `projectId`). */
+/** Принудительно фиксирует `scopeContext` проектного и личного отчёта (клиент не может подменить рамку, I8). */
 function resolveEffectiveScope(
   report: ReportRecord,
   requested: DashboardScopeContext | undefined,
 ): DashboardScopeContext {
   if (report.section === 'project' && report.projectId) {
     return { kind: 'project', projectId: report.projectId };
+  }
+  if (report.scopeKind === 'personal') {
+    return { kind: 'personal' };
   }
   if (requested) return requested;
   if (report.scopeKind === 'portfolio' && report.portfolioId) {

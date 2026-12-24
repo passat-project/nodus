@@ -38,18 +38,18 @@ export function SearchSortPopover() {
           data-testid="search-sort-trigger"
           aria-expanded={open}
           className={cn(
-            'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
+            'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[12px] font-medium whitespace-nowrap transition-colors',
             isCustom || open
               ? 'border-primary/45 bg-primary/10 text-primary'
               : 'border-border/80 bg-transparent text-muted-foreground hover:border-input hover:bg-accent/50 hover:text-foreground',
           )}
         >
-          <ArrowUpDown className="size-3.5 shrink-0" aria-hidden />
+          <ArrowUpDown className="size-[0.7rem] shrink-0" aria-hidden />
           <span>{triggerLabel}</span>
         </button>
       </PopoverTrigger>
 
-      <PopoverContent align="start" className="w-[210px] rounded-[14px] p-1.5">
+      <PopoverContent align="end" className="w-[210px] rounded-[14px] p-1.5">
         <div className="flex flex-col gap-0.5">
           {SORT_OPTIONS.map(([value, label]) => (
             <button

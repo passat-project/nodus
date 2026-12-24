@@ -179,18 +179,18 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
     // связям. Без фильтра задача с `nodeId` узла проекта A, но `projectId`
     // проекта B попадала бы в агрегат папки A. Папка без проекта (аномалия
     // данных) выборки не имеет.
-    // Security (#437): хранимая ячейка папки видна всем участникам проекта —
-    // исключаем задачи ограниченных типов (`taskVisibility: 'restricted'`) наравне
-    // с конфиденциальными, чтобы приватные заявки не утекали через COUNT/SUM/FIRST.
+    // Security (#437, #469): хранимая ячейка папки видна всем участникам проекта —
+    // исключаем задачи всех непубличных типов (`restricted` или `access.view !== null`)
+    // наравне с конфиденциальными, чтобы приватные заявки не утекали через COUNT/SUM/FIRST.
     if (projectId === null) return [];
-    const restricted = await this.restrictedTypeIds();
+    const hiddenTypes = await this.nonPublicTypeIds();
     const rows = await (tx ?? this.prisma).task.findMany({
       where: {
         nodeId,
         projectId,
         deletedAt: null,
         confidential: false,
-        ...(restricted.length > 0 ? { typeId: { notIn: restricted } } : {}),
+        ...(hiddenTypes.length > 0 ? { typeId: { notIn: hiddenTypes } } : {}),
       },
       select: taskSelect,
       orderBy: [{ number: 'asc' }],
@@ -208,9 +208,7 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
     // папки виден всем участникам проекта — конфиденциальные задачи, задачи ограниченных
     // типов (`taskVisibility: 'restricted'`) и типов с ограниченным доступом (`access.view !== null`)
     // строго исключены, чтобы не утекать ни в строки, ни в SQL-итоги.
-    const hiddenTypes = this.catalog.nonPublicTaskTypeIds
-      ? await this.catalog.nonPublicTaskTypeIds()
-      : await this.restrictedTypeIds();
+    const hiddenTypes = await this.nonPublicTypeIds();
     const rows = await (tx ?? this.prisma).task.findMany({
       where: {
         nodeId,
@@ -308,7 +306,7 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
                 orderBy: [{ number: 'asc' }],
                 take,
               });
-        const restricted = linked.length > 0 ? new Set(await this.restrictedTypeIds()) : undefined;
+        const restricted = linked.length > 0 ? new Set(await this.nonPublicTypeIds()) : undefined;
         const capped = capSelection(linked.map((row) => toConditionRecord(row, restricted)));
         return {
           records: capped.records,
@@ -380,7 +378,7 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
         });
         break;
     }
-    const restricted = rows.length > 0 ? new Set(await this.restrictedTypeIds()) : undefined;
+    const restricted = rows.length > 0 ? new Set(await this.nonPublicTypeIds()) : undefined;
     return capSelection(rows.map((row) => toConditionRecord(row, restricted)));
   }
 
@@ -412,31 +410,29 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
   }
 
   /**
-   * Область выборки связанных записей (A7-1, #437).
+   * Область выборки связанных записей (A7-1, #437, #469).
+   * - При наличии актора (превью/вычисление от имени пользователя) — всегда
+   *   единая видимость `visibleTasksWhere` без раннего возврата `{}`.
    * - Свой проект без актора (фоновый пересчёт общей хранимой ячейки):
-   *   исключаем типы с `taskVisibility: 'restricted'`, чтобы чужие приватные
-   *   заявки не попадали в агрегаты открытого проекта.
-   * - При наличии актора (превью/вычисление от имени пользователя) и для
-   *   безпроектной задачи — единая видимость `visibleTasksWhere`.
+   *   исключаем все непубличные типы (`restricted` и `access.view !== null`),
+   *   чтобы чужие приватные заявки не попадали в агрегаты открытого проекта.
    * - Безпроектная задача без актора выборки не имеет (`null`).
    */
   private async selectionScope(
     projectId: string | null,
     actor: ProjectActor | undefined,
   ): Promise<Prisma.TaskWhereInput | null> {
-    if (projectId !== null) {
-      const restricted = await this.restrictedTypeIds();
-      if (restricted.length === 0) return {};
-      return actor
-        ? visibleTasksWhere(await this.viewers.resolve(actor), 'all')
-        : { typeId: { notIn: restricted } };
+    if (actor) {
+      return visibleTasksWhere(await this.viewers.resolve(actor), 'all');
     }
-    if (!actor) return null;
-    return visibleTasksWhere(await this.viewers.resolve(actor), 'all');
+    if (projectId === null) return null;
+    const hiddenTypes = await this.nonPublicTypeIds();
+    return hiddenTypes.length > 0 ? { typeId: { notIn: hiddenTypes } } : {};
   }
 
-  /** Типы задач с ограниченной видимостью (включая архивные, #437). */
-  private async restrictedTypeIds(): Promise<string[]> {
+  /** Непубличные типы задач (`restricted` или `access.view !== null`, включая архивные, #469). */
+  private async nonPublicTypeIds(): Promise<string[]> {
+    if (this.catalog.nonPublicTaskTypeIds) return this.catalog.nonPublicTaskTypeIds();
     return this.catalog.restrictedTaskTypeIds ? this.catalog.restrictedTaskTypeIds() : [];
   }
 
@@ -445,7 +441,7 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
     if (rows.length === 0) return [];
     const [stages, restrictedIds] = await Promise.all([
       this.catalog.stagesByIds([...new Set(rows.map((row) => row.stageId))]),
-      this.restrictedTypeIds(),
+      this.nonPublicTypeIds(),
     ]);
     const stageNames = new Map(stages.map((stage) => [stage.id, stage.name]));
     const restricted = new Set(restrictedIds);
@@ -457,7 +453,7 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
   private async toRecord(row: TaskRow): Promise<FormulaRecordData> {
     const [stages, restrictedIds] = await Promise.all([
       this.catalog.stagesByIds([row.stageId]),
-      this.restrictedTypeIds(),
+      this.nonPublicTypeIds(),
     ]);
     return this.build(row, stages[0]?.name ?? null, restrictedIds.includes(row.typeId));
   }

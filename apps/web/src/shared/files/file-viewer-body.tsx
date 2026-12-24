@@ -149,6 +149,7 @@ export function FileViewerBody({
           url={url}
           fileName={target.name}
           fit={fit}
+          initialPage={target.initialPage}
           onFailed={() => setPdfFailed(true)}
           onFullscreen={onFullscreen}
         />
@@ -193,6 +194,7 @@ export function FileViewerBody({
           url={pdfFallback}
           fileName={`${target.name}.pdf`}
           fit={fit}
+          initialPage={target.initialPage}
           onFailed={() => setPdfFailed(true)}
           onFullscreen={onFullscreen}
         />

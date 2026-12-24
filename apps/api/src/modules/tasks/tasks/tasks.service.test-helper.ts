@@ -73,12 +73,31 @@ export function setup(): TasksServiceFixture {
     }),
     findListRow: vi.fn().mockImplementation((id: string) => Promise.resolve({ id })),
     findLiveIdBySource: vi.fn().mockResolvedValue(null),
-    findWithParticipants: vi.fn().mockResolvedValue({
-      id: 'parent-1',
-      systemState: 'in_progress',
-      customFields: {},
-      projectId: null,
-      nodeId: null,
+    findWithParticipants: vi.fn().mockImplementation(async (id: string) => {
+      if (id === 't1')
+        return (
+          query.visibleRow.mock.results.at(-1)?.value ?? {
+            id: 't1',
+            number: 7,
+            title: 'T',
+            systemState: 'in_progress',
+            creatorId: 'alice',
+            assigneeId: 'bob',
+            parentId: 'deleted-parent',
+            projectId: null,
+            nodeId: null,
+            participants: [],
+            customFields: {},
+          }
+        );
+      return {
+        id: 'parent-1',
+        systemState: 'in_progress',
+        customFields: {},
+        projectId: null,
+        nodeId: null,
+        participants: [],
+      };
     }),
     lock: vi.fn(),
     lockTree: vi.fn(),

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { ROLE_MEMBERSHIP_READER } from '../../../core/ports/role-membership.port.js';
+import { TASK_CHAT_READER } from '../../tasks/ports/task-chat-reader.port.js';
 import { ChatFileAccess } from './chat-file-access.provider.js';
 import type { ChatFileConversationRow } from './chat-file-access.repository.js';
 
@@ -17,6 +19,9 @@ function setup(opts: {
   rows?: ChatFileConversationRow[];
   memberOf?: string[];
   claimed?: boolean;
+  taskCanView?: (taskId: string, actor: { id: string; permissions: readonly string[] }) => boolean;
+  permissions?: readonly string[];
+  useModuleRef?: boolean;
 }) {
   const memberSet = new Set(opts.memberOf ?? []);
   const defaultRows: ChatFileConversationRow[] = (opts.conversations ?? []).map((id) => ({
@@ -24,6 +29,7 @@ function setup(opts: {
     role: memberSet.has(id) ? 'member' : null,
     type: 'group',
     projectId: null,
+    taskId: null,
     entityClosed: false,
     permissions: null,
   }));
@@ -31,7 +37,39 @@ function setup(opts: {
     liveConversationsByFileId: vi.fn(async () => opts.rows ?? defaultRows),
     hasAnyClaimedAttachment: vi.fn(async () => opts.claimed ?? false),
   };
-  return { access: new ChatFileAccess(repo as never), repo };
+  const taskChat = opts.taskCanView
+    ? {
+        canView: vi.fn(
+          async (taskId: string, actor: { id: string; permissions: readonly string[] }) =>
+            opts.taskCanView!(taskId, actor),
+        ),
+      }
+    : undefined;
+  const roles =
+    opts.permissions !== undefined
+      ? { effectivePermissions: vi.fn(async () => [...opts.permissions!]) }
+      : undefined;
+  const moduleRef = opts.useModuleRef
+    ? {
+        get: vi.fn((token: unknown) => {
+          if (token === TASK_CHAT_READER) return taskChat;
+          if (token === ROLE_MEMBERSHIP_READER) return roles;
+          throw new Error('Unknown token');
+        }),
+      }
+    : undefined;
+  return {
+    access: new ChatFileAccess(
+      repo as never,
+      undefined,
+      opts.useModuleRef ? undefined : (taskChat as never),
+      opts.useModuleRef ? undefined : (roles as never),
+      moduleRef as never,
+    ),
+    repo,
+    taskChat,
+    roles,
+  };
 }
 
 describe('ChatFileAccess (#138, AUD-004, #1711)', () => {
@@ -179,5 +217,89 @@ describe('ChatFileAccess (#138, AUD-004, #1711)', () => {
       deny: true,
     });
     expect(repo.hasAnyClaimedAttachment).toHaveBeenCalledWith('file-1');
+  });
+
+  it('беседа задачи с canView=false закрывает доступ к вложению с deny=true (#1714)', async () => {
+    const { access, taskChat, roles } = setup({
+      rows: [
+        {
+          conversationId: 'task-conv-1',
+          role: 'member',
+          type: 'task',
+          projectId: 'p-secret',
+          taskId: 'task-1',
+          entityClosed: false,
+          permissions: null,
+        },
+      ],
+      taskCanView: () => false,
+      permissions: ['task.view'],
+    });
+    expect(await access.check('file-1', 'u1')).toEqual({
+      canView: false,
+      canEdit: false,
+      deny: true,
+    });
+    expect(roles?.effectivePermissions).toHaveBeenCalledWith('u1', undefined, { fresh: true });
+    expect(taskChat?.canView).toHaveBeenCalledWith('task-1', {
+      id: 'u1',
+      permissions: ['task.view'],
+    });
+  });
+
+  it('беседа задачи с canView=true сохраняет просмотр и правку (вкл. резолв через ModuleRef, #1714)', async () => {
+    const { access, taskChat } = setup({
+      rows: [
+        {
+          conversationId: 'task-conv-1',
+          role: 'member',
+          type: 'task',
+          projectId: 'p-1',
+          taskId: 'task-1',
+          entityClosed: false,
+          permissions: null,
+        },
+      ],
+      taskCanView: () => true,
+      permissions: ['task.view'],
+      useModuleRef: true,
+    });
+    expect(await access.check('file-1', 'u1')).toEqual({ canView: true, canEdit: true });
+    expect(taskChat?.canView).toHaveBeenCalledWith('task-1', {
+      id: 'u1',
+      permissions: ['task.view'],
+    });
+  });
+
+  it('файл в потерянной задаче (canView=false) и открытой группе → только чтение с immutable=true (#1714)', async () => {
+    const { access } = setup({
+      rows: [
+        {
+          conversationId: 'task-conv-1',
+          role: 'member',
+          type: 'task',
+          projectId: 'p-secret',
+          taskId: 'task-1',
+          entityClosed: false,
+          permissions: null,
+        },
+        {
+          conversationId: 'group-1',
+          role: 'member',
+          type: 'group',
+          projectId: null,
+          taskId: null,
+          entityClosed: false,
+          permissions: null,
+        },
+      ],
+      taskCanView: () => false,
+    });
+    expect(await access.check('file-1', 'u1')).toEqual({
+      canView: true,
+      canEdit: false,
+      deny: true,
+      immutable: true,
+    });
   });
 });

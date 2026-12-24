@@ -187,7 +187,7 @@ describe('TaskEditService.update: синхронный пересчёт форм
 
     expect(order).toEqual(['added', 'removed']);
     expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'bob');
-    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['alice'], USER);
+    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['alice', 'bob'], USER);
   });
 });
 

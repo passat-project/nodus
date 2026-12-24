@@ -216,4 +216,67 @@ describe('TasksStorageUsageContributor (#495)', () => {
 
     expect(list).toEqual([]);
   });
+
+  it('учитывает nonPublicTaskTypeIds из каталога: приватный тип даёт private_task и скрывает contextLabel (W3-25)', async () => {
+    const PRIVATE_TYPE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const PUBLIC_TYPE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const rows = [
+      makeAttachmentRow(FILE_1, {
+        id: 't-priv',
+        number: 77,
+        title: 'Секретная заявка',
+        typeId: PRIVATE_TYPE,
+        confidential: false,
+        projectId: OPEN_PROJECT,
+      }),
+      makeAttachmentRow(FILE_2, {
+        id: 't-pub',
+        number: 78,
+        title: 'Обычная задача',
+        typeId: PUBLIC_TYPE,
+        confidential: false,
+        projectId: OPEN_PROJECT,
+      }),
+    ];
+    const catalog = {
+      nonPublicTaskTypeIds: vi.fn(async () => [PRIVATE_TYPE]),
+    };
+    const contributor = new TasksStorageUsageContributor(
+      {
+        findAllByFileIdsForStorage: vi.fn(async () => rows),
+        collectAllForStorage: vi.fn(async () => rows),
+      } as unknown as TaskAttachmentsRepository,
+      {
+        knowledgeStates: vi.fn(async () => new Map([[OPEN_PROJECT, { visibility: 'open' }]])),
+      } as unknown as ProjectReader,
+      catalog as never,
+    );
+
+    const map = await contributor.inspectFileIds([FILE_1, FILE_2]);
+    expect(map.get(FILE_1)).toEqual({
+      fileId: FILE_1,
+      source: 'task',
+      contextId: null,
+      contextLabel: 'Задача',
+      locked: false,
+      confidential: true,
+      privacyDomains: ['private_task'],
+    });
+    expect(map.get(FILE_2)).toEqual({
+      fileId: FILE_2,
+      source: 'task',
+      contextId: 't-pub',
+      contextLabel: 'ПП-78 · Обычная задача',
+      locked: false,
+      confidential: false,
+    });
+
+    const all = await contributor.collectAll();
+    expect(all.find((r) => r.fileId === FILE_1)).toMatchObject({
+      confidential: true,
+      contextId: null,
+      contextLabel: 'Задача',
+      privacyDomains: ['private_task'],
+    });
+  });
 });

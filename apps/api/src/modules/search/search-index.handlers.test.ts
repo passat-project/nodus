@@ -61,6 +61,9 @@ describe('обработчики outbox → проекция поиска (#952)
       TASK_EVENTS.TYPE_CHANGED,
       TASK_EVENTS.UPDATED,
       TASK_EVENTS.DELETED,
+      TASK_EVENTS.ATTACHMENT_ADDED,
+      TASK_EVENTS.ATTACHMENT_REMOVED,
+      TASK_EVENTS.ATTACHMENT_UPDATED,
     ]);
     expect(SearchIndexMessageHandler.eventTypes).toContain(CHAT_EVENTS.MESSAGE_SENT);
     expect(SearchIndexMessageHandler.eventTypes).toContain(CHAT_EVENTS.POLL_EDITED);
@@ -210,7 +213,7 @@ describe('обработчики outbox → проекция поиска (#952)
       }),
     );
     expect(index.indexIds).toHaveBeenCalledWith('project', ['p-1']);
-    expect(index.indexByProject).toHaveBeenCalledWith('task', 'p-1');
+    expect(index.indexByProject).toHaveBeenCalledWith('task', 'p-1', { syncLinkedFiles: false });
 
     index.indexByProject.mockClear();
     await runner.run(event(PROJECT_EVENTS.UPDATED, { projectId: 'p-2', fields: ['name'] }));

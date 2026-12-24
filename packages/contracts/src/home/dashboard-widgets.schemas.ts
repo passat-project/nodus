@@ -33,6 +33,10 @@ export type DashboardScope = z.infer<typeof dashboardScopeSchema>;
 
 /** Глобальный период BI-аналитики (пресеты + произвольный диапазон `custom`). */
 export const dashboardPeriodSchema = z.enum([
+  'today',
+  'yesterday',
+  'this_week',
+  'prev_week',
   '7d',
   '30d',
   'this_month',

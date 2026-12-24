@@ -163,13 +163,15 @@ export interface WorkflowPressHost {
     tx?: TransactionClient,
   ): Promise<{ transitionId: string; number: number; title: string }[]>;
 
-  /** Личные эффекты сдачи: время и проверка сообщений итога. */
+  /** Личные эффекты сдачи: время и проверка сообщений итога. `existingTimeEntryId` —
+   *  прежняя запись времени этой отметки (при пересдаче после `returned`, W3-16). */
   submitEffects?(
     tx: TransactionClient,
     record: PressRecord,
     user: AuthUser,
     input: TransitionFormInput,
     form: TransitionForm,
+    existingTimeEntryId?: string | null,
   ): Promise<PressSubmitEffects>;
 
   /** Личные эффекты отзыва: снять запись времени отметки. */

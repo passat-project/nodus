@@ -20,6 +20,8 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 import { audienceIds } from '../access/task-access.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
+import { TasksRepository } from '../tasks/tasks.repository.js';
+import { loadVisibleTaskInTx, runRetryableTx } from './task-timer-stop.helper.js';
 import { TimeEntriesRepository } from './time-entries.repository.js';
 import {
   assertWorkDateNotInFuture,
@@ -43,6 +45,7 @@ export class TimeEntryEditService {
     private readonly repo: TimeEntriesRepository,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly tasks?: TasksRepository,
   ) {}
 
   /** Журнал изменений трудозатрат задачи (опционально по одной записи, #1374). */
@@ -88,11 +91,27 @@ export class TimeEntryEditService {
       throw DomainException.conflict('Running timer cannot be edited, stop it first');
     }
     if (body.date !== undefined) assertWorkDateNotInFuture(body.date);
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
 
-    const txResult = await this.txRunner.run(async (tx) => {
+    const txResult = await runRetryableTx(this.txRunner, async (tx) => {
       await this.repo.lockTask(tx, taskId);
       const current = await this.repo.findByIdInTx(tx, entryId);
-      if (!current?.taskId) throw DomainException.notFound('Time entry not found');
+      if (!current?.taskId || current.taskId !== taskId) {
+        throw DomainException.notFound('Time entry not found');
+      }
+      // Перепроверяем живой статус (`deletedAt === null`) и видимость задачи в `tx` (единый 404).
+      const freshTask = await loadVisibleTaskInTx(
+        tx,
+        { tasks: this.tasks, query: this.query, projects: this.projects },
+        user,
+        taskId,
+        viewer,
+      );
+      if (!freshTask) throw DomainException.notFound('Time entry not found');
+      if (current.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
+        throw DomainException.forbidden('Only author or admin can edit time entry');
+      }
       if (isRunningTimer(current)) {
         throw DomainException.conflict('Running timer cannot be edited, stop it first');
       }

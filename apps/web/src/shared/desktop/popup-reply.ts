@@ -25,12 +25,35 @@ function isSameSession(epoch: number, userId: string): boolean {
   return currentSessionEpoch() === epoch && useAuthStore.getState().user?.id === userId;
 }
 
+/** Проверяет, что ошибка отправки вызвана недоступностью цели цитаты (удалённое или системное сообщение). */
+function isReplyTargetRejected(error: unknown): boolean {
+  const status =
+    typeof error === 'object' && error !== null && 'status' in error ? error.status : null;
+  return status === 404 || status === 403;
+}
+
 /**
- * Быстрый ответ из попапа оболочки (#1077, W15-10): ответ уходит туда же, куда
+ * Определяет `replyToId` для быстрого ответа из пуш-уведомления (#1844):
+ * цепляем цитату на конкретное сообщение-причину во всех чатах и тредах, кроме
+ * ответа на корневой пост канала проекта (там сам ответ открывает тред поста,
+ * как в интерфейсе портала).
+ */
+export function replyTargetMessageId(queryClient: QueryClient, target: PopupTarget): string | null {
+  if (!target.messageId || !isEntityId(target.messageId)) return null;
+  const type =
+    target.conversationType ?? cachedConversation(queryClient, target.conversationId)?.type;
+  if (type === 'project_channel' && !target.threadRootId) return null;
+  return target.messageId;
+}
+
+/**
+ * Быстрый ответ из попапа оболочки (#1077, W15-10, #1844): ответ уходит туда же, куда
  * ответ из интерфейса — в тред сообщения, на пост канала — в его обсуждение
  * (в канале «Ответить» всегда ведёт в тред), в личной и групповой беседе —
- * в ленту. Отправка — через очередь беседы (сериализация #243,
- * идемпотентность #48); при выходе или смене сессии ответ и квитанция отменяются.
+ * в ленту с цитатой `replyToId` на исходное сообщение. Отправка — через очередь
+ * беседы (сериализация #243, идемпотентность #48); если оригинал успели удалить
+ * до отправки (404/403), повторяем отправку без `replyToId`; при смене сессии
+ * ответ и квитанция отменяются.
  */
 export async function sendPopupReply(
   queryClient: QueryClient,
@@ -43,19 +66,35 @@ export async function sendPopupReply(
   const target = await resolvePopupTarget(event);
   if (!isSameSession(epoch, userId)) return;
   const threadRootId = replyThreadRootId(queryClient, target);
+  const replyToId = replyTargetMessageId(queryClient, target);
+  const postMessage = (withReplyToId: string | null): Promise<ChatMessage> =>
+    api<ChatMessage>(`/chat/conversations/${event.conversationId}/messages`, {
+      method: 'POST',
+      idempotencyKey: crypto.randomUUID(),
+      // Optional-поля не шлём вовсе: серверная zod-схема ждёт отсутствующий
+      // ключ (undefined), а не null (400, как у хука отправки).
+      body: {
+        text: event.text,
+        urgent: false,
+        ...(threadRootId ? { threadRootId } : {}),
+        ...(withReplyToId ? { replyToId: withReplyToId } : {}),
+      },
+    });
   let sent: ChatMessage;
   try {
-    sent = await enqueueSend(event.conversationId, () => {
+    sent = await enqueueSend(event.conversationId, async () => {
       if (!isSameSession(epoch, userId)) {
         return Promise.reject(new Error('session_changed'));
       }
-      return api<ChatMessage>(`/chat/conversations/${event.conversationId}/messages`, {
-        method: 'POST',
-        idempotencyKey: crypto.randomUUID(),
-        // Optional-поля не шлём вовсе: серверная zod-схема ждёт отсутствующий
-        // ключ (undefined), а не null (400, как у хука отправки).
-        body: { text: event.text, urgent: false, ...(threadRootId ? { threadRootId } : {}) },
-      });
+      try {
+        return await postMessage(replyToId);
+      } catch (err: unknown) {
+        // Оригинал могли бесследно удалить пока висел попап — шлём без цитаты, чтобы ответ не пропал.
+        if (replyToId && isReplyTargetRejected(err) && isSameSession(epoch, userId)) {
+          return postMessage(null);
+        }
+        throw err;
+      }
     });
   } catch {
     if (isSameSession(epoch, userId)) onFailure(event.conversationId, threadRootId);

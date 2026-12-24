@@ -88,7 +88,7 @@ export class PressRepository {
   async findOpenRoundId(tx: TransactionClient | undefined, entityKind: string, entityId: string) {
     return (tx ?? this.prisma).pressRound.findFirst({
       where: { entityKind, entityId, completedAt: null, cancelledAt: null },
-      select: { id: true },
+      select: { id: true, stageId: true },
     });
   }
 

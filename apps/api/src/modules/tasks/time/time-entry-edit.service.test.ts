@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- полный набор юнит-сценариев редактирования и журнала записей времени (#1374, #1714) */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
@@ -44,9 +45,36 @@ const makeEntry = (overrides: Record<string, unknown> = {}) => ({
 
 function setup() {
   const tx = {};
-  const txRunner = { run: vi.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)) };
+  const txRunner = {
+    run: vi.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    runRetryable: vi.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+  };
   const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
-  const query = { visibleRow: vi.fn().mockResolvedValue({ id: TASK_ID }) };
+  const taskRow = {
+    id: TASK_ID,
+    number: 42,
+    title: 'Задача',
+    projectId: null,
+    systemState: 'in_progress',
+    confidential: false,
+    deletedAt: null,
+    creatorId: USER_ID,
+    assigneeId: USER_ID,
+    participants: [],
+  };
+  const query = {
+    visibleRow: vi.fn().mockResolvedValue(taskRow),
+    viewer: vi.fn().mockResolvedValue({
+      id: USER_ID,
+      permissions: [],
+      subordinateIds: [],
+      visibleProjectIds: [],
+      hiddenProjectIds: [],
+    }),
+  };
+  const tasks = {
+    findOne: vi.fn().mockResolvedValue(taskRow),
+  };
   const repo = {
     lockTask: vi.fn().mockResolvedValue(undefined),
     findById: vi.fn(),
@@ -74,8 +102,10 @@ function setup() {
     query as never,
     repo as never,
     profiles as never,
+    undefined,
+    tasks as never,
   );
-  return { service, repo, eventBus, query, profiles };
+  return { service, repo, eventBus, query, profiles, txRunner, tasks };
 }
 
 describe('time-history чистые помощники (#1374)', () => {
@@ -319,5 +349,19 @@ describe('TimeEntryEditService (#1374)', () => {
     expect(items).toHaveLength(1);
     expect(items[0]?.kind).toBe('deleted');
     expect(items[0]?.minutes).toBe(45);
+  });
+
+  it('update использует runRetryable и при скрытии/удалении задачи в tx бросает единый 404 (W3-22)', async () => {
+    const { service, repo, tasks, txRunner } = setup();
+    const row = makeEntry();
+    repo.findById.mockResolvedValue(row);
+    repo.findByIdInTx.mockResolvedValue(row);
+    tasks.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.update(makeUser(USER_ID), ENTRY_ID, { minutes: 120 }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND, message: 'Time entry not found' });
+    expect(txRunner.runRetryable).toHaveBeenCalledTimes(1);
+    expect(repo.update).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  ErrorCode,
   fieldLocksOf,
   mergeLocks,
   TASK_EVENTS,
@@ -10,6 +11,10 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import type {
   WorkflowActor,
   WorkflowFormApplied,
@@ -28,6 +33,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
 import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -61,6 +67,8 @@ export class TaskFormApplier {
     @Optional()
     @Inject(FORMULA_TITLE_EVALUATOR)
     private readonly titleEvaluator?: FormulaTitleEvaluator,
+    @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   async apply(
@@ -72,7 +80,15 @@ export class TaskFormApplier {
   ): Promise<WorkflowFormApplied> {
     const task = await this.tasks.findWithParticipants(taskId, tx);
     let current = task;
-    let access = taskAccess(actorRoles(task, actor.id), actor.permissions);
+    const initialRoles = this.projectRights
+      ? await this.projectRights.supplement(
+          actorRoles(task, actor.id),
+          actor.id,
+          task.projectId,
+          tx,
+        )
+      : actorRoles(task, actor.id);
+    let access = taskAccess(initialRoles, actor.permissions);
     const fields: Record<string, { from: unknown; to: unknown }> = {};
     let timeEntryId: string | null = null;
     let result: WorkflowFormApplied['result'] = null;
@@ -112,11 +128,18 @@ export class TaskFormApplier {
         fields.plannedMinutes = { from: task.plannedMinutes, to: input.fields.plannedMinutes };
       }
       if (input.fields.assigneeId !== undefined && input.fields.assigneeId !== task.assigneeId) {
-        // Закрытый проект (#541, #1794): лок строки проекта исключает гонку с
-        // open→secret; менять ответственного в закрытом проекте может только
-        // рабочий участник проекта или полный надзор (без оракула состава).
+        // Проверяем активность нового ответственного в БД (W3-15).
+        if (this.profiles) {
+          const active = await this.profiles.filterActiveUserIds([input.fields.assigneeId], tx);
+          if (active.length === 0) {
+            throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown or inactive user', {
+              userIds: [input.fields.assigneeId],
+            });
+          }
+        }
+        // Закрытый проект (#541, #1794; проект уже залочен адаптером до задачи, W3-09):
+        // менять ответственного в закрытом проекте может только рабочий участник или полный надзор.
         if (task.projectId) {
-          await this.projects.lockProject(tx, task.projectId);
           if (
             this.projects.canActorManageTaskParticipants &&
             !(await this.projects.canActorManageTaskParticipants(actor, task.projectId, tx))
@@ -185,23 +208,34 @@ export class TaskFormApplier {
             actor,
           });
         }
-        // Сначала добавляем нового ответственного, затем снимаем прежнего с `skipAutoComplete: true`,
-        // чтобы замена единственного участника не отменяла раунд и не запускала вложенный автопереход (#965).
+        // Сначала добавляем нового ответственного, затем снимаем прежнего и нового
+        // (бывший соисполнитель, ставший ответственным, снимается из сбора `coexecutors`, W3-10),
+        // с `skipAutoComplete: true`, чтобы замена участника не запускала вложенный автопереход (#965).
         if (patch.assigneeId) await this.press.syncAdded(tx, 'task', taskId, patch.assigneeId);
         if (previousAssigneeId) {
-          await this.press.syncRemoved(tx, 'task', taskId, [previousAssigneeId], actor, undefined, {
+          const removeIds = patch.assigneeId
+            ? [previousAssigneeId, patch.assigneeId]
+            : [previousAssigneeId];
+          await this.press.syncRemoved(tx, 'task', taskId, removeIds, actor, undefined, {
             skipAutoComplete: true,
           });
         }
         // Смена ответственного меняет права на СЛЕДУЮЩИЕ разделы: время и
-        // итог перепроверяются по свежим ролям (иначе актор, передавший
-        // задачу, дописал бы время/итог уже после передачи).
+        // итог перепроверяются по свежим ролям (с учётом руководства проекта, W3-14).
         const fresh = await this.tasks.findWithParticipants(taskId, tx);
         if (fresh.title !== task.title) {
           fields.title = { from: task.title, to: fresh.title };
         }
         current = fresh;
-        access = taskAccess(actorRoles(fresh, actor.id), actor.permissions);
+        const freshRoles = this.projectRights
+          ? await this.projectRights.supplement(
+              actorRoles(fresh, actor.id),
+              actor.id,
+              fresh.projectId,
+              tx,
+            )
+          : actorRoles(fresh, actor.id);
+        access = taskAccess(freshRoles, actor.permissions);
       }
     }
 
