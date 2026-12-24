@@ -11,6 +11,7 @@ import type {
 } from '@nodus/contracts';
 import { z } from 'zod';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { companyDate } from '../../../core/time/company-time.js';
@@ -218,6 +219,10 @@ export class LettersQueryService {
         participants,
       },
     );
+    // Скрытый проект письма (пользователь не состоит в секретном проекте):
+    // закрываем `canJoin`, не раскрывая факт существования проекта.
+    const projectHidden = row.projectId !== null && detail.project === null;
+    const access = projectHidden ? { ...detail.access, canJoin: false } : detail.access;
     // Передаём только видимый зрителю `detail.project?.id`, чтобы не раскрывать привязку к секретному проекту (Т1).
     const defaultTabs = await resolveLetterDefaultTabs(
       { typeId: row.typeId, projectId: detail.project?.id ?? null },
@@ -226,30 +231,48 @@ export class LettersQueryService {
     );
     return {
       ...detail,
+      access,
       press: ctx.press,
       defaultTabs,
       ...(ctx.formulas ? { customFieldFormulas: ctx.formulas.formulas } : {}),
     };
   }
 
-  /** Письмо, видимое сотруднику, или 404 (невидимое = «не найдено», Р7). */
-  async visibleRow(user: AuthUser, id: string): Promise<LetterDetailRow> {
-    const row = await this.repo.findDetailById(id);
+  /** Письмо, видимое сотруднику, или 404 (невидимое = «не найдено», Р7).
+   *  При передаче `tx` чтение выполняется строго внутри транзакции. */
+  async visibleRow(user: AuthUser, id: string, tx?: TransactionClient): Promise<LetterDetailRow> {
+    const row = await this.repo.findDetailById(id, tx);
     if (!row || row.deletedAt !== null) throw DomainException.notFound('Letter not found');
     if (AiPrivacyContext.shouldExcludeConfidential()) {
       if (row.confidential) throw DomainException.notFound('Letter not found');
-      if (row.projectId && (await this.isSecretProject(row.projectId))) {
+      if (row.projectId && (await this.isSecretProject(row.projectId, tx))) {
         throw DomainException.notFound('Letter not found');
       }
     }
     const needMembers = row.confidential || row.direction === 'outgoing';
     const participants = needMembers
-      ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
+      ? new Set((await this.repo.participants(id, tx)).map((participant) => participant.userId))
       : undefined;
     if (!canViewLetter(user, row, participants)) {
       throw DomainException.notFound('Letter not found');
     }
     return row;
+  }
+
+  /** Блокировка строки письма `FOR UPDATE` с повторной проверкой видимости в той же tx. */
+  async lockVisibleRow(
+    tx: TransactionClient,
+    user: AuthUser,
+    id: string,
+  ): Promise<LetterDetailRow> {
+    await this.repo.lock(tx, id);
+    return this.visibleRow(user, id, tx);
+  }
+
+  /** Чтение актуальной строки письма внутри транзакции без фильтра видимости
+   *  (для маршрутизации событий после изменения адресата/реквизитов). */
+  findDetailInTx(id: string, tx: TransactionClient): Promise<LetterDetailRow | null> {
+    return this.repo.findDetailById(id, tx);
   }
 
   /** Зарегистрированные не-аннулированные ответы на письма страницы (#464). */
@@ -259,15 +282,13 @@ export class LettersQueryService {
   ): Promise<Map<string, LetterRef[]>> {
     if (!this.relations || letterIds.length === 0) return new Map();
     const raw = await this.relations.registeredRepliesOf(letterIds);
-    const allReplyIds = [...raw.values()].flat().map((ref) => ref.id);
-    if (allReplyIds.length === 0) return new Map();
-    const visible = await this.visibleIds(user, allReplyIds);
-    const result = new Map<string, LetterRef[]>();
-    for (const [parentId, list] of raw) {
-      const kept = list.filter((ref) => visible.has(ref.id));
-      if (kept.length > 0) result.set(parentId, kept);
-    }
-    return result;
+    const allIds = [...raw.values()].flat().map((ref) => ref.id);
+    if (allIds.length === 0) return new Map();
+    const visible = await this.visibleIds(user, allIds);
+    const entries = [...raw]
+      .map(([parentId, list]) => [parentId, list.filter((ref) => visible.has(ref.id))] as const)
+      .filter(([, kept]) => kept.length > 0);
+    return new Map(entries);
   }
 
   /** Бейджи «Ответ на» страницы, отфильтрованные видимостью зрителя (#461). */
@@ -286,44 +307,39 @@ export class LettersQueryService {
   /** Из переданных писем — видимые сотруднику (один батч на ссылки). */
   async visibleIds(user: AuthUser, letterIds: readonly string[]): Promise<ReadonlySet<string>> {
     const rows = await this.repo.visibilityRows([...new Set(letterIds)]);
-    const filteredRows = AiPrivacyContext.shouldExcludeConfidential()
+    const filtered = AiPrivacyContext.shouldExcludeConfidential()
       ? await filterCloudLetterRows(rows, this.projects?.allSecretProjectIds?.bind(this.projects))
       : rows;
-    const needMembersIds = filteredRows
+    const needIds = filtered
       .filter((row) => row.confidential || row.direction === 'outgoing')
       .map((row) => row.id);
-    return filterVisibleLetterIds(
-      user,
-      filteredRows,
-      await this.repo.participantsOf(needMembersIds),
-    );
+    return filterVisibleLetterIds(user, filtered, await this.repo.participantsOf(needIds));
   }
 
   /** Проверяет, принадлежит ли `projectId` секретному проекту (fail-closed при отсутствии порта). */
-  private async isSecretProject(projectId: string): Promise<boolean> {
+  private async isSecretProject(projectId: string, tx?: TransactionClient): Promise<boolean> {
     if (!this.projects) return true;
-    return (await this.projects.knowledgeStates([projectId])).get(projectId)?.visibility !== 'open';
+    return (
+      (await this.projects.knowledgeStates([projectId], tx)).get(projectId)?.visibility !== 'open'
+    );
   }
 
-  /** Prisma-условие исключения писем секретных проектов (fail-closed при отсутствии порта). */
   private excludeSecretProjectsWhere() {
     return secretProjectsExclusionWhere(this.projects?.allSecretProjectIds?.bind(this.projects));
   }
 
-  /** «Принимают решения» (#55): активные держатели `correspondence.resolve`. */
   resolvers(): Promise<UserRef[]> {
     return loadLetterResolvers(this.membership, this.profiles);
   }
-
-  /** Каталог живых стадий писем из `PROCESS_CATALOG_READER` (#1319). */
   stages(user: AuthUser): Promise<TaskStage[]> {
     return loadLetterCatalogStages(this.catalog, user.id);
   }
 
-  /** Условие поиска по полям письма и контрагентам. */
   private async searchWhere(search: string | undefined) {
     if (!search) return [];
-    const counterpartyIds = await this.counterparties.searchIds(search, SEARCH_COUNTERPARTIES);
-    return buildSearchWhere(search, counterpartyIds);
+    return buildSearchWhere(
+      search,
+      await this.counterparties.searchIds(search, SEARCH_COUNTERPARTIES),
+    );
   }
 }

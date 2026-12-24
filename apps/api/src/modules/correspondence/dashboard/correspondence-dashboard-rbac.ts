@@ -1,0 +1,104 @@
+import { Permission, type AuthUser } from '@nodus/contracts';
+
+import { Prisma } from '../../../generated/prisma/client.js';
+
+/** Кросс-фильтры дашборда корреспонденции. */
+export interface LetterDashboardCrossFilters {
+  projectId?: string;
+  letterDirection?: string;
+  userId?: string;
+}
+
+/** Prisma-условие конфиденциальности (1:1 зеркало `letter-query-where.ts`). */
+export function buildLetterConfidentialityWhere(actor: AuthUser): Prisma.LetterWhereInput {
+  if (actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL)) return {};
+  return {
+    OR: [
+      { confidential: false },
+      { addresseeId: actor.id },
+      { registrarId: actor.id },
+      { executorId: actor.id },
+      { resolverId: actor.id },
+      { signedById: actor.id },
+      { direction: 'outgoing', createdBy: actor.id },
+      { participants: { some: { userId: actor.id } } },
+    ],
+  };
+}
+
+/** Prisma-условия кросс-фильтров полотна для KPI/графиков корреспонденции. */
+export function buildLetterCrossFilterWhere(
+  filters?: LetterDashboardCrossFilters,
+  deptUserIds?: readonly string[],
+  includeDirection = true,
+): Prisma.LetterWhereInput[] {
+  const extra: Prisma.LetterWhereInput[] = [];
+  if (filters?.projectId) extra.push({ projectId: filters.projectId });
+  if (
+    includeDirection &&
+    (filters?.letterDirection === 'incoming' || filters?.letterDirection === 'outgoing')
+  ) {
+    extra.push({ direction: filters.letterDirection });
+  }
+  if (filters?.userId) {
+    extra.push({ OR: [{ addresseeId: filters.userId }, { registrarId: filters.userId }] });
+  }
+  if (deptUserIds !== undefined) {
+    extra.push({
+      OR: [{ addresseeId: { in: [...deptUserIds] } }, { registrarId: { in: [...deptUserIds] } }],
+    });
+  }
+  return extra;
+}
+
+/** SQL-предикат конфиденциальности, рамки и кросс-фильтров писем (1:1 зеркало `letter-query-where.ts`, I8). */
+export function buildLettersRbacSql(
+  actor: AuthUser,
+  scopeProjectIds: string[] | null,
+  filters?: LetterDashboardCrossFilters,
+  deptUserIds?: readonly string[],
+): Prisma.Sql[] {
+  const parts: Prisma.Sql[] = [
+    Prisma.sql`l."deleted_at" IS NULL`,
+    Prisma.sql`l."registered_at" IS NOT NULL`,
+  ];
+  if (!actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL)) {
+    parts.push(Prisma.sql`(
+      l."confidential" = false
+      OR l."addressee_id" = ${actor.id}::uuid
+      OR l."registrar_id" = ${actor.id}::uuid
+      OR l."executor_id" = ${actor.id}::uuid
+      OR l."resolver_id" = ${actor.id}::uuid
+      OR l."signed_by_id" = ${actor.id}::uuid
+      OR (l."direction" = 'outgoing' AND l."created_by" = ${actor.id}::uuid)
+      OR EXISTS (
+        SELECT 1 FROM "letter_participants" lp
+        WHERE lp."letter_id" = l."id" AND lp."user_id" = ${actor.id}::uuid
+      )
+    )`);
+  }
+  if (scopeProjectIds !== null) {
+    parts.push(
+      scopeProjectIds.length === 0
+        ? Prisma.sql`false`
+        : Prisma.sql`l."project_id" = ANY(${scopeProjectIds}::uuid[])`,
+    );
+  }
+  if (filters?.projectId) parts.push(Prisma.sql`l."project_id" = ${filters.projectId}::uuid`);
+  if (filters?.letterDirection === 'incoming' || filters?.letterDirection === 'outgoing') {
+    parts.push(Prisma.sql`l."direction" = ${filters.letterDirection}`);
+  }
+  if (filters?.userId) {
+    parts.push(
+      Prisma.sql`(l."addressee_id" = ${filters.userId}::uuid OR l."registrar_id" = ${filters.userId}::uuid)`,
+    );
+  }
+  if (deptUserIds !== undefined) {
+    parts.push(
+      deptUserIds.length === 0
+        ? Prisma.sql`false`
+        : Prisma.sql`(l."addressee_id" = ANY(${[...deptUserIds]}::uuid[]) OR l."registrar_id" = ANY(${[...deptUserIds]}::uuid[]))`,
+    );
+  }
+  return parts;
+}

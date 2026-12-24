@@ -79,8 +79,8 @@ describe('letter-body-pdf.html (WHATWG HTML5-санитайзер на parse5, #
     ].join('');
 
     const sanitized = sanitizeMailHtmlForPdf(raw);
-    expect(sanitized).toContain('<meta charset="utf-8">');
-    expect(sanitized).toContain('<meta name="viewport" content="width=device-width">');
+    expect(sanitized).toContain('<head><meta charset="utf-8">');
+    expect(sanitized).not.toContain('viewport');
     expect(sanitized).toContain('<p>Полезный текст письма</p>');
     expect(sanitized).not.toContain('<script');
     expect(sanitized).not.toContain('alert(1)');
@@ -115,21 +115,21 @@ describe('letter-body-pdf.html (WHATWG HTML5-санитайзер на parse5, #
     // На 400К+ патологических токенах под V8 coverage линейный `parse5` укладывается в секунды,
     // тогда как квадратичный ReDoS (O(N^2)) зависает на минуты.
     expect(elapsedMs).toBeLessThan(5_000);
-    expect(resMeta).toBe('<html><head></head><body></body></html>');
-    expect(resScript).toBe('<html><head></head><body></body></html>');
-    expect(resQuote).toBe('<html><head></head><body></body></html>');
-    expect(resComment).toBe('<html><head></head><body></body></html>');
+    expect(resMeta).toBe('<html><head><meta charset="utf-8"></head><body></body></html>');
+    expect(resScript).toBe('<html><head><meta charset="utf-8"></head><body></body></html>');
+    expect(resQuote).toBe('<html><head><meta charset="utf-8"></head><body></body></html>');
+    expect(resComment).toBe('<html><head><meta charset="utf-8"></head><body></body></html>');
     expect(resDeep).toContain('<p>Глубокий текст</p>');
     expect(sanitizeMailHtmlForPdf('')).toBe('');
   });
 
-  it('printHtml вставляет печатный стиль последним в <head> AST и plainHtml экранирует спецсимволы', () => {
+  it('printHtml вставляет <meta charset="utf-8"> первым и печатный стиль последним в <head> AST', () => {
     const printed = printHtml('<html><head><title>A</title></head><body><p>Hi</p></body></html>');
     expect(printed).toMatch(
-      /^<html><head><title>A<\/title><style>body\{background:#fff!important;background-image:none!important.*<\/style><\/head><body><p>Hi<\/p><\/body><\/html>$/,
+      /^<html><head><meta charset="utf-8"><title>A<\/title><style>body\{background:#fff!important;background-image:none!important.*<\/style><\/head><body><p>Hi<\/p><\/body><\/html>$/,
     );
     expect(printHtml('<p>No head</p>')).toMatch(
-      /^<html><head><style>body\{background:#fff!important;background-image:none!important.*<\/style><\/head><body><p>No head<\/p><\/body><\/html>$/,
+      /^<html><head><meta charset="utf-8"><style>body\{background:#fff!important;background-image:none!important.*<\/style><\/head><body><p>No head<\/p><\/body><\/html>$/,
     );
     expect(plainHtml('<script>&"')).toContain('&lt;script&gt;&amp;&quot;');
   });
@@ -141,28 +141,30 @@ describe('letter-body-pdf.html (WHATWG HTML5-санитайзер на parse5, #
     );
     expect(
       sanitizeMailHtmlForPdf('<p>İstanbul</p><script>x</script><p>Important contract</p>'),
-    ).toBe('<html><head></head><body><p>İstanbul</p><p>Important contract</p></body></html>');
+    ).toBe(
+      '<html><head><meta charset="utf-8"></head><body><p>İstanbul</p><p>Important contract</p></body></html>',
+    );
 
     const withHead =
       '<!-- İİİ --><head><title>x</title></head><body><meta http-equiv="refresh" content="0"><p>body</p></body>';
     const printed = printHtml(withHead);
-    expect(printed).toContain('<head><title>x</title><style>');
+    expect(printed).toContain('<head><meta charset="utf-8"><title>x</title><style>');
     expect(printed).toContain('</style></head><body><p>body</p></body>');
     expect(printed).not.toContain('refresh');
 
     const outlook =
       '<!--[if mso]><script>x</script><iframe src="http://x"></iframe><![endif]--><p>Тело письма</p>';
     expect(sanitizeMailHtmlForPdf(outlook)).toBe(
-      '<html><head></head><body><p>Тело письма</p></body></html>',
+      '<html><head><meta charset="utf-8"></head><body><p>Тело письма</p></body></html>',
     );
     expect(sanitizeMailHtmlForPdf('<!--><script>alert(1)</script><p>После</p>')).toBe(
-      '<html><head></head><body><p>После</p></body></html>',
+      '<html><head><meta charset="utf-8"></head><body><p>После</p></body></html>',
     );
     expect(sanitizeMailHtmlForPdf('<!-- комм --!><script>alert(1)</script><p>После</p>')).toBe(
-      '<html><head></head><body><p>После</p></body></html>',
+      '<html><head><meta charset="utf-8"></head><body><p>После</p></body></html>',
     );
     expect(sanitizeMailHtmlForPdf('<p>До</p><!-- незакрытый <script>x</script>')).toBe(
-      '<html><head></head><body><p>До</p></body></html>',
+      '<html><head><meta charset="utf-8"></head><body><p>До</p></body></html>',
     );
 
     const quotedAttr =
@@ -173,19 +175,32 @@ describe('letter-body-pdf.html (WHATWG HTML5-санитайзер на parse5, #
     assertNoDangerousNodesAfterReparse(sanitizedQuoted, quotedAttr);
   });
 
-  it('вырезает любые <meta http-equiv=...> (вкл. HTML-сущности), оставляя charset и name', () => {
+  it('вырезает все исходные <meta> (вкл. charset и http-equiv) и вставляет единый <meta charset="utf-8"> первым в <head>', () => {
     const raw = [
-      '<head><meta charset="utf-8"><meta name="author" content="Иванов">',
+      '<head><meta charset="windows-1251"><meta name="author" content="Иванов">',
       '<meta http-equiv=refresh/><meta http-equiv=REFRESH/><meta http-equiv=refreshed/>',
       '<meta http-equiv="&#114;efresh" content="0;url=file:///tmp/">',
-      '<meta http-equiv="Content-Security-Policy" content="default-src *"></head><p>Текст</p>',
+      '<meta http-equiv="Content-Security-Policy" content="default-src *"></head><p>Кириллица и ESC\x1b$B</p>',
     ].join('');
     const sanitized = sanitizeMailHtmlForPdf(raw);
-    expect(sanitized).toContain('<meta charset="utf-8">');
-    expect(sanitized).toContain('<meta name="author" content="Иванов">');
-    expect(sanitized).toContain('<p>Текст</p>');
+    expect(sanitized).toMatch(/^<html><head><meta charset="utf-8"><\/head>/);
+    expect(sanitized).not.toContain('windows-1251');
+    expect(sanitized).not.toContain('author');
+    expect(sanitized).not.toContain('\x1b');
+    expect(sanitized).toContain('<p>Кириллица и ESC$B</p>');
     expect(sanitized.toLowerCase()).not.toContain('http-equiv');
     assertNoDangerousNodesAfterReparse(sanitized, raw);
+
+    // Проверка очистки мета-кодировок и ESC-последовательностей с сохранением кириллицы.
+    const isoMeta =
+      '<html><head><meta charset="iso-2022-jp"><meta http-equiv="Content-Type" content="text/html; charset=koi8-r"></head><body><p>Привет\x1b(Bмир</p></body></html>';
+    const cleanedIso = sanitizeMailHtmlForPdf(isoMeta);
+    expect(cleanedIso).toMatch(/^<html><head><meta charset="utf-8"><\/head>/);
+    expect(cleanedIso.toLowerCase()).not.toContain('iso-2022-jp');
+    expect(cleanedIso.toLowerCase()).not.toContain('koi8-r');
+    expect(cleanedIso).not.toContain('\x1b');
+    expect(cleanedIso).toContain('<p>Привет(Bмир</p>');
+    assertNoDangerousNodesAfterReparse(cleanedIso, isoMeta);
   });
 
   it('блокирует все векторы обхода HTML5-атрибутов, RAWTEXT/RCDATA, комментариев и Волны 8 (H1–H4)', () => {
@@ -235,7 +250,10 @@ describe('letter-body-pdf.html (WHATWG HTML5-санитайзер на parse5, #
       expect(sanitized.toLowerCase(), `утечка <script на: ${payload}`).not.toContain('<script');
       expect(sanitized.toLowerCase(), `утечка <frame на: ${payload}`).not.toContain('<frame');
       expect(sanitized.toLowerCase(), `утечка <base на: ${payload}`).not.toContain('<base');
-      expect(sanitized.toLowerCase(), `утечка <meta на: ${payload}`).not.toContain('<meta');
+      expect(
+        sanitized.toLowerCase().replace('<meta charset="utf-8">', ''),
+        `утечка лишнего <meta на: ${payload}`,
+      ).not.toContain('<meta');
       assertNoDangerousNodesAfterReparse(sanitized, payload);
     }
 
@@ -246,10 +264,10 @@ describe('letter-body-pdf.html (WHATWG HTML5-санитайзер на parse5, #
 
     // Комментарий `<!-- <head> -->` и атрибут `<div title="<head>">` не перехватывают вставку `<style>`.
     expect(printHtml('<!-- <head> --><head><title>x</title></head><body>hi</body>')).toMatch(
-      /^<html><head><title>x<\/title><style>body\{background:#fff!important.*<\/style><\/head><body>hi<\/body><\/html>$/,
+      /^<html><head><meta charset="utf-8"><title>x<\/title><style>body\{background:#fff!important.*<\/style><\/head><body>hi<\/body><\/html>$/,
     );
     expect(printHtml('<div title="<head>"><head><title>x</title></head><body>hi</body>')).toMatch(
-      /^<html><head><style>body\{background:#fff!important.*<\/style><\/head><body><div title="&lt;head&gt;">/,
+      /^<html><head><meta charset="utf-8"><style>body\{background:#fff!important.*<\/style><\/head><body><div title="&lt;head&gt;">/,
     );
   });
 

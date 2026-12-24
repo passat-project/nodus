@@ -16,8 +16,18 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { LetterHoldersRepository } from '../letters/letter-holders.repository.js';
 import { LetterHoldersService } from '../letters/letter-holders.service.js';
 
-/** Пачка писем маршрута в одной транзакции (публикация маршрута, #463). */
-const PUBLISH_BATCH = 100;
+/** Пачка писем маршрута в одной транзакции (публикация/увольнение, #463). */
+const PUBLISH_BATCH = 25;
+
+/** Выполняет транзакцию через `runRetryable` (с фолбэком на `run` для unit-моков). */
+function runTx<T>(
+  txRunner: TransactionRunner,
+  fn: Parameters<TransactionRunner['run']>[0],
+): Promise<T> {
+  return (
+    typeof txRunner.runRetryable === 'function' ? txRunner.runRetryable(fn) : txRunner.run(fn)
+  ) as Promise<T>;
+}
 
 /** Минимум события письма для проекции: id письма — у всех событий набора. */
 const letterEventSchema = z.object({ letterId: z.uuid() });
@@ -40,7 +50,7 @@ export class LetterHoldersRunner {
     const parsed = letterEventSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { letterId } = parsed.data;
-    await this.txRunner.run((tx) => this.holders.recompute(tx, letterId));
+    await runTx(this.txRunner, (tx) => this.holders.recompute(tx, letterId));
   }
 }
 
@@ -100,7 +110,7 @@ export class LetterHoldersPublishedHandler implements DomainEventHandler<Workflo
     for (;;) {
       const batch = await this.letters.liveByWorkflowPage(workflowId, afterId, PUBLISH_BATCH);
       if (batch.length === 0) return;
-      await this.txRunner.run(async (tx) => {
+      await runTx(this.txRunner, async (tx) => {
         for (const row of batch) await this.holders.recompute(tx, row.id);
       });
       afterId = batch[batch.length - 1]!.id;
@@ -127,11 +137,13 @@ export class LetterHoldersUserDeactivatedHandler implements DomainEventHandler<U
   async handle(event: DomainEvent<UserDeactivatedPayload>): Promise<void> {
     const parsed = userDeactivatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    const letterIds = await this.letters.letterIdsByUser(parsed.data.userId);
-    if (letterIds.length === 0) return;
+    const rawLetterIds = await this.letters.letterIdsByUser(parsed.data.userId);
+    if (rawLetterIds.length === 0) return;
+    // Дедуплицируем и сортируем ID для deadlock-free захвата FOR UPDATE в пачках.
+    const letterIds = [...new Set(rawLetterIds)].sort();
     for (let i = 0; i < letterIds.length; i += PUBLISH_BATCH) {
       const slice = letterIds.slice(i, i + PUBLISH_BATCH);
-      await this.txRunner.run(async (tx) => {
+      await runTx(this.txRunner, async (tx) => {
         for (const letterId of slice) await this.holders.recompute(tx, letterId);
       });
     }

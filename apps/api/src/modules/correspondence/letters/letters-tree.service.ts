@@ -61,7 +61,8 @@ export class LettersTreeService {
     const rootRow = (await this.repo.nodesByIds([rootId]))[0]!;
     const root = toNode(rootRow, null);
     const state = { nodes: 0, truncated: false };
-    root.children = await this.childrenOf(user, rootRow, 0, state);
+    const visited = new Set<string>([rootRow.id]);
+    root.children = await this.childrenOf(user, rootRow, 0, state, visited);
     return { root, truncated: state.truncated };
   }
 
@@ -71,6 +72,7 @@ export class LettersTreeService {
    *  видеть может, терять нельзя. Ни один родитель не виден — обрыв. */
   private async rootOf(user: AuthUser, letterId: string): Promise<string> {
     let current = letterId;
+    const visited = new Set<string>([current]);
     for (let step = 0; step < MAX_UP; step += 1) {
       const links = await this.relations.parentLinks([current]);
       if (links.length === 0) return current;
@@ -82,8 +84,11 @@ export class LettersTreeService {
         user,
         ordered.map((item) => item.relatedLetterId),
       );
-      const link = ordered.find((item) => visible.has(item.relatedLetterId));
+      const link = ordered.find(
+        (item) => visible.has(item.relatedLetterId) && !visited.has(item.relatedLetterId),
+      );
       if (!link) return current;
+      visited.add(link.relatedLetterId);
       current = link.relatedLetterId;
     }
     return current;
@@ -98,6 +103,7 @@ export class LettersTreeService {
     parent: NodeRow,
     depth: number,
     state: { nodes: number; truncated: boolean },
+    visited: Set<string>,
   ): Promise<LetterTreeNode[]> {
     if (depth >= MAX_DEPTH) {
       // «Показаны не все» — только если за капом есть ВИДИМЫЕ зрителю дети:
@@ -107,7 +113,7 @@ export class LettersTreeService {
       if (beyond.length > 0) {
         const visibleBeyond = await this.visibleRows(
           user,
-          beyond.map((link) => link.letterId),
+          beyond.map((link) => link.letterId).filter((id) => !visited.has(id)),
         );
         if (visibleBeyond.size > 0) state.truncated = true;
       }
@@ -121,16 +127,20 @@ export class LettersTreeService {
     );
     // Ветвление считаем по ВИДИМЫМ зрителю ответам: два ответа, один из
     // которых скрыт конфиденциальностью, — для него это цепочка.
-    const replies = links.filter((link) => link.kind === 'reply_to' && visible.has(link.letterId));
+    const replies = links.filter(
+      (link) =>
+        link.kind === 'reply_to' && visible.has(link.letterId) && !visited.has(link.letterId),
+    );
     const rows = new Map(
       (await this.repo.nodesByIds([...visible])).map((row) => [row.id, row] as const),
     );
     const kindOrder = (kind: string) => (kind === 'nested_in' ? 0 : 1);
     const children: LetterTreeNode[] = [];
     for (const link of links.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))) {
-      if (!visible.has(link.letterId)) continue;
+      if (!visible.has(link.letterId) || visited.has(link.letterId)) continue;
       const row = rows.get(link.letterId);
       if (!row) continue;
+      visited.add(link.letterId);
       state.nodes += 1;
       if (state.nodes > MAX_NODES) {
         state.truncated = true;
@@ -139,7 +149,7 @@ export class LettersTreeService {
       const node = toNode(row, link);
       // Единственный ответ — ствол цепочки (тот же уровень), иначе — ветка.
       const chain = link.kind === 'reply_to' && replies.length === 1;
-      node.children = await this.childrenOf(user, row, chain ? depth : depth + 1, state);
+      node.children = await this.childrenOf(user, row, chain ? depth : depth + 1, state, visited);
       children.push(node);
     }
     return children;

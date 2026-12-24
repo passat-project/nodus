@@ -1,12 +1,11 @@
-import {
-  Permission,
-  type AuthUser,
-  type BiBuilderEntitySchemaMeta,
-  type DashboardScopeContext,
-  type DrilldownQueryBody,
-  type DrilldownResponse,
-  type WidgetQueryBody,
-  type WidgetQueryResult,
+import type {
+  AuthUser,
+  BiBuilderEntitySchemaMeta,
+  DashboardScopeContext,
+  DrilldownQueryBody,
+  DrilldownResponse,
+  WidgetQueryBody,
+  WidgetQueryResult,
 } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -22,13 +21,27 @@ import {
   type BiEntitySqlSpec,
 } from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { buildLettersRbacSql } from './correspondence-dashboard-rbac.js';
 
-/** Загружает кастомные поля писем для `cf.*` в конструкторе. */
-async function loadLetterCfDefs(prisma: PrismaService): Promise<Map<string, BiCfDef>> {
+export { buildLettersRbacSql };
+
+/** Загружает кастомные поля писем для `cf.*` в конструкторе через порт реестра (I3). */
+async function loadLetterCfDefs(
+  prisma: PrismaService,
+  customFields?: CustomFieldRegistry,
+): Promise<Map<string, BiCfDef>> {
+  if (customFields) {
+    const defs = await customFields.definitions();
+    return new Map(
+      defs.map((d) => [d.id, { id: d.id, name: d.name, type: d.type as BiCfDef['type'] }]),
+    );
+  }
   const rows = await prisma.fieldDefinition.findMany({
     select: { id: true, name: true, type: true },
-    take: 200,
+    orderBy: { id: 'asc' },
+    take: 1000,
   });
   return new Map(
     rows.map((r) => [r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] }]),
@@ -140,36 +153,6 @@ export async function resolveLetterScopeProjectIds(
   return [];
 }
 
-/** SQL-предикат конфиденциальности и рамки писем (зеркало `LettersQueryService`, I8). */
-export function buildLettersRbacSql(
-  actor: AuthUser,
-  scopeProjectIds: string[] | null,
-): Prisma.Sql[] {
-  const parts: Prisma.Sql[] = [
-    Prisma.sql`l."deleted_at" IS NULL`,
-    Prisma.sql`l."registered_at" IS NOT NULL`,
-  ];
-  if (!actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL)) {
-    parts.push(Prisma.sql`(
-      l."confidential" = false
-      OR l."addressee_id" = ${actor.id}::uuid
-      OR l."registrar_id" = ${actor.id}::uuid
-      OR EXISTS (
-        SELECT 1 FROM "letter_participants" lp
-        WHERE lp."letter_id" = l."id" AND lp."user_id" = ${actor.id}::uuid
-      )
-    )`);
-  }
-  if (scopeProjectIds !== null) {
-    if (scopeProjectIds.length === 0) {
-      parts.push(Prisma.sql`false`);
-    } else {
-      parts.push(Prisma.sql`l."project_id" = ANY(${scopeProjectIds}::uuid[])`);
-    }
-  }
-  return parts;
-}
-
 /** Новые метрики корреспонденции: `letters_assignments_completion` и `letters_spent_hours`. */
 export async function executeLetterExtendedMetric(
   prisma: PrismaService,
@@ -237,10 +220,11 @@ async function prepareLettersContext(
   query: WidgetQueryBody,
   actor: AuthUser,
   projectReader?: ProjectReader,
+  customFields?: CustomFieldRegistry,
 ) {
   const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
   const [cfDefs, viewScope, scopeProjectIds] = await Promise.all([
-    loadLetterCfDefs(prisma),
+    loadLetterCfDefs(prisma, customFields),
     projectReader ? projectReader.viewScopeFor(actor) : Promise.resolve(null),
     resolveLetterScopeProjectIds(scopeContext, actor, projectReader),
   ]);
@@ -259,12 +243,14 @@ export async function executeLettersBuilder(
   query: WidgetQueryBody,
   actor: AuthUser,
   projectReader?: ProjectReader,
+  customFields?: CustomFieldRegistry,
 ): Promise<WidgetQueryResult> {
   const { spec, rbacSql, bounds } = await prepareLettersContext(
     prisma,
     query,
     actor,
     projectReader,
+    customFields,
   );
   return executeBiBuilderQuery(prisma, query, spec, rbacSql, bounds);
 }
@@ -275,12 +261,14 @@ export async function executeLettersDrilldown(
   body: DrilldownQueryBody,
   actor: AuthUser,
   projectReader?: ProjectReader,
+  customFields?: CustomFieldRegistry,
 ): Promise<DrilldownResponse> {
   const { spec, rbacSql, bounds } = await prepareLettersContext(
     prisma,
     body.query,
     actor,
     projectReader,
+    customFields,
   );
   const extra: Prisma.Sql[] = [];
   if (body.dimension === 'letterDirection' && body.bucketKey) {
@@ -292,8 +280,9 @@ export async function executeLettersDrilldown(
 /** Схема сущности `letters` для конструктора. */
 export async function describeLettersSchemas(
   prisma: PrismaService,
+  customFields?: CustomFieldRegistry,
 ): Promise<BiBuilderEntitySchemaMeta[]> {
-  const cfDefs = await loadLetterCfDefs(prisma);
+  const cfDefs = await loadLetterCfDefs(prisma, customFields);
   return [buildBiEntitySchema(buildLettersSqlSpec(cfDefs, []))];
 }
 

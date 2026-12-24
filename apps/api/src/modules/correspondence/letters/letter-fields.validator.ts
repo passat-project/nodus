@@ -33,6 +33,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import { assertProjectMembersMasked } from './letter-outgoing.helpers.js';
 import {
   DICTIONARY_READER,
   type DictionaryReader,
@@ -240,7 +241,7 @@ export class LetterFieldsValidator {
     // BIZ-06.1 (решение A1): при привязке к секретному проекту или смене адресата
     // проверяем, что адресат входит в состав секретного проекта.
     if (next.projectId && (body.projectId !== undefined || body.addresseeId !== undefined)) {
-      await this.assertSecretProjectMembers(next.projectId, [next.addresseeId]);
+      await this.assertSecretProjectMembers(next.projectId, [next.addresseeId], undefined, actor);
     }
 
     const data: Record<string, unknown> = {};
@@ -340,13 +341,12 @@ export class LetterFieldsValidator {
     projectId: string | null | undefined,
     userIds: readonly (string | null | undefined)[],
     tx?: TransactionClient,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<void> {
-    if (!projectId || typeof this.projects.assertMembersAllowed !== 'function') return;
     const unique = [
       ...new Set(userIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
     ];
-    if (unique.length === 0) return;
-    await this.projects.assertMembersAllowed(projectId, unique, tx);
+    await assertProjectMembersMasked(this.projects, projectId, unique, tx, actor);
   }
 }
 

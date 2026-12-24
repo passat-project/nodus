@@ -35,6 +35,10 @@ export class LetterHoldersService {
     tx: TransactionClient,
     letterId: string,
   ): Promise<{ added: string[]; removed: string[] }> {
+    // Блокируем строку письма FOR UPDATE до чтения и замены держателей (защита от lost update и P2003).
+    if (typeof this.letters.lock === 'function') {
+      await this.letters.lock(tx, letterId);
+    }
     const letter = await this.letters.findDetailById(letterId, tx);
     if (!letter) return { added: [], removed: [] };
     const awaiting =

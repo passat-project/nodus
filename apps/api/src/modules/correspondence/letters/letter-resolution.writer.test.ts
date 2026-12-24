@@ -156,7 +156,7 @@ describe('LetterResolutionWriter (#463)', () => {
   it('свободный проект проверяется той же связью, что у регистрации (#665)', async () => {
     const kit = setup();
     await kit.writer.apply({} as never, kit.row, { projectId: PROJECT }, ACTOR);
-    expect(kit.projects.assertProjectAttachable).toHaveBeenCalledWith(PROJECT);
+    expect(kit.projects.assertProjectAttachable).toHaveBeenCalledWith(PROJECT, expect.anything());
     expect(kit.validator.assertProjectAllowsType).toHaveBeenCalledWith(TYPE, PROJECT);
     expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, { projectId: PROJECT });
   });

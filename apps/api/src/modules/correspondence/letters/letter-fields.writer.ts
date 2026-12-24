@@ -94,21 +94,42 @@ export class LetterFieldsWriter {
       actorId: string | null;
     },
   ): Promise<RegistryFieldChange[]> {
+    return this.applyValues(tx, {
+      letterId: args.letterId,
+      values: args.values,
+      actor: args.actorId ? { id: args.actorId, permissions: [] } : null,
+      trusted: true,
+      formulaWrite: true,
+    });
+  }
+
+  /** Запись значений атрибутов письма под замком строки с явным режимом
+   *  доверия (`trusted: false` для ручного ввода окна перехода с реальными
+   *  правами актёра; `trusted: true` для формул и шагов автоматизации). */
+  async applyValues(
+    tx: TransactionClient,
+    args: {
+      letterId: string;
+      values: Record<string, CustomFieldValue | null>;
+      actor: { id: string; permissions: readonly string[] } | null;
+      trusted: boolean;
+      formulaWrite: boolean;
+    },
+  ): Promise<RegistryFieldChange[]> {
     if (Object.keys(args.values).length === 0) return [];
     // Read-modify-write `custom_fields` — под замком строки, как PATCH
     // карточки (#646): параллельные правки сливаются по ключам.
     await this.repo.lock(tx, args.letterId);
     const fresh = await this.repo.findDetailById(args.letterId, tx);
     if (!fresh || fresh.deletedAt !== null) return [];
+    const effectiveActor = args.actor ?? { id: fresh.createdBy, permissions: [] };
     const prepared = await this.registry.prepareUpdate(
       {
         current: (fresh.customFields ?? {}) as CustomFieldValues,
         patch: args.values,
-        // У системного пересчёта нет пользователя: актёр — автор письма,
-        // а видимость значений-ссылок уже проверена на источниках (Р7).
-        actor: { id: args.actorId ?? fresh.createdBy, permissions: [] },
+        actor: effectiveActor,
         target: { kind: 'process_type', id: fresh.typeId },
-        trusted: true,
+        trusted: args.trusted,
       },
       tx,
     );
@@ -127,11 +148,11 @@ export class LetterFieldsWriter {
           from: eventSafeValue(change.from),
           to: eventSafeValue(change.to),
         })),
-        formulaWrite: true,
+        ...(args.formulaWrite ? { formulaWrite: true } : {}),
         ...routing,
       },
       {
-        actorId: args.actorId ?? undefined,
+        actorId: args.actor?.id ?? undefined,
         aggregateType: 'letter',
         aggregateId: args.letterId,
       },

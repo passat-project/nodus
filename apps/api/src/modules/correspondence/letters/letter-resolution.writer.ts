@@ -104,23 +104,39 @@ export class LetterResolutionWriter {
   ): Promise<void> {
     await this.assertPeople(tx, change);
     await this.assertProject(tx, letter, change, actor);
-    // BIZ-06.1 (решение A1): в секретном проекте все роли письма обязаны входить в проект.
+    // BIZ-06.1 (решение A1): в секретном проекте все роли и участники письма обязаны входить в проект.
     const effectiveProjectId = change.projectId !== undefined ? change.projectId : letter.projectId;
     if (effectiveProjectId) {
       const nextAddressee =
         change.addresseeId !== undefined ? change.addresseeId : letter.addresseeId;
       const nextExecutor = change.executorId !== undefined ? change.executorId : letter.executorId;
       const nextResolver = change.resolverId !== undefined ? change.resolverId : letter.resolverId;
+      // Читаем текущих участников письма (кроме ролей, которые полностью заменяются текущим изменением).
+      const existingParticipants =
+        typeof this.letters.participants === 'function'
+          ? await this.letters.participants(letter.id, tx)
+          : [];
+      const keptParticipantIds = existingParticipants
+        .filter((participant) => {
+          if (change.observerIds !== undefined && participant.role === 'observer') return false;
+          if (change.readerIds !== undefined && participant.role === 'reader') return false;
+          return true;
+        })
+        .map((participant) => participant.userId);
       await this.validator.assertSecretProjectMembers?.(
         effectiveProjectId,
         [
           nextAddressee,
           nextExecutor,
           nextResolver,
+          letter.signedById,
+          letter.direction === 'outgoing' ? letter.createdBy : null,
+          ...keptParticipantIds,
           ...(change.observerIds ?? []),
           ...(change.readerIds ?? []),
         ],
         tx,
+        actor,
       );
     }
     const data: Prisma.LetterUncheckedUpdateInput = {};
@@ -205,10 +221,21 @@ export class LetterResolutionWriter {
       const routing = this.audience
         ? await this.audience.routingFor(letter, tx, affectedPeople)
         : {};
+      // Передаём fileIds при смене проекта, чтобы поиск и индекс хранилища обновили приватность вложений.
+      const projectChanged = changes.some((item) => item.field === 'projectId');
+      const letterFileIds =
+        projectChanged && typeof this.letters.fileIds === 'function'
+          ? await this.letters.fileIds(letter.id, tx)
+          : undefined;
       await this.events.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-        { letterId: letter.id, changes, ...routing },
+        {
+          letterId: letter.id,
+          changes,
+          ...(letterFileIds !== undefined ? { fileIds: letterFileIds } : {}),
+          ...routing,
+        },
         { actorId: actorId ?? undefined, aggregateType: 'letter', aggregateId: letter.id },
       );
     }
@@ -271,9 +298,9 @@ export class LetterResolutionWriter {
     }
     if (change.projectId !== null) {
       if (actor && !canRegisterLetters(actor)) {
-        await this.projects.assertTaskProjectVisible(actor, change.projectId);
+        await this.projects.assertTaskProjectVisible(actor, change.projectId, tx);
       } else {
-        await this.projects.assertProjectAttachable(change.projectId);
+        await this.projects.assertProjectAttachable(change.projectId, tx);
       }
       await this.validator.assertProjectAllowsType(letter.typeId, change.projectId);
     }

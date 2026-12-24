@@ -21,8 +21,10 @@ import {
   type FormulaCells,
   type FormulaRecalcOutcome,
 } from '../../custom-fields/ports/formula-cells.port.js';
-import { letterAccessOf } from '../access/letter-access.js';
+import { canViewLetter } from '../access/letter-access.js';
 import { letterAudience, LetterFieldsWriter } from './letter-fields.writer.js';
+import { applyLetterFormulaBatch } from './letter-formula-batch.helper.js';
+import { canEditLetterRow } from './letter-query-where.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -70,6 +72,7 @@ export class LetterFormulaService {
       // параллельные «правка значения» и «поставить формулу» берут строки в
       // разном порядке и ловят 40P01 вместо одного исхода (Р5).
       await this.repo.lock(tx, letterId);
+      await this.requireEditInTx(tx, user, letterId);
       const outcome = await this.cells.save(tx, {
         hostKind: 'letter',
         hostId: letterId,
@@ -94,6 +97,7 @@ export class LetterFormulaService {
     await this.requireEdit(user, letterId);
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, letterId);
+      await this.requireEditInTx(tx, user, letterId);
       // #658: снятие идемпотентно — нет ячейки, нет ни очистки значения,
       // ни второго события (адресное formula_changed шлём только по факту).
       if ((await this.cells.depthOf('letter', letterId, fieldId, tx)) === null) return;
@@ -126,11 +130,10 @@ export class LetterFormulaService {
       if (number !== null) numbers.push(number);
     }
     if (numbers.length === 0) return;
-    const own = await this.cells.cellsForHost('letter', letterId, tx);
     const dependent = await this.cells.dependentCellsByValues('letter', letterId, numbers, tx);
-    const total = new Set([...own, ...dependent].map((cell) => cell.cellId)).size;
+    const total = new Set(dependent.map((cell) => cell.cellId)).size;
     if (total > 0 && total <= LetterFormulaService.SYNC_RECALC_LIMIT) {
-      await this.recalcCells(tx, actorId, letterId, numbers, 1);
+      await this.recalcCells(tx, actorId, letterId, numbers, 1, { onlyDependentOwn: true });
       return;
     }
     // BIZ-08: даже без собственных ячеек материализуем формулы привязки типа в той же tx.
@@ -139,20 +142,24 @@ export class LetterFormulaService {
 
   /** Пересчёт ячеек письма после изменения значений (Р4): общая точка для
    *  обработчиков `letter_updated` / `letter_registered` / удаления атрибута.
-   *  Ячейки письма пересчитываются всегда (формула может читать системные
-   *  поля — тема, номер, даты), зависимые — по номерам изменённых атрибутов. */
+   *  При `onlyDependentOwn: true` (изменены только `cf.*` или запись самой формулы)
+   *  пересчитываются только реально зависимые ячейки, чтобы независимые формулы
+   *  не накручивали глубину каскада и не уходили в ложный `cycle`. */
   async recalcCells(
     tx: TransactionClient,
     actorId: string | null,
     letterId: string,
     numbers: readonly number[],
     depth: number,
+    options?: { onlyDependentOwn?: boolean },
   ): Promise<void> {
     const dependent =
       numbers.length > 0
         ? await this.cells.dependentCellsByValues('letter', letterId, numbers, tx)
         : [];
-    const own = await this.cells.cellsForHost('letter', letterId, tx);
+    const own = options?.onlyDependentOwn
+      ? []
+      : await this.cells.cellsForHost('letter', letterId, tx);
     const seen = new Set(dependent.map((cell) => cell.cellId));
     // Чужие хосты не пишем (I3): ячейка материализуется только в своём письме.
     const all = [...dependent, ...own.filter((cell) => !seen.has(cell.cellId))].filter(
@@ -163,6 +170,8 @@ export class LetterFormulaService {
       return;
     }
     await this.repo.lock(tx, letterId);
+    const freshRow = await this.repo.findDetailById(letterId, tx);
+    if (!freshRow || freshRow.deletedAt !== null) return;
     const patch: Record<string, CustomFieldValue | null> = {};
     const changedCells: Array<{ fieldId: string; value: CustomFieldValue | null }> = [];
     const errorChanges: Array<{ fieldId: string; hasError: boolean }> = [];
@@ -179,62 +188,21 @@ export class LetterFormulaService {
         errorChanges.push({ fieldId: cell.fieldId, hasError: outcome.error !== null });
       }
     }
-    const failed = await this.applyLetterBatch(tx, letterId, actorId, patch, changedCells);
+    const failed = await applyLetterFormulaBatch(
+      this.fields,
+      this.log,
+      tx,
+      letterId,
+      actorId,
+      patch,
+      changedCells,
+    );
     for (const change of errorChanges) {
       if (failed.has(change.fieldId)) continue;
       await this.emitChanged(tx, actorId, letterId, change.fieldId, change.hasError);
     }
     // BIZ-08: материализуем формулы привязки типа письма в JSONB.
     await this.materializeBindings(tx, actorId, letterId);
-  }
-
-  /** Записывает изменившиеся формулы письма одним батчем (с поштучным fallback под SAVEPOINT). */
-  private async applyLetterBatch(
-    tx: TransactionClient,
-    letterId: string,
-    actorId: string | null,
-    patch: Record<string, CustomFieldValue | null>,
-    changedCells: readonly { fieldId: string; value: CustomFieldValue | null }[],
-  ): Promise<Set<string>> {
-    const failed = new Set<string>();
-    if (changedCells.length === 0) return failed;
-    try {
-      await withSavepoint(tx, `lf_b_${letterId.slice(0, 8)}`, () =>
-        this.fields.applyFormulaValues(tx, { letterId, values: patch, actorId }),
-      );
-      return failed;
-    } catch (error) {
-      if (isTransientPgError(error)) throw error;
-      if (changedCells.length === 1) {
-        failed.add(changedCells[0]!.fieldId);
-        this.log.warn(
-          `Формула письма ${letterId}/${changedCells[0]!.fieldId} не записана: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-        return failed;
-      }
-    }
-    for (const item of changedCells) {
-      try {
-        await withSavepoint(tx, `lf_${item.fieldId.slice(0, 8)}`, () =>
-          this.fields.applyFormulaValues(tx, {
-            letterId,
-            values: { [item.fieldId]: item.value },
-            actorId,
-          }),
-        );
-      } catch (error) {
-        if (isTransientPgError(error)) throw error;
-        failed.add(item.fieldId);
-        this.log.warn(
-          `Формула письма ${letterId}/${item.fieldId} не записана: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
-    }
-    return failed;
   }
 
   /** Материализация формул привязки (`default_formula`) письма внутри SAVEPOINT (BIZ-08). */
@@ -246,6 +214,8 @@ export class LetterFormulaService {
   ): Promise<void> {
     if (!this.cells.computeBindingValues) return;
     await this.repo.lock(tx, letterId);
+    const freshRow = await this.repo.findDetailById(letterId, tx);
+    if (!freshRow || freshRow.deletedAt !== null) return;
     let computed;
     try {
       computed = await withSavepoint(tx, `lbc_${letterId.slice(0, 8)}`, () =>
@@ -301,14 +271,35 @@ export class LetterFormulaService {
     }
   }
 
-  /** Право правки письма (как у PATCH реквизитов): канцелярия. Невидимое
-   *  письмо — 404 без оракула (проверка видимости идёт первой). */
+  /** Право правки письма (как у PATCH реквизитов): канцелярия или соавторы
+   *  черновика исходящего. Невидимое письмо — 404 без оракула. */
   private async requireEdit(user: AuthUser, letterId: string) {
     const row = await this.query.visibleRow(user, letterId);
-    if (!letterAccessOf(user, row, false).canEdit) {
+    const participants = await this.repo.participants(letterId);
+    if (!canEditLetterRow(user, row, participants)) {
       throw DomainException.forbidden('Letter edit not allowed');
     }
     return row;
+  }
+
+  /** Повторная проверка видимости, отсутствия удаления и права правки под FOR UPDATE. */
+  private async requireEditInTx(
+    tx: TransactionClient,
+    user: AuthUser,
+    letterId: string,
+  ): Promise<void> {
+    const fresh = await this.repo.findDetailById(letterId, tx);
+    if (!fresh || fresh.deletedAt !== null) {
+      throw DomainException.notFound('Letter not found');
+    }
+    const participants = await this.repo.participants(letterId, tx);
+    const participantIds = new Set(participants.map((p) => p.userId));
+    if (!canViewLetter(user, fresh, participantIds)) {
+      throw DomainException.notFound('Letter not found');
+    }
+    if (!canEditLetterRow(user, fresh, participants)) {
+      throw DomainException.forbidden('Letter edit not allowed');
+    }
   }
 
   /** Адресное событие формулы (O4): без значений, только состояние ошибки. */
@@ -320,7 +311,7 @@ export class LetterFormulaService {
     hasError: boolean,
   ): Promise<void> {
     const row = await this.repo.findDetailById(letterId, tx);
-    if (!row) return;
+    if (!row || row.deletedAt !== null) return;
     const participants = (await this.repo.participants(letterId, tx)).map(
       (participant) => participant.userId,
     );

@@ -41,11 +41,20 @@ function setup() {
     bindingTargetsForChange: vi.fn(async () => [{ targetKind: 'process_type', targetId: TYPE_ID }]),
   };
   const logger = { setContext: vi.fn(), debug: vi.fn(), warn: vi.fn() };
+  const customFields = {
+    definitions: vi.fn(async () => [
+      { id: 'cf-task', type: 'task' },
+      { id: 'cf-proj', type: 'project' },
+      { id: 'cf-row', type: 'registry_row' },
+    ]),
+  };
   const runner = new LetterFormulaRegistryRunner(
     txRunner as never,
     formulas as never,
     cells as never,
     logger as never,
+    undefined,
+    customFields as never,
   );
   return { runner, formulas, cells, tx };
 }

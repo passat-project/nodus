@@ -63,8 +63,8 @@ describe('LetterOutgoingMailService (#464)', () => {
       .mockResolvedValueOnce({ id: 'l-out', deletedAt: null })
       .mockResolvedValueOnce({
         id: 'l-in',
-        mailMessageId: '<in-1@client.by>',
-        mailReferences: ['<root@client.by>'],
+        mailMessageId: 'in-1@client.by',
+        mailReferences: ['root@client.by'],
       });
     ctx.letters.replyTo.mockResolvedValueOnce({ id: 'l-in' });
 
@@ -119,7 +119,7 @@ describe('LetterOutgoingMailService (#464)', () => {
       expect.anything(),
       'l-out',
       expect.objectContaining({
-        mailMessageId: '<sent-1@nodus.by>',
+        mailMessageId: 'sent-1@nodus.by',
         sendMethodId: 'dict-email',
         sendError: null,
       }),

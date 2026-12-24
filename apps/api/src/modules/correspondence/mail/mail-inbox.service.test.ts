@@ -166,6 +166,7 @@ function fakes(uids: bigint[], opts: { flagOn?: boolean; imapConfigured?: boolea
     state,
     uidValidity,
     client,
+    writer,
     prisma,
     warns,
     flags,
