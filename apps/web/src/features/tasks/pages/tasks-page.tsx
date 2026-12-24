@@ -444,6 +444,7 @@ function TasksSection({
               extParams={extParams}
               ext={ext}
               filter={filter}
+              lookupDefs={defs}
             />
           ) : (
             <TaskList
